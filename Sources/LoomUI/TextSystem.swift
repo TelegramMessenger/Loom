@@ -993,6 +993,7 @@ public final class TextSystem: TextMeasurer {
             var theme = newValue
             swap(&theme, &current)
             paletteKey = nil
+            if liveResizing { resizeMarkdown = ResizeMarkdownCache() }
             imageSizes.removeAll(keepingCapacity: true)
             lock.unlock()
         }
@@ -1105,6 +1106,7 @@ public final class TextSystem: TextMeasurer {
     private var evictionCount = 0
     private var generation = 0
     private var liveResizing = false
+    private var resizeMarkdown: ResizeMarkdownCache?
     private var learned: [Int32: [CGFloat]] = [:]
     private(set) var learnedVersion = 0
     private var layoutCount = 0
@@ -1323,6 +1325,7 @@ public final class TextSystem: TextMeasurer {
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
         cacheCount = 0
+        resizeMarkdown = liveResizing ? ResizeMarkdownCache() : nil
         imageSizes.removeAll(keepingCapacity: true)
         generation += 1
         learned.removeAll()
@@ -1338,6 +1341,7 @@ public final class TextSystem: TextMeasurer {
     func setLiveResizing(_ active: Bool) {
         lock.lock()
         liveResizing = active
+        resizeMarkdown = active ? ResizeMarkdownCache() : nil
         if active { generation += 1 }
         lock.unlock()
     }
@@ -1969,6 +1973,7 @@ public final class TextSystem: TextMeasurer {
         layoutCount += 1
         let theme = current
         let known = fonts[k.font]
+        let resizeMarkdown = k.spans.isNull && k.markdown == LoomRichMarkdown.mode && !k.secret ? self.resizeMarkdown : nil
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
@@ -2023,23 +2028,36 @@ public final class TextSystem: TextMeasurer {
         if case let .spans(parsed) = k.spans, parsed.isPlain, k.markdown.isEmpty {
             string = NSAttributedString(string: parsed.string, attributes: attrs)
         } else if !k.spans.isNull || k.markdown == LoomRichMarkdown.mode {
-            let rich = !k.spans.isNull ? TextSystem.spanText(k.spans, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight) : LoomRichMarkdown.parse(k.text)
-            let built = richString(rich, k, attrs, base.0, theme: theme)
-            string = built.string
-            parsedLinks = rich.links
-            parsedSpoilers = rich.spoilers
-            parsedEmojis = rich.emojis
-            for item in rich.images {
+            let resizeKey = resizeMarkdown == nil ? nil : ResizeMarkdownKey(k)
+            let prepared: PreparedRichText
+            if let resizeKey, let cached = resizeMarkdown?.get(resizeKey) {
+                prepared = cached
+            } else {
+                let rich = k.spans.isNull ? LoomRichMarkdown.parse(k.text) : TextSystem.spanText(k.spans, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight)
+                let style = richString(rich, k, attrs, base.0, theme: theme)
+                let content = PreparedRichText(style: style, links: rich.links, spoilers: rich.spoilers, emojis: rich.emojis,
+                                               images: rich.images, quotes: rich.quotes)
+                if let resizeKey, rich.runs.count > 1 {
+                    prepared = resizeMarkdown?.insert(content, for: resizeKey, runs: rich.runs.count) ?? content
+                } else {
+                    prepared = content
+                }
+            }
+            string = prepared.style.string
+            parsedLinks = prepared.links
+            parsedSpoilers = prepared.spoilers
+            parsedEmojis = prepared.emojis
+            for item in prepared.images {
                 if let image = theme.images?(item.name) {
                     parsedImages.append((item.range, image))
                     imageNames.append(item.name)
                 }
             }
-            backgrounds = built.backgrounds
-            backgroundInks = built.backgroundInks
-            inks = built.inks
-            hiddenBackground = built.hiddenBackground
-            quoteRanges = rich.quotes
+            backgrounds = prepared.style.backgrounds
+            backgroundInks = prepared.style.backgroundInks
+            inks = prepared.style.inks
+            hiddenBackground = prepared.style.hiddenBackground
+            quoteRanges = prepared.quotes
         } else if !k.markdown.isEmpty, LoomMarkdown.needsParsing(k.text, bold: k.markdown != LoomMarkdown.linksOnly) {
             let md = LoomMarkdown.parse(k.text, bold: k.markdown != LoomMarkdown.linksOnly)
             let rich = NSMutableAttributedString(string: md.string, attributes: attrs)
@@ -2269,7 +2287,83 @@ public final class TextSystem: TextMeasurer {
         return found
     }
 
-    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: [NSAttributedString.Key: Any], _ baseFont: NSFont, theme: LoomTheme) -> (string: NSAttributedString, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
+    private struct RichString {
+        var string: NSAttributedString
+        let backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)]
+        let backgroundInks: [ColorRef]
+        let inks: [TextInk]
+        let hiddenBackground: Bool
+    }
+
+    private struct PreparedRichText {
+        var style: RichString
+        let links: [(range: NSRange, target: String)]
+        let spoilers: [NSRange]
+        let emojis: [(range: NSRange, id: String)]
+        let images: [(range: NSRange, name: String)]
+        let quotes: [(range: NSRange, quote: LoomQuote)]
+    }
+
+    struct ResizeMarkdownKey: Hashable {
+        let text: String
+        private let font: FontSpec
+        private let ink: ColorRef?
+        private let strike: Bool
+        private let underline: Bool
+        private let legacyStrike: Bool
+
+        init?(_ key: TextKey) {
+            guard (key.font.style?.utf8.count ?? 0) <= 64, (key.font.weight?.utf8.count ?? 0) <= 64,
+                  key.ink.map({ Self.boundedInk($0, depth: 3) }) ?? true else { return nil }
+            text = key.text
+            font = key.font
+            ink = key.ink
+            strike = key.strike
+            underline = key.underline
+            legacyStrike = key.legacyStrike
+        }
+
+        private static func boundedInk(_ ink: ColorRef, depth: Int) -> Bool {
+            guard depth > 0 else { return false }
+            switch ink {
+            case let .token(name): return name.utf8.count <= ColorRef.maxLength
+            case .rgba: return true
+            case let .alpha(base, _): return boundedInk(base, depth: depth - 1)
+            case let .themed(light, dark): return boundedInk(light, depth: depth - 1) && boundedInk(dark, depth: depth - 1)
+            }
+        }
+    }
+
+    private final class ResizeMarkdownCache {
+        private let lock = NSLock()
+        private var entries: [ResizeMarkdownKey: PreparedRichText] = [:]
+        private var remainingCodeUnits = 65_536
+        private var remainingRuns = 2_048
+
+        func get(_ key: ResizeMarkdownKey) -> PreparedRichText? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let index = entries.index(forKey: key) else { return nil }
+            let entry = entries[index]
+            return entry.key.text.utf8.elementsEqual(key.text.utf8) ? entry.value : nil
+        }
+
+        func insert(_ preparation: PreparedRichText, for key: ResizeMarkdownKey, runs: Int) -> PreparedRichText {
+            let length = key.text.utf16.count
+            lock.lock()
+            defer { lock.unlock() }
+            guard entries.count < 64, entries[key] == nil, runs <= remainingRuns, length <= remainingCodeUnits,
+                  preparation.style.string.length <= remainingCodeUnits - length else { return preparation }
+            var stored = preparation
+            stored.style.string = NSAttributedString(attributedString: preparation.style.string)
+            entries[key] = stored
+            remainingCodeUnits -= length + preparation.style.string.length
+            remainingRuns -= runs
+            return stored
+        }
+    }
+
+    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: [NSAttributedString.Key: Any], _ baseFont: NSFont, theme: LoomTheme) -> RichString {
         let out = NSMutableAttributedString(string: rich.string, attributes: attrs)
         let all = NSRange(location: 0, length: out.length)
         var backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)] = []
@@ -2333,7 +2427,8 @@ public final class TextSystem: TextMeasurer {
                 }
             }
         }
-        return (out, backgrounds, backgroundInks, inks, hiddenBackground)
+        return RichString(string: out, backgrounds: backgrounds,
+                          backgroundInks: backgroundInks, inks: inks, hiddenBackground: hiddenBackground)
     }
 
     public func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {

@@ -68,6 +68,7 @@ Every top-level `CATransaction` on the main thread is a separate commit to the r
 ## Text
 
 - CoreText layouts are cached per string, font and width (4,000 boxes, least recently used out). A single-line fast path skips the typesetter. A box laid out at width W serves every width from its used width up to W, since greedy line breaking is monotonic. Colour comes from the context, so a colour change does not relayout.
+- Live resize reuses the attributed input for rich Markdown when text and style match. Line breaking still follows the current width. The temporary cache keeps only the style fields used to prepare the attributed text, with bounded font names and ink tokens. It is released at the end of the resize and cleared when the theme changes.
 - The text of upcoming list rows is evaluated and shaped on a background queue before the rows are realised, at infinite width and at the widths each text template wrapped at before, so scrolling a list of wrapped text shapes nothing on the main thread.
 - When a layout has many texts that need new layouts (opening a screen, a large state change), they are shaped concurrently before layout. The result equals a serial layout.
 - Text is rasterised in batches on a background queue, and equal strings share one bitmap.
