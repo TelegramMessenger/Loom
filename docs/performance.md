@@ -25,6 +25,8 @@ When at least eight property lists repeat in a document of 256 nodes or more, th
 
 JSON decoding converts plain integers from their scanned digits. Decimal and exponent tokens use the existing exact-integer and floating-point conversion, including numbers outside the native integer range.
 
+The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
