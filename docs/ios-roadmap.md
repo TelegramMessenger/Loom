@@ -22,7 +22,8 @@ swift build --target LoomUI --triple arm64-apple-ios15.0-simulator --sdk "$(xcru
 - `LoomPlatform` re-exports AppKit on macOS and UIKit on iOS, and names the types shared code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomEdgeInsets`, `LoomWindow`, `LoomResponder` and `LoomInputEvent`. On macOS each is a typealias of the AppKit type, so the macOS API and behaviour do not change.
 - On iOS, `LoomInputEvent` is a small class with the `NSEvent` members the engine reads (location, type, click count, modifier flags, key code and characters, scroll deltas and phases, magnification, rotation). `LoomView` builds one from touches, gestures and hardware key presses and feeds it to the same handlers as the Mac.
 - Members that AppKit and UIKit spell differently get one shim in `Sources/LoomPlatform`, in a file named for the type (`ValueCompat.swift`, `ColorCompat.swift`, `WindowCompat.swift`). Shims are `package` access and compiled only on iOS, so they never reach clients.
-- Code that only one platform has lives in its own file: `Foo+AppKit.swift` wrapped in `#if os(macOS)`, `Foo+UIKit.swift` wrapped in `#if os(iOS)`. Shared files keep their logic and call into those files; they do not branch on the platform inside function bodies.
+- Code that only one platform has lives in its own file: `Foo+AppKit.swift` wrapped in `#if os(macOS)`, `Foo+UIKit.swift` wrapped in `#if os(iOS)`. Shared files keep their logic and call into those files. A few `#if` blocks remain inside shared bodies where splitting would duplicate the body: AppKit layer redraw policies in view initialisers, Metal `.managed` buffer synchronisation, the macOS-only embedded shader library, and the pointer-lock hooks in LoomView's pointer handlers.
+- `LoomPlatform` is a product of its own, because hosts and plugins name `LoomInputEvent` and the other platform types in the `LoomViewPlugin` API.
 - A feature that cannot exist on one platform is compiled out there and listed below, not replaced by an empty stub.
 - Shader blocks: `loomc` compiles them ahead of time with the macOS Metal toolchain. On iOS the engine compiles the shader source on the device the first time a document uses it, as it already does when a document has no embedded library.
 
@@ -36,4 +37,39 @@ xcodebuild test -scheme Loom-iOS -destination 'platform=iOS Simulator,name=<an e
 
 ## Status
 
-See the tables at the end of this file, updated as each part lands.
+Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` builds for the iOS simulator and for devices (arm64, iOS 15). The `Loom-iOS` scheme passes on the iOS 27.2 simulator; it builds for iOS 15 but no iOS 15 runtime has been run.
+
+### How documents behave on iOS
+
+| Area | iOS |
+|---|---|
+| Rendering, layout, text, images, charts, shaders | Same engine and layers as macOS. Document shaders compile from source on the device, because an embedded macOS metallib does not load for iOS. |
+| Touch | A touch is the primary pointer: press, tap (`tapCount` is the click count), long press (10 pt slop), drags, sliders, segments, charts, toggles. Where a scroll could begin, the press is held for 150 ms or until the scroll is ruled out, as `UIScrollView` does; a quick tap still activates. Cancelled touches end the press without activating, and plugins get `mouseCancelled`, which defaults to `mouseUp`. |
+| Scrolling | A pan becomes scroll-wheel events with phases; on release the engine's own momentum model continues it. A touch during momentum or a glide only stops the motion. Horizontal pans over swipeable rows reveal swipe actions. |
+| Pinch and rotation | Magnify and rotate events, only when the document has pinch handlers; they recognise together with scrolling. |
+| Keyboard | Hardware keys become key events with the macOS virtual key codes the engine uses; Escape cancels drags and gestures. |
+| Text input | Single-line fields are `UITextField` (secure entry for secret fields), multiline fields a TextKit 1 `UITextView`, search and token fields UIKit views with the same layers, one-time-code fields adopt `UIKeyInput`. |
+| Text selection | Double and triple tap select a word and a paragraph, a long press selects a word, and the system edit menu offers Copy unless the host provides a text menu. |
+| Menus | Document menus become `UIMenu` and show through `UIEditMenuInteraction` on iOS 16 and later (horizontal on iPhone) and as an action sheet on iOS 15. |
+| Modals, navigation, sections, split view, magnifier | Overlay views in the hosting window; back swipe, section paging, split divider and zoom are driven by touch gestures. |
+| Reorder | Rows lift on a hold in both reorder modes, so lists stay scrollable. |
+| Drag and drop | `UIDropInteraction`; contents are known only at drop time, so hover reports no files or text. |
+| Time picker | A compact `UIDatePicker`; it follows the device 12/24-hour setting and has no seconds field. |
+| Materials and glass | Materials and the layer-only glass blur are captured from `UIVisualEffectView`; with Reduce Transparency glass is tint and border. |
+| Accessibility | `UIAccessibilityElement`s with traits from roles, adjustable sliders, custom actions, activation and scroll paging; elements with children become containers. |
+| Tooltips | `UIToolTipInteraction`, which shows only where the system supports pointer tooltips. |
+| Audio | LoomAudio plays in the host's audio session category and restarts after interruptions and configuration changes. |
+| Plugins | 2D, 3D and audio plugins receive touches as pointer events and hardware keys as key events; key-driven games need a hardware keyboard. |
+
+### Known limits on iOS
+
+- Documents with plugins, or with an open swipe reveal, get presses without the scroll delay, because plugins have no side-effect-free hit query.
+- iOS does not report an ancestor becoming hidden, so a LoomView under a newly hidden container stops its clock and timers at the next layout; it restarts at once when the container is shown again.
+- Loom2D's physics `drop` uses the default `mouseCancelled` and still commits on a cancelled touch.
+- Pinch together with scrolling, recognizer ordering for the held press, menus, drag and drop, and the time picker's size were checked by type and review, not driven by tests.
+
+### macOS only
+
+- Pointer lock and capture hints (`onLook` never fires on iOS), cursors and cursor callbacks (`pointerCursor`), tracking areas, live resize.
+- `scrollElasticity` (iOS has `scrollBounces`), window key/main-state materials, the AppKit menu window styles and top panels, child-window modal overlays (`LoomModalOverlayPresentation`), `LoomPreviewWindow`, chart preview cursors.
+- Ahead-of-time shader compilation (`LoomShaderBuild.embedLibrary` adds no library on iOS), the editor, gallery, `loomc`, benches and the XPC asset services.
