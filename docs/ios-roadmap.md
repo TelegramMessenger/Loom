@@ -65,7 +65,7 @@ Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` bui
 
 - Documents with plugins, or with an open swipe reveal, get presses without the scroll delay, because plugins have no side-effect-free hit query.
 - iOS does not report an ancestor becoming hidden, so a LoomView under a newly hidden container stops its clock and timers at the next layout; it restarts at once when the container is shown again.
-- Loom2D's physics `drop` uses the default `mouseCancelled` and still commits on a cancelled touch.
+- Third-party plugins that do not implement `mouseCancelled` get `mouseUp` on a cancelled touch; the built-in 2D physics and tab group plugins cancel without committing.
 - `LoomUIKitTests` drive menus, modals, navigation and back-swipe, accessibility, text selection, code and secret fields, the time picker, drop sessions, 2D and 3D plugins on Metal, and pinch with scrolling in the simulator. A `UITouch` cannot be constructed there, so touches enter through the same entry points the touch handlers call, and gesture recognizers are subclassed to report their state. The iOS 15 action-sheet menu and the on-screen edit menu were not shown, because only the iOS 27.2 runtime is installed.
 - Offline audio rendering is deterministic for voices started before rendering begins; a voice added while an offline engine is already rendering can start one render call late (AVFAudio applies commands to players attached after start asynchronously).
 
