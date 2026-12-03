@@ -1,27 +1,8 @@
 import LoomPlatform
 import LoomCore
 
-extension NSEvent {
-    var loomTrackpadSample: ScrollGestureVelocityModel.Event {
-        let source = cgEvent
-        let unacceleratedX = source.map { Double($0.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)) } ?? Double(scrollingDeltaX)
-        let unacceleratedY = source.map { Double($0.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)) } ?? Double(scrollingDeltaY)
-        let count = source.map { Int($0.getIntegerValueField(.scrollWheelEventScrollCount)) } ?? 0
-        return ScrollGestureVelocityModel.Event(
-            acceleratedDeltaX: Double(scrollingDeltaX),
-            acceleratedDeltaY: Double(scrollingDeltaY),
-            unacceleratedDeltaX: unacceleratedX,
-            unacceleratedDeltaY: unacceleratedY,
-            timestamp: timestamp,
-            phase: ScrollGestureVelocityModel.Phase(rawValue: phase.rawValue),
-            momentumPhase: ScrollGestureVelocityModel.Phase(rawValue: momentumPhase.rawValue),
-            scrollCount: count
-        )
-    }
-}
-
 extension LoomLayerScrollMotion {
-    func absorbSystemMomentum(_ event: NSEvent) -> Bool {
+    func absorbSystemMomentum(_ event: LoomInputEvent) -> Bool {
         let momentum = event.momentumPhase
         guard event.phase.isEmpty, !momentum.isEmpty else { return false }
         if LoomLayerScrolling.logsMomentum {

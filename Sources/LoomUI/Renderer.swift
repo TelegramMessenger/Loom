@@ -276,7 +276,7 @@ final class Renderer {
         hasPendingImagePriorities = pendingImages.count > 0
     }
     var textSystem: TextSystem?
-    weak var hostView: NSView?
+    weak var hostView: LoomPlatformView?
     var scrollerInsets = LoomEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
@@ -1863,7 +1863,7 @@ final class Renderer {
             }
         } else if !presentations.isEmpty,
            let presentation = presentations[ObjectIdentifier(e)], presentation.element === e,
-           let presentationHost = presentation.host, let target = presentationHost.layer {
+           let presentationHost = presentation.host, let target = presentationHost.backingLayer {
             presentation.originalLayer = host
             presentation.originalOffset = offset
             activePresentation = presentationHost

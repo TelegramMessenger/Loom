@@ -1,0 +1,508 @@
+#if os(iOS)
+import LoomPlatform
+import LoomCore
+
+protocol LoomFieldEditing: UIView {
+    var stringValue: String { get set }
+    var placeholderAttributedString: NSAttributedString? { get set }
+    var font: UIFont? { get set }
+    var textColor: UIColor? { get set }
+    func currentEditor() -> UIResponder?
+}
+
+typealias LoomFieldView = any LoomFieldEditing
+
+extension UITextField: LoomFieldEditing {}
+
+extension LoomMultilineEditor: LoomFieldEditing {
+    var stringValue: String {
+        get { text }
+        set { text = newValue }
+    }
+
+    var placeholderAttributedString: NSAttributedString? {
+        get { attributedPlaceholder }
+        set { attributedPlaceholder = newValue }
+    }
+
+    func currentEditor() -> UIResponder? {
+        isFirstResponder ? self : nil
+    }
+}
+
+final class LoomPanMomentum {
+    let location: CGPoint
+    private let x: LoomScrollMomentum
+    private let y: LoomScrollMomentum
+    private let start = CACurrentMediaTime()
+    private var travelled = CGPoint.zero
+    private(set) var began = false
+    var stop: (() -> Void)?
+
+    init?(velocity: CGPoint, at location: CGPoint) {
+        x = LoomPanMomentum.model(velocity.x)
+        y = LoomPanMomentum.model(velocity.y)
+        guard x.durationUntilStop > 0 || y.durationUntilStop > 0 else { return nil }
+        self.location = location
+    }
+
+    private static func model(_ velocity: CGFloat) -> LoomScrollMomentum {
+        let edge = Double(LoomLayerScrolling.unboundedEdge)
+        return LoomScrollMomentum(initialOrigin: 0, velocity: Double(velocity), documentHeight: 2 * edge, clipHeight: 1, constrainedMinOrigin: -edge, documentOrigin: -edge, roundsToPoints: false)
+    }
+
+    func step(at time: CFTimeInterval) -> (delta: CGPoint, phase: LoomInputEvent.Phase) {
+        let duration = max(x.durationUntilStop, y.durationUntilStop)
+        let t = min(time - start, duration)
+        let position = CGPoint(x: x.position(at: t), y: y.position(at: t))
+        let delta = CGPoint(x: position.x - travelled.x, y: position.y - travelled.y)
+        travelled = position
+        let phase: LoomInputEvent.Phase = !began ? .began : t >= duration ? .ended : .changed
+        began = true
+        return (delta, phase)
+    }
+}
+
+extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizerDelegate {
+    public override class var layerClass: AnyClass { LoomRootLayer.self }
+
+    func prepareHost() {
+        layer.addSublayer(content)
+        isMultipleTouchEnabled = true
+        scrollPan.addTarget(self, action: #selector(panned(_:)))
+        addGestureRecognizer(scrollPan)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        pinch.delegate = self
+        addGestureRecognizer(pinch)
+        let rotation = UIRotationGestureRecognizer(target: self, action: #selector(rotated(_:)))
+        rotation.delegate = self
+        addGestureRecognizer(rotation)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+    }
+
+    var isLiveResizing: Bool { false }
+
+    func postAccessibilityLayoutChange() {
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
+    public override var frame: CGRect {
+        get { super.frame }
+        set { resizing { super.frame = newValue } }
+    }
+
+    public override var bounds: CGRect {
+        get { super.bounds }
+        set { resizing { super.bounds = newValue } }
+    }
+
+    private func resizing(_ apply: () -> Void) {
+        let old = bounds.size
+        apply()
+        let size = bounds.size
+        guard size != old, content.superlayer === layer else { return }
+        if size.width != old.width, !keepsLayoutOnResize {
+            textSystem.forgetWidths()
+            textSystem.dropSizedBoxes()
+            forgetWarmRanges()
+        }
+        frameSizeChanged(to: size)
+    }
+
+    public override var isHidden: Bool {
+        get { super.isHidden }
+        set {
+            let changed = newValue != super.isHidden
+            super.isHidden = newValue
+            if changed { hiddenChanged(newValue) }
+        }
+    }
+
+    public override func willMove(toWindow newWindow: UIWindow?) {
+        windowWillChange(to: newWindow)
+        super.willMove(toWindow: newWindow)
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            endMomentum()
+        } else {
+            backingPropertiesChanged()
+        }
+        windowChanged()
+    }
+
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard window != nil, previousTraitCollection?.displayScale != traitCollection.displayScale || previousTraitCollection?.displayGamut != traitCollection.displayGamut else { return }
+        backingPropertiesChanged()
+    }
+
+    public override var canBecomeFirstResponder: Bool {
+        guard acceptsFocus else { return false }
+        guard let activeTouch, activeTouch.phase == .began, activeTouch.window === window else { return true }
+        return pointerAllowsFocus(at: activeTouch.location(in: self))
+    }
+
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let view = super.hitTest(point, with: event)
+        guard passesThroughUnpainted, view === self else { return view }
+        return takesClick(at: point) ? self : nil
+    }
+
+    public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {
+        let center = NotificationCenter.default
+        let name = UIScene.didDisconnectNotification
+        center.removeObserver(self, name: name, object: nil)
+        center.addObserver(self, selector: #selector(timerSceneDidDisconnect(_:)), name: name, object: nil)
+    }
+
+    @objc private func timerSceneDidDisconnect(_ notification: Notification) {
+        if let scene = notification.object as? UIScene, scene === window?.windowScene {
+            NotificationCenter.default.removeObserver(self, name: UIScene.didDisconnectNotification, object: nil)
+            runtime.cancelScheduledActions()
+        }
+    }
+
+    private func pointerEvent(_ type: LoomInputEvent.EventType, _ touch: UITouch, _ event: UIEvent?) -> LoomInputEvent {
+        LoomInputEvent(type: type, locationInWindow: touch.location(in: nil), timestamp: touch.timestamp, window: window, clickCount: touch.tapCount, modifierFlags: LoomInputEvent.ModifierFlags(event?.modifierFlags ?? []))
+    }
+
+    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil, let touch = touches.first else { return super.touchesBegan(touches, with: event) }
+        if event?.buttonMask.contains(.secondary) == true {
+            if !contextPress(with: pointerEvent(.rightMouseDown, touch, event)) { super.touchesBegan(touches, with: event) }
+            return
+        }
+        stopMomentum()
+        if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
+        activeTouch = touch
+        pointerDown(with: pointerEvent(.leftMouseDown, touch, event))
+    }
+
+    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesMoved(touches, with: event) }
+        pointerDragged(with: pointerEvent(.leftMouseDragged, activeTouch, event))
+    }
+
+    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesEnded(touches, with: event) }
+        let scrubbed = chartScrubTracking?.element
+        pointerUp(with: pointerEvent(.leftMouseUp, activeTouch, event))
+        (scrubbed?.renderObject as? ChartLayer)?.hover(at: nil)
+        self.activeTouch = nil
+        endHover()
+    }
+
+    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesCancelled(touches, with: event) }
+        cancelPointer(at: activeTouch.location(in: self))
+        self.activeTouch = nil
+        endHover()
+    }
+
+    func cancelPointer(at p: CGPoint) {
+        windowPointerPress = nil
+        pressEnd(at: p)
+        endGlassPress(animated: true)
+        _ = layerScroll?.scrollerMouseUp(at: p)
+        if let e = segmentsTracking {
+            segmentsTracking = nil
+            (e.renderObject as? SegmentsLayer)?.cancelTracking()
+        }
+        if let e = chartPreviewTracking {
+            chartPreviewTracking = nil
+            (e.renderObject as? ChartPreviewLayer)?.endDrag()
+        }
+        if let tracking = chartScrubTracking {
+            chartScrubTracking = nil
+            (tracking.element.renderObject as? ChartLayer)?.hover(at: nil)
+        }
+        chartLegendLongPress?.cancel()
+        chartLegendLongPress = nil
+        chartLegendPressed = nil
+        if let e = dragging {
+            if let b = e.renderObject as? BarLayer, let bar = b.linear, bar.scrubbing != nil { bar.scrub(nil, bounds: b.bounds, scale: b.contentsScale) }
+            if e.style.lineWidth != nil || (e.style.knob != nil && !e.style.vertical) { scrub(e, "end", nil) }
+        }
+        dragging = nil
+        knobGrab = nil
+        dropToggle()
+        pressedSpoiler = nil
+        pressedLink = nil
+        if textSelection.anchor != nil { clearTextSelection() }
+        if pluginTracksPointer, !plugins.isEmpty { _ = plugins.contains(where: { $0.mouseUp(self, at: p) }) }
+        pluginTracksPointer = false
+        _ = gestureMouseUp(p)
+        cancelReorder(revert: true)
+        firedLongPress = false
+        cancelPressForReorder()
+    }
+
+    func tracksPointer(_ pan: UIPanGestureRecognizer) -> Bool {
+        if pluginTracksPointer || pointerLockState != nil || dragGesture != nil || layerScroll?.dragsScroller == true { return true }
+        if let r = reorder, r.active || !r.hold { return true }
+        let t = pan.translation(in: self)
+        let horizontal = abs(t.x) > abs(t.y)
+        if let e = dragging { return e.style.vertical != horizontal }
+        return horizontal && (segmentsTracking != nil || chartPreviewTracking != nil || chartScrubTracking != nil || toggleDrag != nil)
+    }
+
+    func takesPan(_ pan: UIPanGestureRecognizer) -> Bool {
+        if !plugins.isEmpty || revealSession != nil { return true }
+        let t = pan.translation(in: self)
+        let now = pan.location(in: self)
+        let p = CGPoint(x: now.x - t.x, y: now.y - t.y)
+        if runtime.scrollHandlers, scrollHandler(at: p) != nil { return true }
+        if runtime.hasSwallowsScroll, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return true }
+        guard abs(t.x) > abs(t.y) else { return layerScrollTarget(at: p) != nil }
+        return horizontalScroll(at: p) != nil || revealElement(at: p) != nil
+            || hit(runtime.root, p, { $0.style.onSwipe != nil || ($0.kind == .hscroll && $0.style.pager) }) != nil
+    }
+
+    public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            if tracksPointer(pan) { return false }
+            if pan === scrollPan { return takesPan(pan) }
+        }
+        if gestureRecognizer.view === self, gestureRecognizer is UIPinchGestureRecognizer || gestureRecognizer is UIRotationGestureRecognizer { return runtime.pinchHandlers }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        let pair = [gestureRecognizer, other]
+        return pair.allSatisfy { $0.view === self && ($0 is UIPinchGestureRecognizer || $0 is UIRotationGestureRecognizer) }
+    }
+
+    private func phase(of recognizer: UIGestureRecognizer) -> LoomInputEvent.Phase {
+        switch recognizer.state {
+        case .began: return .began
+        case .changed: return .changed
+        case .ended: return .ended
+        default: return .cancelled
+        }
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        let phase = phase(of: pan)
+        if phase == .began { stopMomentum() }
+        let delta = phase == .began ? .zero : pan.translation(in: self)
+        pan.setTranslation(.zero, in: self)
+        let location = pan.location(in: nil)
+        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
+        if phase == .ended { startMomentum(pan.velocity(in: self), at: location) }
+    }
+
+    func passScrollWheel(_ event: LoomInputEvent) {
+        if !event.momentumPhase.isEmpty {
+            endMomentum()
+        } else if event.phase == .began || event.phase == .changed {
+            scrollPan.isEnabled = false
+            scrollPan.isEnabled = true
+        }
+    }
+
+    private func startMomentum(_ velocity: CGPoint, at location: CGPoint) {
+        endMomentum()
+        guard let m = LoomPanMomentum(velocity: velocity, at: location) else { return }
+        momentum = m
+        m.stop = loomScrollFrames { [weak self, weak m] _ in
+            guard let self, let m else { return }
+            self.stepMomentum(m)
+        }
+    }
+
+    private func stepMomentum(_ m: LoomPanMomentum) {
+        let (delta, step) = m.step(at: CACurrentMediaTime())
+        let phase: LoomInputEvent.Phase = step == .ended && layerScroll?.glide.owned == true ? .changed : step
+        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: m.location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, momentumPhase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
+        if phase == .ended, momentum === m { endMomentum() }
+    }
+
+    private func endMomentum() {
+        momentum?.stop?()
+        momentum = nil
+    }
+
+    private func stopMomentum() {
+        guard let m = momentum else { return }
+        endMomentum()
+        guard m.began else { return }
+        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: m.location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, momentumPhase: .ended))
+    }
+
+    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        let event = LoomInputEvent(type: .magnify, locationInWindow: pinch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase(of: pinch), magnification: pinch.scale - 1)
+        pinch.scale = 1
+        _ = magnifyGesture(with: event)
+    }
+
+    @objc private func rotated(_ rotation: UIRotationGestureRecognizer) {
+        let event = LoomInputEvent(type: .rotate, locationInWindow: rotation.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase(of: rotation), rotation: Float(-rotation.rotation * 180 / .pi))
+        rotation.rotation = 0
+        _ = rotateGesture(with: event)
+    }
+
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        switch recognizer.state {
+        case .began, .changed:
+            let p = recognizer.location(in: self)
+            withPointerHits(at: p) { hover(at: p) }
+        default:
+            endHover()
+        }
+    }
+
+    private var typesInChild: Bool {
+        guard let first = window?.firstResponder else { return false }
+        return first !== self && first is UIKeyInput
+    }
+
+    public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard !typesInChild else { return super.pressesBegan(presses, with: event) }
+        var passed: Set<UIPress> = []
+        for press in presses {
+            guard let key = keyEvent(press, .keyDown) else {
+                passed.insert(press)
+                continue
+            }
+            keyPressed(key)
+            if passedKey === key { passed.insert(press) }
+            passedKey = nil
+        }
+        if !passed.isEmpty { super.pressesBegan(passed, with: event) }
+    }
+
+    public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let passed = unreleased(presses)
+        if !passed.isEmpty { super.pressesEnded(passed, with: event) }
+    }
+
+    public override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let passed = unreleased(presses)
+        if !passed.isEmpty { super.pressesCancelled(passed, with: event) }
+    }
+
+    private func unreleased(_ presses: Set<UIPress>) -> Set<UIPress> {
+        guard !typesInChild else { return presses }
+        return presses.filter { press in
+            guard let key = keyEvent(press, .keyUp) else { return true }
+            return !keyReleased(key)
+        }
+    }
+
+    func passKeyDown(_ event: LoomInputEvent) {
+        passedKey = event
+    }
+
+    private func keyEvent(_ press: UIPress, _ type: LoomInputEvent.EventType) -> LoomInputEvent? {
+        guard let key = press.key, let code = LoomView.virtualKeyCodes[key.keyCode] else { return nil }
+        return LoomInputEvent(type: type, locationInWindow: .zero, timestamp: press.timestamp, window: window, modifierFlags: LoomInputEvent.ModifierFlags(key.modifierFlags), keyCode: code, characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers)
+    }
+
+    static let virtualKeyCodes: [UIKeyboardHIDUsage: UInt16] = [
+        .keyboardA: 0, .keyboardS: 1, .keyboardD: 2, .keyboardF: 3, .keyboardH: 4, .keyboardG: 5, .keyboardZ: 6, .keyboardX: 7,
+        .keyboardC: 8, .keyboardV: 9, .keyboardB: 11, .keyboardQ: 12, .keyboardW: 13, .keyboardE: 14, .keyboardR: 15,
+        .keyboardY: 16, .keyboardT: 17, .keyboard1: 18, .keyboard2: 19, .keyboard3: 20, .keyboard4: 21, .keyboard6: 22,
+        .keyboard5: 23, .keyboardEqualSign: 24, .keyboard9: 25, .keyboard7: 26, .keyboardHyphen: 27, .keyboard8: 28,
+        .keyboard0: 29, .keyboardCloseBracket: 30, .keyboardO: 31, .keyboardU: 32, .keyboardOpenBracket: 33, .keyboardI: 34,
+        .keyboardP: 35, .keyboardReturnOrEnter: 36, .keyboardL: 37, .keyboardJ: 38, .keyboardQuote: 39, .keyboardK: 40,
+        .keyboardSemicolon: 41, .keyboardBackslash: 42, .keyboardComma: 43, .keyboardSlash: 44, .keyboardN: 45, .keyboardM: 46,
+        .keyboardPeriod: 47, .keyboardTab: 48, .keyboardSpacebar: 49, .keyboardGraveAccentAndTilde: 50,
+        .keyboardDeleteOrBackspace: 51, .keyboardEscape: 53, .keypadPeriod: 65, .keypadAsterisk: 67, .keypadPlus: 69,
+        .keypadNumLock: 71, .keypadSlash: 75, .keypadEnter: 76, .keypadHyphen: 78, .keypadEqualSign: 81, .keypad0: 82,
+        .keypad1: 83, .keypad2: 84, .keypad3: 85, .keypad4: 86, .keypad5: 87, .keypad6: 88, .keypad7: 89, .keypad8: 91,
+        .keypad9: 92, .keyboardF5: 96, .keyboardF6: 97, .keyboardF7: 98, .keyboardF3: 99, .keyboardF8: 100, .keyboardF9: 101,
+        .keyboardF11: 103, .keyboardF13: 105, .keyboardF14: 107, .keyboardF10: 109, .keyboardF12: 111, .keyboardF15: 113,
+        .keyboardHelp: 114, .keyboardHome: 115, .keyboardPageUp: 116, .keyboardDeleteForward: 117, .keyboardF4: 118,
+        .keyboardEnd: 119, .keyboardF2: 120, .keyboardPageDown: 121, .keyboardF1: 122, .keyboardLeftArrow: 123,
+        .keyboardRightArrow: 124, .keyboardDownArrow: 125, .keyboardUpArrow: 126,
+    ]
+
+    func installToggleEscape() {
+        guard toggleEscape == nil, window != nil else { return }
+        toggleEscape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeToggleDrag))
+    }
+
+    func removeToggleEscape() {
+        toggleEscape = nil
+    }
+
+    public override var keyCommands: [UIKeyCommand]? {
+        guard let escape = toggleEscape as? UIKeyCommand else { return super.keyCommands }
+        return (super.keyCommands ?? []) + [escape]
+    }
+
+    @objc private func escapeToggleDrag() {
+        cancelToggleDrag()
+    }
+
+    func forwardPress(_ event: LoomInputEvent, at p: CGPoint, into view: UIView) {
+        guard let target = view.hitTest(view.convert(p, from: self), with: nil), target.canBecomeFirstResponder else { return }
+        target.becomeFirstResponder()
+    }
+
+    func contextEvent(at point: CGPoint, in window: UIWindow) -> LoomInputEvent? {
+        LoomInputEvent(type: .rightMouseDown, locationInWindow: point, timestamp: ProcessInfo.processInfo.systemUptime, window: window)
+    }
+
+    func windowPointerHit(_ target: Element, in press: WindowPointerPress) -> (cursor: CGPoint, local: CGPoint)? {
+        guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
+              !target.style.disabled, let cursor = activeTouch?.location(in: nil) else { return nil }
+        guard pressWindow.hitTest(cursor, with: nil) === self, let local = pressedHit(target, at: convert(cursor, from: nil)) else { return nil }
+        return (cursor, local)
+    }
+
+    func sortSubviews(by ranks: [ObjectIdentifier: Int]) {
+        let ordered = subviews.enumerated().sorted { (ranks[ObjectIdentifier($0.element)] ?? 0, $0.offset) < (ranks[ObjectIdentifier($1.element)] ?? 0, $1.offset) }
+        for (index, item) in ordered.enumerated() where subviews[index] !== item.element {
+            insertSubview(item.element, at: index)
+        }
+    }
+
+    func makeField() -> UITextField {
+        let field = UITextField()
+        field.borderStyle = .none
+        field.backgroundColor = nil
+        field.delegate = self
+        field.addTarget(self, action: #selector(fieldEdited(_:)), for: .editingChanged)
+        return field
+    }
+
+    func reshapeField(_ field: LoomFieldView, multiline: Bool, id: ObjectIdentifier) -> LoomFieldView {
+        guard fallbackSecrets[id] == nil else { return field }
+        let replacement: LoomFieldView = multiline ? makeEditor() : makeField()
+        field.removeFromSuperview()
+        retire(fields.updateValue(replacement, forKey: id))
+        return replacement
+    }
+
+    private func makeEditor() -> LoomMultilineEditor {
+        let editor = LoomMultilineEditor()
+        editor.delegate = self
+        editor.onSubmit = { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            _ = self.submitField(editor)
+        }
+        return editor
+    }
+
+    public func textViewDidChange(_ textView: UITextView) {
+        guard let editor = textView as? LoomMultilineEditor else { return }
+        fieldTextChanged(editor)
+    }
+
+    func identify(_ field: LoomFieldView, _ identifier: String) {
+        field.accessibilityIdentifier = identifier
+    }
+
+    @objc private func fieldEdited(_ field: UITextField) {
+        fieldTextChanged(field)
+    }
+
+    public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        !submitField(textField)
+    }
+}
+#endif

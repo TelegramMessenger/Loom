@@ -71,7 +71,7 @@ extension LoomView {
         return true
     }
 
-    func gestureMagnify(at p: CGPoint, phase: NSEvent.Phase, magnification: CGFloat) -> Bool {
+    func gestureMagnify(at p: CGPoint, phase: LoomInputEvent.Phase, magnification: CGFloat) -> Bool {
         guard runtime.pinchHandlers else { return false }
         let ended = phase == .ended || phase == .cancelled
         if !ended, phase == .began || !magnifyResolved {
@@ -93,7 +93,7 @@ extension LoomView {
         return true
     }
 
-    func gestureRotate(at p: CGPoint, phase: NSEvent.Phase, degrees: CGFloat) -> Bool {
+    func gestureRotate(at p: CGPoint, phase: LoomInputEvent.Phase, degrees: CGFloat) -> Bool {
         guard runtime.pinchHandlers else { return false }
         let ended = phase == .ended || phase == .cancelled
         if !ended, phase == .began || !rotateResolved {
@@ -139,7 +139,7 @@ extension LoomView {
         return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
     }
 
-    func gestureScroll(at p: CGPoint, phase: NSEvent.Phase, momentum: NSEvent.Phase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool = true, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+    func gestureScroll(at p: CGPoint, phase: LoomInputEvent.Phase, momentum: LoomInputEvent.Phase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool = true, modifiers: LoomInputEvent.ModifierFlags = []) -> Bool {
         guard runtime.scrollHandlers else { return false }
         scrollPoint = p
         if !momentum.isEmpty {
@@ -196,7 +196,7 @@ extension LoomView {
         _ = deliverScroll(e, at: scrollPoint, dx: 0, dy: 0, phase: "cancelled", momentum: false, timestamp: ProcessInfo.processInfo.systemUptime, precise: true, modifiers: [])
     }
 
-    private func deliverScroll(_ e: Element, at p: CGPoint, dx: CGFloat, dy: CGFloat, phase: String, momentum: Bool, timestamp: TimeInterval, precise: Bool, modifiers: NSEvent.ModifierFlags) -> Bool {
+    private func deliverScroll(_ e: Element, at p: CGPoint, dx: CGFloat, dy: CGFloat, phase: String, momentum: Bool, timestamp: TimeInterval, precise: Bool, modifiers: LoomInputEvent.ModifierFlags) -> Bool {
         guard let action = e.style.onScroll else { return false }
         let local = localPoint(p, in: e)
         renderer.tracking = true

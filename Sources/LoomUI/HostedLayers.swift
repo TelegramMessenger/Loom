@@ -4,14 +4,14 @@ import LoomCore
 public protocol LoomHostedLayer: AnyObject {
     var layer: CALayer { get }
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme)
-    func hosted(in view: NSView?)
+    func hosted(in view: LoomPlatformView?)
     var playsMedia: Bool { get }
     var playbackVisibleAncestorID: String? { get }
     func setPlayable(_ playable: Bool)
 }
 
 public extension LoomHostedLayer {
-    func hosted(in view: NSView?) {}
+    func hosted(in view: LoomPlatformView?) {}
     var playsMedia: Bool { false }
     var playbackVisibleAncestorID: String? { nil }
     func setPlayable(_ playable: Bool) {}
@@ -182,7 +182,7 @@ extension Renderer {
 
     private func playbackPresentation(for layer: LoomLayer) -> CALayer? {
         guard let element = layer.owner, let host = presentationHost(for: element),
-              let window = (hostView as? NSView)?.window, host.window === window else { return nil }
+              let window = (hostView as? LoomPlatformView)?.window, host.window === window else { return nil }
         return host.layer
     }
 

@@ -16,11 +16,6 @@ enum LoomRasterSpace {
         return space
     }
 
-    static func of(_ window: NSWindow?) -> CGColorSpace {
-        guard let window else { return sRGB }
-        return canonical(window.colorSpace?.cgColorSpace ?? (window.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace)
-    }
-
     static func context(width: Int, height: Int, space: CGColorSpace = sRGB) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
     }

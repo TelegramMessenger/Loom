@@ -1,7 +1,7 @@
 import LoomPlatform
 import LoomCore
 
-public final class LoomInteractionView: NSView {
+public final class LoomInteractionView: LoomPlatformView {
     weak var host: LoomView?
     let elementId: String
 
@@ -9,50 +9,38 @@ public final class LoomInteractionView: NSView {
         self.host = host
         self.elementId = elementId
         super.init(frame: .zero)
-        wantsLayer = true
+        prepare()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override var isFlipped: Bool { true }
-
     public override var isHidden: Bool {
         didSet { if isHidden != oldValue { syncHold() } }
     }
 
-    public override func makeBackingLayer() -> CALayer {
-        let layer = LoomInteractionLayer()
-        layer.onOpacity = { [weak self] in self?.syncHold() }
-        return layer
-    }
-
     fileprivate private(set) var isHeld = false
 
-    private func syncHold() {
-        let hold = isHidden || (layer?.opacity ?? 1) == 0
+    func syncHold() {
+        let hold = isHidden || (backingLayer?.opacity ?? 1) == 0
         guard hold != isHeld, let host else { return }
         isHeld = hold
         host.setInteractionHeld(hold, id: elementId)
     }
-
-    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
-
-    public override func accessibilityIsIgnored() -> Bool { true }
 
     public var elementSnapshot: CGImage? {
         host?.snapshot(id: elementId)
     }
 
     public override func copy() -> Any {
-        let view = NSView(frame: bounds)
+        let view = LoomPlatformView(frame: bounds)
         view.wantsLayer = true
-        view.layer?.contents = elementSnapshot
-        view.layer?.contentsGravity = .resize
-        view.layer?.masksToBounds = true
+        view.backingLayer?.contents = elementSnapshot
+        view.backingLayer?.contentsGravity = .resize
+        view.backingLayer?.masksToBounds = true
         if let host = host, let e = host.element(id: elementId), let layer = e.renderObject as? CALayer {
-            view.layer?.cornerRadius = layer.cornerRadius
+            view.backingLayer?.cornerRadius = layer.cornerRadius
         }
         return view
     }
@@ -67,7 +55,7 @@ final class LoomInteractionLayer: CALayer {
 }
 
 public extension LoomView {
-    func interactionView(id: String) -> NSView? {
+    func interactionView(id: String) -> LoomPlatformView? {
         guard let e = element(id: id) else {
             dropInteractionProxy(id: id)
             return nil
@@ -87,7 +75,7 @@ public extension LoomView {
         }
         if proxy.frame != frame { proxy.frame = frame }
         let cornerRadius = (e.renderObject as? CALayer)?.cornerRadius ?? 0
-        if proxy.layer?.cornerRadius != cornerRadius { proxy.layer?.cornerRadius = cornerRadius }
+        if proxy.backingLayer?.cornerRadius != cornerRadius { proxy.backingLayer?.cornerRadius = cornerRadius }
         if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
         return proxy
     }
@@ -146,7 +134,7 @@ public extension LoomView {
             return (contents as! CGImage)
         }
         let frame = rect(of: e)
-        guard frame.width > 0, frame.height > 0, let root = layer else { return nil }
+        guard frame.width > 0, frame.height > 0, let root = backingLayer else { return nil }
         let scale = window?.backingScaleFactor ?? 2
         let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }

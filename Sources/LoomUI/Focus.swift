@@ -30,13 +30,13 @@ extension LoomView {
     public func moveFocus(forward: Bool) {
         let items = focusables()
         guard !items.isEmpty else { return }
-        var index = items.firstIndex { $0 === focused } ?? (forward ? -1 : items.count)
+        var index = items.firstIndex { $0 === focusedElement } ?? (forward ? -1 : items.count)
         index = (index + (forward ? 1 : -1) + items.count) % items.count
         focus(items[index])
     }
 
     public func focus(_ e: Element?) {
-        focused = e
+        focusedElement = e
         guard let e = e else {
             focusRing.isHidden = true
             return
@@ -54,7 +54,7 @@ extension LoomView {
     }
 
     func revealFocused() {
-        guard let e = focused else { return }
+        guard let e = focusedElement else { return }
         var p = e.layoutParent
         while let x = p, x.kind != .scroll {
             if x.kind == .hscroll {
@@ -81,42 +81,41 @@ extension LoomView {
         CATransaction.commit()
     }
 
-    public func routeGameKey(_ event: NSEvent, down: Bool) {
+    public func routeGameKey(_ event: LoomInputEvent, down: Bool) {
         if down, event.keyCode == 53 { releasePointerLock() }
         if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
         if down {
-            if focusTakesKey(name) { keyDown(with: event) }
+            if focusTakesKey(name) { keyPressed(event) }
             else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) }
         } else {
             _ = handle("keyUp", [.string(name)])
         }
     }
 
-    public override func keyUp(with event: NSEvent) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyUp(self, event: event) }) { return }
-        super.keyUp(with: event)
+    func keyReleased(_ event: LoomInputEvent) -> Bool {
+        !plugins.isEmpty && plugins.contains(where: { $0.keyUp(self, event: event) })
     }
 
-    public override func keyDown(with event: NSEvent) {
+    func keyPressed(_ event: LoomInputEvent) {
         if event.keyCode == 53 { releasePointerLock() }
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
         if routesKeys, let name = LoomView.keyName(event), !focusTakesKey(name), handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) { return }
-        if focused == nil, layerScrollMotion.keyDown(event) { return }
+        if focusedElement == nil, layerScrollMotion.keyDown(event) { return }
         switch event.keyCode {
         case 48:
             moveFocus(forward: !event.modifierFlags.contains(.shift))
         case 49, 36, 76:
-            if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
+            if let e = focusedElement { activate(e, directInput: !event.isARepeat) } else { passKeyDown(event) }
         case 123, 124:
-            if let e = focused, e.kind == .slider {
+            if let e = focusedElement, e.kind == .slider {
                 let step = sliderStep(e)
                 setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (event.keyCode == 124 ? step : -step))))
-            } else { super.keyDown(with: event) }
+            } else { passKeyDown(event) }
         case 53:
             focus(nil)
         default:
-            super.keyDown(with: event)
+            passKeyDown(event)
         }
     }
 }

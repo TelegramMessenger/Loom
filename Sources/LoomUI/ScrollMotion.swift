@@ -57,7 +57,7 @@ extension LoomView {
         a.isAdditive = true
         a.duration = duration
         if !(a is CASpringAnimation) { a.timingFunction = timingFunction }
-        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(window?.screen?.maximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
+        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.screenRate(of: window) ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
         layer.addResidual(a, from: from, to: target)
         layer.navigate(bottom: target >= maxY - 0.5, target: e.scrollOffset.y, duration: duration, timing: timingFunction)
     }

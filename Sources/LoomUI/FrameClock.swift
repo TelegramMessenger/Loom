@@ -15,13 +15,13 @@ final class LoomFrameClock: NSObject {
         }
     }
 
-    weak var view: NSView?
+    weak var view: LoomPlatformView?
     private var subscribers: [Int: Subscriber] = [:]
     private var nextId = 0
     private var link: AnyObject?
     private var timer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
-    private weak var observedWindow: NSWindow?
+    private weak var observedWindow: LoomWindow?
     private weak var animationLayer: CALayer?
     private var animationsPaused = false
     private var batchesFrames = false
@@ -36,7 +36,7 @@ final class LoomFrameClock: NSObject {
     private(set) var frameTarget: CFTimeInterval = 0
     private(set) var framePeriod: CFTimeInterval = 0
 
-    init(view: NSView) {
+    init(view: LoomPlatformView) {
         self.view = view
     }
 
@@ -67,8 +67,7 @@ final class LoomFrameClock: NSObject {
         if (view as? LoomView)?.playbackActive == false { return false }
         if let v = visibilityOverride { return v }
         guard let view = view, let window = view.window else { return false }
-        return (LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible))
-            && !window.isMiniaturized && !view.isHiddenOrHasHiddenAncestor && !view.bounds.isEmpty
+        return LoomFrameClock.shows(window) && !view.isHiddenOrHasHiddenAncestor && !view.bounds.isEmpty
     }
 
     func pauseAnimationsWhenHidden(in layer: CALayer?) {
@@ -108,14 +107,14 @@ final class LoomFrameClock: NSObject {
         refresh()
     }
 
-    private func observe(_ window: NSWindow?) {
+    private func observe(_ window: LoomWindow?) {
         guard window !== observedWindow else { return }
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
         observedWindow = window
         guard let window = window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didChangeScreenNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.refresh() })
+        for (name, object) in LoomFrameClock.visibilityNotifications(of: window) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in self?.refresh() })
         }
     }
 
@@ -128,7 +127,7 @@ final class LoomFrameClock: NSObject {
     private var wantsFast: Bool { subscribers.values.contains { $0.fast } }
 
     private var screenRate: Float {
-        Float(view?.window?.screen?.loomMaximumFramesPerSecond ?? 60)
+        Float(LoomFrameClock.screenRate(of: view?.window) ?? 60)
     }
 
     private var requestedRate: Float {
@@ -204,7 +203,7 @@ final class LoomFrameClock: NSObject {
         pacer.resume(at: CACurrentMediaTime())
         extraWork = 0
         if #available(macOS 14.0, *), let view = view {
-            let link = view.displayLink(target: self, selector: #selector(step(_:)))
+            let link = displayLink(for: view)
             link.add(to: .main, forMode: .common)
             self.link = link
         } else {
@@ -228,7 +227,7 @@ final class LoomFrameClock: NSObject {
     }
 
     @available(macOS 14.0, *)
-    @objc private func step(_ link: CADisplayLink) {
+    @objc func step(_ link: CADisplayLink) {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
         framePeriod = min(max(link.targetTimestamp - link.timestamp, 1.0 / 480), 0.1)
         guard paces || LoomFramePacing.probe != nil else {
@@ -348,7 +347,7 @@ extension LoomView: LoomFrameDriver {
         guard playbackActive else { return false }
         if let clock = frameClock { return clock.isVisible }
         guard let window else { return false }
-        return (LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)) && !window.isMiniaturized && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
+        return LoomFrameClock.shows(window) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
     }
 
     public static var framesIgnoreOcclusion: Bool {

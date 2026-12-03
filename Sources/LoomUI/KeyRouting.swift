@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    public static func keyName(_ event: NSEvent) -> String? {
+    public static func keyName(_ event: LoomInputEvent) -> String? {
         switch event.keyCode {
         case 123: return "left"
         case 124: return "right"
@@ -21,7 +21,7 @@ extension LoomView {
         }
     }
 
-    public static func keyModifiers(_ flags: NSEvent.ModifierFlags) -> Value {
+    public static func keyModifiers(_ flags: LoomInputEvent.ModifierFlags) -> Value {
         var list: [Value] = []
         if flags.contains(.shift) { list.append("shift") }
         if flags.contains(.command) { list.append("cmd") }
@@ -31,7 +31,7 @@ extension LoomView {
     }
 
     func focusTakesKey(_ name: String) -> Bool {
-        guard let e = focused else { return false }
+        guard let e = focusedElement else { return false }
         switch name {
         case "space", "return", "escape": return true
         case "left", "right": return e.kind == .slider

@@ -236,7 +236,7 @@ extension ScrollLayer {
         a.isAdditive = true
         a.fillMode = .both
         a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(NSScreen.main?.loomMaximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
+        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.mainScreenRate ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
         dropTrackingBlend()
         let key = LoomLayerScrolling.glideKey
         content.add(a, forKey: key)
@@ -391,7 +391,7 @@ extension LoomLayerScrollMotion {
 
     func glideFrames(at t: CFTimeInterval) -> LoomGlideFrames {
         if glide.now != nil { return LoomGlideFrames(phase: t, period: LoomGlidePlan.replayFramePeriod) }
-        let rate = view?.window?.screen?.loomMaximumFramesPerSecond ?? NSScreen.main?.loomMaximumFramesPerSecond ?? 60
+        let rate = LoomFrameClock.screenRate(of: view?.window) ?? LoomFrameClock.mainScreenRate ?? 60
         let period = 1 / Double(max(1, rate))
         guard let clock = view?.frameClock, clock.frameTarget > 0 else { return LoomGlideFrames(phase: t, period: period) }
         return LoomGlideFrames(phase: clock.frameTarget, period: period)
