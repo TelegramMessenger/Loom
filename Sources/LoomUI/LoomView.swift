@@ -285,7 +285,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var multilineFields: Set<ObjectIdentifier> = []
     var pressed: Element?
     var pluginTracksPointer = false
+    #if os(macOS)
+    var focusedElement: Element?
+    #else
     public internal(set) var focusedElement: Element?
+    #endif
     let focusRing: CALayer = {
         let l = CALayer()
         l.borderWidth = 2

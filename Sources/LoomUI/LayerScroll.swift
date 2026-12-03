@@ -51,7 +51,7 @@ final class LoomLayerScrollMotion {
     private var framesPrimed = false
     private var lastDirectStep: CFTimeInterval = 0
     weak var latched: Element?
-    private var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
+    private(set) var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
     private weak var hovered: ScrollLayer?
     var pending: Pending?
     private(set) var tracking = false
@@ -75,8 +75,6 @@ final class LoomLayerScrollMotion {
     }
 
     var isMoving: Bool { stopFrames != nil }
-
-    var dragsScroller: Bool { knobDrag != nil }
 
     func state(_ e: Element) -> State {
         let id = ObjectIdentifier(e)

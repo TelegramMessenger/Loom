@@ -1,13 +1,6 @@
 #if os(iOS)
 import LoomPlatform
 
-extension AssistantDropTarget {
-    public var highlightRectInScreen: CGRect? {
-        guard let window, !highlightRectInWindow.isEmpty else { return nil }
-        return window.convert(highlightRectInWindow, to: window.screen.coordinateSpace)
-    }
-}
-
 extension AssistantContextResolver {
     public static func resolve(in window: UIWindow, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
         let content = window.rootViewController?.view
@@ -46,26 +39,6 @@ extension AssistantContextResolver {
             if let target = provider(window, point) {
                 return target
             }
-        }
-        return nil
-    }
-
-    private static func resolveInSubtree(_ view: UIView, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
-        guard !view.isHidden, view.alpha > 0.01 else { return nil }
-        let local = view.convert(point, from: nil)
-        guard view.bounds.contains(local) else { return nil }
-        for child in view.subviews.reversed() {
-            if let found = resolveInSubtree(child, atWindowPoint: point) {
-                return found
-            }
-        }
-        if let provider = view as? AssistantContextProviding,
-           let target = provider.assistantContextTarget(atWindowPoint: point) {
-            return target
-        }
-        if let attached = view.assistantContextProvider,
-           let target = attached.assistantContextTarget(atWindowPoint: point) {
-            return target
         }
         return nil
     }
