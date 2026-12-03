@@ -22,5 +22,6 @@ extension UIColor {
 
 extension CGColor {
     package static let clear = CGColor(gray: 0, alpha: 0)
+    package static let black = CGColor(gray: 0, alpha: 1)
 }
 #endif
