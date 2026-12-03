@@ -66,6 +66,7 @@ Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` bui
 - Documents with plugins, or with an open swipe reveal, get presses without the scroll delay, because plugins have no side-effect-free hit query.
 - iOS does not report an ancestor becoming hidden, so a LoomView under a newly hidden container stops its clock and timers at the next layout; it restarts at once when the container is shown again.
 - Loom2D's physics `drop` uses the default `mouseCancelled` and still commits on a cancelled touch.
+- In a full `Loom-iOS` run on the simulator, one of `LoomAudioTests`' volume or pan ratio checks (`testSetChangesLoopVolume`, `testPanAndVolume`) failed in each of two runs; the suite passes on its own and after the UIKit and glTF suites. The cause is not known yet. The same tests pass on macOS.
 - Pinch together with scrolling, recognizer ordering for the held press, menus, drag and drop, and the time picker's size were checked by type and review, not driven by tests.
 
 ### macOS only
