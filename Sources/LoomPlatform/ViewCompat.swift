@@ -51,6 +51,18 @@ extension UIView {
         return visible.isNull ? .zero : visible
     }
 
+    package func setFrameOrigin(_ origin: CGPoint) {
+        frame.origin = origin
+    }
+
+    package func setFrameSize(_ size: CGSize) {
+        frame.size = size
+    }
+
+    package func setBoundsOrigin(_ origin: CGPoint) {
+        bounds.origin = origin
+    }
+
     package func layoutSubtreeIfNeeded() {
         layoutIfNeeded()
     }

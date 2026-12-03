@@ -4,8 +4,6 @@ import LoomPlatform
 extension LoomAttributedText {
     var scale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
 
-    func setFrameSize(_ newSize: CGSize) { frame.size = newSize }
-
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshFontSmoothing()

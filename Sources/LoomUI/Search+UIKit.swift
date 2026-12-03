@@ -54,8 +54,6 @@ public final class LoomSearchView: UIView, UITextFieldDelegate {
 
     var scale: CGFloat { window?.backingScaleFactor ?? UIScreen.main.scale }
 
-    var backingLayer: CALayer? { layer }
-
     func styleInput() {
         input?.textColor = style.textColor
         input?.tintColor = style.textColor

@@ -55,12 +55,6 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
 
     var scale: CGFloat { window?.backingScaleFactor ?? UIScreen.main.scale }
 
-    var backingLayer: CALayer? { layer }
-
-    func setFrameSize(_ newSize: CGSize) { frame.size = newSize }
-
-    func setBoundsOrigin(_ newOrigin: CGPoint) { bounds.origin = newOrigin }
-
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard previousTraitCollection?.displayScale != traitCollection.displayScale else { return }
