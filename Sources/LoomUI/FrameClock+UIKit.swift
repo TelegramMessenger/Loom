@@ -7,7 +7,7 @@ extension LoomFrameClock {
     }
 
     static func shows(_ window: UIWindow) -> Bool {
-        let foreground = window.windowScene.map { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive } ?? true
+        let foreground = window.windowScene?.isInForeground ?? true
         return (assumeVisible || foreground) && !window.isHidden
     }
 
@@ -19,6 +19,12 @@ extension LoomFrameClock {
 
     func displayLink(for view: UIView) -> CADisplayLink {
         view.window?.screen.displayLink(withTarget: self, selector: #selector(step(_:))) ?? CADisplayLink(target: self, selector: #selector(step(_:)))
+    }
+}
+
+extension UIScene {
+    var isInForeground: Bool {
+        activationState == .foregroundActive || activationState == .foregroundInactive
     }
 }
 #endif

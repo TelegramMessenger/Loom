@@ -3,8 +3,7 @@ import LoomPlatform
 
 extension LoomSpriteView {
     var windowVisible: Bool {
-        guard let scene = window?.windowScene else { return false }
-        return scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
+        window?.windowScene?.isInForeground == true
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {

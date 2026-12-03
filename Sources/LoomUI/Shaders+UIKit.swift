@@ -19,8 +19,7 @@ extension LoomShaderTicker {
     static let displayOptionsDidChangeNotification = UIAccessibility.reduceMotionStatusDidChangeNotification
 
     static func isOnScreen(_ window: UIWindow) -> Bool {
-        guard !window.isHidden, let state = window.windowScene?.activationState else { return false }
-        return state == .foregroundActive || state == .foregroundInactive
+        !window.isHidden && window.windowScene?.isInForeground == true
     }
 
     func start() {
