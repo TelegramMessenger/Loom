@@ -165,6 +165,9 @@ public final class LoomModalView: LoomPlatformView {
     var monitor: Any?
     var removeWindowEscapeHandler: (() -> Void)?
     var windowCloseObserver: NSObjectProtocol?
+    #if os(iOS)
+    weak var restoredResponder: UIResponder?
+    #endif
     private var morphSource: (() -> LoomPlatformView?)?
     private var morph: LoomModalMorph?
     private weak var heldSource: LoomPlatformView?

@@ -29,13 +29,34 @@ extension LoomModalView {
         UIAccessibility.post(notification: .screenChanged, argument: nil)
     }
 
+    private static let modifierKeys: Set<UIKeyboardHIDUsage> = [.keyboardLeftShift, .keyboardRightShift, .keyboardLeftControl, .keyboardRightControl, .keyboardLeftAlt, .keyboardRightAlt, .keyboardLeftGUI, .keyboardRightGUI, .keyboardCapsLock]
+
     public override var frame: CGRect {
         get { super.frame }
-        set {
-            let oldSize = bounds.size
-            super.frame = newValue
-            if bounds.size != oldSize { didResize(from: oldSize) }
+        set { resizing { super.frame = newValue } }
+    }
+
+    public override var bounds: CGRect {
+        get { super.bounds }
+        set { resizing { super.bounds = newValue } }
+    }
+
+    private func resizing(_ apply: () -> Void) {
+        let oldSize = bounds.size
+        apply()
+        if bounds.size != oldSize { didResize(from: oldSize) }
+    }
+
+    public override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if let newWindow, window == nil, !isClosing {
+            restoredResponder = newWindow.firstResponder
         }
+    }
+
+    private func ownsResponder(_ responder: UIResponder?) -> Bool {
+        guard let view = responder as? UIView else { return false }
+        return view.isDescendant(of: self) || view.isDescendant(of: content)
     }
 
     @discardableResult
@@ -80,7 +101,7 @@ extension LoomModalView {
             removeWindowEscapeHandler = removeHandler
             return
         }
-        becomeFirstResponder()
+        if !ownsResponder(window.firstResponder) { becomeFirstResponder() }
     }
 
     func removeEventHandlers() {
@@ -94,7 +115,14 @@ extension LoomModalView {
             NotificationCenter.default.removeObserver(windowCloseObserver)
             self.windowCloseObserver = nil
         }
-        if isFirstResponder { resignFirstResponder() }
+        let restored = restoredResponder
+        restoredResponder = nil
+        guard let window, ownsResponder(window.firstResponder) else { return }
+        if let restored, (restored as? UIView)?.window === window || (restored as? UIViewController)?.viewIfLoaded?.window === window {
+            restored.becomeFirstResponder()
+        } else {
+            window.firstResponder?.resignFirstResponder()
+        }
     }
 
     public override var canBecomeFirstResponder: Bool { true }
@@ -104,7 +132,7 @@ extension LoomModalView {
             return super.pressesBegan(presses, with: event)
         }
         if options.contains(.redirectMouseAfterClosing) {
-            close()
+            if presses.contains(where: { $0.key.map { !Self.modifierKeys.contains($0.keyCode) } ?? false }) { close() }
             super.pressesBegan(presses, with: event)
         } else if key.keyCode == .keyboardEscape {
             handleEscape()

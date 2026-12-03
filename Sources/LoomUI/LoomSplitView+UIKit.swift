@@ -7,19 +7,6 @@ extension LoomSplitSidebarSide {
     }
 }
 
-public protocol LoomSplitViewDelegate: AnyObject {
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
-    func splitViewIsCanMinimisize() -> Bool
-    func splitViewShouldResize(at point: CGPoint)
-    func splitViewDidEndResize()
-}
-
-public extension LoomSplitViewDelegate {
-    func splitViewIsCanMinimisize() -> Bool { false }
-    func splitViewShouldResize(at point: CGPoint) {}
-    func splitViewDidEndResize() {}
-}
-
 extension LoomSplitBackdrop {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         pressed = true
@@ -46,7 +33,16 @@ extension LoomSplitView: UIPointerInteractionDelegate {
 
     public override var frame: CGRect {
         get { super.frame }
-        set { super.frame = CGRect(origin: newValue.origin, size: CGSize(width: Swift.max(0, newValue.size.width), height: Swift.max(0, newValue.size.height))) }
+        set { super.frame = Self.clamped(newValue) }
+    }
+
+    public override var bounds: CGRect {
+        get { super.bounds }
+        set { super.bounds = Self.clamped(newValue) }
+    }
+
+    private static func clamped(_ rect: CGRect) -> CGRect {
+        CGRect(origin: rect.origin, size: CGSize(width: Swift.max(0, rect.size.width), height: Swift.max(0, rect.size.height)))
     }
 
     public override func didMoveToWindow() {

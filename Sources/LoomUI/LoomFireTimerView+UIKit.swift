@@ -15,11 +15,21 @@ extension LoomFireTimerView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         layoutTimer()
+        refreshVisibilityIfChanged()
     }
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         moveTimerToWindow()
+    }
+
+    public override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        refreshVisibilityIfChanged()
+    }
+
+    private func refreshVisibilityIfChanged() {
+        if timer.visible != isShown { refreshVisibility() }
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

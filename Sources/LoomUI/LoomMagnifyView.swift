@@ -14,6 +14,9 @@ public final class LoomMagnifyView: LoomPlatformView {
     private var pendingSmart: DispatchWorkItem?
     private var lastMagnify: CGFloat = 1
     private var lastSmart: CGSize?
+    #if os(iOS)
+    var gesturesInstalled = false
+    #endif
 
     public var contentSize: CGSize {
         didSet {

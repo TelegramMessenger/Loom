@@ -5,6 +5,7 @@ extension LoomNavigationView {
     typealias PageLayerView = UIView
 
     private static let swipeCommitVelocity: CGFloat = 600
+    private static let swipeEdgeWidth: CGFloat = 24
 
     public override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
@@ -29,8 +30,9 @@ extension LoomNavigationView {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
         let velocity = pan.velocity(in: self)
-        guard interactivePop, pages.count > 1, velocity.x > abs(velocity.y) else { return false }
-        return shouldBeginSwipe?(pan.location(in: self)) ?? true
+        let location = pan.location(in: self)
+        guard interactivePop, pages.count > 1, velocity.x > abs(velocity.y), location.x - pan.translation(in: self).x <= Self.swipeEdgeWidth else { return false }
+        return shouldBeginSwipe?(location) ?? true
     }
 
     func removeSwipeMonitor() {
@@ -47,7 +49,8 @@ extension LoomNavigationView {
         case .changed:
             updateInteractivePop(delta: pan.translation(in: self).x)
         case .ended:
-            endInteractivePop(commit: pan.velocity(in: self).x > Self.swipeCommitVelocity ? true : nil)
+            let velocity = pan.velocity(in: self).x
+            endInteractivePop(commit: abs(velocity) > Self.swipeCommitVelocity ? velocity > 0 : nil)
         default:
             endInteractivePop(commit: false)
         }

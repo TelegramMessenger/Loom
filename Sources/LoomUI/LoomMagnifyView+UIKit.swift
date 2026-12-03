@@ -14,11 +14,18 @@ extension LoomMagnifyView {
 
     public override var frame: CGRect {
         get { super.frame }
-        set {
-            let oldSize = bounds.size
-            super.frame = newValue
-            if bounds.size != oldSize { updateLayout(size: frame.size, animated: false) }
-        }
+        set { resizing { super.frame = newValue } }
+    }
+
+    public override var bounds: CGRect {
+        get { super.bounds }
+        set { resizing { super.bounds = newValue } }
+    }
+
+    private func resizing(_ apply: () -> Void) {
+        let oldSize = bounds.size
+        apply()
+        if bounds.size != oldSize { updateLayout(size: frame.size, animated: false) }
     }
 
     public override func willMove(toWindow newWindow: UIWindow?) {
@@ -28,9 +35,12 @@ extension LoomMagnifyView {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, gestureRecognizers?.isEmpty ?? true else { return }
+        guard window != nil, !gesturesInstalled else { return }
+        gesturesInstalled = true
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
+        doubleTap.delaysTouchesEnded = false
+        doubleTap.cancelsTouchesInView = false
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:))))
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:))))
         addGestureRecognizer(doubleTap)

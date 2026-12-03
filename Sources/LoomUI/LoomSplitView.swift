@@ -59,6 +59,22 @@ public extension LoomSplitPane {
     func splitPaneDismissOverlay() {}
 }
 
+public protocol LoomSplitViewDelegate: AnyObject {
+    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
+    func splitViewIsCanMinimisize() -> Bool
+    func splitViewShouldResize(at point: CGPoint)
+    #if os(macOS)
+    func splitResizeCursor(at point: CGPoint) -> NSCursor?
+    #endif
+    func splitViewDidEndResize()
+}
+
+public extension LoomSplitViewDelegate {
+    func splitViewIsCanMinimisize() -> Bool { false }
+    func splitViewShouldResize(at point: CGPoint) {}
+    func splitViewDidEndResize() {}
+}
+
 public protocol LoomSplitTrailingOwner: AnyObject {
     var splitOwnerIsCovered: Bool { get }
     var splitOwnerNavigationMinY: CGFloat { get }

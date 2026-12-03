@@ -7,19 +7,8 @@ extension LoomSplitSidebarSide {
     }
 }
 
-public protocol LoomSplitViewDelegate: AnyObject {
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
-    func splitViewIsCanMinimisize() -> Bool
-    func splitViewShouldResize(at point: CGPoint)
-    func splitResizeCursor(at point: CGPoint) -> NSCursor?
-    func splitViewDidEndResize()
-}
-
 public extension LoomSplitViewDelegate {
-    func splitViewIsCanMinimisize() -> Bool { false }
-    func splitViewShouldResize(at point: CGPoint) {}
     func splitResizeCursor(at point: CGPoint) -> NSCursor? { nil }
-    func splitViewDidEndResize() {}
 }
 
 extension LoomSplitBackdrop {

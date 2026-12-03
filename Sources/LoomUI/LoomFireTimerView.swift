@@ -23,11 +23,9 @@ public final class LoomFireTimerView: LoomPlatformView {
 
     public override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
-        #if os(macOS)
         wantsLayer = true
-        #endif
         timer.frame = bounds
-        hostLayer?.addSublayer(timer)
+        backingLayer?.addSublayer(timer)
     }
 
     required init?(coder: NSCoder) {
@@ -78,10 +76,10 @@ public final class LoomFireTimerView: LoomPlatformView {
 
     var isCounting: Bool { valueTimer != nil }
 
-    private var hostLayer: CALayer? { layer }
+    var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
 
     func refreshVisibility() {
-        timer.visible = window != nil && !isHiddenOrHasHiddenAncestor
+        timer.visible = isShown
         refreshValues()
     }
 

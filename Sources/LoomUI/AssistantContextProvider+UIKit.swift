@@ -11,26 +11,24 @@ extension AssistantDropTarget {
 extension AssistantContextResolver {
     public static func resolve(in window: UIWindow, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
         let content = window.rootViewController?.view
-        if let content {
-            var current = content.hitTest(content.convert(point, from: nil), with: nil)
-            while let view = current {
-                if let provider = view as? AssistantContextProviding,
-                   let target = provider.assistantContextTarget(atWindowPoint: point) {
-                    return target
-                }
-                if let attached = view.assistantContextProvider,
-                   let target = attached.assistantContextTarget(atWindowPoint: point) {
-                    return target
-                }
-                if let responder = view.next as? AssistantContextProviding,
-                   let target = responder.assistantContextTarget(atWindowPoint: point) {
-                    return target
-                }
-                current = view.superview
-            }
-            if let target = resolveInSubtree(content, atWindowPoint: point) {
+        var current = window.hitTest(point, with: nil)
+        while let view = current {
+            if let provider = view as? AssistantContextProviding,
+               let target = provider.assistantContextTarget(atWindowPoint: point) {
                 return target
             }
+            if let attached = view.assistantContextProvider,
+               let target = attached.assistantContextTarget(atWindowPoint: point) {
+                return target
+            }
+            if let responder = view.next as? AssistantContextProviding,
+               let target = responder.assistantContextTarget(atWindowPoint: point) {
+                return target
+            }
+            current = view.superview
+        }
+        if let content, let target = resolveInSubtree(content, atWindowPoint: point) {
+            return target
         }
         if let provider = window as? AssistantContextProviding,
            let target = provider.assistantContextTarget(atWindowPoint: point) {
