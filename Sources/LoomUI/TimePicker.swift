@@ -65,7 +65,6 @@ final class LoomTimePickerControl: LoomNativeTextInput {
     var onSubmit: ((String) -> Void)?
 
     var view: LoomPlatformView { picker }
-    var responder: LoomResponder? { picker }
 
     init(_ element: Element, theme: LoomTheme, names: LoomTimePickerView.Names, changed: @escaping (Value) -> Void) {
         self.changed = changed

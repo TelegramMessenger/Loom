@@ -233,6 +233,10 @@ public final class LoomTimePickerView: NSView {
     public override func accessibilityChildren() -> [Any]? { axFields }
 }
 
+extension LoomTimePickerControl {
+    var responder: LoomResponder? { picker }
+}
+
 final class LoomTimePickerPad: NSView {
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

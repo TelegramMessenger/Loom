@@ -70,4 +70,8 @@ public final class LoomTimePickerView: UIView {
         onChange?(value)
     }
 }
+
+extension LoomTimePickerControl {
+    var responder: LoomResponder? { nil }
+}
 #endif

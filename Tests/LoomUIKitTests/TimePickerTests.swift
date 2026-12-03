@@ -55,6 +55,25 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "changes")?.asInt, 1)
     }
 
+    func testThePickerTakesNoKeyboardFocusFromTheFields() throws {
+        let host = try LoomHost("""
+        state alarm = ["hours": 9, "minutes": 30]
+        state name = ""
+        VStack {
+            TimePicker(time: alarm).id("time")
+            TextField("Name", text: $name).frame(width: 200, height: 30)
+        }
+        """)
+        host.window.makeKeyAndVisible()
+        defer { host.window.isHidden = true }
+        let field = try XCTUnwrap(host.view.firstTextInputResponder() as? UITextField)
+        XCTAssertTrue(field.becomeFirstResponder())
+        host.view.focus(try XCTUnwrap(host.view.element(id: "time")))
+        XCTAssertTrue(host.view.isFirstResponder)
+        XCTAssertFalse(field.isFirstResponder)
+        XCTAssertNil(host.view.textInputResponder(id: "time"))
+    }
+
     func testThePickerFillsItsSlot() throws {
         let host = try LoomHost(Self.alarm)
         let picker = try picker(host)
