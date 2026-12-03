@@ -25,7 +25,8 @@ extension LoomSectionView {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
         let velocity = pan.velocity(in: self)
-        return abs(velocity.x) > abs(velocity.y)
+        let delta = LoomNavigationView.isScrollInverted ? velocity.x : -velocity.x
+        return abs(velocity.x) > abs(velocity.y) && canBeginPaging(towards: delta, at: pan.location(in: self))
     }
 
     func removeScrollMonitor() {

@@ -136,9 +136,12 @@ public final class LoomSectionView: LoomPlatformView {
 
     private func canBeginPaging(towards delta: CGFloat, event: LoomInputEvent) -> Bool {
         guard let window else { return false }
+        return canBeginPaging(towards: delta, at: pagingLocation(of: event, in: window))
+    }
+
+    func canBeginPaging(towards delta: CGFloat, at p: CGPoint) -> Bool {
         let neighbor = delta > 0 ? selectedIndex - 1 : selectedIndex + 1
         guard pages.indices.contains(neighbor) else { return false }
-        let p = pagingLocation(of: event, in: window)
         guard bounds.contains(p) else { return false }
         return canPage?(p) ?? true
     }

@@ -12,9 +12,13 @@ extension LoomMagnifyView {
         }
     }
 
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        updateLayout(size: frame.size, animated: false)
+    public override var frame: CGRect {
+        get { super.frame }
+        set {
+            let oldSize = bounds.size
+            super.frame = newValue
+            if bounds.size != oldSize { updateLayout(size: frame.size, animated: false) }
+        }
     }
 
     public override func willMove(toWindow newWindow: UIWindow?) {
