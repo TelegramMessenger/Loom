@@ -16,5 +16,11 @@ extension UIColor {
     package static var linkColor: UIColor { .link }
     package static var selectedTextBackgroundColor: UIColor { UIColor.systemBlue.withAlphaComponent(0.3) }
     package static var controlAccentColor: UIColor { .systemBlue }
+
+    package var alphaComponent: CGFloat { cgColor.alpha }
+}
+
+extension CGColor {
+    package static let clear = CGColor(gray: 0, alpha: 0)
 }
 #endif
