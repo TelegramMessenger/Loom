@@ -290,7 +290,7 @@ public final class LoomAudioSession {
             attached = true
             applyVolumes()
         }
-        return engine.ensureRunning()
+        return engine.offline || engine.ensureRunning()
     }
 
     private func linkEffects() {
@@ -462,7 +462,7 @@ public final class LoomAudioSession {
             v.player.scheduleBuffer(clip.stereo(), at: nil, options: options, completionHandler: nil)
         }
         place(v)
-        if !paused { v.player.play() }
+        if !paused, engine.ensureRunning() { v.player.play() }
         stats.plays += 1
         return true
     }
@@ -679,7 +679,7 @@ public final class LoomAudioSession {
             incoming.player.volume = 0
             musicFade = (now, fade, from, to)
         }
-        if !paused { incoming.player.play() }
+        if !paused, engine.ensureRunning() { incoming.player.play() }
     }
 
     public func stopMusic(fade: Double = 1) {
