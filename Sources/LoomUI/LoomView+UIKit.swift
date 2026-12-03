@@ -536,9 +536,13 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             if LoomView.modifierKeys[key.keyCode] != nil {
                 modifierKeyChanged(key.keyCode, down: down, flags: key.modifierFlags)
             } else if down {
-                heldModifierKeys = heldModifierKeys.filter { key.modifierFlags.contains(LoomView.modifierKeys[$0] ?? []) }
+                keepHeldModifiers(in: key.modifierFlags)
             }
         }
+    }
+
+    func keepHeldModifiers(in flags: UIKeyModifierFlags) {
+        heldModifierKeys = heldModifierKeys.filter { flags.contains(LoomView.modifierKeys[$0] ?? []) }
     }
 
     func modifierKeyChanged(_ code: UIKeyboardHIDUsage, down: Bool, flags: UIKeyModifierFlags) {

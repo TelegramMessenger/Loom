@@ -115,6 +115,15 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(recorder.modifiers, [[.shift], [.shift, .control], [.shift]])
     }
 
+    func testAKeyPressDropsAHeldModifierWhoseReleaseWasMissed() {
+        host.view.modifierKeyChanged(.keyboardLeftShift, down: true, flags: [.shift])
+        host.view.keepHeldModifiers(in: [])
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        host.view.modifierKeyChanged(.keyboardLeftControl, down: true, flags: [])
+        fireNext()
+        XCTAssertEqual(recorder.modifiers, [[], [.control]])
+    }
+
     func testAKeyTheDocumentPassesOnDoesNotRepeat() {
         recorder.takesKeys = false
         XCTAssertFalse(host.view.keyPressBegan(key(.keyDown, 0)))
