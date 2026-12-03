@@ -137,7 +137,7 @@ enum ChartTextCache {
         let f = font(size: size, weight: weight, rounded: rounded)
         let attr = NSAttributedString(string: text, attributes: [
             .font: f,
-            .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.labelColor,
+            .foregroundColor: LoomColor.loom(cgColor: color) ?? LoomColor.labelColor,
         ])
         let line = CTLineCreateWithAttributedString(attr)
         var ascent: CGFloat = 0

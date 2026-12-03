@@ -2058,9 +2058,9 @@ public final class TextSystem: TextMeasurer {
             if !md.links.isEmpty || (k.boldInk != nil && !md.bold.isEmpty) {
                 let all = NSRange(location: 0, length: rich.length)
                 rich.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-                rich.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
+                rich.addAttribute(.foregroundColor, value: LoomColor.loom(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
                 rich.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
-                let link = LoomColor(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor
+                let link = LoomColor.loom(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor
                 if let boldInk = k.boldInk, let color = LoomColor.loom(cgColor: theme.color(boldInk, default: "text")) {
                     let index = TextSystem.ink(boldInk, "text", &inks)
                     for r in md.bold {
@@ -2279,7 +2279,7 @@ public final class TextSystem: TextMeasurer {
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         if colored {
             out.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-            out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
+            out.addAttribute(.foregroundColor, value: LoomColor.loom(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
             out.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
         }
         for run in rich.runs where NSMaxRange(run.range) <= out.length {
@@ -2310,10 +2310,10 @@ public final class TextSystem: TextMeasurer {
                 out.addAttribute(.foregroundColor, value: LoomColor.clear, range: run.range)
                 out.removeAttribute(TextBox.inkKey, range: run.range)
             } else if let c = run.color {
-                out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(c, default: "text")) ?? LoomColor.textColor, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor.loom(cgColor: theme.color(c, default: "text")) ?? LoomColor.textColor, range: run.range)
                 out.addAttribute(TextBox.inkKey, value: TextSystem.ink(c, "text", &inks), range: run.range)
             } else if run.link != nil {
-                out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor.loom(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor, range: run.range)
                 out.addAttribute(TextBox.inkKey, value: TextSystem.ink(.token("link"), "accent", &inks), range: run.range)
             }
             if run.strike { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: run.range) }

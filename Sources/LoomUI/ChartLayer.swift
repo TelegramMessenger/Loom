@@ -1464,7 +1464,7 @@ final class ChartLayer: LoomLayer {
         func drawText(_ s: String, font: LoomFont, color: CGColor, x: CGFloat, y: CGFloat) {
             let attr = NSAttributedString(string: s, attributes: [
                 .font: font,
-                .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.labelColor,
+                .foregroundColor: LoomColor.loom(cgColor: color) ?? LoomColor.labelColor,
             ])
             let line = CTLineCreateWithAttributedString(attr)
             ctx.saveGState()

@@ -85,7 +85,7 @@ final class PieChartLayer: LoomLayer {
             if stroke.lineWidth != strokeWidth { stroke.lineWidth = strokeWidth }
             if color != c {
                 color = c
-                let normal = LoomColor(cgColor: c) ?? .white
+                let normal = LoomColor.loom(cgColor: c) ?? .white
                 let device = normal.loomDeviceRGB ?? normal
                 var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
                 device.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
@@ -892,7 +892,7 @@ enum PieChartText {
                 let size = CGFloat(run.size ?? 13)
                 let weight = LoomTheme.weight(run.weight ?? "regular")
                 let color = theme.color(run.color, default: "text")
-                out.append(NSAttributedString(string: text, attributes: [.font: LoomFont.systemFont(ofSize: size, weight: weight), .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.textColor]))
+                out.append(NSAttributedString(string: text, attributes: [.font: LoomFont.systemFont(ofSize: size, weight: weight), .foregroundColor: LoomColor.loom(cgColor: color) ?? LoomColor.textColor]))
             }
             return out.length > 0 ? out : nil
         }
@@ -909,7 +909,7 @@ enum PieChartText {
             let size = CGFloat(r["size"]?.asDouble ?? 13)
             let weight = LoomTheme.weight(r["weight"]?.asString ?? "regular")
             let color = theme.color(r["color"].flatMap { ColorRef($0) }, default: "text")
-            out.append(NSAttributedString(string: text, attributes: [.font: LoomFont.systemFont(ofSize: size, weight: weight), .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.textColor]))
+            out.append(NSAttributedString(string: text, attributes: [.font: LoomFont.systemFont(ofSize: size, weight: weight), .foregroundColor: LoomColor.loom(cgColor: color) ?? LoomColor.textColor]))
         }
         return out.length > 0 ? out : nil
     }

@@ -108,7 +108,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomTokenizedView.Style {
-        func color(_ c: CGColor) -> LoomColor { LoomColor(cgColor: c) ?? .textColor }
+        func color(_ c: CGColor) -> LoomColor { LoomColor.loom(cgColor: c) ?? .textColor }
         let clearColor = color(key.accentText).withAlphaComponent(0.7)
         let themeImage = theme.images?("icon.searchClear")
         let imageScale = themeImage != nil ? theme.resolvedImageScale(fallback: 2) : 2
