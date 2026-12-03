@@ -648,7 +648,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
         guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }
-        let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = LoomScenePlugin.backingScale(of: view)
         let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes)
         guard dimensions.width > 0, dimensions.height > 0 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(dimensions.width), height: Int(dimensions.height), mipmapped: false)
@@ -675,7 +675,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if usesPanels { placePanels() }
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
-        let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = LoomScenePlugin.backingScale(of: view)
         guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }
@@ -761,7 +761,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return (o, d / l)
     }
 
-    public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
         if handlers.contains("key"), view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
@@ -799,11 +799,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func r3(_ v: Float) -> Value { .double((Double(v) * 1000).rounded() / 1000) }
 
-    static func keyName(_ event: NSEvent) -> String {
+    static func keyName(_ event: LoomInputEvent) -> String {
         LoomPlugins.keyName(event)
     }
 
-    public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
         guard handlers.contains("key") else { return false }
         if event.isARepeat { return true }
@@ -813,7 +813,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return true
     }
 
-    public func keyUp(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         if keyParameters >= 2 { _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(false)]) }

@@ -839,7 +839,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return contentPoint(CGPoint(x: q.x - l.bounds.minX, y: q.y - l.bounds.minY))
     }
 
-    public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
         guard let q = local(p, view) else { return false }
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         let wp = V2(Float(q.x), Float(q.y)) / config.scale
@@ -1422,7 +1422,7 @@ extension LoomPhysicsPlugin {
 
     // MARK: keys
 
-    static func keyName(_ event: NSEvent) -> String {
+    static func keyName(_ event: LoomInputEvent) -> String {
         LoomPlugins.keyName(event)
     }
 
@@ -1431,7 +1431,7 @@ extension LoomPhysicsPlugin {
 
     var drivesKeys: Bool { game.controllers.contains { $0.keys } }
 
-    public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
         let driving = drivesKeys
         guard handlers.contains("key") || handlers.contains("keyUp") || driving else { return false }
@@ -1447,7 +1447,7 @@ extension LoomPhysicsPlugin {
         return true
     }
 
-    public func keyUp(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         let name = LoomPhysicsPlugin.keyName(event)
