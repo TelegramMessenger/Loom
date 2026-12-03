@@ -42,10 +42,11 @@ public final class LoomMenuPresenter {
     }
 
     private func present(_ presentation: LoomMenuPresentation, show: () -> Void) {
-        registerShown()
         if let morphOwner { LoomModalMorphContext.registerOwner(morphOwner) }
         self.presentation = presentation
         show()
+        guard self.presentation === presentation else { return }
+        registerShown()
         onShow?()
     }
 

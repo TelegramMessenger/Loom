@@ -159,6 +159,21 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(LoomMenuPresenter.isShown)
     }
 
+    func testASheetWithNoControllerToPresentFromClosesWithoutShowing() throws {
+        let host = try LoomHost(Self.document)
+        defer { host.window.isHidden = true }
+        XCTAssertNil(host.window.rootViewController)
+        let presenter = LoomMenuPresenter(entries: Self.entries)
+        var events: [String] = []
+        presenter.onShow = { events.append("show") }
+        presenter.onClose = { events.append("close") }
+        presenter.showSheet(from: host.view, at: try center(host, "row"))
+        XCTAssertEqual(events, ["close"])
+        XCTAssertTrue(presenter.isClosed)
+        XCTAssertNil(presenter.presentation)
+        XCTAssertFalse(LoomMenuPresenter.shown.contains { $0.presenter === presenter })
+    }
+
     func testUpdatingTheEntriesRebuildsTheMenu() throws {
         let host = try LoomHost(Self.document)
         let source = NSObject()
