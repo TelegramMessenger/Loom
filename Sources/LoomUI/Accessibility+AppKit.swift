@@ -38,13 +38,23 @@ extension LoomAccessibilityElement {
 
     override func accessibilityFrame() -> CGRect { screenFrame }
 
+    func hitTestFrame() -> CGRect {
+        guard mountedRowProxy != false, let view = view, let element = element, isCurrentLink(element) else { return .zero }
+        return view.screenFrame(element, clipped: true, relativeRect: linkRect(in: view, element: element))
+    }
+
     override func accessibilityChildren() -> [Any]? { childElements }
 
     override func setAccessibilityFocused(_ focused: Bool) {
         let rowProxy = mountedRowProxy
         guard rowProxy != false else { return }
         super.setAccessibilityFocused(focused)
-        if focused { focusMoved(rowProxy: rowProxy) }
+        guard focused, !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
+        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
+            view.focus(element)
+            return
+        }
+        revealFocused(rowProxy: rowProxy)
     }
 
     override func accessibilityPerformPress() -> Bool { press() }

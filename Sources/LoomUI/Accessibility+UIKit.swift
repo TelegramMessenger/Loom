@@ -47,7 +47,7 @@ extension LoomAccessibilityElement {
         get {
             guard let info, !LoomView.isState(info.role) else { return nil }
             switch info.value {
-            case let text as String: return text
+            case let text as String: return text == label ? nil : text
             case let number as NSNumber: return NumberFormatter.localizedString(from: number, number: .decimal)
             default: return nil
             }
@@ -87,12 +87,13 @@ extension LoomAccessibilityElement {
     override func accessibilityElementDidBecomeFocused() {
         let rowProxy = mountedRowProxy
         guard rowProxy != false else { return }
-        focusMoved(rowProxy: rowProxy)
+        revealFocused(rowProxy: rowProxy)
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        guard scrollArea, view != nil, element != nil, direction == .up || direction == .down else { return false }
+        guard scrollArea, let view, element != nil, direction == .up || direction == .down else { return false }
         scrollPage(down: direction == .up)
+        view.postAccessibilityLayoutChange()
         return true
     }
 

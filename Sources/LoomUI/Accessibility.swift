@@ -48,7 +48,7 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
         return policy.id == id && matchesRowProxyModel(model, id: id)
     }
 
-    private func isCurrentLink(_ element: Element) -> Bool {
+    func isCurrentLink(_ element: Element) -> Bool {
         guard let hostLink else { return true }
         return (element.textLayout as? TextBox)?.key.host == hostLink
     }
@@ -90,12 +90,7 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
                                 includesOffscreen: rowProxy == true, relativeRect: linkRect(in: view, element: element))
     }
 
-    func hitTestFrame() -> CGRect {
-        guard mountedRowProxy != false, let view = view, let element = element, isCurrentLink(element) else { return .zero }
-        return view.screenFrame(element, clipped: true, relativeRect: linkRect(in: view, element: element))
-    }
-
-    private func linkRect(in view: LoomView, element: Element) -> CGRect? {
+    func linkRect(in view: LoomView, element: Element) -> CGRect? {
         guard view.usesAccessibilityLinkFrames,
               let box = element.textLayout as? TextBox else { return nil }
         let range = link?.range ?? (view.singleLink(element) != nil ? box.links.first?.range : nil)
@@ -118,12 +113,8 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
         return view.linkChildren(of: element, parent: self)
     }
 
-    func focusMoved(rowProxy: Bool?) {
+    func revealFocused(rowProxy: Bool?) {
         guard !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil {
-            view.focus(element)
-            return
-        }
         if rowProxy == true {
             if view.isOffscreenAccessibilityRowProxy(element) { view.reveal(element, allScrollAncestors: true) }
         } else {
