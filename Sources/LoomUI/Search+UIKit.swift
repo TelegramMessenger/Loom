@@ -240,10 +240,4 @@ final class LoomSearchInput: UITextField {
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
     }
 }
-
-extension LoomColor {
-    var inSRGB: LoomColor {
-        cgColor.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil).map { LoomColor(cgColor: $0) } ?? self
-    }
-}
 #endif

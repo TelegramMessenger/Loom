@@ -241,8 +241,4 @@ final class LoomSearchInput: NSTextView {
 extension LoomSearchInput {
     var isFirstResponder: Bool { window?.firstResponder === self }
 }
-
-extension LoomColor {
-    var inSRGB: LoomColor { usingColorSpace(.sRGB) ?? self }
-}
 #endif

@@ -19,11 +19,11 @@ public final class LoomLayerBackedProgressView: LoomPlatformView, LoomNativeCont
         self.backdrop = backdrop
         self.progressCurve = curve
         super.init(frame: .zero)
-        #if os(macOS)
         wantsLayer = true
+        #if os(macOS)
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         #endif
-        if let layer = hostLayer {
+        if let layer = backingLayer {
             layer.masksToBounds = true
             layer.isOpaque = true
             if #available(macOS 10.15, *) {
@@ -44,21 +44,19 @@ public final class LoomLayerBackedProgressView: LoomPlatformView, LoomNativeCont
         let curve = animated && value != progress && !paletteChanged ? progressCurve : nil
         if paletteChanged {
             bar.reset()
-            hostLayer?.backgroundColor = theme.colorOrNil(backdrop)
+            backingLayer?.backgroundColor = theme.colorOrNil(backdrop)
         }
         self.theme = theme
         progress = value
         redraw(curve: curve)
     }
 
-    private var hostLayer: CALayer? { layer }
-
     func redraw(curve: LoomCurve? = nil) {
         guard let theme else { return }
-        let scale = max(1, window?.backingScaleFactor ?? hostLayer?.contentsScale ?? 1)
+        let scale = max(1, window?.backingScaleFactor ?? backingLayer?.contentsScale ?? 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        hostLayer?.cornerRadius = bounds.height / 2
+        backingLayer?.cornerRadius = bounds.height / 2
         bar.configure(style, theme: theme, fraction: progress, lineWidth: bounds.height, bounds: bounds, scale: scale, curve: curve, images: nil)
         CATransaction.commit()
     }

@@ -134,7 +134,8 @@ struct LoomNativeMotion {
         let (name, scale) = Renderer.scaled(kind)
         let slide = LoomSlide(name)
         guard slide != nil || name == "grow" || name == "springGrow" || name == "nativeSoftGrow" || name == "fade" || name == "opacity" else { return }
-        guard let layer = LoomNativeMotion.backingLayer(of: view) else { return }
+        view.wantsLayer = true
+        guard let layer = view.backingLayer else { return }
         if let slide {
             let offset = slide.offset(distance: scale, size: view.bounds.size, flipped: view.superview?.isFlipped ?? true)
             layer.add(LoomSlide.position(from: offset, to: .zero, spring: Renderer.sideCurve(appearKind) == "spring", duration: duration, timing: timing), forKey: "loom.appear")
@@ -161,7 +162,7 @@ struct LoomNativeMotion {
     }
 
     func move(_ view: LoomPlatformView, to frame: CGRect) {
-        LoomNativeMotion.animate(view, to: frame, duration: duration, timing: timing)
+        view.animateFrame(to: frame, duration: duration, timing: timing)
     }
 
     var curve: LoomCurve? {
@@ -182,7 +183,8 @@ struct LoomNativeMotion {
         }
         switch curve.kind {
         case .spring:
-            guard let layer = LoomNativeMotion.backingLayer(of: view) else {
+            view.wantsLayer = true
+            guard let layer = view.backingLayer else {
                 view.frame = frame
                 return
             }
@@ -196,16 +198,14 @@ struct LoomNativeMotion {
             layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
             layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         case let .timing(name):
-            animate(view, to: frame, duration: curve.duration, timing: curve.timingFunction(name))
+            view.animateFrame(to: frame, duration: curve.duration, timing: curve.timingFunction(name))
         case let .bezier(a, b, c, d):
-            animate(view, to: frame, duration: curve.duration, timing: CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
+            view.animateFrame(to: frame, duration: curve.duration, timing: CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
         }
     }
 
-    private static func layer(of view: LoomPlatformView) -> CALayer? { view.layer }
-
     func leave(_ view: LoomPlatformView, live: @escaping (LoomPlatformView) -> Bool) {
-        guard let exit, let layer = LoomNativeMotion.layer(of: view) else {
+        guard let exit, let layer = view.backingLayer else {
             view.removeFromSuperview()
             return
         }
@@ -216,9 +216,9 @@ struct LoomNativeMotion {
         CATransaction.setCompletionBlock { [weak view] in
             guard let view else { return }
             if !live(view) { view.removeFromSuperview() }
-            LoomNativeMotion.layer(of: view)?.removeAnimation(forKey: "loom.retire")
-            LoomNativeMotion.layer(of: view)?.removeAnimation(forKey: "loom.retireScale")
-            LoomNativeMotion.layer(of: view)?.removeAnimation(forKey: "loom.retireSlide")
+            view.backingLayer?.removeAnimation(forKey: "loom.retire")
+            view.backingLayer?.removeAnimation(forKey: "loom.retireScale")
+            view.backingLayer?.removeAnimation(forKey: "loom.retireSlide")
         }
         if let slide {
             let offset = slide.offset(distance: scale, size: view.bounds.size, flipped: view.superview?.isFlipped ?? true)

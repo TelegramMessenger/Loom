@@ -6,7 +6,16 @@ extension UIWindow {
 
     package var isVisible: Bool { !isHidden }
 
-    package var firstResponder: UIResponder? { Self.firstResponder(in: self) }
+    package var firstResponder: UIResponder? {
+        guard isKeyWindow, let application = sequence(first: self as UIResponder, next: { $0.next }).first(where: { $0 is UIApplication }) as? UIApplication else {
+            return Self.firstResponder(in: self)
+        }
+        let probe = LoomFirstResponderProbe()
+        application.sendAction(#selector(UIResponder.loomReportFirstResponder(_:)), to: nil, from: probe, for: nil)
+        guard let found = probe.found else { return nil }
+        guard found.isFirstResponder, hosts(found) else { return Self.firstResponder(in: self) }
+        return found
+    }
 
     package func convertPoint(fromScreen point: CGPoint) -> CGPoint {
         convert(point, from: screen.coordinateSpace)
@@ -30,12 +39,30 @@ extension UIWindow {
         return responder.becomeFirstResponder()
     }
 
+    private func hosts(_ responder: UIResponder) -> Bool {
+        switch responder {
+        case let view as UIView: return view === self || view.window === self
+        case let controller as UIViewController: return controller.viewIfLoaded?.window === self
+        default: return false
+        }
+    }
+
     private static func firstResponder(in view: UIView) -> UIResponder? {
         if view.isFirstResponder { return view }
         for subview in view.subviews {
             if let found = firstResponder(in: subview) { return found }
         }
         return nil
+    }
+}
+
+private final class LoomFirstResponderProbe: NSObject {
+    weak var found: UIResponder?
+}
+
+extension UIResponder {
+    @objc fileprivate func loomReportFirstResponder(_ sender: Any?) {
+        (sender as? LoomFirstResponderProbe)?.found = self
     }
 }
 #endif

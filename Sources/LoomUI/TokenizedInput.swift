@@ -231,7 +231,7 @@ extension LoomTokenizedView {
         if t.isSelected {
             if t.isFailed {
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                style.redColor.inSRGB.getRed(&r, green: &g, blue: &b, alpha: &a)
+                (style.redColor.loomSRGB ?? style.redColor).getRed(&r, green: &g, blue: &b, alpha: &a)
                 return LoomColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
             }
             return style.accentSelectColor.cgColor

@@ -32,10 +32,8 @@ public final class LoomAttributedText: LoomPlatformView {
         self.registry = registry
         loom = LoomView(document: Self.document, frame: .zero, trust: .app, rendersInitially: false, hostTextRegistry: registry)
         super.init(frame: frameRect)
-        #if os(macOS)
         wantsLayer = true
-        #endif
-        hostLayer?.masksToBounds = false
+        backingLayer?.masksToBounds = false
         if #available(macOS 14.0, *) {
             clipsToBounds = false
         }
@@ -81,8 +79,6 @@ public final class LoomAttributedText: LoomPlatformView {
         guard let source else { return }
         update(source.text, width: width, lineLimit: source.lineLimit, alignment: source.alignment)
     }
-
-    private var hostLayer: CALayer? { layer }
 
     func refreshFontSmoothing() {
         guard usesNativeFontSmoothing else { return }

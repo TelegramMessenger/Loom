@@ -8,6 +8,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
 
     public internal(set) var tokens: [LoomInputToken] = []
     public internal(set) var isFocused = false
+    public var isInputFocused: Bool { isFocused }
     public var onTokens: (([LoomInputToken]) -> Void)?
     public var onText: ((String) -> Void)?
     public var onHeight: ((CGFloat, Bool) -> Void)?

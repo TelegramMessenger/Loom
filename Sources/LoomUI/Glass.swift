@@ -47,17 +47,14 @@ final class LoomGlass {
         backdrop = nil
         size = .zero
         radius = -1
-        #if os(macOS)
-        if let parts = LoomGlassTemplates.clone(key) {
-            adopt(parts)
-            return
-        }
-        #endif
+        fill(key: key, tint: tint, border: border)
+    }
+
+    func applyFallback(tint: CGColor, border: CGColor) {
         fallback = true
         root.backgroundColor = tint
         root.borderColor = border
         root.borderWidth = 0.5
-        if let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 20]) { root.backgroundFilters = [f] }
         root.masksToBounds = true
     }
 
@@ -80,6 +77,7 @@ final class LoomGlass {
                 root.add(c.animation(keyPath: "cornerRadius", from: fromRadius), forKey: "cornerRadius")
             }
             root.cornerRadius = r
+            for l in sized { l.frame = rect }
             return
         }
         for l in sized {

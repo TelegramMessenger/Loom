@@ -18,8 +18,6 @@ final class LoomGlassTier {
         group.view.frame = .zero
         host.addSubview(group.view)
     }
-
-    var layer: CALayer? { host.layer }
 }
 
 final class LoomHostedGlassGroupSlot {
@@ -96,7 +94,7 @@ extension Renderer {
     }
 
     private func mountGlassTier(_ tier: LoomGlassTier, at index: Int, in l: LoomLayer) {
-        guard let view = hostView, let root = view.layer as? LoomRootLayer, let hl = tier.layer else { return }
+        guard let view = hostView, let root = view.layer as? LoomRootLayer, let hl = tier.host.backingLayer else { return }
         root.pinned.insert(ObjectIdentifier(hl))
         if tier.host.superview !== view { view.addSubview(tier.host) }
         let subs = l.sublayers ?? []
@@ -171,11 +169,11 @@ extension Renderer {
                     attachStandaloneGlass(m, owner)
                 }
             }
-            if let hl = tier.layer {
+            if let hl = tier.host.backingLayer {
                 (hostView?.layer as? LoomRootLayer)?.pinned.remove(ObjectIdentifier(hl))
             }
             tier.host.removeFromSuperview()
-            tier.layer?.removeFromSuperlayer()
+            tier.host.backingLayer?.removeFromSuperlayer()
             tier.owner = nil
             tier.size = .zero
             tier.pendingSize = nil
@@ -312,7 +310,7 @@ extension Renderer {
     func glassOccluded(_ target: CALayer, frame f: CGRect, in gl: CALayer, tiers: [LoomGlassTier]) -> Bool {
         var hosts = Set<ObjectIdentifier>(), members = Set<ObjectIdentifier>()
         for t in tiers {
-            if let hl = t.layer { hosts.insert(ObjectIdentifier(hl)) }
+            if let hl = t.host.backingLayer { hosts.insert(ObjectIdentifier(hl)) }
             for m in t.members { if let o = m.owner { members.insert(ObjectIdentifier(o)) } }
         }
         var done = false, hit = false

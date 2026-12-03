@@ -106,7 +106,7 @@ extension LoomSearchView {
             spinnerKey = nil
             return
         }
-        let color = style.textColor.inSRGB.cgColor
+        let color = (style.textColor.loomSRGB ?? style.textColor).cgColor
         let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: spinnerSize.width, height: spinnerSize.height, scale: scale)
         if key == spinnerKey, spinner.animation(forKey: "spin") != nil { return }
         spinnerKey = key

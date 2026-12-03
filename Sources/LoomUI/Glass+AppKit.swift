@@ -59,6 +59,15 @@ extension LoomGlassTemplates {
 }
 
 extension LoomGlass {
+    func fill(key: LoomGlassKey, tint: CGColor, border: CGColor) {
+        if let parts = LoomGlassTemplates.clone(key) {
+            adopt(parts)
+            return
+        }
+        applyFallback(tint: tint, border: border)
+        if let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 20]) { root.backgroundFilters = [f] }
+    }
+
     func adopt(_ parts: [CALayer]) {
         fallback = false
         root.backgroundColor = nil
