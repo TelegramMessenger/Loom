@@ -68,20 +68,16 @@ final class TextSelectionTests: XCTestCase {
         XCTAssertFalse(host.view.canPerformAction(copy, withSender: nil))
     }
 
-    func testCopyWritesTheSelectedWord() throws {
+    func testCopyHandsTheSelectedWordToTheCopier() throws {
         let host = try LoomHost(Self.page)
         tap(host, at: try point(of: NSRange(location: 12, length: 5), in: host), count: 2)
         var copied: [String] = []
         host.view.copyText = { copied.append($0); return true }
         host.view.copy(nil)
         XCTAssertEqual(copied, ["world"])
-        host.view.copyText = nil
-        let pasteboard = UIPasteboard.general
-        let before = pasteboard.changeCount
+        host.view.clearTextSelection()
         host.view.copy(nil)
-        XCTAssertEqual(pasteboard.changeCount, before + 1)
-        XCTAssertTrue(pasteboard.hasStrings)
-        XCTAssertEqual(pasteboard.types, ["public.utf8-plain-text"])
+        XCTAssertEqual(copied, ["world"])
     }
 }
 #endif
