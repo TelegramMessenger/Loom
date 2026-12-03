@@ -54,7 +54,7 @@ final class LoomLayerScrollMotion {
     private var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
     private weak var hovered: ScrollLayer?
     var pending: Pending?
-    private var tracking = false
+    private(set) var tracking = false
     var gliding = false
     var lastInput: CFTimeInterval = 0
     let glide = LoomLayerGlide()

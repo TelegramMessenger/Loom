@@ -175,9 +175,10 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let coasting = isCoasting
         stopMomentum()
         if coasting {
+            let held = layerScroll?.glide.owned == true ? layerScroll?.glide.element : nil
             if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
             motionStopTouch = touch
-            touchScroll(touch, phase: .mayBegin)
+            touchScroll(touch, phase: .mayBegin, scrolling: held)
             return
         }
         activeTouch = touch
@@ -190,14 +191,15 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         momentum?.scrollsContent == true || layerScroll?.glide.owned == true
     }
 
-    private func touchScroll(_ touch: UITouch, phase: LoomInputEvent.Phase) {
-        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase))
+    private func touchScroll(_ touch: UITouch, phase: LoomInputEvent.Phase, scrolling target: Element?) {
+        let event = LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase)
+        _ = layerScroll?.wheel(event, at: touch.location(in: self), scrolling: target)
     }
 
     private func liftMotionStop(_ touches: Set<UITouch>, scrolled: Bool) -> Bool {
         guard let touch = motionStopTouch, touches.contains(touch) else { return false }
         motionStopTouch = nil
-        if !scrolled { touchScroll(touch, phase: .cancelled) }
+        if !scrolled { touchScroll(touch, phase: .cancelled, scrolling: nil) }
         return true
     }
 
@@ -315,8 +317,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         pan.setTranslation(.zero, in: self)
         let location = pan.location(in: nil)
         let coasts = phase == .ended && !settlesWithoutMomentum
+        let feedsLayerScroll = layerScroll?.tracking == true
         pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
-        if coasts { startMomentum(pan.velocity(in: self), at: location) }
+        if coasts { startMomentum(pan.velocity(in: self), at: location, scrollsContent: !feedsLayerScroll) }
     }
 
     private var settlesWithoutMomentum: Bool {
@@ -333,9 +336,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         }
     }
 
-    private func startMomentum(_ velocity: CGPoint, at location: CGPoint) {
+    private func startMomentum(_ velocity: CGPoint, at location: CGPoint, scrollsContent: Bool) {
         endMomentum()
-        guard let m = LoomPanMomentum(velocity: velocity, at: location, scrollsContent: layerScroll?.glide.owned != true) else { return }
+        guard let m = LoomPanMomentum(velocity: velocity, at: location, scrollsContent: scrollsContent) else { return }
         momentum = m
         m.stop = loomScrollFrames { [weak self, weak m] _ in
             guard let self, let m else { return }
