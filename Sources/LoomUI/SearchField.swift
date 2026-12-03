@@ -20,8 +20,8 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
     var onFocus: ((_ focused: Bool, _ responder: Bool, _ animated: Bool) -> Void)?
     private var border: (width: CGFloat, color: CGColor?) = (0, nil)
 
-    var view: NSView { search }
-    var responder: NSResponder? { search.makeInput() }
+    var view: LoomPlatformView { search }
+    var responder: LoomResponder? { search.makeInput() }
 
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -56,8 +56,8 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         let color = width > 0 ? theme.colorOrNil(element.style.borderColor) : nil
         if width != border.width || color != border.color {
             border = (width, color)
-            search.layer?.borderWidth = color == nil ? 0 : width
-            search.layer?.borderColor = color
+            search.backingLayer?.borderWidth = color == nil ? 0 : width
+            search.backingLayer?.borderColor = color
         }
         let text = element.style.text
         if text != reported {

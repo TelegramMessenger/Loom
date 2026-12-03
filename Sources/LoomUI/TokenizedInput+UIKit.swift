@@ -1,0 +1,170 @@
+#if os(iOS)
+import LoomPlatform
+
+public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInteractionDelegate {
+    public var style: Style {
+        didSet { applyStyle() }
+    }
+
+    public internal(set) var tokens: [LoomInputToken] = []
+    public internal(set) var isInputFocused = false
+    public var onTokens: (([LoomInputToken]) -> Void)?
+    public var onText: ((String) -> Void)?
+    public var onHeight: ((CGFloat, Bool) -> Void)?
+    public var onFocus: ((Bool) -> Void)?
+
+    let container = CALayer()
+    let placeholder = CALayer()
+    let placeholderText = CALayer()
+    var knob: CALayer?
+    let input: LoomSearchInput
+    var tokenLayers: [TokenLayer] = []
+    var failed: Set<Int64> = []
+    var contentHeight: CGFloat = 30
+    var clearSize = CGSize.zero
+    var titleCache: [String: TitleRaster] = [:]
+    var selectedIndex: Int? {
+        didSet { if selectedIndex != oldValue { paintTokens() } }
+    }
+    var appliedHeight: CGFloat?
+    var shownBounds: CGRect?
+    var pressed: (token: TokenLayer, onClear: Bool)?
+    private let scrollPan = UIPanGestureRecognizer()
+    private let toolTips = UIToolTipInteraction()
+    private var laidWidth: CGFloat
+
+    public init(frame: CGRect, style: Style) {
+        self.style = style
+        input = LoomSearchInput(frame: .zero)
+        laidWidth = frame.width
+        super.init(frame: frame)
+        installLayers()
+        configureInput()
+        addSubview(input)
+        scrollPan.addTarget(self, action: #selector(scrolled(_:)))
+        addGestureRecognizer(scrollPan)
+        toolTips.delegate = self
+        toolTips.isEnabled = false
+        addInteraction(toolTips)
+        applyStyle()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    var scale: CGFloat { window?.backingScaleFactor ?? UIScreen.main.scale }
+
+    var backingLayer: CALayer? { layer }
+
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.displayScale != traitCollection.displayScale else { return }
+        titleCache.removeAll()
+        applyStyle()
+    }
+
+    private func configureInput() {
+        input.delegate = self
+        input.addAction(UIAction { [weak self] _ in self?.textChanged() }, for: .editingChanged)
+        input.onResign = { [weak self] in self?.resigned() }
+        input.onDeleteBackward = { [weak self] in self?.handle(.deleteBackward) ?? false }
+        input.onKey = { [weak self] key in self?.handle(key: key) ?? false }
+    }
+
+    func styleInput() {
+        input.font = style.inputFont
+        input.textColor = style.textColor
+        input.tintColor = style.textColor
+        input.accessibilityLabel = style.placeholder
+    }
+
+    func setFocused(_ focused: Bool) {
+        guard focused != isInputFocused else { return }
+        isInputFocused = focused
+        onFocus?(focused)
+    }
+
+    static var reducesMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+    func signalFailure() {
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+
+    func updateToolTips() {
+        toolTips.isEnabled = tokenLayers.contains { !$0.removing && $0.toolTip != nil }
+    }
+
+    public func toolTipInteraction(_ interaction: UIToolTipInteraction, configurationAt point: CGPoint) -> UIToolTipConfiguration? {
+        guard let t = tokenLayers.first(where: { !$0.removing && $0.frame.contains(point) }), let toolTip = t.toolTip else { return nil }
+        return UIToolTipConfiguration(toolTip: toolTip, in: t.frame)
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width != laidWidth else { return }
+        laidWidth = bounds.width
+        relayoutTitles()
+    }
+
+    public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === scrollPan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+        return contentHeight > bounds.height
+    }
+
+    @objc private func scrolled(_ pan: UIPanGestureRecognizer) {
+        let delta = pan.translation(in: nil).y
+        pan.setTranslation(.zero, in: nil)
+        scroll(to: bounds.minY - delta, animated: false)
+    }
+
+    private func handle(key: UIKeyboardHIDUsage) -> Bool {
+        switch key {
+        case .keyboardLeftArrow: return handle(.moveLeft)
+        case .keyboardRightArrow: return handle(.moveRight)
+        default: return false
+        }
+    }
+
+    public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        !handle(.insertNewline)
+    }
+
+    public func focus() {
+        input.becomeFirstResponder()
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        input.becomeFirstResponder()
+    }
+
+    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        press(at: touch.location(in: self))
+    }
+
+    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        release(at: touch.location(in: self))
+    }
+
+    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        pressed = nil
+    }
+
+    public override var accessibilityElements: [Any]? {
+        get {
+            var elements: [Any] = tokenLayers.filter { !$0.removing }.map { t in
+                let e = UIAccessibilityElement(accessibilityContainer: self)
+                e.accessibilityTraits = t.isSelected ? [.button, .selected] : .button
+                e.accessibilityLabel = t.token.title
+                e.accessibilityFrameInContainerSpace = t.frame
+                return e
+            }
+            elements.append(input)
+            return elements
+        }
+        set { super.accessibilityElements = newValue }
+    }
+}
+#endif

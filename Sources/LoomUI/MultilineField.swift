@@ -11,13 +11,14 @@ enum LoomMultilineField {
         e.kind == .textField && e.style.lineLimit >= 2 && !e.style.secure
     }
 
-    static func lineHeight(_ font: LoomFont) -> CGFloat {
-        NSLayoutManager().defaultLineHeight(for: font)
-    }
-
     static func lines(_ text: String, font: LoomFont, width: CGFloat, limit: Int) -> Int {
         guard !text.isEmpty else { return 1 }
         let line = lineHeight(font)
+        let count = Int((usedHeight(text, font: font, width: width) / max(1, line)).rounded())
+        return min(max(1, count), max(1, limit))
+    }
+
+    static func usedHeight(_ text: String, font: LoomFont, width: CGFloat) -> CGFloat {
         let storage = NSTextStorage(string: text, attributes: [.font: font])
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: max(1, width), height: .greatestFiniteMagnitude))
@@ -27,8 +28,7 @@ enum LoomMultilineField {
         manager.ensureLayout(for: container)
         var used = manager.usedRect(for: container).height
         if manager.extraLineFragmentTextContainer != nil { used = max(used, manager.extraLineFragmentRect.maxY) }
-        let count = Int((used / max(1, line)).rounded())
-        return min(max(1, count), max(1, limit))
+        return used
     }
 
     static func size(_ e: Element, font: LoomFont, maxWidth: CGFloat) -> CGSize {
@@ -39,19 +39,11 @@ enum LoomMultilineField {
         return CGSize(width: width, height: height)
     }
 
-    static func configure(_ field: NSTextField, multiline: Bool) {
-        field.cell?.usesSingleLineMode = !multiline
-        field.cell?.isScrollable = !multiline
-        field.cell?.wraps = multiline
-        field.lineBreakMode = multiline ? .byWordWrapping : .byClipping
-    }
-
     static func frame(in rect: CGRect) -> CGRect {
         CGRect(x: rect.minX + horizontalInset, y: rect.minY + verticalInset - 1, width: max(0, rect.width - 2 * horizontalInset), height: max(0, rect.height - 2 * verticalInset + 2))
     }
 
-    static func insertsNewline(_ selector: Selector, modifiers: NSEvent.ModifierFlags) -> Bool {
-        if selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) || selector == #selector(NSResponder.insertLineBreak(_:)) { return true }
-        return selector == #selector(NSResponder.insertNewline(_:)) && !modifiers.intersection([.shift, .option]).isEmpty
+    static func insertsNewline(modifiers: LoomInputEvent.ModifierFlags) -> Bool {
+        !modifiers.intersection([.shift, .option]).isEmpty
     }
 }

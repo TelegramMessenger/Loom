@@ -25,8 +25,8 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     private var applying = false
     var onSubmit: ((String) -> Void)?
 
-    var view: NSView { field }
-    var responder: NSResponder? { field.responder }
+    var view: LoomPlatformView { field }
+    var responder: LoomResponder? { field.responder }
 
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
