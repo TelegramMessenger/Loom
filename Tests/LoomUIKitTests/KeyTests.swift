@@ -6,6 +6,7 @@ import XCTest
 
 private final class KeyRecorder: LoomViewPlugin {
     var repeats: [Bool] = []
+    var modifiers: [LoomInputEvent.ModifierFlags] = []
     var takesKeys = true
     var onKeyDown: (() -> Void)?
 
@@ -18,6 +19,7 @@ private final class KeyRecorder: LoomViewPlugin {
 
     func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         repeats.append(event.isARepeat)
+        modifiers.append(event.modifierFlags)
         onKeyDown?()
         return takesKeys
     }
@@ -56,8 +58,8 @@ final class KeyTests: XCTestCase {
         super.tearDown()
     }
 
-    private func key(_ type: LoomInputEvent.EventType, _ code: UInt16) -> LoomInputEvent {
-        LoomInputEvent(type: type, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: host.window, keyCode: code)
+    private func key(_ type: LoomInputEvent.EventType, _ code: UInt16, _ flags: LoomInputEvent.ModifierFlags = []) -> LoomInputEvent {
+        LoomInputEvent(type: type, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: host.window, modifierFlags: flags, keyCode: code)
     }
 
     private func fireNext() {
@@ -80,6 +82,16 @@ final class KeyTests: XCTestCase {
         fireNext()
         XCTAssertEqual(recorder.repeats, [false, true, true])
         XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testARepeatCarriesTheModifiersHeldWhenItFires() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift, .numericPad, .function])))
+        host.view.keyModifiersChanged([])
+        fireNext()
+        host.view.keyModifiersChanged([.command, .option])
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true, true])
+        XCTAssertEqual(recorder.modifiers, [[.shift, .numericPad, .function], [.numericPad, .function], [.command, .option, .numericPad, .function]])
     }
 
     func testAKeyTheDocumentPassesOnDoesNotRepeat() {

@@ -67,6 +67,7 @@ final class LoomPanMomentum {
 
 struct LoomKeyRepeat {
     let key: LoomInputEvent
+    var modifierFlags: LoomInputEvent.ModifierFlags
     weak var responder: UIResponder?
     let work: DispatchWorkItem
 }
@@ -509,6 +510,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        trackModifiers(presses, down: true)
         guard !typesInChild else { return super.pressesBegan(presses, with: event) }
         var passed: Set<UIPress> = []
         for press in presses {
@@ -521,6 +523,25 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if !passed.isEmpty { super.pressesBegan(passed, with: event) }
     }
 
+    static let modifierKeys: [UIKeyboardHIDUsage: UIKeyModifierFlags] = [
+        .keyboardLeftShift: .shift, .keyboardRightShift: .shift, .keyboardLeftControl: .control, .keyboardRightControl: .control,
+        .keyboardLeftAlt: .alternate, .keyboardRightAlt: .alternate, .keyboardLeftGUI: .command, .keyboardRightGUI: .command, .keyboardCapsLock: [],
+    ]
+
+    private static let heldModifiers: LoomInputEvent.ModifierFlags = [.capsLock, .shift, .control, .option, .command]
+
+    private func trackModifiers(_ presses: Set<UIPress>, down: Bool) {
+        for press in presses {
+            guard let key = press.key, let flag = LoomView.modifierKeys[key.keyCode] else { continue }
+            keyModifiersChanged(LoomInputEvent.ModifierFlags(down ? key.modifierFlags.union(flag) : key.modifierFlags.subtracting(flag)))
+        }
+    }
+
+    func keyModifiersChanged(_ flags: LoomInputEvent.ModifierFlags) {
+        guard let held = keyRepeat?.modifierFlags else { return }
+        keyRepeat?.modifierFlags = held.subtracting(LoomView.heldModifiers).union(flags.intersection(LoomView.heldModifiers))
+    }
+
     static let keyRepeatDelay: TimeInterval = 0.4
     static let keyRepeatInterval: TimeInterval = 0.05
     static var scheduleKeyRepeat: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
@@ -531,7 +552,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         stopKeyRepeat()
         let responder = window?.firstResponder
         guard takesKey(key) else { return false }
-        repeatKey(key, to: responder, after: LoomView.keyRepeatDelay)
+        repeatKey(key, modifierFlags: key.modifierFlags, to: responder, after: LoomView.keyRepeatDelay)
         return true
     }
 
@@ -551,27 +572,29 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         return passedKey !== key
     }
 
-    private func repeatKey(_ key: LoomInputEvent, to responder: UIResponder?, after delay: TimeInterval) {
+    private func repeatKey(_ key: LoomInputEvent, modifierFlags: LoomInputEvent.ModifierFlags, to responder: UIResponder?, after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in self?.fireKeyRepeat() }
-        keyRepeat = LoomKeyRepeat(key: key, responder: responder, work: work)
+        keyRepeat = LoomKeyRepeat(key: key, modifierFlags: modifierFlags, responder: responder, work: work)
         LoomView.scheduleKeyRepeat(delay, work)
     }
 
     private func fireKeyRepeat() {
         guard let held = keyRepeat else { return }
         keyRepeat = nil
-        guard let window, let responder = held.responder, window.firstResponder === responder, !typesInChild else { return }
+        guard let window, let responder = held.responder, window.firstResponder === responder else { return }
         let key = held.key
-        let next = LoomInputEvent(type: .keyDown, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: window, modifierFlags: key.modifierFlags, keyCode: key.keyCode, characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers, isARepeat: true)
-        if takesKey(next) { repeatKey(key, to: responder, after: LoomView.keyRepeatInterval) }
+        let next = LoomInputEvent(type: .keyDown, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: window, modifierFlags: held.modifierFlags, keyCode: key.keyCode, characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers, isARepeat: true)
+        if takesKey(next) { repeatKey(key, modifierFlags: held.modifierFlags, to: responder, after: LoomView.keyRepeatInterval) }
     }
 
     public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        trackModifiers(presses, down: false)
         let passed = unreleased(presses)
         if !passed.isEmpty { super.pressesEnded(passed, with: event) }
     }
 
     public override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        trackModifiers(presses, down: false)
         let passed = unreleased(presses)
         if !passed.isEmpty { super.pressesCancelled(passed, with: event) }
     }

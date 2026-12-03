@@ -29,8 +29,6 @@ extension LoomModalView {
         UIAccessibility.post(notification: .screenChanged, argument: nil)
     }
 
-    private static let modifierKeys: Set<UIKeyboardHIDUsage> = [.keyboardLeftShift, .keyboardRightShift, .keyboardLeftControl, .keyboardRightControl, .keyboardLeftAlt, .keyboardRightAlt, .keyboardLeftGUI, .keyboardRightGUI, .keyboardCapsLock]
-
     public override var frame: CGRect {
         get { super.frame }
         set { resizing { super.frame = newValue } }
@@ -132,7 +130,7 @@ extension LoomModalView {
             return super.pressesBegan(presses, with: event)
         }
         if options.contains(.redirectMouseAfterClosing) {
-            if presses.contains(where: { $0.key.map { !Self.modifierKeys.contains($0.keyCode) } ?? false }) { close() }
+            if presses.contains(where: { $0.key.map { LoomView.modifierKeys[$0.keyCode] == nil } ?? false }) { close() }
             super.pressesBegan(presses, with: event)
         } else if key.keyCode == .keyboardEscape {
             handleEscape()
