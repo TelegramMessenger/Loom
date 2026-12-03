@@ -141,6 +141,10 @@ extension LoomView: NSTextFieldDelegate {
         pointerDown(with: event)
     }
 
+    func pluginsTakePress(at p: CGPoint, event: NSEvent) -> Bool {
+        plugins.contains(where: { $0.mouseDown(self, at: p, event: event) })
+    }
+
     public override func mouseDragged(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         pointerDragged(with: event)

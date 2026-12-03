@@ -65,6 +65,12 @@ final class LoomPanMomentum {
     }
 }
 
+struct LoomKeyRepeat {
+    let key: LoomInputEvent
+    weak var responder: UIResponder?
+    let work: DispatchWorkItem
+}
+
 extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizerDelegate {
     public override class var layerClass: AnyClass { LoomRootLayer.self }
 
@@ -82,7 +88,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
     }
 
-    public var isLiveResizing: Bool { false }
+    var isLiveResizing: Bool { false }
 
     func postAccessibilityLayoutChange() {
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
@@ -149,6 +155,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         super.didMoveToWindow()
         if window == nil {
             endMomentum()
+            stopKeyRepeat()
         } else {
             backingPropertiesChanged()
         }
@@ -235,8 +242,14 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func deliverPress(_ down: LoomInputEvent) {
         deliveringPress = down
+        pluginTracksPointer = false
         pointerDown(with: down)
         deliveringPress = nil
+    }
+
+    func pluginsTakePress(at p: CGPoint, event: LoomInputEvent) -> Bool {
+        pluginTracksPointer = plugins.contains(where: { $0.mouseDown(self, at: p, event: event) })
+        return pluginTracksPointer
     }
 
     func releaseHeldPress() {
@@ -503,11 +516,53 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
                 passed.insert(press)
                 continue
             }
-            keyPressed(key)
-            if passedKey === key { passed.insert(press) }
-            passedKey = nil
+            if !keyPressBegan(key) { passed.insert(press) }
         }
         if !passed.isEmpty { super.pressesBegan(passed, with: event) }
+    }
+
+    static let keyRepeatDelay: TimeInterval = 0.4
+    static let keyRepeatInterval: TimeInterval = 0.05
+    static var scheduleKeyRepeat: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func keyPressBegan(_ key: LoomInputEvent) -> Bool {
+        stopKeyRepeat()
+        guard takesKey(key) else { return false }
+        repeatKey(key, after: LoomView.keyRepeatDelay)
+        return true
+    }
+
+    func keyPressEnded(_ key: LoomInputEvent) -> Bool {
+        if keyRepeat?.key.keyCode == key.keyCode { stopKeyRepeat() }
+        return keyReleased(key)
+    }
+
+    func stopKeyRepeat() {
+        keyRepeat?.work.cancel()
+        keyRepeat = nil
+    }
+
+    private func takesKey(_ key: LoomInputEvent) -> Bool {
+        keyPressed(key)
+        defer { passedKey = nil }
+        return passedKey !== key
+    }
+
+    private func repeatKey(_ key: LoomInputEvent, after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in self?.fireKeyRepeat() }
+        keyRepeat = LoomKeyRepeat(key: key, responder: window?.firstResponder, work: work)
+        LoomView.scheduleKeyRepeat(delay, work)
+    }
+
+    private func fireKeyRepeat() {
+        guard let held = keyRepeat else { return }
+        keyRepeat = nil
+        guard let window, let responder = held.responder, window.firstResponder === responder, !typesInChild else { return }
+        let key = held.key
+        let next = LoomInputEvent(type: .keyDown, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: window, modifierFlags: key.modifierFlags, keyCode: key.keyCode, characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers, isARepeat: true)
+        if takesKey(next) { repeatKey(key, after: LoomView.keyRepeatInterval) }
     }
 
     public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -524,7 +579,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         guard !typesInChild else { return presses }
         return presses.filter { press in
             guard let key = keyEvent(press, .keyUp) else { return true }
-            return !keyReleased(key)
+            return !keyPressEnded(key)
         }
     }
 

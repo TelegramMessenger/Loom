@@ -228,6 +228,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var dropFolder: LoomDropFolder?
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?
+    var keyRepeat: LoomKeyRepeat?
+    var pluginTracksPointer = false
     #endif
 
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
@@ -284,7 +286,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var fields: [ObjectIdentifier: LoomFieldView] = [:]
     var multilineFields: Set<ObjectIdentifier> = []
     var pressed: Element?
-    var pluginTracksPointer = false
     #if os(macOS)
     var focusedElement: Element?
     #else
@@ -2887,7 +2888,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func pointerDown(with event: LoomInputEvent) {
-        pluginTracksPointer = false
         windowPointerPress = nil
         if onKeyboardFocus != nil, window?.firstResponder !== self { window?.makeFirstResponder(self) }
         let p = convert(event.locationInWindow, from: nil)
@@ -2922,10 +2922,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         if revealMouseDown(p) { return }
         if layerScrollMotion.scrollerMouseDown(at: p, modifiers: event.modifierFlags) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDown(self, at: p, event: event) }) {
-            pluginTracksPointer = true
-            return
-        }
+        if !plugins.isEmpty, pluginsTakePress(at: p, event: event) { return }
         if lazyFieldMouseDown(event, p) { return }
         if let s = spoiler(at: p) {
             clearTextSelection()

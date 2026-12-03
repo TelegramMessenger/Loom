@@ -573,7 +573,7 @@ public final class LoomSplitView: LoomPlatformView {
         update()
         layoutSubtreeIfNeeded()
         guard animated, window?.isVisible == true, !inLiveResize,
-              !LoomSplitView.systemReducesMotion else { return }
+              !LoomDisplayOptions.reduceMotion else { return }
         for (view, previous) in zip(paneViews, positions) {
             if let layer = view.backingLayer, let previous, view.superview === self {
                 animateSidebarPosition(layer, from: previous)
@@ -853,7 +853,7 @@ public final class LoomSplitView: LoomPlatformView {
             trailingOwner = owner
         }
         if let current = trailingPane, current !== pane {
-            if pane != nil, animated, window != nil, !inLiveResize, !LoomSplitView.systemReducesMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
+            if pane != nil, animated, window != nil, !inLiveResize, !LoomDisplayOptions.reduceMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
                 trailingOutgoing = current
                 trailingReplacementIsPop = replacementIsPop
                 trailingReplacementProgress = 0

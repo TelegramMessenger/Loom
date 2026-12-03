@@ -105,10 +105,10 @@ final class LoomTextSelectionGestures: NSObject, UIGestureRecognizerDelegate {
         guard let view, let element = view.textSelection.element, view.hasTextSelection(in: element) else { return }
         if let window = view.window, let event = view.contextEvent(at: view.convert(point, to: nil), in: window),
            view.openTextMenu(element, event: event, at: point) { return }
-        _ = view.becomeFirstResponder()
+        let responds = view.becomeFirstResponder()
         if #available(iOS 16.0, *) {
             editMenuInteraction(in: view).presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
-        } else {
+        } else if responds {
             UIMenuController.shared.showMenu(from: view, rect: CGRect(origin: point, size: .zero))
         }
     }

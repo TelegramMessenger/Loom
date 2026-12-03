@@ -7,10 +7,31 @@ extension LoomAudioEngine {
     }
 
     func restart(after notification: Notification) {
-        guard notification.name == AVAudioSession.interruptionNotification else { return reconfigure() }
-        guard let info = notification.userInfo, let type = info[AVAudioSessionInterruptionTypeKey] as? UInt, AVAudioSession.InterruptionType(rawValue: type) == .ended else { return }
-        let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-        if options.contains(.shouldResume), starts > 0, !idlePaused { reconfigure() }
+        if notification.name == AVAudioSession.interruptionNotification {
+            guard let info = notification.userInfo, let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            guard type == .ended else {
+                needsReset = true
+                return
+            }
+            let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            guard options.contains(.shouldResume), starts > 0, !idlePaused else { return }
+        }
+        guard !engine.isRunning else { return }
+        needsReset = true
+        if sessions > 0 { ensureRunning() }
+    }
+
+    func startEngine() throws {
+        try engine.start()
+        idlePaused = false
+        guard needsReset else { return }
+        needsReset = false
+        for f in configurationChanged { f() }
+    }
+
+    func pauseForIdle() {
+        engine.pause()
+        idlePaused = true
     }
 }
 #endif

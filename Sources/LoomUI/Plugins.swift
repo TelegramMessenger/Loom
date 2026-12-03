@@ -31,9 +31,6 @@ public struct LoomPluginNeeds: OptionSet {
 }
 
 extension LoomViewPlugin {
-    #if os(iOS)
-    public func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool { mouseUp(view, at: point) }
-    #endif
     public func scrollWheel(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { false }

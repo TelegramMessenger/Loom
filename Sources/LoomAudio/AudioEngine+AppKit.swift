@@ -7,7 +7,18 @@ extension LoomAudioEngine {
     }
 
     func restart(after notification: Notification) {
-        reconfigure()
+        guard sessions > 0 else { return }
+        if !engine.isRunning, ensureRunning() {
+            for f in configurationChanged { f() }
+        }
+    }
+
+    func startEngine() throws {
+        try engine.start()
+    }
+
+    func pauseForIdle() {
+        engine.pause()
     }
 }
 #endif

@@ -27,10 +27,6 @@ extension LoomSplitView: UIPointerInteractionDelegate {
 
     private static let handlePointerLength: CGFloat = 24
 
-    static var systemReducesMotion: Bool {
-        UIAccessibility.isReduceMotionEnabled
-    }
-
     public override var frame: CGRect {
         get { super.frame }
         set { super.frame = Self.clamped(newValue) }

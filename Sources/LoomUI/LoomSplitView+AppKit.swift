@@ -31,10 +31,6 @@ extension LoomSplitView {
         weak var view: LoomView?
     }
 
-    static var systemReducesMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-
     public override var isFlipped: Bool { true }
 
     public override func setFrameSize(_ newSize: CGSize) {

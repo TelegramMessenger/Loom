@@ -16,7 +16,10 @@ public final class LoomAudioEngine {
     public private(set) var starts = 0
     public var idleStopSeconds = 4.0
     var sessions = 0
+    #if os(iOS)
     var idlePaused = false
+    var needsReset = false
+    #endif
     private var idleTimer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
     private var renderBuffer: AVAudioPCMBuffer?
@@ -74,9 +77,8 @@ public final class LoomAudioEngine {
         guard !failed else { return false }
         engine.prepare()
         do {
-            try engine.start()
+            try startEngine()
             starts += 1
-            idlePaused = false
             return true
         } catch {
             return false
@@ -90,8 +92,7 @@ public final class LoomAudioEngine {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.idleTimer = nil
-            self.engine.pause()
-            self.idlePaused = true
+            self.pauseForIdle()
         }
         idleTimer = timer
         timer.resume()
@@ -100,13 +101,6 @@ public final class LoomAudioEngine {
     func noteBusy() {
         idleTimer?.cancel()
         idleTimer = nil
-    }
-
-    func reconfigure() {
-        guard sessions > 0 else { return }
-        if !engine.isRunning, ensureRunning() {
-            for f in configurationChanged { f() }
-        }
     }
 
     @discardableResult
@@ -748,12 +742,12 @@ public final class LoomAudioSession {
             for v in voices + decks where v.active { v.player.pause() }
         } else {
             let shift = now - pausedAt
-            if attached { engine.ensureRunning() }
             for v in voices + decks where v.active {
                 if !v.loop { v.ends += shift }
                 if v.fading { v.fadeStart += shift }
-                v.player.play()
             }
+            if attached { engine.ensureRunning() }
+            for v in voices + decks where v.active { v.player.play() }
             if var fade = musicFade {
                 fade.start += shift
                 musicFade = fade

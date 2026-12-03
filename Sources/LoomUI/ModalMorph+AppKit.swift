@@ -2,10 +2,6 @@
 import LoomPlatform
 
 extension LoomModalMorph {
-    static var systemReducesMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-
     public static func controlImage(_ view: NSView) -> CGImage? {
         guard let window = view.window, view.bounds.width >= 1, view.bounds.height >= 1 else {
             return nil

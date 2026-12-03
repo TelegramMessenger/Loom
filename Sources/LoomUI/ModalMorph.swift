@@ -4,7 +4,7 @@ public final class LoomModalMorph {
     public static let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
     public static var reduceMotion: () -> Bool = {
-        LoomModalMorph.systemReducesMotion
+        LoomDisplayOptions.reduceMotion
     }
 
     public static var durationScale: () -> Double = { 1 }

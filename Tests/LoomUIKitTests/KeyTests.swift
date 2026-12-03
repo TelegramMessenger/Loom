@@ -1,0 +1,120 @@
+#if os(iOS)
+import LoomPlatform
+import XCTest
+@testable import LoomCore
+@testable import LoomUI
+
+private final class KeyRecorder: LoomViewPlugin {
+    var repeats: [Bool] = []
+    var takesKeys = true
+
+    func didRender(_ view: LoomView) {}
+    func transform(for element: Element) -> CATransform3D? { nil }
+    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
+    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { false }
+    func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool { false }
+    func detach(_ view: LoomView) {}
+
+    func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
+        repeats.append(event.isARepeat)
+        return takesKeys
+    }
+
+    func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { takesKeys }
+}
+
+final class KeyTests: XCTestCase {
+    private var scheduled: [(delay: TimeInterval, item: DispatchWorkItem)] = []
+    private var savedSchedule: ((TimeInterval, DispatchWorkItem) -> Void)?
+    private var host: LoomHost!
+    private var recorder: KeyRecorder!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        savedSchedule = LoomView.scheduleKeyRepeat
+        LoomView.scheduleKeyRepeat = { [unowned self] delay, item in
+            self.scheduled.append((delay, item))
+        }
+        host = try LoomHost("Rect().frame(width: 100, height: 100).background(\"#000000\")")
+        host.window.makeKeyAndVisible()
+        recorder = KeyRecorder()
+        host.view.plugins = [recorder]
+        XCTAssertTrue(host.view.becomeFirstResponder())
+    }
+
+    override func tearDown() {
+        _ = host.view.resignFirstResponder()
+        host.window.isHidden = true
+        host = nil
+        if let savedSchedule { LoomView.scheduleKeyRepeat = savedSchedule }
+        super.tearDown()
+    }
+
+    private func key(_ type: LoomInputEvent.EventType, _ code: UInt16) -> LoomInputEvent {
+        LoomInputEvent(type: type, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: host.window, keyCode: code)
+    }
+
+    private func fireNext() {
+        let next = scheduled.removeFirst()
+        if !next.item.isCancelled { next.item.perform() }
+    }
+
+    func testAHeldKeyRepeatsAfterTheInitialDelayUntilItIsReleased() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        XCTAssertEqual(recorder.repeats, [false])
+        XCTAssertEqual(scheduled.map(\.delay), [0.4])
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true])
+        XCTAssertEqual(scheduled.map(\.delay), [0.05])
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true, true])
+        let pending = scheduled[0].item
+        XCTAssertTrue(host.view.keyPressEnded(key(.keyUp, 125)))
+        XCTAssertTrue(pending.isCancelled)
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true, true])
+        XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testAKeyTheDocumentPassesOnDoesNotRepeat() {
+        recorder.takesKeys = false
+        XCTAssertFalse(host.view.keyPressBegan(key(.keyDown, 0)))
+        XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testARepeatTheDocumentPassesOnEndsTheRepeat() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        recorder.takesKeys = false
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true])
+        XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testOnlyTheNewestKeyRepeats() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        let first = scheduled[0].item
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 126)))
+        XCTAssertTrue(first.isCancelled)
+        XCTAssertTrue(host.view.keyPressEnded(key(.keyUp, 125)))
+        fireNext()
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, false, true])
+        XCTAssertEqual(scheduled.map(\.delay), [0.05])
+    }
+
+    func testTheRepeatStopsWhenTheViewResignsFirstResponder() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        XCTAssertTrue(host.view.resignFirstResponder())
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false])
+        XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testTheRepeatStopsWhenTheViewLeavesItsWindow() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        let pending = scheduled[0].item
+        host.view.removeFromSuperview()
+        XCTAssertTrue(pending.isCancelled)
+    }
+}
+#endif
