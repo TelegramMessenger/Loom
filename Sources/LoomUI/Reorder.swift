@@ -179,7 +179,7 @@ extension LoomView {
             guard let self, let r, self.reorder === r, !r.active, !r.landing else { return }
             r.holding = nil
             let now = r.pointer
-            guard abs(now.x - r.down.x) <= LoomReorder.holdSlop, abs(now.y - r.down.y) <= LoomReorder.holdSlop else {
+            guard abs(now.x - r.down.x) <= LoomView.longPressSlop, abs(now.y - r.down.y) <= LoomView.longPressSlop else {
                 self.reorder = nil
                 return
             }

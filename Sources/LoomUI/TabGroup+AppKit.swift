@@ -8,6 +8,15 @@ extension LoomTabGroup {
 }
 
 extension LoomTabGroupPlugin {
+    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+        guard dragSelection(to: point) else { return false }
+        if !cursorPushed, let gesture, gesture.reordersTabs, gesture.isDragging {
+            NSCursor.closedHand.push()
+            cursorPushed = true
+        }
+        return true
+    }
+
     func startTrackingGesture() {
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }

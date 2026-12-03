@@ -8,6 +8,10 @@ extension LoomTabGroup {
 }
 
 extension LoomTabGroupPlugin {
+    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+        dragSelection(to: point)
+    }
+
     func startTrackingGesture() {
         if let scene = view?.window?.windowScene {
             resignObserver = NotificationCenter.default.addObserver(forName: UIScene.willDeactivateNotification, object: scene, queue: .main) { [weak self] _ in

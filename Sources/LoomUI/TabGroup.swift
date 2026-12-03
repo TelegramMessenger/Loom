@@ -449,7 +449,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         return gesture != nil
     }
 
-    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+    func dragSelection(to point: CGPoint) -> Bool {
         guard gesture != nil, let local = local(point) else { return false }
         updateSelection(at: local, timestamp: LoomTabGroup.eventTime())
         return true
@@ -503,12 +503,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if gesture.reordersTabs {
             guard updatesFrames else { return }
             if startedDragging {
-                #if os(macOS)
-                if !cursorPushed {
-                    NSCursor.closedHand.push()
-                    cursorPushed = true
-                }
-                #endif
                 updateSelection(animated: false)
                 startPickup(for: items[gesture.sourceIndex])
             }

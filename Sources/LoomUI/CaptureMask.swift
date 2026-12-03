@@ -71,18 +71,6 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         return timebase
     }()
 
-    private static func hostClockTimebase() -> CMTimebase? {
-        if #available(macOS 12.0, *) {
-            return try? CMTimebase(sourceClock: CMClockGetHostTimeClock())
-        }
-        #if os(macOS)
-        if #available(macOS 10.15, *) {
-            return try? CMTimebase(masterClock: CMClockGetHostTimeClock())
-        }
-        #endif
-        return nil
-    }
-
     private static let opaqueSample: CMSampleBuffer? = {
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
         var pixelBuffer: CVPixelBuffer?

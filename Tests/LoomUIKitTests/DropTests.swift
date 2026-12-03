@@ -1,5 +1,6 @@
 #if os(iOS)
 import LoomPlatform
+import UniformTypeIdentifiers
 import XCTest
 @testable import LoomCore
 @testable import LoomUI
@@ -161,6 +162,113 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(dropped.pathExtension, "pdf")
         XCTAssertEqual(try Data(contentsOf: dropped), bytes)
         XCTAssertEqual(value(host, "over"), .bool(false))
+    }
+
+    private func dropped(_ host: LoomHost, _ providers: [NSItemProvider]) throws -> (interaction: UIDropInteraction, session: ScriptedDropSession) {
+        let session = ScriptedDropSession(providers, at: try center(host, "target"))
+        let interaction = try XCTUnwrap(host.view.interactions.compactMap { $0 as? UIDropInteraction }.first)
+        XCTAssertTrue(host.view.dropInteraction(interaction, canHandle: session))
+        host.view.dropInteraction(interaction, sessionDidEnter: session)
+        XCTAssertEqual(host.view.dropInteraction(interaction, sessionDidUpdate: session).operation, .copy)
+        host.view.dropInteraction(interaction, performDrop: session)
+        return (interaction, session)
+    }
+
+    private func droppedFile(_ host: LoomHost) throws -> URL {
+        let count = value(host, "drops")?.asInt ?? 0
+        let (url, _) = try pdf()
+        _ = try dropped(host, [try XCTUnwrap(NSItemProvider(contentsOf: url))])
+        waitUntil { self.value(host, "drops")?.asInt == count + 1 }
+        host.view.updateNow()
+        let file = URL(fileURLWithPath: try XCTUnwrap(value(host, "gotFiles")?.asList?.first?.asString))
+        cleanup.append(file.deletingLastPathComponent())
+        return file
+    }
+
+    func testStyledTextArrivesAsText() throws {
+        let host = try LoomHost(Self.board, trust: .app)
+        let styled = NSAttributedString(string: "styled words", attributes: [.font: UIFont.boldSystemFont(ofSize: 14)])
+        _ = try dropped(host, [NSItemProvider(object: styled)])
+        XCTAssertEqual(value(host, "hoverKinds"), .list([.string("text")]))
+        waitUntil { self.value(host, "drops")?.asInt == 1 }
+        host.view.updateNow()
+        XCTAssertEqual(value(host, "gotText"), .string("styled words"))
+        XCTAssertEqual(value(host, "gotFiles"), .list([]))
+        XCTAssertEqual(value(host, "gotKinds"), .list([.string("text")]))
+    }
+
+    func testAWebArchiveWithTextArrivesAsText() throws {
+        let host = try LoomHost(Self.board, trust: .app)
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.webArchive.identifier, visibility: .all) { load in
+            load(Data("<html>archived page</html>".utf8), nil)
+            return nil
+        }
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) { load in
+            load(Data("archived page".utf8), nil)
+            return nil
+        }
+        _ = try dropped(host, [provider])
+        XCTAssertEqual(value(host, "hoverKinds"), .list([.string("text")]))
+        waitUntil { self.value(host, "drops")?.asInt == 1 }
+        host.view.updateNow()
+        XCTAssertEqual(value(host, "gotText"), .string("archived page"))
+        XCTAssertEqual(value(host, "gotFiles"), .list([]))
+    }
+
+    func testDataWithoutTextArrivesAsAFile() throws {
+        let host = try LoomHost(Self.board, trust: .app)
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { load in
+            load(Data([0x89, 0x50, 0x4E, 0x47]), nil)
+            return nil
+        }
+        provider.registerObject(URL(string: "https://example.com/picture.png")! as NSURL, visibility: .all)
+        _ = try dropped(host, [provider])
+        XCTAssertEqual(value(host, "hoverKinds")?.asList?.first, .string("files"))
+        waitUntil { self.value(host, "drops")?.asInt == 1 }
+        host.view.updateNow()
+        let files = try XCTUnwrap(value(host, "gotFiles")?.asList?.compactMap(\.asString))
+        XCTAssertEqual(files.count, 1)
+        cleanup.append(contentsOf: files.map { URL(fileURLWithPath: $0).deletingLastPathComponent() })
+        XCTAssertEqual(URL(fileURLWithPath: try XCTUnwrap(files.first)).pathExtension, "png")
+    }
+
+    func testDroppedFilesLastUntilTheNextDropIsDelivered() throws {
+        let host = try LoomHost(Self.board, trust: .app)
+        let first = try autoreleasepool { try droppedFile(host) }
+        let interaction = try XCTUnwrap(host.view.interactions.compactMap { $0 as? UIDropInteraction }.first)
+        let passing = ScriptedDropSession([NSItemProvider(object: "passing" as NSString)], at: try center(host, "target"))
+        host.view.dropInteraction(interaction, sessionDidEnter: passing)
+        host.view.dropInteraction(interaction, sessionDidExit: passing)
+        host.view.dropInteraction(interaction, sessionDidEnd: passing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        host.view.removeFromSuperview()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        host.window.addSubview(host.view)
+        try autoreleasepool {
+            let (url, _) = try pdf()
+            _ = try dropped(host, [try XCTUnwrap(NSItemProvider(contentsOf: url))])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+            waitUntil { self.value(host, "drops")?.asInt == 2 }
+        }
+        host.view.updateNow()
+        let second = try XCTUnwrap(value(host, "gotFiles")?.asList?.first?.asString)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+    }
+
+    func testDroppedFilesAreRemovedWithTheView() throws {
+        var file: URL?
+        weak var released: LoomView?
+        try autoreleasepool {
+            let host = try LoomHost(Self.board, trust: .app)
+            file = try droppedFile(host)
+            released = host.view
+            host.view.removeFromSuperview()
+        }
+        XCTAssertNil(released)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(file).path))
     }
 
     func testADropOutsideEveryTargetDeliversNothing() throws {

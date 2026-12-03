@@ -11,8 +11,6 @@ extension LoomLiftView {
 }
 
 extension LoomReorder {
-    static let holdSlop: CGFloat = 2
-
     var liftsOnHold: Bool { hold }
 }
 

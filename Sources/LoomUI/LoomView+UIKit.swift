@@ -149,7 +149,6 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         super.didMoveToWindow()
         if window == nil {
             endMomentum()
-            dropFolder = nil
         } else {
             backingPropertiesChanged()
         }
@@ -353,7 +352,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if textSelection.anchor != nil { clearTextSelection() }
         if pluginTracksPointer, !plugins.isEmpty { _ = plugins.contains(where: { $0.mouseCancelled(self, at: p) }) }
         pluginTracksPointer = false
-        _ = gestureMouseUp(p)
+        dragGesture = nil
         cancelReorder(revert: true)
         firedLongPress = false
         cancelPressForReorder()

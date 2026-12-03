@@ -43,10 +43,17 @@ extension LoomDropSession {
     }
 
     static func fileType(_ provider: NSItemProvider) -> String? {
-        provider.registeredTypeIdentifiers.first { identifier in
-            guard let type = UTType(identifier), !type.conforms(to: .url), type.conforms(to: .data) || type.conforms(to: .directory) else { return false }
-            return !type.conforms(to: .text) || provider.hasRepresentationConforming(toTypeIdentifier: identifier, fileOptions: .openInPlace)
+        guard isFile(provider) else { return nil }
+        return provider.registeredTypeIdentifiers.first { identifier in
+            guard let type = UTType(identifier), !type.conforms(to: .url) else { return false }
+            return type.conforms(to: .data) || type.conforms(to: .directory)
         }
+    }
+
+    private static func isFile(_ provider: NSItemProvider) -> Bool {
+        let types = provider.registeredTypeIdentifiers
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) || types.contains(where: { provider.hasRepresentationConforming(toTypeIdentifier: $0, fileOptions: .openInPlace) }) { return true }
+        return !types.contains { UTType($0)?.conforms(to: .text) == true } || !provider.canLoadObject(ofClass: String.self)
     }
 
     static func load(_ session: UIDropSession, kinds: UInt8, into folder: LoomDropFolder, completion: @escaping (LoomDropSession) -> Void) {
@@ -91,7 +98,6 @@ extension LoomView: UIDropInteractionDelegate {
     }
 
     public func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
-        dropFolder = nil
         beginDropSession(LoomDropSession(session))
     }
 
@@ -115,11 +121,14 @@ extension LoomView: UIDropInteractionDelegate {
         }
         dropSession = nil
         let folder = LoomDropFolder()
+        let previous = dropFolder
         dropFolder = folder
         LoomDropSession.load(session, kinds: pending.kinds, into: folder) { [weak self, weak target] loaded in
-            guard let self else { return }
-            if let target { self.drop(loaded, on: target) }
-            self.leaveDropTargets(pending)
+            withExtendedLifetime(previous) {
+                guard let self else { return }
+                if let target { self.drop(loaded, on: target) }
+                self.leaveDropTargets(pending)
+            }
         }
     }
 }

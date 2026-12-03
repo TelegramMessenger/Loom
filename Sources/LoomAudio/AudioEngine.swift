@@ -16,6 +16,7 @@ public final class LoomAudioEngine {
     public private(set) var starts = 0
     public var idleStopSeconds = 4.0
     var sessions = 0
+    var idlePaused = false
     private var idleTimer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
     private var renderBuffer: AVAudioPCMBuffer?
@@ -46,8 +47,8 @@ public final class LoomAudioEngine {
         nextBus = engine.mainMixerNode.nextAvailableInputBus
         if !offline {
             observers = Self.restartNotifications(of: engine).map { name, object in
-                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                    self?.reconfigure()
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] notification in
+                    self?.restart(after: notification)
                 }
             }
         }
@@ -75,6 +76,7 @@ public final class LoomAudioEngine {
         do {
             try engine.start()
             starts += 1
+            idlePaused = false
             return true
         } catch {
             return false
@@ -89,6 +91,7 @@ public final class LoomAudioEngine {
             guard let self else { return }
             self.idleTimer = nil
             self.engine.pause()
+            self.idlePaused = true
         }
         idleTimer = timer
         timer.resume()
@@ -99,7 +102,7 @@ public final class LoomAudioEngine {
         idleTimer = nil
     }
 
-    private func reconfigure() {
+    func reconfigure() {
         guard sessions > 0 else { return }
         if !engine.isRunning, ensureRunning() {
             for f in configurationChanged { f() }

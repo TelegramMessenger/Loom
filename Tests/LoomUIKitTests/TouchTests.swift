@@ -191,6 +191,32 @@ final class TouchTests: XCTestCase {
         XCTAssertEqual(committing.ups, 1)
     }
 
+    func testACancelledTouchEndsADragWithoutCommittingIt() throws {
+        let host = try LoomHost("""
+        state moves = 0
+        state ends = 0
+        VStack {
+            Rect().frame(width: 300, height: 300).background("#000000").onDrag { if ended { ends += 1 } else { moves += 1 } }.id("pad")
+        }
+        """)
+        let p = try center(host, "pad")
+        let moved = CGPoint(x: p.x + 40, y: p.y)
+        host.view.pointerDown(with: host.event(.leftMouseDown, at: p))
+        host.view.pointerDragged(with: host.event(.leftMouseDragged, at: moved))
+        host.view.cancelPointer(at: moved)
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "moves")?.asInt, 1)
+        XCTAssertEqual(host.view.runtime.value(of: "ends")?.asInt, 0)
+        XCTAssertNil(host.view.dragGesture)
+
+        host.view.pointerDown(with: host.event(.leftMouseDown, at: p))
+        host.view.pointerDragged(with: host.event(.leftMouseDragged, at: moved))
+        host.view.pointerUp(with: host.event(.leftMouseUp, at: moved))
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "moves")?.asInt, 2)
+        XCTAssertEqual(host.view.runtime.value(of: "ends")?.asInt, 1)
+    }
+
     func testAHiddenAncestorStopsTheFireTimersUntilItIsShown() throws {
         let host = try LoomHost("Rect().frame(width: 10, height: 10)")
         let container = UIView(frame: host.window.bounds)
