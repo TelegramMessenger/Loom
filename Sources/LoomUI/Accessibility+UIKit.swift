@@ -1,0 +1,127 @@
+#if os(iOS)
+import LoomPlatform
+import LoomCore
+
+extension LoomAccessibilityRole {
+    var traits: UIAccessibilityTraits {
+        switch self {
+        case .button, .checkBox, .radioButton, .menuItem: return .button
+        case .link: return .link
+        case .image: return .image
+        case .staticText: return .staticText
+        case .levelIndicator, .progressIndicator: return .updatesFrequently
+        case .tabGroup: return .tabBar
+        case .slider, .group, .textField, .radioGroup: return []
+        }
+    }
+}
+
+extension LoomAccessibilityElement {
+    private var isContainer: Bool {
+        if scrollArea { return true }
+        guard !isVirtualRowProxy, link == nil, let view, let element else { return false }
+        return view.accessibilityRole(for: element) == .tabGroup || LoomView.hasAccessibilityChildren(role: element.style.accessibilityRole)
+    }
+
+    override var isAccessibilityElement: Bool {
+        get { !isContainer && mountedRowProxy != false && info != nil }
+        set { super.isAccessibilityElement = newValue }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { isContainer ? childElements : nil }
+        set { super.accessibilityElements = newValue }
+    }
+
+    override var accessibilityContainerType: UIAccessibilityContainerType {
+        get { isContainer && !scrollArea ? .semanticGroup : .none }
+        set { super.accessibilityContainerType = newValue }
+    }
+
+    override var accessibilityLabel: String? {
+        get { label }
+        set { super.accessibilityLabel = newValue }
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            guard let info, !LoomView.isState(info.role) else { return nil }
+            switch info.value {
+            case let text as String: return text
+            case let number as NSNumber: return NumberFormatter.localizedString(from: number, number: .decimal)
+            default: return nil
+            }
+        }
+        set { super.accessibilityValue = newValue }
+    }
+
+    override var accessibilityHint: String? {
+        get { info?.help }
+        set { super.accessibilityHint = newValue }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            guard let info else { return super.accessibilityTraits }
+            var traits = info.role.traits
+            if allows(.step) { traits.insert(.adjustable) }
+            let on = LoomView.isState(info.role) && (info.value as? NSNumber)?.boolValue == true
+            if on || (isCurrentRowProxyModel && element?.style.accessibilitySelected == true) { traits.insert(.selected) }
+            if !info.enabled { traits.insert(.notEnabled) }
+            return traits
+        }
+        set { super.accessibilityTraits = newValue }
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { screenFrame }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool { allows(.press) && press() }
+
+    override func accessibilityIncrement() { _ = view?.step(element, up: true) }
+
+    override func accessibilityDecrement() { _ = view?.step(element, up: false) }
+
+    override func accessibilityElementDidBecomeFocused() {
+        let rowProxy = mountedRowProxy
+        guard rowProxy != false else { return }
+        focusMoved(rowProxy: rowProxy)
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard scrollArea, view != nil, element != nil, direction == .up || direction == .down else { return false }
+        scrollPage(down: direction == .up)
+        return true
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            var actions = (customActions ?? []) + linkActions
+            if allows(.showMenu), let view {
+                actions.append(UIAccessibilityCustomAction(name: view.localizedAction("VoiceOver.Common.ShowMenu", "Show Menu"), handler: { [weak self] in self?.showMenu() ?? false }))
+            }
+            return actions.isEmpty ? nil : actions
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
+    private var linkActions: [UIAccessibilityCustomAction] {
+        guard !isContainer, let view, let element,
+              let links = view.linkChildren(of: element, parent: self) as? [LoomAccessibilityElement] else { return [] }
+        return links.compactMap { link in
+            link.link.map { UIAccessibilityCustomAction(name: $0.text, handler: { link.press() }) }
+        }
+    }
+}
+
+extension LoomView {
+    static var isVoiceOverRunning: Bool { UIAccessibility.isVoiceOverRunning }
+
+    public override var accessibilityElements: [Any]? {
+        get { collectAccessibilityChildren(registeringNative: nil) }
+        set { super.accessibilityElements = newValue }
+    }
+}
+#endif
