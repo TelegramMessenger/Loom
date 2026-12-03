@@ -529,8 +529,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func keyPressBegan(_ key: LoomInputEvent) -> Bool {
         stopKeyRepeat()
+        let responder = window?.firstResponder
         guard takesKey(key) else { return false }
-        repeatKey(key, after: LoomView.keyRepeatDelay)
+        repeatKey(key, to: responder, after: LoomView.keyRepeatDelay)
         return true
     }
 
@@ -550,9 +551,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         return passedKey !== key
     }
 
-    private func repeatKey(_ key: LoomInputEvent, after delay: TimeInterval) {
+    private func repeatKey(_ key: LoomInputEvent, to responder: UIResponder?, after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in self?.fireKeyRepeat() }
-        keyRepeat = LoomKeyRepeat(key: key, responder: window?.firstResponder, work: work)
+        keyRepeat = LoomKeyRepeat(key: key, responder: responder, work: work)
         LoomView.scheduleKeyRepeat(delay, work)
     }
 
@@ -562,7 +563,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         guard let window, let responder = held.responder, window.firstResponder === responder, !typesInChild else { return }
         let key = held.key
         let next = LoomInputEvent(type: .keyDown, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: window, modifierFlags: key.modifierFlags, keyCode: key.keyCode, characters: key.characters, charactersIgnoringModifiers: key.charactersIgnoringModifiers, isARepeat: true)
-        if takesKey(next) { repeatKey(key, after: LoomView.keyRepeatInterval) }
+        if takesKey(next) { repeatKey(key, to: responder, after: LoomView.keyRepeatInterval) }
     }
 
     public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

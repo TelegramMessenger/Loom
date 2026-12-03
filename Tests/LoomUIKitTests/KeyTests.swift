@@ -7,6 +7,7 @@ import XCTest
 private final class KeyRecorder: LoomViewPlugin {
     var repeats: [Bool] = []
     var takesKeys = true
+    var onKeyDown: (() -> Void)?
 
     func didRender(_ view: LoomView) {}
     func transform(for element: Element) -> CATransform3D? { nil }
@@ -17,10 +18,15 @@ private final class KeyRecorder: LoomViewPlugin {
 
     func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         repeats.append(event.isARepeat)
+        onKeyDown?()
         return takesKeys
     }
 
     func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { takesKeys }
+}
+
+private final class KeyCatcher: UIView {
+    override var canBecomeFirstResponder: Bool { true }
 }
 
 final class KeyTests: XCTestCase {
@@ -105,6 +111,17 @@ final class KeyTests: XCTestCase {
     func testTheRepeatStopsWhenTheViewResignsFirstResponder() {
         XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
         XCTAssertTrue(host.view.resignFirstResponder())
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false])
+        XCTAssertTrue(scheduled.isEmpty)
+    }
+
+    func testAKeyThatMovesFirstResponderDoesNotRepeat() {
+        let catcher = KeyCatcher()
+        host.window.addSubview(catcher)
+        recorder.onKeyDown = { XCTAssertTrue(catcher.becomeFirstResponder()) }
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125)))
+        recorder.onKeyDown = nil
         fireNext()
         XCTAssertEqual(recorder.repeats, [false])
         XCTAssertTrue(scheduled.isEmpty)

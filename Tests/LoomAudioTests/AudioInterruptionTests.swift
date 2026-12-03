@@ -84,6 +84,24 @@ final class AudioInterruptionTests: XCTestCase {
         XCTAssertEqual(session.currentMusic, "music")
     }
 
+    func testUnpausingAfterAnInterruptionWithoutResumeRestartsLoopsAndMusic() throws {
+        let tone = [Float](repeating: 0.1, count: 48000)
+        XCTAssertTrue(session.play(.mono(name: "loop", samples: tone), key: "loop", loop: true))
+        session.playMusic(.stereo(name: "music", left: tone, right: tone), fade: 0)
+        let loop = try XCTUnwrap(session.voices.first { $0.active && $0.key == "loop" })
+        let deck = session.decks[session.deck]
+        session.setUserPaused(true)
+        engine.engine.stop()
+        interrupt(.began)
+        interrupt(.ended)
+        XCTAssertFalse(engine.isRunning)
+        session.setUserPaused(false)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(plays(loop.player))
+        XCTAssertTrue(plays(deck.player))
+        XCTAssertEqual(session.currentMusic, "music")
+    }
+
     func testAnEngineThatNeverRanStaysStoppedAfterAnInterruption() {
         let idle = LoomAudioEngine(offline: false)
         let listener = LoomAudioSession(engine: idle)
