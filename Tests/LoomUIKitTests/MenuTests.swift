@@ -117,6 +117,48 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(picks, [[0]])
     }
 
+    func testARefusedPickInTheActionSheetClosesTheMenu() throws {
+        let host = try LoomHost(Self.document)
+        let root = UIViewController()
+        host.window.rootViewController = root
+        host.window.makeKeyAndVisible()
+        defer { host.window.isHidden = true }
+        let presenter = LoomMenuPresenter(entries: Self.entries)
+        var picks: [[Int]] = []
+        var closes = 0
+        presenter.shouldPick = { _, _ in false }
+        presenter.onPick = { picks.append($0) }
+        presenter.onClose = { closes += 1 }
+        presenter.showSheet(from: host.view, at: try center(host, "row"))
+        let alert = try XCTUnwrap(root.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Reply", "Forward", "Move", "Delete", LoomMenuPresenter.cancelTitle])
+        XCTAssertTrue(LoomMenuPresenter.isShown)
+        let sheet = try XCTUnwrap(presenter.presentation as? LoomMenuSheet)
+        sheet.choose(Self.entries[0], path: [0], from: host.view, at: .zero)
+        XCTAssertEqual(picks, [])
+        XCTAssertTrue(presenter.isClosed)
+        XCTAssertEqual(closes, 1)
+        XCTAssertFalse(LoomMenuPresenter.isShown)
+        XCTAssertNil(presenter.presentation)
+    }
+
+    func testASheetActionWhoseViewIsGoneClosesTheMenu() throws {
+        let host = try LoomHost(Self.document)
+        let root = UIViewController()
+        host.window.rootViewController = root
+        host.window.makeKeyAndVisible()
+        defer { host.window.isHidden = true }
+        let presenter = LoomMenuPresenter(entries: Self.entries)
+        var closes = 0
+        presenter.onClose = { closes += 1 }
+        presenter.showSheet(from: host.view, at: try center(host, "row"))
+        let sheet = try XCTUnwrap(presenter.presentation as? LoomMenuSheet)
+        sheet.choose(Self.entries[3], path: [3], from: nil, at: .zero)
+        XCTAssertTrue(presenter.isClosed)
+        XCTAssertEqual(closes, 1)
+        XCTAssertFalse(LoomMenuPresenter.isShown)
+    }
+
     func testUpdatingTheEntriesRebuildsTheMenu() throws {
         let host = try LoomHost(Self.document)
         let source = NSObject()

@@ -15,7 +15,7 @@ public final class LoomMenuPresenter {
     public private(set) var isClosed = false
 
     private var entries: [LoomMenuEntry]
-    private var presentation: LoomMenuPresentation?
+    private(set) var presentation: LoomMenuPresentation?
 
     public init(entries: [LoomMenuEntry]) {
         self.entries = LoomMenuEntry.purify(entries)
@@ -27,18 +27,25 @@ public final class LoomMenuPresenter {
 
     public func show(event: LoomInputEvent, from view: UIView) {
         guard !entries.isEmpty, presentation == nil, view.window != nil else { return }
-        registerShown()
-        if let morphOwner { LoomModalMorphContext.registerOwner(morphOwner) }
         let point = view.convert(event.locationInWindow, from: nil)
         if #available(iOS 16.0, *) {
             let menu = LoomEditMenu(presenter: self)
-            presentation = menu
-            menu.show(from: view, at: point)
+            present(menu) { menu.show(from: view, at: point) }
         } else {
-            let sheet = LoomMenuSheet(presenter: self)
-            presentation = sheet
-            sheet.show(entries, path: [], from: view, at: point)
+            showSheet(from: view, at: point)
         }
+    }
+
+    func showSheet(from view: UIView, at point: CGPoint) {
+        let sheet = LoomMenuSheet(presenter: self)
+        present(sheet) { sheet.show(entries, path: [], from: view, at: point) }
+    }
+
+    private func present(_ presentation: LoomMenuPresentation, show: () -> Void) {
+        registerShown()
+        if let morphOwner { LoomModalMorphContext.registerOwner(morphOwner) }
+        self.presentation = presentation
+        show()
         onShow?()
     }
 
@@ -122,7 +129,7 @@ public final class LoomMenuPresenter {
     }
 }
 
-private protocol LoomMenuPresentation: AnyObject {
+protocol LoomMenuPresentation: AnyObject {
     func dismiss()
 }
 
@@ -164,7 +171,7 @@ private final class LoomEditMenu: NSObject, UIEditMenuInteractionDelegate, LoomM
     }
 }
 
-private final class LoomMenuSheet: LoomMenuPresentation {
+final class LoomMenuSheet: LoomMenuPresentation {
     private weak var presenter: LoomMenuPresenter?
     private weak var controller: UIAlertController?
 
@@ -172,16 +179,15 @@ private final class LoomMenuSheet: LoomMenuPresentation {
         self.presenter = presenter
     }
 
-    func show(_ entries: [LoomMenuEntry], path: [Int], from view: UIView, at point: CGPoint) {
-        guard let host = LoomMenuSheet.host(for: view) else {
+    func show(_ entries: [LoomMenuEntry], path: [Int], from view: UIView?, at point: CGPoint) {
+        guard let view, let host = LoomMenuSheet.host(for: view) else {
             presenter?.close()
             return
         }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         for (index, entry) in entries.enumerated() where entry.selectable {
             let action = UIAlertAction(title: entry.title, style: .default) { [weak self, weak view] _ in
-                guard let self, let view else { return }
-                self.choose(entry, path: path + [index], from: view, at: point)
+                self?.choose(entry, path: path + [index], from: view, at: point)
             }
             action.isEnabled = entry.enabled
             sheet.addAction(action)
@@ -199,12 +205,12 @@ private final class LoomMenuSheet: LoomMenuPresentation {
         controller?.dismiss(animated: true)
     }
 
-    private func choose(_ entry: LoomMenuEntry, path: [Int], from view: UIView, at point: CGPoint) {
+    func choose(_ entry: LoomMenuEntry, path: [Int], from view: UIView?, at point: CGPoint) {
         if !entry.submenu.isEmpty {
             show(entry.submenu, path: path, from: view, at: point)
         } else if let load = entry.loadSubmenu {
             load { [weak self, weak view] entries in
-                guard let self, let view else { return }
+                guard let self else { return }
                 let entries = LoomMenuEntry.purify(entries)
                 if entries.isEmpty {
                     self.presenter?.close()
@@ -214,6 +220,7 @@ private final class LoomMenuSheet: LoomMenuPresentation {
             }
         } else {
             presenter?.pick(entry, path: path)
+            presenter?.close()
         }
     }
 
