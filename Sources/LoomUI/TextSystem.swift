@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -250,7 +250,7 @@ final class TextBox {
     func runInk(_ attributes: NSDictionary) -> CGColor? {
         if let colors = inkColors, let i = attributes[TextBox.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
         guard let value = attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString] else { return nil }
-        if let value = value as? NSColor { return value.cgColor }
+        if let value = value as? LoomColor { return value.cgColor }
         if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
         return nil
     }
@@ -560,7 +560,7 @@ final class TextBox {
                 let target = NSRange(location: lo - range.location, length: hi - lo)
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 if let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() {
-                    out.addAttribute(.font, value: font as! NSFont, range: target)
+                    out.addAttribute(.font, value: font as! LoomFont, range: target)
                 }
                 if let strike = attributes[strikeKey] { out.addAttribute(.strikethroughStyle, value: strike, range: target) }
                 if attributes[LoomLegacyStrike.key.rawValue as NSString] != nil { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: target) }
@@ -1099,7 +1099,7 @@ public final class TextSystem: TextMeasurer {
     private var boxCache = BoxCache()
     private let lock = NSLock()
     private var warmedCount = 0
-    private var fonts: [FontSpec: (NSFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
+    private var fonts: [FontSpec: (LoomFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
     private var cacheCount = 0
     var cacheLimit = 4000
     private var evictionCount = 0
@@ -1147,7 +1147,7 @@ public final class TextSystem: TextMeasurer {
 
     public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool) -> LoomHostTextLayout? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
-              let font = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else { return nil }
+              let font = text.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont else { return nil }
         let typesetter = CTTypesetterCreateWithAttributedString(text)
         let untruncated = CTTypesetterCreateLineWithOffset(typesetter, CFRange(location: 0, length: text.length), 0)
         func width(of line: CTLine) -> CGFloat {
@@ -1181,7 +1181,7 @@ public final class TextSystem: TextMeasurer {
         return shapeAttributedText(text, maxWidth: maxWidth, alignment: centered ? .center : .leading)
     }
 
-    public static func singleLineHeight(for font: NSFont) -> CGFloat {
+    public static func singleLineHeight(for font: LoomFont) -> CGFloat {
         let height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
         return height + floor(height * 0.12)
     }
@@ -1191,7 +1191,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     private static func lastAttributedLine(_ text: NSAttributedString, typesetter: CTTypesetter,
-                                           font: NSFont, start: Int, maxWidth: CGFloat,
+                                           font: LoomFont, start: Int, maxWidth: CGFloat,
                                            truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool) {
         let remaining = CFRange(location: start, length: text.length - start)
         let original = CTTypesetterCreateLineWithOffset(typesetter, remaining, 0)
@@ -1205,7 +1205,7 @@ public final class TextSystem: TextMeasurer {
         } else if useContextColor {
             attributes[contextColor] = true
         } else {
-            attributes[.foregroundColor] = NSColor.black
+            attributes[.foregroundColor] = LoomColor.black
         }
         let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
         return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true)
@@ -1236,7 +1236,7 @@ public final class TextSystem: TextMeasurer {
 
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
-              let font = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else { return nil }
+              let font = text.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont else { return nil }
 
         let typesetter = CTTypesetterCreateWithAttributedString(text)
         let lineHeight = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
@@ -1575,7 +1575,7 @@ public final class TextSystem: TextMeasurer {
         return k
     }
 
-    func cachedFont(_ spec: FontSpec) -> NSFont {
+    func cachedFont(_ spec: FontSpec) -> LoomFont {
         lock.lock()
         let known = fonts[spec]?.0
         lock.unlock()
@@ -1972,7 +1972,7 @@ public final class TextSystem: TextMeasurer {
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
-        let base: (NSFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)
+        let base: (LoomFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)
         if let f = known {
             base = f
         } else {
@@ -2058,10 +2058,10 @@ public final class TextSystem: TextMeasurer {
             if !md.links.isEmpty || (k.boldInk != nil && !md.bold.isEmpty) {
                 let all = NSRange(location: 0, length: rich.length)
                 rich.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-                rich.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(k.ink, default: "text")) ?? NSColor.textColor, range: all)
+                rich.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
                 rich.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
-                let link = NSColor(cgColor: theme.color(.token("link"), default: "accent")) ?? NSColor.linkColor
-                if let boldInk = k.boldInk, let color = NSColor(cgColor: theme.color(boldInk, default: "text")) {
+                let link = LoomColor(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor
+                if let boldInk = k.boldInk, let color = LoomColor(cgColor: theme.color(boldInk, default: "text")) {
                     let index = TextSystem.ink(boldInk, "text", &inks)
                     for r in md.bold {
                         rich.addAttribute(.foregroundColor, value: color, range: r)
@@ -2168,7 +2168,7 @@ public final class TextSystem: TextMeasurer {
                             ink = TextSystem.attributedTruncationInk(string, near: index)
                         }
                         tokenAttributes.removeValue(forKey: NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String))
-                        tokenAttributes[.foregroundColor] = NSColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
+                        tokenAttributes[.foregroundColor] = LoomColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         tokenAttributes[TextBox.inkKey] = ink
                     }
                     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
@@ -2269,7 +2269,7 @@ public final class TextSystem: TextMeasurer {
         return found
     }
 
-    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: [NSAttributedString.Key: Any], _ baseFont: NSFont, theme: LoomTheme) -> (string: NSAttributedString, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
+    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: [NSAttributedString.Key: Any], _ baseFont: LoomFont, theme: LoomTheme) -> (string: NSAttributedString, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
         let out = NSMutableAttributedString(string: rich.string, attributes: attrs)
         let all = NSRange(location: 0, length: out.length)
         var backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)] = []
@@ -2279,7 +2279,7 @@ public final class TextSystem: TextMeasurer {
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         if colored {
             out.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-            out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(k.ink, default: "text")) ?? NSColor.textColor, range: all)
+            out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
             out.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
         }
         for run in rich.runs where NSMaxRange(run.range) <= out.length {
@@ -2291,29 +2291,29 @@ public final class TextSystem: TextMeasurer {
                 if let size = run.size { spec.size = CGFloat(size) } else if run.code { spec.size = max(1, (spec.size ?? theme.font(k.font).pointSize) - 1) }
                 font = theme.font(spec)
             }
-            if run.rounded, #available(macOS 10.15, *), let d = font.fontDescriptor.withDesign(.rounded), let r = NSFont(descriptor: d, size: font.pointSize) {
+            if run.rounded, #available(macOS 10.15, *), let d = font.fontDescriptor.withDesign(.rounded), let r = LoomFont(descriptor: d, size: font.pointSize) {
                 font = r
             }
             if run.italic {
                 let d = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.italic))
-                font = NSFont(descriptor: d, size: font.pointSize) ?? font
+                font = LoomFont(descriptor: d, size: font.pointSize) ?? font
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
             if let name = run.image {
-                out.addAttribute(.foregroundColor, value: NSColor.clear, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor.clear, range: run.range)
                 out.removeAttribute(TextBox.inkKey, range: run.range)
                 if let image = theme.images?(name) {
                     let placeholder = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(out.attributedSubstring(from: run.range)), nil, nil, nil)
                     out.addAttribute(.kern, value: CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - CGFloat(placeholder), range: run.range)
                 }
             } else if run.emoji != nil {
-                out.addAttribute(.foregroundColor, value: NSColor.clear, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor.clear, range: run.range)
                 out.removeAttribute(TextBox.inkKey, range: run.range)
             } else if let c = run.color {
-                out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(c, default: "text")) ?? NSColor.textColor, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(c, default: "text")) ?? LoomColor.textColor, range: run.range)
                 out.addAttribute(TextBox.inkKey, value: TextSystem.ink(c, "text", &inks), range: run.range)
             } else if run.link != nil {
-                out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(.token("link"), default: "accent")) ?? NSColor.linkColor, range: run.range)
+                out.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor, range: run.range)
                 out.addAttribute(TextBox.inkKey, value: TextSystem.ink(.token("link"), "accent", &inks), range: run.range)
             }
             if run.strike { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: run.range) }
@@ -2444,7 +2444,7 @@ final class LoomSharedTextBoxes {
     }
 
     private static let paletteLock = NSLock()
-    private static var lastPalette: (colors: [String: CGColor], fonts: [String: (CGFloat, String)], nativeFonts: [String: NSFont], dark: Bool, key: Int)?
+    private static var lastPalette: (colors: [String: CGColor], fonts: [String: (CGFloat, String)], nativeFonts: [String: LoomFont], dark: Bool, key: Int)?
 
     static func palette(_ theme: LoomTheme) -> Int {
         paletteLock.lock()

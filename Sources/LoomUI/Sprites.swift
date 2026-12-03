@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import SpriteKit
 import LoomCore
 
@@ -6,7 +6,7 @@ final class LoomSpriteView: SKView {
     private var observer: NSObjectProtocol?
     private var signature: Value = .null
 
-    override init(frame: NSRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         allowsTransparency = true
         ignoresSiblingOrder = true
@@ -43,7 +43,7 @@ final class LoomSpriteView: SKView {
         if isPaused != paused { isPaused = paused }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         scene?.size = newSize
         refreshPause()
@@ -115,10 +115,10 @@ final class LoomSpriteView: SKView {
             node.particleColorBlendFactor = 1
             node.particleBlendMode = LoomSurfaceValues.field(v, "renderMode")?.text == "additive" ? .add : .alpha
             let color = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
-            node.particleColor = NSColor(cgColor: color) ?? .white
+            node.particleColor = LoomColor(cgColor: color) ?? .white
             let times = list(v, "times")
             if let colors = LoomSurfaceValues.field(v, "colors"), case let .list(items) = colors, !items.isEmpty {
-                let values = items.map { NSColor(cgColor: theme.color(ColorRef($0), default: "white")) ?? .white }
+                let values = items.map { LoomColor(cgColor: theme.color(ColorRef($0), default: "white")) ?? .white }
                 node.particleColorSequence = SKKeyframeSequence(keyframeValues: values, times: keyTimes(times, values.count))
             }
             let scales = list(v, "scales")

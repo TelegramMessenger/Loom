@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import ObjectiveC
 
 public enum AssistantContextZone: String, Equatable, Hashable, CaseIterable {
@@ -44,7 +44,7 @@ public struct AssistantDropTarget {
     public let chipLabel: String
     public let title: String
     public let symbol: String
-    public let highlightRectInWindow: NSRect
+    public let highlightRectInWindow: CGRect
     public let cornerRadius: CGFloat
     public weak var view: NSView?
     public weak var window: NSWindow?
@@ -56,7 +56,7 @@ public struct AssistantDropTarget {
         "Working with: \(chipLabel)"
     }
 
-    public var highlightRectInScreen: NSRect? {
+    public var highlightRectInScreen: CGRect? {
         guard let window, !highlightRectInWindow.isEmpty else { return nil }
         return window.convertToScreen(highlightRectInWindow)
     }
@@ -67,7 +67,7 @@ public struct AssistantDropTarget {
         chipLabel: String,
         title: String,
         symbol: String? = nil,
-        highlightRectInWindow: NSRect,
+        highlightRectInWindow: CGRect,
         cornerRadius: CGFloat = 10,
         view: NSView?,
         window: NSWindow? = nil,
@@ -91,7 +91,7 @@ public struct AssistantDropTarget {
 }
 
 public protocol AssistantContextProviding: AnyObject {
-    func assistantContextTarget(atWindowPoint point: NSPoint) -> AssistantDropTarget?
+    func assistantContextTarget(atWindowPoint point: CGPoint) -> AssistantDropTarget?
     func assistantDefaultContextTarget() -> AssistantDropTarget?
 }
 
@@ -128,9 +128,9 @@ public extension NSView {
 }
 
 public enum AssistantContextResolver {
-    public static var windowProviders: [(NSWindow, NSPoint) -> AssistantDropTarget?] = []
+    public static var windowProviders: [(NSWindow, CGPoint) -> AssistantDropTarget?] = []
 
-    public static func resolve(in window: NSWindow, atWindowPoint point: NSPoint) -> AssistantDropTarget? {
+    public static func resolve(in window: NSWindow, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
         if let content = window.contentView {
             let hitPoint = content.superview.map { $0.convert(point, from: nil) } ?? content.convert(point, from: nil)
             var current = content.hitTest(hitPoint)
@@ -177,7 +177,7 @@ public enum AssistantContextResolver {
         return nil
     }
 
-    private static func resolveInSubtree(_ view: NSView, atWindowPoint point: NSPoint) -> AssistantDropTarget? {
+    private static func resolveInSubtree(_ view: NSView, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
         guard !view.isHidden, view.alphaValue > 0.01 else { return nil }
         let local = view.convert(point, from: nil)
         guard view.bounds.contains(local) else { return nil }

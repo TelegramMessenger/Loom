@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomNavigationController<Screen: AnyObject> {
     public let stage: LoomNavigationStage
@@ -98,7 +98,7 @@ public final class LoomNavigationStage: NSView {
     private var swipeVelocity: CGFloat = 0
     public var swipeBackUsesDistanceThreshold = false
 
-    public override init(frame: NSRect) {
+    public override init(frame: CGRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -157,7 +157,7 @@ public final class LoomNavigationStage: NSView {
     }
 
     @discardableResult
-    public func layoutHeaders(_ headers: [Header], x: CGFloat, width: CGFloat, place: (NSView, NSRect) -> Void) -> CGFloat {
+    public func layoutHeaders(_ headers: [Header], x: CGFloat, width: CGFloat, place: (NSView, CGRect) -> Void) -> CGFloat {
         var reserved: CGFloat = 0
         var bottom: CGFloat = 0
         for header in headers {
@@ -165,7 +165,7 @@ public final class LoomNavigationStage: NSView {
             if header.view.superview !== self {
                 addSubview(header.view)
             }
-            place(header.view, NSRect(x: x, y: top, width: width, height: header.realHeight))
+            place(header.view, CGRect(x: x, y: top, width: width, height: header.realHeight))
             bottom = top + header.realHeight
             reserved += header.height
         }
@@ -178,7 +178,7 @@ public final class LoomNavigationStage: NSView {
         }
     }
 
-    public func setPageFrame(_ frame: NSRect, for page: NSView, animated: Bool) {
+    public func setPageFrame(_ frame: CGRect, for page: NSView, animated: Bool) {
         guard animated, let layer = page.layer, page.frame != frame else {
             if page.frame != frame { page.frame = frame }
             return
@@ -214,18 +214,18 @@ public final class LoomNavigationStage: NSView {
 
     public static func move(_ view: NSView, to x: CGFloat, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, completion: ((Bool) -> Void)? = nil) {
         let origin = view.frame.origin
-        let target = NSPoint(x: x, y: origin.y)
+        let target = CGPoint(x: x, y: origin.y)
         guard let layer = view.layer else {
             view.setFrameOrigin(target)
             completion?(true)
             return
         }
         let moving = layer.animation(forKey: positionKey) != nil
-        let from = moving ? layer.presentation().map { NSPoint(x: $0.frame.minX, y: origin.y) } ?? origin : origin
+        let from = moving ? layer.presentation().map { CGPoint(x: $0.frame.minX, y: origin.y) } ?? origin : origin
         if !animated {
             if moving { layer.removeAnimation(forKey: positionKey) }
         } else if from != target, duration > 0 {
-            let offset = NSPoint(x: from.x - target.x, y: 0)
+            let offset = CGPoint(x: from.x - target.x, y: 0)
             view.setFrameOrigin(target)
             animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: duration, curve: curve, additive: true, completion: completion)
             return

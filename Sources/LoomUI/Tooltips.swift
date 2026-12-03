@@ -1,9 +1,9 @@
-import AppKit
+import LoomPlatform
 import QuartzCore
 import LoomCore
 
 extension LoomView: NSViewToolTipOwner {
-    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: CGPoint, userData data: UnsafeMutableRawPointer?) -> String {
         tooltipTexts[tag] ?? ""
     }
 

@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -105,7 +105,7 @@ final class TextRoll {
 
         func clear(_ text: NSMutableAttributedString, _ range: NSRange) {
             text.removeAttribute(fromContext, range: range)
-            text.addAttribute(.foregroundColor, value: NSColor.clear.cgColor, range: range)
+            text.addAttribute(.foregroundColor, value: LoomColor.clear.cgColor, range: range)
         }
 
         let contextualDigits: NSAttributedString?

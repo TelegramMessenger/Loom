@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -174,7 +174,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
     public var scrollElasticity: NSScrollView.Elasticity = .automatic
-    public var scrollerInsets = NSEdgeInsets() {
+    public var scrollerInsets = LoomEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
             let insets = scrollerInsets
@@ -534,8 +534,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         for (id, field) in fields {
             guard let e = renderer.controls[id] else { continue }
             let font = appliedTheme.font(e.effectiveFont)
-            field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
-            field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
+            field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: LoomColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
+            field.textColor = LoomColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
             themeStats.natives += 1
         }
         for (id, e) in renderer.controls where e.kind == .textField && natives[id] == nil && fields[id] == nil {
@@ -547,7 +547,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if !spriteViews.isEmpty { syncSprites() }
     }
 
-    public convenience init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: NSRect = .zero, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+    public convenience init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         self.init(document: document, theme: context.theme, environment: ContextEnvironment(context), initialState: initialState, frame: frame, native: context, images: images, models: models, media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
@@ -985,7 +985,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: NSRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+    public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         #if DEBUG
         _ = LoomMainStall.installed
         if let appearance = native?.liveAppearance {
@@ -1208,7 +1208,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         let changed = newSize != frame.size
         if isLiveResizing {
             layoutEngine.visibleResizeOnly = true
@@ -1896,10 +1896,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 field.identifier = NSUserInterfaceItemIdentifier(String(UInt(bitPattern: id.hashValue)))
                 let font = appliedTheme.font(e.effectiveFont)
                 if field.placeholderAttributedString?.string != e.style.placeholder {
-                    field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
+                    field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: LoomColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
                 }
                 field.font = font
-                field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
+                field.textColor = LoomColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
             }
             let r: CGRect
@@ -2331,8 +2331,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         animation.repeatCount = 4
         animation.autoreverses = true
         animation.isRemovedOnCompletion = true
-        animation.fromValue = NSValue(point: NSPoint(x: layer.position.x - a, y: layer.position.y))
-        animation.toValue = NSValue(point: NSPoint(x: layer.position.x + a, y: layer.position.y))
+        animation.fromValue = NSValue(point: CGPoint(x: layer.position.x - a, y: layer.position.y))
+        animation.toValue = NSValue(point: CGPoint(x: layer.position.x + a, y: layer.position.y))
         layer.add(animation, forKey: "position")
     }
 
@@ -2794,7 +2794,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 guard self.windowPointerPress === windowPress,
                       let hit = self.windowPointerHit(e, in: windowPress) else { return }
                 let tolerance = CGRect(x: hit.cursor.x - 2, y: hit.cursor.y - 2, width: 4, height: 4)
-                guard NSPointInRect(windowPoint, tolerance) else { return }
+                guard tolerance.contains(windowPoint) else { return }
             } else {
                 guard abs(self.pointer.x - self.pressPoint.x) <= 2, abs(self.pointer.y - self.pressPoint.y) <= 2 else { return }
             }
@@ -2924,7 +2924,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             target = initialTarget
         }
         let rect = rect(of: target)
-        let point = convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let point = convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
         guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
         return openMenu(target, event: event)
     }
@@ -3147,7 +3147,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         cancelReorder(revert: true)
     }
 
-    func openingPressDidFinish(at screenPoint: NSPoint?) {
+    func openingPressDidFinish(at screenPoint: CGPoint?) {
         let point = screenPoint.flatMap { point in
             window.map { convert($0.convertPoint(fromScreen: point), from: nil) }
         }

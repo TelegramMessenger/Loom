@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomFireTimerView: NSView {
     public var reachedTimeout: (() -> Void)? {
@@ -21,7 +21,7 @@ public final class LoomFireTimerView: NSView {
     let timer = FireTimerLayer()
     private var valueTimer: Timer?
 
-    public override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         timer.frame = bounds
@@ -39,13 +39,13 @@ public final class LoomFireTimerView: NSView {
 
     public override var isFlipped: Bool { true }
 
-    public func update(color: NSColor, timeout: Double, deadlineTimestamp: Double?, lineWidth: CGFloat = 2.0) {
+    public func update(color: LoomColor, timeout: Double, deadlineTimestamp: Double?, lineWidth: CGFloat = 2.0) {
         let key = FireTimerLayer.Key(deadline: deadlineTimestamp ?? .infinity, timeout: timeout, colors: [color.cgColor], lineWidth: lineWidth, disc: 0, size: bounds.size, scale: scale)
         timer.set(key, paused: isPaused, restart: true)
         refreshValues()
     }
 
-    public func updateColor(_ color: NSColor) {
+    public func updateColor(_ color: LoomColor) {
         guard var key = timer.key else { return }
         key.colors = [color.cgColor]
         timer.set(key, paused: isPaused, restart: false)

@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 extension CGRect {
@@ -277,7 +277,7 @@ final class Renderer {
     }
     var textSystem: TextSystem?
     weak var hostView: NSView?
-    var scrollerInsets = NSEdgeInsets()
+    var scrollerInsets = LoomEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
     weak var hoverBackground: Element?
@@ -1013,7 +1013,7 @@ final class Renderer {
         if let dx = Renderer.drift(side), dx != 0 {
             let drift = CABasicAnimation(keyPath: "position")
             drift.fromValue = NSValue(point: .zero)
-            drift.toValue = NSValue(point: NSPoint(x: dx, y: 0))
+            drift.toValue = NSValue(point: CGPoint(x: dx, y: 0))
             drift.isAdditive = true
             drift.duration = duration
             drift.timingFunction = timing
@@ -2173,7 +2173,7 @@ final class Renderer {
                 if e.kind == .scroll {
                     setScroll(ObjectIdentifier(e), e)
                     if let own = e.styleScrollerInsets {
-                        let insets = NSEdgeInsets(top: own.top, left: 0, bottom: own.bottom, right: 0)
+                        let insets = LoomEdgeInsets(top: own.top, left: 0, bottom: own.bottom, right: 0)
                         if !NSEdgeInsetsEqual(s.scrollerInsets, insets) { s.scrollerInsets = insets }
                     }
                 }

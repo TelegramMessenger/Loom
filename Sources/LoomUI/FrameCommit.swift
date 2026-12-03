@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 enum LoomFrameCommit {
     private static var deliveries: [() -> Void] = []

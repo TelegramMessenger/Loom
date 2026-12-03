@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 extension LoomView {
@@ -76,9 +76,9 @@ public final class LoomCodeFieldView: NSView {
     static let cell: CGFloat = 40
     static let gap: CGFloat = 8
     static let inset: CGFloat = 10
-    static let font: NSFont = {
+    static let font: LoomFont = {
         if #available(macOS 10.15, *) { return .monospacedSystemFont(ofSize: 24, weight: .medium) }
-        return NSFont(name: "Menlo-Regular", size: 24) ?? .systemFont(ofSize: 24)
+        return LoomFont(name: "Menlo-Regular", size: 24) ?? .systemFont(ofSize: 24)
     }()
 
     var style: Style { didSet { restyle() } }
@@ -215,7 +215,7 @@ public final class LoomCodeFieldView: NSView {
         CATransaction.commit()
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         layoutCells()
     }
@@ -313,7 +313,7 @@ public final class LoomCodeFieldView: NSView {
         cells.indices.first { cellFrame($0).contains(point) }
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         guard super.hitTest(point) != nil else { return nil }
         return cell(at: convert(point, from: superview)) != nil ? self : nil
     }
@@ -493,7 +493,7 @@ final class LoomCodeCellElement: NSAccessibilityElement {
         return String(format: field.digitName, index + 1, field.digits.count)
     }
     override func accessibilityValue() -> Any? { field?.cellValue(index) }
-    override func accessibilityFrame() -> NSRect { field?.screenFrame(index) ?? .zero }
+    override func accessibilityFrame() -> CGRect { field?.screenFrame(index) ?? .zero }
     override func isAccessibilityFocused() -> Bool { field?.isCellFocused(index) ?? false }
     override func setAccessibilityFocused(_ focused: Bool) {
         if focused { field?.focus(index) }

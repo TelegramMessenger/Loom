@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
@@ -35,7 +35,7 @@ public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
 
     public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         let input = element.style.value

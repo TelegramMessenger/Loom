@@ -7,6 +7,7 @@ public enum LoomShaderBuild {
     }
 
     public static func embedLibrary(_ doc: inout Document, file: String) throws {
+        #if os(macOS)
         let shaders = LoomShaderCode.shaders(in: doc.meta)
         guard !shaders.isEmpty else { return }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("loomc-\(UUID().uuidString)")
@@ -24,8 +25,10 @@ public enum LoomShaderBuild {
         }
         try run(["xcrun", "-sdk", "macosx", "metallib", air.path, "-o", lib.path])
         doc.meta["shaderLibrary"] = .string(try Data(contentsOf: lib).base64EncodedString())
+        #endif
     }
 
+    #if os(macOS)
     private static func run(_ arguments: [String]) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -40,4 +43,5 @@ public enum LoomShaderBuild {
             throw Failure(description: String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
+    #endif
 }

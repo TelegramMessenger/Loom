@@ -1,0 +1,22 @@
+#if os(macOS)
+@_exported import AppKit
+
+public typealias LoomPlatformView = NSView
+public typealias LoomColor = NSColor
+public typealias LoomFont = NSFont
+public typealias LoomImage = NSImage
+public typealias LoomEdgeInsets = NSEdgeInsets
+public typealias LoomWindow = NSWindow
+public typealias LoomResponder = NSResponder
+public typealias LoomInputEvent = NSEvent
+#else
+@_exported import UIKit
+
+public typealias LoomPlatformView = UIView
+public typealias LoomColor = UIColor
+public typealias LoomFont = UIFont
+public typealias LoomImage = UIImage
+public typealias LoomEdgeInsets = UIEdgeInsets
+public typealias LoomWindow = UIWindow
+public typealias LoomResponder = UIResponder
+#endif

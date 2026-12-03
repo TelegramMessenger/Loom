@@ -1,10 +1,10 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 public final class LoomPresentationHost: NSView {
     let foreground = CALayer()
 
-    public override init(frame: NSRect) {
+    public override init(frame: CGRect) {
         super.init(frame: frame)
         wantsLayer = true
         foreground.frame = bounds
@@ -17,7 +17,7 @@ public final class LoomPresentationHost: NSView {
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
     public override func updateLayer() {}
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
     public override func isAccessibilityElement() -> Bool { false }
 }
 

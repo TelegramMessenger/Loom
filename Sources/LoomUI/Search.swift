@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomSearchView: NSView, NSTextViewDelegate {
     public enum State: Equatable {
@@ -11,13 +11,13 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         public var searchImage: CGImage
         public var clearImage: CGImage
         public var placeholder: String
-        public var textColor: NSColor
-        public var placeholderColor: NSColor
-        public var font: NSFont
+        public var textColor: LoomColor
+        public var placeholderColor: LoomColor
+        public var font: LoomFont
         public var cornerRadius: CGFloat
         public var imageScale: CGFloat
 
-        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: NSColor, placeholderColor: NSColor, font: NSFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
+        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
             self.background = background
             self.searchImage = searchImage
             self.clearImage = clearImage
@@ -70,23 +70,23 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
 
     let inset: CGFloat = 10
     let leftInset: CGFloat = 10
-    let iconSize = NSSize(width: 20, height: 20)
+    let iconSize = CGSize(width: 20, height: 20)
 
     let holder = CALayer()
     let icon = CALayer()
     let placeholder = CALayer()
     let clear = CALayer()
     let spinner = CALayer()
-    let spinnerSize = NSSize(width: 18, height: 18)
+    let spinnerSize = CGSize(width: 18, height: 18)
     private(set) var scroll: NSClipView?
     private(set) var input: LoomSearchInput?
-    private var placeholderSize = NSSize.zero
-    private var clearSize = NSSize.zero
+    private var placeholderSize = CGSize.zero
+    private var clearSize = CGSize.zero
     private var lock = false
     private var becoming = false
     private var pressedClear = false
 
-    public init(frame: NSRect, style: Style) {
+    public init(frame: CGRect, style: Style) {
         self.style = style
         super.init(frame: frame)
         wantsLayer = true
@@ -137,7 +137,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         clear.contents = style.clearImage
         clear.contentsScale = scale
         let imageScale = max(1, style.imageScale)
-        clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
+        clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         input?.textColor = style.textColor
         input?.insertionPointColor = style.textColor
         spinnerKey = nil
@@ -147,8 +147,8 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
 
     private var spinnerKey: SpinnerLayer.SpinnerKey?
 
-    var spinnerFrame: NSRect {
-        NSRect(x: bounds.width - inset - spinnerSize.width + 2, y: ((bounds.height - spinnerSize.height) / 2).rounded(), width: spinnerSize.width, height: spinnerSize.height)
+    var spinnerFrame: CGRect {
+        CGRect(x: bounds.width - inset - spinnerSize.width + 2, y: ((bounds.height - spinnerSize.height) / 2).rounded(), width: spinnerSize.width, height: spinnerSize.height)
     }
 
     var showsSpinner: Bool { isLoading && state == .focus }
@@ -191,7 +191,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: NSFont, color: NSColor, scale: CGFloat) -> (image: CGImage?, size: NSSize) {
+    static func placeholderImage(_ string: String, font: LoomFont, color: LoomColor, scale: CGFloat) -> (image: CGImage?, size: CGSize) {
         let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(attr)
         let ctFont = font as CTFont
@@ -199,8 +199,8 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         let spacing = floor(lineHeight * 0.12)
         let originY = floor(lineHeight - spacing * 2)
         let width = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
-        let text = NSSize(width: width, height: ceil(lineHeight))
-        let size = NSSize(width: text.width + 4, height: text.height)
+        let text = CGSize(width: width, height: ceil(lineHeight))
+        let size = CGSize(width: text.width + 4, height: text.height)
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
         guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return (nil, size) }
         ctx.translateBy(x: 0, y: CGFloat(ph))
@@ -219,28 +219,28 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         return (ctx.makeImage(), size)
     }
 
-    var holderSize: NSSize {
-        NSSize(width: placeholderSize.width + textInset, height: max(21, iconSize.height))
+    var holderSize: CGSize {
+        CGSize(width: placeholderSize.width + textInset, height: max(21, iconSize.height))
     }
 
     var textInset: CGFloat { iconSize.width + inset / 2 }
 
-    func holderFrame(_ state: State) -> NSRect {
+    func holderFrame(_ state: State) -> CGRect {
         let size = holderSize
         let y = ((bounds.height - size.height) / 2).rounded()
         if isLeftOriented || state == .focus {
-            return NSRect(origin: NSPoint(x: leftInset, y: y), size: size)
+            return CGRect(origin: CGPoint(x: leftInset, y: y), size: size)
         }
-        return NSRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
+        return CGRect(origin: CGPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
     }
 
-    var clearFrame: NSRect {
-        NSRect(x: bounds.width - inset - clearSize.width, y: ((bounds.height - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
+    var clearFrame: CGRect {
+        CGRect(x: bounds.width - inset - clearSize.width, y: ((bounds.height - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
     }
 
-    var inputFrame: NSRect {
+    var inputFrame: CGRect {
         let h = holderFrame(state)
-        return NSRect(x: textInset + 8, y: h.minY + 2, width: bounds.width - inset * 3 - clearSize.width * 2 - 5, height: h.height)
+        return CGRect(x: textInset + 8, y: h.minY + 2, width: bounds.width - inset * 3 - clearSize.width * 2 - 5, height: h.height)
     }
 
     public override func layout() {
@@ -248,18 +248,18 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         layoutParts(animated: false)
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         layoutParts(animated: false)
     }
 
     private func layoutParts(animated: Bool) {
         let h = holderFrame(state)
-        let iconFrame = NSRect(x: 0, y: ((h.height - iconSize.height) / 2).rounded() - 1, width: iconSize.width, height: iconSize.height)
+        let iconFrame = CGRect(x: 0, y: ((h.height - iconSize.height) / 2).rounded() - 1, width: iconSize.width, height: iconSize.height)
         let imageScale = max(1, style.imageScale)
-        let imageSize = NSSize(width: CGFloat(style.searchImage.width) / imageScale, height: CGFloat(style.searchImage.height) / imageScale)
-        icon.frame = NSRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
-        placeholder.frame = NSRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
+        let imageSize = CGSize(width: CGFloat(style.searchImage.width) / imageScale, height: CGFloat(style.searchImage.height) / imageScale)
+        icon.frame = CGRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
+        placeholder.frame = CGRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
         if animated, holder.frame.origin != h.origin {
             let from = holder.presentation()?.position ?? holder.position
             holder.frame = h
@@ -282,14 +282,14 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
             let frame = inputFrame
             if scroll.frame != frame { scroll.frame = frame }
             let used = usedSize(input)
-            let target = NSRect(x: 0, y: 0, width: max(used.width + 10, frame.width), height: used.height)
+            let target = CGRect(x: 0, y: 0, width: max(used.width + 10, frame.width), height: used.height)
             if input.frame != target { input.frame = target }
         }
     }
 
-    private var measured: (string: String, size: NSSize)?
+    private var measured: (string: String, size: CGSize)?
 
-    private func usedSize(_ input: NSTextView) -> NSSize {
+    private func usedSize(_ input: NSTextView) -> CGSize {
         let string = input.string
         if let measured, measured.string == string { return measured.size }
         let size = input.textStorage?.size() ?? .zero
@@ -338,15 +338,15 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         if window != nil, input == nil { _ = makeInput() }
     }
 
-    private static func makeField(frame: NSRect, font: NSFont) -> (scroll: NSClipView, input: LoomSearchInput) {
+    private static func makeField(frame: CGRect, font: LoomFont) -> (scroll: NSClipView, input: LoomSearchInput) {
         let scroll = NSClipView(frame: frame)
         scroll.drawsBackground = false
         let input: LoomSearchInput
         if #available(macOS 13.0, *) {
             input = LoomSearchInput(usingTextLayoutManager: false)
-            input.frame = NSRect(origin: .zero, size: scroll.frame.size)
+            input.frame = CGRect(origin: .zero, size: scroll.frame.size)
         } else {
-            input = LoomSearchInput(frame: NSRect(origin: .zero, size: scroll.frame.size))
+            input = LoomSearchInput(frame: CGRect(origin: .zero, size: scroll.frame.size))
         }
         input.focusRingType = .none
         input.backgroundColor = .clear

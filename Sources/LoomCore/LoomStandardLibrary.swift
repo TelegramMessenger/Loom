@@ -1,6 +1,8 @@
 import Foundation
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 
 public enum LoomStandardLibrary {
@@ -161,6 +163,8 @@ public enum LoomStandardLibrary {
         if let o = reduceMotionOverride { return o }
         #if canImport(AppKit)
         return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #elseif canImport(UIKit)
+        return UIAccessibility.isReduceMotionEnabled
         #else
         return false
         #endif
@@ -552,6 +556,12 @@ public enum LoomStandardLibrary {
             #if canImport(AppKit)
             let center = NSWorkspace.shared.notificationCenter
             let token = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in
+                emit(.bool(reduceMotion))
+            }
+            return { center.removeObserver(token) }
+            #elseif canImport(UIKit)
+            let center = NotificationCenter.default
+            let token = center.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { _ in
                 emit(.bool(reduceMotion))
             }
             return { center.removeObserver(token) }

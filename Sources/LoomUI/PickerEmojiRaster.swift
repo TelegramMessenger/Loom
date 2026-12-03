@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -6,7 +6,7 @@ enum PickerEmojiRaster {
     static let size = CGSize(width: 30, height: 33)
 
     private static let verifiedFont: CTFont? = {
-        let text = NSAttributedString(string: "😀", attributes: [.font: NSFont.systemFont(ofSize: 26)])
+        let text = NSAttributedString(string: "😀", attributes: [.font: LoomFont.systemFont(ofSize: 26)])
         let line = CTLineCreateWithAttributedString(text)
         guard let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first,
               let font = font(of: run) else { return nil }

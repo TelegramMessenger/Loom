@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 struct LoomStoryRingModel: Equatable {
@@ -239,10 +239,10 @@ private final class StoryRingProgressLayer: CALayer {
         super.init()
         anchorPoint = .zero
         upload.fillColor = nil
-        upload.strokeColor = NSColor.white.cgColor
+        upload.strokeColor = LoomColor.white.cgColor
         upload.lineCap = .round
         dash.fillColor = nil
-        dash.strokeColor = NSColor.white.cgColor
+        dash.strokeColor = LoomColor.white.cgColor
         dash.lineCap = .round
         dash.lineJoin = .round
         dash.strokeEnd = 0.0333

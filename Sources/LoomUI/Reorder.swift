@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomLiftView: NSView {
@@ -6,7 +6,7 @@ final class LoomLiftView: NSView {
     let content = CALayer()
     let shape = CAShapeLayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -37,7 +37,7 @@ final class LoomLiftView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: CGPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
 }
 
@@ -299,7 +299,7 @@ extension LoomView {
             let old = lift.plate.position
             guard target != old else { return }
             lift.plate.position = target
-            for v in lift.subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX + target.x - old.x, y: v.frame.minY + target.y - old.y)) }
+            for v in lift.subviews { v.setFrameOrigin(CGPoint(x: v.frame.minX + target.x - old.x, y: v.frame.minY + target.y - old.y)) }
             r.followed = true
             return
         }
@@ -310,7 +310,7 @@ extension LoomView {
             let old = lift.plate.position.x
             guard x != old else { return }
             lift.plate.position.x = x
-            for v in lift.subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX + x - old, y: v.frame.minY)) }
+            for v in lift.subviews { v.setFrameOrigin(CGPoint(x: v.frame.minX + x - old, y: v.frame.minY)) }
             if !r.followed && !r.hold {
                 let a = CASpringAnimation(keyPath: "position")
                 a.mass = 3
@@ -319,7 +319,7 @@ extension LoomView {
                 a.duration = 0.5
                 a.speed = Float(0.5 / 0.2)
                 a.timingFunction = CAMediaTimingFunction(name: .linear)
-                a.fromValue = NSValue(point: NSPoint(x: old - x, y: 0))
+                a.fromValue = NSValue(point: CGPoint(x: old - x, y: 0))
                 a.toValue = NSValue(point: .zero)
                 a.isAdditive = true
                 lift.plate.add(a, forKey: "loom.reorder.follow")
@@ -333,7 +333,7 @@ extension LoomView {
         let old = lift.plate.position.y
         guard y != old else { return }
         lift.plate.position.y = y
-        for v in lift.subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: v.frame.minY + y - old)) }
+        for v in lift.subviews { v.setFrameOrigin(CGPoint(x: v.frame.minX, y: v.frame.minY + y - old)) }
         if !r.followed {
             let layer = lift.plate
             let a = CASpringAnimation(keyPath: "position")
@@ -343,7 +343,7 @@ extension LoomView {
             a.duration = 0.5
             a.speed = Float(0.5 / 0.2)
             a.timingFunction = CAMediaTimingFunction(name: .linear)
-            a.fromValue = NSValue(point: NSPoint(x: 0, y: old - y))
+            a.fromValue = NSValue(point: CGPoint(x: 0, y: old - y))
             a.toValue = NSValue(point: .zero)
             a.isAdditive = true
             layer.add(a, forKey: "loom.reorder.follow")
@@ -419,7 +419,7 @@ extension LoomView {
             if !lift.subviews.isEmpty {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = a.duration
-                    for v in lift.subviews { v.animator().setFrameOrigin(NSPoint(x: v.frame.minX + dest.minX - from.x, y: v.frame.minY + dest.minY - from.y)) }
+                    for v in lift.subviews { v.animator().setFrameOrigin(CGPoint(x: v.frame.minX + dest.minX - from.x, y: v.frame.minY + dest.minY - from.y)) }
                 }
             }
         }

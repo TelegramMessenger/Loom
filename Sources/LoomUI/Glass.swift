@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomGlassLayer: CALayer {
@@ -25,7 +25,7 @@ enum LoomGlassTemplates {
     static func data(_ key: LoomGlassKey) -> Data? {
         if let d = cache[key] { return d }
         guard available, let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
-        let rect = NSRect(x: 0, y: 0, width: side, height: side)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let origin = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.frame.origin ?? .zero
         let window = NSWindow(contentRect: rect.offsetBy(dx: origin.x, dy: origin.y), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -41,7 +41,7 @@ enum LoomGlassTemplates {
             unsafeBitCast(glass.method(for: adaptive), to: Setter.self)(glass, adaptive, key.dark ? 2 : 1)
         }
         if key.tint.count == 4 {
-            glass.setValue(NSColor(srgbRed: key.tint[0], green: key.tint[1], blue: key.tint[2], alpha: key.tint[3]), forKey: "tintColor")
+            glass.setValue(LoomColor(srgbRed: key.tint[0], green: key.tint[1], blue: key.tint[2], alpha: key.tint[3]), forKey: "tintColor")
         }
         window.contentView = glass
         glass.layoutSubtreeIfNeeded()
@@ -236,7 +236,7 @@ final class LoomGlassHostView: NSView {
     override func makeBackingLayer() -> CALayer { LoomGlassHostLayer() }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: CGPoint) -> NSView? { nil }
     override func menu(for event: NSEvent) -> NSMenu? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { nil }

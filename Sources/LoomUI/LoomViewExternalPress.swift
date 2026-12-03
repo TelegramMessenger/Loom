@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 public enum LoomGlassPressMotion: Equatable {

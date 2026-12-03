@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import ObjectiveC
 import QuartzCore
 
@@ -357,7 +357,7 @@ final class LoomLensSurface {
         }
         setBackground(CGColor(red: 0, green: 0, blue: 0, alpha: 0), forKey: "inputFaceColorMatrixFillColor")
         setBackground(CGColor(red: 0, green: 0, blue: 0, alpha: 1), forKey: "inputShadowColorMatrixFillColor")
-        setBackground(NSValue(size: NSSize(width: 0, height: 7)), forKey: "inputShadowOffset")
+        setBackground(NSValue(size: CGSize(width: 0, height: 7)), forKey: "inputShadowOffset")
         for (key, value) in ["inputShadowOpacity": 0.001, "inputShadowRadius": 8.0, "inputRingShadowOffset": 8.0,
                              "inputRingShadowStrokeWidth": 4.0, "inputRingShadowBlurRadius": 3.0, "inputRingShadowOpacity": 0.1,
                              "inputKeyFillHighlightHeight": 1.0, "inputKeyFillHighlightAngle": Double.pi / 2,

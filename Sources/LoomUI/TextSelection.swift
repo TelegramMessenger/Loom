@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -262,8 +262,8 @@ extension LoomView {
     }
 
     func selectionColor(for element: Element) -> CGColor {
-        if window?.isKeyWindow == false { return NSColor.lightGray.cgColor }
-        return textSelectionColor?(element) ?? theme.colorOrNil(.token("selection")) ?? theme.color(.token("accent"), default: "accent").copy(alpha: 0.3) ?? NSColor.selectedTextBackgroundColor.cgColor
+        if window?.isKeyWindow == false { return LoomColor.lightGray.cgColor }
+        return textSelectionColor?(element) ?? theme.colorOrNil(.token("selection")) ?? theme.color(.token("accent"), default: "accent").copy(alpha: 0.3) ?? LoomColor.selectedTextBackgroundColor.cgColor
     }
 
     public func setTextSelection(_ e: Element?, _ range: NSRange) {

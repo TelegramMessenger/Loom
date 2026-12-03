@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 final class LoomImageCache<Key: Hashable> {
     private struct Entry {

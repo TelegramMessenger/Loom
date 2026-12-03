@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomRaisedAnchor {
@@ -40,7 +40,7 @@ final class LoomScrollRaisedView: NSView {
     weak var scroll: Element?
     let content = CALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -56,7 +56,7 @@ final class LoomScrollRaisedView: NSView {
     override func updateLayer() {}
     override func isAccessibilityElement() -> Bool { false }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: CGPoint) -> NSView? {
         guard let owner, let scroll, !isHidden else { return nil }
         let p = convert(point, from: superview)
         return owner.renderer.scrollRaisedHit(p, scroll: scroll) ? owner : nil
@@ -80,7 +80,7 @@ final class LoomRaisedView: NSView {
     weak var space: CALayer?
     let content = CALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -97,7 +97,7 @@ final class LoomRaisedView: NSView {
     override func updateLayer() {}
     override func isAccessibilityElement() -> Bool { false }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: CGPoint) -> NSView? {
         guard let owner = owner, !isHidden else { return nil }
         if let v = super.hitTest(point), v !== self { return v }
         let p = convert(point, from: superview)

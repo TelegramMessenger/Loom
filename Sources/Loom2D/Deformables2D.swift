@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 import LoomDeformables
 import simd
@@ -182,7 +182,7 @@ extension LoomPhysicsPlugin {
             model.displayedCenter = center
             let path = CGMutablePath()
             func point(_ p: SIMD3<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
-            let color = layer.backgroundColor ?? model.drawing.fillColor ?? NSColor.systemTeal.cgColor
+            let color = layer.backgroundColor ?? model.drawing.fillColor ?? LoomColor.systemTeal.cgColor
             let inset = SIMD3(Float(layer.bounds.midX), Float(layer.bounds.midY), 0)
             switch state.kind {
             case .soft:

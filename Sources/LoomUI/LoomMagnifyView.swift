@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomMagnifyView: NSView {
     public private(set) var magnify: CGFloat = 1
@@ -6,16 +6,16 @@ public final class LoomMagnifyView: NSView {
     public var minMagnify: CGFloat = 1
     public private(set) var contentView: NSView
     public var onMagnify: ((CGFloat) -> Void)?
-    public var onSmartSize: ((NSSize) -> Void)?
+    public var onSmartSize: ((CGSize) -> Void)?
 
-    private var moveStart: NSPoint = .zero
-    private var moveContentStart: NSPoint = .zero
+    private var moveStart: CGPoint = .zero
+    private var moveContentStart: CGPoint = .zero
     private var pendingMagnify: DispatchWorkItem?
     private var pendingSmart: DispatchWorkItem?
     private var lastMagnify: CGFloat = 1
-    private var lastSmart: NSSize?
+    private var lastSmart: CGSize?
 
-    public var contentSize: NSSize {
+    public var contentSize: CGSize {
         didSet {
             if abs(oldValue.width - contentSize.width) > 1 || abs(oldValue.height - contentSize.height) > 1 {
                 contentView.frame = focus(magnifiedSize)
@@ -23,7 +23,7 @@ public final class LoomMagnifyView: NSView {
         }
     }
 
-    public init(_ contentView: NSView, contentSize: NSSize) {
+    public init(_ contentView: NSView, contentSize: CGSize) {
         self.contentView = contentView
         self.contentSize = contentSize
         contentView.setFrameSize(contentSize)
@@ -38,9 +38,9 @@ public final class LoomMagnifyView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    public var contentFrame: NSRect {
+    public var contentFrame: CGRect {
         let f = contentView.frame
-        return NSRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
+        return CGRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
     }
 
     public var mouseInContent: Bool {
@@ -50,17 +50,17 @@ public final class LoomMagnifyView: NSView {
 
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
-    private var magnifiedSize: NSSize {
+    private var magnifiedSize: CGSize {
         let s = scale
-        return NSSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
+        return CGSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
     }
 
-    private func focus(_ size: NSSize) -> NSRect {
-        NSRect(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2), width: size.width, height: size.height)
+    private func focus(_ size: CGSize) -> CGRect {
+        CGRect(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2), width: size.width, height: size.height)
     }
 
-    private func centered(_ size: NSSize) -> NSPoint {
-        NSPoint(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2))
+    private func centered(_ size: CGSize) -> CGPoint {
+        CGPoint(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2))
     }
 
     public func swapView(_ newView: NSView) {
@@ -78,12 +78,12 @@ public final class LoomMagnifyView: NSView {
     }
 
     public func zoomIn() {
-        add(magnify: 0.5, for: NSPoint(x: frame.width / 2, y: frame.height / 2), animated: true)
+        add(magnify: 0.5, for: CGPoint(x: frame.width / 2, y: frame.height / 2), animated: true)
         reportMagnify(after: 0.2)
     }
 
     public func zoomOut() {
-        add(magnify: -0.5, for: NSPoint(x: frame.width / 2, y: frame.height / 2), animated: true)
+        add(magnify: -0.5, for: CGPoint(x: frame.width / 2, y: frame.height / 2), animated: true)
         reportMagnify(after: 0.2)
     }
 
@@ -92,8 +92,8 @@ public final class LoomMagnifyView: NSView {
         updateLayout(size: frame.size, animated: false)
     }
 
-    public func updateLayout(size: NSSize, animated: Bool) {
-        let target = NSRect(origin: centered(contentView.frame.size), size: contentView.frame.size)
+    public func updateLayout(size: CGSize, animated: Bool) {
+        let target = CGRect(origin: centered(contentView.frame.size), size: contentView.frame.size)
         if animated { contentView.animator().frame = target } else { contentView.frame = target }
     }
 
@@ -114,21 +114,21 @@ public final class LoomMagnifyView: NSView {
         reportMagnify(after: 0.2)
     }
 
-    public func addSmart(for location: NSPoint) {
+    public func addSmart(for location: CGPoint) {
         var factor = min(max(floor(frame.width / magnifiedSize.width), floor(frame.height / magnifiedSize.height)), 2)
         if magnify > 1 { factor = 1 - magnify }
         add(magnify: factor, for: location, animated: true)
     }
 
-    public func add(magnify delta: CGFloat, for location: NSPoint, animated: Bool = false) {
+    public func add(magnify delta: CGFloat, for location: CGPoint, animated: Bool = false) {
         magnify = min(max(minMagnify, magnify + delta), maxMagnify)
         let point = origin(for: location, from: contentView.frame)
         let size = magnifiedSize
-        let target = NSRect(x: point.x, y: point.y, width: size.width, height: size.height)
+        let target = CGRect(x: point.x, y: point.y, width: size.width, height: size.height)
         if animated { contentView.animator().frame = target } else { contentView.frame = target }
     }
 
-    private func origin(for location: NSPoint, from past: NSRect) -> NSPoint {
+    private func origin(for location: CGPoint, from past: CGRect) -> CGPoint {
         let size = magnifiedSize
         let focused = centered(size)
         guard past.contains(location) else { return focused }
@@ -148,7 +148,7 @@ public final class LoomMagnifyView: NSView {
         return point
     }
 
-    private func clamp(_ point: NSPoint, x: Bool = true, y: Bool = true) -> NSPoint {
+    private func clamp(_ point: CGPoint, x: Bool = true, y: Bool = true) -> CGPoint {
         var p = point
         let size = magnifiedSize
         let s = scale
@@ -173,7 +173,7 @@ public final class LoomMagnifyView: NSView {
         let size = magnifiedSize
         if moveStart.x == 0 || moveStart.y == 0 || (frame.width > size.width && frame.height > size.height) { return }
         let current = convert(event.locationInWindow, from: nil)
-        let moved = clamp(NSPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
+        let moved = clamp(CGPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
         var point = contentView.frame.origin
         if size.width > frame.width { point.x = moved.x }
         if size.height > frame.height { point.y = moved.y }
@@ -185,7 +185,7 @@ public final class LoomMagnifyView: NSView {
         if event.type == .smartMagnify || event.type == .magnify { return }
         let start = contentView.frame.origin
         let size = magnifiedSize
-        let moved = clamp(NSPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
+        let moved = clamp(CGPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
         var point = start
         if event.scrollingDeltaX != 0 && size.width > frame.width { point.x = moved.x }
         if event.scrollingDeltaY != 0 && size.height > frame.height { point.y = moved.y }
@@ -206,7 +206,7 @@ public final class LoomMagnifyView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    private func reportSmart(_ size: NSSize, after delay: Double) {
+    private func reportSmart(_ size: CGSize, after delay: Double) {
         pendingSmart?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }

@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 struct LoomSegmentOption {
@@ -69,7 +69,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
 
     override func accessibilityValue() -> Any? { NSNumber(value: isAccessibilitySelected()) }
 
-    override func accessibilityFrame() -> NSRect {
+    override func accessibilityFrame() -> CGRect {
         guard let view, let element, let layer = element.renderObject as? SegmentsLayer, let index else { return .zero }
         let slots = layer.slotFrames
         guard slots.indices.contains(index) else { return .zero }

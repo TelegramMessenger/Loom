@@ -1,10 +1,10 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomBelowView: NSView {
     let content = CALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -21,7 +21,7 @@ final class LoomBelowView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: CGPoint) -> NSView? { nil }
     override func menu(for event: NSEvent) -> NSMenu? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { nil }

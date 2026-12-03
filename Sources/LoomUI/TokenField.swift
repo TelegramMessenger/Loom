@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomTokenFieldControl: LoomNativeTextInput {
@@ -12,7 +12,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
         var accentSelect: CGColor
         var red: CGColor
         var title: String
-        var font: NSFont
+        var font: LoomFont
         var isDark: Bool
     }
 
@@ -31,7 +31,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
         let key = LoomTokenFieldControl.key(element, theme)
-        field = LoomTokenizedView(frame: NSRect(x: 0, y: 0, width: 200, height: 30), style: LoomTokenFieldControl.style(key, theme))
+        field = LoomTokenizedView(frame: CGRect(x: 0, y: 0, width: 200, height: 30), style: LoomTokenFieldControl.style(key, theme))
         self.key = key
         field.onText = { [weak self] text in self?.report(text) }
         field.onTokens = { [weak self] list in self?.removed(list) }
@@ -96,7 +96,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
         return CGSize(width: width, height: LoomTokenizedView.height(titles: tokens(element.style.steps).map(\.title), width: width, font: titleFont(theme)))
     }
 
-    private static func titleFont(_ theme: LoomTheme) -> NSFont {
+    private static func titleFont(_ theme: LoomTheme) -> LoomFont {
         theme.nativeFonts["tokenTitle"] ?? .systemFont(ofSize: 14)
     }
 
@@ -108,7 +108,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomTokenizedView.Style {
-        func color(_ c: CGColor) -> NSColor { NSColor(cgColor: c) ?? .textColor }
+        func color(_ c: CGColor) -> LoomColor { LoomColor(cgColor: c) ?? .textColor }
         let clearColor = color(key.accentText).withAlphaComponent(0.7)
         let themeImage = theme.images?("icon.searchClear")
         let imageScale = themeImage != nil ? theme.resolvedImageScale(fallback: 2) : 2
@@ -117,7 +117,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
                                        clearImage: tinted(themeImage, color: clearColor), placeholder: key.title, font: key.font, imageScale: imageScale)
     }
 
-    private static func tinted(_ image: CGImage?, color: NSColor) -> CGImage {
+    private static func tinted(_ image: CGImage?, color: LoomColor) -> CGImage {
         let w = image?.width ?? 26, h = image?.height ?? 26
         guard let ctx = LoomRasterSpace.context(width: w, height: h) else {
             preconditionFailure("failed to allocate bitmap context for token clear icon")

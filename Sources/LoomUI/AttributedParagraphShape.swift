@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 
 extension TextSystem {
@@ -39,15 +39,15 @@ extension TextSystem {
 
     public static func shapeAttributedParagraph(_ text: NSAttributedString, width: CGFloat, lineLimit: Int? = nil,
                                                 truncationReserve: CGFloat = 0, blocks: [AttributedParagraphBlock] = [],
-                                                defaultFont: NSFont? = nil) -> AttributedParagraphShape {
+                                                defaultFont: LoomFont? = nil) -> AttributedParagraphShape {
         shapeAttributedParagraph(text, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve,
                                  blocks: blocks, defaultFont: defaultFont, topLeadingCutout: nil)
     }
 
     public static func shapeAttributedParagraph(_ text: NSAttributedString, width: CGFloat, lineLimit: Int? = nil,
                                                 truncationReserve: CGFloat = 0, blocks: [AttributedParagraphBlock] = [],
-                                                defaultFont: NSFont? = nil, topLeadingCutout: CGSize?) -> AttributedParagraphShape {
-        guard text.length > 0, width.isFinite, let font = (text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont) ?? defaultFont else {
+                                                defaultFont: LoomFont? = nil, topLeadingCutout: CGSize?) -> AttributedParagraphShape {
+        guard text.length > 0, width.isFinite, let font = (text.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont) ?? defaultFont else {
             return AttributedParagraphShape(lines: [], blocks: [], size: .zero, lineHeight: 0, truncated: false)
         }
         let typesetter = CTTypesetterCreateWithAttributedString(text)
@@ -67,9 +67,9 @@ extension TextSystem {
         func measuredWidth(_ line: CTLine) -> CGFloat {
             CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
         }
-        func tokenColor(at index: Int) -> NSColor {
-            func visibleColor(_ location: Int, range: inout NSRange) -> NSColor? {
-                let value = text.attribute(.foregroundColor, at: location, effectiveRange: &range) as? NSColor ?? .black
+        func tokenColor(at index: Int) -> LoomColor {
+            func visibleColor(_ location: Int, range: inout NSRange) -> LoomColor? {
+                let value = text.attribute(.foregroundColor, at: location, effectiveRange: &range) as? LoomColor ?? .black
                 return value.alphaComponent > 0 ? value : nil
             }
             let start = min(max(index, 0), text.length - 1)

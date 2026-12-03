@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 final class LoomGradientLayer: CAGradientLayer {
@@ -1062,7 +1062,7 @@ extension Renderer {
         let horizontalCaps = values[1] + values[3], verticalCaps = values[0] + values[2]
         guard horizontalCaps == 0 || horizontalCaps + 1 <= size.width,
               verticalCaps == 0 || verticalCaps + 1 <= size.height else { return nil }
-        let insets = NSEdgeInsets(top: values[0], left: values[1], bottom: values[2], right: values[3])
+        let insets = LoomEdgeInsets(top: values[0], left: values[1], bottom: values[2], right: values[3])
         let center = LoomImageTransform.contentsCenter(insets, imageSize: size)
         guard center.width > 0, center.height > 0 else { return nil }
         return (scale, center)

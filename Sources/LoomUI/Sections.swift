@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomSectionView: NSView {
     public static let settleDuration: CFTimeInterval = LoomPaging.settleDuration
@@ -7,7 +7,7 @@ public final class LoomSectionView: NSView {
     public private(set) var selectedIndex: Int
     public var onSelect: ((Int) -> Void)?
     public var onPosition: ((CGFloat, Bool) -> Void)?
-    public var canPage: ((NSPoint) -> Bool)?
+    public var canPage: ((CGPoint) -> Bool)?
 
     private var attached: Set<Int> = []
     private var parkedIndex: Int?
@@ -16,7 +16,7 @@ public final class LoomSectionView: NSView {
     private var paging = LoomPaging()
     private var monitor: Any?
 
-    public init(frame: NSRect, pages: [NSView], selected: Int = 0) {
+    public init(frame: CGRect, pages: [NSView], selected: Int = 0) {
         precondition(!pages.isEmpty)
         self.pages = pages
         self.selectedIndex = max(0, min(selected, pages.count - 1))
@@ -51,13 +51,13 @@ public final class LoomSectionView: NSView {
         }
     }
 
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
         layoutPages()
     }
 
-    private func pageFrame(_ index: Int) -> NSRect {
+    private func pageFrame(_ index: Int) -> CGRect {
         let position = CGFloat(max(-1, min(1, index - selectedIndex)))
-        return NSRect(x: position * bounds.width + offset, y: 0, width: bounds.width, height: bounds.height)
+        return CGRect(x: position * bounds.width + offset, y: 0, width: bounds.width, height: bounds.height)
     }
 
     private func layoutPages() {
@@ -113,7 +113,7 @@ public final class LoomSectionView: NSView {
         layoutPages()
     }
 
-    private func move(_ view: NSView, to origin: NSPoint, completion: ((Bool) -> Void)? = nil) {
+    private func move(_ view: NSView, to origin: CGPoint, completion: ((Bool) -> Void)? = nil) {
         var from = view.frame.origin
         if let layer = view.layer, layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
         view.layer?.removeAnimation(forKey: "position")

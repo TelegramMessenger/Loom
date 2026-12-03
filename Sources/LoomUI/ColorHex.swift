@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 private let loomHexUpperDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
 private let loomHexLowerDigits: [UInt8] = Array("0123456789abcdef".utf8)
@@ -23,7 +23,7 @@ func loomFormatRGBHex(red: CGFloat, green: CGFloat, blue: CGFloat, uppercase: Bo
     return withUnsafeBytes(of: &bytes) { String(decoding: $0, as: UTF8.self) }
 }
 
-extension NSColor {
+extension LoomColor {
     public var loomSRGBHex: String {
         loomSRGBHex(uppercase: true)
     }

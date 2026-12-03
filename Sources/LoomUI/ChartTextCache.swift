@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 import LoomCore
 
@@ -82,15 +82,15 @@ enum ChartTextCache {
     private static var images: [Key: (image: CGImage, size: CGSize)] = [:]
     private static var widths: [WidthKey: CGFloat] = [:]
 
-    static func font(size: CGFloat, weight: NSFont.Weight, rounded: Bool = false) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
+    static func font(size: CGFloat, weight: LoomFont.Weight, rounded: Bool = false) -> LoomFont {
+        let base = LoomFont.systemFont(ofSize: size, weight: weight)
         if rounded, let f = base.loomRounded(size: size) {
             return f
         }
         return base
     }
 
-    private static func weightCode(_ weight: NSFont.Weight) -> Int {
+    private static func weightCode(_ weight: LoomFont.Weight) -> Int {
         switch weight {
         case .medium: return 1
         case .semibold: return 2
@@ -99,7 +99,7 @@ enum ChartTextCache {
         }
     }
 
-    static func measureWidth(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+    static func measureWidth(_ text: String, size: CGFloat, weight: LoomFont.Weight) -> CGFloat {
         let wk = WidthKey(text: text, sizeTenths: Int((size * 10).rounded()), weightRaw: weightCode(weight))
         if let hit = widths[wk] { return hit }
         let f = font(size: size, weight: weight)
@@ -114,7 +114,7 @@ enum ChartTextCache {
     static func label(
         _ text: String,
         size: CGFloat,
-        weight: NSFont.Weight,
+        weight: LoomFont.Weight,
         color: CGColor,
         scale: CGFloat,
         space: CGColorSpace,
@@ -137,7 +137,7 @@ enum ChartTextCache {
         let f = font(size: size, weight: weight, rounded: rounded)
         let attr = NSAttributedString(string: text, attributes: [
             .font: f,
-            .foregroundColor: NSColor(cgColor: color) ?? NSColor.labelColor,
+            .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.labelColor,
         ])
         let line = CTLineCreateWithAttributedString(attr)
         var ascent: CGFloat = 0

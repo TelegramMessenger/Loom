@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 public struct LoomRevealIcon {
@@ -321,7 +321,7 @@ struct LoomSwipeMetrics {
     var titleGap: CGFloat { 6 * scale }
     var iconlessTitleExpandedHorizontalPadding: CGFloat { 8 * scale }
 
-    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: NSFont) -> LoomSwipeMetrics {
+    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: LoomFont) -> LoomSwipeMetrics {
         let side = 50 * scale
         let titleLineHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
         if height < side + 4 * scale + titleLineHeight || !hasVisualIcons {
@@ -409,7 +409,7 @@ final class LoomSwipeButton {
         self.image = image
         self.animatedIcon = animatedIcon
         let inside = image == nil && animatedIcon == nil
-        let font = NSFont.systemFont(ofSize: inside ? 13 : 11, weight: .medium)
+        let font = LoomFont.systemFont(ofSize: inside ? 13 : 11, weight: .medium)
         let (titleImage, size) = LoomSwipeButton.titleImage(option.title, font: font, color: inside ? option.iconColor : option.textColor, scale: scale)
         titleSize = size
         for l in [slot, background, highlight, iconClip, icon, title] {
@@ -458,15 +458,15 @@ final class LoomSwipeButton {
     }
 
     static func dimmed(_ c: CGColor) -> CGColor {
-        let color = (NSColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
+        let color = (LoomColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        return NSColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
+        return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
     }
 
-    static func titleImage(_ text: String, font: NSFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
         let scale = max(1, scale)
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: color) ?? .black])
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: LoomColor(cgColor: color) ?? .black])
         let line = CTLineCreateWithAttributedString(string)
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
@@ -586,7 +586,7 @@ final class LoomSwipeSession {
     }
 
     private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, pills: Bool, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
-        let titleFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let titleFont = LoomFont.systemFont(ofSize: 11, weight: .medium)
         let visualMetrics = LoomSwipeMetrics.metrics(for: height, hasVisualIcons: true, scale: 0.8, titleFont: titleFont)
         let buttons = options.map { option in
             LoomSwipeButton(option: option, image: option.icon.isEmpty ? nil : images(option.icon),

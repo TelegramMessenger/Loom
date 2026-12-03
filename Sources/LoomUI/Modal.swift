@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: CALayer? { get }
@@ -67,7 +67,7 @@ public final class LoomModalView: NSView {
     public enum Appear: Equatable {
         case bottomToCenter
         case scaleCenter
-        case scaleFrom(NSRect)
+        case scaleFrom(CGRect)
         case alpha
         case none
         case animateBackground
@@ -77,7 +77,7 @@ public final class LoomModalView: NSView {
         case common
         case noneDelayed(CFTimeInterval)
         case noMorph
-        case scaleToRect(NSRect, NSView)
+        case scaleToRect(CGRect, NSView)
     }
 
     final class Container: NSView {
@@ -85,7 +85,7 @@ public final class LoomModalView: NSView {
         let border: CALayer?
         let borderBackingView: NSView?
 
-        init(frame: NSRect, style: Style, scale: CGFloat, controllerSurface: Bool) {
+        init(frame: CGRect, style: Style, scale: CGFloat, controllerSurface: Bool) {
             clip = FlippedView(frame: .zero)
             let backingView: NSView?
             if controllerSurface, style.border != nil {
@@ -95,7 +95,7 @@ public final class LoomModalView: NSView {
                 view.autoresizesSubviews = false
                 view.layer?.isOpaque = true
                 view.layer?.masksToBounds = true
-                view.layer?.backgroundColor = NSColor.clear.cgColor
+                view.layer?.backgroundColor = LoomColor.clear.cgColor
                 backingView = view
             } else {
                 backingView = nil
@@ -124,7 +124,7 @@ public final class LoomModalView: NSView {
             if style.shadow {
                 let shadow = NSShadow()
                 shadow.shadowBlurRadius = 20
-                shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+                shadow.shadowColor = LoomColor.black.withAlphaComponent(0.3)
                 shadow.shadowOffset = .zero
                 self.shadow = shadow
             }
@@ -148,11 +148,11 @@ public final class LoomModalView: NSView {
 
         override var isFlipped: Bool { true }
 
-        func contentFrame(for size: NSSize) -> NSRect {
-            border == nil ? NSRect(origin: .zero, size: size) : NSRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+        func contentFrame(for size: CGSize) -> CGRect {
+            border == nil ? CGRect(origin: .zero, size: size) : CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
         }
 
-        override func resizeSubviews(withOldSize oldSize: NSSize) {}
+        override func resizeSubviews(withOldSize oldSize: CGSize) {}
     }
 
     final class FlippedView: NSView {
@@ -191,13 +191,13 @@ public final class LoomModalView: NSView {
     public var onEscape: (() -> Bool)?
     public var onAppear: (() -> Void)?
     public var onDisappear: (() -> Void)?
-    public var onParentResize: ((NSSize) -> Void)?
+    public var onParentResize: ((CGSize) -> Void)?
 
     let container: Container
     private let effect: NSVisualEffectView?
-    private var contentSize: NSSize
+    private var contentSize: CGSize
     private var pressedOutside = false
-    private var controllerPressWindowOrigin: NSPoint?
+    private var controllerPressWindowOrigin: CGPoint?
     private var monitor: Any?
     private var removeWindowEscapeHandler: (() -> Void)?
     private var windowCloseObserver: NSObjectProtocol?
@@ -210,7 +210,7 @@ public final class LoomModalView: NSView {
     private var sourceImage: CGImage?
     private weak var preparedSource: NSView?
     private var preparedImage: CGImage?
-    private var closeMorphRect: NSRect?
+    private var closeMorphRect: CGRect?
     private var closeMorphCorner: CGFloat = 0
     private var closeMorphCorners: CACornerMask = LoomModalMorph.allCorners
     private var presentedAnimated = false
@@ -218,7 +218,7 @@ public final class LoomModalView: NSView {
     private(set) public var isClosing = false
 
     public var isPresented: Bool { superview != nil && !isClosing }
-    public var containerFrame: NSRect { container.frame }
+    public var containerFrame: CGRect { container.frame }
     public var containerView: NSView { container }
     public var clippedContainerView: NSView { container.clip }
 
@@ -239,17 +239,17 @@ public final class LoomModalView: NSView {
     private var contentBelow: Bool { options.contains(.contentBelowBackground) }
     private var isControllerSurface: Bool { options.contains(.controllerSurface) }
 
-    private init(content: NSView, size: NSSize, parent: NSView, style: Style, options: Options) {
+    private init(content: NSView, size: CGSize, parent: NSView, style: Style, options: Options) {
         self.content = content
         self.style = style
         self.options = options
-        contentSize = NSSize(width: max(size.width, 2), height: max(size.height, 2))
+        contentSize = CGSize(width: max(size.width, 2), height: max(size.height, 2))
         let scale = LoomModalView.scale(parent)
         var style = style
         if style.fullScreen || options.contains(.contentBelowBackground) { style.border = nil }
         let bounds = parent.bounds.insetBy(dx: style.inset, dy: style.inset)
         let containerSize = style.fullScreen ? bounds.size : LoomModalView.containerSize(contentSize, border: style.border != nil)
-        container = Container(frame: NSRect(origin: .zero, size: containerSize), style: style, scale: scale, controllerSurface: options.contains(.controllerSurface))
+        container = Container(frame: CGRect(origin: .zero, size: containerSize), style: style, scale: scale, controllerSurface: options.contains(.controllerSurface))
         effect = style.visualEffect ? NSVisualEffectView(frame: bounds) : nil
         super.init(frame: bounds)
         wantsLayer = true
@@ -267,11 +267,11 @@ public final class LoomModalView: NSView {
             effect.addSubview(self)
         }
         if options.contains(.contentBelowBackground) {
-            content.frame = NSRect(origin: .zero, size: contentSize)
+            content.frame = CGRect(origin: .zero, size: contentSize)
             content.wantsLayer = true
         } else {
             if !isControllerSurface {
-                content.frame = NSRect(origin: .zero, size: style.fullScreen ? container.clip.bounds.size : contentSize)
+                content.frame = CGRect(origin: .zero, size: style.fullScreen ? container.clip.bounds.size : contentSize)
             }
             container.clip.addSubview(content)
         }
@@ -286,8 +286,8 @@ public final class LoomModalView: NSView {
         releaseSource()
     }
 
-    static func containerSize(_ size: NSSize, border: Bool) -> NSSize {
-        border ? NSSize(width: size.width + 2, height: size.height + 2) : size
+    static func containerSize(_ size: CGSize, border: Bool) -> CGSize {
+        border ? CGSize(width: size.width + 2, height: size.height + 2) : size
     }
 
     public override var isFlipped: Bool { true }
@@ -297,7 +297,7 @@ public final class LoomModalView: NSView {
     private func centerContentBelow() {
         guard contentBelow, let parent = content.superview else { return }
         let size = content.frame.size
-        content.setFrameOrigin(NSPoint(x: round((parent.bounds.width - size.width) / 2), y: round((parent.bounds.height - size.height) / 2)))
+        content.setFrameOrigin(CGPoint(x: round((parent.bounds.width - size.width) / 2), y: round((parent.bounds.height - size.height) / 2)))
     }
 
     private func center() {
@@ -308,10 +308,10 @@ public final class LoomModalView: NSView {
             content.frame = container.clip.bounds
             return
         }
-        container.setFrameOrigin(NSPoint(x: round((bounds.width - container.frame.width) / 2), y: round((bounds.height - container.frame.height) / 2)))
+        container.setFrameOrigin(CGPoint(x: round((bounds.width - container.frame.width) / 2), y: round((bounds.height - container.frame.height) / 2)))
     }
 
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
         center()
         if bounds.size != oldSize { onParentResize?(bounds.size) }
     }
@@ -321,17 +321,17 @@ public final class LoomModalView: NSView {
         return dim
     }
 
-    public static func makeControllerSurface(_ content: NSView, size: NSSize, in parent: NSView, style: Style) -> LoomModalView {
+    public static func makeControllerSurface(_ content: NSView, size: CGSize, in parent: NSView, style: Style) -> LoomModalView {
         LoomModalView(content: content, size: size, parent: parent, style: style, options: .controllerSurface)
     }
 
     @discardableResult
-    public static func present(_ content: NSView, size: NSSize, in parent: NSView, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> NSView?)? = nil, morphSnapshot: (image: CGImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView {
+    public static func present(_ content: NSView, size: CGSize, in parent: NSView, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> NSView?)? = nil, morphSnapshot: (image: CGImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView {
         present(content, size: size, in: parent, style: style, appear: appear, animated: animated, key: key, morphFrom: source, morphSnapshot: morphSnapshot, options: options, overlay: nil)
     }
 
     @discardableResult
-    public static func present(_ content: NSView, size: NSSize, for window: NSWindow, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> NSView?)? = nil, morphSnapshot: (image: CGImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView? {
+    public static func present(_ content: NSView, size: CGSize, for window: NSWindow, style: Style = Style(), appear: Appear = .bottomToCenter, animated: Bool = true, key: String? = nil, morphFrom source: (() -> NSView?)? = nil, morphSnapshot: (image: CGImage, screenRect: CGRect)? = nil, options: Options = []) -> LoomModalView? {
         let target = resolveWindowTarget?(window) ?? defaultWindowTarget(for: window, inset: style.inset)
         guard let parent = target.parent ?? target.window.contentView else { return nil }
         var style = style
@@ -347,7 +347,7 @@ public final class LoomModalView: NSView {
         return WindowTarget(window: target, parent: parentViewRedirect?(target), inset: inset, overlay: overlay)
     }
 
-    private static func present(_ content: NSView, size: NSSize, in parent: NSView, style: Style, appear: Appear, animated: Bool, key: String?, morphFrom source: (() -> NSView?)?, morphSnapshot: (image: CGImage, screenRect: CGRect)?, options: Options, overlay: LoomModalOverlayPresentation?) -> LoomModalView {
+    private static func present(_ content: NSView, size: CGSize, in parent: NSView, style: Style, appear: Appear, animated: Bool, key: String?, morphFrom source: (() -> NSView?)?, morphSnapshot: (image: CGImage, screenRect: CGRect)?, options: Options, overlay: LoomModalOverlayPresentation?) -> LoomModalView {
         LoomView.releaseActivePointerLock()
         if let key, overlay == nil {
             for modal in presented.compactMap(\.modal) where modal.key == key && modal.window === parent.window && modal.overlayPresentation == nil {
@@ -442,7 +442,7 @@ public final class LoomModalView: NSView {
                 let origin = container.frame.origin
                 switch appear {
                 case .bottomToCenter:
-                    LoomModalView.add(layer, "position", from: NSValue(point: NSPoint(x: origin.x, y: origin.y + 100)), to: NSValue(point: origin), duration: 0.2, spring: true)
+                    LoomModalView.add(layer, "position", from: NSValue(point: CGPoint(x: origin.x, y: origin.y + 100)), to: NSValue(point: origin), duration: 0.2, spring: true)
                 case .scaleCenter:
                     LoomModalView.scaleSpring(layer, from: 0.5, size: container.frame.size, scale: LoomModalView.scale(self), duration: 0.35)
                 case let .scaleFrom(rect):
@@ -653,39 +653,39 @@ public final class LoomModalView: NSView {
         layer.add(animation, forKey: "backgroundColor")
     }
 
-    public func resize(_ size: NSSize, animated: Bool = true) {
+    public func resize(_ size: CGSize, animated: Bool = true) {
         resize(size, animated: animated, updatesContent: true)
     }
 
-    public func resizeControllerSurface(_ size: NSSize, animated: Bool) {
+    public func resizeControllerSurface(_ size: CGSize, animated: Bool) {
         resize(size, animated: animated, updatesContent: false)
     }
 
-    private func resize(_ size: NSSize, animated: Bool, updatesContent: Bool) {
+    private func resize(_ size: CGSize, animated: Bool, updatesContent: Bool) {
         guard !style.fullScreen else { return }
         if contentBelow {
-            contentSize = NSSize(width: max(size.width, 2), height: max(size.height, 2))
+            contentSize = CGSize(width: max(size.width, 2), height: max(size.height, 2))
             content.setFrameSize(contentSize)
             centerContentBelow()
             return
         }
         let morphing = morph?.isOpening == true
         let animated = animated && !morphing
-        let size = NSSize(width: max(size.width, 2), height: max(size.height, 2))
+        let size = CGSize(width: max(size.width, 2), height: max(size.height, 2))
         contentSize = size
         let full = LoomModalView.containerSize(size, border: container.border != nil)
-        let target = NSRect(x: round((bounds.width - full.width) / 2), y: round((bounds.height - full.height) / 2), width: full.width, height: full.height)
+        let target = CGRect(x: round((bounds.width - full.width) / 2), y: round((bounds.height - full.height) / 2), width: full.width, height: full.height)
         guard target != container.frame else { return }
         let duration: CFTimeInterval? = animated ? 0.2 : nil
         LoomModalView.change(container, to: target, duration: duration)
         LoomModalView.change(container.clip, to: container.contentFrame(for: full), duration: duration)
         if let backingView = container.borderBackingView {
-            LoomModalView.change(backingView, to: NSRect(origin: .zero, size: full), duration: duration)
+            LoomModalView.change(backingView, to: CGRect(origin: .zero, size: full), duration: duration)
         } else if let border = container.border {
             LoomModalView.change(border, size: full, duration: duration)
         }
         if updatesContent {
-            LoomModalView.change(content, to: NSRect(origin: .zero, size: size), duration: duration)
+            LoomModalView.change(content, to: CGRect(origin: .zero, size: size), duration: duration)
         }
         if morphing {
             morph?.retarget(to: target, contentSize: container.contentFrame(for: full).size)
@@ -750,7 +750,7 @@ public final class LoomModalView: NSView {
     }
 
     private func closeMorph(finish: @escaping () -> Void) -> Bool {
-        var target: NSRect?
+        var target: CGRect?
         var corner: CGFloat = 0
         var corners = LoomModalMorph.allCorners
         var live: (layer: CALayer, host: NSView)?
@@ -804,7 +804,7 @@ public final class LoomModalView: NSView {
         return true
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         let hit = super.hitTest(point)
         guard options.contains(.redirectMouseAfterClosing) else { return hit }
         return hit === self || hit === container || hit === container.clip ? nil : hit
@@ -901,7 +901,7 @@ public final class LoomModalView: NSView {
         layer.add(animation, forKey: keyPath)
     }
 
-    static func scaleSpring(_ layer: CALayer, from: CGFloat, size: NSSize, scale: CGFloat, duration: CFTimeInterval) {
+    static func scaleSpring(_ layer: CALayer, from: CGFloat, size: CGSize, scale: CGFloat, duration: CFTimeInterval) {
         let a = CASpringAnimation(keyPath: "transform")
         a.mass = 5
         a.stiffness = 900
@@ -921,7 +921,7 @@ public final class LoomModalView: NSView {
         layer.add(a, forKey: "transform")
     }
 
-    static func change(_ view: NSView, to frame: NSRect, duration: CFTimeInterval?) {
+    static func change(_ view: NSView, to frame: CGRect, duration: CFTimeInterval?) {
         if let duration, let layer = view.layer {
             if frame.origin != view.frame.origin {
                 var from = view.frame.origin
@@ -939,17 +939,17 @@ public final class LoomModalView: NSView {
         view.frame = frame
     }
 
-    static func change(_ layer: CALayer, size: NSSize, duration: CFTimeInterval?) {
+    static func change(_ layer: CALayer, size: CGSize, duration: CFTimeInterval?) {
         if let duration, layer.bounds.size != size {
             animateSize(layer, to: size, duration: duration)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.bounds = NSRect(origin: .zero, size: size)
+        layer.bounds = CGRect(origin: .zero, size: size)
         CATransaction.commit()
     }
 
-    private static func animateSize(_ layer: CALayer, to size: NSSize, duration: CFTimeInterval) {
+    private static func animateSize(_ layer: CALayer, to size: CGSize, duration: CFTimeInterval) {
         var present = layer.bounds
         if layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil, let p = layer.presentation() {
             present.size = p.bounds.size
@@ -959,7 +959,7 @@ public final class LoomModalView: NSView {
             add(layer, "bounds.size.height", from: present.height, to: size.height, duration: duration)
         } else {
             layer.removeAnimation(forKey: "bounds.size.height")
-            add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: NSRect(origin: .zero, size: size)), duration: duration)
+            add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: CGRect(origin: .zero, size: size)), duration: duration)
         }
     }
 }

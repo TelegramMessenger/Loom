@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import LoomCore
 
 public final class LoomInteractionView: NSView {
@@ -37,7 +37,7 @@ public final class LoomInteractionView: NSView {
         host.setInteractionHeld(hold, id: elementId)
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
 
     public override func accessibilityIsIgnored() -> Bool { true }
 
