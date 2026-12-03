@@ -21,7 +21,7 @@ swift build --target LoomUI --triple arm64-apple-ios15.0-simulator --sdk "$(xcru
 
 - `LoomPlatform` re-exports AppKit on macOS and UIKit on iOS, and names the types shared code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomEdgeInsets`, `LoomWindow`, `LoomResponder` and `LoomInputEvent`. On macOS each is a typealias of the AppKit type, so the macOS API and behaviour do not change.
 - On iOS, `LoomInputEvent` is a small class with the `NSEvent` members the engine reads (location, type, click count, modifier flags, key code and characters, scroll deltas and phases, magnification, rotation). `LoomView` builds one from touches, gestures and hardware key presses and feeds it to the same handlers as the Mac.
-- Members that AppKit and UIKit spell differently get one shim in `Sources/LoomPlatform`, in a file named for the type (`ValueCompat.swift`, `ColorCompat.swift`, `WindowCompat.swift`). Shims are `package` access and compiled only on iOS, so they never reach clients.
+- Members that AppKit and UIKit spell differently get one shim in `Sources/LoomPlatform`, in a file named for the type (`ValueCompat.swift`, `ColorCompat.swift`, `WindowCompat.swift`, `ViewCompat.swift`). These are `package` access and compiled only on iOS, so they never reach clients. A few neutral helpers have a body on each platform and are compiled on both: `backingLayer`, `LoomSound.beep()` and `animateFrame(to:duration:timing:)`.
 - Code that only one platform has lives in its own file: `Foo+AppKit.swift` wrapped in `#if os(macOS)`, `Foo+UIKit.swift` wrapped in `#if os(iOS)`. Shared files keep their logic and call into those files. A few `#if` blocks remain inside shared bodies where splitting would duplicate the body: AppKit layer redraw policies in view initialisers, Metal `.managed` buffer synchronisation, the macOS-only embedded shader library, and the pointer-lock hooks in LoomView's pointer handlers.
 - `LoomPlatform` is a product of its own, because hosts and plugins name `LoomInputEvent` and the other platform types in the `LoomViewPlugin` API.
 - A feature that cannot exist on one platform is compiled out there and listed below, not replaced by an empty stub.
@@ -29,7 +29,7 @@ swift build --target LoomUI --triple arm64-apple-ios15.0-simulator --sdk "$(xcru
 
 ## Tests on iOS
 
-The shared scheme `Loom-iOS` builds the iOS products and runs the suites that apply to iOS: `LoomTests` (language, compiler and runtime), `LoomGameTests`, `Loom3DPhysicsTests` and `LoomUIKitTests` (renders documents through `LoomView` in the simulator and checks the pixels). Tests of the editor and command line are in `LoomToolsTests`, which runs on macOS.
+The shared scheme `Loom-iOS` builds the iOS products and runs the suites that apply to iOS: `LoomTests` (language, compiler and runtime), `LoomGameTests`, `Loom3DPhysicsTests`, `LoomGLTFTests`, `LoomAudioTests` and `LoomUIKitTests` (renders documents through `LoomView` in the simulator and checks pixels, touches, held presses, scrolling, text fields and cancellation). Tests of the editor and command line are in `LoomToolsTests`, which runs on macOS.
 
 ```sh
 xcodebuild test -scheme Loom-iOS -destination 'platform=iOS Simulator,name=<an existing simulator>'

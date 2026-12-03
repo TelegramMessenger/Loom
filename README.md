@@ -1,6 +1,6 @@
 # Loom
 
-Declarative UI engine for macOS: a SwiftUI-like language compiled to a validated binary document and rendered with Core Animation layers.
+Declarative UI engine for macOS and iOS: a SwiftUI-like language compiled to a validated binary document and rendered with Core Animation layers. The iOS port and what differs there are in [docs/ios-roadmap.md](docs/ios-roadmap.md).
 
 ```sh
 swift build
@@ -25,6 +25,7 @@ swift build -c release --product loomc
 | `LoomCore` | Values, bytecode, the binary codec, runtime and layout; no AppKit |
 | `LoomCompiler` | The language; the prelude, libraries and tooling come from the host profile; embedded docs in `Sources/LoomCompiler/Docs` |
 | `LoomUI` | `LoomView`, the renderer, text and native controls |
+| `LoomPlatform` | The platform names shared code uses: AppKit types on macOS, UIKit types on iOS, and `LoomInputEvent` |
 | `LoomNavigation` | A generic navigation stack of screens |
 | `LoomTools` | Editor, gallery, developer commands, agent tools |
 | `Loom2D`, `Loom3D`, `Loom3DPhysics`, `LoomGame`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
