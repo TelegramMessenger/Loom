@@ -46,10 +46,10 @@ struct LoomHost {
     let window: UIWindow
     let view: LoomView
 
-    init(_ source: String, size: CGSize = CGSize(width: 300, height: 400)) throws {
+    init(_ source: String, size: CGSize = CGSize(width: 300, height: 400), trust: LoomTrust = .untrusted) throws {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         window = UIWindow(frame: CGRect(origin: .zero, size: size))
-        view = LoomView(document: doc, theme: LoomTheme.light, frame: window.bounds)
+        view = LoomView(document: doc, theme: LoomTheme.light, frame: window.bounds, trust: trust)
         window.addSubview(view)
         window.isHidden = false
         view.updateNow()
@@ -59,7 +59,7 @@ struct LoomHost {
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
         let element = try XCTUnwrap(found, "no element \(id)")
-        return element.frame
+        return view.absoluteFrame(element)
     }
 
     func snapshot() -> Pixels {
