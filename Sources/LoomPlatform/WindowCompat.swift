@@ -20,6 +20,10 @@ extension UIWindow {
         convert(rect, from: screen.coordinateSpace)
     }
 
+    package func convertToScreen(_ rect: CGRect) -> CGRect {
+        convert(rect, to: screen.coordinateSpace)
+    }
+
     @discardableResult
     package func makeFirstResponder(_ responder: UIResponder?) -> Bool {
         guard let responder else { return endEditing(true) }

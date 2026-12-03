@@ -10,6 +10,7 @@ public typealias LoomEdgeInsets = NSEdgeInsets
 public typealias LoomWindow = NSWindow
 public typealias LoomResponder = NSResponder
 public typealias LoomPlatformAccessibilityElement = NSAccessibilityElement
+public typealias LoomPlatformAccessibilityCustomAction = NSAccessibilityCustomAction
 public typealias LoomInputEvent = NSEvent
 #else
 @_exported import UIKit
@@ -23,4 +24,5 @@ public typealias LoomEdgeInsets = UIEdgeInsets
 public typealias LoomWindow = UIWindow
 public typealias LoomResponder = UIResponder
 public typealias LoomPlatformAccessibilityElement = UIAccessibilityElement
+public typealias LoomPlatformAccessibilityCustomAction = UIAccessibilityCustomAction
 #endif
