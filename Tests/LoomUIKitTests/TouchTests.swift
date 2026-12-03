@@ -94,7 +94,7 @@ final class TouchTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "opens")?.asInt, 0)
     }
 
-    func testAFailedPanDeliversTheHeldPress() throws {
+    func testReleasingAHeldPressDeliversItOnce() throws {
         let host = try LoomHost(Self.list)
         let p = try center(host, "opener")
         host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
@@ -191,7 +191,7 @@ final class TouchTests: XCTestCase {
         XCTAssertEqual(committing.ups, 1)
     }
 
-    func testHidingAnAncestorStopsTheFireTimers() throws {
+    func testAHiddenAncestorStopsTheFireTimersUntilItIsShown() throws {
         let host = try LoomHost("Rect().frame(width: 10, height: 10)")
         let container = UIView(frame: host.window.bounds)
         host.window.addSubview(container)
@@ -202,8 +202,6 @@ final class TouchTests: XCTestCase {
         host.view.layoutIfNeeded()
         XCTAssertFalse(host.view.renderer.fireTimersVisible)
         container.isHidden = false
-        host.view.setNeedsLayout()
-        host.view.layoutIfNeeded()
         XCTAssertTrue(host.view.renderer.fireTimersVisible)
     }
 }

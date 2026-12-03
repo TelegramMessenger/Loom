@@ -223,6 +223,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var heldPress: (down: LoomInputEvent, delivery: DispatchWorkItem)?
     var deliveringPress: LoomInputEvent?
     var hiddenInHierarchy = false
+    weak var watchedHiddenAncestor: UIView?
+    var hiddenAncestorObservation: NSKeyValueObservation?
     var pointerModifiers: LoomInputEvent.ModifierFlags = []
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?

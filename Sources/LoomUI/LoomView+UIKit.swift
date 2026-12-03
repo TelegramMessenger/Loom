@@ -121,9 +121,18 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func refreshHiddenInHierarchy() {
         let hidden = isHiddenOrHasHiddenAncestor
+        watchHiddenAncestor(hidden)
         guard hidden != hiddenInHierarchy else { return }
         hiddenInHierarchy = hidden
         hiddenChanged(hidden)
+    }
+
+    private func watchHiddenAncestor(_ hidden: Bool) {
+        var ancestor = hidden ? superview : nil
+        while let view = ancestor, !view.isHidden { ancestor = view.superview }
+        guard ancestor !== watchedHiddenAncestor else { return }
+        watchedHiddenAncestor = ancestor
+        hiddenAncestorObservation = ancestor?.observe(\.isHidden) { [weak self] _, _ in self?.refreshHiddenInHierarchy() }
     }
 
     public override func didMoveToSuperview() {
