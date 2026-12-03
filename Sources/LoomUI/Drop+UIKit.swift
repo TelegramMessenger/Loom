@@ -24,8 +24,8 @@ extension LoomDropSession {
 
     static func fileType(_ provider: NSItemProvider) -> String? {
         provider.registeredTypeIdentifiers.first { identifier in
-            guard let type = UTType(identifier), !type.conforms(to: .text), !type.conforms(to: .url) else { return false }
-            return type.conforms(to: .data) || type.conforms(to: .directory)
+            guard let type = UTType(identifier), !type.conforms(to: .url), type.conforms(to: .data) || type.conforms(to: .directory) else { return false }
+            return !type.conforms(to: .text) || provider.hasRepresentationConforming(toTypeIdentifier: identifier, fileOptions: .openInPlace)
         }
     }
 

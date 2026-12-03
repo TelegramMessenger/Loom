@@ -49,13 +49,14 @@ public final class LoomTimePickerView: UIView {
     private func showTime() {
         let seconds = time.hours * 3600 + time.minutes * 60 + (time.seconds ?? 0)
         datePicker.setDate(Date(timeIntervalSinceReferenceDate: TimeInterval(seconds)), animated: false)
+        setNeedsLayout()
     }
 
     private func applyStyle() {
         tintColor = LoomColor(cgColor: style.accent)
-        var white: CGFloat = 0
-        LoomColor(cgColor: style.text).getWhite(&white, alpha: nil)
-        overrideUserInterfaceStyle = white > 0.5 ? .dark : .light
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        LoomColor(cgColor: style.text).getRed(&red, green: &green, blue: &blue, alpha: nil)
+        overrideUserInterfaceStyle = red * 0.299 + green * 0.587 + blue * 0.114 > 0.5 ? .dark : .light
     }
 
     private func applyLabel() {
