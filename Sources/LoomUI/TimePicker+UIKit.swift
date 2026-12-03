@@ -41,7 +41,7 @@ public final class LoomTimePickerView: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
-        let size = datePicker.intrinsicContentSize
+        let size = datePicker.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         let width = min(size.width, bounds.width)
         datePicker.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: width, height: size.height)
     }
