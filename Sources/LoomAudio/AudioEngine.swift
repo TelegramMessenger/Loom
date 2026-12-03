@@ -71,9 +71,6 @@ public final class LoomAudioEngine {
         idleTimer = nil
         if engine.isRunning { return true }
         guard !failed else { return false }
-        #if os(iOS)
-        if !offline { Self.shareAmbientSession() }
-        #endif
         engine.prepare()
         do {
             try engine.start()
