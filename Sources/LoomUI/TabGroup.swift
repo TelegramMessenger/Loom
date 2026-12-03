@@ -2,10 +2,14 @@ import LoomPlatform
 import LoomCore
 
 public enum LoomTabGroup {
-    public static var lensEnabled: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
-    public static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    public static var lensEnabled: () -> Bool = { !LoomDisplayOptions.reduceTransparency }
+    public static var reduceMotion: () -> Bool = { LoomDisplayOptions.reduceMotion }
     public static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    #if os(macOS)
     public static var eventTime: () -> TimeInterval = { NSApp.currentEvent?.timestamp ?? now() }
+    #else
+    public static var eventTime: () -> TimeInterval = { now() }
+    #endif
     static let settleDuration: TimeInterval = 0.22
     static let holdDuration: TimeInterval = 0.25
     static let selectionDuration: TimeInterval = 0.4
@@ -122,10 +126,12 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private var pickupPlate: CALayer?
     private weak var pickupItem: Element?
     private var pickupCleanup: DispatchWorkItem?
-    private var escapeMonitor: Any?
-    private var resignObserver: NSObjectProtocol?
-    private var displayObserver: NSObjectProtocol?
-    private var cursorPushed = false
+    #if os(macOS)
+    var escapeMonitor: Any?
+    var cursorPushed = false
+    #endif
+    var resignObserver: NSObjectProtocol?
+    private var displayObservers: [NSObjectProtocol] = []
     private var tint: CGColor?
     private var isDark = false
 
@@ -144,18 +150,18 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         liftedPlate.shadowColor = CGColor(gray: 0, alpha: 1)
         host.addSublayer(pill)
         host.addSublayer(liftedPlate)
-        displayObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.cancelSelection(animated: false)
-            self?.updateSelection(animated: false)
+        displayObservers = LoomTabGroup.displayOptionsNotifications.map { name in
+            LoomTabGroup.displayOptionsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.cancelSelection(animated: false)
+                self?.updateSelection(animated: false)
+            }
         }
     }
 
     deinit {
         pickupCleanup?.cancel()
-        if cursorPushed { NSCursor.pop() }
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-        if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
+        stopTrackingGesture()
+        for observer in displayObservers { LoomTabGroup.displayOptionsCenter.removeObserver(observer) }
     }
 
     var needs: LoomPluginNeeds { [.transforms] }
@@ -442,7 +448,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         return CGPath(roundedRect: bounds, cornerWidth: min(size.width, size.height) / 2, cornerHeight: min(size.width, size.height) / 2, transform: nil).contains(local)
     }
 
-    func mouseDown(_ view: LoomView, at point: CGPoint, event: NSEvent) -> Bool {
+    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {
         guard hits(point), let local = local(point) else { return false }
         beginSelection(at: local, timestamp: event.timestamp)
         return gesture != nil
@@ -473,16 +479,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if heldPosition != nil {
             set(items[index], offset: center - restFrame(items[index]).midX - hostOrigin().x, scale: nil, transition: .immediate)
         }
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
-            self.cancelSelection(animated: true)
-            return nil
-        }
-        if let window = view?.window {
-            resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-                self?.cancelSelection(animated: true)
-            }
-        }
+        startTrackingGesture()
         updateSelection(animated: true)
     }
 
@@ -511,10 +508,12 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if gesture.reordersTabs {
             guard updatesFrames else { return }
             if startedDragging {
+                #if os(macOS)
                 if !cursorPushed {
                     NSCursor.closedHand.push()
                     cursorPushed = true
                 }
+                #endif
                 updateSelection(animated: false)
                 startPickup(for: items[gesture.sourceIndex])
             }
@@ -614,21 +613,10 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
                 updateItemFrames(transition: transition)
             }
             if previous.reordersTabs {
-                if cursorPushed {
-                    NSCursor.pop()
-                    cursorPushed = false
-                }
                 settlePickup(transition: transition)
             }
         }
-        if let escapeMonitor {
-            NSEvent.removeMonitor(escapeMonitor)
-            self.escapeMonitor = nil
-        }
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-            self.resignObserver = nil
-        }
+        stopTrackingGesture()
     }
 
     private func emit(_ name: String, _ args: [Value]) {
