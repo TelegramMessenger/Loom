@@ -3,7 +3,7 @@ import SpriteKit
 import LoomCore
 
 final class LoomSpriteView: SKView {
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
     private var signature: Value = .null
 
     override init(frame: CGRect) {
@@ -16,35 +16,28 @@ final class LoomSpriteView: SKView {
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
-        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let o = observer {
-            NotificationCenter.default.removeObserver(o)
-            observer = nil
-        }
+    func stopObservingVisibility() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let w = window {
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+    func observeVisibility(_ names: [Notification.Name], of object: AnyObject) {
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 self?.refreshPause()
             }
         }
-        refreshPause()
     }
 
     func refreshPause() {
-        let visible = window.map { $0.occlusionState.contains(.visible) } ?? false
-        let paused = !visible || isHidden || bounds.isEmpty
+        let paused = !windowVisible || isHidden || bounds.isEmpty
         if isPaused != paused { isPaused = paused }
     }
 
-    override func setFrameSize(_ newSize: CGSize) {
-        super.setFrameSize(newSize)
+    func sizeChanged(to newSize: CGSize) {
         scene?.size = newSize
         refreshPause()
     }
@@ -115,10 +108,10 @@ final class LoomSpriteView: SKView {
             node.particleColorBlendFactor = 1
             node.particleBlendMode = LoomSurfaceValues.field(v, "renderMode")?.text == "additive" ? .add : .alpha
             let color = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
-            node.particleColor = LoomColor(cgColor: color) ?? .white
+            node.particleColor = LoomColor.loom(cgColor: color) ?? .white
             let times = list(v, "times")
             if let colors = LoomSurfaceValues.field(v, "colors"), case let .list(items) = colors, !items.isEmpty {
-                let values = items.map { LoomColor(cgColor: theme.color(ColorRef($0), default: "white")) ?? .white }
+                let values = items.map { LoomColor.loom(cgColor: theme.color(ColorRef($0), default: "white")) ?? .white }
                 node.particleColorSequence = SKKeyframeSequence(keyframeValues: values, times: keyTimes(times, values.count))
             }
             let scales = list(v, "scales")

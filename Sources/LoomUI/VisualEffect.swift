@@ -29,28 +29,7 @@ enum LoomMaterialTemplates {
     static var cache: [LoomMaterialKey: Data] = [:]
     static var fills: [LoomMaterialKey: CGColor] = [:]
     static var missing: Set<LoomMaterialKey> = []
-    static var reduceTransparency: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
-
-    static let appearanceBasedRaw = 0
-    static let lightRaw = 1
-    static let darkRaw = 2
-    static let ultraDarkRaw = 9
-    static let menuRaw = NSVisualEffectView.Material.menu.rawValue
-
-    static func material(_ name: String) -> NSVisualEffectView.Material? {
-        switch name {
-        case "window": return NSVisualEffectView.Material(rawValue: appearanceBasedRaw)
-        case "light": return NSVisualEffectView.Material(rawValue: lightRaw)
-        case "ultraDark": return NSVisualEffectView.Material(rawValue: ultraDarkRaw)
-        case "dark": return NSVisualEffectView.Material(rawValue: darkRaw)
-        case "hudWindow":
-            if #available(macOS 10.14, *) { return .hudWindow }
-            return nil
-        case "titlebar": return .titlebar
-        case "menu": return .menu
-        default: return nil
-        }
-    }
+    static var reduceTransparency: () -> Bool = { LoomDisplayOptions.reduceTransparency }
 
     static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw }
 
@@ -67,89 +46,39 @@ enum LoomMaterialTemplates {
 
     static func fill(_ key: LoomMaterialKey) -> CGColor? {
         if let color = fills[key] { return color }
-        guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance.loom(dark: key.dark)
-        let view = NSVisualEffectView(frame: rect)
-        view.wantsLayer = true
-        view.material = material
-        view.blendingMode = .withinWindow
-        view.state = key.inactive ? .inactive : .active
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        view.displayIfNeeded()
-        defer { window.contentView = nil }
-        guard let layer = view.layer else { return nil }
-        let space = LoomRasterSpace.sRGB
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.translateBy(x: -side / 2, y: -side / 2)
-        layer.render(in: ctx)
-        let alpha = CGFloat(pixel[3]) / 255
-        guard alpha > 0 else { return nil }
-        let color = CGColor(colorSpace: space, components: [CGFloat(pixel[0]) / 255 / alpha, CGFloat(pixel[1]) / 255 / alpha, CGFloat(pixel[2]) / 255 / alpha, 1])
-        if let color {
-            if fills.count >= 16 { fills.removeAll() }
-            fills[key] = color
+        return withEffectLayer(key) { layer in
+            let space = LoomRasterSpace.sRGB
+            var pixel = [UInt8](repeating: 0, count: 4)
+            guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.translateBy(x: -side / 2, y: -side / 2)
+            layer.render(in: ctx)
+            let alpha = CGFloat(pixel[3]) / 255
+            guard alpha > 0 else { return nil }
+            let color = CGColor(colorSpace: space, components: [CGFloat(pixel[0]) / 255 / alpha, CGFloat(pixel[1]) / 255 / alpha, CGFloat(pixel[2]) / 255 / alpha, 1])
+            if let color {
+                if fills.count >= 16 { fills.removeAll() }
+                fills[key] = color
+            }
+            return color
         }
-        return color
     }
 
     private static func capture(_ key: LoomMaterialKey) -> Data? {
-        guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance.loom(dark: key.dark)
-        let view = NSVisualEffectView(frame: rect)
-        view.wantsLayer = true
-        view.material = material
-        view.blendingMode = .withinWindow
-        view.state = key.inactive ? .inactive : .active
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        view.displayIfNeeded()
-        defer { window.contentView = nil }
-        if key.inactive {
-            guard let group = view.layer?.sublayers?.first, let flat = group.sublayers?.filter({ type(of: $0) == CALayer.self }), !flat.isEmpty else { return nil }
-            group.removeFromSuperlayer()
-            group.autoresizingMask = []
-            group.sublayers = flat
-            for s in flat { s.autoresizingMask = [] }
-            guard let data = try? NSKeyedArchiver.archivedData(withRootObject: group, requiringSecureCoding: false) else { return nil }
+        withEffectLayer(key) { layer in
+            guard let template = template(key, in: layer), let data = try? NSKeyedArchiver.archivedData(withRootObject: template, requiringSecureCoding: false) else { return nil }
             if cache.count >= 16 { cache.removeAll() }
             cache[key] = data
             return data
         }
-        guard let backdrop = find(view.layer) else { return nil }
-        if isFull(key.material), let group = backdrop.superlayer {
-            group.removeFromSuperlayer()
-            group.autoresizingMask = []
-            for s in group.sublayers ?? [] { s.autoresizingMask = [] }
-            guard let data = try? NSKeyedArchiver.archivedData(withRootObject: group, requiringSecureCoding: false) else { return nil }
-            if cache.count >= 16 { cache.removeAll() }
-            cache[key] = data
-            return data
-        }
+    }
+
+    static func reduced(_ backdrop: CALayer) -> CALayer {
         backdrop.filters = (backdrop.filters as? [NSObject])?.filter { kept.contains(String(describing: $0)) }
         backdrop.backgroundColor = nil
         backdrop.isOpaque = false
-        backdrop.autoresizingMask = []
         backdrop.sublayers = nil
         backdrop.mask = nil
-        guard let data = try? NSKeyedArchiver.archivedData(withRootObject: backdrop, requiringSecureCoding: false) else { return nil }
-        if cache.count >= 16 { cache.removeAll() }
-        cache[key] = data
-        return data
-    }
-
-    private static func find(_ l: CALayer?) -> CALayer? {
-        guard let l = l else { return nil }
-        if NSStringFromClass(type(of: l)) == "CABackdropLayer" { return l }
-        for s in l.sublayers ?? [] { if let f = find(s) { return f } }
-        return nil
+        return backdrop
     }
 
     static func captured(_ key: LoomMaterialKey) -> Bool {
@@ -217,7 +146,9 @@ final class LoomMaterial {
         backdrop = LoomMaterialTemplates.clone(key)
         if let b = backdrop {
             b.delegate = LoomActionlessDelegate.shared
+            #if os(macOS)
             b.autoresizingMask = []
+            #endif
             b.anchorPoint = .zero
             b.frame = CGRect(origin: .zero, size: size)
             for s in full ? b.sublayers ?? [] : [] {
@@ -401,11 +332,5 @@ extension Renderer {
         m.reset()
         guard let key = m.key, (materialPool[key]?.count ?? 0) < 16 else { return }
         materialPool[key, default: []].append(m)
-    }
-}
-
-extension LoomView {
-    func syncWindowMaterials() {
-        renderer.setWindowInactive(window.map { !($0.isKeyWindow || ($0.isMainWindow && NSApplication.shared.isActive) || !$0.canBecomeKey) } ?? false)
     }
 }
