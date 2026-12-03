@@ -1,0 +1,112 @@
+#if os(iOS)
+import UIKit
+import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
+@testable import LoomUI
+
+final class RenderTests: XCTestCase {
+    func testStackedBoxesRenderTopDown() throws {
+        let host = try LoomHost("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 50).background("#ff0000")
+            Rect().frame(width: 100, height: 50).background("#0000ff")
+        }.frame(width: 300, height: 400, alignment: .topLeading)
+        """)
+        let image = host.snapshot()
+        XCTAssertEqual(image.color(x: 50, y: 25), .red)
+        XCTAssertEqual(image.color(x: 50, y: 75), .blue)
+        XCTAssertEqual(image.color(x: 200, y: 25), .white)
+    }
+
+    func testTextRendersUpright() throws {
+        let host = try LoomHost("""
+        VStack { Text("T").font(size: 160).foreground("#000000") }.frame(width: 300, height: 400)
+        """)
+        let image = host.snapshot()
+        let ink = try XCTUnwrap(image.inkBounds())
+        let band = max(1, ink.height / 4)
+        let top = image.inkWidth(rows: ink.minY..<(ink.minY + band))
+        let bottom = image.inkWidth(rows: (ink.maxY - band)..<ink.maxY)
+        XCTAssertGreaterThan(top, bottom * 2, "the bar of the T is at the top")
+    }
+
+    func testRendersAtTheScreenScale() throws {
+        let host = try LoomHost("Rect().frame(width: 10, height: 10).background(\"#00ff00\")")
+        XCTAssertEqual(host.view.layer.contentsScale, host.window.screen.scale)
+    }
+}
+
+struct LoomHost {
+    let window: UIWindow
+    let view: LoomView
+
+    init(_ source: String, size: CGSize = CGSize(width: 300, height: 400)) throws {
+        let doc = try Document(data: LoomCompiler.compile(source).encoded())
+        window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        view = LoomView(document: doc, theme: LoomTheme.light, frame: window.bounds)
+        window.addSubview(view)
+        window.isHidden = false
+        view.updateNow()
+    }
+
+    func snapshot() -> Pixels {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(view.bounds)
+            view.layer.render(in: context.cgContext)
+        }
+        return Pixels(image.cgImage!)
+    }
+}
+
+struct Pixels {
+    enum Named: Equatable { case red, blue, white, black, other }
+
+    let width: Int
+    let height: Int
+    private let bytes: [UInt8]
+
+    init(_ image: CGImage) {
+        width = image.width
+        height = image.height
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        bytes = [UInt8](context.makeImage()!.dataProvider!.data! as Data)
+    }
+
+    func rgb(x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        let i = (y * width + x) * 4
+        return (bytes[i], bytes[i + 1], bytes[i + 2])
+    }
+
+    func color(x: Int, y: Int) -> Named {
+        let p = rgb(x: x, y: y)
+        switch (p.r > 200, p.g > 200, p.b > 200, p.r < 60, p.g < 60, p.b < 60) {
+        case (true, _, _, _, true, true): return .red
+        case (_, _, true, true, true, _): return .blue
+        case (true, true, true, _, _, _): return .white
+        case (_, _, _, true, true, true): return .black
+        default: return .other
+        }
+    }
+
+    func isInk(x: Int, y: Int) -> Bool {
+        let p = rgb(x: x, y: y)
+        return Int(p.r) + Int(p.g) + Int(p.b) < 300
+    }
+
+    func inkBounds() -> (minY: Int, maxY: Int, height: Int)? {
+        let rows = (0..<height).filter { y in (0..<width).contains { isInk(x: $0, y: y) } }
+        guard let first = rows.first, let last = rows.last else { return nil }
+        return (first, last + 1, last + 1 - first)
+    }
+
+    func inkWidth(rows: Range<Int>) -> Int {
+        rows.map { y in (0..<width).filter { isInk(x: $0, y: y) }.count }.max() ?? 0
+    }
+}
+#endif

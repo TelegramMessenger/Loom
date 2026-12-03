@@ -6,10 +6,10 @@ Loom builds for iOS 15 and later from the same Swift package as macOS. The minim
 
 | Product | macOS | iOS |
 |---|---|---|
-| `LoomCore`, `LoomCompiler`, `LoomGame`, `LoomWireBytes`, `LoomModelPayload`, `LoomAudioPayload`, `LoomGLTF`, `Loom3DPhysics`, `LoomAssetWire`, `LoomPayloadTransport`, `LoomAssetClient` | yes | yes |
+| `LoomCore`, `LoomCompiler`, `LoomGame`, `LoomWireBytes`, `LoomModelPayload`, `LoomAudioPayload`, `LoomGLTF`, `Loom3DPhysics`, `LoomAssetWire`, `LoomPayloadTransport` | yes | yes |
 | `LoomUI`, `Loom2D`, `Loom3D`, `LoomAudio`, `LoomNavigation` | AppKit | UIKit |
 | `LoomTools`, `LoomGalleryDemos`, `LoomCommandLine`, `loomc`, the benches | yes | no: editor, gallery and command line run on the Mac |
-| `LoomAssetServer`, `LoomCMSVerifierServer` | yes | no: they run as a sandboxed helper process, which iOS does not allow |
+| `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomAssetClient` | yes | no: the servers run as a sandboxed XPC helper and the client talks to it over XPC, which iOS does not offer |
 
 Build an iOS product from the command line:
 
@@ -25,6 +25,14 @@ swift build --target LoomUI --triple arm64-apple-ios15.0-simulator --sdk "$(xcru
 - Code that only one platform has lives in its own file: `Foo+AppKit.swift` wrapped in `#if os(macOS)`, `Foo+UIKit.swift` wrapped in `#if os(iOS)`. Shared files keep their logic and call into those files; they do not branch on the platform inside function bodies.
 - A feature that cannot exist on one platform is compiled out there and listed below, not replaced by an empty stub.
 - Shader blocks: `loomc` compiles them ahead of time with the macOS Metal toolchain. On iOS the engine compiles the shader source on the device the first time a document uses it, as it already does when a document has no embedded library.
+
+## Tests on iOS
+
+The shared scheme `Loom-iOS` builds the iOS products and runs the suites that apply to iOS: `LoomTests` (language, compiler and runtime), `LoomGameTests`, `Loom3DPhysicsTests` and `LoomUIKitTests` (renders documents through `LoomView` in the simulator and checks the pixels). Tests of the editor and command line are in `LoomToolsTests`, which runs on macOS.
+
+```sh
+xcodebuild test -scheme Loom-iOS -destination 'platform=iOS Simulator,name=<an existing simulator>'
+```
 
 ## Status
 
