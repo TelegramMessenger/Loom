@@ -183,20 +183,7 @@ struct LoomNativeMotion {
         }
         switch curve.kind {
         case .spring:
-            view.wantsLayer = true
-            guard let layer = view.backingLayer else {
-                view.frame = frame
-                return
-            }
-            let from = layer.presentation() ?? layer
-            let position = from.position
-            let bounds = from.bounds
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            view.frame = frame
-            CATransaction.commit()
-            layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
-            layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
+            view.animateFrame(to: frame) { curve.animation(keyPath: $0, from: $1, to: $2) }
         case let .timing(name):
             view.animateFrame(to: frame, duration: curve.duration, timing: curve.timingFunction(name))
         case let .bezier(a, b, c, d):
