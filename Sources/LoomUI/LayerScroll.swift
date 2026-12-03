@@ -341,7 +341,7 @@ final class LoomLayerScrollMotion {
             knobDrag = (e, p.y, e.scrollOffset.y)
             return true
         }
-        if LoomLayerScrollMotion.optionKeyDown {
+        if optionKeyDown {
             let h = r.height - l.scrollerInsets.top - l.scrollerInsets.bottom, travel = max(1, h - knob.height)
             let fraction = max(0, min(1, (p.y - r.minY - l.scrollerInsets.top - knob.height / 2) / travel))
             view.scroll(e, toOffset: fraction * e.maxScrollOffset, animated: false)

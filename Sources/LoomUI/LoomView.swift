@@ -218,6 +218,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var scrollBounces = true
     let scrollPan = UIPanGestureRecognizer()
     var activeTouch: UITouch?
+    var motionStopTouch: UITouch?
+    var pointerModifiers: LoomInputEvent.ModifierFlags = []
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?
     #endif

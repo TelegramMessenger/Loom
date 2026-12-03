@@ -37,13 +37,15 @@ final class LoomPanMomentum {
     private let start = CACurrentMediaTime()
     private var travelled = CGPoint.zero
     private(set) var began = false
+    let scrollsContent: Bool
     var stop: (() -> Void)?
 
-    init?(velocity: CGPoint, at location: CGPoint) {
+    init?(velocity: CGPoint, at location: CGPoint, scrollsContent: Bool) {
         x = LoomPanMomentum.model(velocity.x)
         y = LoomPanMomentum.model(velocity.y)
         guard x.durationUntilStop > 0 || y.durationUntilStop > 0 else { return nil }
         self.location = location
+        self.scrollsContent = scrollsContent
     }
 
     private static func model(_ velocity: CGFloat) -> LoomScrollMomentum {
@@ -165,23 +167,48 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard activeTouch == nil, let touch = touches.first else { return super.touchesBegan(touches, with: event) }
+        guard activeTouch == nil, motionStopTouch == nil, let touch = touches.first else { return super.touchesBegan(touches, with: event) }
         if event?.buttonMask.contains(.secondary) == true {
             if !contextPress(with: pointerEvent(.rightMouseDown, touch, event)) { super.touchesBegan(touches, with: event) }
             return
         }
+        let coasting = isCoasting
         stopMomentum()
-        if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
+        if coasting {
+            if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
+            motionStopTouch = touch
+            touchScroll(touch, phase: .mayBegin)
+            return
+        }
         activeTouch = touch
-        pointerDown(with: pointerEvent(.leftMouseDown, touch, event))
+        let down = pointerEvent(.leftMouseDown, touch, event)
+        pointerModifiers = down.modifierFlags
+        pointerDown(with: down)
+    }
+
+    private var isCoasting: Bool {
+        momentum?.scrollsContent == true || layerScroll?.glide.owned == true
+    }
+
+    private func touchScroll(_ touch: UITouch, phase: LoomInputEvent.Phase) {
+        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase))
+    }
+
+    private func liftMotionStop(_ touches: Set<UITouch>, scrolled: Bool) -> Bool {
+        guard let touch = motionStopTouch, touches.contains(touch) else { return false }
+        motionStopTouch = nil
+        if !scrolled { touchScroll(touch, phase: .cancelled) }
+        return true
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = motionStopTouch, touches.contains(touch) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return super.touchesMoved(touches, with: event) }
         pointerDragged(with: pointerEvent(.leftMouseDragged, activeTouch, event))
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if liftMotionStop(touches, scrolled: false) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return super.touchesEnded(touches, with: event) }
         let scrubbed = chartScrubTracking?.element
         pointerUp(with: pointerEvent(.leftMouseUp, activeTouch, event))
@@ -191,6 +218,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if liftMotionStop(touches, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return super.touchesCancelled(touches, with: event) }
         cancelPointer(at: activeTouch.location(in: self))
         self.activeTouch = nil
@@ -202,6 +230,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         pressEnd(at: p)
         endGlassPress(animated: true)
         _ = layerScroll?.scrollerMouseUp(at: p)
+        if let s = revealSession { releaseRevealPress(s) }
         if let e = segmentsTracking {
             segmentsTracking = nil
             (e.renderObject as? SegmentsLayer)?.cancelTracking()
@@ -237,7 +266,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func tracksPointer(_ pan: UIPanGestureRecognizer) -> Bool {
         if pluginTracksPointer || dragGesture != nil || layerScroll?.dragsScroller == true { return true }
-        if let r = reorder, r.active || !r.hold { return true }
+        if reorder?.active == true { return true }
         let t = pan.translation(in: self)
         let horizontal = abs(t.x) > abs(t.y)
         if let e = dragging { return e.style.vertical != horizontal }
@@ -285,8 +314,14 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let delta = phase == .began ? .zero : pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
         let location = pan.location(in: nil)
+        let coasts = phase == .ended && !settlesWithoutMomentum
         pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
-        if phase == .ended { startMomentum(pan.velocity(in: self), at: location) }
+        if coasts { startMomentum(pan.velocity(in: self), at: location) }
+    }
+
+    private var settlesWithoutMomentum: Bool {
+        if case .tracking = revealWheelGesture { return true }
+        return swipeTarget != nil || paging.isPaging
     }
 
     func passScrollWheel(_ event: LoomInputEvent) {
@@ -300,7 +335,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func startMomentum(_ velocity: CGPoint, at location: CGPoint) {
         endMomentum()
-        guard let m = LoomPanMomentum(velocity: velocity, at: location) else { return }
+        guard let m = LoomPanMomentum(velocity: velocity, at: location, scrollsContent: layerScroll?.glide.owned != true) else { return }
         momentum = m
         m.stop = loomScrollFrames { [weak self, weak m] _ in
             guard let self, let m else { return }

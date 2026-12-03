@@ -1,15 +1,17 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomLiftView: NSView {
+final class LoomLiftView: LoomPlatformView {
     let plate = CALayer()
     let content = CALayer()
     let shape = CAShapeLayer()
 
     override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
+        #if os(macOS)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
+        #endif
         let still: [String: CAAction] = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull(), "path": NSNull(), "mask": NSNull()]
         plate.anchorPoint = .zero
         plate.actions = still
@@ -19,7 +21,7 @@ final class LoomLiftView: NSView {
         shape.actions = still
         plate.addSublayer(content)
         plate.mask = shape
-        layer?.addSublayer(plate)
+        backingLayer?.addSublayer(plate)
     }
 
     var plateFrame: CGRect {
@@ -33,12 +35,6 @@ final class LoomLiftView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func hitTest(_ point: CGPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
 }
 
 final class LoomReorder {
@@ -178,12 +174,12 @@ extension LoomView {
         r.pointer = p
         r.range = range
         reorder = r
-        guard hold else { return }
+        guard r.liftsOnHold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
             guard let self, let r, self.reorder === r, !r.active, !r.landing else { return }
             r.holding = nil
             let now = r.pointer
-            guard abs(now.x - r.down.x) <= 2, abs(now.y - r.down.y) <= 2 else {
+            guard abs(now.x - r.down.x) <= LoomReorder.holdSlop, abs(now.y - r.down.y) <= LoomReorder.holdSlop else {
                 self.reorder = nil
                 return
             }
@@ -201,7 +197,7 @@ extension LoomView {
     func reorderMouseDragged(_ p: CGPoint) -> Bool {
         guard let r = reorder, !r.landing else { return false }
         if !r.active {
-            if r.hold {
+            if r.liftsOnHold {
                 r.pointer = p
                 return false
             }
@@ -416,12 +412,7 @@ extension LoomView {
             a.duration = r.hold ? LoomView.stripSlide.duration : LoomView.reorderDrop
             a.timingFunction = CAMediaTimingFunction(name: r.hold ? .easeOut : .default)
             lift.plate.add(a, forKey: "loom.reorder.drop")
-            if !lift.subviews.isEmpty {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = a.duration
-                    for v in lift.subviews { v.animator().setFrameOrigin(CGPoint(x: v.frame.minX + dest.minX - from.x, y: v.frame.minY + dest.minY - from.y)) }
-                }
-            }
+            if !lift.subviews.isEmpty { slideLiftedNatives(lift, from: from, to: dest, duration: a.duration) }
         }
         CATransaction.commit()
     }
@@ -600,7 +591,7 @@ extension LoomView {
         guard let range = moveRange(fe, around: from), range.contains(to), runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(fe, from: from, to: to)
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+        postAccessibilityLayoutChange()
         return true
     }
 }
