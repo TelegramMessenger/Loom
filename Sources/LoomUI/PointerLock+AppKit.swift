@@ -1,3 +1,4 @@
+#if os(macOS)
 import LoomPlatform
 import LoomCore
 
@@ -346,4 +347,9 @@ extension LoomView {
             break
         }
     }
+
+    func windowWillChange(to newWindow: LoomWindow?) {
+        if newWindow !== window { releasePointerLock() }
+    }
 }
+#endif

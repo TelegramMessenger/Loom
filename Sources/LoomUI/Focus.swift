@@ -82,7 +82,9 @@ extension LoomView {
     }
 
     public func routeGameKey(_ event: LoomInputEvent, down: Bool) {
+        #if os(macOS)
         if down, event.keyCode == 53 { releasePointerLock() }
+        #endif
         if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
         if down {
@@ -98,7 +100,6 @@ extension LoomView {
     }
 
     func keyPressed(_ event: LoomInputEvent) {
-        if event.keyCode == 53 { releasePointerLock() }
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
         if routesKeys, let name = LoomView.keyName(event), !focusTakesKey(name), handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) { return }
         if focusedElement == nil, layerScrollMotion.keyDown(event) { return }

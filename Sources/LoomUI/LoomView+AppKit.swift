@@ -113,6 +113,7 @@ extension LoomView: NSTextFieldDelegate {
 
     public override func viewDidHide() {
         super.viewDidHide()
+        releasePointerLock()
         hiddenChanged(true)
     }
 
@@ -146,6 +147,7 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         pointerDragged(with: event)
     }
 
@@ -154,6 +156,7 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        releasePointerLock()
         if !contextPress(with: event) { super.rightMouseDown(with: event) }
     }
 
@@ -166,14 +169,17 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     public override func magnify(with event: NSEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !magnifyGesture(with: event) { super.magnify(with: event) }
     }
 
     public override func rotate(with event: NSEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !rotateGesture(with: event) { super.rotate(with: event) }
     }
 
     public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { releasePointerLock() }
         keyPressed(event)
     }
 

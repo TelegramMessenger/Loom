@@ -118,11 +118,6 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         }
     }
 
-    public override func willMove(toWindow newWindow: UIWindow?) {
-        windowWillChange(to: newWindow)
-        super.willMove(toWindow: newWindow)
-    }
-
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
@@ -241,7 +236,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func tracksPointer(_ pan: UIPanGestureRecognizer) -> Bool {
-        if pluginTracksPointer || pointerLockState != nil || dragGesture != nil || layerScroll?.dragsScroller == true { return true }
+        if pluginTracksPointer || dragGesture != nil || layerScroll?.dragsScroller == true { return true }
         if let r = reorder, r.active || !r.hold { return true }
         let t = pan.translation(in: self)
         let horizontal = abs(t.x) > abs(t.y)

@@ -255,9 +255,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var pendingRevealScheduled = false
     private var minimalRevealAlignment: LoomMinimalRevealAlignment?
     weak var swipeTarget: Element?
+    #if os(macOS)
     var pointerLockState: LoomPointerLock?
     public var inputCaptureHint: String?
     var captureHintPill: LoomCaptureHintPill?
+    #endif
     weak var magnifyTarget: Element?
     var magnifyResolved = false
     var rotateResolved = false
@@ -2816,7 +2818,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func contextPress(with event: LoomInputEvent) -> Bool {
-        releasePointerLock()
         return openContextMenu(event, at: convert(event.locationInWindow, from: nil))
     }
 
@@ -2883,10 +2884,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         dropToggle()
         firedOnPress = false
+        #if os(macOS)
         if pointerLockState == nil, runtime.lookHandlers {
             pointerLockMouseDown(event, at: p)
             if pointerLockState != nil { return }
         }
+        #endif
         if event.modifierFlags.contains(.control),
            hit(runtime.root, p, isInteractive).map({ $0.0.kind == .segments && $0.0.style.overlapping }) != true {
             if !usesNativeParagraphTextInteraction, !preservesResponderForSelectionOnlyMenu(at: p) { takeFocus(at: p) }
@@ -3038,7 +3041,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func pointerDragged(with event: LoomInputEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
         if pressElement != nil { pressedPoint = convert(event.locationInWindow, from: nil) }
         if selectionMouseDragged(event) {
@@ -3390,17 +3392,17 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func pointerScrolled(with event: LoomInputEvent) {
+        #if os(macOS)
         if pointerLockState != nil, routeCapturedPointer(event) { return }
+        #endif
         scrollWheel(with: event, at: convert(event.locationInWindow, from: nil))
     }
 
     func magnifyGesture(with event: LoomInputEvent) -> Bool {
-        if pointerLockState != nil, routeCapturedPointer(event) { return true }
         return gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: event.phase, magnification: event.magnification)
     }
 
     func rotateGesture(with event: LoomInputEvent) -> Bool {
-        if pointerLockState != nil, routeCapturedPointer(event) { return true }
         return gestureRotate(at: convert(event.locationInWindow, from: nil), phase: event.phase, degrees: CGFloat(event.rotation))
     }
 
@@ -5157,7 +5159,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public func setPlaybackActive(_ active: Bool) {
         guard playbackActive != active else { return }
         playbackActive = active
+        #if os(macOS)
         if !active { releasePointerLock() }
+        #endif
         if active {
             LoomView.resume(content)
             runtime.activateSources()
@@ -5206,15 +5210,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         clearTextSelection()
         let resigned = super.resignFirstResponder()
         if resigned {
+            #if os(macOS)
             releasePointerLock()
             hideInputCaptureHint()
+            #endif
             onKeyboardFocus?(false)
         }
         return resigned
-    }
-
-    func windowWillChange(to newWindow: LoomWindow?) {
-        if newWindow !== window { releasePointerLock() }
     }
 
     func windowChanged() {
@@ -5244,7 +5246,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     func hiddenChanged(_ hidden: Bool) {
         if hidden {
-            releasePointerLock()
             frameClock?.refresh()
             refreshInlinePlayback()
             refreshFireTimers()
