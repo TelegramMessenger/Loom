@@ -94,6 +94,27 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(recorder.modifiers, [[.shift, .numericPad, .function], [.numericPad, .function], [.command, .option, .numericPad, .function]])
     }
 
+    func testReleasingOneOfTwoHeldShiftKeysKeepsTheRepeatShifted() {
+        host.view.modifierKeyChanged(.keyboardLeftShift, down: true, flags: [.shift])
+        host.view.modifierKeyChanged(.keyboardRightShift, down: true, flags: [.shift])
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift])))
+        host.view.modifierKeyChanged(.keyboardRightShift, down: false, flags: [.shift])
+        fireNext()
+        host.view.modifierKeyChanged(.keyboardLeftShift, down: false, flags: [])
+        fireNext()
+        XCTAssertEqual(recorder.repeats, [false, true, true])
+        XCTAssertEqual(recorder.modifiers, [[.shift], [.shift], []])
+    }
+
+    func testAModifierHeldBeforeTheViewSawItStaysInTheRepeat() {
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift])))
+        host.view.modifierKeyChanged(.keyboardLeftControl, down: true, flags: [.shift])
+        fireNext()
+        host.view.modifierKeyChanged(.keyboardLeftControl, down: false, flags: [.shift, .control])
+        fireNext()
+        XCTAssertEqual(recorder.modifiers, [[.shift], [.shift, .control], [.shift]])
+    }
+
     func testAKeyTheDocumentPassesOnDoesNotRepeat() {
         recorder.takesKeys = false
         XCTAssertFalse(host.view.keyPressBegan(key(.keyDown, 0)))

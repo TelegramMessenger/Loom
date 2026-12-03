@@ -532,9 +532,20 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func trackModifiers(_ presses: Set<UIPress>, down: Bool) {
         for press in presses {
-            guard let key = press.key, let flag = LoomView.modifierKeys[key.keyCode] else { continue }
-            keyModifiersChanged(LoomInputEvent.ModifierFlags(down ? key.modifierFlags.union(flag) : key.modifierFlags.subtracting(flag)))
+            guard let key = press.key else { continue }
+            if LoomView.modifierKeys[key.keyCode] != nil {
+                modifierKeyChanged(key.keyCode, down: down, flags: key.modifierFlags)
+            } else if down {
+                heldModifierKeys = heldModifierKeys.filter { key.modifierFlags.contains(LoomView.modifierKeys[$0] ?? []) }
+            }
         }
+    }
+
+    func modifierKeyChanged(_ code: UIKeyboardHIDUsage, down: Bool, flags: UIKeyModifierFlags) {
+        guard let flag = LoomView.modifierKeys[code] else { return }
+        if down { heldModifierKeys.insert(code) } else { heldModifierKeys.remove(code) }
+        let held = heldModifierKeys.reduce(into: UIKeyModifierFlags()) { $0.formUnion(LoomView.modifierKeys[$1] ?? []) }
+        keyModifiersChanged(LoomInputEvent.ModifierFlags((down ? flags.union(flag) : flags.subtracting(flag)).union(held)))
     }
 
     func keyModifiersChanged(_ flags: LoomInputEvent.ModifierFlags) {

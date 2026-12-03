@@ -229,6 +229,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?
     var keyRepeat: LoomKeyRepeat?
+    var heldModifierKeys: Set<UIKeyboardHIDUsage> = []
     var pluginTracksPointer = false
     #endif
 
