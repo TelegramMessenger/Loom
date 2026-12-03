@@ -5,9 +5,9 @@ public final class LoomNavigationController<Screen: AnyObject> {
     public var screens: [Screen]
 
     private final class Focus {
-        weak var view: NSView?
+        weak var view: LoomPlatformView?
 
-        init(_ view: NSView) {
+        init(_ view: LoomPlatformView) {
             self.view = view
         }
     }
@@ -56,12 +56,8 @@ public final class LoomNavigationController<Screen: AnyObject> {
         return removed
     }
 
-    public func rememberFocus(for screen: Screen, in page: NSView, window: NSWindow) {
-        var view = window.firstResponder as? NSView
-        if let editor = view as? NSTextView, editor.isFieldEditor {
-            view = editor.delegate as? NSView
-        }
-        guard let view, view.isDescendant(of: page), view !== page else { return }
+    public func rememberFocus(for screen: Screen, in page: LoomPlatformView, window: LoomWindow) {
+        guard let view = Self.focusedView(in: window), view.isDescendant(of: page), view !== page else { return }
         focus[ObjectIdentifier(screen)] = Focus(view)
     }
 
@@ -70,14 +66,14 @@ public final class LoomNavigationController<Screen: AnyObject> {
     }
 
     @discardableResult
-    public func restoreFocus(for screen: Screen, in page: NSView, window: NSWindow) -> Bool {
+    public func restoreFocus(for screen: Screen, in page: LoomPlatformView, window: LoomWindow) -> Bool {
         guard let view = focus.removeValue(forKey: ObjectIdentifier(screen))?.view,
               view.window === window, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: page) else { return false }
         return window.makeFirstResponder(view)
     }
 }
 
-public final class LoomNavigationStage: NSView {
+public final class LoomNavigationStage: LoomPlatformView {
     private static let positionKey = "position"
     private static let opacityKey = "opacity"
     private static let headerDuration: CFTimeInterval = 0.2
@@ -101,14 +97,11 @@ public final class LoomNavigationStage: NSView {
     public override init(frame: CGRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = true
+        backingLayer?.masksToBounds = true
         autoresizesSubviews = false
     }
 
     required init?(coder: NSCoder) { nil }
-
-    public override var isFlipped: Bool { true }
-    public override var wantsDefaultClipping: Bool { false }
 
     public func startTrackingSwipe(at time: TimeInterval) {
         lastSwipeTime = time
@@ -131,8 +124,8 @@ public final class LoomNavigationStage: NSView {
         return swipeVelocity > 600 && distance + swipeVelocity * 0.10 > bounds.width / 4
     }
 
-    public func prepareTransition(to incoming: NSView, from outgoing: NSView, isPush: Bool, updateHeaders: () -> Void) -> () -> Void {
-        let layer = incoming.layer
+    public func prepareTransition(to incoming: LoomPlatformView, from outgoing: LoomPlatformView, isPush: Bool, updateHeaders: () -> Void) -> () -> Void {
+        let layer = incoming.backingLayer
         let detached = layer?.superlayer == nil
         let opacity = layer?.opacity ?? 1
         if detached { layer?.opacity = 0 }
@@ -145,11 +138,11 @@ public final class LoomNavigationStage: NSView {
     }
 
     public struct Header {
-        public let view: NSView
+        public let view: LoomPlatformView
         public let height: CGFloat
         public let realHeight: CGFloat
 
-        public init(view: NSView, height: CGFloat, realHeight: CGFloat) {
+        public init(view: LoomPlatformView, height: CGFloat, realHeight: CGFloat) {
             self.view = view
             self.height = height
             self.realHeight = realHeight
@@ -157,7 +150,7 @@ public final class LoomNavigationStage: NSView {
     }
 
     @discardableResult
-    public func layoutHeaders(_ headers: [Header], x: CGFloat, width: CGFloat, place: (NSView, CGRect) -> Void) -> CGFloat {
+    public func layoutHeaders(_ headers: [Header], x: CGFloat, width: CGFloat, place: (LoomPlatformView, CGRect) -> Void) -> CGFloat {
         var reserved: CGFloat = 0
         var bottom: CGFloat = 0
         for header in headers {
@@ -178,8 +171,8 @@ public final class LoomNavigationStage: NSView {
         }
     }
 
-    public func setPageFrame(_ frame: CGRect, for page: NSView, animated: Bool) {
-        guard animated, let layer = page.layer, page.frame != frame else {
+    public func setPageFrame(_ frame: CGRect, for page: LoomPlatformView, animated: Bool) {
+        guard animated, let layer = page.backingLayer, page.frame != frame else {
             if page.frame != frame { page.frame = frame }
             return
         }
@@ -212,10 +205,10 @@ public final class LoomNavigationStage: NSView {
         )
     }
 
-    public static func move(_ view: NSView, to x: CGFloat, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, completion: ((Bool) -> Void)? = nil) {
+    public static func move(_ view: LoomPlatformView, to x: CGFloat, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, completion: ((Bool) -> Void)? = nil) {
         let origin = view.frame.origin
         let target = CGPoint(x: x, y: origin.y)
-        guard let layer = view.layer else {
+        guard let layer = view.backingLayer else {
             view.setFrameOrigin(target)
             completion?(true)
             return
@@ -234,8 +227,8 @@ public final class LoomNavigationStage: NSView {
         completion?(true)
     }
 
-    public static func fade(_ view: NSView, to value: Float, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil) {
-        guard let layer = view.layer else { return }
+    public static func fade(_ view: LoomPlatformView, to value: Float, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil) {
+        guard let layer = view.backingLayer else { return }
         let moving = layer.animation(forKey: opacityKey) != nil
         let from = moving ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
         if !animated {
