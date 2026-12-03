@@ -72,7 +72,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func snapshotPNG(scale: CGFloat, drawsNativeControls: Bool = false) -> Data? {
-        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap(LoomView.pngData)
     }
 
     @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false) -> CGImage? {
@@ -101,7 +101,7 @@ extension LoomView {
             for (layer, sublayers) in reordered { layer.sublayers = sublayers }
             CATransaction.commit()
         }
-        var raisedViews: [NSView] = []
+        var raisedViews: [LoomPlatformView] = []
         if let raisedView { raisedViews.append(raisedView) }
         for container in mediaContainers.values where container.superview === self {
             if let raised = container.document.raised, raised.superview === container.document { raisedViews.append(raised) }
@@ -157,16 +157,14 @@ extension LoomView {
         return changed
     }
 
-    private func drawNativeControls(in ctx: CGContext, where included: (NSView) -> Bool) {
+    private func drawNativeControls(in ctx: CGContext, where included: (LoomPlatformView) -> Bool) {
         let flippedSpace = content.isGeometryFlipped == false && isFlipped
         var seen = Set<ObjectIdentifier>()
-        let views = natives.values.map(\.view) + fields.values.map { $0 as NSView }
+        let views = natives.values.map(\.view) + fields.values.map { $0 as LoomPlatformView }
         for view in views where included(view) && seen.insert(ObjectIdentifier(view)).inserted {
             guard !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0, view.isDescendant(of: self), view.bounds.width > 0, view.bounds.height > 0 else { continue }
             let visible = view.visibleRect
-            guard !visible.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            guard let image = rep.cgImage else { continue }
+            guard !visible.isEmpty, let image = cachedDisplayImage(of: view) else { continue }
             let frame = view.convert(view.bounds, to: self)
             let clip = view.convert(visible, to: self)
             ctx.saveGState()
@@ -302,17 +300,13 @@ extension LoomView {
         ]
         let parts = name.lowercased().split(separator: "+").map(String.init)
         guard let key = parts.last, let (code, text) = keys[key] else { return false }
-        let modifiers: [String: NSEvent.ModifierFlags] = ["shift": .shift, "cmd": .command, "ctrl": .control, "option": .option]
-        var flags: NSEvent.ModifierFlags = []
+        let modifiers: [String: LoomInputEvent.ModifierFlags] = ["shift": .shift, "cmd": .command, "ctrl": .control, "option": .option]
+        var flags: LoomInputEvent.ModifierFlags = []
         for part in parts.dropLast() {
             guard let flag = modifiers[part] else { return false }
             flags.insert(flag)
         }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: text,
-                                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) else { return false }
-        keyDown(with: event)
-        return true
+        return sendAutomationKey(code, text, flags)
     }
 
     @_spi(LoomTools) public func automationLayerCounts() -> (layers: Int, flat: Int) {
