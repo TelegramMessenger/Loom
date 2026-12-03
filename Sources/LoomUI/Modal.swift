@@ -811,7 +811,7 @@ public final class LoomModalView: LoomPlatformView {
             add(layer, "bounds.size.height", from: present.height, to: size.height, duration: duration)
         } else {
             layer.removeAnimation(forKey: "bounds.size.height")
-            add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: CGRect(origin: .zero, size: size)), duration: duration)
+            add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: CGRect(origin: present.origin, size: size)), duration: duration)
         }
     }
 }

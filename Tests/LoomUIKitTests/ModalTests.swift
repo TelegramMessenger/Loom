@@ -127,5 +127,20 @@ final class ModalTests: XCTestCase {
         XCTAssertTrue(field.isFirstResponder)
         XCTAssertTrue(host.window.firstResponder === field)
     }
+
+    func testResizingKeepsTheScrollOffsetOfScrollViewContent() throws {
+        let host = try LoomHost(Self.page)
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentSize = CGSize(width: 200, height: 2000)
+        let modal = LoomModalView.present(scroll, size: scroll.bounds.size, in: host.window, style: style, animated: false)
+        scroll.contentOffset = CGPoint(x: 0, y: 300)
+        modal.resize(CGSize(width: 240, height: 160))
+        CATransaction.flush()
+        XCTAssertEqual(scroll.bounds.origin, CGPoint(x: 0, y: 300))
+        let animation = try XCTUnwrap(scroll.layer.animation(forKey: "bounds") as? CABasicAnimation)
+        XCTAssertEqual(animation.fromValue as? NSValue, NSValue(cgRect: CGRect(x: 0, y: 300, width: 200, height: 120)))
+        XCTAssertEqual(animation.toValue as? NSValue, NSValue(cgRect: CGRect(x: 0, y: 300, width: 240, height: 160)))
+    }
 }
 #endif
