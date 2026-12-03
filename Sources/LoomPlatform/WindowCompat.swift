@@ -6,6 +6,12 @@ extension UIWindow {
 
     package var isVisible: Bool { !isHidden }
 
+    package var firstResponder: UIResponder? { Self.firstResponder(in: self) }
+
+    package func convertPoint(fromScreen point: CGPoint) -> CGPoint {
+        convert(point, from: screen.coordinateSpace)
+    }
+
     package func convertFromScreen(_ rect: CGRect) -> CGRect {
         convert(rect, from: screen.coordinateSpace)
     }
@@ -14,6 +20,14 @@ extension UIWindow {
     package func makeFirstResponder(_ responder: UIResponder?) -> Bool {
         guard let responder else { return endEditing(true) }
         return responder.becomeFirstResponder()
+    }
+
+    private static func firstResponder(in view: UIView) -> UIResponder? {
+        if view.isFirstResponder { return view }
+        for subview in view.subviews {
+            if let found = firstResponder(in: subview) { return found }
+        }
+        return nil
     }
 }
 #endif
