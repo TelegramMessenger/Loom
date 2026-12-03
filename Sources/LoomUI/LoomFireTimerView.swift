@@ -1,6 +1,6 @@
 import LoomPlatform
 
-public final class LoomFireTimerView: NSView {
+public final class LoomFireTimerView: LoomPlatformView {
     public var reachedTimeout: (() -> Void)? {
         didSet { listen() }
     }
@@ -23,9 +23,11 @@ public final class LoomFireTimerView: NSView {
 
     public override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
+        #if os(macOS)
         wantsLayer = true
+        #endif
         timer.frame = bounds
-        layer?.addSublayer(timer)
+        hostLayer?.addSublayer(timer)
     }
 
     required init?(coder: NSCoder) {
@@ -36,8 +38,6 @@ public final class LoomFireTimerView: NSView {
         valueTimer?.invalidate()
         timer.reset()
     }
-
-    public override var isFlipped: Bool { true }
 
     public func update(color: LoomColor, timeout: Double, deadlineTimestamp: Double?, lineWidth: CGFloat = 2.0) {
         let key = FireTimerLayer.Key(deadline: deadlineTimestamp ?? .infinity, timeout: timeout, colors: [color.cgColor], lineWidth: lineWidth, disc: 0, size: bounds.size, scale: scale)
@@ -56,8 +56,7 @@ public final class LoomFireTimerView: NSView {
         refreshValues()
     }
 
-    public override func layout() {
-        super.layout()
+    func layoutTimer() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         timer.frame = bounds
@@ -65,35 +64,23 @@ public final class LoomFireTimerView: NSView {
         timer.resize(bounds.size, scale: scale)
     }
 
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+    func moveTimerToWindow() {
         timer.rasterSpace = LoomRasterSpace.of(window)
         timer.contentsScale = scale
         timer.resize(bounds.size, scale: scale)
         refreshVisibility()
     }
 
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
+    func rescaleTimer() {
         timer.contentsScale = scale
         timer.resize(bounds.size, scale: scale)
     }
 
-    public override func viewDidHide() {
-        super.viewDidHide()
-        refreshVisibility()
-    }
-
-    public override func viewDidUnhide() {
-        super.viewDidUnhide()
-        refreshVisibility()
-    }
-
     var isCounting: Bool { valueTimer != nil }
 
-    private var scale: CGFloat { max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2) }
+    private var hostLayer: CALayer? { layer }
 
-    private func refreshVisibility() {
+    func refreshVisibility() {
         timer.visible = window != nil && !isHiddenOrHasHiddenAncestor
         refreshValues()
     }

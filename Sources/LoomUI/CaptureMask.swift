@@ -39,7 +39,7 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
             mask.videoGravity = .resize
             if let timebase = stoppedTimebase { mask.controlTimebase = timebase }
             CATransaction.commit()
-            if #available(macOS 14.0, *) {
+            if #available(macOS 14.0, iOS 17.0, *) {
                 mask.sampleBufferRenderer.enqueue(sample)
             } else {
                 mask.enqueue(sample)

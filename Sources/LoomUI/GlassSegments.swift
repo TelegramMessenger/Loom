@@ -148,7 +148,7 @@ enum LoomSegmentsTransition: Equatable {
 }
 
 public enum LoomSegmentsLens {
-    public static var enabled: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    public static var enabled: () -> Bool = { !LoomDisplayOptions.reduceTransparency }
 }
 
 final class LoomSelectionLens {
@@ -159,7 +159,7 @@ final class LoomSelectionLens {
     static let dropDuration: TimeInterval = 0.45
     static let restingBlurRadius: CGFloat = 16
 
-    static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: () -> Bool = { LoomDisplayOptions.reduceMotion }
 
     private struct Request {
         let selection: CGRect?

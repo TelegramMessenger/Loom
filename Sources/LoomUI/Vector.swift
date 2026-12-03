@@ -35,7 +35,7 @@ final class VectorPrepared {
             for n in shapes {
                 var t = c.transform(n.transform)
                 guard let p = LoomVectorRender.path(c, n).copy(using: &t) else { continue }
-                if #available(macOS 13, *) {
+                if #available(macOS 13, iOS 16, *) {
                     let normal = p.normalized(using: n.evenOdd ? .evenOdd : .winding)
                     union = union.map { $0.union(normal) } ?? normal
                 } else {

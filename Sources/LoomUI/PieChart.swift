@@ -86,7 +86,7 @@ final class PieChartLayer: LoomLayer {
             if color != c {
                 color = c
                 let normal = LoomColor(cgColor: c) ?? .white
-                let device = normal.usingColorSpace(.deviceRGB) ?? normal
+                let device = normal.loomDeviceRGB ?? normal
                 var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
                 device.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
                 let darker = LoomColor(hue: hue, saturation: saturation, brightness: max(0, min(1, brightness * 0.96)), alpha: alpha).cgColor
@@ -235,7 +235,7 @@ final class PieChartLayer: LoomLayer {
         var time: CGFloat
     }
 
-    static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: () -> Bool = { LoomDisplayOptions.reduceMotion }
     static let countRate: CFTimeInterval = 60
 
     private(set) var counting: [String: Count] = [:]

@@ -34,7 +34,7 @@ extension SegmentsLayer {
     }
 }
 
-final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
+final class LoomSegmentAccessibilityItem: LoomPlatformAccessibilityElement {
     let id: String
     weak var view: LoomView?
     weak var element: Element?
@@ -51,33 +51,29 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
 
     var index: Int? { options.firstIndex(where: { $0.id == id }) }
 
-    override func isAccessibilityElement() -> Bool {
+    var isMounted: Bool {
         guard let view, let element else { return false }
         return index != nil && view.isMountedAccessibilityRowProxy(element)
     }
 
-    override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
+    var title: String? { options.first(where: { $0.id == id })?.title }
 
-    override func accessibilityLabel() -> String? { options.first(where: { $0.id == id })?.title }
+    var isEnabled: Bool { element?.style.disabled == false && isMounted }
 
-    override func isAccessibilityEnabled() -> Bool { element?.style.disabled == false && isAccessibilityElement() }
-
-    override func isAccessibilitySelected() -> Bool {
+    var isSelected: Bool {
         guard let layer = element?.renderObject as? SegmentsLayer, let index else { return false }
         return layer.isAccessibilitySelected(id: id, index: index)
     }
 
-    override func accessibilityValue() -> Any? { NSNumber(value: isAccessibilitySelected()) }
-
-    override func accessibilityFrame() -> CGRect {
+    var screenFrame: CGRect {
         guard let view, let element, let layer = element.renderObject as? SegmentsLayer, let index else { return .zero }
         let slots = layer.slotFrames
         guard slots.indices.contains(index) else { return .zero }
         return view.screenFrame(element, clipped: false, includesOffscreen: true, relativeRect: slots[index])
     }
 
-    override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let view, let element, let index,
+    func press() -> Bool {
+        guard isEnabled, let view, let element, let index,
               let layer = element.renderObject as? SegmentsLayer else { return false }
         view.pickSegment(element, index, changed: index != layer.selectedIndex)
         return true

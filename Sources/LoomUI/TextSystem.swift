@@ -2061,7 +2061,7 @@ public final class TextSystem: TextMeasurer {
                 rich.addAttribute(.foregroundColor, value: LoomColor(cgColor: theme.color(k.ink, default: "text")) ?? LoomColor.textColor, range: all)
                 rich.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
                 let link = LoomColor(cgColor: theme.color(.token("link"), default: "accent")) ?? LoomColor.linkColor
-                if let boldInk = k.boldInk, let color = LoomColor(cgColor: theme.color(boldInk, default: "text")) {
+                if let boldInk = k.boldInk, let color = LoomColor.loom(cgColor: theme.color(boldInk, default: "text")) {
                     let index = TextSystem.ink(boldInk, "text", &inks)
                     for r in md.bold {
                         rich.addAttribute(.foregroundColor, value: color, range: r)
@@ -2291,12 +2291,12 @@ public final class TextSystem: TextMeasurer {
                 if let size = run.size { spec.size = CGFloat(size) } else if run.code { spec.size = max(1, (spec.size ?? theme.font(k.font).pointSize) - 1) }
                 font = theme.font(spec)
             }
-            if run.rounded, #available(macOS 10.15, *), let d = font.fontDescriptor.withDesign(.rounded), let r = LoomFont(descriptor: d, size: font.pointSize) {
+            if run.rounded, #available(macOS 10.15, *), let d = font.fontDescriptor.withDesign(.rounded), let r = LoomTheme.font(descriptor: d, size: font.pointSize) {
                 font = r
             }
             if run.italic {
-                let d = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.italic))
-                font = LoomFont(descriptor: d, size: font.pointSize) ?? font
+                let d: LoomFontDescriptor? = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.italic))
+                font = d.flatMap { LoomTheme.font(descriptor: $0, size: font.pointSize) } ?? font
             }
             if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
             if let name = run.image {

@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 final class LoomGlassTier {
-    let host = LoomGlassHostView(frame: .zero)
+    let host = LoomGlassHostView.make()
     let group: LoomHostedGlassGroup
     let spacing: CGFloat
     weak var owner: LoomHostedGlassGroupSlot?
@@ -15,14 +15,11 @@ final class LoomGlassTier {
     init(_ group: LoomHostedGlassGroup, spacing: CGFloat) {
         self.group = group
         self.spacing = spacing
-        if #available(macOS 14.0, *) { host.clipsToBounds = false }
-        host.wantsLayer = true
-        host.layer?.masksToBounds = false
-        host.layerContentsRedrawPolicy = .never
-        host.autoresizesSubviews = false
         group.view.frame = .zero
         host.addSubview(group.view)
     }
+
+    var layer: CALayer? { host.layer }
 }
 
 final class LoomHostedGlassGroupSlot {
@@ -99,7 +96,7 @@ extension Renderer {
     }
 
     private func mountGlassTier(_ tier: LoomGlassTier, at index: Int, in l: LoomLayer) {
-        guard let view = hostView, let root = view.layer as? LoomRootLayer, let hl = tier.host.layer else { return }
+        guard let view = hostView, let root = view.layer as? LoomRootLayer, let hl = tier.layer else { return }
         root.pinned.insert(ObjectIdentifier(hl))
         if tier.host.superview !== view { view.addSubview(tier.host) }
         let subs = l.sublayers ?? []
@@ -174,11 +171,11 @@ extension Renderer {
                     attachStandaloneGlass(m, owner)
                 }
             }
-            if let hl = tier.host.layer {
+            if let hl = tier.layer {
                 (hostView?.layer as? LoomRootLayer)?.pinned.remove(ObjectIdentifier(hl))
             }
             tier.host.removeFromSuperview()
-            tier.host.layer?.removeFromSuperlayer()
+            tier.layer?.removeFromSuperlayer()
             tier.owner = nil
             tier.size = .zero
             tier.pendingSize = nil
@@ -315,7 +312,7 @@ extension Renderer {
     func glassOccluded(_ target: CALayer, frame f: CGRect, in gl: CALayer, tiers: [LoomGlassTier]) -> Bool {
         var hosts = Set<ObjectIdentifier>(), members = Set<ObjectIdentifier>()
         for t in tiers {
-            if let hl = t.host.layer { hosts.insert(ObjectIdentifier(hl)) }
+            if let hl = t.layer { hosts.insert(ObjectIdentifier(hl)) }
             for m in t.members { if let o = m.owner { members.insert(ObjectIdentifier(o)) } }
         }
         var done = false, hit = false

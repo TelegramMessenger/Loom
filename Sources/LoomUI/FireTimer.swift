@@ -72,8 +72,8 @@ final class FireTimerLayer: LoomLayer {
         init(_ colors: [CGColor]) {
             self.colors = colors
             components = colors.map { c in
-                guard let n = LoomColor(cgColor: c)?.usingType(.componentBased), n.numberOfComponents >= 3 else { return nil }
-                return (n.redComponent, n.greenComponent, n.blueComponent, n.alphaComponent)
+                guard let n = LoomColor.loom(cgColor: c)?.loomRGBA else { return nil }
+                return (n.red, n.green, n.blue, n.alpha)
             }
         }
 

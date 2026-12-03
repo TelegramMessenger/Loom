@@ -169,16 +169,18 @@ public final class LoomShaders {
         guard let device = device else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         d.usage = renderTarget ? [.shaderRead, .renderTarget] : .shaderRead
-        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+        d.storageMode = LoomShaders.storageMode(device)
         return device.makeTexture(descriptor: d)
     }
 
     static func readBack(_ texture: MTLTexture?) -> CGImage? {
         guard let t = texture, let queue = shared.queue, let buffer = queue.makeCommandBuffer() else { return nil }
+        #if os(macOS)
         if t.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
             blit.synchronize(resource: t)
             blit.endEncoding()
         }
+        #endif
         buffer.commit()
         buffer.waitUntilCompleted()
         guard let ctx = LoomShaderState.context(t.width, t.height), let data = ctx.data else { return nil }
@@ -232,7 +234,7 @@ public final class LoomShaders {
         guard pw > 0, ph > 0 else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pw, height: ph, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+        d.storageMode = LoomShaders.storageMode(device)
         guard let target = device.makeTexture(descriptor: d) else { return nil }
         var input: MTLTexture? = nil
         if let content = content, let ctx = LoomShaderState.context(pw, ph) {
@@ -253,10 +255,12 @@ public final class LoomShaders {
         encoder.setFragmentTexture(input ?? s.placeholder, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
+        #if os(macOS)
         if !device.loomUnifiedMemory, let blit = buffer.makeBlitCommandEncoder() {
             blit.synchronize(resource: target)
             blit.endEncoding()
         }
+        #endif
         buffer.commit()
         buffer.waitUntilCompleted()
         guard let ctx = LoomShaderState.context(pw, ph), let data = ctx.data else { return nil }
@@ -643,15 +647,10 @@ final class LoomShaderState {
 
     private var rendererSpace: CGColorSpace?
 
-    var displaySpace: CGColorSpace {
-        let w = window
-        return w?.colorSpace?.cgColorSpace ?? (w?.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace ?? LoomRasterSpace.sRGB
-    }
-
-    var window: NSWindow? {
+    var window: LoomWindow? {
         var l: CALayer? = owner
         while let x = l {
-            if let v = x.delegate as? NSView { return v.window }
+            if let v = x.delegate as? LoomPlatformView { return v.window }
             l = x.superlayer
         }
         return nil
@@ -805,8 +804,8 @@ extension Renderer {
 final class LoomShaderTicker: NSObject {
     static let shared = LoomShaderTicker()
     private let states = LoomShaderSet()
-    private var timer: Timer?
-    private var link: AnyObject?
+    var timer: Timer?
+    var link: AnyObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     func add(_ s: LoomShaderState) {
@@ -826,27 +825,19 @@ final class LoomShaderTicker: NSObject {
     var isRunning: Bool { timer != nil || link != nil }
 
     private var systemPaused: Bool {
-        ProcessInfo.processInfo.loomLowPowerMode || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ProcessInfo.processInfo.loomLowPowerMode || LoomDisplayOptions.reduceMotion
     }
 
     private func eligible(_ s: LoomShaderState) -> Bool {
         guard s.owner != nil, !systemPaused else { return false }
         if LoomShaders.ignoresVisibility { return true }
-        guard let w = s.window, w.isVisible, w.occlusionState.contains(.visible) else { return false }
+        guard let w = s.window, LoomShaderTicker.isOnScreen(w) else { return false }
         return true
     }
 
     func wake() {
         guard !isRunning, states.all.contains(where: eligible) else { return }
-        if #available(macOS 14.0, *), let screen = NSScreen.main {
-            let l = screen.displayLink(target: self, selector: #selector(step))
-            l.add(to: .main, forMode: .common)
-            link = l
-        } else {
-            let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.step() }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        start()
     }
 
     private func stop() {
@@ -856,7 +847,7 @@ final class LoomShaderTicker: NSObject {
         link = nil
     }
 
-    @objc private func step() {
+    @objc func step() {
         var any = false
         autoreleasepool {
             CATransaction.begin()
@@ -879,12 +870,14 @@ final class LoomShaderTicker: NSObject {
         guard observers.isEmpty else { return }
         let wakeUp: (Notification) -> Void = { [weak self] _ in self?.wake() }
         let center = NotificationCenter.default
-        observers.append((center, center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main, using: wakeUp)))
+        for name in LoomShaderTicker.visibilityNotifications {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main, using: wakeUp)))
+        }
         if #available(macOS 12.0, *) {
             observers.append((center, center.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wakeUp)))
         }
-        let ws = NSWorkspace.shared.notificationCenter
-        observers.append((ws, ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main, using: wakeUp)))
+        let display = LoomShaderTicker.displayOptionsCenter
+        observers.append((display, display.addObserver(forName: LoomShaderTicker.displayOptionsDidChangeNotification, object: nil, queue: .main, using: wakeUp)))
     }
 
     private func unobserve() {

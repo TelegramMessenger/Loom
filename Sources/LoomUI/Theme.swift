@@ -159,7 +159,7 @@ public struct LoomTheme {
     static var shades: [ShadeKey: CGColor] = [:]
 
     static func brightness(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
-        guard let color = LoomColor(cgColor: c)?.usingColorSpace(.deviceRGB) else { return nil }
+        guard let color = LoomColor.loom(cgColor: c)?.loomDeviceRGB else { return nil }
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         return LoomColor(hue: hue, saturation: saturation, brightness: brightness * amount, alpha: alpha).cgColor
@@ -219,14 +219,18 @@ public struct LoomTheme {
 
     static func font(_ font: LoomFont, design: String, size: CGFloat) -> LoomFont {
         guard #available(macOS 10.15, *) else { return font }
-        let system: NSFontDescriptor.SystemDesign
+        let system: LoomFontDescriptor.SystemDesign
         switch design {
         case "rounded": system = .rounded
         case "serif": system = .serif
         default: system = .monospaced
         }
-        guard let descriptor = font.fontDescriptor.withDesign(system), let designed = LoomFont(descriptor: descriptor, size: size) else { return font }
+        guard let descriptor = font.fontDescriptor.withDesign(system), let designed = LoomTheme.font(descriptor: descriptor, size: size) else { return font }
         return designed
+    }
+
+    static func font(descriptor: LoomFontDescriptor, size: CGFloat) -> LoomFont? {
+        LoomFont(descriptor: descriptor, size: size)
     }
 }
 
