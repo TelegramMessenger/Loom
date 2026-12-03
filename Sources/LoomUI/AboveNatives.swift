@@ -35,7 +35,7 @@ final class LoomOverMediaMark {
     }
 }
 
-final class LoomScrollRaisedView: NSView {
+final class LoomScrollRaisedView: LoomPlatformView {
     weak var owner: LoomView?
     weak var scroll: Element?
     let content = CALayer()
@@ -43,22 +43,18 @@ final class LoomScrollRaisedView: NSView {
     override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        #if os(macOS)
         layerContentsRedrawPolicy = .never
+        #endif
         content.anchorPoint = .zero
         content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
-        layer?.addSublayer(content)
+        backingLayer?.addSublayer(content)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func isAccessibilityElement() -> Bool { false }
-
-    override func hitTest(_ point: CGPoint) -> NSView? {
+    func ownerHit(at p: CGPoint) -> LoomView? {
         guard let owner, let scroll, !isHidden else { return nil }
-        let p = convert(point, from: superview)
         return owner.renderer.scrollRaisedHit(p, scroll: scroll) ? owner : nil
     }
 
@@ -74,7 +70,7 @@ final class LoomScrollRaisedView: NSView {
     }
 }
 
-final class LoomRaisedView: NSView {
+final class LoomRaisedView: LoomPlatformView {
     weak var owner: LoomView?
     weak var scroll: Element?
     weak var space: CALayer?
@@ -83,24 +79,20 @@ final class LoomRaisedView: NSView {
     override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        #if os(macOS)
         layerContentsRedrawPolicy = .never
-        layer?.masksToBounds = true
+        #endif
+        backingLayer?.masksToBounds = true
         content.anchorPoint = .zero
         content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
-        layer?.addSublayer(content)
+        backingLayer?.addSublayer(content)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func isAccessibilityElement() -> Bool { false }
-
-    override func hitTest(_ point: CGPoint) -> NSView? {
+    func ownerHit(at p: CGPoint, subview: () -> LoomPlatformView?) -> LoomPlatformView? {
         guard let owner = owner, !isHidden else { return nil }
-        if let v = super.hitTest(point), v !== self { return v }
-        let p = convert(point, from: superview)
+        if let v = subview(), v !== self { return v }
         return owner.renderer.raisedHit(p, in: content) ? owner : nil
     }
 
@@ -595,7 +587,7 @@ extension LoomView {
         }
     }
 
-    func raisedParent(for e: Element) -> NSView? {
+    func raisedParent(for e: Element) -> LoomPlatformView? {
         guard !renderer.raised.isEmpty, raisedView != nil || !scrollRaisedViews.isEmpty else { return nil }
         var p: Element? = e
         while let x = p {
@@ -653,7 +645,7 @@ extension LoomView {
         }
     }
 
-    private func keepAboveNatives(_ c: NSView) {
+    private func keepAboveNatives(_ c: LoomPlatformView) {
         let ceiling = raisedView.flatMap { $0.superview === self ? $0 : nil } ?? subviews.first { $0 is LoomLiftView }
         if let ceiling {
             guard let i = subviews.firstIndex(of: c), let j = subviews.firstIndex(of: ceiling), i != j - 1 else { return }

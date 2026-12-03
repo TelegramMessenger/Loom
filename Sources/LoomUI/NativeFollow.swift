@@ -321,24 +321,24 @@ extension LoomView {
         renderer.followHub.pending.insert(id)
     }
 
-    func leavesVisibly(_ view: NSView) -> Bool {
+    func leavesVisibly(_ view: LoomPlatformView) -> Bool {
         if view.superview === self { return true }
         if let raised = view.superview as? LoomRaisedView, raised.owner === self { return true }
         guard let document = view.superview as? LoomMediaScrollContainer.Document, let container = document.superview as? LoomMediaScrollContainer else { return false }
         return view.frame.offsetBy(dx: document.frame.minX, dy: document.frame.minY).intersects(container.bounds)
     }
 
-    func resetFollowedOpacity(_ view: NSView) {
+    func resetFollowedOpacity(_ view: LoomPlatformView) {
         guard followedOpacity.object(forKey: view) != nil else { return }
         followedOpacity.removeObject(forKey: view)
-        guard let layer = view.layer, layer.opacity != 1 else { return }
+        guard let layer = view.backingLayer, layer.opacity != 1 else { return }
         setFollowedOpacity(1, on: layer)
     }
 
     func followStaticOpacity(_ control: LoomNativeControl, _ e: Element, _ container: LoomMediaScrollContainer?) {
         let view = control.view
-        if view.layer == nil { view.wantsLayer = true }
-        guard let layer = view.layer else { return }
+        if view.backingLayer == nil { view.wantsLayer = true }
+        guard let layer = view.backingLayer else { return }
         var product: Float = 1
         var x: Element? = e
         while let y = x {
@@ -351,7 +351,7 @@ extension LoomView {
         storeFollowedOpacity(previous, on: view)
     }
 
-    private func storeFollowedOpacity(_ value: Float?, on view: NSView) {
+    private func storeFollowedOpacity(_ value: Float?, on view: LoomPlatformView) {
         if let value { followedOpacity.setObject(NSNumber(value: value), forKey: view) } else { followedOpacity.removeObject(forKey: view) }
     }
 
@@ -397,7 +397,7 @@ extension LoomView {
             let document = superview as? LoomMediaScrollContainer.Document
             guard superview === self || document != nil else { continue }
             if !pending.contains(id) {
-                let mirrored = control.view.layer.map { followedTargets.contains($0) } ?? false
+                let mirrored = control.view.backingLayer.map { followedTargets.contains($0) } ?? false
                     || (document?.superview?.layer).map { followedTargets.contains($0) } ?? false
                 guard mirrored || touches(e, dirty) else { continue }
                 hub.dirtyWalks += 1
@@ -432,7 +432,7 @@ extension LoomView {
                 guard let stop, let scroll = x else { continue }
                 let want = (transforms ? 1 : 0) | (opacity ? 2 : 0)
                 let seen = processed[stop] ?? 0
-                if seen & want != want, let containerLayer = container.layer, let space = containerLayer.superlayer ?? container.superview?.layer {
+                if seen & want != want, let containerLayer = container.backingLayer, let space = containerLayer.superlayer ?? container.superview?.layer {
                     let union = seen | want
                     processed[stop] = union
                     let unionTransforms = union & 1 != 0, unionOpacity = union & 2 != 0
@@ -446,8 +446,8 @@ extension LoomView {
                     }
                 }
             }
-            if control.view.layer == nil { control.view.wantsLayer = true }
-            guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
+            if control.view.backingLayer == nil { control.view.wantsLayer = true }
+            guard let layer = control.view.backingLayer, let space = layer.superlayer ?? superview.backingLayer else { continue }
             let followed = followedMotion(from: e, until: stop, target: layer, space: space, own: e, appearing: appearing, ownContent: nil, paths: pressed ? LoomNativeFollow.none : paths, transforms: transforms, opacity: opacity)
             LoomNativeFollow.apply(followed.animations, to: layer, tracked: followedTargets)
             if let owners = clipOwners[id], !owners.isEmpty {
@@ -583,7 +583,7 @@ extension LoomView {
     }
 
     func applyContainerScale(_ container: LoomMediaScrollContainer, scroll: Element) {
-        guard nativesFollowAncestorScale, let layer = container.layer else { return }
+        guard nativesFollowAncestorScale, let layer = container.backingLayer else { return }
         setStaticScale(hasStaticScale(from: scroll) ? staticScale(from: scroll, target: layer) : CATransform3DIdentity, on: layer)
     }
 

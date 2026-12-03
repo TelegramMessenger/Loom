@@ -1,7 +1,7 @@
 import LoomPlatform
 import LoomCore
 
-public final class LoomPresentationHost: NSView {
+public final class LoomPresentationHost: LoomPlatformView {
     let foreground = CALayer()
 
     public override init(frame: CGRect) {
@@ -9,16 +9,10 @@ public final class LoomPresentationHost: NSView {
         wantsLayer = true
         foreground.frame = bounds
         foreground.zPosition = 1
-        layer?.addSublayer(foreground)
+        backingLayer?.addSublayer(foreground)
     }
 
     public required init?(coder: NSCoder) { fatalError() }
-
-    public override var isFlipped: Bool { true }
-    public override var wantsUpdateLayer: Bool { true }
-    public override func updateLayer() {}
-    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
-    public override func isAccessibilityElement() -> Bool { false }
 }
 
 final class LoomHostedPresentation {

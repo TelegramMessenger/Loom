@@ -5,7 +5,7 @@ final class LoomPressedGlass {
     weak var element: Element?
     weak var layer: CALayer?
     var press: CATransform3D
-    let views = NSHashTable<NSView>.weakObjects()
+    let views = NSHashTable<LoomPlatformView>.weakObjects()
 
     init(element: Element, layer: CALayer, press: CATransform3D) {
         self.element = element
@@ -18,7 +18,7 @@ extension LoomView {
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
         let id = ObjectIdentifier(glass)
         let entry: LoomPressedGlass?
-        let inside: [NSView]
+        let inside: [LoomPlatformView]
         if let press, let layer = glass.renderObject as? CALayer {
             let pressed: LoomPressedGlass
             if let existing = pressedGlass[id], existing.element === glass {
@@ -83,8 +83,8 @@ extension LoomView {
         return (c, CGPoint(x: m.x - o.x, y: m.y - o.y))
     }
 
-    func followPress(_ view: NSView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
-        guard let layer = view.layer else { return }
+    func followPress(_ view: LoomPlatformView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
+        guard let layer = view.backingLayer else { return }
         var target = CATransform3DIdentity
         if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? view.superview?.layer {
             let p = glass.press

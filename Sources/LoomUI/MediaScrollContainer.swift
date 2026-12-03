@@ -1,21 +1,14 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomMediaScrollContainer: NSView {
-    final class Document: NSView {
-        override var isFlipped: Bool { true }
-        override func hitTest(_ point: CGPoint) -> NSView? {
-            let view = super.hitTest(point)
-            return view === self ? nil : view
-        }
-        override func isAccessibilityElement() -> Bool { false }
-
-        weak var overlay: NSView?
+final class LoomMediaScrollContainer: LoomPlatformView {
+    final class Document: LoomPlatformView {
+        weak var overlay: LoomPlatformView?
         var raised: LoomScrollRaisedView?
         private var placingMedia = false
         private var restacking = false
 
-        func addMedia(_ view: NSView) {
+        func addMedia(_ view: LoomPlatformView) {
             placingMedia = true
             defer { placingMedia = false }
             if let raised, raised.superview === self {
@@ -45,7 +38,7 @@ final class LoomMediaScrollContainer: NSView {
             return v.content
         }
 
-        private var raisedCeiling: NSView? {
+        private var raisedCeiling: LoomPlatformView? {
             subviews.first { $0 is LoomRaisedView || ($0 === overlay && overlay != nil) }
         }
 
@@ -62,7 +55,7 @@ final class LoomMediaScrollContainer: NSView {
             raised = nil
         }
 
-        override func didAddSubview(_ subview: NSView) {
+        override func didAddSubview(_ subview: LoomPlatformView) {
             super.didAddSubview(subview)
             guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
             restacking = true
@@ -92,19 +85,12 @@ final class LoomMediaScrollContainer: NSView {
     override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.masksToBounds = true
+        backingLayer?.masksToBounds = true
         document.wantsLayer = true
         addSubview(document)
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: CGPoint) -> NSView? {
-        let view = super.hitTest(point)
-        return view === self ? nil : view
-    }
-    override func isAccessibilityElement() -> Bool { false }
 
     func place(frame: CGRect, content: CALayer) {
         if self.frame != frame { self.frame = frame }

@@ -1,30 +1,24 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomBelowView: NSView {
+final class LoomBelowView: LoomPlatformView {
     let content = CALayer()
 
     override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        #if os(macOS)
         layerContentsRedrawPolicy = .never
+        #endif
         autoresizingMask = [.width, .height]
-        layer?.masksToBounds = true
-        layer?.zPosition = LoomView.belowPlaneZ
+        backingLayer?.masksToBounds = true
+        backingLayer?.zPosition = LoomView.belowPlaneZ
         content.anchorPoint = .zero
         content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
-        layer?.addSublayer(content)
+        backingLayer?.addSublayer(content)
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func hitTest(_ point: CGPoint) -> NSView? { nil }
-    override func menu(for event: NSEvent) -> NSMenu? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { nil }
 
     func fit(_ bounds: CGRect) {
         if frame != bounds { frame = bounds }
