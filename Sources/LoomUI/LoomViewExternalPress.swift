@@ -54,7 +54,7 @@ extension LoomView {
     }
 
     public func hostedGlassFrame(id: String) -> CGRect? {
-        guard let root = layer, let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        guard let root = backingLayer, let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
         let target: CALayer
         if let slot = l.surface?.hostedGlass, slot.group != nil, let placed = slot.placedLayers.first {
             target = placed
@@ -76,7 +76,7 @@ extension LoomView {
         return l.surface?.hostedGlass?.group != nil
     }
 
-    public func hostedGlassView(id: String) -> NSView? {
+    public func hostedGlassView(id: String) -> LoomPlatformView? {
         guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
         return l.surface?.hostedGlass?.glass.view
     }

@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    func menuPointArguments(_ e: Element, _ event: NSEvent) -> [Value] {
+    func menuPointArguments(_ e: Element, _ event: LoomInputEvent) -> [Value] {
         let point = convert(event.locationInWindow, from: nil)
         let frame = absoluteFrame(e)
         return [.double(Double(point.x - frame.minX)), .double(Double(point.y - frame.minY)), .double(Double(point.x)), .double(Double(point.y))]
@@ -20,8 +20,7 @@ extension LoomView {
         let frame = absoluteFrame(element)
         let point = local.map { CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y) } ?? CGPoint(x: frame.midX, y: frame.midY)
         let location = convert(point, to: nil)
-        guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+        guard let event = automationMenuEvent(at: location) else { return false }
         return openMenu(target, event: event)
     }
 }

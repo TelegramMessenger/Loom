@@ -215,6 +215,9 @@ final class LoomTextSelection {
     var anchor: CGPoint?
     var downLocation: CGPoint?
     var observers: [NSObjectProtocol] = []
+    #if os(iOS)
+    var gestures: LoomTextSelectionGestures?
+    #endif
 
     var hasSelection: Bool { element != nil && range.location != NSNotFound }
 
@@ -309,34 +312,7 @@ extension LoomView {
         (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
     }
 
-    func observeKeyWindow(_ window: NSWindow?) {
-        for o in textSelection.observers { NotificationCenter.default.removeObserver(o) }
-        textSelection.observers = []
-        guard let window = window else { return }
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                self?.refreshSelectionColor()
-                self?.refreshSpoilerPlayback()
-                self?.syncInactivePause()
-                self?.syncWindowMaterials()
-            })
-        }
-        for (name, object) in [(NSWindow.didBecomeMainNotification, window as AnyObject?), (NSWindow.didResignMainNotification, window as AnyObject?), (NSApplication.didBecomeActiveNotification, nil), (NSApplication.didResignActiveNotification, nil)] {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                self?.syncWindowMaterials()
-            })
-        }
-        if LoomView.nativeEmojiPlayback {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-                self?.refreshInlinePlayback()
-            })
-        }
-        refreshSpoilerPlayback()
-        syncInactivePause()
-        syncWindowMaterials()
-    }
-
-    func selectionMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
+    func selectionMouseDown(_ event: LoomInputEvent, _ p: CGPoint) -> Bool {
         let shift = event.modifierFlags.contains(.shift)
         if !shift { clearTextSelection() }
         guard let (e, box, local) = selectableText(at: p),
@@ -351,7 +327,7 @@ extension LoomView {
         return true
     }
 
-    func selectionMouseDragged(_ event: NSEvent) -> Bool {
+    func selectionMouseDragged(_ event: LoomInputEvent) -> Bool {
         guard let e = textSelection.anchorElement, let anchor = textSelection.anchor, let box = textBox(e) else { return false }
         if let down = textSelection.downLocation {
             let old = (ceil(down.x), ceil(down.y))
@@ -367,7 +343,7 @@ extension LoomView {
         return true
     }
 
-    func selectionMouseUp(_ event: NSEvent) -> Bool {
+    func selectionMouseUp(_ event: LoomInputEvent) -> Bool {
         let p = convert(event.locationInWindow, from: nil)
         let anchored = textSelection.anchorElement
         textSelection.anchor = nil
@@ -377,8 +353,7 @@ extension LoomView {
            let e = anchored ?? (usesNativeParagraphTextInteraction ? selectableText(at: p)?.0 : nil),
            let box = textBox(e) {
             let local = textPoint(e, box, root: p)
-            let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
-                (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
+            let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) : wordSelection(e, box, at: local)
             if let range = range { setTextSelection(e, range) }
             return true
         }
@@ -400,6 +375,10 @@ extension LoomView {
         return textSelection.hasSelection || anchored != nil
     }
 
+    func wordSelection(_ e: Element, _ box: TextBox, at local: CGPoint) -> NSRange? {
+        e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction)
+    }
+
     func refreshSpoilerPlayback() {
         renderer.dustFrozen = !(window.map { $0.isKeyWindow || !$0.canBecomeKey } ?? false)
         refreshInlinePlayback()
@@ -409,12 +388,12 @@ extension LoomView {
         inlinePlaybackRuns &+= 1
         if renderer.tracksHostedGlass { refreshHostedGlass() }
         guard renderer.hasPlayableMedia else { return }
-        guard let window, !isHiddenOrHasHiddenAncestor, let layer else {
+        guard let window, !isHiddenOrHasHiddenAncestor, let layer = backingLayer else {
             stopInlinePlayback()
             return
         }
         let playbackWindow = LoomView.nativeEmojiPlayback
-            ? (window.isKeyWindow || !window.canBecomeKey) && (LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible))
+            ? (window.isKeyWindow || !window.canBecomeKey) && windowShowsContent(window)
             : window.isKeyWindow
         guard playbackWindow || renderer.viewportPlaybackHosts.count > 0 else {
             stopInlinePlayback()
@@ -506,7 +485,7 @@ extension LoomView {
     public static var nativeEmojiPlayback = ProcessInfo.processInfo.environment["TG_LOOM_NATIVE_EMOJI"] != "0"
 
     func refreshHostedGlass() {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, let layer else { return }
+        guard window != nil, !isHiddenOrHasHiddenAncestor, let layer = backingLayer else { return }
         let visible = visibleRect
         guard !visible.isEmpty else { return }
         renderer.updateHostedGlass(visible: layer.convert(visible, to: content))
@@ -530,16 +509,6 @@ extension LoomView {
         return box.spoiler(at: CGPoint(x: local.x - o.x, y: local.y - o.y)) ? layer : nil
     }
 
-    func textCursor(at p: CGPoint) -> NSCursor? {
-        if spoiler(at: p) != nil { return .pointingHand }
-        if link(at: p) != nil { return .pointingHand }
-        if lazyField(at: p) != nil { return .iBeam }
-        guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
-        let local = textPoint(e, box, root: p)
-        guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
-        return .iBeam
-    }
-
     public var selectedAttributedText: NSAttributedString? {
         guard textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) else { return nil }
         let r = textSelection.range
@@ -547,13 +516,10 @@ extension LoomView {
         return attributedText(in: r, element: e, box: box)
     }
 
-    @objc func copy(_ sender: Any?) {
+    func copySelectedText() {
         guard let text = selectedText else { return }
         if let copier = copyAttributedText, let attributed = selectedAttributedText, copier(attributed) { return }
         if copyText?(text) == true { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.declareTypes([.string], owner: nil)
-        pb.setString(text, forType: .string)
+        writeToPasteboard(text)
     }
 }
