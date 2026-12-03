@@ -83,8 +83,8 @@ public final class LoomSearchView: UIView, UITextFieldDelegate {
         made.addAction(UIAction { [weak self] _ in self?.inputChanged() }, for: .editingChanged)
         made.onBecome = { [weak self] in self?.inputBecame() }
         made.onResign = { [weak self] in self?.inputResigned() }
-        made.onKey = { [weak self] key in
-            guard let self, key == .keyboardEscape else { return false }
+        made.onKey = { [weak self] key, modifiers in
+            guard let self, key == .keyboardEscape, LoomSearchInput.isPlain(modifiers) else { return false }
             self.setString("")
             self.focus()
             return true
@@ -156,7 +156,7 @@ public final class LoomSearchView: UIView, UITextFieldDelegate {
     }
 
     public override func accessibilityActivate() -> Bool {
-        change(state: .focus, animated: true)
+        if state == .focus { presentInput() } else { change(state: .focus, animated: true) }
         return true
     }
 }
@@ -166,7 +166,7 @@ final class LoomSearchInput: UITextField {
 
     var onBecome: (() -> Void)?
     var onResign: (() -> Void)?
-    var onKey: ((UIKeyboardHIDUsage) -> Bool)?
+    var onKey: ((UIKeyboardHIDUsage, UIKeyModifierFlags) -> Bool)?
     var onDeleteBackward: (() -> Bool)?
 
     override init(frame: CGRect) {
@@ -188,6 +188,10 @@ final class LoomSearchInput: UITextField {
 
     required init?(coder: NSCoder) {
         nil
+    }
+
+    static func isPlain(_ modifiers: UIKeyModifierFlags) -> Bool {
+        modifiers.isDisjoint(with: [.shift, .control, .alternate, .command])
     }
 
     var string: String {
@@ -235,7 +239,7 @@ final class LoomSearchInput: UITextField {
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let unhandled = presses.filter { press in
             guard let key = press.key, let onKey else { return true }
-            return !onKey(key.keyCode)
+            return !onKey(key.keyCode, key.modifierFlags)
         }
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
     }

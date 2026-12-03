@@ -67,7 +67,7 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
         input.addAction(UIAction { [weak self] _ in self?.textChanged() }, for: .editingChanged)
         input.onResign = { [weak self] in self?.resigned() }
         input.onDeleteBackward = { [weak self] in self?.handle(.deleteBackward) ?? false }
-        input.onKey = { [weak self] key in self?.handle(key: key) ?? false }
+        input.onKey = { [weak self] key, modifiers in self?.handle(key: key, modifiers: modifiers) ?? false }
     }
 
     func styleInput() {
@@ -116,7 +116,8 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
         scroll(to: bounds.minY - delta, animated: false)
     }
 
-    private func handle(key: UIKeyboardHIDUsage) -> Bool {
+    private func handle(key: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags) -> Bool {
+        guard LoomSearchInput.isPlain(modifiers) else { return false }
         switch key {
         case .keyboardLeftArrow: return handle(.moveLeft)
         case .keyboardRightArrow: return handle(.moveRight)
