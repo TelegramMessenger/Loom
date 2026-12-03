@@ -61,13 +61,6 @@ extension LoomMaterialTemplates {
         backdrop.autoresizingMask = []
         return reduced(backdrop)
     }
-
-    private static func find(_ l: CALayer?) -> CALayer? {
-        guard let l = l else { return nil }
-        if NSStringFromClass(type(of: l)) == "CABackdropLayer" { return l }
-        for s in l.sublayers ?? [] { if let f = find(s) { return f } }
-        return nil
-    }
 }
 
 extension LoomView {

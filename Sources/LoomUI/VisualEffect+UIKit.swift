@@ -42,11 +42,5 @@ extension LoomMaterialTemplates {
         }
         return reduced(backdrop)
     }
-
-    private static func find(_ l: CALayer) -> CALayer? {
-        if NSStringFromClass(type(of: l)).hasSuffix("CABackdropLayer") { return l }
-        for s in l.sublayers ?? [] { if let f = find(s) { return f } }
-        return nil
-    }
 }
 #endif

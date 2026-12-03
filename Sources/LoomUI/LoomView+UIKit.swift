@@ -149,6 +149,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         super.didMoveToWindow()
         if window == nil {
             endMomentum()
+            dropFolder = nil
         } else {
             backingPropertiesChanged()
         }
@@ -215,12 +216,12 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     static let touchPressDelay: TimeInterval = 0.15
+    static let longPressSlop: CGFloat = 10
     static var scheduleTouchPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     func touchPressBegan(_ down: LoomInputEvent) {
-        pointerModifiers = down.modifierFlags
         let p = convert(down.locationInWindow, from: nil)
         guard plugins.isEmpty, revealSession == nil, scrollPanBegins(at: p, vertically: true, horizontally: true), !pressTracksPointer(at: p) else { return deliverPress(down) }
         let delivery = DispatchWorkItem { [weak self] in self?.releaseHeldPress() }
@@ -629,8 +630,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         fieldTextChanged(editor)
     }
 
-    func identify(_ field: LoomFieldView, _ identifier: String) {
+    func applyFieldAttributes(_ field: LoomFieldView, of e: Element, identifier: String) {
         field.accessibilityIdentifier = identifier
+        if let field = field as? UITextField, field.isSecureTextEntry != e.style.secure { field.isSecureTextEntry = e.style.secure }
     }
 
     @objc private func fieldEdited(_ field: UITextField) {

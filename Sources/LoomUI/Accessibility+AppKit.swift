@@ -170,7 +170,7 @@ extension LoomView {
                        let child = hit(tabGroupChildren(of: element, parent: ax).filter { $0 is LoomSegmentAccessibilityItem }) { return child }
                     if let container = element.layoutParent, ordersHitsByDepth(container) {
                         for sibling in hitChildren(container).reversed() {
-                            guard let siblingAX = accessibilityElements[ObjectIdentifier(sibling)],
+                            guard let siblingAX = accessibilityNodes[ObjectIdentifier(sibling)],
                                   siblingAX.hitTestFrame().contains(point),
                                   accessibilityViewportContains(localPoint, element: sibling) else { continue }
                             return inlineLink(in: siblingAX)
@@ -198,7 +198,7 @@ extension LoomView {
         if let native = nativeView(for: f) { return native }
         var p: Element? = f
         while let x = p {
-            if let ax = accessibilityElements[ObjectIdentifier(x)], ax.element === x { return ax }
+            if let ax = accessibilityNodes[ObjectIdentifier(x)], ax.element === x { return ax }
             p = x.parent
         }
         return super.accessibilityFocusedUIElement

@@ -2,10 +2,10 @@ import LoomPlatform
 
 final class LoomOpeningPress {
     private static var dispatching: LoomOpeningPress?
-    private static var tracking: LoomOpeningPress?
+    private(set) static var tracking: LoomOpeningPress?
 
     let event: LoomInputEvent
-    private weak var source: LoomView?
+    private(set) weak var source: LoomView?
     private weak var window: LoomWindow?
     private let start: CGPoint
     private var dragged = false
@@ -49,11 +49,6 @@ final class LoomOpeningPress {
     static func consume(_ event: LoomInputEvent, from source: LoomView) -> Bool {
         guard let press = tracking, press.source === source else { return false }
         return press.consume(event)
-    }
-
-    static func cancel(from source: LoomView) {
-        guard let press = tracking, press.source === source else { return }
-        press.finish(at: nil)
     }
 
     func observeDeactivation(_ name: Notification.Name) {
@@ -103,7 +98,7 @@ final class LoomOpeningPress {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
-    private func finish(at point: CGPoint?) {
+    func finish(at point: CGPoint?) {
         if Self.tracking === self { Self.tracking = nil }
         uninstall()
         let release = onRelease

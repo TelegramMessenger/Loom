@@ -5,11 +5,6 @@ public enum LoomTabGroup {
     public static var lensEnabled: () -> Bool = { !LoomDisplayOptions.reduceTransparency }
     public static var reduceMotion: () -> Bool = { LoomDisplayOptions.reduceMotion }
     public static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    #if os(macOS)
-    public static var eventTime: () -> TimeInterval = { NSApp.currentEvent?.timestamp ?? now() }
-    #else
-    public static var eventTime: () -> TimeInterval = { now() }
-    #endif
     static let settleDuration: TimeInterval = 0.22
     static let holdDuration: TimeInterval = 0.25
     static let selectionDuration: TimeInterval = 0.4
@@ -463,12 +458,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
         guard gesture != nil, let local = local(point) else { return false }
         endSelection(at: local)
-        return true
-    }
-
-    func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool {
-        guard gesture != nil else { return false }
-        cancelSelection()
         return true
     }
 

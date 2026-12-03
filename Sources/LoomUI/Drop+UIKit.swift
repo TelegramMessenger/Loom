@@ -13,12 +13,32 @@ private final class LoomDropContents {
     }
 }
 
+final class LoomDropFolder {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("LoomDrops", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+
+    func keep(_ file: URL, index: Int) -> String? {
+        let folder = url.appendingPathComponent(String(index), isDirectory: true)
+        let destination = folder.appendingPathComponent(file.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: file, to: destination)
+            return destination.path
+        } catch {
+            return nil
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 extension LoomDropSession {
     convenience init(_ session: UIDropSession) {
         var kinds: UInt8 = 0
         if session.items.contains(where: { LoomDropSession.fileType($0.itemProvider) != nil }) { kinds |= DropKinds.files }
         if session.canLoadObjects(ofClass: UIImage.self) { kinds |= DropKinds.image }
-        if session.canLoadObjects(ofClass: String.self) { kinds |= DropKinds.text }
+        if session.items.contains(where: { LoomDropSession.fileType($0.itemProvider) == nil && $0.itemProvider.canLoadObject(ofClass: String.self) }) { kinds |= DropKinds.text }
         self.init(kinds: kinds, files: [], text: "", pasteboard: "")
     }
 
@@ -29,7 +49,7 @@ extension LoomDropSession {
         }
     }
 
-    static func load(_ session: UIDropSession, kinds: UInt8, completion: @escaping (LoomDropSession) -> Void) {
+    static func load(_ session: UIDropSession, kinds: UInt8, into folder: LoomDropFolder, completion: @escaping (LoomDropSession) -> Void) {
         let providers = session.items.map(\.itemProvider)
         let contents = LoomDropContents(count: providers.count)
         let group = DispatchGroup()
@@ -37,14 +57,13 @@ extension LoomDropSession {
             if let type = fileType(provider) {
                 group.enter()
                 _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                    let path = url.flatMap(keep)
+                    let path = url.flatMap { folder.keep($0, index: index) }
                     DispatchQueue.main.async {
                         contents.files[index] = path
                         group.leave()
                     }
                 }
-            }
-            if provider.canLoadObject(ofClass: String.self) {
+            } else if provider.canLoadObject(ofClass: String.self) {
                 group.enter()
                 _ = provider.loadObject(ofClass: String.self) { text, _ in
                     DispatchQueue.main.async {
@@ -55,19 +74,9 @@ extension LoomDropSession {
             }
         }
         group.notify(queue: .main) {
-            completion(LoomDropSession(kinds: kinds, files: contents.files.compactMap { $0 }, text: contents.texts.compactMap { $0 }.first ?? "", pasteboard: ""))
-        }
-    }
-
-    private static func keep(_ url: URL) -> String? {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LoomDrops", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let destination = folder.appendingPathComponent(url.lastPathComponent)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: destination)
-            return destination.path
-        } catch {
-            return nil
+            withExtendedLifetime(folder) {
+                completion(LoomDropSession(kinds: kinds, files: contents.files.compactMap { $0 }, text: contents.texts.compactMap { $0 }.first ?? "", pasteboard: ""))
+            }
         }
     }
 }
@@ -82,6 +91,7 @@ extension LoomView: UIDropInteractionDelegate {
     }
 
     public func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+        dropFolder = nil
         beginDropSession(LoomDropSession(session))
     }
 
@@ -104,7 +114,9 @@ extension LoomView: UIDropInteractionDelegate {
             return
         }
         dropSession = nil
-        LoomDropSession.load(session, kinds: pending.kinds) { [weak self, weak target] loaded in
+        let folder = LoomDropFolder()
+        dropFolder = folder
+        LoomDropSession.load(session, kinds: pending.kinds, into: folder) { [weak self, weak target] loaded in
             guard let self else { return }
             if let target { self.drop(loaded, on: target) }
             self.leaveDropTargets(pending)

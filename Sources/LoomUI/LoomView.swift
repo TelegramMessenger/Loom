@@ -225,7 +225,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var hiddenInHierarchy = false
     weak var watchedHiddenAncestor: UIView?
     var hiddenAncestorObservation: NSKeyValueObservation?
-    var pointerModifiers: LoomInputEvent.ModifierFlags = []
+    var dropFolder: LoomDropFolder?
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?
     #endif
@@ -1826,7 +1826,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             let updatedField = created || !resizeOnly || nativeStamps[id] != stamp
             if updatedField {
                 nativeStamps[id] = stamp
-                identify(field, String(UInt(bitPattern: id.hashValue)))
+                applyFieldAttributes(field, of: e, identifier: String(UInt(bitPattern: id.hashValue)))
                 let font = appliedTheme.font(e.effectiveFont)
                 if field.placeholderAttributedString?.string != e.style.placeholder {
                     field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: LoomColor.loom(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
@@ -1834,9 +1834,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 field.font = font
                 field.textColor = LoomColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
-                #if os(iOS)
-                if let field = field as? UITextField, field.isSecureTextEntry != e.style.secure { field.isSecureTextEntry = e.style.secure }
-                #endif
             }
             let r: CGRect
             if multiline {
@@ -2706,11 +2703,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public static var longPressDelay: Double = 0.35
-    #if os(macOS)
-    static let longPressSlop: CGFloat = 2
-    #else
-    static let longPressSlop: CGFloat = 10
-    #endif
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
@@ -2925,7 +2917,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             return
         }
         if revealMouseDown(p) { return }
-        if layerScrollMotion.scrollerMouseDown(at: p) { return }
+        if layerScrollMotion.scrollerMouseDown(at: p, modifiers: event.modifierFlags) { return }
         if !plugins.isEmpty, plugins.contains(where: { $0.mouseDown(self, at: p, event: event) }) {
             pluginTracksPointer = true
             return
@@ -3416,11 +3408,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func magnifyGesture(with event: LoomInputEvent) -> Bool {
-        return gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: event.phase, magnification: event.magnification)
+        gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: event.phase, magnification: event.magnification)
     }
 
     func rotateGesture(with event: LoomInputEvent) -> Bool {
-        return gestureRotate(at: convert(event.locationInWindow, from: nil), phase: event.phase, degrees: CGFloat(event.rotation))
+        gestureRotate(at: convert(event.locationInWindow, from: nil), phase: event.phase, degrees: CGFloat(event.rotation))
     }
 
     public func scrollWheel(with event: LoomInputEvent, scrolling e: Element) {

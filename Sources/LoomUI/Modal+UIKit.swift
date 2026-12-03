@@ -118,7 +118,7 @@ extension LoomModalView {
         let restored = restoredResponder
         restoredResponder = nil
         guard let window, ownsResponder(window.firstResponder) else { return }
-        if let restored, (restored as? UIView)?.window === window || (restored as? UIViewController)?.viewIfLoaded?.window === window {
+        if let restored, window.hosts(restored) {
             restored.becomeFirstResponder()
         } else {
             window.firstResponder?.resignFirstResponder()

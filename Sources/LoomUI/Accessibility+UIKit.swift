@@ -91,10 +91,22 @@ extension LoomAccessibilityElement {
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        guard scrollArea, let view, element != nil, direction == .up || direction == .down else { return false }
-        scrollPage(down: direction == .up)
-        view.postAccessibilityLayoutChange()
+        guard scrollArea, view != nil, let element, direction == .up || direction == .down else { return false }
+        let down = direction == .up
+        guard down ? element.scrollOffset.y < element.maxScrollOffset : element.scrollOffset.y > 0 else { return false }
+        scrollPage(down: down) { [weak self] _ in
+            guard let self, let page = self.pageDescription else { return }
+            UIAccessibility.post(notification: .pageScrolled, argument: page)
+        }
         return true
+    }
+
+    private var pageDescription: String? {
+        guard let view, let element else { return nil }
+        let page = Self.pageHeight(element)
+        let count = Int((element.maxScrollOffset / page).rounded(.up)) + 1
+        let index = element.scrollOffset.y >= element.maxScrollOffset ? count : min(count, Int((element.scrollOffset.y / page).rounded()) + 1)
+        return String(format: view.localizedAction("VoiceOver.Common.PageOf", "Page %d of %d"), index, count)
     }
 
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {

@@ -44,7 +44,7 @@ final class ScrollIndicatorsTests: XCTestCase {
         XCTAssertTrue(layer.indicatorScrollable)
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 50))
         XCTAssertTrue(layer.indicatorExpanded)
-        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 50)))
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 50), modifiers: []))
     }
 
     func testAHiddenIndicatorIsNeitherDrawnNorHit() throws {
@@ -57,7 +57,7 @@ final class ScrollIndicatorsTests: XCTestCase {
         XCTAssertFalse(layer.indicatorScrollable)
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 50))
         XCTAssertFalse(layer.indicatorExpanded)
-        XCTAssertFalse(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 50)))
+        XCTAssertFalse(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 50), modifiers: []))
         layer.flashIndicator()
         layer.showIndicator()
         XCTAssertEqual(layer.indicator.opacity, 0)

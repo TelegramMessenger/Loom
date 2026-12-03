@@ -130,7 +130,8 @@ final class LoomFieldSecretInput: LoomSecretInput {
 }
 
 extension LoomView {
-    func attachFallbackSecretInput(_ e: Element, _ field: LoomFieldView, id: ObjectIdentifier) {
+    func attachFallbackSecret(_ e: Element, _ field: LoomFieldView, id: ObjectIdentifier) {
+        guard !e.style.secretField.isEmpty else { return }
         let input = LoomFieldSecretInput(field: field, owner: self, element: e)
         fallbackSecrets[id] = input
         secretField(e.style.secretField).attach(input)

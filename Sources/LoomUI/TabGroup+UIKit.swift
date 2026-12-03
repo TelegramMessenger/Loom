@@ -2,6 +2,7 @@
 import LoomPlatform
 
 extension LoomTabGroup {
+    public static var eventTime: () -> TimeInterval = { now() }
     static var displayOptionsCenter: NotificationCenter { .default }
     static let displayOptionsNotifications = [UIAccessibility.reduceMotionStatusDidChangeNotification, UIAccessibility.reduceTransparencyStatusDidChangeNotification]
 }
@@ -20,6 +21,12 @@ extension LoomTabGroupPlugin {
             NotificationCenter.default.removeObserver(resignObserver)
             self.resignObserver = nil
         }
+    }
+
+    func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool {
+        guard gesture != nil else { return false }
+        cancelSelection()
+        return true
     }
 
     func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {

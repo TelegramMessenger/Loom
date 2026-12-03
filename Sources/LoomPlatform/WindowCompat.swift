@@ -13,8 +13,9 @@ extension UIWindow {
         let probe = LoomFirstResponderProbe()
         application.sendAction(#selector(UIResponder.loomReportFirstResponder(_:)), to: nil, from: probe, for: nil)
         guard let found = probe.found else { return nil }
-        guard found.isFirstResponder, hosts(found) else { return Self.firstResponder(in: self) }
-        return found
+        if found.isFirstResponder, hosts(found) { return found }
+        guard found is UIViewController || (found is UIView && !(found is UIWindow)) else { return nil }
+        return Self.firstResponder(in: self)
     }
 
     package func convertPoint(fromScreen point: CGPoint) -> CGPoint {
@@ -39,7 +40,7 @@ extension UIWindow {
         return responder.becomeFirstResponder()
     }
 
-    private func hosts(_ responder: UIResponder) -> Bool {
+    package func hosts(_ responder: UIResponder) -> Bool {
         switch responder {
         case let view as UIView: return view === self || view.window === self
         case let controller as UIViewController: return controller.viewIfLoaded?.window === self

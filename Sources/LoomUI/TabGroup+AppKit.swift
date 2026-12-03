@@ -2,6 +2,7 @@
 import LoomPlatform
 
 extension LoomTabGroup {
+    public static var eventTime: () -> TimeInterval = { NSApp.currentEvent?.timestamp ?? now() }
     static var displayOptionsCenter: NotificationCenter { NSWorkspace.shared.notificationCenter }
     static let displayOptionsNotifications = [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]
 }

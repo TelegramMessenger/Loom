@@ -167,11 +167,13 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
         return view.openMenuForAccessibility(element)
     }
 
-    func scrollPage(down: Bool) {
+    func scrollPage(down: Bool, completion: ((Bool) -> Void)? = nil) {
         guard let view, let element else { return }
-        let page = max(1, element.frame.height - 24)
-        view.scroll(element, toOffset: element.scrollOffset.y + (down ? page : -page), animated: true)
+        let page = Self.pageHeight(element)
+        view.scroll(element, toOffset: element.scrollOffset.y + (down ? page : -page), animated: true, completion: completion)
     }
+
+    static func pageHeight(_ e: Element) -> CGFloat { max(1, e.frame.height - 24) }
 
     var customActions: [LoomPlatformAccessibilityCustomAction]? {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
@@ -194,7 +196,6 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
         }
     }
 }
-
 
 extension LoomView {
     func accessibilityPressAction(for element: Element) -> Int32? {

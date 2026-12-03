@@ -26,11 +26,6 @@ extension LoomView: NSTextFieldDelegate {
         set { focusedElement = newValue }
     }
 
-    var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] {
-        get { accessibilityNodes }
-        set { accessibilityNodes = newValue }
-    }
-
     func postAccessibilityLayoutChange() {
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
@@ -268,6 +263,7 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     static var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    static let longPressSlop: CGFloat = 2
 
     public override func mouseMoved(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
@@ -326,7 +322,7 @@ extension LoomView: NSTextFieldDelegate {
         return field
     }
 
-    func identify(_ field: NSTextField, _ identifier: String) {
+    func applyFieldAttributes(_ field: NSTextField, of e: Element, identifier: String) {
         field.identifier = NSUserInterfaceItemIdentifier(identifier)
     }
 
