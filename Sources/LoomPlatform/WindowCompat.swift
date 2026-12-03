@@ -12,6 +12,10 @@ extension UIWindow {
         convert(point, from: screen.coordinateSpace)
     }
 
+    package func convertPoint(toScreen point: CGPoint) -> CGPoint {
+        convert(point, to: screen.coordinateSpace)
+    }
+
     package func convertFromScreen(_ rect: CGRect) -> CGRect {
         convert(rect, from: screen.coordinateSpace)
     }
