@@ -100,6 +100,7 @@ public final class LoomShaders {
             s.compiling[key]?.append(ready)
             return key
         }
+        #if os(macOS)
         if let encoded = meta["shaderLibrary"]?.text, let data = Data(base64Encoded: encoded) {
             let dispatch = data.withUnsafeBytes { DispatchData(bytes: $0) }
             if let library = try? device.makeLibrary(data: dispatch as __DispatchData) {
@@ -107,6 +108,7 @@ public final class LoomShaders {
                 return key
             }
         }
+        #endif
         s.compiling[key] = [ready]
         let options = MTLCompileOptions()
         options.fastMathEnabled = true

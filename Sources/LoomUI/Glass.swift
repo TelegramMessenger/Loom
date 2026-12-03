@@ -11,7 +11,6 @@ struct LoomGlassKey: Hashable {
 }
 
 enum LoomGlassTemplates {
-    static let side: CGFloat = 64
     static var cache: [LoomGlassKey: Data] = [:]
 
     static var available: Bool = {

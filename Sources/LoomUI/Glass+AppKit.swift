@@ -2,6 +2,8 @@
 import LoomPlatform
 
 extension LoomGlassTemplates {
+    static let side: CGFloat = 64
+
     static func data(_ key: LoomGlassKey) -> Data? {
         if let d = cache[key] { return d }
         guard available, let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
