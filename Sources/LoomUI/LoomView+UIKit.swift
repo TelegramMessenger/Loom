@@ -82,7 +82,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
     }
 
-    var isLiveResizing: Bool { false }
+    public var isLiveResizing: Bool { false }
 
     func postAccessibilityLayoutChange() {
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
@@ -114,10 +114,26 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     public override var isHidden: Bool {
         get { super.isHidden }
         set {
-            let changed = newValue != super.isHidden
             super.isHidden = newValue
-            if changed { hiddenChanged(newValue) }
+            refreshHiddenInHierarchy()
         }
+    }
+
+    private func refreshHiddenInHierarchy() {
+        let hidden = isHiddenOrHasHiddenAncestor
+        guard hidden != hiddenInHierarchy else { return }
+        hiddenInHierarchy = hidden
+        hiddenChanged(hidden)
+    }
+
+    public override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        refreshHiddenInHierarchy()
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        refreshHiddenInHierarchy()
     }
 
     public override func didMoveToWindow() {
@@ -128,6 +144,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             backingPropertiesChanged()
         }
         windowChanged()
+        refreshHiddenInHierarchy()
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -138,8 +155,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     public override var canBecomeFirstResponder: Bool {
         guard acceptsFocus else { return false }
-        guard let activeTouch, activeTouch.phase == .began, activeTouch.window === window else { return true }
-        return pointerAllowsFocus(at: activeTouch.location(in: self))
+        guard let down = deliveringPress, down.window === window else { return true }
+        return pointerAllowsFocus(at: convert(down.locationInWindow, from: nil))
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -167,9 +184,12 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard activeTouch == nil, motionStopTouch == nil, let touch = touches.first else { return super.touchesBegan(touches, with: event) }
+        guard activeTouch == nil, motionStopTouch == nil, let touch = touches.first else { return }
         if event?.buttonMask.contains(.secondary) == true {
-            if !contextPress(with: pointerEvent(.rightMouseDown, touch, event)) { super.touchesBegan(touches, with: event) }
+            if !contextPress(with: pointerEvent(.rightMouseDown, touch, event)) {
+                passedTouches.formUnion(touches)
+                super.touchesBegan(touches, with: event)
+            }
             return
         }
         let coasting = isCoasting
@@ -182,9 +202,67 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             return
         }
         activeTouch = touch
-        let down = pointerEvent(.leftMouseDown, touch, event)
+        touchPressBegan(pointerEvent(.leftMouseDown, touch, event))
+    }
+
+    static let touchPressDelay: TimeInterval = 0.15
+    static var scheduleTouchPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func touchPressBegan(_ down: LoomInputEvent) {
         pointerModifiers = down.modifierFlags
+        let p = convert(down.locationInWindow, from: nil)
+        guard plugins.isEmpty, revealSession == nil, scrollPanBegins(at: p, vertically: true, horizontally: true), !pressTracksPointer(at: p) else { return deliverPress(down) }
+        let delivery = DispatchWorkItem { [weak self] in self?.releaseHeldPress() }
+        heldPress = (down, delivery)
+        LoomView.scheduleTouchPressWork(LoomView.touchPressDelay, delivery)
+    }
+
+    private func pressTracksPointer(at p: CGPoint) -> Bool {
+        if let (e, _) = hit(runtime.root, p, isInteractive), [.slider, .segments, .chart, .chartPreview].contains(e.kind) { return true }
+        return hit(runtime.root, p, { ($0.kind == .toggle || $0.style.onDrag != nil) && !$0.style.disabled }) != nil
+    }
+
+    private func deliverPress(_ down: LoomInputEvent) {
+        deliveringPress = down
         pointerDown(with: down)
+        deliveringPress = nil
+    }
+
+    func releaseHeldPress() {
+        guard let down = dropHeldPress() else { return }
+        deliverPress(down)
+    }
+
+    private func dropHeldPress() -> LoomInputEvent? {
+        guard let held = heldPress else { return nil }
+        heldPress = nil
+        held.delivery.cancel()
+        return held.down
+    }
+
+    func touchPressMoved(_ drag: LoomInputEvent) {
+        guard heldPress == nil else { return }
+        pointerDragged(with: drag)
+    }
+
+    func touchPressEnded(_ up: LoomInputEvent) {
+        releaseHeldPress()
+        let scrubbed = chartScrubTracking?.element
+        pointerUp(with: up)
+        (scrubbed?.renderObject as? ChartLayer)?.hover(at: nil)
+    }
+
+    func touchPressCancelled(at p: CGPoint) {
+        guard dropHeldPress() == nil else { return }
+        cancelPointer(at: p)
+    }
+
+    private func passedOn(_ touches: Set<UITouch>, ending: Bool) -> Set<UITouch> {
+        let passed = touches.intersection(passedTouches)
+        if ending { passedTouches.subtract(passed) }
+        return passed
     }
 
     private var isCoasting: Bool {
@@ -204,30 +282,35 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let passed = passedOn(touches, ending: false)
+        if !passed.isEmpty { super.touchesMoved(passed, with: event) }
         if let touch = motionStopTouch, touches.contains(touch) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesMoved(touches, with: event) }
-        pointerDragged(with: pointerEvent(.leftMouseDragged, activeTouch, event))
+        guard let activeTouch, touches.contains(activeTouch) else { return }
+        touchPressMoved(pointerEvent(.leftMouseDragged, activeTouch, event))
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let passed = passedOn(touches, ending: true)
+        if !passed.isEmpty { super.touchesEnded(passed, with: event) }
         if liftMotionStop(touches, scrolled: false) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesEnded(touches, with: event) }
-        let scrubbed = chartScrubTracking?.element
-        pointerUp(with: pointerEvent(.leftMouseUp, activeTouch, event))
-        (scrubbed?.renderObject as? ChartLayer)?.hover(at: nil)
+        guard let activeTouch, touches.contains(activeTouch) else { return }
+        touchPressEnded(pointerEvent(.leftMouseUp, activeTouch, event))
         self.activeTouch = nil
-        endHover()
+        if activeTouch.type == .direct { endHover() }
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let passed = passedOn(touches, ending: true)
+        if !passed.isEmpty { super.touchesCancelled(passed, with: event) }
         if liftMotionStop(touches, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return super.touchesCancelled(touches, with: event) }
-        cancelPointer(at: activeTouch.location(in: self))
+        guard let activeTouch, touches.contains(activeTouch) else { return }
+        touchPressCancelled(at: activeTouch.location(in: self))
         self.activeTouch = nil
-        endHover()
+        if activeTouch.type == .direct { endHover() }
     }
 
     func cancelPointer(at p: CGPoint) {
+        LoomOpeningPress.cancel(from: self)
         windowPointerPress = nil
         pressEnd(at: p)
         endGlassPress(animated: true)
@@ -258,7 +341,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         pressedSpoiler = nil
         pressedLink = nil
         if textSelection.anchor != nil { clearTextSelection() }
-        if pluginTracksPointer, !plugins.isEmpty { _ = plugins.contains(where: { $0.mouseUp(self, at: p) }) }
+        if pluginTracksPointer, !plugins.isEmpty { _ = plugins.contains(where: { $0.mouseCancelled(self, at: p) }) }
         pluginTracksPointer = false
         _ = gestureMouseUp(p)
         cancelReorder(revert: true)
@@ -279,10 +362,15 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if !plugins.isEmpty || revealSession != nil { return true }
         let t = pan.translation(in: self)
         let now = pan.location(in: self)
-        let p = CGPoint(x: now.x - t.x, y: now.y - t.y)
+        let horizontal = abs(t.x) > abs(t.y)
+        return scrollPanBegins(at: CGPoint(x: now.x - t.x, y: now.y - t.y), vertically: !horizontal, horizontally: horizontal)
+    }
+
+    private func scrollPanBegins(at p: CGPoint, vertically: Bool, horizontally: Bool) -> Bool {
         if runtime.scrollHandlers, scrollHandler(at: p) != nil { return true }
         if runtime.hasSwallowsScroll, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return true }
-        guard abs(t.x) > abs(t.y) else { return layerScrollTarget(at: p) != nil }
+        if vertically, layerScrollTarget(at: p) != nil { return true }
+        guard horizontally else { return false }
         return horizontalScroll(at: p) != nil || revealElement(at: p) != nil
             || hit(runtime.root, p, { $0.style.onSwipe != nil || ($0.kind == .hscroll && $0.style.pager) }) != nil
     }
@@ -290,7 +378,11 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if let pan = gestureRecognizer as? UIPanGestureRecognizer {
             if tracksPointer(pan) { return false }
-            if pan === scrollPan { return takesPan(pan) }
+            if pan === scrollPan {
+                let takes = takesPan(pan)
+                if !takes { releaseHeldPress() }
+                return takes
+            }
         }
         if gestureRecognizer.view === self, gestureRecognizer is UIPinchGestureRecognizer || gestureRecognizer is UIRotationGestureRecognizer { return runtime.pinchHandlers }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
@@ -298,7 +390,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         let pair = [gestureRecognizer, other]
-        return pair.allSatisfy { $0.view === self && ($0 is UIPinchGestureRecognizer || $0 is UIRotationGestureRecognizer) }
+        guard pair.allSatisfy({ $0.view === self }) else { return false }
+        let zooms = pair.filter { $0 is UIPinchGestureRecognizer || $0 is UIRotationGestureRecognizer }.count
+        return zooms == 2 || (zooms == 1 && pair.contains { $0 === scrollPan } && runtime.pinchHandlers)
     }
 
     private func phase(of recognizer: UIGestureRecognizer) -> LoomInputEvent.Phase {

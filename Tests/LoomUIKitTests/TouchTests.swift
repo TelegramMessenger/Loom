@@ -1,0 +1,237 @@
+#if os(iOS)
+import LoomPlatform
+import XCTest
+@testable import LoomCore
+@testable import LoomUI
+
+final class TouchTests: XCTestCase {
+    private static let list = """
+    state taps = 0
+    state opens = 0
+    state level = 0.5
+    ScrollView {
+        VStack(spacing: 0) {
+            Rect().frame(width: 300, height: 60).background("#000000").onTap { taps += 1 }.id("row")
+            Rect().frame(width: 300, height: 60).background("#333333").onTap { opens += 1 }.tapOnPress().id("opener")
+            Slider(value: $level).frame(width: 200).id("slider")
+            Rect().frame(width: 300, height: 2000).background("#eeeeee")
+        }
+    }
+    """
+
+    private var scheduled: [DispatchWorkItem] = []
+    private var savedSchedule: ((TimeInterval, DispatchWorkItem) -> Void)?
+
+    override func setUp() {
+        super.setUp()
+        savedSchedule = LoomView.scheduleTouchPressWork
+        LoomView.scheduleTouchPressWork = { [unowned self] delay, item in
+            XCTAssertEqual(delay, 0.15)
+            self.scheduled.append(item)
+        }
+    }
+
+    override func tearDown() {
+        if let savedSchedule { LoomView.scheduleTouchPressWork = savedSchedule }
+        super.tearDown()
+    }
+
+    private func center(_ host: LoomHost, _ id: String) throws -> CGPoint {
+        let frame = try host.frame(of: id)
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    private func runScheduled() {
+        for item in scheduled where !item.isCancelled { item.perform() }
+        scheduled = []
+    }
+
+    func testAPressOnAScrollableRowWaitsForTheDelay() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "row")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertNil(host.view.pressed)
+        XCTAssertEqual(scheduled.count, 1)
+        runScheduled()
+        XCTAssertEqual(host.view.pressed?.style.id, "row")
+        host.view.touchPressEnded(host.event(.leftMouseUp, at: p))
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 1)
+    }
+
+    func testAQuickTapOnAScrollableRowStillActivates() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "row")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        host.view.touchPressEnded(host.event(.leftMouseUp, at: p))
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 1)
+        XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
+    }
+
+    func testAScrollThatStartsOnARowNeitherPressesNorActivatesIt() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "row")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        host.view.touchPressMoved(host.event(.leftMouseDragged, at: CGPoint(x: p.x, y: p.y - 6)))
+        XCTAssertNil(host.view.pressed)
+        host.view.touchPressCancelled(at: p)
+        runScheduled()
+        host.view.updateNow()
+        XCTAssertNil(host.view.pressed)
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 0)
+    }
+
+    func testATapOnPressRowUnderAPanDoesNotFire() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "opener")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "opens")?.asInt, 0)
+        host.view.touchPressCancelled(at: p)
+        runScheduled()
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "opens")?.asInt, 0)
+    }
+
+    func testAFailedPanDeliversTheHeldPress() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "opener")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        host.view.releaseHeldPress()
+        host.view.updateNow()
+        XCTAssertEqual(host.view.runtime.value(of: "opens")?.asInt, 1)
+        XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
+    }
+
+    func testASliderInAScrollTracksTheTouchAtOnce() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "slider")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertEqual(host.view.dragging?.style.id, "slider")
+        XCTAssertTrue(scheduled.isEmpty)
+        host.view.touchPressEnded(host.event(.leftMouseUp, at: p))
+    }
+
+    func testAPressOutsideAnyScrollIsDeliveredAtOnce() throws {
+        let host = try LoomHost("""
+        VStack(spacing: 0) {
+            Rect().frame(width: 120, height: 60).background("#000000").onTap {}.id("button")
+        }
+        """)
+        let p = try center(host, "button")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertEqual(host.view.pressed?.style.id, "button")
+        XCTAssertTrue(scheduled.isEmpty)
+        host.view.touchPressEnded(host.event(.leftMouseUp, at: p))
+    }
+
+    func testALongPressToleratesFingerJitter() throws {
+        let host = try LoomHost("""
+        state holds = 0
+        VStack(spacing: 0) {
+            Rect().frame(width: 120, height: 60).background("#000000").onTap {}.onLongPress { holds += 1 }.id("target")
+        }
+        """)
+        let savedLongPress = LoomView.scheduleLongPressWork
+        var pending: DispatchWorkItem?
+        LoomView.scheduleLongPressWork = { _, item in pending = item }
+        defer { LoomView.scheduleLongPressWork = savedLongPress }
+        let p = try center(host, "target")
+        func hold(movingBy offset: CGFloat) {
+            pending = nil
+            host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+            host.view.touchPressMoved(host.event(.leftMouseDragged, at: CGPoint(x: p.x + offset, y: p.y - offset)))
+            if let item = pending, !item.isCancelled { item.perform() }
+            host.view.touchPressEnded(host.event(.leftMouseUp, at: CGPoint(x: p.x + offset, y: p.y - offset)))
+            host.view.updateNow()
+        }
+        hold(movingBy: 8)
+        XCTAssertEqual(host.view.runtime.value(of: "holds")?.asInt, 1)
+        hold(movingBy: 14)
+        XCTAssertEqual(host.view.runtime.value(of: "holds")?.asInt, 1)
+    }
+
+    func testSecureTextFieldsMaskTheirText() throws {
+        let host = try LoomHost("""
+        state hidden = true
+        state password = ""
+        VStack { TextField("Password", text: $password).secure(hidden).frame(width: 200, height: 30) }
+        """)
+        let field = try XCTUnwrap(host.view.descendants.compactMap { $0 as? UITextField }.first)
+        XCTAssertTrue(field.isSecureTextEntry)
+        host.view.runtime.set("hidden", .bool(false))
+        host.view.updateNow()
+        XCTAssertFalse(field.isSecureTextEntry)
+    }
+
+    func testACancelledTouchClearsTheOpeningPress() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "opener")
+        host.view.pointerDown(with: host.event(.leftMouseDown, at: p))
+        XCTAssertNotNil(host.view.pressTapEvent)
+        host.view.cancelPointer(at: p)
+        XCTAssertNil(host.view.pressTapEvent)
+    }
+
+    func testACancelledTouchCancelsAPluginGesture() throws {
+        let host = try LoomHost("Rect().frame(width: 300, height: 400).background(\"#000000\")")
+        let p = CGPoint(x: 100, y: 100)
+        let cancelling = CancellingPlugin()
+        host.view.plugins = [cancelling]
+        host.view.pointerDown(with: host.event(.leftMouseDown, at: p))
+        host.view.cancelPointer(at: p)
+        XCTAssertEqual(cancelling.cancels, 1)
+        XCTAssertEqual(cancelling.ups, 0)
+
+        let committing = CommittingPlugin()
+        host.view.plugins = [committing]
+        host.view.pointerDown(with: host.event(.leftMouseDown, at: p))
+        host.view.cancelPointer(at: p)
+        XCTAssertEqual(committing.ups, 1)
+    }
+
+    func testHidingAnAncestorStopsTheFireTimers() throws {
+        let host = try LoomHost("Rect().frame(width: 10, height: 10)")
+        let container = UIView(frame: host.window.bounds)
+        host.window.addSubview(container)
+        container.addSubview(host.view)
+        XCTAssertTrue(host.view.renderer.fireTimersVisible)
+        container.isHidden = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(host.view.renderer.fireTimersVisible)
+        container.isHidden = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        XCTAssertTrue(host.view.renderer.fireTimersVisible)
+    }
+}
+
+private class TrackingPlugin {
+    var ups = 0
+
+    func didRender(_ view: LoomView) {}
+    func transform(for element: Element) -> CATransform3D? { nil }
+    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { true }
+    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { true }
+
+    func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
+        ups += 1
+        return true
+    }
+
+    func detach(_ view: LoomView) {}
+}
+
+private final class CommittingPlugin: TrackingPlugin, LoomViewPlugin {}
+
+private final class CancellingPlugin: TrackingPlugin, LoomViewPlugin {
+    var cancels = 0
+
+    func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool {
+        cancels += 1
+        return true
+    }
+}
+#endif

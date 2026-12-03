@@ -219,6 +219,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     let scrollPan = UIPanGestureRecognizer()
     var activeTouch: UITouch?
     var motionStopTouch: UITouch?
+    var passedTouches: Set<UITouch> = []
+    var heldPress: (down: LoomInputEvent, delivery: DispatchWorkItem)?
+    var deliveringPress: LoomInputEvent?
+    var hiddenInHierarchy = false
     var pointerModifiers: LoomInputEvent.ModifierFlags = []
     var momentum: LoomPanMomentum?
     var passedKey: LoomInputEvent?
@@ -1828,6 +1832,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 field.font = font
                 field.textColor = LoomColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
+                #if os(iOS)
+                if let field = field as? UITextField, field.isSecureTextEntry != e.style.secure { field.isSecureTextEntry = e.style.secure }
+                #endif
             }
             let r: CGRect
             if multiline {
@@ -2683,10 +2690,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if let windowPress {
                 guard self.windowPointerPress === windowPress,
                       let hit = self.windowPointerHit(e, in: windowPress) else { return }
-                let tolerance = CGRect(x: hit.cursor.x - 2, y: hit.cursor.y - 2, width: 4, height: 4)
+                let slop = LoomView.longPressSlop
+                let tolerance = CGRect(x: hit.cursor.x - slop, y: hit.cursor.y - slop, width: 2 * slop, height: 2 * slop)
                 guard tolerance.contains(windowPoint) else { return }
             } else {
-                guard abs(self.pointer.x - self.pressPoint.x) <= 2, abs(self.pointer.y - self.pressPoint.y) <= 2 else { return }
+                guard abs(self.pointer.x - self.pressPoint.x) <= LoomView.longPressSlop, abs(self.pointer.y - self.pressPoint.y) <= LoomView.longPressSlop else { return }
             }
             self.firedLongPress = true
             self.runtime.perform(action: action, on: e)
@@ -2696,6 +2704,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public static var longPressDelay: Double = 0.35
+    #if os(macOS)
+    static let longPressSlop: CGFloat = 2
+    #else
+    static let longPressSlop: CGFloat = 10
+    #endif
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }

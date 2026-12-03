@@ -466,6 +466,12 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         return true
     }
 
+    func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool {
+        guard gesture != nil else { return false }
+        cancelSelection()
+        return true
+    }
+
     func beginSelection(at point: CGPoint, timestamp: TimeInterval) {
         _ = updateLensMode()
         guard !state().hidden, let index = itemIndex(at: point) else { return }

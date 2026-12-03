@@ -182,7 +182,7 @@ extension Renderer {
 
     private func playbackPresentation(for layer: LoomLayer) -> CALayer? {
         guard let element = layer.owner, let host = presentationHost(for: element),
-              let window = (hostView as? LoomPlatformView)?.window, host.window === window else { return nil }
+              let window = hostView?.window, host.window === window else { return nil }
         return host.layer
     }
 

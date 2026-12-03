@@ -7,6 +7,7 @@ public protocol LoomViewPlugin: AnyObject {
     func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
     func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool
     func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool
+    func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool
     func scrollWheel(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
     func detach(_ view: LoomView)
     func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool
@@ -28,6 +29,7 @@ public struct LoomPluginNeeds: OptionSet {
 }
 
 extension LoomViewPlugin {
+    public func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool { mouseUp(view, at: point) }
     public func scrollWheel(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { false }

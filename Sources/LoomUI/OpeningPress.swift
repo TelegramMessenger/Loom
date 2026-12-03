@@ -51,6 +51,11 @@ final class LoomOpeningPress {
         return press.consume(event)
     }
 
+    static func cancel(from source: LoomView) {
+        guard let press = tracking, press.source === source else { return }
+        press.finish(at: nil)
+    }
+
     func observeDeactivation(_ name: Notification.Name) {
         deactivation = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
             self?.finish(at: nil)
