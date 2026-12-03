@@ -1,6 +1,6 @@
 import LoomPlatform
 
-public final class LoomNavigationView: NSView {
+public final class LoomNavigationView: LoomPlatformView {
     public struct Style {
         public var cornerRadius: CGFloat
         public var backdrop: CGColor?
@@ -19,26 +19,26 @@ public final class LoomNavigationView: NSView {
         }
     }
 
-    final class Page: NSView {
-        let content: NSView
-        let backdrop: NSView
-        let clip: NSView
+    final class Page: LoomPlatformView {
+        let content: LoomPlatformView
+        let backdrop: LoomPlatformView
+        let clip: LoomPlatformView
         let fullSlide: Bool
 
-        init(content: NSView, frame: CGRect, style: Style, fullSlide: Bool) {
+        init(content: LoomPlatformView, frame: CGRect, style: Style, fullSlide: Bool) {
             self.content = content
             self.fullSlide = fullSlide
             backdrop = PageLayerView(frame: CGRect(origin: .zero, size: frame.size))
             clip = PageLayerView(frame: CGRect(origin: .zero, size: frame.size))
             super.init(frame: frame)
             wantsLayer = true
-            layer?.masksToBounds = false
+            backingLayer?.masksToBounds = false
             backdrop.wantsLayer = true
-            backdrop.layer?.backgroundColor = style.backdrop
+            backdrop.backingLayer?.backgroundColor = style.backdrop
             clip.wantsLayer = true
-            clip.layer?.cornerRadius = style.cornerRadius
-            clip.layer?.masksToBounds = style.cornerRadius > 0
-            if #available(macOS 10.15, *) { clip.layer?.cornerCurve = .continuous }
+            clip.backingLayer?.cornerRadius = style.cornerRadius
+            clip.backingLayer?.masksToBounds = style.cornerRadius > 0
+            if #available(macOS 10.15, *) { clip.backingLayer?.cornerCurve = .continuous }
             addSubview(backdrop)
             addSubview(clip)
             content.frame = clip.bounds
@@ -47,18 +47,10 @@ public final class LoomNavigationView: NSView {
 
         required init?(coder: NSCoder) { nil }
 
-        override var isFlipped: Bool { true }
-
-        override func resizeSubviews(withOldSize oldSize: CGSize) {
+        func layoutContent() {
             layoutBackdrop()
             clip.frame = bounds
             content.frame = clip.bounds
-        }
-
-        override func setFrameOrigin(_ newOrigin: CGPoint) {
-            let changed = newOrigin.y != frame.minY
-            super.setFrameOrigin(newOrigin)
-            if changed { layoutBackdrop() }
         }
 
         func layoutBackdrop() {
@@ -67,19 +59,15 @@ public final class LoomNavigationView: NSView {
             if backdrop.frame != rect { backdrop.frame = rect }
         }
 
-        var isMoving: Bool { layer?.animation(forKey: LoomNavigationView.positionKey) != nil }
+        var isMoving: Bool { backingLayer?.animation(forKey: LoomNavigationView.positionKey) != nil }
 
         var presentedX: CGFloat {
-            if isMoving, let p = layer?.presentation() { return p.frame.minX }
+            if isMoving, let p = backingLayer?.presentation() { return p.frame.minX }
             return frame.minX
         }
     }
 
-    final class PageLayerView: NSView {
-        override var isFlipped: Bool { true }
-    }
-
-    private struct Swipe {
+    struct Swipe {
         var delta: CGFloat
         var started: Bool
     }
@@ -107,8 +95,8 @@ public final class LoomNavigationView: NSView {
     public var style: Style
     public var interactivePop = true
     public var shouldBeginSwipe: ((CGPoint) -> Bool)?
-    public var onTopChange: ((NSView) -> Void)?
-    public var onPopped: ((NSView) -> Void)?
+    public var onTopChange: ((LoomPlatformView) -> Void)?
+    public var onPopped: ((LoomPlatformView) -> Void)?
 
     public enum HeaderSlot: Int, CaseIterable {
         case call
@@ -117,11 +105,11 @@ public final class LoomNavigationView: NSView {
     }
 
     final class Header {
-        let view: NSView
+        let view: LoomPlatformView
         let height: CGFloat
         var realHeight: CGFloat
 
-        init(view: NSView, height: CGFloat, realHeight: CGFloat) {
+        init(view: LoomPlatformView, height: CGFloat, realHeight: CGFloat) {
             self.view = view
             self.height = height
             self.realHeight = realHeight
@@ -136,19 +124,19 @@ public final class LoomNavigationView: NSView {
     public var headerInset: CGFloat { headers.values.reduce(0) { $0 + $1.height } }
 
     private(set) var pageViews: [Page] = []
-    private var swipe: Swipe?
-    private var monitor: Any?
+    var swipe: Swipe?
+    var monitor: Any?
     private var moving = 0
 
-    public var pages: [NSView] { pageViews.map(\.content) }
-    public var top: NSView? { pageViews.last?.content }
+    public var pages: [LoomPlatformView] { pageViews.map(\.content) }
+    public var top: LoomPlatformView? { pageViews.last?.content }
     public var isAnimating: Bool { moving > 0 }
 
-    public init(frame: CGRect, root: NSView, style: Style = Style()) {
+    public init(frame: CGRect, root: LoomPlatformView, style: Style = Style()) {
         self.style = style
         super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = false
+        backingLayer?.masksToBounds = false
         let page = Page(content: root, frame: bounds, style: style, fullSlide: style.fullSlide)
         pageViews = [page]
         addSubview(page)
@@ -157,30 +145,15 @@ public final class LoomNavigationView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        removeSwipeMonitor()
     }
 
-    public override var isFlipped: Bool { true }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
+    func windowWillChange(to newWindow: LoomWindow?) {
+        removeSwipeMonitor()
         if newWindow == nil, swipe != nil { endInteractivePop(commit: false, animated: false) }
     }
 
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handleSwipeEvent(event)
-            return event
-        }
-    }
-
-    public override func resizeSubviews(withOldSize oldSize: CGSize) {
+    func layoutPages() {
         let rect = pageRect()
         for page in pageViews where page.superview === self {
             page.setFrameSize(rect.size)
@@ -196,7 +169,7 @@ public final class LoomNavigationView: NSView {
         return CGRect(x: x, y: inset, width: bounds.width, height: max(0, bounds.height - inset))
     }
 
-    private var lowestHeader: NSView? {
+    private var lowestHeader: LoomPlatformView? {
         for slot in [HeaderSlot.additional, .header, .call] { if let h = headers[slot] { return h.view } }
         return nil
     }
@@ -208,7 +181,7 @@ public final class LoomNavigationView: NSView {
     private var headerX: CGFloat { style.leadingInset }
     private var headerWidth: CGFloat { max(0, bounds.width - style.leadingInset - style.trailingInset) }
 
-    public func setHeader(_ view: NSView?, slot: HeaderSlot, height: CGFloat, realHeight: CGFloat? = nil, animated: Bool = true) {
+    public func setHeader(_ view: LoomPlatformView?, slot: HeaderSlot, height: CGFloat, realHeight: CGFloat? = nil, animated: Bool = true) {
         if let old = headers[slot] {
             if let view, old.view === view { return }
             headers[slot] = nil
@@ -231,7 +204,7 @@ public final class LoomNavigationView: NSView {
             let header = Header(view: view, height: height, realHeight: real)
             view.frame = CGRect(x: headerX, y: -real, width: headerWidth, height: real)
             headers[slot] = header
-            var above: NSView?
+            var above: LoomPlatformView?
             for s in HeaderSlot.allCases where s.rawValue < slot.rawValue { if let h = headers[s] { above = h.view } }
             if let above { addSubview(view, positioned: .below, relativeTo: above) } else { addSubview(view) }
         }
@@ -272,8 +245,8 @@ public final class LoomNavigationView: NSView {
         if animated { LoomNavigationView.animatePageFrame(top, to: frame) } else { top.frame = frame }
     }
 
-    static func animateFrame(_ view: NSView, to frame: CGRect, sizeAnimated: Bool = false, completion: (() -> Void)? = nil) {
-        guard let layer = view.layer, view.frame != frame else {
+    static func animateFrame(_ view: LoomPlatformView, to frame: CGRect, sizeAnimated: Bool = false, completion: (() -> Void)? = nil) {
+        guard let layer = view.backingLayer, view.frame != frame else {
             view.frame = frame
             completion?()
             return
@@ -317,7 +290,7 @@ public final class LoomNavigationView: NSView {
 
     static func animatePageFrame(_ page: Page, to frame: CGRect) {
         guard page.frame != frame else { return }
-        let layers = [page.layer, page.backdrop.layer, page.clip.layer].compactMap { $0 }
+        let layers = [page.backingLayer, page.backdrop.backingLayer, page.clip.backingLayer].compactMap { $0 }
         let from = layers.map { l -> (CGPoint, CGRect) in
             let p = l.presentation() ?? l
             return (p.position, p.bounds)
@@ -342,7 +315,7 @@ public final class LoomNavigationView: NSView {
 
     private func attach(_ page: Page, below: Page?, above: Page?) -> Bool {
         guard page.superview !== self else { return false }
-        page.layer?.opacity = 0
+        page.backingLayer?.opacity = 0
         if let below { addSubview(page, positioned: .below, relativeTo: below) }
         else if let above { addSubview(page, positioned: .above, relativeTo: above) }
         else { addPage(page) }
@@ -351,9 +324,9 @@ public final class LoomNavigationView: NSView {
 
     private func move(_ page: Page, to x: CGFloat, duration: CFTimeInterval, completion: @escaping (Bool) -> Void) {
         let from = page.presentedX
-        page.layer?.removeAnimation(forKey: LoomNavigationView.positionKey)
+        page.backingLayer?.removeAnimation(forKey: LoomNavigationView.positionKey)
         page.setFrameOrigin(CGPoint(x: x, y: page.frame.minY))
-        guard from != x, let layer = page.layer else {
+        guard from != x, let layer = page.backingLayer else {
             completion(true)
             return
         }
@@ -362,12 +335,12 @@ public final class LoomNavigationView: NSView {
             self?.moving -= 1
             completion(finished)
         }
-        let a = LoomNavigationView.spring("position", from: NSValue(point: CGPoint(x: from, y: page.frame.minY)), to: NSValue(point: CGPoint(x: x, y: page.frame.minY)), duration: duration, delegate: delegate)
+        let a = LoomNavigationView.spring("position", from: NSValue(point: layer.position(of: CGRect(origin: CGPoint(x: from, y: page.frame.minY), size: page.frame.size))), to: NSValue(point: layer.position(of: page.frame)), duration: duration, delegate: delegate)
         layer.add(a, forKey: LoomNavigationView.positionKey)
     }
 
-    private func fade(_ view: NSView, to value: Float, duration: CFTimeInterval) {
-        guard let layer = view.layer else { return }
+    private func fade(_ view: LoomPlatformView, to value: Float, duration: CFTimeInterval) {
+        guard let layer = view.backingLayer else { return }
         var from = layer.opacity
         if layer.animation(forKey: LoomNavigationView.opacityKey) != nil, let p = layer.presentation() { from = p.opacity }
         layer.removeAnimation(forKey: LoomNavigationView.opacityKey)
@@ -376,7 +349,7 @@ public final class LoomNavigationView: NSView {
         layer.add(LoomNavigationView.spring("opacity", from: from, to: value, duration: duration), forKey: LoomNavigationView.opacityKey)
     }
 
-    public func push(_ content: NSView, animated: Bool = true, fullSlide: Bool? = nil) {
+    public func push(_ content: LoomPlatformView, animated: Bool = true, fullSlide: Bool? = nil) {
         if swipe != nil { endInteractivePop(commit: false, animated: false) }
         let previous = pageViews.last
         let page = Page(content: content, frame: pageRect(), style: style, fullSlide: fullSlide ?? style.fullSlide)
@@ -390,12 +363,12 @@ public final class LoomNavigationView: NSView {
         let d = duration
         let pto = parkedX(page.fullSlide)
         page.setFrameOrigin(CGPoint(x: bounds.width, y: headerInset))
-        page.backdrop.layer?.opacity = 0
-        previous.backdrop.layer?.opacity = 1
+        page.backdrop.backingLayer?.opacity = 0
+        previous.backdrop.backingLayer?.opacity = 1
         let attached = attach(page, below: nil, above: previous)
         if attached { CATransaction.flush() }
         CATransaction.begin()
-        if attached { page.layer?.opacity = 1 }
+        if attached { page.backingLayer?.opacity = 1 }
         fade(page.backdrop, to: 1, duration: d / 3)
         move(previous, to: pto, duration: d) { [weak self, weak previous] _ in
             guard let self, let previous, self.pageViews.last !== previous else { return }
@@ -407,7 +380,7 @@ public final class LoomNavigationView: NSView {
     }
 
     @discardableResult
-    public func pop(animated: Bool = true) -> NSView? {
+    public func pop(animated: Bool = true) -> LoomPlatformView? {
         pop(animated: animated, interactive: false)
     }
 
@@ -422,15 +395,15 @@ public final class LoomNavigationView: NSView {
         pop(animated: animated)
     }
 
-    private func pop(animated: Bool, interactive: Bool) -> NSView? {
+    private func pop(animated: Bool, interactive: Bool) -> LoomPlatformView? {
         guard pageViews.count > 1 else { return nil }
         let leaving = pageViews.removeLast()
         let revealed = pageViews[pageViews.count - 1]
         guard animated else {
             leaving.removeFromSuperview()
-            revealed.layer?.removeAllAnimations()
+            revealed.backingLayer?.removeAllAnimations()
             revealed.frame = pageRect()
-            revealed.backdrop.layer?.opacity = 1
+            revealed.backdrop.backingLayer?.opacity = 1
             if revealed.superview !== self { addPage(revealed) }
             onTopChange?(revealed.content)
             onPopped?(leaving.content)
@@ -439,17 +412,17 @@ public final class LoomNavigationView: NSView {
         let d = duration
         let nfrom = interactive ? revealed.presentedX : parkedX(leaving.fullSlide)
         if !interactive {
-            revealed.backdrop.layer?.opacity = 1
-            leaving.backdrop.layer?.opacity = 1
+            revealed.backdrop.backingLayer?.opacity = 1
+            leaving.backdrop.backingLayer?.opacity = 1
         }
         if revealed.superview !== self || !interactive {
-            revealed.layer?.removeAnimation(forKey: LoomNavigationView.positionKey)
+            revealed.backingLayer?.removeAnimation(forKey: LoomNavigationView.positionKey)
             revealed.frame = pageRect(x: nfrom)
         }
         let attached = attach(revealed, below: leaving, above: nil)
         if attached { CATransaction.flush() }
         CATransaction.begin()
-        if attached { revealed.layer?.opacity = 1 }
+        if attached { revealed.backingLayer?.opacity = 1 }
         move(leaving, to: bounds.width, duration: d) { [weak self, weak leaving] _ in
             guard let leaving else { return }
             leaving.removeFromSuperview()
@@ -466,7 +439,7 @@ public final class LoomNavigationView: NSView {
     public func beginInteractivePop() -> Bool {
         guard interactivePop, swipe == nil, pageViews.count > 1, let top = pageViews.last, !top.isMoving else { return false }
         let previous = pageViews[pageViews.count - 2]
-        previous.layer?.removeAllAnimations()
+        previous.backingLayer?.removeAllAnimations()
         previous.frame = pageRect(x: top.fullSlide ? -bounds.width : 0)
         if previous.superview !== self { addSubview(previous, positioned: .below, relativeTo: top) }
         swipe = Swipe(delta: 0, started: false)
@@ -480,13 +453,13 @@ public final class LoomNavigationView: NSView {
         let x = min(max(0, delta), bounds.width)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        top.layer?.removeAnimation(forKey: LoomNavigationView.positionKey)
+        top.backingLayer?.removeAnimation(forKey: LoomNavigationView.positionKey)
         top.setFrameOrigin(CGPoint(x: x, y: top.frame.minY))
         let divisor: CGFloat = top.fullSlide ? 1 : 3
-        previous.layer?.removeAnimation(forKey: LoomNavigationView.positionKey)
+        previous.backingLayer?.removeAnimation(forKey: LoomNavigationView.positionKey)
         previous.setFrameOrigin(CGPoint(x: min(parkedX(top.fullSlide) + max(delta, 0) / divisor, 0), y: previous.frame.minY))
         let progress = min(1, max(0, delta / max(1, bounds.width)))
-        top.layer?.opacity = Float(1 - min(1, progress * (top.fullSlide ? 1 : 2)))
+        top.backingLayer?.opacity = Float(1 - min(1, progress * (top.fullSlide ? 1 : 2)))
         CATransaction.commit()
         swipe?.delta = x
         return x
@@ -505,8 +478,8 @@ public final class LoomNavigationView: NSView {
         let previous = pageViews[pageViews.count - 2]
         let d = duration
         guard animated else {
-            top.layer?.removeAllAnimations()
-            top.layer?.opacity = 1
+            top.backingLayer?.removeAllAnimations()
+            top.backingLayer?.opacity = 1
             top.setFrameOrigin(pageRect().origin)
             previous.removeFromSuperview()
             return
@@ -525,35 +498,10 @@ public final class LoomNavigationView: NSView {
 
     public static var isScrollInverted: Bool { scrollInverted() }
 
-    private func fingerDelta(_ event: NSEvent) -> CGFloat {
-        LoomNavigationView.isScrollInverted ? event.scrollingDeltaX : -event.scrollingDeltaX
-    }
+}
 
-    private func pointerInside(_ window: NSWindow) -> CGPoint? {
-        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return bounds.contains(p) ? p : nil
-    }
-
-    public func handleSwipeEvent(_ event: NSEvent) {
-        guard event.type == .scrollWheel, let window, event.window == nil || event.window === window else { return }
-        let phase = event.phase
-        if phase.contains(.began) {
-            guard swipe == nil, event.scrollingDeltaY == 0, event.scrollingDeltaX != 0, fingerDelta(event) > 0, let p = pointerInside(window) else { return }
-            if let shouldBeginSwipe, !shouldBeginSwipe(p) { return }
-            beginInteractivePop()
-        } else if phase.contains(.changed) {
-            guard var current = swipe, pointerInside(window) != nil else { return }
-            if current.started {
-                current.delta += fingerDelta(event)
-            } else {
-                current.started = true
-                current.delta = 0
-            }
-            swipe = current
-            updateInteractivePop(delta: current.delta)
-        } else if phase.contains(.ended) || phase.contains(.cancelled) {
-            guard swipe != nil else { return }
-            endInteractivePop()
-        }
+extension CALayer {
+    func position(of frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + anchorPoint.x * frame.width, y: frame.minY + anchorPoint.y * frame.height)
     }
 }

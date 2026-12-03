@@ -1,10 +1,10 @@
 import LoomPlatform
 
-public final class LoomMagnifyView: NSView {
+public final class LoomMagnifyView: LoomPlatformView {
     public private(set) var magnify: CGFloat = 1
     public var maxMagnify: CGFloat = 8
     public var minMagnify: CGFloat = 1
-    public private(set) var contentView: NSView
+    public private(set) var contentView: LoomPlatformView
     public var onMagnify: ((CGFloat) -> Void)?
     public var onSmartSize: ((CGSize) -> Void)?
 
@@ -23,15 +23,15 @@ public final class LoomMagnifyView: NSView {
         }
     }
 
-    public init(_ contentView: NSView, contentSize: CGSize) {
+    public init(_ contentView: LoomPlatformView, contentSize: CGSize) {
         self.contentView = contentView
         self.contentSize = contentSize
         contentView.setFrameSize(contentSize)
         contentView.wantsLayer = true
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = .clear
-        contentView.layer?.backgroundColor = .clear
+        backingLayer?.backgroundColor = .clear
+        contentView.backingLayer?.backgroundColor = .clear
         addSubview(contentView)
         lastSmart = contentSize
     }
@@ -43,14 +43,7 @@ public final class LoomMagnifyView: NSView {
         return CGRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
     }
 
-    public var mouseInContent: Bool {
-        guard let window = window else { return false }
-        return contentView.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-    }
-
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
-    private var magnifiedSize: CGSize {
+    var magnifiedSize: CGSize {
         let s = scale
         return CGSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
     }
@@ -63,7 +56,7 @@ public final class LoomMagnifyView: NSView {
         CGPoint(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2))
     }
 
-    public func swapView(_ newView: NSView) {
+    public func swapView(_ newView: LoomPlatformView) {
         contentView.removeFromSuperview()
         newView.removeFromSuperview()
         contentView = newView
@@ -87,29 +80,24 @@ public final class LoomMagnifyView: NSView {
         reportMagnify(after: 0.2)
     }
 
-    public override func layout() {
-        super.layout()
-        updateLayout(size: frame.size, animated: false)
-    }
-
     public func updateLayout(size: CGSize, animated: Bool) {
         let target = CGRect(origin: centered(contentView.frame.size), size: contentView.frame.size)
-        if animated { contentView.animator().frame = target } else { contentView.frame = target }
+        setContentFrame(target, animated: animated)
     }
 
-    public override func magnify(with event: NSEvent) {
-        add(magnify: event.magnification, for: convert(event.locationInWindow, from: nil))
-        if event.phase == .ended {
+    func magnify(by delta: CGFloat, at location: CGPoint, phase: LoomInputEvent.Phase) {
+        add(magnify: delta, for: location)
+        if phase == .ended {
             reportSmart(magnifiedSize, after: 0.3)
             reportMagnify(after: 0.2)
-        } else if event.phase == .began {
+        } else if phase == .began {
             pendingSmart?.cancel()
             pendingSmart = nil
         }
     }
 
-    public override func smartMagnify(with event: NSEvent) {
-        addSmart(for: convert(event.locationInWindow, from: nil))
+    func smartMagnify(at location: CGPoint) {
+        addSmart(for: location)
         reportSmart(magnifiedSize, after: 0.2)
         reportMagnify(after: 0.2)
     }
@@ -125,7 +113,7 @@ public final class LoomMagnifyView: NSView {
         let point = origin(for: location, from: contentView.frame)
         let size = magnifiedSize
         let target = CGRect(x: point.x, y: point.y, width: size.width, height: size.height)
-        if animated { contentView.animator().frame = target } else { contentView.frame = target }
+        setContentFrame(target, animated: animated)
     }
 
     private func origin(for location: CGPoint, from past: CGRect) -> CGPoint {
@@ -148,7 +136,7 @@ public final class LoomMagnifyView: NSView {
         return point
     }
 
-    private func clamp(_ point: CGPoint, x: Bool = true, y: Bool = true) -> CGPoint {
+    func clamp(_ point: CGPoint, x: Bool = true, y: Bool = true) -> CGPoint {
         var p = point
         let size = magnifiedSize
         let s = scale
@@ -157,39 +145,23 @@ public final class LoomMagnifyView: NSView {
         return p
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        moveStart = convert(event.locationInWindow, from: nil)
+    func beginDrag(at location: CGPoint) {
+        moveStart = location
         moveContentStart = contentView.frame.origin
     }
 
-    public override func mouseUp(with event: NSEvent) {
+    func endDrag() {
         moveStart = .zero
         moveContentStart = .zero
-        super.mouseUp(with: event)
     }
 
-    public override func mouseDragged(with event: NSEvent) {
-        super.mouseDragged(with: event)
+    func drag(to current: CGPoint) {
         let size = magnifiedSize
         if moveStart.x == 0 || moveStart.y == 0 || (frame.width > size.width && frame.height > size.height) { return }
-        let current = convert(event.locationInWindow, from: nil)
         let moved = clamp(CGPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
         var point = contentView.frame.origin
         if size.width > frame.width { point.x = moved.x }
         if size.height > frame.height { point.y = moved.y }
-        contentView.setFrameOrigin(point)
-    }
-
-    public override func scrollWheel(with event: NSEvent) {
-        if magnify == minMagnify { super.scrollWheel(with: event) }
-        if event.type == .smartMagnify || event.type == .magnify { return }
-        let start = contentView.frame.origin
-        let size = magnifiedSize
-        let moved = clamp(CGPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
-        var point = start
-        if event.scrollingDeltaX != 0 && size.width > frame.width { point.x = moved.x }
-        if event.scrollingDeltaY != 0 && size.height > frame.height { point.y = moved.y }
-        if point == start { return }
         contentView.setFrameOrigin(point)
     }
 
@@ -219,8 +191,7 @@ public final class LoomMagnifyView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
+    func windowWillChange(to newWindow: LoomWindow?) {
         if newWindow == nil {
             pendingMagnify?.cancel()
             pendingMagnify = nil

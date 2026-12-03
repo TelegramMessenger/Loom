@@ -61,7 +61,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     private let changed: (Value) -> Void
     private var applied: UInt32?
 
-    var view: NSView { picker }
+    var view: LoomPlatformView { picker }
 
     init(_ element: Element, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -69,8 +69,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        let label = element.style.accessibilityLabel
-        if label != (picker.accessibilityLabel() ?? "") { picker.setAccessibilityLabel(label.isEmpty ? nil : label) }
+        picker.applyAccessibilityLabel(element.style.accessibilityLabel)
         guard let hex = element.style.markers.asString, let rgb = LoomHSV.rgb(hex), rgb != applied, let hsv = LoomHSV(hex: hex) else { return }
         applied = rgb
         if rgb != LoomHSV.rgb(picker.hsv.hex) || !picker.configured { picker.hsv = hsv }
@@ -78,7 +77,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     }
 }
 
-public final class LoomColorPickerView: NSView {
+public final class LoomColorPickerView: LoomPlatformView {
     private enum Part { case color, brightness }
 
     static let inset: CGFloat = 42
@@ -120,14 +119,11 @@ public final class LoomColorPickerView: NSView {
     private var dirty: Dirty = .all
     private var drawn: DrawKey?
 
-    public override var isFlipped: Bool { true }
-    public override var wantsUpdateLayer: Bool { true }
-
     public init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-        let root = layer!
+        configureDrawing()
+        let root = backingLayer!
         root.actions = LoomColorPickerView.noActions
         for l in [plane, bar, knob, pointer] { root.addSublayer(l) }
         pointer.contentsGravity = .center
@@ -135,23 +131,6 @@ public final class LoomColorPickerView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    public override func updateLayer() {
-        flush()
-    }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsDisplay = true
-    }
-
-    public override func setFrameSize(_ newSize: CGSize) {
-        let changed = newSize != frame.size
-        super.setFrameSize(newSize)
-        if changed { needsDisplay = true }
-    }
-
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     private var colorHeight: CGFloat { bounds.height - 40 }
     private var barFrame: CGRect { CGRect(x: LoomColorPickerView.inset, y: bounds.height - 40, width: bounds.width - LoomColorPickerView.inset * 2, height: 29) }
@@ -169,7 +148,7 @@ public final class LoomColorPickerView: NSView {
             for l in [plane, bar, knob, pointer] where l.contentsScale != key.scale { l.contentsScale = key.scale }
             pointer.contents = LoomColorPickerView.pointerImage(scale: key.scale, space: LoomColorPickerView.deviceSpace)
         }
-        layer?.backgroundColor = LoomColor(white: hsv.brightness, alpha: 1).cgColor
+        backingLayer?.backgroundColor = LoomColor(white: hsv.brightness, alpha: 1).cgColor
         if dirty.contains(.plane) { drawPlane(key) }
         if dirty.contains(.bar) { drawBar(key) }
         if dirty.contains(.knob) { drawKnob(key) }
@@ -248,20 +227,19 @@ public final class LoomColorPickerView: NSView {
         }
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        let location = convert(event.locationInWindow, from: nil)
+    func pressBegan(at location: CGPoint) {
         part = barFrame.contains(location) || pointer.frame.contains(location) ? .brightness : .color
         pick(location, clampX: false)
         emit(force: true)
     }
 
-    public override func mouseDragged(with event: NSEvent) {
+    func pressMoved(to location: CGPoint) {
         guard part != nil else { return }
-        pick(convert(event.locationInWindow, from: nil), clampX: true)
+        pick(location, clampX: true)
         emit(force: false)
     }
 
-    public override func mouseUp(with event: NSEvent) {
+    func pressEnded() {
         guard part != nil else { return }
         emit(force: true)
         part = nil

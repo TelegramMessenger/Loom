@@ -1,9 +1,9 @@
 import LoomPlatform
 
-public final class LoomSectionView: NSView {
+public final class LoomSectionView: LoomPlatformView {
     public static let settleDuration: CFTimeInterval = LoomPaging.settleDuration
 
-    public private(set) var pages: [NSView]
+    public private(set) var pages: [LoomPlatformView]
     public private(set) var selectedIndex: Int
     public var onSelect: ((Int) -> Void)?
     public var onPosition: ((CGFloat, Bool) -> Void)?
@@ -14,9 +14,9 @@ public final class LoomSectionView: NSView {
     private var offset: CGFloat = 0
     private var generation = 0
     private var paging = LoomPaging()
-    private var monitor: Any?
+    var monitor: Any?
 
-    public init(frame: CGRect, pages: [NSView], selected: Int = 0) {
+    public init(frame: CGRect, pages: [LoomPlatformView], selected: Int = 0) {
         precondition(!pages.isEmpty)
         self.pages = pages
         self.selectedIndex = max(0, min(selected, pages.count - 1))
@@ -28,31 +28,12 @@ public final class LoomSectionView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        removeScrollMonitor()
     }
 
-    public override var isFlipped: Bool { true }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
+    func windowWillChange(to newWindow: LoomWindow?) {
+        removeScrollMonitor()
         if newWindow == nil { paging.reset() }
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === self.window else { return event }
-            return self.handleScrollEvent(event) ? nil : event
-        }
-    }
-
-    public override func resizeSubviews(withOldSize oldSize: CGSize) {
-        layoutPages()
     }
 
     private func pageFrame(_ index: Int) -> CGRect {
@@ -60,7 +41,7 @@ public final class LoomSectionView: NSView {
         return CGRect(x: position * bounds.width + offset, y: 0, width: bounds.width, height: bounds.height)
     }
 
-    private func layoutPages() {
+    func layoutPages() {
         for index in attached where index != parkedIndex {
             let view = pages[index]
             view.alphaValue = 1
@@ -89,7 +70,7 @@ public final class LoomSectionView: NSView {
         attached.remove(index)
         if parkedIndex == index { parkedIndex = nil }
         let view = pages[index]
-        view.layer?.removeAnimation(forKey: "position")
+        view.backingLayer?.removeAnimation(forKey: "position")
         view.removeFromSuperview()
     }
 
@@ -105,22 +86,22 @@ public final class LoomSectionView: NSView {
     private func catchSettle() {
         generation += 1
         parkedIndex = nil
-        if let layer = pages[selectedIndex].layer, layer.animation(forKey: "position") != nil, let p = layer.presentation() {
+        if let layer = pages[selectedIndex].backingLayer, layer.animation(forKey: "position") != nil, let p = layer.presentation() {
             offset = p.frame.minX
         }
-        for i in attached { pages[i].layer?.removeAnimation(forKey: "position") }
+        for i in attached { pages[i].backingLayer?.removeAnimation(forKey: "position") }
         for i in attached where abs(i - selectedIndex) > 1 { detach(i) }
         layoutPages()
     }
 
-    private func move(_ view: NSView, to origin: CGPoint, completion: ((Bool) -> Void)? = nil) {
+    private func move(_ view: LoomPlatformView, to origin: CGPoint, completion: ((Bool) -> Void)? = nil) {
         var from = view.frame.origin
-        if let layer = view.layer, layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
-        view.layer?.removeAnimation(forKey: "position")
+        if let layer = view.backingLayer, layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
+        view.backingLayer?.removeAnimation(forKey: "position")
         view.setFrameOrigin(origin)
-        guard from != origin, let layer = view.layer else { completion?(true); return }
+        guard from != origin, let layer = view.backingLayer else { completion?(true); return }
         let delegate = completion.map { c in LoomRevealDelegate(c) }
-        layer.add(LoomNavigationView.spring("position", from: NSValue(point: from), to: NSValue(point: origin), duration: LoomSectionView.settleDuration, delegate: delegate), forKey: "position")
+        layer.add(LoomNavigationView.spring("position", from: NSValue(point: layer.position(of: CGRect(origin: from, size: view.frame.size))), to: NSValue(point: layer.position(of: view.frame)), duration: LoomSectionView.settleDuration, delegate: delegate), forKey: "position")
     }
 
     private func settle(to target: Int, animated: Bool) {
@@ -153,18 +134,18 @@ public final class LoomSectionView: NSView {
         for i in attached where i != selectedIndex { detach(i) }
     }
 
-    private func canBeginPaging(towards delta: CGFloat) -> Bool {
+    private func canBeginPaging(towards delta: CGFloat, event: LoomInputEvent) -> Bool {
         guard let window else { return false }
         let neighbor = delta > 0 ? selectedIndex - 1 : selectedIndex + 1
         guard pages.indices.contains(neighbor) else { return false }
-        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let p = pagingLocation(of: event, in: window)
         guard bounds.contains(p) else { return false }
         return canPage?(p) ?? true
     }
 
     @discardableResult
-    public func handleScrollEvent(_ event: NSEvent) -> Bool {
-        let (consumed, step) = paging.handle(event) { canBeginPaging(towards: $0) }
+    public func handleScrollEvent(_ event: LoomInputEvent) -> Bool {
+        let (consumed, step) = paging.handle(event) { canBeginPaging(towards: $0, event: event) }
         switch step {
         case .none: break
         case let .begin(delta):

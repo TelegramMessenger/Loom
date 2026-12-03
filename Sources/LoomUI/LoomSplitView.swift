@@ -14,10 +14,6 @@ public enum LoomSplitState: Int {
 public enum LoomSplitSidebarSide: String {
     case leading
     case trailing
-
-    public func isRight(in direction: NSUserInterfaceLayoutDirection) -> Bool {
-        (self == .trailing) != (direction == .rightToLeft)
-    }
 }
 
 public struct LoomSplitProportion: Equatable {
@@ -33,7 +29,7 @@ public struct LoomSplitProportion: Equatable {
 }
 
 public protocol LoomSplitPane: AnyObject {
-    var splitPaneView: NSView { get }
+    var splitPaneView: LoomPlatformView { get }
     var splitPaneIsLoaded: Bool { get }
     var splitPaneInsets: LoomEdgeInsets { get }
     func splitPanePrepare(frame: CGRect)
@@ -66,22 +62,7 @@ public extension LoomSplitPane {
 public protocol LoomSplitTrailingOwner: AnyObject {
     var splitOwnerIsCovered: Bool { get }
     var splitOwnerNavigationMinY: CGFloat { get }
-    func splitTrailingHost(reservedWidth: CGFloat?) -> NSView?
-}
-
-public protocol LoomSplitViewDelegate: AnyObject {
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
-    func splitViewIsCanMinimisize() -> Bool
-    func splitViewShouldResize(at point: CGPoint)
-    func splitResizeCursor(at point: CGPoint) -> NSCursor?
-    func splitViewDidEndResize()
-}
-
-public extension LoomSplitViewDelegate {
-    func splitViewIsCanMinimisize() -> Bool { false }
-    func splitViewShouldResize(at point: CGPoint) {}
-    func splitResizeCursor(at point: CGPoint) -> NSCursor? { nil }
-    func splitViewDidEndResize() {}
+    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomPlatformView?
 }
 
 private struct LoomSplitBezier {
@@ -163,20 +144,13 @@ private final class LoomSplitTween {
     }
 }
 
-private final class LoomSplitBackdrop: NSView {
+final class LoomSplitBackdrop: LoomPlatformView {
     var onClick: (() -> Void)?
-    private var pressed = false
+    var pressed = false
 
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        pressed = true
-    }
-
-    override func mouseUp(with event: NSEvent) {
+    func release(at location: CGPoint) {
         defer { pressed = false }
-        guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard pressed, bounds.contains(location) else { return }
         onClick?()
     }
 }
@@ -247,7 +221,7 @@ final class LoomSplitTicker {
     }
 }
 
-public final class LoomSplitView: NSView {
+public final class LoomSplitView: LoomPlatformView {
     private final class Entry {
         weak var pane: LoomSplitPane?
         var proportion: LoomSplitProportion
@@ -260,10 +234,6 @@ public final class LoomSplitView: NSView {
 
     private struct WeakPane {
         weak var pane: LoomSplitPane?
-    }
-
-    private struct WeakLiveResizeView {
-        weak var view: LoomView?
     }
 
     private struct SidebarAccessory {
@@ -301,11 +271,13 @@ public final class LoomSplitView: NSView {
         }
     }
 
+    #if os(macOS)
     public var backgroundColor: LoomColor = .clear {
         didSet {
             layer?.backgroundColor = backgroundColor.cgColor
         }
     }
+    #endif
 
     public var state: LoomSplitState = .none {
         didSet {
@@ -326,14 +298,16 @@ public final class LoomSplitView: NSView {
     private var dualProportion: LoomSplitProportion?
     private var tripleProportion: LoomSplitProportion?
     private var forceNotice = false
-    private var handleActive = false
+    var handleActive = false
     private(set) var handleFrame: CGRect = .zero
     var isHandleActive: Bool { handleActive }
-    private var handleTracking: NSTrackingArea?
-    private var handleDown = false
+    var handleTracking: HandleTracking?
+    var handleDown = false
     private var dragStart: CGPoint = .zero
     private var acceptAllDrags = false
-    private var handleLiveResize: [WeakLiveResizeView]?
+    #if os(macOS)
+    var handleLiveResize: [WeakLiveResizeView]?
+    #endif
     private var orderDirty = true
 
     private var trailingPane: LoomSplitPane?
@@ -357,7 +331,7 @@ public final class LoomSplitView: NSView {
     private var lastLayoutLeading: CGFloat = 0
     private var lastLayoutOverlay = false
     private var inLayout = false
-    private var trailingContainer: NSView?
+    private var trailingContainer: LoomPlatformView?
     private var backdrop: LoomSplitBackdrop?
     private var showTween: LoomSplitTween?
     private var replacementTween: LoomSplitTween?
@@ -367,26 +341,13 @@ public final class LoomSplitView: NSView {
     public override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.masksToBounds = false
+        backingLayer?.masksToBounds = false
         autoresizesSubviews = false
         autoresizingMask = [.width, .height]
         _ = makeTrailingContainer()
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    public override var isFlipped: Bool { true }
-
-    public override func setFrameSize(_ newSize: CGSize) {
-        super.setFrameSize(CGSize(width: Swift.max(0, newSize.width), height: Swift.max(0, newSize.height)))
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if isAnimating {
-            LoomSplitTicker.shared.refresh()
-        }
-    }
 
     private func inTrailing(_ pane: LoomSplitPane) -> Bool {
         guard let container = trailingContainer, pane.splitPaneIsLoaded else { return false }
@@ -584,21 +545,21 @@ public final class LoomSplitView: NSView {
     }
 
     public func updateSidebarLayout(animated: Bool, _ update: () -> Void) {
-        let paneViews = entries.dropLast().compactMap { entry -> NSView? in
+        let paneViews = entries.dropLast().compactMap { entry -> LoomPlatformView? in
             guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
             return pane.splitPaneView
         }
-        let positions = paneViews.map { $0.layer?.presentation()?.position ?? $0.layer?.position }
-        let singlePane = state == .single ? lastLayoutPane?.splitPaneView.layer : nil
+        let positions = paneViews.map { $0.backingLayer?.presentation()?.position ?? $0.backingLayer?.position }
+        let singlePane = state == .single ? lastLayoutPane?.splitPaneView.backingLayer : nil
         let singlePosition = singlePane?.presentation()?.position
         let singleOrigin = singlePane?.position
         let oldLeading = lastLayoutLeading
         update()
         layoutSubtreeIfNeeded()
         guard animated, window?.isVisible == true, !inLiveResize,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+              !LoomSplitView.systemReducesMotion else { return }
         for (view, previous) in zip(paneViews, positions) {
-            if let layer = view.layer, let previous, view.superview === self {
+            if let layer = view.backingLayer, let previous, view.superview === self {
                 animateSidebarPosition(layer, from: previous)
             }
         }
@@ -622,8 +583,7 @@ public final class LoomSplitView: NSView {
         layer.add(motion, forKey: "loomSidebarSide")
     }
 
-    public override func layout() {
-        super.layout()
+    func layoutPanes() {
         updateState(mainWidth: frame.width - fixedWidth(collapsed: false))
         if forceNotice {
             forceNotice = false
@@ -761,150 +721,27 @@ public final class LoomSplitView: NSView {
         orderSubviews()
     }
 
-    public override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshHandleTracking()
-    }
-
-    private func refreshHandleTracking() {
-        let rect = handleActive && window != nil ? handleFrame : .zero
-        if let tracking = handleTracking {
-            if tracking.rect == rect { return }
-            removeTrackingArea(tracking)
-            handleTracking = nil
-        }
-        guard rect.width > 0, rect.height > 0 else { return }
-        let area = NSTrackingArea(rect: rect, options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .assumeInside], owner: self, userInfo: nil)
-        handleTracking = area
-        addTrackingArea(area)
-    }
-
-    private func inHandle(_ point: CGPoint) -> Bool {
+    func inHandle(_ point: CGPoint) -> Bool {
         handleActive && handleFrame.contains(point)
     }
 
-    public override func hitTest(_ point: CGPoint) -> NSView? {
-        if handleActive, !isHidden, let superview, inHandle(convert(point, from: superview)) {
-            return self
-        }
-        return super.hitTest(point)
-    }
-
-    public override var mouseDownCanMoveWindow: Bool {
-        if let window, inHandle(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
-            return false
-        }
-        return super.mouseDownCanMoveWindow
-    }
-
-    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        if let event, inHandle(convert(event.locationInWindow, from: nil)) {
-            return true
-        }
-        return super.acceptsFirstMouse(for: event)
-    }
-
-    private var mouseInHandle: Bool {
-        guard let window, let content = window.contentView else { return false }
-        let point = window.mouseLocationOutsideOfEventStream
-        return inHandle(convert(point, from: nil)) && content.hitTest(point) === self
-    }
-
-    private func sidebarResizePoint(_ point: CGPoint) -> CGPoint {
+    func sidebarResizePoint(_ point: CGPoint) -> CGPoint {
         guard sidebarSide == .trailing else { return point }
         return CGPoint(x: bounds.maxX - point.x + fixedLeadingWidth - accessoryWidth(collapsed: state == .minimisize), y: point.y)
     }
 
-    private func checkCursor() {
-        guard delegate?.splitViewIsCanMinimisize() == true else { return }
-        if mouseInHandle || (NSEvent.pressedMouseButtons & 1) != 0 {
-            let point = sidebarResizePoint(CGPoint(x: handleFrame.midX, y: handleFrame.midY))
-            if let cursor = delegate?.splitResizeCursor(at: point) {
-                cursor.set()
-            } else if state == .minimisize {
-                (sidebarSide == .trailing ? NSCursor.resizeLeft : .resizeRight).set()
-            } else {
-                (sidebarSide == .trailing ? NSCursor.resizeRight : .resizeLeft).set()
-            }
-        } else {
-            NSCursor.arrow.set()
-        }
-    }
-
-    private func fromHandleArea(_ event: NSEvent) -> Bool {
-        guard let tracking = handleTracking else { return false }
-        return event.trackingArea === tracking
-    }
-
-    public override func mouseEntered(with event: NSEvent) {
-        if fromHandleArea(event) { checkCursor() } else { super.mouseEntered(with: event) }
-    }
-
-    public override func mouseExited(with event: NSEvent) {
-        if fromHandleArea(event) { checkCursor() } else { super.mouseExited(with: event) }
-    }
-
-    public override func cursorUpdate(with event: NSEvent) {
-        if fromHandleArea(event) {
-            checkCursor()
-        } else {
-            super.cursorUpdate(with: event)
-        }
-    }
-
-    public override func mouseMoved(with event: NSEvent) {
-        if handleTracking != nil, inHandle(convert(event.locationInWindow, from: nil)) {
-            checkCursor()
-        } else {
-            super.mouseMoved(with: event)
-        }
-    }
-
-    public override func mouseDown(with event: NSEvent) {
-        guard inHandle(convert(event.locationInWindow, from: nil)) else {
-            super.mouseDown(with: event)
-            return
-        }
-        endHandleLiveResize()
-        handleDown = true
-    }
-
-    private func beginHandleLiveResize() {
-        guard handleLiveResize == nil, window?.inLiveResize != true else { return }
-        var views: [WeakLiveResizeView] = []
-        func collect(_ view: NSView) {
-            for subview in view.subviews {
-                if let loom = subview as? LoomView { views.append(WeakLiveResizeView(view: loom)) }
-                collect(subview)
-            }
-        }
-        collect(self)
-        handleLiveResize = views
-        for entry in views { entry.view?.viewWillStartLiveResize() }
-    }
-
-    private func endHandleLiveResize() {
-        guard let views = handleLiveResize else { return }
-        handleLiveResize = nil
-        for entry in views { entry.view?.viewDidEndLiveResize() }
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        guard handleDown else {
-            super.mouseDragged(with: event)
-            return
-        }
-        guard delegate?.splitViewIsCanMinimisize() == true else { return }
-        checkCursor()
-        let current = convert(event.locationInWindow, from: nil)
+    func passesDragThreshold(_ current: CGPoint) -> Bool {
         if dragStart == .zero {
             dragStart = current
             acceptAllDrags = false
         }
         let threshold = handleFrame.width / 2
-        guard acceptAllDrags || abs(dragStart.x - current.x) > threshold || abs(dragStart.y - current.y) > threshold else { return }
+        guard acceptAllDrags || abs(dragStart.x - current.x) > threshold || abs(dragStart.y - current.y) > threshold else { return false }
         acceptAllDrags = true
-        beginHandleLiveResize()
+        return true
+    }
+
+    func resizeSidebar(to current: CGPoint) {
         let point = sidebarResizePoint(current)
         delegate?.splitViewShouldResize(at: point)
         let expandedAccessoryWidth = accessoryWidth(collapsed: false)
@@ -919,25 +756,18 @@ public final class LoomSplitView: NSView {
         }
     }
 
-    public override func rightMouseUp(with event: NSEvent) {
-        super.rightMouseUp(with: event)
+    func resetHandleDrag() {
         dragStart = .zero
         acceptAllDrags = false
     }
 
-    public override func mouseUp(with event: NSEvent) {
-        guard handleDown else {
-            super.mouseUp(with: event)
-            return
-        }
+    func endHandleDrag() {
         handleDown = false
-        dragStart = .zero
-        acceptAllDrags = false
+        resetHandleDrag()
         delegate?.splitViewDidEndResize()
-        endHandleLiveResize()
     }
 
-    private func setFrame(_ view: NSView, _ rect: CGRect) {
+    private func setFrame(_ view: LoomPlatformView, _ rect: CGRect) {
         let current = view.frame
         if current.size == rect.size {
             if current.origin != rect.origin {
@@ -952,7 +782,7 @@ public final class LoomSplitView: NSView {
         guard orderDirty else { return }
         orderDirty = false
         let current = subviews
-        var ordered: [NSView] = []
+        var ordered: [LoomPlatformView] = []
         ordered.reserveCapacity(current.count)
         for entry in entries.reversed() {
             if let pane = entry.pane, pane.splitPaneIsLoaded {
@@ -967,17 +797,17 @@ public final class LoomSplitView: NSView {
             ordered.append(view)
         }
         if ordered.count == current.count, zip(ordered, current).allSatisfy({ $0 === $1 }) { return }
-        subviews = ordered
+        setSubviewOrder(ordered)
     }
 
-    public override func accessibilityChildren() -> [Any]? {
-        let panes = entries.compactMap { entry -> NSView? in
+    var accessibilityOrder: [LoomPlatformView] {
+        let panes = entries.compactMap { entry -> LoomPlatformView? in
             guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
             let view = pane.splitPaneView
             return view.superview === self ? view : nil
         }
         let rest = subviews.filter { view in !panes.contains { $0 === view } }
-        return NSAccessibility.unignoredChildren(from: panes + rest)
+        return panes + rest
     }
 
     public func setTrailing(pane: LoomSplitPane?, width: CGFloat, minimumLeadingWidth: CGFloat, animated: Bool = false, overlayWhenNarrow: Bool = false, replacementIsPop: Bool = false, owner: LoomSplitTrailingOwner? = nil) {
@@ -1007,7 +837,7 @@ public final class LoomSplitView: NSView {
             trailingOwner = owner
         }
         if let current = trailingPane, current !== pane {
-            if pane != nil, animated, window != nil, !inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
+            if pane != nil, animated, window != nil, !inLiveResize, !LoomSplitView.systemReducesMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
                 trailingOutgoing = current
                 trailingReplacementIsPop = replacementIsPop
                 trailingReplacementProgress = 0
@@ -1069,7 +899,7 @@ public final class LoomSplitView: NSView {
         if clockNow != nil { return true }
         guard let window else { return false }
         if LoomFrameClock.assumeVisible { return true }
-        return window.occlusionState.contains(.visible) && !window.isMiniaturized && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
+        return isShowing(in: window) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
     }
 
     private var now: CFTimeInterval { clockNow?() ?? CACurrentMediaTime() }
@@ -1151,7 +981,7 @@ public final class LoomSplitView: NSView {
         } else {
             view = LoomSplitBackdrop(frame: bounds)
             view.wantsLayer = true
-            view.layer?.backgroundColor = LoomColor.black.withAlphaComponent(0.22).cgColor
+            view.backingLayer?.backgroundColor = LoomColor.black.withAlphaComponent(0.22).cgColor
             view.onClick = { [weak self] in
                 self?.trailingPane?.splitPaneDismissOverlay()
             }
@@ -1160,7 +990,7 @@ public final class LoomSplitView: NSView {
         setFrame(view, CGRect(x: 0, y: 0, width: lastPaneMaxX, height: bounds.height))
         let width = trailingContentWidth(available: lastPaneAvailableWidth, overlay: true)
         let opacity = Float(Swift.min(1, shown / Swift.max(1, width)))
-        if let layer = view.layer, layer.opacity != opacity {
+        if let layer = view.backingLayer, layer.opacity != opacity {
             layer.opacity = opacity
         }
         if view.superview !== self {
@@ -1173,15 +1003,15 @@ public final class LoomSplitView: NSView {
         }
     }
 
-    private func makeTrailingContainer() -> NSView {
+    private func makeTrailingContainer() -> LoomPlatformView {
         if let trailingContainer { return trailingContainer }
-        let container = NSView(frame: .zero)
+        let container = LoomPlatformView(frame: .zero)
         container.wantsLayer = true
-        container.layer?.cornerRadius = 20
+        container.backingLayer?.cornerRadius = 20
         if #available(macOS 10.15, *) {
-            container.layer?.cornerCurve = .continuous
+            container.backingLayer?.cornerCurve = .continuous
         }
-        container.layer?.masksToBounds = true
+        container.backingLayer?.masksToBounds = true
         container.autoresizingMask = [.minXMargin, .height]
         trailingContainer = container
         return container
@@ -1201,7 +1031,7 @@ public final class LoomSplitView: NSView {
         pane.splitPaneSetOverlayMode(overlay)
         let insets = pane.splitPaneInsets
         let contentWidth = trailingContentWidth(available: lastPaneAvailableWidth, overlay: overlay)
-        let host: NSView
+        let host: LoomPlatformView
         if !overlay, let owner = trailingOwner, let navigationHost = owner.splitTrailingHost(reservedWidth: reserved + lastTrailingOccupied) {
             host = navigationHost
         } else {
