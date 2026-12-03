@@ -14,6 +14,10 @@ public enum LoomSplitState: Int {
 public enum LoomSplitSidebarSide: String {
     case leading
     case trailing
+
+    public func isRight(in direction: LoomLayoutDirection) -> Bool {
+        (self == .trailing) != (direction == .rightToLeft)
+    }
 }
 
 public struct LoomSplitProportion: Equatable {
@@ -915,7 +919,7 @@ public final class LoomSplitView: LoomPlatformView {
         if clockNow != nil { return true }
         guard let window else { return false }
         if LoomFrameClock.assumeVisible { return true }
-        return isShowing(in: window) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
+        return LoomFrameClock.shows(window) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
     }
 
     private var now: CFTimeInterval { clockNow?() ?? CACurrentMediaTime() }

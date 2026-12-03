@@ -12,6 +12,7 @@ public typealias LoomResponder = NSResponder
 public typealias LoomPlatformAccessibilityElement = NSAccessibilityElement
 public typealias LoomPlatformAccessibilityCustomAction = NSAccessibilityCustomAction
 public typealias LoomInputEvent = NSEvent
+public typealias LoomLayoutDirection = NSUserInterfaceLayoutDirection
 #else
 @_exported import UIKit
 
@@ -25,4 +26,5 @@ public typealias LoomWindow = UIWindow
 public typealias LoomResponder = UIResponder
 public typealias LoomPlatformAccessibilityElement = UIAccessibilityElement
 public typealias LoomPlatformAccessibilityCustomAction = UIAccessibilityCustomAction
+public typealias LoomLayoutDirection = UIUserInterfaceLayoutDirection
 #endif

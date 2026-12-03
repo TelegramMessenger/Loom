@@ -1,12 +1,6 @@
 #if os(iOS)
 import LoomPlatform
 
-extension LoomSplitSidebarSide {
-    public func isRight(in direction: UIUserInterfaceLayoutDirection) -> Bool {
-        (self == .trailing) != (direction == .rightToLeft)
-    }
-}
-
 extension LoomSplitBackdrop {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         pressed = true
@@ -52,10 +46,6 @@ extension LoomSplitView: UIPointerInteractionDelegate {
     public override func layoutSubviews() {
         super.layoutSubviews()
         layoutPanes()
-    }
-
-    func isShowing(in window: UIWindow) -> Bool {
-        !window.isHidden && window.windowScene?.activationState != .background
     }
 
     func setSubviewOrder(_ ordered: [UIView]) {

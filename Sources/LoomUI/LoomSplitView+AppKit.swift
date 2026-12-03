@@ -1,12 +1,6 @@
 #if os(macOS)
 import LoomPlatform
 
-extension LoomSplitSidebarSide {
-    public func isRight(in direction: NSUserInterfaceLayoutDirection) -> Bool {
-        (self == .trailing) != (direction == .rightToLeft)
-    }
-}
-
 public extension LoomSplitViewDelegate {
     func splitResizeCursor(at point: CGPoint) -> NSCursor? { nil }
 }
@@ -47,10 +41,6 @@ extension LoomSplitView {
     public override func layout() {
         super.layout()
         layoutPanes()
-    }
-
-    func isShowing(in window: NSWindow) -> Bool {
-        window.occlusionState.contains(.visible) && !window.isMiniaturized
     }
 
     func setSubviewOrder(_ ordered: [NSView]) {
