@@ -9,14 +9,17 @@ final class RenderTests: XCTestCase {
     func testStackedBoxesRenderTopDown() throws {
         let host = try LoomHost("""
         VStack(spacing: 0) {
-            Rect().frame(width: 100, height: 50).background("#ff0000")
-            Rect().frame(width: 100, height: 50).background("#0000ff")
-        }.frame(width: 300, height: 400, alignment: .topLeading)
+            Rect().frame(width: 100, height: 50).background("#ff0000").id("red")
+            Rect().frame(width: 100, height: 50).background("#0000ff").id("blue")
+        }
         """)
+        let red = try host.frame(of: "red")
+        let blue = try host.frame(of: "blue")
+        XCTAssertLessThan(red.minY, blue.minY)
         let image = host.snapshot()
-        XCTAssertEqual(image.color(x: 50, y: 25), .red)
-        XCTAssertEqual(image.color(x: 50, y: 75), .blue)
-        XCTAssertEqual(image.color(x: 200, y: 25), .white)
+        XCTAssertEqual(image.color(x: Int(red.midX), y: Int(red.midY)), .red)
+        XCTAssertEqual(image.color(x: Int(blue.midX), y: Int(blue.midY)), .blue)
+        XCTAssertEqual(image.color(x: Int(red.midX), y: Int(red.minY) - 5), .white)
     }
 
     func testTextRendersUpright() throws {
@@ -33,7 +36,9 @@ final class RenderTests: XCTestCase {
 
     func testRendersAtTheScreenScale() throws {
         let host = try LoomHost("Rect().frame(width: 10, height: 10).background(\"#00ff00\")")
-        XCTAssertEqual(host.view.layer.contentsScale, host.window.screen.scale)
+        XCTAssertEqual(host.view.renderer.scale, host.window.screen.scale)
+        let layer = try XCTUnwrap(host.view.content.sublayers?.first)
+        XCTAssertEqual(layer.contentsScale, host.window.screen.scale)
     }
 }
 
@@ -48,6 +53,13 @@ struct LoomHost {
         window.addSubview(view)
         window.isHidden = false
         view.updateNow()
+    }
+
+    func frame(of id: String) throws -> CGRect {
+        var found: Element?
+        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
+        let element = try XCTUnwrap(found, "no element \(id)")
+        return element.frame
     }
 
     func snapshot() -> Pixels {

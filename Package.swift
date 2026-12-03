@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "LoomBenchSupport", targets: ["LoomBenchSupport"]),
         .library(name: "LoomCore", targets: ["LoomCore"]),
+        .library(name: "LoomPlatform", targets: ["LoomPlatform"]),
         .library(name: "LoomCompiler", targets: ["LoomCompiler"]),
         .library(name: "LoomUI", targets: ["LoomUI"]),
         .library(name: "LoomNavigation", targets: ["LoomNavigation"]),
@@ -74,7 +75,7 @@ let package = Package(
         .testTarget(name: "LoomGameTests", dependencies: ["LoomGame", "LoomBenchSupport", "LoomTiledImport"]),
         .testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler"]),
         .testTarget(name: "LoomToolsTests", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomTools"]),
-        .testTarget(name: "LoomUIKitTests", dependencies: ["LoomCore", "LoomCompiler", "LoomUI"]),
+        .testTarget(name: "LoomUIKitTests", dependencies: ["LoomCore", "LoomCompiler", "LoomPlatform", "LoomUI"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomTools", "LoomFuzz"]),
     ]
 )
