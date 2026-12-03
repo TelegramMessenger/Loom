@@ -2,11 +2,7 @@ import LoomPlatform
 import QuartzCore
 import LoomCore
 
-extension LoomView: NSViewToolTipOwner {
-    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: CGPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        tooltipTexts[tag] ?? ""
-    }
-
+extension LoomView {
     public var tooltipRegions: [(rect: CGRect, text: String)] {
         zip(tooltipRects, tooltipTags).map { ($0, tooltipTexts[$1] ?? "") }
     }
@@ -106,15 +102,13 @@ extension LoomView: NSViewToolTipOwner {
         }
         guard prefix != found.count || prefix != tooltipRects.count else { return }
         for tag in tooltipTags[prefix...] {
-            removeToolTip(tag)
             tooltipTexts.removeValue(forKey: tag)
         }
-        tooltipTags.removeSubrange(prefix...)
-        tooltipRects.removeSubrange(prefix...)
-        for (rect, text) in found[prefix...] {
-            tooltipRects.append(rect)
-            let tag = addToolTip(rect, owner: self, userData: nil)
-            tooltipTags.append(tag)
+        let added = found[prefix...]
+        let tags = replaceTooltipRegions(tooltipTags[prefix...], with: added.map(\.0))
+        tooltipTags.replaceSubrange(prefix..., with: tags)
+        tooltipRects.replaceSubrange(prefix..., with: added.map(\.0))
+        for (tag, (_, text)) in zip(tags, added) {
             tooltipTexts[tag] = text
         }
     }
