@@ -1,57 +1,18 @@
 #if os(iOS)
 import LoomPlatform
 
-public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInteractionDelegate, LoomDragTracking {
-    public var style: Style {
-        didSet { applyStyle() }
+extension LoomTokenizedView: UITextFieldDelegate, UIToolTipInteractionDelegate, LoomDragTracking {
+    static func makeInput() -> LoomSearchInput {
+        LoomSearchInput(frame: .zero)
     }
 
-    public internal(set) var tokens: [LoomInputToken] = []
-    public internal(set) var isInputFocused = false
-    public var onTokens: (([LoomInputToken]) -> Void)?
-    public var onText: ((String) -> Void)?
-    public var onHeight: ((CGFloat, Bool) -> Void)?
-    public var onFocus: ((Bool) -> Void)?
-
-    let container = CALayer()
-    let placeholder = CALayer()
-    let placeholderText = CALayer()
-    var knob: CALayer?
-    let input: LoomSearchInput
-    var tokenLayers: [TokenLayer] = []
-    var failed: Set<Int64> = []
-    var contentHeight: CGFloat = 30
-    var clearSize = CGSize.zero
-    var titleCache: [String: TitleRaster] = [:]
-    var selectedIndex: Int? {
-        didSet { if selectedIndex != oldValue { paintTokens() } }
-    }
-    var appliedHeight: CGFloat?
-    var shownBounds: CGRect?
-    var pressed: (token: TokenLayer, onClear: Bool)?
-    private let scrollPan = UIPanGestureRecognizer()
-    private let toolTips = UIToolTipInteraction()
-    private var tokenElements: [TokenElement] = []
-    private var laidWidth: CGFloat
-
-    public init(frame: CGRect, style: Style) {
-        self.style = style
-        input = LoomSearchInput(frame: .zero)
-        laidWidth = frame.width
-        super.init(frame: frame)
-        installLayers()
-        configureInput()
-        addSubview(input)
+    func prepareHost() {
+        laidWidth = bounds.width
         scrollPan.addTarget(self, action: #selector(scrolled(_:)))
         addGestureRecognizer(scrollPan)
         toolTips.delegate = self
         toolTips.isEnabled = false
         addInteraction(toolTips)
-        applyStyle()
-    }
-
-    required init?(coder: NSCoder) {
-        nil
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -61,7 +22,7 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
         applyStyle()
     }
 
-    private func configureInput() {
+    func configureInput() {
         input.delegate = self
         input.addAction(UIAction { [weak self] _ in self?.textChanged() }, for: .editingChanged)
         input.onResign = { [weak self] in self?.resigned() }
@@ -161,7 +122,7 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
         set { super.accessibilityElements = newValue }
     }
 
-    private final class TokenElement: UIAccessibilityElement {
+    final class TokenElement: UIAccessibilityElement {
         let layer: TokenLayer
 
         init(layer: TokenLayer, container: LoomTokenizedView) {

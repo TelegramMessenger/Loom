@@ -10,7 +10,7 @@ public struct LoomInputToken: Equatable {
     }
 }
 
-extension LoomTokenizedView {
+public final class LoomTokenizedView: LoomPlatformView {
     public struct Style {
         public var background: LoomColor
         public var grayBackground: LoomColor
@@ -81,6 +81,21 @@ extension LoomTokenizedView {
         }
     }
 
+    public var style: Style {
+        didSet { applyStyle() }
+    }
+
+    public internal(set) var tokens: [LoomInputToken] = []
+    #if os(macOS)
+    public internal(set) var isFocused = false
+    #else
+    public internal(set) var isInputFocused = false
+    #endif
+    public var onTokens: (([LoomInputToken]) -> Void)?
+    public var onText: ((String) -> Void)?
+    public var onHeight: ((CGFloat, Bool) -> Void)?
+    public var onFocus: ((Bool) -> Void)?
+
     public var query: String { input.string }
     public var responder: LoomResponder? { input }
 
@@ -93,6 +108,44 @@ extension LoomTokenizedView {
     static let minInputWidth: CGFloat = 80
     static let maxHeight: CGFloat = 108
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+
+    let container = CALayer()
+    let placeholder = CALayer()
+    let placeholderText = CALayer()
+    var knob: CALayer?
+    let input: LoomSearchInput
+    var tokenLayers: [TokenLayer] = []
+    var failed: Set<Int64> = []
+    var contentHeight: CGFloat = 30
+    var clearSize = CGSize.zero
+    var titleCache: [String: TitleRaster] = [:]
+    var selectedIndex: Int? {
+        didSet { if selectedIndex != oldValue { paintTokens() } }
+    }
+    var appliedHeight: CGFloat?
+    var shownBounds: CGRect?
+    var pressed: (token: TokenLayer, onClear: Bool)?
+    #if os(iOS)
+    let scrollPan = UIPanGestureRecognizer()
+    let toolTips = UIToolTipInteraction()
+    var tokenElements: [TokenElement] = []
+    var laidWidth: CGFloat = 0
+    #endif
+
+    public init(frame: CGRect, style: Style) {
+        self.style = style
+        input = LoomTokenizedView.makeInput()
+        super.init(frame: frame)
+        prepareHost()
+        installLayers()
+        configureInput()
+        addSubview(input)
+        applyStyle()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     struct TitleRaster {
         let image: CGImage?

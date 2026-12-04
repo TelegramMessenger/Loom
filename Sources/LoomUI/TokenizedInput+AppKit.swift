@@ -1,53 +1,18 @@
 #if os(macOS)
 import LoomPlatform
 
-public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipOwner {
-    public var style: Style {
-        didSet { applyStyle() }
-    }
-
-    public internal(set) var tokens: [LoomInputToken] = []
-    public internal(set) var isFocused = false
-    public var onTokens: (([LoomInputToken]) -> Void)?
-    public var onText: ((String) -> Void)?
-    public var onHeight: ((CGFloat, Bool) -> Void)?
-    public var onFocus: ((Bool) -> Void)?
-
-    let container = CALayer()
-    let placeholder = CALayer()
-    let placeholderText = CALayer()
-    var knob: CALayer?
-    let input: LoomSearchInput
-    var tokenLayers: [TokenLayer] = []
-    var failed: Set<Int64> = []
-    var contentHeight: CGFloat = 30
-    var clearSize = CGSize.zero
-    var titleCache: [String: TitleRaster] = [:]
-    var selectedIndex: Int? {
-        didSet { if selectedIndex != oldValue { paintTokens() } }
-    }
-    var appliedHeight: CGFloat?
-    var shownBounds: CGRect?
-    var pressed: (token: TokenLayer, onClear: Bool)?
-
-    public init(frame: CGRect, style: Style) {
-        self.style = style
+extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
+    static func makeInput() -> LoomSearchInput {
         if #available(macOS 13.0, *) {
-            input = LoomSearchInput(usingTextLayoutManager: false)
+            return LoomSearchInput(usingTextLayoutManager: false)
         } else {
-            input = LoomSearchInput(frame: .zero)
+            return LoomSearchInput(frame: .zero)
         }
-        super.init(frame: frame)
+    }
+
+    func prepareHost() {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        installLayers()
-        configureInput()
-        addSubview(input)
-        applyStyle()
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
     }
 
     public override var isFlipped: Bool { true }
@@ -59,7 +24,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         applyStyle()
     }
 
-    private func configureInput() {
+    func configureInput() {
         input.focusRingType = .none
         input.backgroundColor = .clear
         input.drawsBackground = false
