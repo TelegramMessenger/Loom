@@ -1,0 +1,164 @@
+import Foundation
+
+struct LoomTouchFlight {
+    struct Sample {
+        let time: TimeInterval
+        let offset: CGFloat
+        let velocity: CGFloat
+    }
+
+    let samples: [Sample]
+    let rate: CGFloat
+    let vScale: CGFloat
+    let bounceTime: TimeInterval?
+    let target: CGFloat?
+
+    init(at time: TimeInterval, from offset: CGFloat, velocity: CGFloat, rate: CGFloat, vScale: CGFloat,
+         maxY: CGFloat, bounceTop: Bool, bounceBottom: Bool, frames: LoomGlideFrames, target: CGFloat? = nil) {
+        self.rate = rate
+        self.vScale = vScale
+        self.target = target
+        let origin = offset < 0 && !bounceTop ? 0 : offset > maxY && !bounceBottom ? maxY : offset
+        let distance = target.map { $0 - origin }
+        let seed = distance.map {
+            $0 == 0 ? 0 : copysign(abs($0) * (1 - rate) / (rate * vScale) + LoomTouchDeceleration.velocityFloor, $0)
+        } ?? velocity
+        var points = [Sample(time: time, offset: origin, velocity: seed)]
+        var edge: TimeInterval?
+        var nextIndex = floor((time - frames.phase) / frames.period) + 1
+        var tick = time
+        if let target, let distance, distance != 0 {
+            let duration = log(LoomTouchDeceleration.velocityFloor / abs(seed)) / log(rate) / 1000
+            let finish = time + duration
+            while true {
+                tick = frames.frame(nextIndex)
+                guard tick < finish else { break }
+                let decay = pow(rate, (tick - time) * 1000)
+                let delta = seed * rate * (1 - decay) / (1 - rate) * vScale
+                points.append(Sample(time: tick, offset: origin + delta, velocity: seed * decay))
+                nextIndex += 1
+            }
+            points.append(Sample(time: finish, offset: target, velocity: 0))
+        } else if target == nil && (abs(seed) >= LoomTouchDeceleration.velocityFloor || offset < 0 || offset > maxY) {
+            var decay = LoomTouchDeceleration(offset: origin, velocity: seed, min: 0, max: maxY, rate: rate, vScale: vScale,
+                                              bounceTop: bounceTop, bounceBottom: bounceBottom)
+            while true {
+                let next = frames.frame(nextIndex)
+                let result = decay.step(dtMs: (next - tick) * 1000)
+                if result.endedDeceleration && !result.settled && edge == nil { edge = tick }
+                let arrival = decay.stopArrival.map { tick + $0.timeMs / 1000 } ?? next
+                points.append(Sample(time: arrival, offset: decay.offset, velocity: result.settled ? 0 : decay.velocity))
+                if result.settled { break }
+                tick = next
+                nextIndex += 1
+            }
+        }
+        samples = points
+        bounceTime = edge
+    }
+
+    var first: Sample { samples[0] }
+    var last: Sample { samples[samples.count - 1] }
+
+    func sample(at time: TimeInterval) -> Sample {
+        if time >= last.time { return last }
+        if time <= first.time { return first }
+        var lo = 0
+        var hi = samples.count - 1
+        while hi - lo > 1 {
+            let middle = lo + (hi - lo) / 2
+            if samples[middle].time <= time { lo = middle } else { hi = middle }
+        }
+        let start = samples[lo]
+        let end = samples[hi]
+        let fraction = (time - start.time) / (end.time - start.time)
+        return Sample(time: time, offset: start.offset + (end.offset - start.offset) * fraction,
+                      velocity: start.velocity + (end.velocity - start.velocity) * fraction)
+    }
+}
+
+struct LoomTouchDeceleration {
+    var offset: CGFloat
+    var velocity: CGFloat
+    let min: CGFloat
+    let max: CGFloat
+    let rate: CGFloat
+    let vScale: CGFloat
+    var bounceTop = true
+    var bounceBottom = true
+    var stopArrival: (timeMs: CGFloat, velocity: CGFloat)? = nil
+
+    static let velocityFloor: CGFloat = 0.01
+    private static let settleTolerance: CGFloat = 0.5
+    private static let bounceLnRate: CGFloat = -0.01005033585350145
+
+    static func decay(dtMs: CGFloat, rate: CGFloat) -> CGFloat { pow(rate, dtMs) }
+
+    mutating func step(dtMs: CGFloat) -> (settled: Bool, endedDeceleration: Bool) {
+        guard dtMs > 0 else { let s = settleIfNeeded(); return (s, s) }
+        let hi = Swift.max(max, min)
+        let lo = min
+
+        if offset >= lo, offset <= hi {
+            guard velocity != 0 else { let s = settleIfNeeded(); return (s, s) }
+            let decay = Self.decay(dtMs: dtMs, rate: rate)
+            let dx = velocity * rate * (1 - decay) / (1 - rate) * vScale
+            let proposed = offset + dx
+            if proposed >= lo, proposed <= hi {
+                offset = proposed
+                velocity *= decay
+                let s = settleIfNeeded()
+                return (s, s)
+            }
+            let edge = proposed > hi ? hi : lo
+            let frac = (edge - offset) / (proposed - offset)
+            let timeToBound = dtMs * frac
+            let decayE = Self.decay(dtMs: timeToBound, rate: rate)
+            offset += velocity * rate * (1 - decayE) / (1 - rate) * vScale
+            velocity *= decayE
+            if !(proposed > hi ? bounceBottom : bounceTop) {
+                stopArrival = (timeToBound, velocity * vScale)
+                offset = edge
+                velocity = 0
+                return (true, true)
+            }
+            spring(dtMs: dtMs - timeToBound, toward: edge)
+            return (settleIfNeeded(), true)
+        } else {
+            let aboveTop = offset < min
+            let edge = aboveTop ? min : hi
+            guard aboveTop ? bounceTop : bounceBottom else {
+                offset = edge
+                velocity = 0
+                stopArrival = (0, 0)
+                return (true, true)
+            }
+            spring(dtMs: dtMs, toward: edge)
+            return (settleIfNeeded(), true)
+        }
+    }
+
+    private mutating func spring(dtMs: CGFloat, toward edge: CGFloat) {
+        guard dtMs > 0 else { return }
+        let springK = exp(Self.bounceLnRate * dtMs)
+        let decayRem = Self.decay(dtMs: dtMs, rate: rate)
+        offset = edge + springK * (offset - edge)
+        offset += velocity * rate * springK * (1 - decayRem) / (1 - rate)
+        velocity *= decayRem * springK
+    }
+
+    private mutating func settleIfNeeded() -> Bool {
+        guard settled() else { return false }
+        offset = Swift.min(Swift.max(offset, min), Swift.max(max, min))
+        return true
+    }
+
+    private func settled() -> Bool {
+        let hi = Swift.max(max, min)
+        let slow = abs(velocity) < Self.velocityFloor
+        if offset >= min, offset <= hi { return slow }
+        let nearEdge = abs(offset - min) <= Self.settleTolerance
+            || abs(offset - hi) <= Self.settleTolerance
+        return slow && nearEdge
+    }
+}

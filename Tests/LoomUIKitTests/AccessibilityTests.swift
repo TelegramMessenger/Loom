@@ -46,6 +46,24 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertFalse(scroll.accessibilityScroll(.left))
     }
 
+    func testVoiceOverPagingWithAnOptedInTouchScroll() throws {
+        let host = try LoomHost(Self.screen)
+        host.view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        host.view.targetForScrollRelease = { _, _, _ in
+            XCTFail("VoiceOver paging must not simulate a touch lift")
+            return nil
+        }
+        let area = try XCTUnwrap(host.view.accessibilityElements?.first as? LoomAccessibilityElement)
+        XCTAssertTrue(area.accessibilityScroll(.up))
+        host.view.updateNow()
+        let scroll = try XCTUnwrap(host.view.firstScroll())
+        XCTAssertGreaterThan(scroll.scrollOffset.y, 0)
+        XCTAssertNil(host.view.layerScrollMotion.glide.plan)
+        XCTAssertTrue(area.accessibilityScroll(.down))
+        host.view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
     func testRolesBecomeTraits() throws {
         let host = try LoomHost(Self.screen)
         let heading = try element(host, "Settings")

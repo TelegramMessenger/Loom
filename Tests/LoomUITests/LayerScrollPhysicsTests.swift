@@ -119,7 +119,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
         }
     }
 
-    func testTranslatingThePlanResynchronizesTheMomentumLikeAppKit() {
+    func testTranslatingThePlanResynchronizesTheMomentumLikeAppKit() throws {
         let cases: [(x0: CGFloat, v: CGFloat, maxY: CGFloat, moved: CGFloat, newMaxY: CGFloat)] = [
             (1000.25, 2800, 20000, 37.4, 20037.4), (1000, 2800, 20000, 0, 1600), (9000, 4000, 9500, 120.5, 9620.5),
             (2000, -3000, 20000, -44.5, 20000), (500, 40000, 200000, 12.25, 200012.25), (300, -900, 5000, 0, 9000),
@@ -128,13 +128,13 @@ final class LayerScrollPhysicsTests: XCTestCase {
             let plan = LoomGlidePlan(at: 10, from: c.x0, velocity: c.v, maxY: c.maxY, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
             let moved = plan.translated(by: c.moved, maxY: c.newMaxY)
             let resynchronized = LoomScrollMomentum(
-                initialOrigin: plan.momentum.initialOrigin + Double(c.moved),
-                velocity: plan.momentum.initialVelocity,
+                initialOrigin: Double(plan.anchor) + Double(c.moved),
+                velocity: Double(plan.initialVelocity),
                 documentHeight: Double(c.newMaxY) + 400,
                 clipHeight: 400,
                 constrainedMinOrigin: 0,
                 tolerance: 0.5,
-                decelerationRate: plan.momentum.decelerationRate
+                decelerationRate: try XCTUnwrap(plan.momentum).decelerationRate
             )
             let label = "x0=\(c.x0) v=\(c.v) moved=\(c.moved) maxY=\(c.newMaxY)"
             XCTAssertEqual(moved.anchorTime, plan.anchorTime, label)
@@ -479,7 +479,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
         let plan = try XCTUnwrap(motion.glide.plan)
         XCTAssertEqual(plan.anchor, pulled)
-        XCTAssertEqual(plan.momentum.initialVelocity, 0)
+        XCTAssertEqual(Double(plan.initialVelocity), 0)
         var worst: CGFloat = 0
         for _ in 0..<200 {
             advance(view)

@@ -2,7 +2,135 @@
 import LoomPlatform
 import LoomCore
 
+public struct LoomTouchScrollConfiguration {
+    public var decelerationRate: UIScrollView.DecelerationRate
+
+    public init(decelerationRate: UIScrollView.DecelerationRate = .normal) {
+        self.decelerationRate = decelerationRate
+    }
+
+    var rate: CGFloat {
+        let rate = decelerationRate.rawValue
+        return (0.001...0.9999).contains(rate) ? rate : UIScrollView.DecelerationRate.normal.rawValue
+    }
+}
+
+struct LoomTouchScrollPanSample {
+    let translation: CGPoint
+    let velocity: CGPoint
+    let time: CFTimeInterval
+}
+
 extension LoomLayerScrollMotion {
+    func beginTouchTracking(_ e: Element, at time: CFTimeInterval) {
+        let state = state(e)
+        state.touchRelease.beginTouchTracking(at: time)
+        state.touchTrackingBegan = true
+    }
+
+    func endTouchTracking(_ e: Element) {
+        state(e).touchTrackingBegan = false
+    }
+
+    func resetTouchTracking(_ state: State?) {
+        state?.touchTrackingBegan = false
+        state?.touchDrag = nil
+        state?.touchRelease.resetStreakAfterDeceleration()
+    }
+
+    func noteTouchGlideProgress(_ e: Element, plan: LoomGlidePlan, at time: CFTimeInterval) {
+        if plan.touchFlight != nil, plan.isBouncing(at: time) || time >= plan.finish {
+            state(e).touchRelease.resetStreakAfterDeceleration()
+        }
+    }
+
+    func refreshTouchGlideEdges(_ e: Element, at time: CFTimeInterval) {
+        guard let plan = glide.plan, plan.touchFlight != nil,
+              let refreshed = plan.replacingTouchEdges(at: time, top: bounces(e, top: true), bottom: bounces(e, top: false)) else { return }
+        glide.plan = refreshed
+        glide.issued = false
+        glide.reason = "touch-edge"
+    }
+
+    func touchGestureStep(_ e: Element, _ state: State, phase: LoomInputEvent.Phase) -> Bool {
+        guard let view, let currentSample = view.touchScrollPanSample,
+              let configuration = view.touchScrollConfiguration?(e) else { return false }
+        let sample = phase == .began ? view.touchScrollPanStart ?? currentSample : currentSample
+        view.touchScrollPanOwnsScroll = true
+        if phase == .mayBegin || phase == .began || state.touchDrag == nil {
+            latched = e
+            trackpad = nil
+            trackpadElement = nil
+            trackpadDirty = false
+            if let layer = e.renderObject as? ScrollLayer, layer.hasResiduals || layer.revealFrom != nil {
+                view.scrollByUser(e, by: 0)
+            }
+            if !state.touchTrackingBegan {
+                beginTouchTracking(e, at: sample.time)
+            }
+            state.touchRelease.beginGesture()
+            state.touchDrag = LoomTouchScrollDrag(offset: e.scrollOffset.y, maxY: e.maxScrollOffset, height: e.frame.height)
+        }
+        if phase == .mayBegin { return true }
+        if phase == .began { setTracking(true, e, state) }
+        if phase == .began || phase == .changed {
+            state.touchRelease.note(recognizerVelocity: sample.velocity, translation: sample.translation)
+            if let y = state.touchDrag?.move(translation: sample.translation.y, displayed: e.scrollOffset.y,
+                                            maxY: e.maxScrollOffset, height: e.frame.height,
+                                            bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false)) {
+                move(e, to: y)
+            }
+        }
+        if phase == .ended || phase == .cancelled {
+            let completed = phase == .ended
+            let outcome = completed ? state.touchRelease.release(recognizerVelocity: sample.velocity, at: sample.time) : .stop
+            if !completed { state.touchRelease.resetStreakAfterDeceleration() }
+            endTouchTracking(e)
+            state.touchDrag = nil
+            setTracking(false, e, state)
+            releaseTouch(e, state, rate: configuration.rate, outcome: outcome, completed: completed)
+        }
+        return true
+    }
+
+    private func releaseTouch(_ e: Element, _ state: State, rate: CGFloat, outcome: LoomTouchReleaseDecision.Outcome, completed: Bool) {
+        guard let view, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else {
+            scheduleLiveEnd(state, e)
+            return
+        }
+        let velocity: CGFloat
+        let scale: CGFloat
+        switch outcome {
+        case let .decelerate(release, vScale):
+            velocity = release.y
+            scale = vScale
+        case .stop:
+            velocity = 0
+            scale = 1
+        }
+        let time = glide.now?() ?? CACurrentMediaTime()
+        let offset = e.scrollOffset.y
+        var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
+                                 maxY: e.maxScrollOffset, clipHeight: e.frame.height, bounceTop: bounces(e, top: true),
+                                 bounceBottom: bounces(e, top: false), scale: layer.contentsScale, frames: glideFrames(at: time))
+        if completed, let resolveTarget = view.targetForScrollRelease {
+            let projection = LoomTouchProjection.target(offset: offset, velocity: velocity, lnRate: log(rate), vScale: scale)
+            let projected = min(max(0, projection), e.maxScrollOffset)
+            if let target = resolveTarget(e, velocity * 1000, projected), target.isFinite, e.rendered {
+                plan = plan.settling(at: target)
+            }
+        }
+        if !e.rendered || e.renderObject as? ScrollLayer !== layer {
+            scheduleLiveEnd(state, e)
+            return
+        }
+        if !startGlide(plan, for: e, on: layer) {
+            move(e, to: plan.rest)
+            state.touchRelease.resetStreakAfterDeceleration()
+            scheduleLiveEnd(state, e)
+        }
+    }
+
     func releaseTargetPlan(_ e: Element, _ layer: ScrollLayer, at time: CFTimeInterval, from offset: CGFloat, seed: CGFloat) -> LoomGlidePlan? {
         guard let view, let resolveTarget = view.targetForScrollRelease else { return nil }
         let velocity = view.touchScrollReleaseVelocityY.flatMap { $0.isFinite ? $0 : nil } ?? seed

@@ -34,6 +34,11 @@ final class LoomLayerScrollMotion {
         weak var element: Element?
         var live = false
         var liveEnd: DispatchWorkItem?
+        #if os(iOS)
+        var touchRelease = LoomTouchReleaseDecision()
+        var touchDrag: LoomTouchScrollDrag?
+        var touchTrackingBegan = false
+        #endif
         init(_ e: Element) { element = e }
     }
 
@@ -155,6 +160,7 @@ final class LoomLayerScrollMotion {
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
         lastInput = CACurrentMediaTime()
+        if touchGestureStep(e, s, phase: phase) { return true }
         let sample = event.loomTrackpadSample
         if phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
@@ -283,6 +289,11 @@ final class LoomLayerScrollMotion {
         view?.notifyLiveScroll(e, started: true)
     }
 
+    func setTracking(_ tracking: Bool, _ e: Element, _ state: State) {
+        self.tracking = tracking
+        if tracking { beginLive(state, e) }
+    }
+
     func endLive(_ s: State, _ e: Element) {
         s.liveEnd?.cancel()
         s.liveEnd = nil
@@ -304,6 +315,7 @@ final class LoomLayerScrollMotion {
 
     func reset(_ e: Element) {
         resetGlide(e)
+        resetTouchTracking(states[ObjectIdentifier(e)])
         if pending?.element === e { pending = nil }
         if trackpadElement === e {
             trackpad = nil

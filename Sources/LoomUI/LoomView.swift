@@ -217,8 +217,17 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     #else
     public var scrollBounces = true
     public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
+    public var touchScrollConfiguration: ((Element) -> LoomTouchScrollConfiguration?)?
+    public var touchPressDelay: TimeInterval = 0.15
     var touchScrollReleaseVelocityY: CGFloat?
     var touchScrollCancelledByHost = false
+    var touchScrollPanSample: LoomTouchScrollPanSample?
+    var touchScrollPanStart: LoomTouchScrollPanSample?
+    var touchScrollTranslation: CGPoint = .zero
+    var touchScrollHysteresis: CGPoint = .zero
+    var touchScrollPanOwnsScroll = false
+    weak var touchScrollTrackingElement: Element?
+    weak var touchScrollBrakedElement: Element?
     let scrollPan = UIPanGestureRecognizer()
     var activeTouch: UITouch?
     var motionStopTouch: UITouch?

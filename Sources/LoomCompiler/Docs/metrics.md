@@ -81,7 +81,7 @@ it reports events, not frames, since the pill animates its own settle. A screen 
 ### Elastic edges
 
 `.elastic("top")` on a vertical `ScrollView` picks the edges that rubber-band: `"both"` (the default, also `true`), `"top"`, `"bottom"` or `"none"` (also `false`). A stretched edge is a real offset (negative above the top, past the end below the bottom), so scroll observers, `.loadMore` and hosted views see it; a pull-to-refresh or a reveal above the list can read it.
-The stretch is `(1 - 1 / (x * 0.55 / d + 1)) * d` of the drag `x` past the edge (`d` the viewport height), momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. A view-wide `LoomView.scrollElasticity = .none` turns it off for every scroll; a short list with `elastic` on still bounces under a trackpad.
+The default resistance uses `(1 - 1 / (x * 0.075 / d + 1)) * d` for raw stretch `x` past the edge and viewport height `d`. In the default path, momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. On iOS, a host can opt a vertical scroll into UIKit touch kinetics with `LoomView.touchScrollConfiguration`. Those direct-touch drags use the same resistance formula with `0.55` and accumulated finger travel. The opt-in also selects UIKit-style deceleration and spring-back. A short list can still stretch on enabled edges. Set `LoomView.scrollElasticity = .none` on macOS or `scrollBounces = false` on iOS to turn bounce off across the view.
 
 ### Grid placement
 

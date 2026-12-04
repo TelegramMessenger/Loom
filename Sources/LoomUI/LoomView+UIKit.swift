@@ -177,6 +177,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             _ = dropHeldPress()
             activeTouch = nil
             motionStopTouch = nil
+            touchScrollBrakedElement = nil
+            finishPhysicalTouchTracking()
         } else {
             backingPropertiesChanged()
         }
@@ -231,8 +233,17 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         }
         let coasting = isCoasting
         stopMomentum()
+        if let touchScrollConfiguration {
+            let held = layerScroll?.glide.plan?.touchFlight != nil ? layerScroll?.glide.element : nil
+            if let scroll = held ?? layerScrollTarget(at: touch.location(in: self), bouncing: scrollBounces),
+               touchScrollConfiguration(scroll) != nil {
+                layerScrollMotion.beginTouchTracking(scroll, at: touch.timestamp)
+                touchScrollTrackingElement = scroll
+            }
+        }
         if coasting {
             let held = layerScroll?.glide.owned == true ? layerScroll?.glide.element : nil
+            if layerScroll?.glide.plan?.touchFlight != nil { touchScrollBrakedElement = held }
             if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
             motionStopTouch = touch
             touchScroll(touch, phase: .mayBegin, scrolling: held)
@@ -242,7 +253,6 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         touchPressBegan(pointerEvent(.leftMouseDown, touch, event))
     }
 
-    static let touchPressDelay: TimeInterval = 0.15
     static let longPressSlop: CGFloat = 10
     static var scheduleTouchPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
@@ -251,9 +261,11 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     func touchPressBegan(_ down: LoomInputEvent) {
         let p = convert(down.locationInWindow, from: nil)
         guard plugins.isEmpty, revealSession == nil, scrollPanBegins(at: p, vertically: true, horizontally: true), !pressTracksPointer(at: p) else { return deliverPress(down) }
+        let delay = touchPressDelay.isFinite ? touchPressDelay : 0.15
+        guard delay > 0 else { return deliverPress(down) }
         let delivery = DispatchWorkItem { [weak self] in self?.releaseHeldPress() }
         heldPress = (down, delivery)
-        LoomView.scheduleTouchPressWork(LoomView.touchPressDelay, delivery)
+        LoomView.scheduleTouchPressWork(delay, delivery)
     }
 
     private func pressTracksPointer(at p: CGPoint) -> Bool {
@@ -314,6 +326,13 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func touchScroll(_ touch: UITouch, phase: LoomInputEvent.Phase, scrolling target: Element?) {
         let event = LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase)
+        if let scroll = touchScrollBrakedElement {
+            let sample = LoomTouchScrollPanSample(translation: .zero, velocity: .zero, time: touch.timestamp)
+            touchScrollPanSample = sample
+            defer { touchScrollPanSample = nil }
+            _ = layerScroll?.wheel(event, at: touch.location(in: self), scrolling: scroll)
+            return
+        }
         _ = layerScroll?.wheel(event, at: touch.location(in: self), scrolling: target)
     }
 
@@ -321,7 +340,14 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         guard let touch = motionStopTouch, touches.contains(touch) else { return false }
         motionStopTouch = nil
         if !scrolled { touchScroll(touch, phase: .cancelled, scrolling: nil) }
+        if !scrolled { finishPhysicalTouchTracking() }
+        touchScrollBrakedElement = nil
         return true
+    }
+
+    private func finishPhysicalTouchTracking() {
+        if let scroll = touchScrollTrackingElement { layerScroll?.endTouchTracking(scroll) }
+        touchScrollTrackingElement = nil
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -338,6 +364,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if liftMotionStop(touches, scrolled: false) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return }
         touchPressEnded(pointerEvent(.leftMouseUp, activeTouch, event))
+        finishPhysicalTouchTracking()
         self.activeTouch = nil
         if activeTouch.type == .direct { endHover() }
     }
@@ -348,6 +375,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if liftMotionStop(touches, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return }
         touchPressCancelled(at: activeTouch.location(in: self))
+        if scrollPan.state != .began && scrollPan.state != .changed { finishPhysicalTouchTracking() }
         self.activeTouch = nil
         if activeTouch.type == .direct { endHover() }
     }
@@ -413,6 +441,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if runtime.scrollHandlers, scrollHandler(at: p) != nil { return true }
         if runtime.hasSwallowsScroll, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return true }
         if vertically, layerScrollTarget(at: p) != nil { return true }
+        if vertically, let touchScrollConfiguration, let target = layerScrollTarget(at: p, bouncing: scrollBounces),
+           touchScrollConfiguration(target) != nil { return true }
         guard horizontally else { return false }
         return horizontalScroll(at: p) != nil || revealElement(at: p) != nil
             || hit(runtime.root, p, { $0.style.onSwipe != nil || ($0.kind == .hscroll && $0.style.pager) }) != nil
@@ -455,19 +485,43 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let phase = pan.state.loomPhase
         if phase == .began {
             touchScrollCancelledByHost = false
+            touchScrollPanOwnsScroll = false
             stopMomentum()
         } else if touchScrollCancelledByHost {
             return
         }
-        let delta = phase == .began ? .zero : pan.translation(in: self)
+        let translation = pan.translation(in: self)
+        let touchVelocity = touchScrollConfiguration.map { _ in pan.velocity(in: self) }
+        let delta = phase == .began ? .zero : translation
         pan.setTranslation(.zero, in: self)
         let location = pan.location(in: nil)
         let coasts = phase == .ended && !settlesWithoutMomentum
         let feedsLayerScroll = layerScroll?.tracking == true
         touchScrollReleaseVelocityY = phase == .ended ? -pan.velocity(in: self).y : nil
-        defer { touchScrollReleaseVelocityY = nil }
-        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
-        if coasts { startMomentum(pan.velocity(in: self), at: location, scrollsContent: !feedsLayerScroll) }
+        let time = touchVelocity == nil ? ProcessInfo.processInfo.systemUptime : layerScroll?.glide.now?() ?? ProcessInfo.processInfo.systemUptime
+        if let touchVelocity {
+            if phase == .began {
+                touchScrollTranslation = .zero
+                touchScrollHysteresis = CGPoint(x: copysign(min(abs(translation.x), 10), translation.x),
+                                                y: copysign(min(abs(translation.y), 10), translation.y))
+            }
+            touchScrollTranslation.x += translation.x
+            touchScrollTranslation.y += translation.y
+            let travel = CGPoint(x: touchScrollTranslation.x - touchScrollHysteresis.x, y: touchScrollTranslation.y - touchScrollHysteresis.y)
+            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time)
+            touchScrollPanSample = sample
+            if phase == .began { touchScrollPanStart = sample }
+        }
+        defer {
+            touchScrollReleaseVelocityY = nil
+            touchScrollPanSample = nil
+            if phase == .ended || phase == .cancelled {
+                touchScrollPanStart = nil
+                finishPhysicalTouchTracking()
+            }
+        }
+        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: time, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
+        if coasts && !touchScrollPanOwnsScroll { startMomentum(pan.velocity(in: self), at: location, scrollsContent: !feedsLayerScroll) }
     }
 
     public func cancelUserScroll(in scroll: Element) {

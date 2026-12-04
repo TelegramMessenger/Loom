@@ -5,6 +5,7 @@ extension LoomLayerScrollMotion {
     func absorbSystemMomentum(_ event: LoomInputEvent) -> Bool {
         let momentum = event.momentumPhase
         guard event.phase.isEmpty, !momentum.isEmpty else { return false }
+        if glide.plan?.touchFlight != nil { return true }
         if LoomLayerScrolling.logsMomentum {
             NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.scrollingDeltaY), momentum.rawValue, glide.owned ? 1 : 0)
         }
@@ -76,7 +77,7 @@ extension LoomLayerScrollMotion {
         move(e, to: clamped)
     }
 
-    private func move(_ e: Element, to y: CGFloat) {
+    func move(_ e: Element, to y: CGFloat) {
         guard let view else { return }
         let before = e.scrollOffset.y
         guard y != before else { return }
@@ -106,14 +107,21 @@ extension LoomLayerScrollMotion {
 
     @discardableResult
     func startPhysicsGlide(_ e: Element, velocity v: CGFloat, completedRelease: Bool = false) -> Bool {
-        guard let view, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
+        guard view != nil, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
         let targetPlan = completedRelease ? releaseTargetPlan(e, layer, at: glide.now?() ?? CACurrentMediaTime(), from: e.scrollOffset.y, seed: v) : nil
         guard targetPlan != nil || v != 0 || e.overscrollY != 0 else { return false }
         if glide.owned { stopGlide(touching: true, reason: "release") }
         let t = targetPlan?.anchorTime ?? glide.now?() ?? CACurrentMediaTime()
         let model = e.scrollOffset.y
         let plan = targetPlan ?? glidePlan(e, layer, at: t, from: model, velocity: v)
-        guard plan.finish > t else { return false }
+        return startGlide(plan, for: e, on: layer)
+    }
+
+    @discardableResult
+    func startGlide(_ plan: LoomGlidePlan, for e: Element, on layer: ScrollLayer) -> Bool {
+        guard let view, plan.finish > plan.anchorTime else { return false }
+        let t = plan.anchorTime
+        let model = e.scrollOffset.y
         glide.release()
         glide.element = e
         glide.owned = true
@@ -129,7 +137,7 @@ extension LoomLayerScrollMotion {
         gliding = true
         lastInput = CACurrentMediaTime()
         if LoomGlideTrace.enabled {
-            LoomGlideTrace.log("physics v=\(String(format: "%.1f", plan.momentum.initialVelocity)) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
+            LoomGlideTrace.log("physics v=\(String(format: "%.1f", plan.initialVelocity)) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
         }
         LoomFrameCommit.frame(bracket: true) { _ = tickGlide() }
         startFrames()

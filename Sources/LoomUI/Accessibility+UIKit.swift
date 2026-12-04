@@ -112,6 +112,9 @@ extension LoomAccessibilityElement {
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get {
             var actions = (customActions ?? []) + linkActions
+            if let view, let element, view.revealSession?.element === element {
+                actions += view.revealAccessibilityActions(for: element, excluding: Set(actions.map(\.name)))
+            }
             if allows(.showMenu), let view {
                 actions.append(UIAccessibilityCustomAction(name: view.localizedAction("VoiceOver.Common.ShowMenu", "Show Menu"), handler: { [weak self] in self?.showMenu() ?? false }))
             }

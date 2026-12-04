@@ -64,6 +64,38 @@ final class TouchTests: XCTestCase {
         XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
     }
 
+    func testZeroDelayDeliversThePressBeforePanCancellation() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "row")
+        host.view.touchPressDelay = 0
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertEqual(host.view.pressed?.style.id, "row")
+        XCTAssertTrue(scheduled.isEmpty)
+        host.view.touchPressCancelled(at: p)
+        host.view.updateNow()
+        XCTAssertNil(host.view.pressed)
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 0)
+    }
+
+    func testAnEightyMillisecondDelayBelongsOnlyToItsView() throws {
+        let host = try LoomHost(Self.list)
+        let other = try LoomHost(Self.list)
+        let p = try center(host, "row")
+        host.view.touchPressDelay = 0.08
+        LoomView.scheduleTouchPressWork = { [unowned self] delay, item in
+            XCTAssertEqual(delay, 0.08)
+            self.scheduled.append(item)
+        }
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertNil(host.view.pressed)
+        XCTAssertEqual(scheduled.count, 1)
+        host.view.touchPressEnded(host.event(.leftMouseUp, at: p))
+        host.view.updateNow()
+        XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 1)
+        XCTAssertEqual(other.view.touchPressDelay, 0.15)
+    }
+
     func testAScrollThatStartsOnARowNeitherPressesNorActivatesIt() throws {
         let host = try LoomHost(Self.list)
         let p = try center(host, "row")

@@ -1308,6 +1308,17 @@ extension LoomView {
 
     @discardableResult func beginReveal(_ e: Element, direction: CGFloat) -> Bool {
         let now = CACurrentMediaTime()
+        guard let s = prepareRevealSession(e, direction: direction, at: now) else { return false }
+        s.completion = nil
+        s.tracking = true
+        s.motion.begin(highlightAlpha: 0)
+        s.samples = []
+        s.lastTranslation = 0
+        updateReveal(translation: 0)
+        return true
+    }
+
+    func prepareRevealSession(_ e: Element, direction: CGFloat, at now: CFTimeInterval) -> LoomSwipeSession? {
         let row = e.renderObject as? CALayer
         if let s = revealSession, s.element !== e || s.row !== row {
             revealSession = nil
@@ -1317,7 +1328,7 @@ extension LoomView {
             revealSession = closingReveals.remove(at: i)
         }
         if let s = revealSession {
-            guard s.motion.state != .filling, !s.delivering, !s.closingAfterOptionsUpdate else { return false }
+            guard s.motion.state != .filling, !s.delivering, !s.closingAfterOptionsUpdate else { return nil }
             s.catchUp(to: now)
             let moving = abs(s.motion.body.value) >= 0.1 || abs(s.motion.body.velocity) >= 5
             if !moving && (direction > 0 ? 1 : -1) != s.direction {
@@ -1325,25 +1336,18 @@ extension LoomView {
             }
         }
         if revealSession == nil {
-            guard let row = e.renderObject as? CALayer, row.superlayer != nil else { return false }
-            guard case let .record(rec) = e.style.reveal else { return false }
+            guard let row = e.renderObject as? CALayer, row.superlayer != nil else { return nil }
+            guard case let .record(rec) = e.style.reveal else { return nil }
             let lists = LoomSwipeOptionLists(rec)
             let r = lists.options(direction: direction, theme: theme)
-            guard !r.isEmpty else { return false }
+            guard !r.isEmpty else { return nil }
             let theme = self.theme
             let surface = rec["surface"].flatMap { ColorRef($0) }.flatMap { theme.colorOrNil($0) }.map { ($0, CGFloat(rec["surfaceRadius"]?.asDouble ?? 14), CGFloat(rec["surfaceInset"]?.asDouble ?? 3)) }
             let session = LoomSwipeSession(element: e, row: row, direction: direction > 0 ? 1 : -1, optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.backingScaleFactor ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }
-        guard let s = revealSession else { return false }
-        s.completion = nil
-        s.tracking = true
-        s.motion.begin(highlightAlpha: 0)
-        s.samples = []
-        s.lastTranslation = 0
-        updateReveal(translation: 0)
-        return true
+        return revealSession
     }
 
     public func updateReveal(translation: CGFloat, velocity: CGFloat? = nil) {
@@ -1464,7 +1468,7 @@ extension LoomView {
         closingReveals.removeAll { $0 === s }
     }
 
-    @discardableResult private func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption) -> Bool {
+    @discardableResult func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption) -> Bool {
         guard !s.delivering, !s.closingAfterOptionsUpdate, s.motion.state != .filling, let e = s.element else { return false }
         s.delivering = true
         if option.fill {
