@@ -3,7 +3,7 @@ import LoomPlatform
 
 extension LoomSpriteView {
     var windowVisible: Bool {
-        window?.windowScene?.isInForeground == true
+        window.map(LoomFrameClock.shows) ?? false
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -13,7 +13,7 @@ extension LoomSpriteView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if let scene = window?.windowScene { observeVisibility([UIScene.didEnterBackgroundNotification, UIScene.didActivateNotification], of: scene) }
+        if let w = window { observeVisibility(LoomFrameClock.visibilityNotifications(of: w)) }
         refreshPause()
     }
 

@@ -24,8 +24,8 @@ final class LoomSpriteView: SKView {
         observers = []
     }
 
-    func observeVisibility(_ names: [Notification.Name], of object: AnyObject) {
-        observers = names.map { name in
+    func observeVisibility(_ notifications: [(Notification.Name, AnyObject?)]) {
+        observers = notifications.map { name, object in
             NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 self?.refreshPause()
             }

@@ -2,8 +2,9 @@
 import LoomPlatform
 
 extension LoomFrameClock {
-    static func visibilityNotifications(of window: UIWindow) -> [(Notification.Name, AnyObject?)] {
-        [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification, UIScene.didDisconnectNotification].map { ($0, window.windowScene) }
+    static func visibilityNotifications(of window: UIWindow?) -> [(Notification.Name, AnyObject?)] {
+        let scene = [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification, UIScene.didDisconnectNotification].map { ($0, window?.windowScene as AnyObject?) }
+        return scene + [UIWindow.didBecomeVisibleNotification, UIWindow.didBecomeHiddenNotification].map { ($0, window as AnyObject?) }
     }
 
     static func shows(_ window: UIWindow) -> Bool {

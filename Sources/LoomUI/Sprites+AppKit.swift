@@ -11,7 +11,7 @@ extension LoomSpriteView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let w = window { observeVisibility([NSWindow.didChangeOcclusionStateNotification], of: w) }
+        if let w = window { observeVisibility([(NSWindow.didChangeOcclusionStateNotification, w)]) }
         refreshPause()
     }
 

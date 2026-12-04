@@ -11,10 +11,10 @@ extension LoomShaderState {
 }
 
 extension LoomShaderTicker {
-    static let visibilityNotifications = [UIScene.didActivateNotification, UIWindow.didBecomeVisibleNotification]
+    static let visibilityNotifications = LoomFrameClock.visibilityNotifications(of: nil).map { $0.0 }
 
     static func isOnScreen(_ window: UIWindow) -> Bool {
-        !window.isHidden && window.windowScene?.isInForeground == true
+        LoomFrameClock.shows(window)
     }
 
     func start() {
