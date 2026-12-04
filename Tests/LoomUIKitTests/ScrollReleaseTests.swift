@@ -13,6 +13,133 @@ final class ScrollReleaseTests: XCTestCase {
     }.frame(width: 300, height: 400).id("list")
     """
 
+    func testDefaultGlideCallbackReportsTrackRemovalAtNaturalRest() throws {
+        let host = try LoomHost(Self.document)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let motion = view.layerScrollMotion
+        var now = 100.0
+        motion.glide.now = { now }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        XCTAssertFalse(view.reportsGlidePlansOnly)
+        var isGliding: [Bool] = []
+        view.onGlidePath = { [weak view] element in isGliding.append(view?.glidePath(of: element) != nil) }
+        let plan = try XCTUnwrap(performRelease(host, scroll, offset: 120, velocity: 900))
+        XCTAssertEqual(isGliding, [true])
+
+        now = plan.finish + 0.01
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(isGliding, [true, false])
+        XCTAssertNil(view.glidePlan(of: scroll))
+    }
+
+    func testReleasePlanIsPublishedOnceAcrossLookaheadAndRevisedOnRetargetAndBrake() throws {
+        let host = try LoomHost("""
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(0, 160) key row { Rect().frame(height: 60).fillWidth() }
+            }
+        }.fillWidth().fillHeight().id("list")
+        """)
+        let view = host.view
+        view.runtime.rowHeightHint = { _, _ in 60 }
+        view.updateNow()
+        view.reportsGlidePlansOnly = true
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let motion = view.layerScrollMotion
+        var now = 100.0
+        motion.glide.now = { now }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        var reports: [LoomGlidePlanPath] = []
+        view.onGlidePath = { [weak view] element in
+            guard let path = view?.glidePlan(of: element) else { return XCTFail("Missing reported plan") }
+            reports.append(path)
+        }
+
+        let plan = try XCTUnwrap(performRelease(host, scroll, offset: scroll.maxScrollOffset - 820, velocity: 2400))
+        let release = try XCTUnwrap(reports.first)
+        XCTAssertEqual(release.kind, .release)
+        XCTAssertEqual(release.offsets.last, plan.rest)
+        let initialTrackEnd = try XCTUnwrap(view.glidePath(of: scroll)?.times.last)
+        XCTAssertGreaterThan(try XCTUnwrap(release.times.last), initialTrackEnd)
+        let issueCount = view.glideIssues
+        for elapsed in [0.05, 0.13, 0.23] {
+            now = plan.anchorTime + elapsed
+            XCTAssertTrue(motion.tickGlide())
+        }
+        XCTAssertGreaterThan(view.glideIssues, issueCount + 1)
+        XCTAssertEqual(reports.map(\.id), [release.id])
+        XCTAssertEqual(view.glidePlan(of: scroll)?.times, release.times)
+
+        view.scrollBounces = false
+        now += 0.02
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(reports.map(\.kind), [.release, .retarget])
+        let retarget = try XCTUnwrap(reports.last)
+        XCTAssertNotEqual(retarget.id, release.id)
+        XCTAssertEqual(retarget.offsets.last, motion.glide.plan?.rest)
+
+        motion.stopGlide(touching: true)
+        XCTAssertEqual(reports.map(\.kind), [.release, .retarget, .brake])
+        let brake = try XCTUnwrap(reports.last)
+        XCTAssertNotEqual(brake.id, retarget.id)
+        XCTAssertEqual(brake.offsets, [scroll.scrollOffset.y])
+        XCTAssertEqual(brake.times.count, 1)
+        XCTAssertNil(view.glidePath(of: scroll))
+    }
+
+    func testKeyedInsertionAboveTheViewportRepublishesTheShiftedGlide() throws {
+        let host = try LoomHost("""
+        state rows = range(0, 160)
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row { Rect().frame(height: 60).fillWidth() }
+            }
+        }.fillWidth().fillHeight().id("list")
+        """)
+        let view = host.view
+        view.runtime.rowHeightHint = { _, _ in 60 }
+        view.reportsGlidePlansOnly = true
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        var now = 100.0
+        motion.glide.now = { now }
+        var reports: [LoomGlidePlanPath] = []
+        view.onGlidePath = { [weak view] element in
+            guard let path = view?.glidePlan(of: element) else { return XCTFail("Missing reported plan") }
+            reports.append(path)
+        }
+        let plan = try XCTUnwrap(performRelease(host, scroll, offset: 540, velocity: 1600))
+        now = plan.anchorTime + 0.17
+        XCTAssertTrue(motion.tickGlide())
+        let release = try XCTUnwrap(view.glidePlan(of: scroll))
+        let before = scroll.scrollOffset.y
+        let maximum = scroll.maxScrollOffset
+        let pixel = 1 / max(1, layer.contentsScale)
+
+        view.runtime.setKeyedListSnapshot("rows", .list((-1..<159).map(Value.int)))
+        view.updateNow()
+
+        XCTAssertEqual(scroll.maxScrollOffset, maximum, accuracy: pixel)
+        XCTAssertEqual(scroll.scrollOffset.y, before + 60, accuracy: pixel)
+        XCTAssertEqual(reports.map(\.kind), [.release, .retarget])
+        let shifted = try XCTUnwrap(view.glidePlan(of: scroll))
+        XCTAssertNotEqual(shifted.id, release.id)
+        XCTAssertEqual(reports.last?.id, shifted.id)
+        let running = try XCTUnwrap(motion.glide.plan)
+        XCTAssertEqual(running.rest, plan.rest + 60, accuracy: pixel)
+        XCTAssertEqual(shifted.offsets.dropFirst(), running.samples(from: now).offsets.dropFirst())
+        let track = try XCTUnwrap(layer.glideTrack)
+        let start = try XCTUnwrap(shifted.times.first)
+        let presented = track.offset(at: start) + track.position - layer.content.position.y
+        XCTAssertEqual(try XCTUnwrap(shifted.offsets.first), presented, accuracy: pixel)
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(reports.map(\.id), [release.id, shifted.id])
+    }
+
     func testTouchReleaseGlidesToTheHostTarget() throws {
         let host = try LoomHost(Self.document)
         let scroll = try XCTUnwrap(host.view.element(id: "list"))

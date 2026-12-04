@@ -264,6 +264,58 @@ final class ProgrammaticScrollTests: XCTestCase {
     }
 
     @MainActor
+    func testRecognizerBrakesAtThePresentedKeyframeWhenTheModelHasNotTicked() async throws {
+        let host = try LoomHost("""
+        ScrollView { Rect().frame(height: 2400).fillWidth() }.fillWidth().fillHeight().id("list")
+        """)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        let releaseTime = CACurrentMediaTime()
+        motion.glide.now = { releaseTime }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(catchesMotionOnTouchDown: true) }
+        view.scroll(scroll, toOffset: 120, animated: false)
+        let velocity = CGPoint(x: 0, y: -1000)
+        XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: CGPoint(x: 0, y: -20), timestamp: releaseTime, velocity: velocity))
+        XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .ended, translation: CGPoint(x: 0, y: -20), timestamp: releaseTime, velocity: velocity))
+        let track = try XCTUnwrap(layer.glideTrack)
+        let presentedTime = layer.content.convertTime(releaseTime + 0.18, from: nil)
+        let expected = track.offset(at: presentedTime) + track.position - layer.content.position.y
+        let staleModel = scroll.scrollOffset.y
+        let pixel = 1 / max(1, layer.contentsScale)
+        XCTAssertGreaterThan(abs(expected - staleModel), 10)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.content.speed = 0
+        layer.content.timeOffset = presentedTime
+        CATransaction.commit()
+        CATransaction.flush()
+        waitUntil { layer.presentedGlideOffset.map { abs($0 - expected) <= pixel } == true }
+        XCTAssertEqual(scroll.scrollOffset.y, staleModel, accuracy: pixel)
+
+        let point = CGPoint(x: 96, y: 72)
+        let touch = ScriptedTouch(pointInWindow: view.convert(point, to: nil))
+        touch.time = releaseTime
+        var catches: [CGPoint] = []
+        view.onTouchCatch = { catches.append($0) }
+        motion.glide.now = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.content.speed = 1
+        layer.content.timeOffset = 0
+        view.scrollPan.noteTouchDown(touch)
+        CATransaction.commit()
+        XCTAssertEqual(scroll.scrollOffset.y, expected, accuracy: pixel)
+        XCTAssertFalse(motion.glide.owned)
+        XCTAssertEqual(catches, [point])
+        view.beginTouchContact(touch)
+        XCTAssertEqual(catches, [point])
+        view.scrollPan.noteTouchUp(touch, scrolled: false)
+        XCTAssertFalse(view.lastTouchCaughtMovingContent)
+    }
+
+    @MainActor
     func testTouchCatchStopsProgrammaticScrollWithoutPressingTheRow() async throws {
         let host = try LoomHost("""
         state taps = 0

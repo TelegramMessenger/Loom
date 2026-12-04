@@ -2441,6 +2441,7 @@ final class ScrollLayer: LoomLayer {
     var revealFrom: CGPoint?
     var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
+    var glidePlanPublication: LoomGlidePlanPublication?
     var glideChanged: (() -> Void)?
     var trackingBlend: LoomTrackingBlend?
     var glidePins: [CALayer] = []

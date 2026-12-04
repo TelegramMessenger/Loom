@@ -8,24 +8,29 @@ final class ThemeImagesTests: XCTestCase {
     private final class Provider {
         private let lock = NSLock()
         private var images: [String: CGImage] = [:]
-        private(set) var calls: [String] = []
-        private(set) var mainCalls: [String] = []
+        private var recordedCalls: [String] = []
+        private var recordedMainCalls: [String] = []
         private var running = 0
-        private(set) var overlapped = false
-        var delay: TimeInterval = 0
-        var beforeGenerate: ((String) -> Void)?
+        private var didOverlap = false
+        private var beforeGenerate: ((String) -> Void)?
+
+        var calls: [String] { lock.withLock { recordedCalls } }
+        var mainCalls: [String] { lock.withLock { recordedMainCalls } }
+        var overlapped: Bool { lock.withLock { didOverlap } }
+
+        func setGenerationHook(_ hook: @escaping (String) -> Void) {
+            lock.withLock { beforeGenerate = hook }
+        }
 
         func make(_ name: String) -> CGImage? {
             lock.lock()
-            calls.append(name)
-            if Thread.isMainThread { mainCalls.append(name) }
+            recordedCalls.append(name)
+            if Thread.isMainThread { recordedMainCalls.append(name) }
             running += 1
-            if running > 1 { overlapped = true }
+            if running > 1 { didOverlap = true }
             let hook = beforeGenerate
-            let wait = delay
             lock.unlock()
             hook?(name)
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
             lock.lock()
             defer {
                 running -= 1
@@ -104,7 +109,6 @@ final class ThemeImagesTests: XCTestCase {
 
     func testPrefetchedLayoutMatchesTheSynchronousOne() throws {
         let direct = Provider()
-        direct.delay = 0
         var plain = LoomTheme.light
         plain.images = direct.make
         let expected = imageLayers(try view(plain)).map { $0.0 }
@@ -149,7 +153,7 @@ final class ThemeImagesTests: XCTestCase {
         let store = LoomThemeImages(provider.make)
         let names = (0..<20).map { "icon.q\($0)" }
         let startedFirst = DispatchSemaphore(value: 0)
-        provider.beforeGenerate = { [weak store] name in
+        provider.setGenerationHook { [weak store] name in
             guard name == names[0] else { return }
             startedFirst.signal()
             _ = store?.waitForVisibleWaiter()

@@ -132,6 +132,7 @@ extension LoomLayerScrollMotion {
         glide.lastMaxY = e.maxScrollOffset
         glide.issued = false
         glide.plan = plan
+        glide.pendingPlanKind = .release
         glide.continuesStepping = continuesStepping
         if continuesStepping != nil {
             layer.dropTrackingBlend()

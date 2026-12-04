@@ -193,6 +193,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
     public var shouldScroll: ((LoomInputEvent) -> Bool)?
     public var onGlidePath: ((Element) -> Void)?
+    public var reportsGlidePlansOnly = false
     public var nativeParagraphAttributedText: NSAttributedString?
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphAttributedText != nil }
     private var scrollLatched = false

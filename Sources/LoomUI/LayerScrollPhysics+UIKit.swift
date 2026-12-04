@@ -65,6 +65,7 @@ extension LoomLayerScrollMotion {
         guard let plan = glide.plan, plan.touchFlight != nil,
               let refreshed = plan.replacingTouchEdges(at: time, top: bounces(e, top: true), bottom: bounces(e, top: false)) else { return }
         glide.plan = refreshed
+        glide.noteRetarget()
         glide.issued = false
         glide.reason = "touch-edge"
     }

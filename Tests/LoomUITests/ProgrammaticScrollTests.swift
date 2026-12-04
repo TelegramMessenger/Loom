@@ -10,6 +10,65 @@ final class ProgrammaticScrollTests: XCTestCase {
         func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
     }
 
+    func testOptedInPlanReportsCoalesceLookaheadAndDefaultReportsKeepTheirCadence() throws {
+        let source = """
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(0, 160) key row { Rect().frame(height: 60).fillWidth() }
+            }
+        }.fillWidth().fillHeight().id("list")
+        """
+        for plansOnly in [false, true] {
+            let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+            view.runtime.rowHeightHint = { _, _ in 60 }
+            view.updateNow()
+            XCTAssertFalse(view.reportsGlidePlansOnly)
+            view.reportsGlidePlansOnly = plansOnly
+            let scroll = try XCTUnwrap(view.element(id: "list"))
+            let motion = view.layerScrollMotion
+            var now = 100.0
+            motion.glide.now = { now }
+            var reports = 0
+            var paths: [LoomGlidePlanPath] = []
+            view.onGlidePath = { [weak view] element in
+                reports += 1
+                if plansOnly, let path = view?.glidePlan(of: element) { paths.append(path) }
+            }
+            view.scroll(scroll, toOffset: 120, animated: false)
+            XCTAssertTrue(motion.startPhysicsGlide(scroll, velocity: 2400))
+            let release = try XCTUnwrap(view.glidePlan(of: scroll))
+            XCTAssertEqual(release.kind, .release)
+            XCTAssertEqual(release.offsets.last, motion.glide.plan?.rest)
+            let issueCount = view.glideIssues
+            for elapsed in [0.05, 0.13, 0.23] {
+                now = 100 + elapsed
+                XCTAssertTrue(motion.tickGlide())
+            }
+            XCTAssertGreaterThan(view.glideIssues, issueCount + 1)
+            XCTAssertEqual(view.glidePlan(of: scroll)?.id, release.id)
+            if plansOnly {
+                XCTAssertEqual(reports, 1)
+                XCTAssertEqual(paths.map(\.id), [release.id])
+            } else {
+                XCTAssertEqual(reports, view.glideIssues)
+            }
+            motion.stopGlide(touching: true)
+            let brake = try XCTUnwrap(view.glidePlan(of: scroll))
+            XCTAssertEqual(brake.kind, .brake)
+            XCTAssertNotEqual(brake.id, release.id)
+            XCTAssertEqual(brake.offsets, [scroll.scrollOffset.y])
+            if plansOnly {
+                XCTAssertEqual(paths.map(\.kind), [.release, .brake])
+                XCTAssertTrue(motion.startPhysicsGlide(scroll, velocity: 1000))
+                let next = try XCTUnwrap(motion.glide.plan)
+                now = next.finish + 0.01
+                XCTAssertTrue(motion.tickGlide())
+                XCTAssertEqual(paths.map(\.kind), [.release, .brake, .release])
+                XCTAssertNil(view.glidePlan(of: scroll))
+            }
+        }
+    }
+
     func testSuppliedPositionAnimationCommitsTheModelAndCancelsOnce() throws {
         let view = LoomView(document: try LoomCompiler.compile("""
         ScrollView { Media("picture").frame(height: 1500).fillWidth() }.fillWidth().fillHeight().id("list")
