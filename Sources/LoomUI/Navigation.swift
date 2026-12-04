@@ -125,7 +125,11 @@ public final class LoomNavigationView: LoomPlatformView {
 
     private(set) var pageViews: [Page] = []
     var swipe: Swipe?
+    #if os(macOS)
     var monitor: Any?
+    #else
+    var swipePan: UIPanGestureRecognizer?
+    #endif
     private var moving = 0
 
     public var pages: [LoomPlatformView] { pageViews.map(\.content) }

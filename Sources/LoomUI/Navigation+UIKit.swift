@@ -14,10 +14,10 @@ extension LoomNavigationView {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, monitor == nil else { return }
+        guard window != nil, swipePan == nil else { return }
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
         addGestureRecognizer(pan)
-        monitor = pan
+        swipePan = pan
     }
 
     public override func layoutSubviews() {
@@ -26,7 +26,7 @@ extension LoomNavigationView {
     }
 
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === monitor as AnyObject? else {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === swipePan else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
         let velocity = pan.velocity(in: self)
@@ -36,10 +36,10 @@ extension LoomNavigationView {
     }
 
     func removeSwipeMonitor() {
-        if let pan = monitor as? UIGestureRecognizer {
-            removeGestureRecognizer(pan)
+        if let swipePan {
+            removeGestureRecognizer(swipePan)
+            self.swipePan = nil
         }
-        monitor = nil
     }
 
     @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {

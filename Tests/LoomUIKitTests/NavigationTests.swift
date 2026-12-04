@@ -42,12 +42,12 @@ final class NavigationTests: XCTestCase {
     }
 
     private func scriptedPan(on nav: LoomNavigationView) throws -> ScriptedPan {
-        let installed = try XCTUnwrap(nav.monitor as? UIPanGestureRecognizer)
+        let installed = try XCTUnwrap(nav.swipePan)
         XCTAssertTrue(installed.view === nav)
         nav.removeSwipeMonitor()
         let pan = ScriptedPan()
         nav.addGestureRecognizer(pan)
-        nav.monitor = pan
+        nav.swipePan = pan
         return pan
     }
 
