@@ -69,6 +69,17 @@ final class LoomPanMomentum {
     }
 }
 
+extension UIGestureRecognizer.State {
+    var loomPhase: LoomInputEvent.Phase {
+        switch self {
+        case .began: return .began
+        case .changed: return .changed
+        case .ended: return .ended
+        default: return .cancelled
+        }
+    }
+}
+
 struct LoomKeyRepeat {
     let key: LoomInputEvent
     var modifierFlags: LoomInputEvent.ModifierFlags
@@ -437,17 +448,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         return zooms == 2 || (zooms == 1 && pair.contains { $0 === scrollPan } && runtime.pinchHandlers)
     }
 
-    private func phase(of recognizer: UIGestureRecognizer) -> LoomInputEvent.Phase {
-        switch recognizer.state {
-        case .began: return .began
-        case .changed: return .changed
-        case .ended: return .ended
-        default: return .cancelled
-        }
-    }
-
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
-        let phase = phase(of: pan)
+        let phase = pan.state.loomPhase
         if phase == .began { stopMomentum() }
         let delta = phase == .began ? .zero : pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
@@ -502,13 +504,13 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-        let event = LoomInputEvent(type: .magnify, locationInWindow: pinch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase(of: pinch), magnification: pinch.scale - 1)
+        let event = LoomInputEvent(type: .magnify, locationInWindow: pinch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pinch.state.loomPhase, magnification: pinch.scale - 1)
         pinch.scale = 1
         _ = magnifyGesture(with: event)
     }
 
     @objc private func rotated(_ rotation: UIRotationGestureRecognizer) {
-        let event = LoomInputEvent(type: .rotate, locationInWindow: rotation.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase(of: rotation), rotation: Float(-rotation.rotation * 180 / .pi))
+        let event = LoomInputEvent(type: .rotate, locationInWindow: rotation.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: rotation.state.loomPhase, rotation: Float(-rotation.rotation * 180 / .pi))
         rotation.rotation = 0
         _ = rotateGesture(with: event)
     }
