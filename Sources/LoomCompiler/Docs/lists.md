@@ -220,7 +220,7 @@ When the end of the scroll view comes within `threshold` pt (default 1500), the 
 
 `.reveal(leading: [...], trailing: [...]) { … }` on a row's top element gives it swipe actions.
 
-A horizontal trackpad swipe slides the row and shows the buttons on that side; a full swipe runs the outermost option. The block gets `action`, the option's id.
+A horizontal trackpad swipe slides the row and shows the buttons on that side; a full swipe runs the outermost option. The block gets `action`, the option's id, and `source`, one of `"fullSwipe"`, `"pill"` or `"accessibility"`.
 Options are records `["id": "pin", "title": l10n("…"), "icon": "icon.pin", "color": .green, "destructive": false, "fill": false]`: `fill: true` slides the row out (for an action that removes it). Tests run an option with `swipe("row-2", "delete")`, as a finished swipe does. More options and the geometry: the `metrics` topic.
 
 ## Reordering

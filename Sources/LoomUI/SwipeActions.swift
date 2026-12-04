@@ -17,6 +17,10 @@ public struct LoomRevealIcon {
 
 public typealias LoomRevealIconFactory = (_ action: String, _ color: CGColor, _ maxSide: CGFloat, _ displayScale: CGFloat) -> LoomRevealIcon?
 
+public enum LoomRevealActionSource: String {
+    case fullSwipe, pill, accessibility
+}
+
 enum LoomRevealWheelGesture {
     case idle
     case waitingForDirection(began: LoomInputEvent, point: CGPoint)
@@ -394,6 +398,10 @@ struct LoomSwipeMetrics {
     }
 }
 
+enum LoomItemListActionPolicy: String {
+    case modelClose, fillUntilRemoval, fillThenReset
+}
+
 struct LoomSwipeOption: Equatable {
     var id: String
     var title: String
@@ -405,6 +413,7 @@ struct LoomSwipeOption: Equatable {
     var fill: Bool
     var closeOnUpdate = false
     var animationGroup: String? = nil
+    var actionPolicy: LoomItemListActionPolicy? = nil
 
     var animationKey: String { animationGroup ?? id }
 
@@ -413,7 +422,7 @@ struct LoomSwipeOption: Equatable {
             guard case let .record(r) = item else { return nil }
             func color(_ key: String, _ d: String) -> CGColor { theme.color(r[key].flatMap { ColorRef($0) }, default: d) }
             let id = r["id"]?.text ?? ""
-            return LoomSwipeOption(id: id, title: r["title"]?.text ?? id, icon: r["icon"]?.asString ?? "", color: color("color", "accent"), iconColor: color("iconColor", "white"), textColor: color("textColor", "secondary"), destructive: r["destructive"]?.isTruthy ?? false, fill: r["fill"]?.isTruthy ?? false, closeOnUpdate: r["closeOnUpdate"]?.isTruthy ?? false, animationGroup: r["animationGroup"]?.asString)
+            return LoomSwipeOption(id: id, title: r["title"]?.text ?? id, icon: r["icon"]?.asString ?? "", color: color("color", "accent"), iconColor: color("iconColor", "white"), textColor: color("textColor", "secondary"), destructive: r["destructive"]?.isTruthy ?? false, fill: r["fill"]?.isTruthy ?? false, closeOnUpdate: r["closeOnUpdate"]?.isTruthy ?? false, animationGroup: r["animationGroup"]?.asString, actionPolicy: r["actionPolicy"]?.asString.flatMap(LoomItemListActionPolicy.init(rawValue:)))
         }
     }
 }
@@ -569,6 +578,74 @@ final class LoomSwipeSession {
     private(set) var metrics: LoomSwipeMetrics
     let style: LoomSwipeStyle
     private let sideInset: CGFloat
+    private var fillGeometry: [Value] = []
+    var separatorIDs: [String] = []
+    private var separatorLayers: [CALayer] = []
+    private lazy var separatorAnimationKey = "loom.reveal.separator.\(ObjectIdentifier(self))"
+
+    func geometryMatches(_ record: LoomRecord) -> Bool {
+        fillGeometry == Self.geometry(in: record)
+    }
+
+    func recordGeometry(_ record: LoomRecord) {
+        fillGeometry = Self.geometry(in: record)
+    }
+
+    private static func geometry(in record: LoomRecord) -> [Value] {
+        ["style", "leadingInset", "trailingInset", "surfaceInset", "surfaceRadius",
+         "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin"].map { record[$0] ?? .null }
+    }
+
+    func updateSeparators(_ layers: [CALayer]) {
+        for layer in separatorLayers where !layers.contains(where: { $0 === layer }) {
+            layer.removeAnimation(forKey: separatorAnimationKey)
+        }
+        separatorLayers = layers
+        if let surface { applySeparatorOpacity(surface.animation(forKey: "loom.reveal.opacity") as? CAKeyframeAnimation) }
+    }
+
+    private func applySeparatorOpacity(_ surfaceTrack: CAKeyframeAnimation?) {
+        guard !separatorLayers.isEmpty, let surface else { return }
+        for layer in separatorLayers {
+            let base = Double(layer.opacity)
+            let fade: CAPropertyAnimation
+            if let surfaceTrack, let values = surfaceTrack.values as? [NSNumber] {
+                let track = CAKeyframeAnimation(keyPath: "opacity")
+                track.values = values.map { -base * $0.doubleValue }
+                track.keyTimes = surfaceTrack.keyTimes
+                track.beginTime = layer.convertTime(surfaceTrack.beginTime, from: surface)
+                track.duration = layer.convertTime(surfaceTrack.beginTime + surfaceTrack.duration, from: surface) - track.beginTime
+                track.calculationMode = .linear
+                fade = track
+            } else {
+                let constant = CABasicAnimation(keyPath: "opacity")
+                constant.fromValue = -base * Double(surface.opacity)
+                constant.toValue = constant.fromValue
+                constant.duration = 0.001
+                fade = constant
+            }
+            fade.fillMode = .both
+            fade.isRemovedOnCompletion = false
+            fade.isAdditive = true
+            layer.add(fade, forKey: separatorAnimationKey)
+        }
+    }
+
+    var presentedSurfaceOpacity: CGFloat {
+        guard let surface else { return 0 }
+        guard let track = surface.animation(forKey: "loom.reveal.opacity") as? CAKeyframeAnimation,
+              let times = track.keyTimes, let values = track.values as? [NSNumber],
+              times.count == values.count, times.count > 1, track.duration > 0 else {
+            return CGFloat(surface.opacity)
+        }
+        let progress = (surface.convertTime(CACurrentMediaTime(), from: nil) - track.beginTime) / track.duration
+        guard let upper = times.firstIndex(where: { $0.doubleValue > progress }) else { return CGFloat(surface.opacity) }
+        guard upper > 0 else { return CGFloat(values[0].doubleValue) }
+        let low = times[upper - 1].doubleValue
+        let fraction = (progress - low) / (times[upper].doubleValue - low)
+        let from = values[upper - 1].doubleValue
+        return CGFloat(from + (values[upper].doubleValue - from) * fraction)
+    }
     let container = CALayer()
     let containerFollowsRow: Bool
     var surface: CALayer?
@@ -586,6 +663,8 @@ final class LoomSwipeSession {
     var pressed: Int?
     var delivering = false
     var closingAfterOptionsUpdate = false
+    var awaitsModelClose = false
+    var parkedForRemoval = false
     var completion: (() -> Void)?
     var appliedOrigin: CGPoint = .zero
     weak var probeLayer: CALayer?
@@ -869,7 +948,19 @@ final class LoomSwipeSession {
         }
     }
 
+    func parkForRemoval() {
+        parkedForRemoval = true
+        generation += 1
+        invalidateTimer()
+        for separator in separatorLayers {
+            if let row, Renderer.reaches(separator, row) { continue }
+            separator.removeAnimation(forKey: separatorAnimationKey)
+        }
+        separatorLayers.removeAll()
+    }
+
     func detach() {
+        updateSeparators([])
         container.removeFromSuperlayer()
         surface?.removeFromSuperlayer()
         placeNativeViews(offset: 0)
@@ -1231,6 +1322,7 @@ final class LoomSwipeSession {
             i += 1
         }
         placeNativeViews(offset: header(motion).offset)
+        applySeparatorOpacity(nil)
         CATransaction.commit()
         probeLayer = nil
     }
@@ -1315,6 +1407,9 @@ final class LoomSwipeSession {
                 }
             }
         }
+        if !separatorLayers.isEmpty, let surface {
+            applySeparatorOpacity(surface.animation(forKey: "loom.reveal.opacity") as? CAKeyframeAnimation)
+        }
         if !nativePlacements.isEmpty, let translation = sim.tracks.first {
             let offset = translation.last.a
             let animation: CAKeyframeAnimation?
@@ -1378,6 +1473,7 @@ extension LoomView {
         s.completion = nil
         s.tracking = true
         s.motion.begin(highlightAlpha: 0)
+        s.awaitsModelClose = false
         s.samples = []
         s.lastTranslation = 0
         updateReveal(translation: 0)
@@ -1414,6 +1510,8 @@ extension LoomView {
                 style: LoomSwipeStyle(rec), surface: surface, scale: window?.backingScaleFactor ?? 2,
                 leadingInset: CGFloat(rec["leadingInset"]?.asDouble ?? 0),
                 trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
+            session.recordGeometry(rec)
+            syncRevealSeparators(session, record: rec)
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }
@@ -1447,7 +1545,7 @@ extension LoomView {
         s.samples = []
         s.tracking = false
         let commit = s.motion.end(translation: Double(translation * s.direction), velocity: Double(v * s.direction), cancelled: cancelled, animated: !LoomDisplayOptions.reduceMotion)
-        if commit, let option = s.primary, deliverReveal(s, option) { return }
+        if commit, let option = s.primary, deliverReveal(s, option, source: .fullSwipe) { return }
         settleReveal(s, now)
     }
 
@@ -1487,16 +1585,42 @@ extension LoomView {
 
     public func fillReveal() {
         guard let s = revealSession else { return }
+        fillReveal(s, policy: nil)
+    }
+
+    /// Immediately restores the row and clears a fill, including one still settling.
+    @discardableResult public func resetReveal(id: String) -> Bool {
+        guard let s = ([revealSession].compactMap { $0 } + closingReveals).first(where: { $0.element?.style.id == id }) else { return false }
+        finishReveal(s)
+        return true
+    }
+
+    /// Uses the surface's baked clock, including before Core Animation commits the layer tree.
+    public func presentedRevealSurfaceOpacity(id: String) -> CGFloat {
+        let session = ([revealSession].compactMap { $0 } + closingReveals).first { $0.element?.style.id == id }
+        guard let session, session.style.itemList else { return 0 }
+        return session.presentedSurfaceOpacity
+    }
+
+    private func fillReveal(_ s: LoomSwipeSession, policy: LoomItemListActionPolicy?) {
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
         s.tracking = false
-        s.completion = { [weak self, weak s] in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                guard let self = self, let s = s, self.isLiveReveal(s), s.motion.state == .filling else { return }
-                let now = CACurrentMediaTime()
-                s.catchUp(to: now)
-                s.motion.settle(to: 0, velocity: 0, animated: !LoomDisplayOptions.reduceMotion)
-                self.settleReveal(s, now)
+        if policy == .fillUntilRemoval {
+            s.completion = nil
+        } else if policy == .fillThenReset {
+            s.completion = { [weak self, weak s] in
+                if let s { self?.finishReveal(s) }
+            }
+        } else {
+            s.completion = { [weak self, weak s] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    guard let self = self, let s = s, self.isLiveReveal(s), s.motion.state == .filling else { return }
+                    let now = CACurrentMediaTime()
+                    s.catchUp(to: now)
+                    s.motion.settle(to: 0, velocity: 0, animated: !LoomDisplayOptions.reduceMotion)
+                    self.settleReveal(s, now)
+                }
             }
         }
         s.motion.settle(to: Double(s.size.width + 74), velocity: s.motion.body.velocity, animated: !LoomDisplayOptions.reduceMotion, filling: true)
@@ -1531,21 +1655,51 @@ extension LoomView {
         }
     }
 
+    func takeKeyedRowRevealLayers(_ row: Element, at now: CFTimeInterval) -> [CALayer] {
+        let sessions = [revealSession].compactMap { $0 } + closingReveals
+        var layers: [CALayer] = []
+        for session in sessions {
+            var element = session.element
+            while let current = element, current !== row { element = current.parent }
+            guard element === row else { continue }
+            if session.motion.state == .filling {
+                if !session.motion.isAtRest, session.rest == nil { session.renderNow(session.time) }
+            } else {
+                session.catchUp(to: now)
+                session.applyCurrent()
+            }
+            if !session.containerFollowsRow {
+                if let surface = session.surface { layers.append(surface) }
+                layers.append(session.container)
+            }
+            session.parkForRemoval()
+        }
+        return layers
+    }
+
     func finishReveal(_ s: LoomSwipeSession) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        s.detach()
-        CATransaction.commit()
-        s.generation += 1
-        s.invalidateTimer()
+        if !s.parkedForRemoval {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            s.detach()
+            CATransaction.commit()
+            s.generation += 1
+            s.invalidateTimer()
+        }
         if revealSession === s { revealSession = nil }
         closingReveals.removeAll { $0 === s }
     }
 
-    @discardableResult func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption) -> Bool {
+    @discardableResult func deliverReveal(_ s: LoomSwipeSession, _ option: LoomSwipeOption, source: LoomRevealActionSource) -> Bool {
         guard !s.delivering, !s.closingAfterOptionsUpdate, s.motion.state != .filling, let e = s.element else { return false }
+        let policy = s.style.itemList ? option.actionPolicy : nil
         s.delivering = true
-        if option.fill {
+        if policy == .modelClose {
+            s.awaitsModelClose = true
+            settleReveal(s, CACurrentMediaTime())
+        } else if policy == .fillUntilRemoval || policy == .fillThenReset {
+            fillReveal(s, policy: policy)
+        } else if option.fill {
             fillReveal()
         } else if option.closeOnUpdate {
             s.closingAfterOptionsUpdate = true
@@ -1557,7 +1711,7 @@ extension LoomView {
         } else {
             closeReveal(animated: true)
         }
-        if let a = e.style.onReveal { runtime.perform(action: a, on: e, arguments: [.string(option.id)]) }
+        if let a = e.style.onReveal { runtime.perform(action: a, on: e, arguments: [.string(option.id), .string(source.rawValue)]) }
         s.delivering = false
         return true
     }
@@ -1618,7 +1772,7 @@ extension LoomView {
     func revealMouseUp(_ p: CGPoint) -> Bool {
         guard let s = revealSession, let i = s.pressed else { return false }
         releaseRevealPress(s)
-        if revealButton(s, p) == i, i < s.options.count { deliverReveal(s, s.options[i]) }
+        if revealButton(s, p) == i, i < s.options.count { deliverReveal(s, s.options[i], source: .pill) }
         return true
     }
 
@@ -1710,7 +1864,8 @@ extension LoomView {
     }
 
     func syncReveal(_ s: LoomSwipeSession) {
-        guard let e = s.element, let row = s.row, e.renderObject as? CALayer === row, row.superlayer != nil else {
+        guard !s.parkedForRemoval, let e = s.element, let row = s.row,
+              e.renderObject as? CALayer === row, row.superlayer != nil else {
             finishReveal(s)
             return
         }
@@ -1721,9 +1876,22 @@ extension LoomView {
         }
         guard !e.style.disabled, e.style.onReveal != nil, case let .record(record) = e.style.reveal else { finishReveal(s); return }
         let lists = LoomSwipeOptionLists(record)
-        if s.optionLists != lists {
+        if s.style.itemList {
+            if s.motion.state == .filling {
+                guard s.geometryMatches(record) else { finishReveal(s); return }
+                if s.optionLists != lists, !s.matchesOptionStructure(lists.options(direction: s.direction, theme: theme)) {
+                    finishReveal(s)
+                    return
+                }
+            }
+            syncRevealSeparators(s, record: record)
+        }
+        if s.optionLists != lists, !s.style.itemList || s.motion.state != .filling {
             let updated = lists.options(direction: s.direction, theme: theme)
-            guard s.matchesOptionStructure(updated) else { finishReveal(s); return }
+            guard s.matchesOptionStructure(updated) || s.awaitsModelClose && !updated.isEmpty else {
+                finishReveal(s)
+                return
+            }
             s.optionLists = lists
             if updated != s.options {
                 let now = CACurrentMediaTime()
@@ -1743,6 +1911,20 @@ extension LoomView {
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
         settleReveal(s, now)
+    }
+
+    private func syncRevealSeparators(_ session: LoomSwipeSession, record: LoomRecord) {
+        guard session.style.itemList else { return }
+        let ids = (record["separators"]?.asList ?? []).compactMap(\.asString)
+        guard !ids.isEmpty || !session.separatorIDs.isEmpty else { return }
+        session.separatorIDs = ids
+        var seen: Set<ObjectIdentifier> = []
+        let layers = ids.compactMap { id -> CALayer? in
+            guard let layer = element(id: id)?.renderObject as? CALayer, layer.superlayer != nil,
+                  layer !== session.row, seen.insert(ObjectIdentifier(layer)).inserted else { return nil }
+            return layer
+        }
+        session.updateSeparators(layers)
     }
 
     private func revealNativeViews(in element: Element) -> [LoomPlatformView] {

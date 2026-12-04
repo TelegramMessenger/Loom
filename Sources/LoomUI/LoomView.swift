@@ -72,6 +72,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var onSegmentPick: ((Element, Int) -> Void)?
     public weak var segmentAccessibilityParent: LoomPlatformView?
     public var structuralAnimation: Double = 0
+    /// IDs of vertical Lists whose keyed rows fade on an explicitly animated data flush.
+    public var structuralRowFadeListIDs: Set<String> = [] {
+        didSet { runtime.structuralRowFadeListIDs = structuralRowFadeListIDs }
+    }
     public var suppressesRowMotion = false
     public var keepsLayoutOnResize = false
     public var nativesFollowPaintOrder = false
@@ -219,6 +223,14 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
     public var touchScrollConfiguration: ((Element) -> LoomTouchScrollConfiguration?)?
     public var touchPressDelay: TimeInterval = 0.15
+    /// Optional delay and tap tolerance for the interactive target under the initial contact.
+    public var touchPressProfile: ((Element) -> LoomTouchPressProfile?)?
+    /// Called in view coordinates when a contact catches momentum and consumes the press.
+    public var onTouchCatch: ((CGPoint) -> Void)?
+    var touchTapOrigin: CGPoint?
+    var touchTapSlop: CGFloat?
+    var touchTapFailed = false
+    var touchContactPressDelay: TimeInterval?
     public var revealPanClaimsDescendants = false
     var touchScrollReleaseVelocityY: CGFloat?
     var touchScrollCancelledByHost = false
@@ -966,6 +978,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: state, lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements)
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
+        runtime.structuralRowFadeListIDs = structuralRowFadeListIDs
         retired.replacement = runtime
         forgetWarmRanges()
         runtime.delegate = self
@@ -1431,6 +1444,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             merged.changed += result.changed
             merged.removed += result.removed
             merged.lazyRowMoves += result.lazyRowMoves
+            merged.rowFadeInsertions += result.rowFadeInsertions
+            merged.rowFadeRemovals += result.rowFadeRemovals
+            merged.rowFadeCandidates.formUnion(result.rowFadeCandidates)
             merged.needsLayout = merged.needsLayout || result.needsLayout
             merged.animation = max(merged.animation, result.animation)
             merged.animationCurve = result.animationCurve ?? merged.animationCurve
@@ -1481,6 +1497,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 result.removed += again.removed
                 removed += again.removed
                 result.lazyRowMoves += again.lazyRowMoves
+                result.rowFadeInsertions += again.rowFadeInsertions
+                result.rowFadeRemovals += again.rowFadeRemovals
+                result.rowFadeCandidates.formUnion(again.rowFadeCandidates)
                 result.needsLayout = result.needsLayout || again.needsLayout
                 result.animation = max(result.animation, again.animation)
                 result.animationCurve = again.animationCurve ?? result.animationCurve
@@ -1507,6 +1526,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let structural = !force && (!result.removed.isEmpty || layoutEngine.rowsResized || recounted || result.changed.contains { $0.dirty.contains(.children) })
         let grew = fieldHeightsChanged() && !force
         let animation = reorderAnimation ?? (result.animation > 0 ? result.animation : (structural || grew ? structuralAnimation : 0))
+        let rowFadeCurve: LoomCurve? = !force && reorderAnimation == nil && result.animation > 0 &&
+            (!result.rowFadeInsertions.isEmpty || !result.rowFadeRemovals.isEmpty)
+            ? result.animationCurve ?? LoomCurve.timed(.named("easeOut"), duration: result.animation, delay: 0) : nil
+        let rowFadeTime = rowFadeCurve == nil ? 0 : CACurrentMediaTime()
         let crossfades = animation > 0 && tracksListMoveRows && reorder == nil ? listMoveCrossfades(listMoves) : []
         retireListMoveNatives(crossfades)
         let liftsMoves = animation > 0 && !crossfadesListMoves && listMoveBackdrop != nil && !result.lazyRowMoves.isEmpty
@@ -1525,8 +1548,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             #endif
             renderer.holdsRowPlacement = heldPositionMoved || suppressesRowMotion
+            let ghosts = rowFadeCurve.map { prepareKeyedRowGhosts(result.rowFadeRemovals, curve: $0, at: rowFadeTime) } ?? [:]
+            renderer.keyedRowRemovals = result.rowFadeCandidates
+            renderer.keyedRowGhosts = ghosts
             renderer.render(runtime.root, removed: removed, animation: animation, explicit: reorderAnimation == nil && result.animation > 0, flushCurve: reorderAnimation == nil ? result.animationCurve : nil,
                             rootFrame: contentResized ? contentFrame : nil, crossfades: crossfades)
+            renderer.keyedRowRemovals.removeAll()
+            renderer.keyedRowGhosts.removeAll()
             renderer.holdsRowPlacement = false
             heldPositionMoved = false
         }
@@ -1540,6 +1568,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if belowView != nil || !renderer.lowered.isEmpty { syncBelowView(animation: animation) }
         if inactivePaused { syncInactivePause() }
         syncFields(animation: animation, resizeOnly: result.changed.isEmpty && isLiveResizing)
+        if let rowFadeCurve {
+            fadeInsertedKeyedRows(result.rowFadeInsertions, curve: rowFadeCurve, at: rowFadeTime)
+        }
         if animation > 0 {
             if tracksListMoveRows { fadeInListMoves(crossfades, duration: animation) }
             if !crossfadesListMoves {
@@ -1634,6 +1665,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             swap(&walked, &spareWalkedControls)
         }
         syncSprites()
+        if !keyedRowGhosts.isEmpty {
+            keyedRowGhosts.removeAll { $0.layer.superlayer == nil }
+            for ghost in keyedRowGhosts { ghost.syncNativePosition() }
+        }
         guard !renderer.controls.isEmpty || !natives.isEmpty || !fields.isEmpty || !mediaContainers.isEmpty || !reusableMedia.isEmpty || !lastLiveNatives.isEmpty else {
             renderer.followHub.deactivate()
             nativeAppearSuppressed = false
@@ -2326,6 +2361,18 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public func nativeView(for e: Element) -> LoomPlatformView? { natives[ObjectIdentifier(e)]?.view }
 
     func nativeControl(for e: Element) -> LoomNativeControl? { natives[ObjectIdentifier(e)] }
+
+    func releaseKeyedRowNative(_ element: Element) {
+        let id = ObjectIdentifier(element)
+        natives[id] = nil
+        nativeStamps[id] = nil
+        clipOwners[id] = nil
+        nativeExits[id] = nil
+        followFast[id] = nil
+        followSuppressed[id] = nil
+        hostSlots[id] = nil
+        lastLiveNatives.remove(id)
+    }
 
     func fieldTextChanged(_ f: LoomFieldView) {
         guard let (id, _) = fields.first(where: { $0.value === f }), let e = renderer.controls[id] else { return }
@@ -3664,6 +3711,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
     }
     var mediaContainers: [ObjectIdentifier: LoomMediaScrollContainer] = [:]
+    var keyedRowGhosts: [LoomKeyedRowGhost] = []
     public var renderMargins: (create: CGFloat, keep: CGFloat) {
         get { (renderer.createMargin, renderer.keepMargin) }
         set {

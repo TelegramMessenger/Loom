@@ -3,6 +3,16 @@ import LoomPlatform
 import LoomCore
 import UIKit.UIGestureRecognizerSubclass
 
+public struct LoomTouchPressProfile {
+    public let delay: TimeInterval?
+    public let tapSlop: CGFloat?
+
+    public init(delay: TimeInterval? = nil, tapSlop: CGFloat? = nil) {
+        self.delay = delay.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        self.tapSlop = tapSlop.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+    }
+}
+
 class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     private var recordedOrigin: CGPoint?
     private weak var sampledTouch: UITouch?
@@ -316,6 +326,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             if layerScroll?.glide.plan?.touchFlight != nil { touchScrollBrakedElement = held }
             if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
             motionStopTouch = touch
+            touchPressBegan(pointerEvent(.leftMouseDown, touch, event), catchingMomentum: true)
             touchScroll(touch, phase: .mayBegin, scrolling: held)
             return
         }
@@ -328,10 +339,21 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    func touchPressBegan(_ down: LoomInputEvent) {
+    func touchPressBegan(_ down: LoomInputEvent, catchingMomentum: Bool = false) {
         let p = convert(down.locationInWindow, from: nil)
+        clearTouchPressContact()
+        if catchingMomentum {
+            onTouchCatch?(p)
+            return
+        }
+        let target = touchPressProfile.flatMap { profile in hit(runtime.root, p, isInteractive).flatMap { profile($0.0) } }
+        let delay = target?.delay ?? (touchPressDelay.isFinite ? touchPressDelay : 0.15)
+        touchContactPressDelay = delay
+        if let slop = target?.tapSlop {
+            touchTapOrigin = p
+            touchTapSlop = slop
+        }
         guard plugins.isEmpty, revealSession == nil, scrollPanBegins(at: p, vertically: true, horizontally: true), !pressTracksPointer(at: p) else { return deliverPress(down) }
-        let delay = touchPressDelay.isFinite ? touchPressDelay : 0.15
         guard delay > 0 else { return deliverPress(down) }
         let delivery = DispatchWorkItem { [weak self] in self?.releaseHeldPress() }
         heldPress = (down, delivery)
@@ -367,12 +389,36 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         return held.down
     }
 
+    @discardableResult
+    private func checkTouchTapSlop(at point: CGPoint) -> Bool {
+        if touchTapFailed { return false }
+        guard let origin = touchTapOrigin, let slop = touchTapSlop,
+              hypot(point.x - origin.x, point.y - origin.y) > slop else { return true }
+        touchTapFailed = true
+        let layer = pressed?.style.pressColor != nil ? pressed?.renderObject as? CALayer : nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if dropHeldPress() == nil { cancelPointer(at: point) }
+        layer?.removeAnimation(forKey: "backgroundColor")
+        CATransaction.commit()
+        return false
+    }
+
+    private func clearTouchPressContact() {
+        touchTapFailed = false
+        touchTapOrigin = nil
+        touchTapSlop = nil
+        touchContactPressDelay = nil
+    }
+
     func touchPressMoved(_ drag: LoomInputEvent) {
-        guard heldPress == nil else { return }
+        guard checkTouchTapSlop(at: convert(drag.locationInWindow, from: nil)), heldPress == nil else { return }
         pointerDragged(with: drag)
     }
 
     func touchPressEnded(_ up: LoomInputEvent) {
+        defer { clearTouchPressContact() }
+        guard checkTouchTapSlop(at: convert(up.locationInWindow, from: nil)) else { return }
         releaseHeldPress()
         let scrubbed = chartScrubTracking?.element
         pointerUp(with: up)
@@ -380,7 +426,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func touchPressCancelled(at p: CGPoint) {
-        guard dropHeldPress() == nil else { return }
+        defer { clearTouchPressContact() }
+        guard !touchTapFailed, dropHeldPress() == nil else { return }
         cancelPointer(at: p)
     }
 
@@ -414,7 +461,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func cancelImmediatePressForScroll() {
-        guard touchPressDelay <= 0, let activeTouch else { return }
+        guard (touchContactPressDelay ?? touchPressDelay) <= 0, let activeTouch else { return }
         cancelTouchPressForPan(at: activeTouch.location(in: self))
     }
 
@@ -459,6 +506,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if !passed.isEmpty { super.touchesMoved(passed, with: event) }
         if let touch = motionStopTouch, touches.contains(touch) { return }
         guard let activeTouch, touches.contains(activeTouch) else { return }
+        if touchTapSlop != nil, let samples = event?.coalescedTouches(for: activeTouch) {
+            for sample in samples where !checkTouchTapSlop(at: sample.location(in: self)) { return }
+        }
         touchPressMoved(pointerEvent(.leftMouseDragged, activeTouch, event))
     }
 

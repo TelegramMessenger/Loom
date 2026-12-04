@@ -1086,7 +1086,7 @@ final class Renderer {
         return found
     }
 
-    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0) {
+    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: LoomKeyedRowGhost? = nil) {
         let own = Renderer.ownFade(e)
         let fades = animation > 0 || own != nil
         var tops: [LoomLayer] = []
@@ -1098,7 +1098,7 @@ final class Renderer {
         let exits: [(Substring, Element)?] = tops.map { l in
             Renderer.exitOwner(l.owner, root: e).flatMap { o in Renderer.exitKind(o).map { ($0, o) } }
         }
-        let blurredExits = crossfade == nil && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
+        let blurredExits = ghost == nil && crossfade == nil && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
         let liftedLayers = Set(blurredExits.map { ObjectIdentifier($0.layer) })
         var retiringMasks: [ObjectIdentifier: RetiringMasks] = [:]
         func unbind(_ x: Element, under parent: ObjectIdentifier? = nil) {
@@ -1140,6 +1140,19 @@ final class Renderer {
             }
         }
         unbind(e)
+        if let ghost {
+            for layer in tops {
+                layer.owner = nil
+                ghost.adopt(layer)
+            }
+            let masks = retiringMasks
+            ghost.fade {
+                for layer in tops {
+                    Renderer.finishRetirement(layer, masks: masks[ObjectIdentifier(layer)] ?? [])
+                }
+            }
+            return
+        }
         for lifted in blurredExits {
             guard let host = lifted.top.superlayer else { continue }
             CATransaction.begin()
@@ -1184,6 +1197,8 @@ final class Renderer {
         }
     }
 
+    var keyedRowRemovals: Set<ObjectIdentifier> = []
+    var keyedRowGhosts: [ObjectIdentifier: LoomKeyedRowGhost] = [:]
     var scrollPath: [Element] = []
     private(set) static var glassMotionRecording: (layer: ObjectIdentifier, clock: () -> CFTimeInterval)?
     var glassMotionPassStart: CFTimeInterval?
@@ -1423,7 +1438,12 @@ final class Renderer {
         var swaps: [(LoomLayer, CATransition)] = []
         var flips: [(LoomLayer, CGImage)] = []
         for e in removed where reprojected.isEmpty || !reprojected.contains(ObjectIdentifier(e)) {
-            if !initial, let host = transitionHost(e) {
+            let id = ObjectIdentifier(e)
+            if let ghost = keyedRowGhosts.removeValue(forKey: id) {
+                retire(e, ghost: ghost)
+            } else if keyedRowRemovals.contains(id) {
+                detach(e)
+            } else if !initial, let host = transitionHost(e) {
                 if transitioning.insert(ObjectIdentifier(host.0)).inserted {
                     let transition = host.1.style.contentTransition
                     if transition == "flip" || (transition == "flipOrFade" && LoomCardFlip.running(on: host.0) == nil) {
@@ -2620,6 +2640,16 @@ final class Renderer {
     }
 
     private func appear(_ e: Element, _ l: LoomLayer) {
+        if let view = hostView as? LoomView, !view.structuralRowFadeListIDs.isEmpty {
+            var child = e
+            while let parent = child.parent {
+                if parent.isLazy {
+                    if child.dirty.contains(.created), view.runtime.usesStructuralRowFades(parent) { return }
+                    break
+                }
+                child = parent
+            }
+        }
         if e.style.transition.isEmpty {
             var parent = e.parent
             while let element = parent {

@@ -1724,7 +1724,7 @@ struct Codegen {
 
     static let revealLabels: [String] = [
         "leading", "trailing", "trailingInset", "leadingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge",
-        "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin"
+        "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin", "separators"
     ]
 
     static func actionKey(_ name: String?) -> PropKey {
@@ -1824,7 +1824,8 @@ struct Codegen {
         case .onReveal, .onAccessibilityAction:
             let inner = Scope(parent: scope)
             inner.locals["action"] = scope.localCount
-            inner.localCount = scope.localCount + 1
+            if key == .onReveal { inner.locals["source"] = scope.localCount + 1 }
+            inner.localCount = scope.localCount + (key == .onReveal ? 2 : 1)
             return inner
         case .onSwipe:
             let inner = Scope(parent: scope)

@@ -54,6 +54,53 @@ final class TouchTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 1)
     }
 
+    func testPerTargetDelayAndEuclideanTapSlopOnMoveAndLift() throws {
+        let host = try LoomHost(Self.list)
+        let view = host.view
+        let row = try center(host, "row")
+        view.touchPressProfile = { LoomTouchPressProfile(delay: $0.style.id == "row" ? 0.08 : 0, tapSlop: 4) }
+        LoomView.scheduleTouchPressWork = { [unowned self] delay, item in
+            XCTAssertEqual(delay, 0.08)
+            self.scheduled.append(item)
+        }
+
+        view.touchPressBegan(host.event(.leftMouseDown, at: row))
+        view.touchPressEnded(host.event(.leftMouseUp, at: CGPoint(x: row.x + 3, y: row.y + 3)))
+        XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+
+        view.touchPressBegan(host.event(.leftMouseDown, at: row))
+        runScheduled()
+        XCTAssertEqual(view.pressed?.style.id, "row")
+        view.touchPressMoved(host.event(.leftMouseDragged, at: CGPoint(x: row.x + 3, y: row.y + 3)))
+        XCTAssertNil(view.pressed)
+        view.touchPressEnded(host.event(.leftMouseUp, at: row))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+
+        view.touchPressBegan(host.event(.leftMouseDown, at: row))
+        view.touchPressEnded(host.event(.leftMouseUp, at: CGPoint(x: row.x + 4, y: row.y)))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1)
+        runScheduled()
+
+        let opener = try center(host, "opener")
+        view.touchPressBegan(host.event(.leftMouseDown, at: opener))
+        XCTAssertEqual(view.pressed?.style.id, "opener")
+        XCTAssertTrue(scheduled.isEmpty)
+        view.touchPressEnded(host.event(.leftMouseUp, at: opener))
+    }
+
+    func testMomentumCatchNotifiesWithoutDispatchingPress() throws {
+        let host = try LoomHost(Self.list)
+        let row = try center(host, "row")
+        var catches: [CGPoint] = []
+        host.view.onTouchCatch = { catches.append($0) }
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: row), catchingMomentum: true)
+        XCTAssertEqual(catches, [row])
+        XCTAssertNil(host.view.pressed)
+        XCTAssertTrue(scheduled.isEmpty)
+        XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 0)
+    }
+
     func testAQuickTapOnAScrollableRowStillActivates() throws {
         let host = try LoomHost(Self.list)
         let p = try center(host, "row")

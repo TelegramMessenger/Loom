@@ -12,7 +12,7 @@ final class ListUpdateAnimationTests: XCTestCase {
             for item in items key item.id {
                 Rect().fill(item.c).frame(height: item.h).fillWidth()
             }
-        }
+        }.id("animated-list")
     }
     """
 
@@ -44,6 +44,18 @@ final class ListUpdateAnimationTests: XCTestCase {
         return out
     }
 
+    private func assertTiming(_ actual: CAMediaTimingFunction?, matches expected: CAMediaTimingFunction,
+                              file: StaticString = #filePath, line: UInt = #line) throws {
+        let actual = try XCTUnwrap(actual, file: file, line: line)
+        for index in 0..<4 {
+            var actualPoint = [Float](repeating: 0, count: 2)
+            var expectedPoint = [Float](repeating: 0, count: 2)
+            actual.getControlPoint(at: index, values: &actualPoint)
+            expected.getControlPoint(at: index, values: &expectedPoint)
+            XCTAssertEqual(actualPoint, expectedPoint, file: file, line: line)
+        }
+    }
+
     func testInsertedRowFadesInWithEaseOutAndExistingRowsDoNot() throws {
         let (view, window) = try make(Array(0..<15))
         defer { window.close() }
@@ -54,7 +66,7 @@ final class ListUpdateAnimationTests: XCTestCase {
         let fade = try XCTUnwrap(inserted.animation(forKey: "appear") as? CABasicAnimation)
         XCTAssertEqual(fade.keyPath, "opacity")
         XCTAssertEqual(fade.duration, 0.2, accuracy: 0.001)
-        XCTAssertEqual(fade.timingFunction, CAMediaTimingFunction(name: .easeOut))
+        try assertTiming(fade.timingFunction, matches: CAMediaTimingFunction(name: .easeOut))
         for id in [0, 1, 2, 3, 4, 10] { XCTAssertNil(layers[id]?.animation(forKey: "appear"), "row \(id)") }
         XCTAssertNotNil(layers[3]?.animationKeys()?.first { $0 == "position" || $0.hasPrefix(Renderer.residualPrefix) }, "rows below slide")
     }
@@ -78,6 +90,78 @@ final class ListUpdateAnimationTests: XCTestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 3000)
         for (id, l) in rowLayers(view) { XCTAssertNil(l.animation(forKey: "appear"), "scrolled row \(id)") }
+    }
+
+    func testOptedInKeyedRowsUseOnlyTheAnimatedDataDiff() throws {
+        let (view, window) = try make(Array(0..<150))
+        defer { window.close() }
+        view.structuralRowFadeListIDs = ["animated-list"]
+        let authored = LoomCurve.timed(.bezier(0.38, 0.70, 0.125, 1), duration: 0.4, delay: 0)
+        view.runtime.setKeyedListSnapshot("items", rows([0, 80, 200] + Array(2..<80) + Array(81..<150)))
+        view.runtime.animateNextFlush(0.4, curve: authored)
+        view.updateNow()
+
+        let layers = rowLayers(view)
+        let entering = try XCTUnwrap(layers[200])
+        let fade = try XCTUnwrap(entering.animation(forKey: LoomKeyedRowGhost.entranceKey) as? CABasicAnimation)
+        let expected = CAMediaTimingFunction(controlPoints: 0.38, 0.70, 0.125, 1)
+        try assertTiming(fade.timingFunction, matches: expected)
+        XCTAssertNil(entering.animation(forKey: "position"))
+        XCTAssertNil(layers[80]?.animation(forKey: LoomKeyedRowGhost.entranceKey))
+        XCTAssertNil(layers[80]?.animation(forKey: "appear"))
+
+        let ghost = try XCTUnwrap(view.keyedRowGhosts.first)
+        let exit = try XCTUnwrap(ghost.layer.animation(forKey: "retire") as? CABasicAnimation)
+        let scroll = try XCTUnwrap(view.firstScroll())
+        XCTAssertTrue(ghost.layer.superlayer === (scroll.renderObject as? ScrollLayer)?.content)
+        try assertTiming(exit.timingFunction, matches: expected)
+
+        view.runtime.set("items", rows([0, 201, 200] + Array(2..<80) + Array(81..<150)))
+        view.updateNow()
+        XCTAssertNil(rowLayers(view)[201]?.animation(forKey: "appear"))
+        XCTAssertNil(rowLayers(view)[201]?.animation(forKey: LoomKeyedRowGhost.entranceKey))
+        XCTAssertEqual(view.keyedRowGhosts.count, 1)
+        view.scroll(scroll, by: 2000)
+        XCTAssertTrue(rowLayers(view).filter { $0.key > 80 && $0.key < 150 }.values.allSatisfy {
+            $0.animation(forKey: LoomKeyedRowGhost.entranceKey) == nil
+        })
+    }
+
+    func testDeletionGhostFollowsTheFlingTrack() throws {
+        let (view, window) = try make(Array(0..<150))
+        defer { window.close() }
+        view.structuralRowFadeListIDs = ["animated-list"]
+        let departing = try XCTUnwrap(rowLayers(view)[2])
+        view.runtime.setKeyedListSnapshot("items", rows([0, 1] + Array(3..<150)))
+        view.runtime.animateNextFlush(0.4)
+        view.updateNow()
+
+        let ghost = try XCTUnwrap(view.keyedRowGhosts.first?.layer)
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        XCTAssertTrue(ghost.superlayer === layer.content)
+        XCTAssertTrue(Renderer.reaches(departing, ghost))
+
+        let motion = view.layerScrollMotion
+        let time = CACurrentMediaTime()
+        motion.glide.now = { time }
+        defer {
+            motion.stopGlide(touching: false)
+            motion.glide.now = nil
+        }
+        XCTAssertTrue(motion.startPhysicsGlide(scroll, velocity: 1200))
+        let key = LoomLayerScrolling.glideKey
+        let fling = try XCTUnwrap(layer.content.animation(forKey: key) as? CAKeyframeAnimation)
+        let contentSamples = try XCTUnwrap(fling.values as? [NSValue])
+        let first = try XCTUnwrap(contentSamples.first?.pointValue.y)
+        let last = try XCTUnwrap(contentSamples.last?.pointValue.y)
+        XCTAssertLessThan(last, first - 1)
+
+        let counter = ghost.animation(forKey: ScrollLayer.pinPrefix + key) as? CAKeyframeAnimation
+        let counterSamples = counter?.values as? [NSValue]
+        let ghostDelta = last + (counterSamples?.last?.pointValue.y ?? 0) - first - (counterSamples?.first?.pointValue.y ?? 0)
+        XCTAssertEqual(ghostDelta, last - first, accuracy: 0.001)
+        XCTAssertFalse(layer.glidePins.contains { $0 === ghost })
     }
 
     func testGrowingRowKeepsItsBitmapAtTheTopEdge() throws {

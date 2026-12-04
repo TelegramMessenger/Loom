@@ -190,7 +190,7 @@ extension LoomView {
             session = prepared
         } else {
             guard let current = revealSession, current.element === e, current.row === row,
-                  current.motion.state != .filling, !current.delivering else { return false }
+                  current.motion.state != .filling, !current.delivering || current.awaitsModelClose else { return false }
             session = current
         }
         let target = side == nil ? 0 : session.motion.parameters.openDistance
@@ -218,7 +218,7 @@ extension LoomView {
                 guard let self, let session, session === self.revealSession, let row = session.element,
                       self.exposesRevealActions(session, for: row),
                       session.options.indices.contains(index), session.options[index].id == option.id else { return false }
-                return self.deliverReveal(session, session.options[index])
+                return self.deliverReveal(session, session.options[index], source: .accessibility)
             }
         }
     }
