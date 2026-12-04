@@ -18,6 +18,14 @@ struct LoomTouchRevealPan {
     var itemListTravel: LoomItemListRevealTravel?
 }
 
+struct LoomPendingTouchRevealPan {
+    let origin: CGPoint
+    weak var row: Element?
+    let itemList: Bool
+    var travel: CGPoint
+    var cancelledPress = false
+}
+
 struct LoomItemListRevealVelocity {
     private var samples: [(time: TimeInterval, x: CGFloat)]
     private(set) var value: CGFloat = 0
@@ -46,12 +54,13 @@ struct LoomItemListRevealVelocity {
 }
 
 struct LoomItemListRevealTravel {
+    static let threshold: CGFloat = 25
     private let hysteresis: CGFloat
     private var travel: CGFloat = 0
     private(set) var crossed = false
 
     init(direction: CGFloat) {
-        hysteresis = copysign(25, direction)
+        hysteresis = copysign(Self.threshold, direction)
     }
 
     mutating func move(by delta: CGFloat) -> CGFloat {
@@ -63,12 +72,25 @@ struct LoomItemListRevealTravel {
 
 extension LoomView {
     func itemListReveal(at point: CGPoint) -> Bool {
-        guard let row = revealElement(at: point), case let .record(options) = row.style.reveal else { return false }
+        touchRevealRow(at: point).map { isItemListReveal($0) } ?? false
+    }
+
+    func isItemListReveal(_ row: Element) -> Bool {
+        guard case let .record(options) = row.style.reveal else { return false }
         return options["style"]?.asString == "itemList"
     }
 
+    func touchRevealRow(at point: CGPoint) -> Element? {
+        if let session = revealSession, session.style.itemList, session.motion.wantsOpen,
+           let row = session.element, !row.style.disabled, isItemListReveal(row),
+           hit(runtime.root, point, { $0 === row }) != nil {
+            return row
+        }
+        return revealElement(at: point)
+    }
+
     func revealPanYields(at start: CGPoint, horizontalTravel: CGFloat) -> Bool {
-        guard revealElement(at: start) != nil else { return false }
+        guard touchRevealRow(at: start) != nil else { return false }
         if runtime.hasPagers, let pager = pager(at: start) {
             let delta = LoomNavigationView.isScrollInverted ? horizontalTravel : -horizontalTravel
             if canBeginPaging(pager, towards: delta, at: start) { return true }
@@ -83,7 +105,7 @@ extension LoomView {
             guard let start, abs(translation.x) > abs(translation.y), !tracksPointer(pan),
                   !runtime.scrollHandlers || scrollHandler(at: start) == nil,
                   !runtime.hasSwallowsScroll || !topmostHit(at: start, hasGuard: { $0.style.swallowsScroll }),
-                  let row = revealElement(at: start) else { return false }
+                  let row = touchRevealRow(at: start) else { return false }
             let direction: CGFloat = revealHorizontalDelta(translation.x) > 0 ? 1 : -1
             guard revealSession?.element === row || allowsRevealDirection?(direction) != false,
                   beginReveal(row, direction: direction), let session = revealSession, session.element === row else { return false }

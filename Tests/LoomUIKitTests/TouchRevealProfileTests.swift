@@ -5,6 +5,122 @@ import XCTest
 @testable import LoomUI
 
 final class TouchRevealProfileTests: XCTestCase {
+    func testTrailingNewsRevealWithDefaultStyleAndBlendedVerticalScroll() throws {
+        try checkNewsReveal(style: "")
+    }
+
+    func testTrailingNewsRevealWithItemListStyleAndBlendedVerticalScroll() throws {
+        try checkNewsReveal(style: "style: \"itemList\",")
+    }
+
+    private func checkNewsReveal(style: String) throws {
+        let host = try LoomHost("""
+        state page = 1
+        state edge = 67
+        Pager(selection: $page) {
+            Rect().frame(width: 402, height: 500)
+            ScrollView {
+                VStack(spacing: 0) {
+                    Rect().frame(width: 402, height: 408)
+                    ZStack {
+                        Text("A compact post without a thumbnail").fillWidth()
+                    }.background(.background, opacity: 0).pressColor("#999999")
+                        .frame(width: 402, height: 58).id("row")
+                        .onTap { }.onLongPress { }.onMenu { }
+                        .reveal(\(style) leading: [["id": "interesting", "title": "Interesting", "icon": "thumbUp"]],
+                            trailing: [["id": "notInterested", "title": "Not interested", "icon": "thumbDown"]], edge: edge) { }
+                    Rect().frame(width: 402, height: 900)
+                }
+            }.frame(width: 402, height: 500).elastic("both").id("news-scroll")
+        }.frame(width: 402, height: 500)
+        """, size: CGSize(width: 402, height: 500))
+        let view = host.view
+        view.touchScrollConfiguration = { $0.style.id == "news-scroll" ? LoomTouchScrollConfiguration(usesScrollViewVelocityBlend: true) : nil }
+        view.touchPressDelay = 0.08
+        view.revealScrollInverted = { true }
+        view.makeRevealIcon = { _, _, _, _ in
+            LoomRevealIcon(layer: CALayer(), size: CGSize(width: 22, height: 22), verticalOffset: 0, setPlaying: { _ in })
+        }
+        XCTAssertFalse(view.revealPanClaimsDescendants)
+        let row = try XCTUnwrap(view.element(id: "row"))
+        let scroll = try XCTUnwrap(view.element(id: "news-scroll"))
+        let start = CGPoint(x: 385, y: view.rect(of: row).minY + 12)
+        let pan = ScriptedPan()
+        pan.physicalOrigin = start
+        pan.start = view.convert(start, to: nil)
+        pan.travel = CGPoint(x: 3, y: -9)
+        pan.scrollViewSpeed = CGPoint(x: 30, y: -90)
+        pan.state = .began
+        XCTAssertTrue(view.takesPan(pan))
+        view.panned(pan)
+        XCTAssertFalse(view.touchScrollPanOwnsScroll)
+        XCTAssertNil(view.revealSession)
+
+        pan.start.x += pan.travel.x
+        pan.start.y += pan.travel.y
+        pan.travel = CGPoint(x: -138, y: 9)
+        pan.scrollViewSpeed = CGPoint(x: -690, y: 45)
+        pan.itemListSpeed = -690
+        pan.state = .changed
+        view.panned(pan)
+        let session = try XCTUnwrap(view.revealSession)
+        XCTAssertEqual(session.options.map(\.id), ["notInterested"])
+        XCTAssertLessThan((row.renderObject as? CALayer)?.transform.m41 ?? 0, 0)
+        XCTAssertFalse(view.paging.isPaging)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+
+        pan.start.x += pan.travel.x
+        pan.start.y += pan.travel.y
+        pan.travel = .zero
+        pan.state = .ended
+        view.panned(pan)
+        XCTAssertTrue(view.isRevealOpen)
+        XCTAssertEqual(view.runtime.value(of: "page")?.asInt, 1)
+
+        let middle = CGPoint(x: 250, y: start.y)
+        if !style.isEmpty {
+            let closing = ScriptedPan()
+            closing.physicalOrigin = middle
+            closing.start = view.convert(middle, to: nil)
+            closing.travel.x = 35
+            closing.state = .began
+            view.panned(closing)
+            XCTAssertTrue(view.revealSession === session)
+            XCTAssertTrue(session.tracking)
+            closing.start.x += closing.travel.x
+            closing.travel.x = 100
+            closing.state = .changed
+            view.panned(closing)
+            XCTAssertFalse(view.paging.isPaging)
+            closing.start.x += closing.travel.x
+            closing.travel = .zero
+            closing.state = .ended
+            view.panned(closing)
+            XCTAssertFalse(view.isRevealOpen)
+        }
+        if view.revealSession != nil {
+            XCTAssertTrue(view.setRevealOpened(id: "row", side: nil, animated: false))
+        }
+        let pager = try XCTUnwrap(view.pager(at: middle))
+        XCTAssertTrue(view.canBeginPaging(pager, towards: 117, at: middle))
+        XCTAssertFalse(view.canBeginPaging(pager, towards: 117, at: start))
+        let reverse = ScriptedPan()
+        reverse.physicalOrigin = middle
+        reverse.start = view.convert(middle, to: nil)
+        reverse.travel.x = 18
+        reverse.state = .began
+        view.panned(reverse)
+        reverse.start.x += reverse.travel.x
+        reverse.travel.x = 117
+        reverse.state = .changed
+        view.panned(reverse)
+        XCTAssertNil(view.revealSession)
+        XCTAssertTrue(view.paging.isPaging)
+        reverse.travel = .zero
+        reverse.state = .cancelled
+        view.panned(reverse)
+    }
+
     func testItemListVelocityFitsUnevenSamplesWithinEightyMilliseconds() {
         let start = 1_000.0
         var velocity = LoomItemListRevealVelocity(x: 500, time: start)
@@ -201,16 +317,17 @@ final class TouchRevealProfileTests: XCTestCase {
         pan.state = .began
         XCTAssertTrue(view.takesPan(pan))
         view.panned(pan)
-        let session = try XCTUnwrap(view.revealSession)
         view.updateNow()
         XCTAssertNil(view.pressed)
         XCTAssertEqual(view.runtime.value(of: "highlighted"), .bool(false))
-        XCTAssertEqual(session.motion.body.value, 0)
+        XCTAssertNil(view.revealSession)
+        XCTAssertEqual((view.element(id: "row")?.renderObject as? CALayer)?.transform.m41, 0)
 
         pan.start.x += pan.travel.x
         pan.travel.x = -117
         pan.state = .changed
         view.panned(pan)
+        let session = try XCTUnwrap(view.revealSession)
         let frame = session.frame(session.motion)
         let pill = try XCTUnwrap(frame.buttons.first)
         XCTAssertEqual(frame.offset, -110)

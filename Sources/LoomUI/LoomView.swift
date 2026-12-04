@@ -230,6 +230,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     weak var touchScrollTrackingElement: Element?
     weak var touchScrollBrakedElement: Element?
     var touchRevealPan: LoomTouchRevealPan?
+    var pendingTouchRevealPan: LoomPendingTouchRevealPan?
     var touchRevealYieldsPan = false
     let scrollPan = LoomScrollPanGestureRecognizer()
     var activeTouch: UITouch?
@@ -3441,19 +3442,19 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         scrollWheel(with: event, at: p, allowsReveal: true)
     }
 
-    func scrollWheel(with event: LoomInputEvent, at p: CGPoint, allowsReveal: Bool, revealOrigin: CGPoint? = nil) {
+    func scrollWheel(with event: LoomInputEvent, at p: CGPoint, allowsReveal: Bool, revealOrigin: CGPoint? = nil, pagerOrigin: CGPoint? = nil) {
         pendingReveal = nil
         if runtime.hasSwallowsScroll, !paging.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
         if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.modifierFlags) { return }
         if allowsReveal, handleRevealScrollWheel(event, at: revealOrigin ?? p) { return }
-        scrollWheelAfterReveal(event, at: p)
+        scrollWheelAfterReveal(event, at: p, pagerOrigin: pagerOrigin)
     }
 
-    func scrollWheelAfterReveal(_ event: LoomInputEvent, at p: CGPoint) {
+    func scrollWheelAfterReveal(_ event: LoomInputEvent, at p: CGPoint, pagerOrigin: CGPoint? = nil) {
         if !plugins.isEmpty, plugins.contains(where: { $0.scrollWheel(self, at: p, event: event) }) { return }
         if verticalSliderWheel(event, at: p) { return }
         if swipeScrollWheel(event, at: p) { return }
-        if pagerScrollWheel(event, at: p) { return }
+        if pagerScrollWheel(event, at: pagerOrigin ?? p) { return }
         if renderer.segmentsCount > 0, let (e, _) = hit(runtime.root, p, { $0.kind == .segments }), let l = e.renderObject as? SegmentsLayer, l.scrollWheel(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, shift: event.modifierFlags.contains(.shift)) { return }
         if let strip = horizontalTarget(event, at: p) {
             guard shouldScroll?(event) ?? true else { return }
