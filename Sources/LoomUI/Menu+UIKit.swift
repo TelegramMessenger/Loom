@@ -226,7 +226,9 @@ final class LoomMenuSheet: LoomMenuPresentation {
             load { [weak self, weak view] entries in
                 guard let self else { return }
                 let entries = LoomMenuEntry.purify(entries)
-                if entries.isEmpty {
+                if entries.isEmpty, entry.picksWithSubmenu {
+                    self.pick(entry, path: path)
+                } else if entries.isEmpty {
                     self.presenter?.close()
                 } else {
                     self.show(entries, path: path, picking: entry, from: view, at: point)

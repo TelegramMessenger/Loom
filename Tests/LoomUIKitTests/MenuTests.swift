@@ -222,6 +222,35 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(presenter.isClosed)
     }
 
+    func testALoadedSheetSubmenuOfAnEntryThatPicksOffersItsOwnPickOrPicksWhenEmpty() throws {
+        let host = try LoomHost(Self.document)
+        let root = UIViewController()
+        host.window.rootViewController = root
+        host.window.makeKeyAndVisible()
+        defer {
+            root.dismiss(animated: false)
+            host.window.isHidden = true
+        }
+        LoomMenuSheet(presenter: LoomMenuPresenter(entries: Self.picking)).choose(Self.picking[2], path: [2], from: host.view, at: .zero)
+        let alert = try XCTUnwrap(root.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Label", "Red", LoomMenuPresenter.cancelTitle])
+
+        var tags = LoomMenuEntry(title: "Tags", loadSubmenu: { $0([]) })
+        tags.picksWithSubmenu = true
+        let plain = LoomMenuEntry(title: "Plain", loadSubmenu: { $0([]) })
+        let presenter = LoomMenuPresenter(entries: [tags, plain])
+        var picks: [[Int]] = []
+        presenter.onPick = { picks.append($0) }
+        LoomMenuSheet(presenter: presenter).choose(tags, path: [0], from: host.view, at: .zero)
+        XCTAssertEqual(picks, [[0]])
+        XCTAssertTrue(presenter.isClosed)
+        let other = LoomMenuPresenter(entries: [tags, plain])
+        other.onPick = { picks.append($0) }
+        LoomMenuSheet(presenter: other).choose(plain, path: [1], from: host.view, at: .zero)
+        XCTAssertEqual(picks, [[0]])
+        XCTAssertTrue(other.isClosed)
+    }
+
     func testUpdatingTheEntriesRebuildsTheMenu() throws {
         let host = try LoomHost(Self.document)
         let source = NSObject()
