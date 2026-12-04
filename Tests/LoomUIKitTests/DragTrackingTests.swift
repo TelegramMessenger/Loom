@@ -33,8 +33,7 @@ final class DragTrackingTests: XCTestCase {
         let host = try LoomHost(Self.document, trust: .app)
         let picker = try picker(in: host)
         XCTAssertTrue(host.view.scrollPan.delegate === host.view)
-        let frame = try host.frame(of: "picker")
-        let p = CGPoint(x: frame.midX, y: frame.midY)
+        let p = try center(host, "picker")
         let pan = ScriptedPan()
         pan.start = p
         pan.travel = CGPoint(x: 0, y: -60)
