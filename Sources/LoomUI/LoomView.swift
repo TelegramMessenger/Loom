@@ -1821,6 +1821,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
         for (id, n) in natives where !liveNative.contains(id) {
             let exit = nativeExits.removeValue(forKey: id)
+            n.view.layer?.removeAnimation(forKey: LoomView.pressFollowKey)
             if retainsFollowedMedia, n.view.superview is LoomMediaScrollContainer.Document, retainsFollowedMediaControl?(n) ?? true {
                 resetFollowedOpacity(n.view)
                 n.view.isHidden = true
@@ -2730,7 +2731,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 return
             }
             if let l = e.renderObject as? CALayer {
-                LoomView.pressScale(l, e.style.pressScale, on)
+                if LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
                 if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
                 return
             }
@@ -2825,10 +2826,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     static let pressScaleKey = "loom.pressScale"
 
-    static func pressScale(_ l: CALayer, _ scale: CGFloat, _ on: Bool, hostBackingScale: CGFloat? = nil) {
+    @discardableResult
+    static func pressScale(_ l: CALayer, _ scale: CGFloat, _ on: Bool, hostBackingScale: CGFloat? = nil) -> Bool {
         let current = l.animation(forKey: pressScaleKey)
         let down = current.map { !$0.isRemovedOnCompletion } ?? false
-        if on == down || (!on && current == nil) { return }
+        if on == down || (!on && current == nil) { return false }
         if l.edgeAntialiasingMask != [] { l.edgeAntialiasingMask = [] }
         let a = CASpringAnimation(keyPath: hostBackingScale == nil ? "transform.scale" : "transform")
         a.mass = 5
@@ -2858,6 +2860,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         a.isRemovedOnCompletion = !on
         a.fillMode = .forwards
         l.add(a, forKey: pressScaleKey)
+        return true
     }
 
     private func setPressedChildren(_ e: Element, _ on: Bool) {

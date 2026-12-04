@@ -508,4 +508,102 @@ final class NativeFollowTests: XCTestCase {
         XCTAssertTrue(hub.dirty.isEmpty)
         XCTAssertTrue(hub.pending.isEmpty)
     }
+
+    private func pressMirror(_ native: NSView) -> CASpringAnimation? {
+        native.layer?.animation(forKey: LoomView.pressFollowKey) as? CASpringAnimation
+    }
+
+    private func assertScale(_ value: Any?, _ scale: CGFloat, pivot: CGPoint, file: StaticString = #filePath, line: UInt = #line) throws {
+        let t = try XCTUnwrap(value as? NSValue, file: file, line: line).caTransform3DValue
+        XCTAssertEqual(t.m11, scale, accuracy: 0.0001, file: file, line: line)
+        XCTAssertEqual(t.m22, scale, accuracy: 0.0001, file: file, line: line)
+        XCTAssertEqual(t.m41, pivot.x * (1 - scale), accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(t.m42, pivot.y * (1 - scale), accuracy: 0.001, file: file, line: line)
+    }
+
+    private func pivot(of row: CALayer, for native: NSView) throws -> CGPoint {
+        let layer = try XCTUnwrap(native.layer)
+        let space = try XCTUnwrap(layer.superlayer)
+        let center = space.convert(row.position, from: try XCTUnwrap(row.superlayer))
+        return CGPoint(x: center.x - layer.position.x, y: center.y - layer.position.y)
+    }
+
+    func testPressScaleOfAnAncestorScalesItsNativesAroundTheSameCenterWithTheSameSpring() throws {
+        let view = try makeView(#"""
+        VStack(spacing: 0) {
+            Rect().frame(height: 30).fillWidth()
+            Media("a").frame(height: 50).fillWidth().id("m")
+        }.fillWidth().pressScale(0.95).onTap { }.id("row")
+        """#, scrolls: false)
+        let rowElement = try XCTUnwrap(view.element(id: "row"))
+        let row = try XCTUnwrap(rowElement.renderObject as? CALayer)
+        let native = try XCTUnwrap(natives(view).first)
+        let center = try pivot(of: row, for: native)
+        XCTAssertNil(pressMirror(native))
+
+        XCTAssertTrue(view.pressScale(rowElement, on: true))
+        let source = try XCTUnwrap(row.animation(forKey: LoomView.pressScaleKey) as? CASpringAnimation)
+        let down = try XCTUnwrap(pressMirror(native))
+        XCTAssertEqual(down.keyPath, "transform")
+        XCTAssertTrue(down.isAdditive)
+        XCTAssertFalse(down.isRemovedOnCompletion)
+        XCTAssertEqual(down.fillMode, .forwards)
+        XCTAssertEqual(down.mass, source.mass)
+        XCTAssertEqual(down.stiffness, source.stiffness)
+        XCTAssertEqual(down.damping, source.damping)
+        XCTAssertEqual(down.duration, source.duration)
+        XCTAssertEqual(down.speed, source.speed)
+        try assertScale(down.fromValue, 1, pivot: center)
+        try assertScale(down.toValue, 0.95, pivot: center)
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+
+        XCTAssertTrue(view.pressScale(rowElement, on: false))
+        let up = try XCTUnwrap(pressMirror(native))
+        XCTAssertTrue(up.isRemovedOnCompletion)
+        try assertScale(up.fromValue, 0.95, pivot: center)
+        try assertScale(up.toValue, 1, pivot: center)
+    }
+
+    func testPressScaleReachesNativesHostedInAScrollAndSkipsOthers() throws {
+        let view = try makeView(#"""
+        state rows = [1, 2]
+        ScrollView {
+            List(spacing: 0) {
+                for r in rows key r {
+                    VStack(spacing: 0) { Media("row:\(r)").frame(height: 50).fillWidth().id("m\(r)") }.fillWidth().pressScale(0.97).onTap { }.id("row\(r)")
+                }
+            }
+        }.fillWidth().fillHeight()
+        """#)
+        let first = try XCTUnwrap(view.element(id: "row1"))
+        let firstNative = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "m1"))))
+        let secondNative = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "m2"))))
+        XCTAssertTrue(firstNative.superview is LoomMediaScrollContainer.Document)
+        XCTAssertTrue(view.pressScale(first, on: true))
+        let down = try XCTUnwrap(pressMirror(firstNative))
+        try assertScale(down.toValue, 0.97, pivot: try pivot(of: try XCTUnwrap(first.renderObject as? CALayer), for: firstNative))
+        XCTAssertNil(pressMirror(secondNative))
+        XCTAssertFalse(LoomView.pressScale(try XCTUnwrap(first.renderObject as? CALayer), 0.97, true))
+    }
+
+    func testPressScaleIsNotMirroredOntoNativesThatDoNotFollowMotionAndLeavesWithTheNative() throws {
+        let still = try makeView(#"""
+        VStack(spacing: 0) { Media("a").frame(height: 50).fillWidth().id("m") }.fillWidth().pressScale(0.95).onTap { }.id("row")
+        """#, scrolls: false, followsMotion: false)
+        XCTAssertTrue(still.pressScale(try XCTUnwrap(still.element(id: "row")), on: true))
+        XCTAssertNil(pressMirror(try XCTUnwrap(natives(still).first)))
+
+        let view = try makeView(#"""
+        state show = true
+        VStack(spacing: 0) {
+            if show { Media("a").frame(height: 50).fillWidth().id("m") }
+        }.fillWidth().pressScale(0.95).onTap { }.id("row")
+        """#, scrolls: false)
+        let native = try XCTUnwrap(natives(view).first)
+        XCTAssertTrue(view.pressScale(try XCTUnwrap(view.element(id: "row")), on: true))
+        XCTAssertNotNil(pressMirror(native))
+        view.runtime.set("show", .bool(false))
+        view.updateNow()
+        XCTAssertNil(pressMirror(native))
+    }
 }

@@ -134,6 +134,19 @@ enum LoomNativeFollow {
         }
     }
 
+    static func pressMirror(_ animation: CAAnimation, source: CALayer, target: CALayer, space: CALayer) -> CAAnimation? {
+        guard let basic = animation as? CABasicAnimation, basic.keyPath == "transform.scale",
+              let from = (basic.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }), let to = (basic.toValue as? NSNumber).map({ CGFloat($0.doubleValue) }),
+              let geometry = Geometry(source: source, target: target, space: space), let copy = basic.copy() as? CABasicAnimation else { return nil }
+        copy.keyPath = "transform"
+        copy.fromValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(from, from, 1)))
+        copy.toValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(to, to, 1)))
+        copy.byValue = nil
+        copy.isAdditive = true
+        copy.delegate = nil
+        return copy
+    }
+
     static func animatesOpacity(_ animation: CAAnimation) -> Bool {
         if let group = animation as? CAAnimationGroup { return group.animations?.contains(where: animatesOpacity) ?? false }
         return (animation as? CAPropertyAnimation)?.keyPath == "opacity"
@@ -567,6 +580,29 @@ extension LoomView {
 }
 
 extension LoomView {
+    static let pressFollowKey = "loom.pressFollow"
+
+    func followPress(of pressed: Element, layer source: CALayer) {
+        guard !natives.isEmpty, let animation = source.animation(forKey: LoomView.pressScaleKey) else { return }
+        for (id, control) in natives where control.followsAncestorMotion {
+            guard let e = renderer.controls[id], e.kind == .media, LoomView.descends(e, from: pressed), let superview = control.view.superview,
+                  superview === self || superview is LoomMediaScrollContainer.Document else { continue }
+            if control.view.layer == nil { control.view.wantsLayer = true }
+            guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer,
+                  let mirror = LoomNativeFollow.pressMirror(animation, source: source, target: layer, space: space) else { continue }
+            layer.add(mirror, forKey: LoomView.pressFollowKey)
+        }
+    }
+
+    static func descends(_ e: Element, from ancestor: Element) -> Bool {
+        var x: Element? = e.parent
+        while let y = x {
+            if y === ancestor { return true }
+            x = y.parent
+        }
+        return false
+    }
+
     func hasStaticScale(from start: Element) -> Bool {
         var x: Element? = start
         while let element = x {
