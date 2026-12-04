@@ -99,7 +99,7 @@ final class NavigationTests: XCTestCase {
         var asked: [CGPoint] = []
         nav.shouldBeginSwipe = { asked.append($0); return false }
         XCTAssertFalse(begins(nav, pan, from: CGPoint(x: 10, y: 200), travel: CGPoint(x: 8, y: 1), speed: rightward))
-        XCTAssertEqual(asked, [CGPoint(x: 18, y: 201)])
+        XCTAssertEqual(asked, [CGPoint(x: 10, y: 200)])
         nav.shouldBeginSwipe = nil
         nav.interactivePop = false
         XCTAssertFalse(begins(nav, pan, from: CGPoint(x: 10, y: 200), travel: CGPoint(x: 8, y: 1), speed: rightward))

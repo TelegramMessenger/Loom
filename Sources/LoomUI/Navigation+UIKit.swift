@@ -31,8 +31,10 @@ extension LoomNavigationView {
         }
         let velocity = pan.velocity(in: self)
         let location = pan.location(in: self)
-        guard interactivePop, pages.count > 1, velocity.x > abs(velocity.y), location.x - pan.translation(in: self).x <= Self.swipeEdgeWidth else { return false }
-        return shouldBeginSwipe?(location) ?? true
+        let translation = pan.translation(in: self)
+        let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        guard interactivePop, pages.count > 1, velocity.x > abs(velocity.y), start.x <= Self.swipeEdgeWidth else { return false }
+        return shouldBeginSwipe?(start) ?? true
     }
 
     func removeSwipeMonitor() {
