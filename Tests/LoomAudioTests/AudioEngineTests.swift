@@ -24,15 +24,6 @@ final class AudioEngineTests: XCTestCase {
         return .mono(name: "tone\(freq)", samples: (0..<n).map { Float(sin(Double($0) * 2 * .pi * freq / 48000)) * amp })
     }
 
-    func rms(_ b: AVAudioPCMBuffer, channel: Int, from: Int = 0, to: Int? = nil) -> Float {
-        let data = b.floatChannelData![channel]
-        let end = min(to ?? Int(b.frameLength), Int(b.frameLength))
-        guard end > from else { return 0 }
-        var s: Float = 0
-        for i in from..<end { s += data[i] * data[i] }
-        return (s / Float(end - from)).squareRoot()
-    }
-
     func render(_ seconds: Double) -> AVAudioPCMBuffer {
         let b = engine.render(frames: Int(seconds * 48000))!
         session.update()
@@ -427,5 +418,16 @@ final class AudioEngineTests: XCTestCase {
         let music = LoomAudioSynth.make("builtin:music1")!
         XCTAssertEqual(music.channels, 2)
         XCTAssertEqual(music.duration, 8, accuracy: 0.01)
+    }
+}
+
+extension XCTestCase {
+    func rms(_ b: AVAudioPCMBuffer, channel: Int, from: Int = 0, to: Int? = nil) -> Float {
+        let data = b.floatChannelData![channel]
+        let end = min(to ?? Int(b.frameLength), Int(b.frameLength))
+        guard end > from else { return 0 }
+        var s: Float = 0
+        for i in from..<end { s += data[i] * data[i] }
+        return (s / Float(end - from)).squareRoot()
     }
 }

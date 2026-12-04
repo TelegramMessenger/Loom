@@ -43,8 +43,7 @@ final class AudioInterruptionTests: XCTestCase {
         let heard = NSLock()
         var sounded = false
         node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-            guard let samples = buffer.floatChannelData?[0] else { return }
-            let loud = (0..<Int(buffer.frameLength)).contains { abs(samples[$0]) > 0.01 }
+            let loud = self.rms(buffer, channel: 0) > 0.01
             heard.lock()
             if loud { sounded = true }
             heard.unlock()
