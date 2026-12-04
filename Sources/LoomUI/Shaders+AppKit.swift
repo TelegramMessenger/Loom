@@ -17,8 +17,6 @@ extension LoomShaderState {
 
 extension LoomShaderTicker {
     static let visibilityNotifications = [NSWindow.didChangeOcclusionStateNotification]
-    static var displayOptionsCenter: NotificationCenter { NSWorkspace.shared.notificationCenter }
-    static let displayOptionsDidChangeNotification = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
 
     static func isOnScreen(_ window: NSWindow) -> Bool {
         window.isVisible && window.occlusionState.contains(.visible)

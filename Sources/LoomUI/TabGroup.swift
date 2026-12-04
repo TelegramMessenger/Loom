@@ -145,8 +145,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         liftedPlate.shadowColor = CGColor(gray: 0, alpha: 1)
         host.addSublayer(pill)
         host.addSublayer(liftedPlate)
-        displayObservers = LoomTabGroup.displayOptionsNotifications.map { name in
-            LoomTabGroup.displayOptionsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        displayObservers = LoomDisplayOptions.changeNotifications.map { name in
+            LoomDisplayOptions.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.cancelSelection(animated: false)
                 self?.updateSelection(animated: false)
             }
@@ -156,7 +156,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     deinit {
         pickupCleanup?.cancel()
         stopTrackingGesture()
-        for observer in displayObservers { LoomTabGroup.displayOptionsCenter.removeObserver(observer) }
+        for observer in displayObservers { LoomDisplayOptions.notificationCenter.removeObserver(observer) }
     }
 
     var needs: LoomPluginNeeds { [.transforms] }

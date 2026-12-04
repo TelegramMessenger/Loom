@@ -878,8 +878,10 @@ final class LoomShaderTicker: NSObject {
         if #available(macOS 12.0, *) {
             observers.append((center, center.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wakeUp)))
         }
-        let display = LoomShaderTicker.displayOptionsCenter
-        observers.append((display, display.addObserver(forName: LoomShaderTicker.displayOptionsDidChangeNotification, object: nil, queue: .main, using: wakeUp)))
+        let display = LoomDisplayOptions.notificationCenter
+        for name in LoomDisplayOptions.changeNotifications {
+            observers.append((display, display.addObserver(forName: name, object: nil, queue: .main, using: wakeUp)))
+        }
     }
 
     private func unobserve() {

@@ -7,16 +7,11 @@ extension LoomShaders {
 }
 
 extension LoomShaderState {
-    var displaySpace: CGColorSpace {
-        guard window?.traitCollection.displayGamut == .P3, let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { return LoomRasterSpace.sRGB }
-        return p3
-    }
+    var displaySpace: CGColorSpace { LoomRasterSpace.of(window) }
 }
 
 extension LoomShaderTicker {
     static let visibilityNotifications = [UIScene.didActivateNotification, UIWindow.didBecomeVisibleNotification]
-    static var displayOptionsCenter: NotificationCenter { .default }
-    static let displayOptionsDidChangeNotification = UIAccessibility.reduceMotionStatusDidChangeNotification
 
     static func isOnScreen(_ window: UIWindow) -> Bool {
         !window.isHidden && window.windowScene?.isInForeground == true

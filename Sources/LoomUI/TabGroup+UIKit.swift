@@ -3,8 +3,6 @@ import LoomPlatform
 
 extension LoomTabGroup {
     public static var eventTime: () -> TimeInterval = { now() }
-    static var displayOptionsCenter: NotificationCenter { .default }
-    static let displayOptionsNotifications = [UIAccessibility.reduceMotionStatusDidChangeNotification, UIAccessibility.reduceTransparencyStatusDidChangeNotification]
 }
 
 extension LoomTabGroupPlugin {
