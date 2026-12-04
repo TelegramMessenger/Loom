@@ -26,7 +26,9 @@ extension LoomSectionView {
         }
         let translation = pan.translation(in: self)
         let direction = translation == .zero ? pan.velocity(in: self) : translation
-        return abs(direction.x) > abs(direction.y) && canBeginPaging(towards: direction.x, at: pan.location(in: self))
+        let location = pan.location(in: self)
+        let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        return abs(direction.x) > abs(direction.y) && canBeginPaging(towards: direction.x, at: start)
     }
 
     func removeScrollMonitor() {

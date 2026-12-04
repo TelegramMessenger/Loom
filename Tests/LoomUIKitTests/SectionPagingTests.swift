@@ -47,6 +47,24 @@ final class SectionPagingTests: XCTestCase {
         }
     }
 
+    func testThePageAskedAboutIsWhereTheSwipeStarted() throws {
+        let (section, pan) = try sections(selected: 0)
+        var asked: [CGPoint] = []
+        section.canPage = { point in
+            asked.append(point)
+            return point.x >= 100
+        }
+        pan.start = CGPoint(x: 110, y: 100)
+        pan.travel = CGPoint(x: -20, y: 0)
+        pan.speed = CGPoint(x: -400, y: 0)
+        XCTAssertTrue(section.gestureRecognizerShouldBegin(pan))
+        pan.start = CGPoint(x: 90, y: 100)
+        pan.travel = CGPoint(x: -20, y: 0)
+        XCTAssertFalse(section.gestureRecognizerShouldBegin(pan))
+        XCTAssertEqual(asked, [CGPoint(x: 110, y: 100), CGPoint(x: 90, y: 100)])
+        section.removeFromSuperview()
+    }
+
     func testAPanBeginsTowardsItsTranslationWhenTheFingerReversesBeforeItIsRecognised() throws {
         for inverted in [false, true] {
             LoomNavigationView.scrollInverted = { inverted }
