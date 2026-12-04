@@ -259,6 +259,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     let scrollPan = LoomScrollPanGestureRecognizer()
     var activeTouch: LoomTouchContact?
     var motionStopTouch: LoomTouchContact?
+    #if DEBUG || LOOM_BENCH
+    var replayedTouchContact: LoomReplayedTouchContact?
+    #endif
     var passedTouches: Set<UITouch> = []
     var heldPress: (down: LoomInputEvent, delivery: DispatchWorkItem)?
     var deliveringPress: LoomInputEvent?

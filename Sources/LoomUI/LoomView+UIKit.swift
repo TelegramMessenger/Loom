@@ -13,6 +13,26 @@ protocol LoomTouchContact: AnyObject {
 
 extension UITouch: LoomTouchContact {}
 
+#if DEBUG || LOOM_BENCH
+final class LoomReplayedTouchContact: LoomTouchContact {
+    weak var scroll: Element?
+    var timestamp: TimeInterval
+    var pointInWindow: CGPoint
+    let tapCount = 1
+    let type = UITouch.TouchType.direct
+
+    init(scroll: Element, pointInWindow: CGPoint, timestamp: TimeInterval) {
+        self.scroll = scroll
+        self.pointInWindow = pointInWindow
+        self.timestamp = timestamp
+    }
+
+    func location(in view: UIView?) -> CGPoint {
+        view?.convert(pointInWindow, from: nil) ?? pointInWindow
+    }
+}
+#endif
+
 public struct LoomTouchPressProfile {
     public let delay: TimeInterval?
     public let tapSlop: CGFloat?
@@ -37,8 +57,12 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     var itemListRevealVelocity: CGFloat { revealVelocity?.value ?? 0 }
     private(set) var itemListTouchPosition: CGPoint?
     var hasTouchCatch: Bool { catchIsDown && swallowedTouch != nil }
+    var isTrackingPan: Bool { state == .began || state == .changed }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG || LOOM_BENCH
+        if !touches.isEmpty { (view as? LoomView)?.interruptTouchReplay() }
+        #endif
         if let view = view as? LoomView, sampledTouch == nil, touches.count == 1, let touch = touches.first {
             let origin = touch.location(in: view)
             sampledTouch = touch
@@ -65,6 +89,9 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     }
 
     func noteTouchDown(_ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags = []) {
+        #if DEBUG || LOOM_BENCH
+        (view as? LoomView)?.interruptTouchReplay(except: touch)
+        #endif
         guard !hasTouchCatch, let owner = view as? LoomView else { return }
         if swallowedTouch === touch { swallowedTouch = nil }
         guard owner.activeTouch == nil, owner.motionStopTouch == nil,
@@ -99,7 +126,7 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
 
     private func finishTouchCatch(in touches: Set<UITouch>) {
         guard let touch = swallowedTouch as? UITouch, touches.contains(touch) else { return }
-        noteTouchUp(touch, scrolled: state == .began || state == .changed)
+        noteTouchUp(touch, scrolled: isTrackingPan)
     }
 
     func resetTouchCatch() {
@@ -315,6 +342,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             _ = dropHeldPress()
             activeTouch = nil
             motionStopTouch = nil
+            #if DEBUG || LOOM_BENCH
+            replayedTouchContact = nil
+            #endif
             scrollPan.discardTouchCatch()
             touchScrollBrakedElement = nil
             touchRevealPan = nil
@@ -366,6 +396,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if DEBUG || LOOM_BENCH
+        if !touches.isEmpty { interruptTouchReplay() }
+        #endif
         guard activeTouch == nil, motionStopTouch == nil, let touch = touches.first else { return }
         let modifiers = LoomInputEvent.ModifierFlags(event?.modifierFlags ?? [])
         if event?.buttonMask.contains(.secondary) == true {
@@ -379,6 +412,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func beginTouchContact(_ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags = []) {
+        #if DEBUG || LOOM_BENCH
+        interruptTouchReplay(except: touch)
+        #endif
         guard activeTouch == nil, motionStopTouch == nil, !scrollPan.swallowed(touch) else { return }
         let coasting = isCoasting
         stopMomentum()
@@ -636,13 +672,56 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let passed = passedOn(touches, ending: true)
         if !passed.isEmpty { super.touchesCancelled(passed, with: event) }
         guard let touch = (motionStopTouch ?? activeTouch) as? UITouch, touches.contains(touch) else { return }
-        guard !scrollPan.swallowed(touch) else { return }
-        if liftMotionStop(touch, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
+        cancelTouchContact(touch)
+    }
+
+    private func cancelTouchContact(_ touch: LoomTouchContact) {
+        guard !scrollPan.swallowed(touch), activeTouch === touch || motionStopTouch === touch else { return }
+        if liftMotionStop(touch, scrolled: scrollPan.isTrackingPan) { return }
         touchPressCancelled(at: touch.location(in: self))
-        if scrollPan.state != .began && scrollPan.state != .changed { finishPhysicalTouchTracking() }
+        if !scrollPan.isTrackingPan { finishPhysicalTouchTracking() }
         activeTouch = nil
         if touch.type == .direct { endHover() }
     }
+
+    #if DEBUG || LOOM_BENCH
+    fileprivate func interruptTouchReplay(except contact: LoomTouchContact? = nil) {
+        guard let replay = replayedTouchContact, replay !== contact else { return }
+        replayedTouchContact = nil
+        scrollPan.noteTouchUp(replay, scrolled: false)
+        if scrollPan.swallowed(replay) { scrollPan.discardTouchCatch() }
+        cancelTouchContact(replay)
+    }
+
+    @_spi(LoomBench) @discardableResult
+    public func replayTouchContact(in scroll: Element? = nil, phase: LoomInputEvent.Phase, location: CGPoint?, timestamp: TimeInterval) -> Bool {
+        guard timestamp.isFinite else { return false }
+        if let location, !location.x.isFinite || !location.y.isFinite { return false }
+        switch phase {
+        case .began:
+            guard replayedTouchContact == nil, activeTouch == nil, motionStopTouch == nil, window != nil,
+                  scrollPan.view === self, scrollPan.isEnabled, !scrollPan.isTrackingPan, let location, bounds.contains(location),
+                  let target = layerScrollTarget(at: location, bouncing: scrollBounces),
+                  scroll == nil || scroll === target, target.rendered,
+                  scrollForTouchDownCatch(at: location) != nil || hitTest(location, with: nil) === self else { return false }
+            let touch = LoomReplayedTouchContact(scroll: target, pointInWindow: convert(location, to: nil), timestamp: timestamp)
+            replayedTouchContact = touch
+            scrollPan.noteTouchDown(touch)
+            if replayedTouchContact === touch { beginTouchContact(touch) }
+            return true
+        case .ended, .cancelled:
+            guard let touch = replayedTouchContact, scroll == nil || touch.scroll === scroll, timestamp >= touch.timestamp else { return false }
+            replayedTouchContact = nil
+            touch.timestamp = timestamp
+            if let location { touch.pointInWindow = convert(location, to: nil) }
+            scrollPan.noteTouchUp(touch, scrolled: scrollPan.isTrackingPan)
+            if phase == .ended { endTouchContact(touch) } else { cancelTouchContact(touch) }
+            return true
+        default:
+            return false
+        }
+    }
+    #endif
 
     func cancelPointer(at p: CGPoint) {
         LoomOpeningPress.cancel(from: self)
