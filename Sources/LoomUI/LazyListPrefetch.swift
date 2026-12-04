@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import CoreFoundation
 
 enum LoomLazyViewportRows {
     static func includingNeighbors(in rows: Element, top: CGFloat, bottom: CGFloat) -> Range<Int> {
@@ -36,6 +37,13 @@ enum LoomLazyViewportRows {
 }
 
 final class LoomLazyPrefetchTurn {
+    static func afterWake(_ work: @escaping () -> Void) {
+        let runLoop = CFRunLoopGetMain()
+        guard let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, false, CFIndex.min, { _, _ in work() }) else { return }
+        CFRunLoopAddObserver(runLoop, observer, .commonModes)
+        if let mode = CFRunLoopCopyCurrentMode(runLoop) { CFRunLoopAddObserver(runLoop, observer, mode) }
+    }
+
     private let clock: () -> CFTimeInterval
     private let deadline: CFTimeInterval
     private var remaining = 2

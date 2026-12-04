@@ -111,6 +111,7 @@ final class NativeAndAccessibilityUpdateTests: XCTestCase {
             view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
             view.lazyPrefetchClock = { 10 }
             view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.scheduleLazyPrefetchWake = { $0() }
             view.updatesNativeControlOnlyWhenChanged = { $0.kind == .media }
             view.media = { element, changed in
                 let control = Control(changed: changed)
@@ -125,6 +126,58 @@ final class NativeAndAccessibilityUpdateTests: XCTestCase {
         try XCTUnwrap(frames.first)()
         XCTAssertGreaterThan(loop.children.count, rows)
         XCTAssertEqual(visible.feedback.count, initialUpdates)
+    }
+
+    func testNativeContentKeysIgnoreScrollGeometryAndEqualRebuiltFeedback() throws {
+        var controls: [String: Control] = [:]
+        let view = try makeView(#"""
+        state pose = 0.0
+        state feedback = "idle"
+        state revision = 0
+        ScrollView {
+            VStack(spacing: 0) {
+                for row in [1, 2] key row {
+                    Media("media-\(row)").frame(width: 41, height: 41)
+                        .offset(y: pose).accessibility(value: ["state": row == 1 ? feedback : "idle"])
+                        .id("media-\(row)")
+                }
+                Rect().frame(height: 600)
+            }
+        }.fillWidth().fillHeight().id("scroll")
+        """#) { view in
+            view.mediaFollowsScroll = true
+            view.updatesNativeContentOnScroll = false
+            view.updatesNativeControlOnlyWhenChanged = { $0.kind == .media }
+            view.nativeControlContentKey = { [weak view] element in
+                .list([.string(element.style.image), element.style.accessibilityValue, view?.runtime.value(of: "revision") ?? .null])
+            }
+            view.media = { element, changed in
+                let control = Control(changed: changed)
+                controls[element.style.id] = control
+                return control
+            }
+        }
+        let first = try XCTUnwrap(controls["media-1"])
+        let second = try XCTUnwrap(controls["media-2"])
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        first.feedback.removeAll()
+        second.feedback.removeAll()
+        for step in 1...8 {
+            view.runtime.set("pose", .double(Double(step) / 3))
+            view.scroll(scroll, by: 1.25)
+        }
+        XCTAssertEqual(scroll.scrollOffset.y, 10, accuracy: 0.01)
+        XCTAssertTrue(first.feedback.isEmpty)
+        XCTAssertTrue(second.feedback.isEmpty)
+
+        view.runtime.set("feedback", .string("loading"))
+        view.scroll(scroll, by: 1.25)
+        XCTAssertEqual(first.feedback.count, 1)
+        XCTAssertTrue(second.feedback.isEmpty)
+        view.runtime.set("revision", .int(1))
+        view.scroll(scroll, by: 1.25)
+        XCTAssertEqual(first.feedback.count, 2)
+        XCTAssertEqual(second.feedback.count, 1)
     }
 
     func testAccessibilityReusesOneCollectionForRepeatedQueriesAndRefreshesAfterChanges() throws {

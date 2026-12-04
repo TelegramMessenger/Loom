@@ -75,6 +75,7 @@ final class LazyPrefetchBudgetTests: XCTestCase {
         let view = try makeView {
             $0.budgetsLazyListPrefetch = { $0.style.id == "rows" }
             $0.scheduleLazyPrefetchFrame = { frames.append($0) }
+            $0.scheduleLazyPrefetchWake = { $0() }
             $0.lazyPrefetchClock = {
                 defer { readings += 1 }
                 return enforceDeadline && readings > 1 ? 100.005 : 100
@@ -117,6 +118,7 @@ final class LazyPrefetchBudgetTests: XCTestCase {
                 $0.lazyMargin = 0.05
                 $0.lazyPrefetchClock = { 100 }
                 $0.scheduleLazyPrefetchFrame = { frames.append($0) }
+                $0.scheduleLazyPrefetchWake = { $0() }
             }
             let scroll = try XCTUnwrap(view.element(id: "scroll"))
             view.scroll(scroll, toOffset: 81, animated: false)
@@ -138,6 +140,61 @@ final class LazyPrefetchBudgetTests: XCTestCase {
             XCTAssertEqual(view.renderer.renders, renders)
             XCTAssertEqual(view.renderer.scopedRenders, scopedRenders)
         }
+    }
+
+    func testBudgetedPrefetchYieldsTheFillTurnAndLeavesPendingUpdatesForTheNormalPass() throws {
+        let source = #"""
+        state rows: [int] = []
+        state label = "Before"
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row {
+                    Text("\(label) \(row)").frame(height: 20).fillWidth().id("row-\(row)")
+                }
+            }.id("rows")
+        }.frame(width: 250, height: 200).id("scroll")
+        """#
+        var frames: [() -> Void] = []
+        var wakes: [() -> Void] = []
+        var budgetChecks = 0
+        let view = try makeView(source: source) { view in
+            view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+            view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.scheduleLazyPrefetchWake = { wakes.append($0) }
+            view.lazyPrefetchClock = { budgetChecks += 1; return 100 }
+        }
+
+        view.runtime.set("rows", .list((0..<100).map { .int($0) }))
+        view.updateNow()
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let visible = try XCTUnwrap(view.element(id: "row-0"))
+        let filledRows = loop.children.count
+        let idlePasses = view.metrics.idlePasses
+        XCTAssertNotNil(visible.renderObject)
+        XCTAssertEqual(wakes.count, 1)
+        XCTAssertFalse(frames.isEmpty)
+        frames.removeFirst()()
+        XCTAssertEqual(loop.children.count, filledRows)
+        XCTAssertEqual(view.metrics.idlePasses, idlePasses)
+        XCTAssertEqual(budgetChecks, 0)
+
+        wakes.removeFirst()()
+        view.runtime.set("label", .string("After"))
+        let flushes = view.runtime.stats.flushes
+        XCTAssertFalse(frames.isEmpty)
+        frames.removeFirst()()
+        XCTAssertEqual(view.runtime.stats.flushes, flushes)
+        XCTAssertEqual(visible.style.text, "Before 0")
+        XCTAssertEqual(view.metrics.idlePasses, idlePasses)
+        XCTAssertEqual(budgetChecks, 0)
+
+        view.updateNow()
+        XCTAssertEqual(visible.style.text, "After 0")
+        XCTAssertFalse(frames.isEmpty)
+        frames.removeFirst()()
+        XCTAssertEqual(view.metrics.idlePasses, idlePasses + 1)
+        XCTAssertEqual(loop.children.count - filledRows, 2)
+        XCTAssertGreaterThan(budgetChecks, 0)
     }
 
     func testRecyclingPreservesKeyedFadeGhostAndCrossfade() throws {

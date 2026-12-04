@@ -184,6 +184,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
     public var allowsCoveredListInLayoutOverlay = false
     public var updatesNativeControlOnlyWhenChanged: ((Element) -> Bool)?
+    public var nativeControlContentKey: ((Element) -> Value?)?
     public var scrollerInsets = LoomEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
@@ -641,12 +642,18 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     private var makeNative: LoomNativeControlFactory?
     private var previewNative: LoomNativeControlPreview?
+    enum NativeContent: Equatable {
+        case style(Style)
+        case hostKey(Value)
+    }
+
     struct NativeStamp: Equatable {
         let style: UInt32
         var theme: Int
         let size: CGSize
         var listRow: ObjectIdentifier? = nil
         var contentThemeRevision: Int? = nil
+        var content: NativeContent? = nil
     }
     private var nativeContentThemeRevision = 0
     private(set) var natives: [ObjectIdentifier: LoomNativeControl] = [:] {
@@ -1753,10 +1760,19 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 liveNative.insert(id)
                 continue
             }
-            let onlyOnChange = updatesNativeControlOnlyWhenChanged?(e) == true
+            let contentStamp: NativeStamp?
+            if updatesNativeControlOnlyWhenChanged?(e) == true {
+                let key = nativeControlContentKey?(e)
+                let content = key.map(NativeContent.hostKey) ?? .style(e.style.snapshot)
+                contentStamp = NativeStamp(style: 0, theme: appliedTheme.identity, size: e.frame.size,
+                                           listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil,
+                                           contentThemeRevision: nativeContentThemeRevision, content: content)
+            } else {
+                contentStamp = nil
+            }
             let presentationHost = renderer.presentationHost(for: e)
             if presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
-               !onlyOnChange || nativeStamps[id]?.contentThemeRevision != nil,
+               contentStamp == nil || nativeStamps[id] == contentStamp,
                !walked.contains(id), let scrollId = followFast[id], let container = mediaContainers[scrollId],
                control.view.superview === container.document, hasStableFollowedMediaGeometry(e, id: id) {
                 liveNative.insert(id)
@@ -1807,11 +1823,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             } else if container == nil, raisedParent == nil, control.view.superview is LoomMediaScrollContainer.Document {
                 if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
             }
-            let stampSize = onlyOnChange ? rect.size : layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
-            let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: stampSize,
-                                    listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil,
-                                    contentThemeRevision: onlyOnChange ? nativeContentThemeRevision : nil)
-            if created || (!resizeOnly && !onlyOnChange) || nativeStamps[id] != stamp {
+            let stampSize = layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
+            let stamp = contentStamp ?? NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: stampSize,
+                                                   listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil)
+            if created || (!resizeOnly && contentStamp == nil) || nativeStamps[id] != stamp {
                 nativeStamps[id] = stamp
                 control.update(e, theme: appliedTheme, animated: !created)
                 #if DEBUG
@@ -3836,29 +3851,38 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private var prefetchPending = false
     private var budgetedPrefetchPending = false
     private var budgetedPrefetchScheduled = false
+    private var budgetedPrefetchWaitingForWake = false
     private var budgetedPrefetchTurn: LoomLazyPrefetchTurn?
     private var stopBudgetedPrefetchFrame: (() -> Void)?
     var lazyPrefetchClock: () -> CFTimeInterval = CACurrentMediaTime
     var scheduleLazyPrefetchFrame: ((@escaping () -> Void) -> Void)?
+    var scheduleLazyPrefetchWake: ((@escaping () -> Void) -> Void)?
     var hasPendingPrefetch: Bool {
         prefetchPending || prefetchScheduled || budgetedPrefetchPending || budgetedPrefetchScheduled
     }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
+
+    private func deferBudgetedPrefetchUntilWake() {
+        guard !budgetedPrefetchWaitingForWake else { return }
+        budgetedPrefetchWaitingForWake = true
+        let schedule = scheduleLazyPrefetchWake ?? LoomLazyPrefetchTurn.afterWake
+        schedule { [weak self] in self?.budgetedPrefetchWaitingForWake = false }
+    }
 
     func schedulePrefetch() {
         if budgetedPrefetchPending, !budgetedPrefetchScheduled, !isLiveResizing {
             budgetedPrefetchScheduled = true
             let pass: () -> Void = { [weak self] in
                 guard let self else { return }
-                if !self.isLiveResizing {
+                if !self.isLiveResizing && !self.budgetedPrefetchWaitingForWake && !self.hasPendingUpdate {
                     self.budgetedPrefetchPending = false
                     self.budgetedPrefetchTurn = LoomLazyPrefetchTurn(clock: self.lazyPrefetchClock)
                     self.prefetchPass(budgeted: true)
                     self.budgetedPrefetchTurn = nil
-                    if self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
-                        self.schedulePrefetch()
-                        return
-                    }
+                }
+                if !self.isLiveResizing, self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
+                    self.schedulePrefetch()
+                    return
                 }
                 self.stopBudgetedPrefetchFrame?()
                 self.stopBudgetedPrefetchFrame = nil
@@ -3908,8 +3932,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let signpost = LoomSignposts.begin("Loom.update.prefetch", count: runtime.liveElements)
         defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
         #endif
-        if !budgeted { prefetchScheduled = false }
-        completeHeldUpdate()
+        if !budgeted {
+            prefetchScheduled = false
+            completeHeldUpdate()
+        }
         let t0 = CACurrentMediaTime()
         defer {
             let ms = (CACurrentMediaTime() - t0) * 1000
@@ -4831,7 +4857,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             var pinned = -1
             if !horizontal, fe.stickyRows != nil, let (r, _) = fe.stickyHeader(top: top + fe.stickyTopInset) {
                 pinned = r
-                if !fe.isLazyRowRealized(r), runtime.realize(fe, row: r) != nil { changed = true; prefetchNear = true }
+                if !fe.isLazyRowRealized(r) {
+                    if budgeted, !prefetch, updating || fe.children.isEmpty { deferBudgetedPrefetchUntilWake() }
+                    if runtime.realize(fe, row: r) != nil { changed = true; prefetchNear = true }
+                }
             }
             let padding = budgeted ? 0 : lazyViewportPadding
             var needLo = top - viewport * padding
@@ -4868,6 +4897,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 i = fe.firstUnrealizedLazyRow(from: i, offsets: offsets, limit: needHi, forward: true)
                 guard i < end, offsets[i] <= needHi else { break }
                 if probe == nil { probe = !fe.rowHeightList.contains(where: LayoutEngine.measured) }
+                if budgeted, !prefetch, updating || fe.children.isEmpty || probe == true { deferBudgetedPrefetchUntilWake() }
                 runtime.realize(fe, row: i)
                 changed = true
                 prefetchNear = true
