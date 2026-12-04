@@ -1,19 +1,10 @@
 #if os(iOS)
 import LoomPlatform
-import UIKit.UIGestureRecognizerSubclass
 import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
 final class DragTrackingTests: XCTestCase {
-    private final class ScriptedPan: UIPanGestureRecognizer {
-        var start = CGPoint.zero
-        var travel = CGPoint.zero
-
-        override func location(in view: UIView?) -> CGPoint { CGPoint(x: start.x + travel.x, y: start.y + travel.y) }
-        override func translation(in view: UIView?) -> CGPoint { travel }
-    }
-
     private static let document = """
     state color = "#2481cc"
     ScrollView {
@@ -29,7 +20,7 @@ final class DragTrackingTests: XCTestCase {
         return try XCTUnwrap((host.view.nativeControl(for: element) as? LoomColorPickerControl)?.picker)
     }
 
-    func testTheScrollPanDoesNotReceiveTouchesOnAPickerInAScrollView() throws {
+    func testAPickerInAScrollViewTracksItsDrags() throws {
         let host = try LoomHost(Self.document, trust: .app)
         let picker = try picker(in: host)
         XCTAssertTrue(host.view.scrollPan.delegate === host.view)

@@ -6,18 +6,6 @@ import XCTest
 @testable import LoomUI
 
 final class PinchTests: XCTestCase {
-    private final class ScriptedPinch: UIPinchGestureRecognizer {
-        var point = CGPoint.zero
-        var scripted = UIGestureRecognizer.State.possible
-
-        override var state: UIGestureRecognizer.State {
-            get { scripted }
-            set { scripted = newValue }
-        }
-
-        override func location(in view: UIView?) -> CGPoint { point }
-    }
-
     private static let gallery = """
     state zoom = 1.0
     state events = 0

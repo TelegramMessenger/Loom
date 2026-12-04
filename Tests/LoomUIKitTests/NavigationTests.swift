@@ -8,22 +8,6 @@ import XCTest
 @testable import LoomUI
 
 final class NavigationTests: XCTestCase {
-    private final class ScriptedPan: UIPanGestureRecognizer {
-        var start = CGPoint.zero
-        var travel = CGPoint.zero
-        var speed = CGPoint.zero
-        var scripted = UIGestureRecognizer.State.possible
-
-        override var state: UIGestureRecognizer.State {
-            get { scripted }
-            set { scripted = newValue }
-        }
-
-        override func location(in view: UIView?) -> CGPoint { CGPoint(x: start.x + travel.x, y: start.y + travel.y) }
-        override func translation(in view: UIView?) -> CGPoint { travel }
-        override func velocity(in view: UIView?) -> CGPoint { speed }
-    }
-
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
 
     private func page(_ color: String) throws -> LoomView {

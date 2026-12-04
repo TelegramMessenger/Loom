@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -40,6 +41,34 @@ final class RenderTests: XCTestCase {
         let layer = try XCTUnwrap(host.view.content.sublayers?.first)
         XCTAssertEqual(layer.contentsScale, host.window.screen.scale)
     }
+}
+
+final class ScriptedPinch: UIPinchGestureRecognizer {
+    var point = CGPoint.zero
+    var scripted = UIGestureRecognizer.State.possible
+
+    override var state: UIGestureRecognizer.State {
+        get { scripted }
+        set { scripted = newValue }
+    }
+
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+final class ScriptedPan: UIPanGestureRecognizer {
+    var start = CGPoint.zero
+    var travel = CGPoint.zero
+    var speed = CGPoint.zero
+    var scripted = UIGestureRecognizer.State.possible
+
+    override var state: UIGestureRecognizer.State {
+        get { scripted }
+        set { scripted = newValue }
+    }
+
+    override func location(in view: UIView?) -> CGPoint { CGPoint(x: start.x + travel.x, y: start.y + travel.y) }
+    override func translation(in view: UIView?) -> CGPoint { travel }
+    override func velocity(in view: UIView?) -> CGPoint { speed }
 }
 
 struct LoomHost {

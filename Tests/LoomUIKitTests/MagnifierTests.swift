@@ -1,36 +1,9 @@
 #if os(iOS)
 import LoomPlatform
-import UIKit.UIGestureRecognizerSubclass
 import XCTest
 @testable import LoomUI
 
 final class MagnifierTests: XCTestCase {
-    private final class ScriptedPinch: UIPinchGestureRecognizer {
-        var point = CGPoint.zero
-        var scripted = UIGestureRecognizer.State.possible
-
-        override var state: UIGestureRecognizer.State {
-            get { scripted }
-            set { scripted = newValue }
-        }
-
-        override func location(in view: UIView?) -> CGPoint { point }
-    }
-
-    private final class ScriptedPan: UIPanGestureRecognizer {
-        var start = CGPoint.zero
-        var travel = CGPoint.zero
-        var scripted = UIGestureRecognizer.State.possible
-
-        override var state: UIGestureRecognizer.State {
-            get { scripted }
-            set { scripted = newValue }
-        }
-
-        override func location(in view: UIView?) -> CGPoint { CGPoint(x: start.x + travel.x, y: start.y + travel.y) }
-        override func translation(in view: UIView?) -> CGPoint { travel }
-    }
-
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
 
     private func magnifier() -> LoomMagnifyView {
