@@ -1332,6 +1332,11 @@ final class Renderer {
     }
 
     func renderScroll(_ scroll: Element, host: CALayer, removed: [Element] = [], asyncText: Bool) {
+        #if DEBUG
+        let created = createdLayers
+        let signpost = LoomSignposts.begin("Loom.update.render.scroll", count: liveLayers, work: removed.count)
+        defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
+        #endif
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1427,6 +1432,11 @@ final class Renderer {
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
+        #if DEBUG
+        let created = createdLayers
+        let signpost = LoomSignposts.begin("Loom.update.render", count: liveLayers, work: removed.count)
+        defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
+        #endif
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1525,6 +1535,10 @@ final class Renderer {
         if changed.isEmpty {
             return !element.touched && !hasPendingImagePriorities && liveGlassGroups.isEmpty && mediaDust.count == 0
         }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.render.motion", count: changed.count)
+        defer { signpost?.end(count: liveLayers) }
+        #endif
         var outer = false
         for e in changed {
             guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: Dirty.motion), e.children.isEmpty,

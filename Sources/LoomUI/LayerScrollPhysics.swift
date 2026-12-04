@@ -108,12 +108,23 @@ extension LoomLayerScrollMotion {
     @discardableResult
     func startPhysicsGlide(_ e: Element, velocity v: CGFloat, completedRelease: Bool = false) -> Bool {
         guard view != nil, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan", work: completedRelease ? 1 : 0)
+        #endif
         let targetPlan = completedRelease ? releaseTargetPlan(e, layer, at: glide.now?() ?? CACurrentMediaTime(), from: e.scrollOffset.y, seed: v) : nil
-        guard targetPlan != nil || v != 0 || e.overscrollY != 0 else { return false }
+        guard targetPlan != nil || v != 0 || e.overscrollY != 0 else {
+            #if DEBUG
+            signpost?.end()
+            #endif
+            return false
+        }
         if glide.owned { stopGlide(touching: true, reason: "release") }
         let t = targetPlan?.anchorTime ?? glide.now?() ?? CACurrentMediaTime()
         let model = e.scrollOffset.y
         let plan = targetPlan ?? glidePlan(e, layer, at: t, from: model, velocity: v)
+        #if DEBUG
+        signpost?.end(count: 1, work: plan.touchFlight?.samples.count ?? 0)
+        #endif
         return startGlide(plan, for: e, on: layer)
     }
 

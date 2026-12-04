@@ -67,6 +67,12 @@ public final class LayoutEngine {
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 
     public func layout(_ root: Element, in size: CGSize) {
+        #if DEBUG
+        let measured = measureCount
+        let boundaries = root.boundaryCount
+        let signpost = LoomSignposts.begin("Loom.update.layout", count: root.children.count, work: boundaries)
+        defer { signpost?.end(count: measureCount - measured, work: boundaries) }
+        #endif
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))

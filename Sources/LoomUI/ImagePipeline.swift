@@ -1,5 +1,8 @@
 import LoomPlatform
 import Accelerate
+#if DEBUG
+import LoomCore
+#endif
 
 public final class LoomImagePipeline: LoomImageSource {
     public typealias Deliver = (_ image: CGImage?, _ final: Bool) -> Void
@@ -175,6 +178,10 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.image.request", count: jobs.count, work: pending.count)
+        defer { signpost?.end(count: jobs.count, work: pending.count) }
+        #endif
         let key = Key(name: name, width: size.width, height: size.height, scale: scale, options: options)
         if let done = LoomImagePipeline.cache.get(key) {
             update(done, false)
@@ -302,6 +309,9 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 
     private static func drainImages() {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.image.queue")
+        #endif
         deliveryLock.lock()
         var visible: [ObjectIdentifier] = []
         var speculative: [ObjectIdentifier] = []
@@ -316,11 +326,21 @@ public final class LoomImagePipeline: LoomImageSource {
         }
         visible += speculative.prefix(limit - visible.count)
         let batch = visible.compactMap { imageDeliveries.removeValue(forKey: $0) }
+        #if DEBUG
+        let queued = imageDeliveries.count
+        #endif
         deliveryScheduled = !imageDeliveries.isEmpty
         if deliveryScheduled { DispatchQueue.main.async { drainImages() } }
         deliveryLock.unlock()
+        #if DEBUG
+        signpost?.end(count: batch.count, work: queued)
+        #endif
 
         LoomFrameCommit.deliver {
+            #if DEBUG
+            let signpost = LoomSignposts.begin("Loom.image", count: batch.count)
+            defer { signpost?.end(count: batch.count) }
+            #endif
             for delivery in batch { delivery.action() }
         }
     }
@@ -337,6 +357,11 @@ public final class LoomImagePipeline: LoomImageSource {
 
     private func deliver(_ job: Job, _ image: CGImage?, final: Bool) {
         guard jobs[job.key] === job else { return }
+        #if DEBUG
+        let subscribers = job.subscribers.count
+        let signpost = LoomSignposts.begin("Loom.image.delivery", count: subscribers, work: final ? 1 : 0)
+        defer { signpost?.end(count: subscribers, work: image != nil ? 1 : 0) }
+        #endif
         if final {
             LoomImagePipeline.cache.set(job.key, image)
             LoomImagePipeline.partial.set(job.key, nil)

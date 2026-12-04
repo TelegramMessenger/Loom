@@ -1121,6 +1121,9 @@ public final class LoomRuntime {
     }
     private var storedStats = Stats()
     private var storedLiveElements = 0
+    #if DEBUG
+    package private(set) var signpostRealizedRows = 0
+    #endif
     public private(set) var stats: Stats {
         get { storedStats }
         set { storedStats = newValue }
@@ -1458,6 +1461,9 @@ public final class LoomRuntime {
         meterEnter()
         defer { meterLeave() }
         let row = makeRow(e, node: node, item: item, index: i, resources: lazyRowResources)
+        #if DEBUG
+        signpostRealizedRows += 1
+        #endif
         if let span = e.insertedSpan, span.contains(i) { row.dirty.insert(.inserted) }
         e.setLazyRow(i, row)
         var children: [Element] = []
@@ -2300,6 +2306,11 @@ public final class LoomRuntime {
     @discardableResult
     public func setListSnapshot(_ slotName: String, previous: [Value], next: [Value], changedRows: Range<Int>) -> Bool {
         guard !isPreparingLazyRowResource, let slot = document.slot(named: slotName) else { return false }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.diff.hinted", count: next.count, work: changedRows.count)
+        var operations = 0
+        defer { signpost?.end(count: next.count, work: operations) }
+        #endif
         let value = Value.list(next)
         let target = ListTarget(slot: slot, field: nil)
         guard trust == .app, LoomListOps.enabled, !changedSlots.contains(slot),
@@ -2332,6 +2343,9 @@ public final class LoomRuntime {
             }
             ops.append(.update(at: index, item: new, changedFields: fields))
         }
+        #if DEBUG
+        operations = ops.count
+        #endif
         guard !ops.isEmpty else { return false }
 
         let wasClean = changedSlots.isEmpty
@@ -2364,6 +2378,10 @@ public final class LoomRuntime {
     @discardableResult
     public func applyListOps(slot: Int, field: String? = nil, _ ops: [LoomListOp]) -> Bool {
         guard !isPreparingLazyRowResource, slot >= 0, slot < slots.count, !ops.isEmpty else { return false }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.diff.apply", count: ops.count)
+        defer { signpost?.end(count: ops.count) }
+        #endif
         let target = ListTarget(slot: slot, field: field)
         let needsFullReconcile = changedSlots.contains(slot) && pendingListOps[target] == nil
             && (field.flatMap { changedFields[slot]?.contains($0) } ?? true)
@@ -3637,6 +3655,12 @@ public final class LoomRuntime {
 
     public func flush() -> UpdateResult {
         guard !isPreparingLazyRowResource else { return UpdateResult() }
+        #if DEBUG
+        let builtElements = stats.elements
+        let updatedRows = stats.rowUpdates
+        let signpost = LoomSignposts.begin("Loom.update.build", count: liveElements, work: pendingListOps.count)
+        defer { signpost?.end(count: stats.elements - builtElements, work: stats.rowUpdates - updatedRows) }
+        #endif
         stats.flushes += 1
         if trust < .app { frameWorkStart = work }
         meterEnter()

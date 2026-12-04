@@ -593,12 +593,20 @@ extension LoomView {
     func collectAccessibilityChildren(registeringNative registerNative: ((LoomPlatformView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
+        #if DEBUG
+        var visited = 0
+        let signpost = LoomSignposts.begin("Loom.a11y", count: runtime.liveElements, work: accessibilityNodes.count)
+        defer { signpost?.end(count: live.count, work: visited) }
+        #endif
         let pagers = runtime.hasPagers
         let proxyPolicy = trust == .app ? accessibilityRowProxyPolicy?() : nil
         func collect(_ elements: [Element], parent: LoomAccessibilityElement?) -> [Any] {
             var out: [Any] = []
             var leaves: [(LoomAccessibilityElement, Int)] = []
             func visit(_ e: Element) {
+                #if DEBUG
+                if signpost != nil { visited += 1 }
+                #endif
                 if e.style.hidden || e.style.accessibilityRole == "none" { return }
                 if e.kind == .segments, e.style.overlapping, let layer = e.renderObject as? SegmentsLayer {
                     let owner = (parent as AnyObject?) ?? segmentAccessibilityParent ?? self

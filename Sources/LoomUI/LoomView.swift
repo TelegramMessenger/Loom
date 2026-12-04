@@ -1401,6 +1401,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if force { presentationUpdate?.force = true }
             return
         }
+        #if DEBUG
+        let realizedRows = runtime.signpostRealizedRows
+        let signpost = LoomSignposts.begin("Loom.update", count: runtime.liveElements, work: renderer.liveLayers)
+        defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
+        #endif
         listScrollWindow = nil
         scheduled = false
         let first = !committed
@@ -1629,6 +1634,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private func layoutShapingInParallel(_ size: CGSize) {
         var jobs: [(key: TextKey, widths: [CGFloat])] = []
         var owners: [Element] = []
+        #if DEBUG
+        let measured = layoutEngine.measureCount
+        let signpost = LoomSignposts.begin("Loom.update.layout.shaping", count: runtime.liveElements)
+        defer { signpost?.end(count: jobs.count, work: layoutEngine.measureCount - measured) }
+        #endif
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
@@ -1668,6 +1678,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.native", count: renderer.controls.count, work: natives.count)
+        defer { signpost?.end(count: natives.count, work: fields.count) }
+        #endif
         var walked = Set<ObjectIdentifier>()
         swap(&walked, &spareWalkedControls)
         swap(&walked, &renderer.walkedControls)
@@ -3790,6 +3804,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func prefetchPass() {
+        #if DEBUG
+        let realizedRows = runtime.signpostRealizedRows
+        let signpost = LoomSignposts.begin("Loom.update.prefetch", count: runtime.liveElements)
+        defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
+        #endif
         prefetchScheduled = false
         completeHeldUpdate()
         let t0 = CACurrentMediaTime()
@@ -4625,6 +4644,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int) -> Bool {
+        #if DEBUG
+        let realizedRows = runtime.signpostRealizedRows
+        let originalSpeculative = speculative
+        let signpost = LoomSignposts.begin("Loom.lazy.realize", count: runtime.liveElements, work: prefetch ? 1 : 0)
+        defer { signpost?.end(count: max(0, runtime.signpostRealizedRows - realizedRows), work: speculative - originalSpeculative) }
+        #endif
         let retained = retainedAccessibilityRow()
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
@@ -5047,6 +5072,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func applyScrollStep(_ e: Element, preservingOffset: Bool) {
+        #if DEBUG
+        let realizedRows = runtime.signpostRealizedRows
+        let signpost = LoomSignposts.begin("Loom.update.scroll", count: runtime.liveElements, work: scrollObservers.count)
+        defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
+        #endif
         let entry = LoomGlideTrace.enabled ? CACurrentMediaTime() : 0
         applyingScrollDepth += 1
         defer { applyingScrollDepth -= 1 }
@@ -5183,6 +5213,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         guard onlyScrollTouched(e, path), lists.count == 1, let fe = lists.first, !fe.isLazyGrid, fe.stickyRows == nil,
               fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.contains(where: LayoutEngine.measured),
               let (_, origin) = verticalListTop(fe) else { return false }
+        #if DEBUG
+        let realizedRows = runtime.signpostRealizedRows
+        let signpost = LoomSignposts.begin("Loom.lazy.realize.glide", count: fe.rowCount)
+        defer { signpost?.end(count: max(0, runtime.signpostRealizedRows - realizedRows)) }
+        #endif
         let viewport = e.frame.height
         let top = e.scrollOffset.y - origin
         var needLo = top - viewport * lazyViewportPadding

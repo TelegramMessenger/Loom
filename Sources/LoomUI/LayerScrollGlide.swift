@@ -305,7 +305,13 @@ final class LoomGlidePlanPublication {
     }
 
     lazy var path: LoomGlidePlanPath = {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan.publish", count: plan?.touchFlight?.samples.count ?? 0)
+        #endif
         var samples = plan?.samples(from: start) ?? (times: [start], offsets: [offset])
+        #if DEBUG
+        defer { signpost?.end(count: samples.times.count) }
+        #endif
         samples.offsets[0] = offset
         return LoomGlidePlanPath(id: id, kind: kind, times: samples.times.map { localStart + ($0 - start) * localRate },
                                  offsets: samples.offsets, content: content)
@@ -557,6 +563,14 @@ extension LoomLayerScrollMotion {
 
     func tickGlide() -> Bool {
         guard glide.owned else { return false }
+        #if DEBUG
+        let issues = glide.issues
+        let realizedRows = view?.runtime.signpostRealizedRows ?? 0
+        let signpost = LoomSignposts.begin("Loom.glide.tick", work: glide.continuesStepping != nil ? 1 : 0)
+        defer {
+            signpost?.end(count: glide.issues - issues, work: max(0, (view?.runtime.signpostRealizedRows ?? 0) - realizedRows))
+        }
+        #endif
         guard let e = glide.element, e.rendered, let layer = e.renderObject as? ScrollLayer else {
             LoomGlideTrace.log("stop reason=element-gone")
             if let layer = glide.element?.renderObject as? ScrollLayer { layer.dropGlide() }
@@ -658,6 +672,9 @@ extension LoomLayerScrollMotion {
     }
 
     private func issueGlide(_ plan: LoomGlidePlan, on e: Element, _ layer: ScrollLayer, at time: CFTimeInterval, firstOffset: CGFloat? = nil) {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan.keyframes", count: layer.glideTrack?.times.count ?? 0)
+        #endif
         let horizon = time + LoomLayerScrolling.projectionInterval * glide.reachFraction
         glide.projectedUntil = glide.projectsLazyRows && plan.finish > horizon && abs(plan.offset(at: horizon) - plan.rest) > 0.5 ? horizon : nil
         let join = min(max(time, plan.anchorTime), glide.projectedUntil ?? plan.finish)
@@ -673,6 +690,9 @@ extension LoomLayerScrollMotion {
             times = prefix + times
             offsets = prefix.map { old.offset(at: $0) + old.position - layer.content.position.y } + offsets
         }
+        #if DEBUG
+        defer { signpost?.end(count: times.count, work: glide.projectedUntil != nil ? 1 : 0) }
+        #endif
         glide.base = e.scrollOffset.y - layer.glideLead
         glide.based = true
         layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y))
@@ -703,6 +723,9 @@ extension LoomLayerScrollMotion {
         glide.lastMaxY = maxY
         glide.noteShift(moved)
         guard let plan = glide.plan else { return }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan.retarget", count: plan.touchFlight?.samples.count ?? 0, work: moved != 0 ? 1 : 0)
+        #endif
         let touchTime = plan.touchFlight.map { _ in glide.steppedTime ?? glide.now?() ?? CACurrentMediaTime() }
         let shifted: LoomGlidePlan
         if let steppedTime = glide.steppedTime {
@@ -710,6 +733,9 @@ extension LoomLayerScrollMotion {
         } else {
             shifted = plan.translated(by: moved, maxY: maxY, at: touchTime)
         }
+        #if DEBUG
+        signpost?.end(count: shifted.touchFlight?.samples.count ?? 0)
+        #endif
         glide.plan = shifted
         let bounceChanged = (shifted.bounceTime == nil) != (plan.bounceTime == nil)
         let bounceShift = abs((shifted.bounceTime ?? 0) - (plan.bounceTime ?? 0))

@@ -1549,6 +1549,10 @@ final class ImageLayer: LoomLayer {
     }
 
     private func applyLoaded(_ image: CGImage?, animated: Bool) {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.image.apply", count: image != nil ? 1 : 0, work: animated ? 1 : 0)
+        defer { signpost?.end() }
+        #endif
         if animated, image != nil {
             let fade = CABasicAnimation(keyPath: "contents")
             fade.duration = 0.2

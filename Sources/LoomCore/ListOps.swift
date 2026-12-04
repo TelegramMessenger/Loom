@@ -796,6 +796,11 @@ public enum LoomListMerge {
         extractor: ListKeyExtractor,
         exprs: [Expr]
     ) -> DiffValuesOutcome {
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.diff", count: old.count, work: new.count)
+        var middle = (old: 0, new: 0)
+        defer { signpost?.end(count: middle.old, work: middle.new) }
+        #endif
         if LazyEdit.sameListStorage(old, new) { return .unchanged }
         let m = old.count
         let n = new.count
@@ -818,6 +823,9 @@ public enum LoomListMerge {
 
         let midOld = oldEnd - start
         let midNew = newEnd - start
+        #if DEBUG
+        middle = (midOld, midNew)
+        #endif
 
         if midOld == 0 {
             return diffPureInsert(new: new, start: start, newEnd: newEnd, totalNew: n)

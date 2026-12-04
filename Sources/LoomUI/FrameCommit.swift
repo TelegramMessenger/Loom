@@ -1,4 +1,7 @@
 import LoomPlatform
+#if DEBUG
+import LoomCore
+#endif
 
 enum LoomFrameCommit {
     private static var deliveries: [() -> Void] = []
@@ -64,6 +67,10 @@ enum LoomFrameCommit {
             depth -= 1
             return
         }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.frame", count: frameWork.count + hostWork.count, work: deliveries.count)
+        defer { signpost?.end(count: frameWork.count + hostWork.count, work: deliveries.count) }
+        #endif
         LoomRetiredContents.release()
         steppedSinceTick = true
         depth += 1
@@ -89,6 +96,10 @@ enum LoomFrameCommit {
 
     private static func drainOwnTransaction() {
         guard hasPending else { return }
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.frame", count: frameWork.count + hostWork.count, work: deliveries.count)
+        defer { signpost?.end(count: frameWork.count + hostWork.count, work: deliveries.count) }
+        #endif
         CATransaction.begin()
         drain()
         CATransaction.commit()

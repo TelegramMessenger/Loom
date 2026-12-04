@@ -62,8 +62,17 @@ extension LoomLayerScrollMotion {
     }
 
     func refreshTouchGlideEdges(_ e: Element, at time: CFTimeInterval) {
-        guard let plan = glide.plan, plan.touchFlight != nil,
-              let refreshed = plan.replacingTouchEdges(at: time, top: bounces(e, top: true), bottom: bounces(e, top: false)) else { return }
+        guard let plan = glide.plan, plan.touchFlight != nil else { return }
+        let top = bounces(e, top: true), bottom = bounces(e, top: false)
+        #if DEBUG
+        let signpost = top != plan.bounceTop || bottom != plan.bounceBottom
+            ? LoomSignposts.begin("Loom.glide.plan.retarget", count: plan.touchFlight?.samples.count ?? 0) : nil
+        #endif
+        let refreshed = plan.replacingTouchEdges(at: time, top: top, bottom: bottom)
+        #if DEBUG
+        signpost?.end(count: refreshed?.touchFlight?.samples.count ?? 0)
+        #endif
+        guard let refreshed else { return }
         glide.plan = refreshed
         glide.noteRetarget()
         glide.issued = false
@@ -136,6 +145,9 @@ extension LoomLayerScrollMotion {
         let time = replayTime ?? glide.now?() ?? CACurrentMediaTime()
         let rate = configuration.rate
         let offset = e.scrollOffset.y
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan", work: completed ? 1 : 0)
+        #endif
         var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
                                  maxY: e.maxScrollOffset, clipHeight: e.frame.height, bounceTop: bounces(e, top: true),
                                  bounceBottom: bounces(e, top: false), scale: layer.contentsScale, frames: glideFrames(at: time))
@@ -155,6 +167,9 @@ extension LoomLayerScrollMotion {
                 }
             }
         }
+        #if DEBUG
+        signpost?.end(count: 1, work: plan.touchFlight?.samples.count ?? 0)
+        #endif
         if !e.rendered || e.renderObject as? ScrollLayer !== layer {
             scheduleLiveEnd(state, e)
             return

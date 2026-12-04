@@ -2,6 +2,23 @@
 
 Loom is built so that the work an update, a scroll event or a theme switch does is proportional to what changed, not to the size of the screen, and so that nothing runs while a screen is at rest: no timers, display links or polling unless an animation, a physics world or a playing medium needs them.
 
+## Debug signposts
+
+Capture the `Loom` category with Instruments or the unified log. The subsystem defaults to `Loom`. A debug host can call `LoomView.setSignpostSubsystem` before recording to use its own subsystem. Passing `nil` restores the default. The API and instrumentation compile only in `DEBUG` builds. On macOS the intervals require macOS 10.14 or later.
+
+| Interval | Counts |
+|---|---|
+| `Loom.update`, `Loom.update.scroll`, `Loom.update.prefetch` | Live elements and rows realized during the pass at interval end |
+| `Loom.update.diff` | Old and new list sizes at start, then the sizes of the two unmatched ranges |
+| `Loom.update.diff.hinted`, `Loom.update.diff.apply` | Supplied range and emitted operations for a hinted snapshot, or operation count for a batch apply |
+| `Loom.update.build`, `Loom.update.layout`, `Loom.update.render` | Elements created and rows reevaluated, measurements and boundaries, or live and newly created layers at interval end |
+| `Loom.lazy.realize` and `Loom.lazy.realize.glide` | Rows actually realized during a viewport or glide pass |
+| `Loom.a11y` | Published Loom accessibility nodes and visited elements |
+| `Loom.image` and its related intervals | Images per delivery batch, subscribers per delivery and queued work |
+| `Loom.glide.plan` and its related intervals | Samples built for release, retarget, exported plans and keyframe tracks |
+
+Intervals can nest. Use their union when attributing time to a main-thread turn.
+
 ## Reactivity and updates
 
 - **Fine-grained dependencies.** Each expression records the state slots it reads. A change re-evaluates only the dependent properties, and a property whose new value equals the old one is dropped. Paint-only changes skip layout. A dependency set stores the words for slots above the first 64 only from its first non-empty word, so checks, unions and memory skip the empty words below it.

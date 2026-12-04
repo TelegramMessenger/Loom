@@ -48,7 +48,10 @@ struct LazyEdit: Equatable {
         let m = old.count, n = new.count
         let limit = Swift.min(m, n)
         guard limit > 0 else { return LazyEdit(start: 0, oldEnd: m, newEnd: n) }
-        return old.withBuffer { ob in
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.update.diff", count: m, work: n)
+        #endif
+        let edit = old.withBuffer { ob in
             new.withBuffer { nb in
                 if m == n && sameListStorage(ob, nb) { return LazyEdit(start: m, oldEnd: m, newEnd: m) }
                 func same(_ i: Int, _ j: Int) -> Bool {
@@ -87,5 +90,9 @@ struct LazyEdit: Equatable {
                 return LazyEdit(start: front, oldEnd: m - back, newEnd: n - back)
             }
         }
+        #if DEBUG
+        signpost?.end(count: edit.oldEnd - edit.start, work: edit.newEnd - edit.start)
+        #endif
+        return edit
     }
 }
