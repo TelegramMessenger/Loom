@@ -72,7 +72,8 @@ public final class LoomOverrideReconciler {
         guard let newBase = baseSource(id) else {
             return pending(id, record: record, stored: stored, hash: hash, reason: LoomOverrideReconciler.sourceUnavailable)
         }
-        guard let bundled = bundledDocument(id) else {
+        let bundled = bundledDocument(id)
+        guard bundled != nil || resolver.isModule(id) else {
             return pending(id, record: record, stored: stored, hash: hash, reason: "this app has no screen \(id)")
         }
         guard let record, record.base != nil, !record.baseSource.isEmpty,
@@ -94,7 +95,7 @@ public final class LoomOverrideReconciler {
                 return pending(id, record: record, stored: stored, hash: hash, reason: "the new screen is too different to merge the change")
             }
         }
-        if let problem = resolver.validate(id: id, source: candidate, bundled: bundled) {
+        if let problem = bundled.map({ resolver.validate(id: id, source: candidate, bundled: $0) }) ?? resolver.validateModule(id: id, source: candidate) {
             return pending(id, record: record, stored: stored, hash: hash, reason: "the merged screen fails the checks: \(problem)")
         }
         do {

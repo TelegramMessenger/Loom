@@ -81,7 +81,8 @@ public struct LoomScreenResolver {
     }
 
     public func isLocked(_ id: String) -> Bool {
-        overrideTrust != .app && LoomScreenResolver.lockedScreen?(id) == true
+        guard overrideTrust != .app else { return false }
+        return LoomScreenResolver.lockedScreen?(id) == true || moduleLock(id) != nil
     }
 
     public func overrideURL(id: String) -> URL? {
@@ -219,7 +220,7 @@ public struct LoomScreenResolver {
         do {
             let libraries = overrideLibraries
             let candidate = try LoomCompilation.document(source, prelude: effectivePrelude, libraries: libraries, trust: documentTrust,
-                                                         modules: overrideModuleResolver, sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
+                                                         modules: screenModuleResolver(id: id), sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
             if let problem = libraries.violation(candidate, trust: documentTrust) { return problem }
             return LoomScreenResolver.contractViolation(candidate, against: bundled)
         } catch {
@@ -288,9 +289,10 @@ public struct LoomScreenResolver {
         let prelude = effectivePrelude
         let libraries = overrideLibraries
         let trust = documentTrust
+        let modules = screenModuleResolver(id: id)
         let compile = {
             try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: trust,
-                                         modules: overrideModuleResolver, sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
+                                         modules: modules, sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
         }
         guard let cache, !LoomCompilation.mayImportModules(source) else { return try compile() }
         return try cache.document(id: id, source: data, prelude: prelude, trust: trust, refusesSensitive: refusesSensitive, compile: compile)
@@ -330,7 +332,10 @@ public struct LoomScreenResolver {
             userPrelude?.refuse(id)
             return (bundled, .bundled)
         }
-        guard let url = overrideURL(id: id) else { return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled) }
+        guard let url = overrideURL(id: id) else {
+            if let changed = moduleOverridden(id: id, bundled: bundled) { return changed }
+            return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled)
+        }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
         }

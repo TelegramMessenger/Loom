@@ -179,7 +179,11 @@ public final class LoomOverrideWatcher {
         guard !ids.isEmpty else { return }
         queue.async { [self] in
             lock.lock()
-            let targets = subscriptions.values.filter { ids.contains($0.id) }
+            let subscribed = Set(subscriptions.values.map { $0.id })
+            lock.unlock()
+            let dependents = LoomScreenResolver.moduleDependents(ids, among: subscribed.subtracting(ids))
+            lock.lock()
+            let targets = subscriptions.values.filter { ids.contains($0.id) || dependents.contains($0.id) }
             lock.unlock()
             for target in targets { target.handler() }
         }
@@ -260,8 +264,12 @@ public final class LoomOverrideWatcher {
         guard !changed.isEmpty else { return }
         if changed.contains("components") { userPrelude.componentsChanged() }
         lock.lock()
+        let subscribed = Set(subscriptions.values.map { $0.id })
+        lock.unlock()
+        let dependents = LoomScreenResolver.moduleDependents(changed, among: subscribed.subtracting(changed))
+        lock.lock()
         let all = changed.contains("components")
-        let targets = subscriptions.values.filter { all || changed.contains($0.id) }
+        let targets = subscriptions.values.filter { all || changed.contains($0.id) || dependents.contains($0.id) }
         lock.unlock()
         if let warm {
             let ids = Set(targets.map { $0.id })

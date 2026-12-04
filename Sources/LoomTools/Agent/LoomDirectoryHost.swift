@@ -37,7 +37,43 @@ public final class LoomDirectoryHost: LoomAgentHost {
     public var overrideTrust: LoomTrust { resolver.documentTrust }
 
     public func changeRefusal(id: String) -> String? {
-        resolver.changeRefusal(id: id, bundled: bundledDocument(of: id))
+        if let problem = resolver.moduleLock(id) { return problem }
+        return resolver.changeRefusal(id: id, bundled: bundledDocument(of: id))
+    }
+
+    public func moduleImporters(of id: String) -> [String]? {
+        guard let catalog = LoomScreenResolver.sources, catalog.isModule(id) else { return nil }
+        return catalog.importers(of: id)
+    }
+
+    public func checkModule(id: String, source: String) -> [String: Any] {
+        var out: [String: Any] = [:]
+        let compiled = resolver.compileImporters(module: id, source: source)
+        guard !compiled.isEmpty else {
+            return ["errors": [["line": 0, "column": 0, "message": "no screen imports \(id), so the change can't be checked"]]]
+        }
+        var checked: [String] = []
+        for entry in compiled {
+            switch entry.result {
+            case let .success(document):
+                if let problem = resolver.overrideLibraries.violation(document, trust: resolver.documentTrust) {
+                    return ["errors": [["line": 0, "column": 0, "message": "\(entry.screen): \(problem)"]]]
+                }
+                if let bundled = bundledDocument(of: entry.screen), let problem = LoomScreenResolver.contractViolation(document, against: bundled) {
+                    out["contract"] = "\(entry.screen): \(problem)"
+                }
+                checked.append(entry.screen)
+            case let .failure(error as LoomCompilation.Failure):
+                var item: [String: Any] = ["line": error.line, "column": error.column, "message": "\(entry.screen) does not compile with this change: \(error.message)"]
+                let lines = source.components(separatedBy: "\n")
+                if error.line > 0, error.line <= lines.count { item["text"] = String(lines[error.line - 1].prefix(200)) }
+                return ["errors": [item]]
+            case let .failure(error):
+                return ["errors": [["line": 0, "column": 0, "message": "\(entry.screen) does not compile with this change: \(error)"]]]
+            }
+        }
+        out["checked"] = checked
+        return out
     }
 
     public func draft(of id: String) -> String? {
@@ -160,7 +196,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
             return (LoomModules.fileResolver(root: file.deletingLastPathComponent()), file.path)
         }
         let sourceID = screenID.map { overrides.appendingPathComponent($0 + ".loom").standardizedFileURL.resolvingSymlinksInPath().path }
-        return (resolver.overrideModuleResolver, sourceID)
+        return (screenID.map { resolver.screenModuleResolver(id: $0) } ?? resolver.overrideModuleResolver, sourceID)
     }
 
     public func writeScreen(id: String, source: String) throws {
@@ -286,8 +322,11 @@ extension LoomDirectoryHost {
             }
             let target = try current.target(move)
             let bundled = isComponents ? nil : bundledDocument(of: id)
+            let module = !isComponents && resolver.isModule(id)
             let moved = try store.restore(id: id, to: target, baseSource: isComponents ? nil : bundledSource(of: id)) { candidate in
-                isComponents ? LoomAgentTools.componentsProblem(candidate, host: self) : bundled.flatMap { self.resolver.validate(id: id, source: candidate, bundled: $0) }
+                if isComponents { return LoomAgentTools.componentsProblem(candidate, host: self) }
+                if module { return self.resolver.validateModule(id: id, source: candidate) }
+                return bundled.flatMap { self.resolver.validate(id: id, source: candidate, bundled: $0) }
             }
             return (moved, LoomAgentTools.shortDiff(from: before, to: shownSource(of: id), name: id))
         } catch let e as LoomOverrideError {

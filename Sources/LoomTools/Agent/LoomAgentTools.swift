@@ -34,6 +34,8 @@ public protocol LoomAgentHost: AnyObject {
     func writeComponents(_ source: String, request: String) throws
     func history(id: String) throws -> LoomOverrideHistory
     func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String)
+    func moduleImporters(of id: String) -> [String]?
+    func checkModule(id: String, source: String) -> [String: Any]
 }
 
 extension LoomAgentHost {
@@ -53,6 +55,8 @@ extension LoomAgentHost {
     public func writeComponents(_ source: String, request: String) throws { try writeComponents(source) }
     public func history(id: String) throws -> LoomOverrideHistory { throw LoomToolError("this host keeps no change history") }
     public func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String) { throw LoomToolError("this host keeps no change history") }
+    public func moduleImporters(of id: String) -> [String]? { nil }
+    public func checkModule(id: String, source: String) -> [String: Any] { ["errors": [["line": 0, "column": 0, "message": "this host can't change modules"]]] }
 }
 
 public struct LoomToolSpec {
@@ -132,7 +136,14 @@ public final class LoomAgentTools {
             let found = host.strings(matching: query, limit: (args["limit"] as? Int) ?? 20)
             return ["strings": found.map { ["key": $0.key, "text": $0.value] }]
         case "loom_list_screens":
-            return ["screens": host.screens().map { ["id": $0.id, "origin": $0.origin] }]
+            return ["screens": host.screens().map { screen -> [String: Any] in
+                var entry: [String: Any] = ["id": screen.id, "origin": screen.origin]
+                if let importers = host.moduleImporters(of: screen.id) {
+                    entry["kind"] = "module"
+                    entry["importers"] = importers
+                }
+                return entry
+            }]
         case "loom_read_screen":
             let id = try screenId(args)
             let draft = host.draft(of: id)
@@ -140,6 +151,10 @@ public final class LoomAgentTools {
             let contract = host.bundledDocument(of: id)?.state.map { ["name": $0.name, "initial": $0.initial.json] } ?? []
             var out: [String: Any] = ["id": id, "source": source, "contract": contract]
             if draft != nil { out["draft"] = true }
+            if let importers = host.moduleImporters(of: id) {
+                out["kind"] = "module"
+                out["importers"] = importers
+            }
             return out
         case "loom_check":
             if args["edits"] != nil {
@@ -333,6 +348,11 @@ public final class LoomAgentTools {
         if let id, let current = host.source(of: id) {
             let diff = LoomAgentTools.shortDiff(from: current, to: source, name: id)
             if !diff.isEmpty { out["diff"] = diff }
+        }
+        if let id, host.moduleImporters(of: id) != nil {
+            out.merge(host.checkModule(id: id, source: source)) { _, new in new }
+            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            return out
         }
         do {
             let doc = try compile(source, id: id, useCurrentSource: false)
