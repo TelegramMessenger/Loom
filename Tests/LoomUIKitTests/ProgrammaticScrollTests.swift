@@ -187,6 +187,83 @@ final class ProgrammaticScrollTests: XCTestCase {
     }
 
     @MainActor
+    func testRecognizerTouchDownCatchesBothReleaseDrives() async throws {
+        for drive in [LoomTouchScrollConfiguration.ReleaseDrive.layerKeyframes, .displayLink] {
+            let host = try LoomHost("""
+            state taps = 0
+            ScrollView {
+                Rect().frame(height: 1800).fillWidth().onTap { taps += 1 }
+            }.fillWidth().fillHeight().id("list")
+            """)
+            let view = host.view
+            let scroll = try XCTUnwrap(view.element(id: "list"))
+            let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+            let motion = view.layerScrollMotion
+            var now = 100.0
+            var catchesOnDown = false
+            view.setGlideReplayClock { now }
+            view.touchPressDelay = 0
+            view.touchScrollConfiguration = { _ in
+                LoomTouchScrollConfiguration(releaseDrive: drive, catchesMotionOnTouchDown: catchesOnDown)
+            }
+            var catches: [CGPoint] = []
+            view.onTouchCatch = { [weak view] point in
+                XCTAssertEqual(view?.lastTouchCaughtMovingContent, true)
+                catches.append(point)
+            }
+            let point = CGPoint(x: 96, y: 72)
+            let windowPoint = view.convert(point, to: nil)
+            let velocity = CGPoint(x: 0, y: -850)
+            view.scroll(scroll, toOffset: 120, animated: false)
+            XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: CGPoint(x: 0, y: -20), timestamp: now, velocity: velocity))
+            now += 0.03
+            XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .ended, translation: CGPoint(x: 0, y: -20), timestamp: now, velocity: velocity))
+            let plan = try XCTUnwrap(motion.glide.plan)
+            now = plan.frames.frame(6)
+            XCTAssertTrue(motion.tickGlide())
+            XCTAssertEqual(view.isDisplayLinkDrivenScrollRelease(in: scroll), drive == .displayLink)
+
+            let defaultContact = ScriptedTouch(pointInWindow: windowPoint)
+            view.scrollPan.noteTouchDown(defaultContact)
+            XCTAssertFalse(view.lastTouchCaughtMovingContent)
+            XCTAssertTrue(motion.glide.owned)
+
+            catchesOnDown = true
+            now = plan.frames.frame(8)
+            let shown: CGFloat
+            if drive == .layerKeyframes {
+                let track = try XCTUnwrap(layer.glideTrack)
+                shown = track.offset(at: layer.content.convertTime(now, from: nil))
+            } else {
+                shown = scroll.scrollOffset.y
+            }
+            let touch = ScriptedTouch(pointInWindow: windowPoint)
+            touch.time = now
+            view.scrollPan.noteTouchDown(touch)
+            XCTAssertTrue(view.lastTouchCaughtMovingContent)
+            XCTAssertFalse(motion.glide.owned)
+            XCTAssertNil(layer.glideTrack)
+            XCTAssertEqual(scroll.scrollOffset.y, shown, accuracy: 1 / max(1, layer.contentsScale))
+
+            view.beginTouchContact(touch)
+            view.endTouchContact(touch)
+            XCTAssertTrue(view.lastTouchCaughtMovingContent)
+            if drive == .displayLink {
+                view.scrollPan.resetTouchCatch()
+            } else {
+                view.scrollPan.noteTouchUp(touch, scrolled: false)
+            }
+            XCTAssertFalse(view.lastTouchCaughtMovingContent)
+            XCTAssertEqual(catches, [point])
+            XCTAssertNil(view.motionStopTouch)
+            XCTAssertNil(view.heldPress)
+            XCTAssertNil(view.pressed)
+            XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+            XCTAssertFalse(motion.glide.owned)
+        }
+    }
+
+    @MainActor
     func testTouchCatchStopsProgrammaticScrollWithoutPressingTheRow() async throws {
         let host = try LoomHost("""
         state taps = 0
@@ -204,7 +281,7 @@ final class ProgrammaticScrollTests: XCTestCase {
         view.mediaFollowsScroll = true
         view.media = { _, _ in Media() }
         view.touchPressDelay = 0
-        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(catchesMotionOnTouchDown: true) }
         view.updateNow()
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
         let row = try XCTUnwrap(view.element(id: "row"))
@@ -217,7 +294,8 @@ final class ProgrammaticScrollTests: XCTestCase {
         var catches: [CGPoint] = []
         var order: [String] = []
         var completions: [Bool] = []
-        view.onTouchCatch = {
+        view.onTouchCatch = { [weak view] in
+            XCTAssertEqual(view?.lastTouchCaughtMovingContent, true)
             catches.append($0)
             order.append("catch")
         }
@@ -256,6 +334,8 @@ final class ProgrammaticScrollTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 280)
 
         let catchTouch = ScriptedTouch(pointInWindow: windowPoint)
+        view.scrollPan.noteTouchDown(catchTouch)
+        XCTAssertTrue(view.lastTouchCaughtMovingContent)
         view.beginTouchContact(catchTouch)
         XCTAssertEqual(catches, [point])
         XCTAssertEqual(order, ["catch"])
@@ -270,6 +350,9 @@ final class ProgrammaticScrollTests: XCTestCase {
         XCTAssertNil(rowLayer.animation(forKey: "backgroundColor"))
 
         catchTouch.time += 0.05
+        view.scrollPan.noteTouchUp(catchTouch, scrolled: false)
+        XCTAssertFalse(view.lastTouchCaughtMovingContent)
+        view.beginTouchContact(catchTouch)
         view.endTouchContact(catchTouch)
         motion.animationDidStop(tracks[0], finished: false)
         XCTAssertEqual(completions, [false])
@@ -283,6 +366,8 @@ final class ProgrammaticScrollTests: XCTestCase {
         XCTAssertFalse(view.layerScrollMotion.glide.owned)
 
         let ordinaryTouch = ScriptedTouch(pointInWindow: windowPoint)
+        view.scrollPan.noteTouchDown(ordinaryTouch)
+        XCTAssertFalse(view.lastTouchCaughtMovingContent)
         view.beginTouchContact(ordinaryTouch)
         XCTAssertEqual(order, ["catch", "press"])
         XCTAssertTrue(view.pressed === row)

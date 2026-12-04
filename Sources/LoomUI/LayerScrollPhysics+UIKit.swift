@@ -11,13 +11,16 @@ public struct LoomTouchScrollConfiguration {
     public var decelerationRate: UIScrollView.DecelerationRate
     public var usesScrollViewVelocityBlend: Bool
     public var releaseDrive: ReleaseDrive
+    public var catchesMotionOnTouchDown: Bool
     public var shouldStopRelease: ((CGFloat) -> Bool)?
 
     public init(decelerationRate: UIScrollView.DecelerationRate = .normal, usesScrollViewVelocityBlend: Bool = false,
-                releaseDrive: ReleaseDrive = .layerKeyframes, shouldStopRelease: ((CGFloat) -> Bool)? = nil) {
+                releaseDrive: ReleaseDrive = .layerKeyframes, catchesMotionOnTouchDown: Bool = false,
+                shouldStopRelease: ((CGFloat) -> Bool)? = nil) {
         self.decelerationRate = decelerationRate
         self.usesScrollViewVelocityBlend = usesScrollViewVelocityBlend
         self.releaseDrive = releaseDrive
+        self.catchesMotionOnTouchDown = catchesMotionOnTouchDown
         self.shouldStopRelease = shouldStopRelease
     }
 
