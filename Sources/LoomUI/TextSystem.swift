@@ -2168,7 +2168,7 @@ public final class TextSystem: TextMeasurer {
                             ink = TextSystem.attributedTruncationInk(string, near: index)
                         }
                         tokenAttributes.removeValue(forKey: NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String))
-                        tokenAttributes[.foregroundColor] = LoomColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
+                        tokenAttributes[.foregroundColor] = LoomColor.loom(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         tokenAttributes[TextBox.inkKey] = ink
                     }
                     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))

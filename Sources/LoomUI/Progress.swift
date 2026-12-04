@@ -1028,7 +1028,7 @@ final class RadialProgressLayer: LoomLayer {
 
     func startTicking() {
         guard ticker == nil else { return }
-        if let view = hostView, (view.layer as CALayer?).map({ isInside($0) }) == true {
+        if let view = hostView, view.backingLayer.map({ isInside($0) }) == true {
             ticker = RadialTicker.add(self, view: view)
             return
         }
