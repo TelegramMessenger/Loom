@@ -46,7 +46,7 @@ extension LoomCodeFieldView: UIKeyInput {
         let values = text.compactMap(LoomCodeFieldView.digit)
         if text == "\n" {
             invoke()
-        } else if values.isEmpty || values.count != text.count {
+        } else if values.isEmpty || values.count != text.count || values.count > digits.count {
             rejectInput()
         } else if values.count > 1, values.count == digits.count {
             insert(values)

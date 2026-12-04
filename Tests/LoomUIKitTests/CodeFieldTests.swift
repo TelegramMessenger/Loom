@@ -88,6 +88,15 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "submits")?.asInt, 2)
     }
 
+    func testAnAutofilledCodeLongerThanTheFieldIsRejected() throws {
+        let host = try LoomHost(Self.login)
+        let field = try focused(host)
+        field.insertText("805193")
+        host.view.updateNow()
+        XCTAssertEqual(code(host), "")
+        XCTAssertEqual(host.view.runtime.value(of: "submits")?.asInt, 0)
+    }
+
     func testASecretCodeStaysOutOfTheDocument() throws {
         let host = try LoomHost("""
         state lengths = []
