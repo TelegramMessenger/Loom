@@ -31,6 +31,7 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
     var pressed: (token: TokenLayer, onClear: Bool)?
     private let scrollPan = UIPanGestureRecognizer()
     private let toolTips = UIToolTipInteraction()
+    private var tokenElements: [TokenElement] = []
     private var laidWidth: CGFloat
 
     public init(frame: CGRect, style: Style) {
@@ -159,17 +160,40 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
 
     public override var accessibilityElements: [Any]? {
         get {
-            var elements: [Any] = tokenLayers.filter { !$0.removing }.map { t in
-                let e = UIAccessibilityElement(accessibilityContainer: self)
-                e.accessibilityTraits = t.isSelected ? [.button, .selected] : .button
-                e.accessibilityLabel = t.token.title
-                e.accessibilityFrameInContainerSpace = t.frame
-                return e
+            let cached = tokenElements
+            tokenElements = tokenLayers.filter { !$0.removing }.map { t in
+                cached.first { $0.layer === t } ?? TokenElement(layer: t, container: self)
             }
-            elements.append(input)
-            return elements
+            return (tokenElements as [Any]) + [input]
         }
         set { super.accessibilityElements = newValue }
+    }
+
+    private final class TokenElement: UIAccessibilityElement {
+        let layer: TokenLayer
+
+        init(layer: TokenLayer, container: LoomTokenizedView) {
+            self.layer = layer
+            super.init(accessibilityContainer: container)
+        }
+
+        override var accessibilityLabel: String? {
+            get { layer.token.title }
+            set { super.accessibilityLabel = newValue }
+        }
+
+        override var accessibilityTraits: UIAccessibilityTraits {
+            get { layer.isSelected ? [.button, .selected] : .button }
+            set { super.accessibilityTraits = newValue }
+        }
+
+        override var accessibilityFrame: CGRect {
+            get {
+                guard let view = accessibilityContainer as? UIView else { return .zero }
+                return UIAccessibility.convertToScreenCoordinates(view.layer.convert(layer.frame, from: layer.superlayer), in: view)
+            }
+            set { super.accessibilityFrame = newValue }
+        }
     }
 }
 #endif
