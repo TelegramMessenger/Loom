@@ -17,6 +17,22 @@ public struct LoomRevealIcon {
 
 public typealias LoomRevealIconFactory = (_ action: String, _ color: CGColor, _ maxSide: CGFloat, _ displayScale: CGFloat) -> LoomRevealIcon?
 
+final class LoomSwipeDragSession {
+    weak var element: Element?
+    let width: CGFloat
+    var samples: [(time: CFTimeInterval, translation: CGFloat)] = []
+
+    init(element: Element, width: CGFloat) {
+        self.element = element
+        self.width = width
+    }
+
+    func progress(_ translation: CGFloat) -> Double {
+        guard width > 0 else { return 0 }
+        return Double(min(1, max(-1, translation / width)))
+    }
+}
+
 enum LoomRevealWheelGesture {
     case idle
     case waitingForDirection(began: NSEvent, point: CGPoint)
@@ -1279,8 +1295,69 @@ extension LoomView {
     func revealElement(at p: CGPoint) -> Element? {
         hit(runtime.root, p, { element in
             guard !element.style.disabled, element.style.onReveal != nil, case let .record(options) = element.style.reveal else { return false }
+            if options["drag"]?.isTruthy == true {
+                return (options["leading"]?.isTruthy == true || options["trailing"]?.isTruthy == true) && revealEdgeClaims(element, options, at: p) && !overflowingStrip(at: p)
+            }
             return (options["leading"]?.asList?.isEmpty == false || options["trailing"]?.asList?.isEmpty == false) && revealEdgeClaims(element, options, at: p)
         })?.0
+    }
+
+    func overflowingStrip(at p: CGPoint) -> Bool {
+        deepestElement(at: p) { $0.kind == .hscroll && !$0.style.pager && $0.contentSize.width > $0.frame.width + 1 } != nil
+    }
+
+    static func isSwipeDrag(_ e: Element) -> Bool {
+        guard case let .record(options) = e.style.reveal else { return false }
+        return options["drag"]?.isTruthy == true
+    }
+
+    private func beginSwipeDrag(_ e: Element, direction: CGFloat) -> Bool {
+        guard case let .record(options) = e.style.reveal, !e.style.disabled, e.style.onReveal != nil else { return false }
+        let side = direction > 0 ? "leading" : "trailing"
+        guard options[side]?.isTruthy == true else { return false }
+        if let s = revealSession {
+            revealSession = nil
+            closeOther(s, CACurrentMediaTime())
+        }
+        if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
+        let session = LoomSwipeDragSession(element: e, width: rect(of: e).width)
+        swipeDrag = session
+        session.samples = [(revealSampleClock(), 0)]
+        emitSwipeDrag(session, phase: "began", translation: 0, velocity: 0)
+        return true
+    }
+
+    private func swipeDragVelocity(_ s: LoomSwipeDragSession, _ now: CFTimeInterval) -> CGFloat {
+        guard let first = s.samples.first, let last = s.samples.last, now - last.time <= 0.1 else { return 0 }
+        let dt = last.time - first.time
+        guard dt > 0.008 else { return 0 }
+        return (last.translation - first.translation) / CGFloat(dt)
+    }
+
+    private func updateSwipeDrag(_ s: LoomSwipeDragSession, translation: CGFloat, velocity: CGFloat?) {
+        let now = revealSampleClock()
+        s.samples.append((now, translation))
+        s.samples.removeAll { now - $0.time > 0.1 }
+        emitSwipeDrag(s, phase: "changed", translation: translation, velocity: velocity ?? swipeDragVelocity(s, now))
+    }
+
+    func finishSwipeDrag(translation: CGFloat? = nil, velocity: CGFloat? = nil, cancelled: Bool) {
+        guard let s = swipeDrag else { return }
+        swipeDrag = nil
+        let now = revealSampleClock()
+        let v = velocity ?? swipeDragVelocity(s, now)
+        emitSwipeDrag(s, phase: cancelled ? "cancelled" : "ended", translation: translation ?? s.samples.last?.translation ?? 0, velocity: v)
+    }
+
+    private func emitSwipeDrag(_ s: LoomSwipeDragSession, phase: String, translation: CGFloat, velocity: CGFloat) {
+        guard let e = s.element, let action = e.style.onReveal else { return }
+        let record: Value = .record(LoomRecord([
+            "phase": .string(phase),
+            "progress": .double(s.progress(translation)),
+            "translation": .double(Double(translation)),
+            "velocity": .double(Double(velocity)),
+        ]))
+        runtime.perform(action: action, on: e, arguments: [record])
     }
 
     func revealEdgeClaims(_ row: Element, _ options: LoomRecord, at p: CGPoint) -> Bool {
@@ -1307,6 +1384,7 @@ extension LoomView {
     }
 
     @discardableResult func beginReveal(_ e: Element, direction: CGFloat) -> Bool {
+        if LoomView.isSwipeDrag(e) { return beginSwipeDrag(e, direction: direction) }
         let now = CACurrentMediaTime()
         let row = e.renderObject as? CALayer
         if let s = revealSession, s.element !== e || s.row !== row {
@@ -1347,6 +1425,10 @@ extension LoomView {
     }
 
     public func updateReveal(translation: CGFloat, velocity: CGFloat? = nil) {
+        if let d = swipeDrag {
+            updateSwipeDrag(d, translation: translation, velocity: velocity)
+            return
+        }
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
@@ -1362,6 +1444,10 @@ extension LoomView {
     }
 
     public func endReveal(translation: CGFloat, velocity: CGFloat? = nil, cancelled: Bool = false) {
+        if swipeDrag != nil {
+            finishSwipeDrag(translation: translation, velocity: velocity, cancelled: cancelled)
+            return
+        }
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
@@ -1392,11 +1478,13 @@ extension LoomView {
     func finishAllReveals() {
         revealWheelGesture = .idle
         revealWheelCandidate = nil
+        finishSwipeDrag(cancelled: true)
         if let s = revealSession { finishReveal(s) }
         for s in closingReveals { finishReveal(s) }
     }
 
     public func closeReveal(animated: Bool = true) {
+        if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
         guard let s = revealSession, s.motion.state != .filling else { return }
         let now = CACurrentMediaTime()
         s.catchUp(to: now)

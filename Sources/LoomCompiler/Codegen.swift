@@ -1457,6 +1457,20 @@ struct Codegen {
         if let rewritten = try Codegen.colorModifier(m) { return try modifier(rewritten, props: &props, scope: scope) }
         if m.name == "bold" { props.append(Prop(.fontWeight, .constant("bold"))); return }
         if m.name == "italic" { return }
+        if m.name == "onSwipeDrag" {
+            var args: [Arg] = [Arg(label: "drag", value: .expr(.literal(.bool(true))))]
+            for a in m.args {
+                switch a.value {
+                case let .action(stmts):
+                    let prelude: [StmtAST] = Codegen.swipeDragFields.map { .local($0, .field(.ident("action", m.loc), $0, m.loc), mutable: false, m.loc) }
+                    args.append(Arg(label: nil, value: .action(prelude + stmts)))
+                case .expr:
+                    guard let label = a.label, Codegen.swipeDragLabels.contains(label) else { throw error("onSwipeDrag takes leading:, trailing:, edge: and an action block", m.loc) }
+                    args.append(a)
+                }
+            }
+            return try modifier(Modifier(name: "reveal", args: args, loc: m.loc), props: &props, scope: scope)
+        }
         if m.name == "reveal" {
             var fields: [(String, ExprAST)] = []
             var revealExclusive = false
@@ -1471,7 +1485,7 @@ struct Codegen {
                         revealExclusive = b
                         continue
                     }
-                    guard let label = a.label, Codegen.revealLabels.contains(label) else { throw error("reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge: and an action block", m.loc) }
+                    guard let label = a.label, Codegen.revealLabels.contains(label) else { throw error("reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, drag: and an action block", m.loc) }
                     fields.append((label, e))
                 }
             }
@@ -1733,7 +1747,9 @@ struct Codegen {
 
     static let loadMoreLabels: Set<String> = ["id", "threshold", "hasMore", "loading", "token", "enabled"]
 
-    static let revealLabels: Set<String> = ["leading", "trailing", "trailingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge"]
+    static let revealLabels: Set<String> = ["leading", "trailing", "trailingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge", "drag"]
+    static let swipeDragLabels: Set<String> = ["leading", "trailing", "edge"]
+    static let swipeDragFields = ["phase", "progress", "velocity", "translation"]
 
     static func actionKey(_ name: String?) -> PropKey {
         switch name {
@@ -1742,7 +1758,7 @@ struct Codegen {
         case "onLink": return .onLink
         case "onDrag": return .onDrag
         case "onMove": return .onMove
-        case "reveal", "onReveal": return .onReveal
+        case "reveal", "onReveal", "onSwipeDrag": return .onReveal
         case "onLongPress": return .onLongPress
         case "onSwipe": return .onSwipe
         case "onHover": return .onHover
@@ -1766,7 +1782,7 @@ struct Codegen {
         }
     }
 
-    static let actionModifierNames = ["onTap", "onChange", "onMenu", "onLongPress", "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onHover", "onDrag", "onSwipe", "onFocus", "onLink", "onRemove", "onScrub", "onPage", "onDrop", "onDropHover", "onZoom", "onZoomOut", "reveal", "onReveal", "accessibilityAction", "onAccessibilityAction", "onAccessibilityPress"]
+    static let actionModifierNames = ["onTap", "onChange", "onMenu", "onLongPress", "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onHover", "onDrag", "onSwipe", "onSwipeDrag", "onFocus", "onLink", "onRemove", "onScrub", "onPage", "onDrop", "onDropHover", "onZoom", "onZoomOut", "reveal", "onReveal", "accessibilityAction", "onAccessibilityAction", "onAccessibilityPress"]
 
     static func modifierActionKey(_ name: String) -> PropKey? {
         guard actionModifierNames.contains(name) else { return nil }

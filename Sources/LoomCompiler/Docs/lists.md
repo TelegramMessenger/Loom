@@ -224,6 +224,12 @@ When the end of the scroll view comes within `threshold` pt (default 1500), the 
 A horizontal trackpad swipe slides the row and shows the buttons on that side; a full swipe runs the outermost option. The block gets `action`, the option's id.
 Options are records `["id": "pin", "title": l10n("…"), "icon": "icon.pin", "color": .green, "destructive": false, "fill": false]`: `fill: true` slides the row out (for an action that removes it). Tests run an option with `swipe("row-2", "delete")`, as a finished swipe does. More options and the geometry: the `metrics` topic.
 
+### onSwipeDrag
+
+`.onSwipeDrag(leading: true, trailing: true) { … }` on a row's top element claims a horizontal trackpad swipe over it the way `.reveal` does (axis lock, `edge:`, one active row, the host's direction check), but moves and draws nothing: the document drives the row.
+The block runs on every step with `phase` ("began", "changed", "ended" or "cancelled"), `progress` (translation over the row width, -1…1, negative when the content moves left), `velocity` (points per second) and `translation` (points).
+`leading` allows swipes that move the content right, `trailing` those that move it left. Momentum after the end is swallowed; a vertical scroll or a new swipe cancels the drag; a swipe that starts over an overflowing horizontal strip is left to the strip.
+
 ## Reordering
 
 ### onMove

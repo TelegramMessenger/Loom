@@ -711,6 +711,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         onRevealChange(id)
     }
     var revealWheelGesture = LoomRevealWheelGesture.idle
+    var swipeDrag: LoomSwipeDragSession?
     weak var revealWheelCandidate: Element?
     public var allowsRevealDirection: ((CGFloat) -> Bool)?
     public var requiresHorizontalRevealStart = false
