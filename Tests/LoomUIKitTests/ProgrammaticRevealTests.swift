@@ -6,9 +6,10 @@ import XCTest
 final class ProgrammaticRevealTests: XCTestCase {
     private static let document = """
     state choices = 0
+    state delivery = ""
     VStack(spacing: 0) {
         Rect().fill(.card).frame(height: 62).fillWidth().id("row").accessibility("First row", role: "button")
-            .reveal(trailing: [["id": "delete", "title": "Delete", "destructive": true], ["id": "pin", "title": "Pin"]]) { choices += 1 }
+            .reveal(trailing: [["id": "delete", "title": "Delete", "destructive": true], ["id": "pin", "title": "Pin"]]) { choices += 1; delivery = source }
         Rect().fill(.card).frame(height: 62).fillWidth().id("other").accessibility("Second row", role: "button")
             .reveal(trailing: [["id": "hide", "title": "Hide"]]) { choices += 1 }
     }
@@ -69,6 +70,7 @@ final class ProgrammaticRevealTests: XCTestCase {
         XCTAssertEqual(remove.actionHandler?(remove), true)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "choices")?.asInt, 1)
+        XCTAssertEqual(view.runtime.value(of: "delivery")?.asString, "accessibility")
         XCTAssertNil(row.accessibilityCustomActions)
         XCTAssertEqual(remove.actionHandler?(remove), false)
     }
@@ -83,6 +85,61 @@ final class ProgrammaticRevealTests: XCTestCase {
         view.updateReveal(translation: -60, velocity: -100)
         view.endReveal(translation: -60, velocity: -100)
         XCTAssertEqual(row.accessibilityCustomActions?.map(\.name), ["Delete", "Pin"])
+    }
+
+    func testSurfaceAndSeparatorsShareTheBakedTrackAndFillCanReset() throws {
+        let host = try LoomHost("""
+        state rowHeight = 62
+        state delivery = ""
+        VStack(spacing: 0) {
+            Rect().fill(.card).frame(height: 1).fillWidth().id("above")
+            ZStack(alignment: .bottom) {
+                Rect().fill(.card).fillWidth()
+                Rect().fill(.accent).frame(height: 1).fillWidth().id("separator")
+            }.frame(height: rowHeight).fillWidth().background(.card).id("row")
+                .reveal(style: "itemList", surface: .accent, separators: ["separator", "above"],
+                    trailing: [["id": "hide", "title": "Hide", "actionPolicy": "fillThenReset"]]) {
+                    delivery = source
+                }
+        }
+        """)
+        let view = host.view
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .trailing, animated: false))
+        let session = try XCTUnwrap(view.revealSession)
+        XCTAssertEqual(view.presentedRevealSurfaceOpacity(id: "row"), 1)
+        let above = try XCTUnwrap(view.element(id: "above")?.renderObject as? CALayer)
+        let separator = try XCTUnwrap(view.element(id: "separator")?.renderObject as? CALayer)
+        let key = try XCTUnwrap(above.animationKeys()?.first { $0.hasPrefix("loom.reveal.separator.") })
+        XCTAssertEqual((above.animation(forKey: key) as? CABasicAnimation)?.toValue as? Double, -1)
+        XCTAssertEqual((separator.animation(forKey: key) as? CABasicAnimation)?.toValue as? Double, -1)
+
+        view.closeReveal()
+        if !LoomDisplayOptions.reduceMotion {
+            session.renderNow(session.time)
+            let surface = try XCTUnwrap(session.surface?.animation(forKey: "loom.reveal.opacity") as? CAKeyframeAnimation)
+            let track = try XCTUnwrap(above.animation(forKey: key) as? CAKeyframeAnimation)
+            XCTAssertEqual(track.keyTimes, surface.keyTimes)
+            XCTAssertEqual(track.beginTime, surface.beginTime, accuracy: 0.0001)
+            XCTAssertEqual(track.duration, surface.duration, accuracy: 0.0001)
+        }
+
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .trailing, animated: false))
+        let filling = try XCTUnwrap(view.revealSession)
+        XCTAssertTrue(view.deliverReveal(filling, try XCTUnwrap(filling.options.first), source: .pill))
+        filling.catchUp(to: filling.time + 5)
+        view.restReveal(filling)
+        XCTAssertNil(view.revealSession)
+        XCTAssertNil(above.animation(forKey: key))
+        XCTAssertEqual(view.runtime.value(of: "delivery")?.asString, "pill")
+
+        try XCTSkipIf(LoomDisplayOptions.reduceMotion)
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .trailing, animated: false))
+        let invalidated = try XCTUnwrap(view.revealSession)
+        XCTAssertTrue(view.deliverReveal(invalidated, try XCTUnwrap(invalidated.options.first), source: .pill))
+        view.runtime.set("rowHeight", .int(90))
+        view.updateNow()
+        XCTAssertNil(view.revealSession)
+        XCTAssertEqual(view.presentedRevealSurfaceOpacity(id: "row"), 0)
     }
 
     func testProgrammaticRevealFindsARealizedKeyedRowWithoutRealizingAnOffscreenRow() throws {

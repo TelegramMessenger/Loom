@@ -54,9 +54,33 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertTrue(props.contains(.onReveal))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }")) { error in
             let message = "reveal takes leading:, trailing:, trailingInset:, leadingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, "
-                + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin: and an action block"
+                + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin:, separators: and an action block"
             XCTAssertTrue(String(describing: error).contains(message))
         }
+    }
+
+    func testItemListModelCloseAllowsAnOptionSwapAndReportsFullSwipe() throws {
+        let (view, window, box) = try make(source: """
+        state option = "mute"
+        Rect().fill(.card).frame(width: 400, height: 62).id("row")
+            .reveal(style: "itemList", trailing: [["id": option, "title": option, "actionPolicy": "modelClose"]]) {
+                emit("reveal", action, source)
+                option = "unmute"
+            }
+        """)
+        defer { window.close() }
+        let row = try XCTUnwrap(view.element(id: "row"))
+        XCTAssertTrue(view.beginReveal(row, direction: -1))
+        let session = try XCTUnwrap(view.revealSession)
+        view.updateReveal(translation: -390, velocity: -500)
+        view.endReveal(translation: -390, velocity: -500)
+        view.updateNow()
+        XCTAssertEqual(box.events.first?.1, [.string("mute"), .string("fullSwipe")])
+        XCTAssertTrue(view.revealSession === session)
+        XCTAssertEqual(session.options.first?.id, "unmute")
+        XCTAssertGreaterThan(session.motion.body.target, 0)
+        view.closeReveal(animated: false)
+        XCTAssertNil(view.revealSession)
     }
 
     func testItemListLeadingInsetIsAcceptedAndIgnoredOnMacOS() throws {

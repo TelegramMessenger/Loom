@@ -781,6 +781,9 @@ public struct UpdateResult {
     public var animation: Double = 0
     public var animationCurve: LoomCurve?
     package var lazyRowMoves: [LoomLazyRowMove] = []
+    package var rowFadeInsertions: [(list: Element, keys: Set<Value>)] = []
+    package var rowFadeRemovals: [(list: Element, row: Element)] = []
+    package var rowFadeCandidates: Set<ObjectIdentifier> = []
 }
 
 public final class LoomGeometryTarget {
@@ -1296,6 +1299,34 @@ public final class LoomRuntime {
     private var markCounter: UInt32 = 0
     public var lazyAllowed = true
     public var rowHeightHint: ((_ list: Element, _ item: Value) -> CGFloat?)?
+    package var structuralRowFadeListIDs: Set<String> = []
+    private var rowFadeListBaselines: [ObjectIdentifier: Value] = [:]
+
+    package func usesStructuralRowFades(_ list: Element) -> Bool {
+        guard !structuralRowFadeListIDs.isEmpty, list.isLazy,
+              let container = list.layoutParent, container.kind == .list,
+              !container.style.id.isEmpty, structuralRowFadeListIDs.contains(container.style.id) else { return false }
+        let node = nodes[Int(list.node)]
+        return node.prop(.key) != nil && supportsLazyRowResourceKey(node)
+    }
+
+    private func structuralRowKeys(_ list: Element, previous: Bool) -> Set<Value> {
+        let node = nodes[Int(list.node)]
+        let baseline = previous ? rowFadeListBaselines[ObjectIdentifier(list)] : nil
+        let items = baseline ?? structuralValue(list, node, .items)
+        var locals = rowLocals(list, node: node, item: .null, index: 0)
+        let itemSlot = Int(node.locals)
+        var keys = Set<Value>()
+        let count = itemCount(of: items)
+        keys.reserveCapacity(count)
+        for index in 0..<count {
+            guard let item = item(of: items, at: index) else { break }
+            locals[itemSlot] = item
+            locals[itemSlot + 1] = .int(index)
+            keys.insert(rowKey(node, locals: locals, item: item))
+        }
+        return keys
+    }
     private var lazyRowResources: LazyRowResources?
     private var lazyLists: [Element] = []
     private var storedLazyListGeneration = 0
@@ -2203,8 +2234,13 @@ public final class LoomRuntime {
 
     private func clearBoundListValues(for target: ListTarget) {
         guard let bound = boundLists[target] else { return }
-        for fe in bound.values {
+        for (id, fe) in bound {
             if let binding = forEachBinding(fe.node), binding.itemsValueIndex < fe.values.count {
+                // Incremental ops replace the bound items before flush. Keep the old
+                // collection available even when animation is requested after the edit.
+                if rowFadeListBaselines[id] == nil, usesStructuralRowFades(fe) {
+                    rowFadeListBaselines[id] = fe.values[binding.itemsValueIndex]
+                }
                 fe.setValue(binding.itemsValueIndex, .null)
             }
         }
@@ -3614,6 +3650,11 @@ public final class LoomRuntime {
                 pass += 1
             }
         }
+        let fadeLists = !changedSlots.isEmpty && !structuralRowFadeListIDs.isEmpty
+            ? lazyForEaches.filter(usesStructuralRowFades) : []
+        let fadeRows = fadeLists.map { (list: $0, rows: $0.children) }
+        let animatedKeys = pendingAnimation > 0 ? fadeLists.map { structuralRowKeys($0, previous: true) } : []
+        if !rowFadeListBaselines.isEmpty { rowFadeListBaselines.removeAll(keepingCapacity: true) }
         if !changedSlots.isEmpty {
             var changed = SlotSet()
             swap(&changed, &changedSlots)
@@ -3643,6 +3684,22 @@ public final class LoomRuntime {
         }
         var result = UpdateResult()
         swap(&result, &pending)
+        if !fadeRows.isEmpty {
+            for entry in fadeRows {
+                result.rowFadeCandidates.formUnion(entry.rows.map(ObjectIdentifier.init))
+            }
+            if !animatedKeys.isEmpty, pendingAnimation > 0 {
+                let survivingLists = Set(lazyForEaches.map(ObjectIdentifier.init))
+                for (entry, previous) in zip(fadeRows, animatedKeys) where survivingLists.contains(ObjectIdentifier(entry.list)) {
+                    let current = structuralRowKeys(entry.list, previous: false)
+                    let inserted = current.subtracting(previous)
+                    if !inserted.isEmpty { result.rowFadeInsertions.append((entry.list, inserted)) }
+                    for row in entry.rows where row.parent == nil && !current.contains(row.key) {
+                        result.rowFadeRemovals.append((entry.list, row))
+                    }
+                }
+            }
+        }
         result.animation = pendingAnimation
         if var curve = pendingAnimationCurve, result.animation > 0 {
             curve.duration = result.animation

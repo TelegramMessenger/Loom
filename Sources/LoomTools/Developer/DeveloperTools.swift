@@ -435,7 +435,7 @@ final class LoomDeveloperSession {
                 throw LoomToolError("#\(id) has no swipe action \"\(option)\"; its actions: \(options.joined(separator: ", "))")
             }
             guard !row.style.disabled else { throw LoomToolError("cannot swipe #\(id): the row is disabled") }
-            view.runtime.perform(action: action, on: row, arguments: [.string(option)])
+            view.runtime.perform(action: action, on: row, arguments: [.string(option), .string(LoomRevealActionSource.fullSwipe.rawValue)])
         case "select":
             try args.validate(2)
             let id = try args.string(0)
