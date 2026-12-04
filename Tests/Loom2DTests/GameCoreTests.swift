@@ -88,7 +88,7 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(p.game.sprites.count, 1)
         XCTAssertEqual(p.game.controllers.count, 1)
         let t = p.game.tilemaps[0]
-        XCTAssertEqual(t.element.frame.size, CGSize(width: 320, height: 80))
+        XCTAssertEqual(t.element?.frame.size, CGSize(width: 320, height: 80))
         XCTAssertEqual(t.map.objects.count, 1)
         XCTAssertEqual(t.map.objects[0].x, 8)
         XCTAssertGreaterThan(t.bodies.filter { $0 >= 0 }.count, 0)
