@@ -75,6 +75,21 @@ struct LoomHost {
     }
 }
 
+extension XCTestCase {
+    func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(condition(), file: file, line: line)
+    }
+
+    func center(_ host: LoomHost, _ id: String) throws -> CGPoint {
+        let frame = try host.frame(of: id)
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+
 struct Pixels {
     enum Named: Equatable { case red, blue, white, black, other }
 

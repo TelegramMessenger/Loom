@@ -35,14 +35,6 @@ final class PluginTests: XCTestCase {
         Loom3D.install()
     }
 
-    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
-
     private func assertShown(_ layer: CALayer, in view: UIView, file: StaticString = #filePath, line: UInt = #line) {
         var ancestor: CALayer? = layer
         while let current = ancestor, current !== view.layer { ancestor = current.superlayer }

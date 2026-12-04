@@ -41,14 +41,6 @@ final class NavigationTests: XCTestCase {
         return (nav, root, next)
     }
 
-    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
-
     private func scriptedPan(on nav: LoomNavigationView) throws -> ScriptedPan {
         let installed = try XCTUnwrap(nav.monitor as? UIPanGestureRecognizer)
         XCTAssertTrue(installed.view === nav)

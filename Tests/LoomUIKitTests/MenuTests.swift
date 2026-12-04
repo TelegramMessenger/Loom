@@ -28,11 +28,6 @@ final class MenuTests: XCTestCase {
         super.tearDown()
     }
 
-    private func center(_ host: LoomHost, _ id: String) throws -> CGPoint {
-        let frame = try host.frame(of: id)
-        return CGPoint(x: frame.midX, y: frame.midY)
-    }
-
     private func show(_ presenter: LoomMenuPresenter, in host: LoomHost) throws -> (UIEditMenuInteraction, UIMenu) {
         presenter.show(event: host.event(.leftMouseDown, at: try center(host, "row")), from: host.view)
         let interaction = try XCTUnwrap(host.view.interactions.compactMap { $0 as? UIEditMenuInteraction }.first)

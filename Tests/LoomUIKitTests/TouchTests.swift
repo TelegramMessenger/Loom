@@ -36,11 +36,6 @@ final class TouchTests: XCTestCase {
         super.tearDown()
     }
 
-    private func center(_ host: LoomHost, _ id: String) throws -> CGPoint {
-        let frame = try host.frame(of: id)
-        return CGPoint(x: frame.midX, y: frame.midY)
-    }
-
     private func runScheduled() {
         for item in scheduled where !item.isCancelled { item.perform() }
         scheduled = []

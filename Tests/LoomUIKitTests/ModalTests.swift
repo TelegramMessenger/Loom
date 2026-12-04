@@ -32,14 +32,6 @@ final class ModalTests: XCTestCase {
         return view
     }
 
-    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
-
     private func focusedField(_ host: LoomHost) throws -> UITextField {
         host.window.makeKeyAndVisible()
         let field = try XCTUnwrap(host.view.descendants.compactMap { $0 as? UITextField }.first)
