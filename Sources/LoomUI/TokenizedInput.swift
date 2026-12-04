@@ -317,7 +317,7 @@ extension LoomTokenizedView {
         t.opacity = 0
         let a = LoomTokenizedView.basic("opacity", from: from, to: Float(0))
         t.add(a, forKey: "opacity")
-        if !LoomTokenizedView.reducesMotion {
+        if !LoomDisplayOptions.reduceMotion {
             let shrunk = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
             let current = t.presentation()?.transform ?? t.transform
             t.transform = shrunk
@@ -361,7 +361,7 @@ extension LoomTokenizedView {
         paintTokens()
         let shaking = tokenLayers.filter { failed.contains($0.token.id) && !$0.removing }
         shaking.forEach(shake)
-        if !shaking.isEmpty { signalFailure() }
+        if !shaking.isEmpty { LoomSound.beep() }
     }
 
     public func removeAllFailed(animated: Bool) {
@@ -418,7 +418,7 @@ extension LoomTokenizedView {
         let mainw = bounds.width
         let visible = tokenLayers.filter { !$0.removing }
         let laid = LoomTokenizedView.layout(widths: visible.map(\.bounds.width), width: mainw)
-        let springs = !LoomTokenizedView.reducesMotion
+        let springs = !LoomDisplayOptions.reduceMotion
         for (t, origin) in zip(visible, laid.origins) {
             if springs, animated, !t.fresh, t.position != origin {
                 let from = t.presentation()?.position ?? t.position

@@ -84,12 +84,6 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
         onFocus?(focused)
     }
 
-    static var reducesMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-
-    func signalFailure() {
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
-    }
-
     func updateToolTips() {
         toolTips.isEnabled = tokenLayers.contains { !$0.removing && $0.toolTip != nil }
     }

@@ -103,12 +103,6 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         onFocus?(focused)
     }
 
-    static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-
-    func signalFailure() {
-        NSSound.beep()
-    }
-
     func updateToolTips() {
         removeAllToolTips()
         for t in tokenLayers where !t.removing && t.toolTip != nil {
