@@ -24,6 +24,10 @@ extension LoomAccessibilityRole {
 }
 
 extension LoomAccessibilityElement {
+    convenience init(container _: AnyObject) {
+        self.init()
+    }
+
     override func accessibilityRole() -> NSAccessibility.Role? { scrollArea ? .scrollArea : info?.role.platformRole ?? .unknown }
     override func accessibilityLabel() -> String? { label }
     override func accessibilityValue() -> Any? {

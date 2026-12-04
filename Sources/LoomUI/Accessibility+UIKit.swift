@@ -17,6 +17,10 @@ extension LoomAccessibilityRole {
 }
 
 extension LoomAccessibilityElement {
+    convenience init(container: AnyObject) {
+        self.init(accessibilityContainer: container)
+    }
+
     private var isContainer: Bool {
         if scrollArea { return true }
         guard !isVirtualRowProxy, link == nil, let view, let element else { return false }

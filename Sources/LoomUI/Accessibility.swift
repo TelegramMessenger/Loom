@@ -402,7 +402,7 @@ extension LoomView {
         guard let text = accessibilityTextLinks(e), !text.links.isEmpty, singleLink(e) == nil else { return nil }
         let host = (e.textLayout as? TextBox)?.key.host
         return text.links.map { link in
-            let ax = LoomAccessibilityElement()
+            let ax = LoomAccessibilityElement(container: parent)
             ax.view = self
             ax.element = e
             ax.link = (text.string.substring(with: link.range), link.target, link.range)
@@ -615,13 +615,13 @@ extension LoomView {
                 }
                 if e.kind == .scroll, e.style.accessibilityRole.isEmpty, e.maxScrollOffset > 0 {
                     let id = ObjectIdentifier(e)
+                    let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
                     let ax: LoomAccessibilityElement
-                    if let cached = accessibilityNodes[id], cached.element === e, cached.scrollArea { ax = cached } else { ax = LoomAccessibilityElement() }
+                    if let cached = accessibilityNodes[id], cached.element === e, cached.scrollArea { ax = cached } else { ax = LoomAccessibilityElement(container: accessibleParent) }
                     ax.scrollArea = true
                     ax.view = self
                     ax.element = e
                     live[id] = ax
-                    let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
                     if (ax.accessibilityParent() as AnyObject?) !== accessibleParent { ax.setAccessibilityParent(accessibleParent) }
                     ax.groupChildren = collect(e.children, parent: ax)
                     out.append(ax)
@@ -630,6 +630,7 @@ extension LoomView {
                 if let role = accessibilityRole(for: e) {
                     let id = ObjectIdentifier(e)
                     let cached = accessibilityNodes[id]
+                    let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
                     let ax: LoomAccessibilityElement
                     if let proxy, let model = proxy.model {
                         let virtual = isOffscreenAccessibilityRowProxy(e)
@@ -637,7 +638,7 @@ extension LoomView {
                         if let previous, previous.isVirtualRowProxy == virtual, previous.matchesRowProxyModel(model, id: proxy.id) {
                             ax = previous
                         } else {
-                            ax = LoomAccessibilityElement()
+                            ax = LoomAccessibilityElement(container: accessibleParent)
                             ax.bindRowProxyModel(model, id: proxy.id, virtual: virtual)
                             if virtual {
                                 heldVirtualAccessibilityRowProxy = ax
@@ -648,12 +649,11 @@ extension LoomView {
                     } else if let cached, cached.element === e, !cached.hasRowProxyModel {
                         ax = cached
                     } else {
-                        ax = LoomAccessibilityElement()
+                        ax = LoomAccessibilityElement(container: accessibleParent)
                     }
                     ax.view = self
                     ax.element = e
                     live[id] = ax
-                    let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
                     if (ax.accessibilityParent() as AnyObject?) !== accessibleParent {
                         ax.setAccessibilityParent(accessibleParent)
                     }

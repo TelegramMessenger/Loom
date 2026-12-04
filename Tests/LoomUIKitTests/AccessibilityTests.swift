@@ -5,6 +5,11 @@ import XCTest
 @testable import LoomUI
 
 final class AccessibilityTests: XCTestCase {
+    private final class MediaControl: LoomNativeControl {
+        let view = UIView()
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    }
+
     private static let screen = """
     state taps = 0
     state volume = 50
@@ -44,6 +49,46 @@ final class AccessibilityTests: XCTestCase {
         host.view.updateNow()
         XCTAssertLessThan(try XCTUnwrap(host.view.firstScroll()).scrollOffset.y, offset)
         XCTAssertFalse(scroll.accessibilityScroll(.left))
+    }
+
+    func testRegisteringHostedNativeViewsKeepsAccessibilityContainers() throws {
+        let host = try LoomHost("""
+        ScrollView {
+            VStack(spacing: 8) {
+                VStack(spacing: 8) {
+                    Media("picture").frame(width: 40, height: 40).id("picture")
+                    Button("Save") {}
+                    Segments(titles: ["One", "Two"], selected: 0, overlapping: true)
+                }.accessibility(label: "Actions", role: "groupWithChildren")
+                Rect().frame(width: 300, height: 1200)
+            }
+        }
+        """)
+        let view = host.view
+        let control = MediaControl()
+        control.view.isAccessibilityElement = true
+        control.view.accessibilityLabel = "Picture"
+        view.media = { _, _ in control }
+        view.updateNow()
+        let picture = try XCTUnwrap(view.element(id: "picture"))
+        var registered: [(UIView, Element)] = []
+        let tree = view.collectAccessibilityChildren(registeringNative: { registered.append(($0, $1)) })
+        let scroll = try XCTUnwrap(tree.first as? LoomAccessibilityElement)
+        let group = try XCTUnwrap(scroll.accessibilityElements?.first as? LoomAccessibilityElement)
+        let children = try XCTUnwrap(group.accessibilityElements)
+        let button = try XCTUnwrap(children.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityLabel == "Save" })
+        let segments = children.compactMap { $0 as? LoomSegmentAccessibilityItem }
+
+        XCTAssertEqual(registered.count, 1)
+        XCTAssertTrue(registered.first?.0 === control.view)
+        XCTAssertTrue(registered.first?.1 === picture)
+        XCTAssertTrue(children.contains { ($0 as? UIView) === control.view })
+        XCTAssertTrue(scroll.accessibilityContainer === view)
+        XCTAssertTrue(group.accessibilityContainer === scroll)
+        XCTAssertTrue(button.accessibilityContainer === group)
+        XCTAssertEqual(segments.map { $0.accessibilityLabel }, ["One", "Two"])
+        XCTAssertTrue(segments.allSatisfy { $0.accessibilityContainer === group })
+        XCTAssertTrue((view.accessibilityElements?.first as? LoomAccessibilityElement) === scroll)
     }
 
     func testVoiceOverPagingWithAnOptedInTouchScroll() throws {

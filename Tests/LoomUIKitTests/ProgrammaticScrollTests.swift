@@ -10,6 +10,23 @@ final class ProgrammaticScrollTests: XCTestCase {
         func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
     }
 
+    private final class ScriptedTouch: LoomTouchContact {
+        let pointInWindow: CGPoint
+        var time = ProcessInfo.processInfo.systemUptime
+
+        init(pointInWindow: CGPoint) {
+            self.pointInWindow = pointInWindow
+        }
+
+        var timestamp: TimeInterval { time }
+        let tapCount = 1
+        let type = UITouch.TouchType.direct
+
+        func location(in view: UIView?) -> CGPoint {
+            view?.convert(pointInWindow, from: nil) ?? pointInWindow
+        }
+    }
+
     func testBackwardWindowCarriesMountedRowsAndLiveMediaOnTheSameTrack() throws {
         let host = try LoomHost(#"""
         state rows = []
@@ -166,6 +183,114 @@ final class ProgrammaticScrollTests: XCTestCase {
         let correction = try XCTUnwrap(second.fromValue as? NSValue).cgPointValue.y
         XCTAssertEqual(scroll.scrollOffset.y, 720)
         XCTAssertEqual(720 - correction, presented, accuracy: 0.5)
+        XCTAssertEqual(completions, [false])
+    }
+
+    @MainActor
+    func testTouchCatchStopsProgrammaticScrollWithoutPressingTheRow() async throws {
+        let host = try LoomHost("""
+        state taps = 0
+        ScrollView {
+            VStack(spacing: 0) {
+                Media("picture").frame(width: 24, height: 24)
+                Rect().fill("#eeeeee").frame(height: 520).fillWidth().id("row").pressColor("#999999")
+                    .onPress { emit("press", pressed) }.onTap { taps += 1 }
+                Rect().frame(height: 1400).fillWidth()
+            }.fillWidth()
+        }.fillWidth().fillHeight().id("scroll")
+        """, trust: .app)
+        let view = host.view
+        view.frame = view.frame.offsetBy(dx: 13, dy: 19)
+        view.mediaFollowsScroll = true
+        view.media = { _, _ in Media() }
+        view.touchPressDelay = 0
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        let row = try XCTUnwrap(view.element(id: "row"))
+        let rowLayer = try XCTUnwrap(row.renderObject as? CALayer)
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layers = [layer.content, try XCTUnwrap(layer.mirror), layer.indicator]
+        let point = CGPoint(x: 96, y: 72)
+        let windowPoint = view.convert(point, to: nil)
+        XCTAssertNotEqual(windowPoint, point)
+        var catches: [CGPoint] = []
+        var order: [String] = []
+        var completions: [Bool] = []
+        view.onTouchCatch = {
+            catches.append($0)
+            order.append("catch")
+        }
+        view.onEmit = { name, _ in order.append(name) }
+
+        view.scroll(scroll, toOffset: 40, animated: false)
+        view.scroll(scroll, toOffset: 280, positionAnimation: { correction in
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.fromValue = NSValue(cgPoint: CGPoint(x: 0, y: correction))
+            animation.toValue = NSValue(cgPoint: .zero)
+            animation.duration = 0.5
+            animation.timingFunction = CAMediaTimingFunction(name: .linear)
+            return animation
+        }, completion: { completions.append($0) })
+        let motion = try XCTUnwrap(layer.programmaticScroll)
+        let key = LoomProgrammaticScroll.key
+        let tracks = try layers.map { try XCTUnwrap($0.animation(forKey: key)) }
+        defer {
+            view.cancelScrollAnimation(in: scroll)
+            for target in layers {
+                target.speed = 1
+                target.timeOffset = 0
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (target, track) in zip(layers, tracks) {
+            target.speed = 0
+            target.timeOffset = track.beginTime + 0.25
+        }
+        CATransaction.commit()
+        CATransaction.flush()
+        let pixel = 1 / host.window.screen.scale
+        waitUntil { abs(view.visualScrollOffset(of: scroll).y - 160) <= pixel }
+        let presented = view.visualScrollOffset(of: scroll).y
+        XCTAssertEqual(scroll.scrollOffset.y, 280)
+
+        let catchTouch = ScriptedTouch(pointInWindow: windowPoint)
+        view.beginTouchContact(catchTouch)
+        XCTAssertEqual(catches, [point])
+        XCTAssertEqual(order, ["catch"])
+        XCTAssertEqual(completions, [false])
+        XCTAssertTrue(view.motionStopTouch === catchTouch)
+        XCTAssertNil(layer.programmaticScroll)
+        for target in layers { XCTAssertNil(target.animation(forKey: key)) }
+        XCTAssertEqual(scroll.scrollOffset.y, presented, accuracy: pixel)
+        XCTAssertNil(view.heldPress)
+        XCTAssertNil(view.pressElement)
+        XCTAssertNil(view.pressed)
+        XCTAssertNil(rowLayer.animation(forKey: "backgroundColor"))
+
+        catchTouch.time += 0.05
+        view.endTouchContact(catchTouch)
+        motion.animationDidStop(tracks[0], finished: false)
+        XCTAssertEqual(completions, [false])
+        XCTAssertEqual(order, ["catch"])
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+        XCTAssertNil(view.motionStopTouch)
+        XCTAssertNil(view.heldPress)
+        XCTAssertNil(view.pressElement)
+        XCTAssertNil(view.pressed)
+        XCTAssertNil(rowLayer.animation(forKey: "backgroundColor"))
+        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+
+        let ordinaryTouch = ScriptedTouch(pointInWindow: windowPoint)
+        view.beginTouchContact(ordinaryTouch)
+        XCTAssertEqual(order, ["catch", "press"])
+        XCTAssertTrue(view.pressed === row)
+        ordinaryTouch.time += 0.05
+        view.endTouchContact(ordinaryTouch)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1)
+        XCTAssertEqual(catches, [point])
         XCTAssertEqual(completions, [false])
     }
 }

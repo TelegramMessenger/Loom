@@ -24,7 +24,7 @@ extension SegmentsLayer {
         let ids = Set(options.map(\.id))
         accessibilityTabs = accessibilityTabs.filter { ids.contains($0.key) }
         return options.map { option in
-            let item = accessibilityTabs[option.id] ?? LoomSegmentAccessibilityItem(id: option.id)
+            let item = accessibilityTabs[option.id] ?? LoomSegmentAccessibilityItem(id: option.id, container: parent)
             item.view = view
             item.element = element
             item.setAccessibilityParent(parent)
@@ -39,9 +39,13 @@ final class LoomSegmentAccessibilityItem: LoomPlatformAccessibilityElement {
     weak var view: LoomView?
     weak var element: Element?
 
-    init(id: String) {
+    init(id: String, container: AnyObject) {
         self.id = id
+        #if os(iOS)
+        super.init(accessibilityContainer: container)
+        #else
         super.init()
+        #endif
     }
 
     private var options: [LoomSegmentOption] {

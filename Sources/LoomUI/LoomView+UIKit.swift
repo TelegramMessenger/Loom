@@ -3,6 +3,16 @@ import LoomPlatform
 import LoomCore
 import UIKit.UIGestureRecognizerSubclass
 
+@MainActor
+protocol LoomTouchContact: AnyObject {
+    var timestamp: TimeInterval { get }
+    var tapCount: Int { get }
+    var type: UITouch.TouchType { get }
+    func location(in view: UIView?) -> CGPoint
+}
+
+extension UITouch: LoomTouchContact {}
+
 public struct LoomTouchPressProfile {
     public let delay: TimeInterval?
     public let tapSlop: CGFloat?
@@ -298,19 +308,25 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         }
     }
 
-    private func pointerEvent(_ type: LoomInputEvent.EventType, _ touch: UITouch, _ event: UIEvent?) -> LoomInputEvent {
-        LoomInputEvent(type: type, locationInWindow: touch.location(in: nil), timestamp: touch.timestamp, window: window, clickCount: touch.tapCount, modifierFlags: LoomInputEvent.ModifierFlags(event?.modifierFlags ?? []))
+    private func pointerEvent(_ type: LoomInputEvent.EventType, _ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags) -> LoomInputEvent {
+        LoomInputEvent(type: type, locationInWindow: touch.location(in: nil), timestamp: touch.timestamp, window: window, clickCount: touch.tapCount, modifierFlags: modifiers)
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard activeTouch == nil, motionStopTouch == nil, let touch = touches.first else { return }
+        let modifiers = LoomInputEvent.ModifierFlags(event?.modifierFlags ?? [])
         if event?.buttonMask.contains(.secondary) == true {
-            if !contextPress(with: pointerEvent(.rightMouseDown, touch, event)) {
+            if !contextPress(with: pointerEvent(.rightMouseDown, touch, modifiers: modifiers)) {
                 passedTouches.formUnion(touches)
                 super.touchesBegan(touches, with: event)
             }
             return
         }
+        beginTouchContact(touch, modifiers: modifiers)
+    }
+
+    func beginTouchContact(_ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags = []) {
+        guard activeTouch == nil, motionStopTouch == nil else { return }
         let coasting = isCoasting
         stopMomentum()
         if let touchScrollConfiguration {
@@ -329,12 +345,12 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             }
             if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
             motionStopTouch = touch
-            touchPressBegan(pointerEvent(.leftMouseDown, touch, event), catchingMomentum: true)
+            touchPressBegan(pointerEvent(.leftMouseDown, touch, modifiers: modifiers), catchingMomentum: true)
             touchScroll(touch, phase: .mayBegin, scrolling: held)
             return
         }
         activeTouch = touch
-        touchPressBegan(pointerEvent(.leftMouseDown, touch, event))
+        touchPressBegan(pointerEvent(.leftMouseDown, touch, modifiers: modifiers))
     }
 
     static let longPressSlop: CGFloat = 10
@@ -478,7 +494,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         momentum?.scrollsContent == true || layerScroll?.glide.owned == true
     }
 
-    private func touchScroll(_ touch: UITouch, phase: LoomInputEvent.Phase, scrolling target: Element?) {
+    private func touchScroll(_ touch: LoomTouchContact, phase: LoomInputEvent.Phase, scrolling target: Element?) {
         let event = LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase)
         if let scroll = touchScrollBrakedElement {
             let sample = LoomTouchScrollPanSample(translation: .zero, velocity: .zero, time: touch.timestamp)
@@ -490,8 +506,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         _ = layerScroll?.wheel(event, at: touch.location(in: self), scrolling: target)
     }
 
-    private func liftMotionStop(_ touches: Set<UITouch>, scrolled: Bool) -> Bool {
-        guard let touch = motionStopTouch, touches.contains(touch) else { return false }
+    private func liftMotionStop(_ touch: LoomTouchContact, scrolled: Bool) -> Bool {
+        guard motionStopTouch === touch else { return false }
         motionStopTouch = nil
         if !scrolled { touchScroll(touch, phase: .cancelled, scrolling: nil) }
         if !scrolled { finishPhysicalTouchTracking() }
@@ -507,34 +523,39 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         let passed = passedOn(touches, ending: false)
         if !passed.isEmpty { super.touchesMoved(passed, with: event) }
-        if let touch = motionStopTouch, touches.contains(touch) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return }
+        if let touch = motionStopTouch as? UITouch, touches.contains(touch) { return }
+        guard let activeTouch = activeTouch as? UITouch, touches.contains(activeTouch) else { return }
         if touchTapSlop != nil, let samples = event?.coalescedTouches(for: activeTouch) {
             for sample in samples where !checkTouchTapSlop(at: sample.location(in: self)) { return }
         }
-        touchPressMoved(pointerEvent(.leftMouseDragged, activeTouch, event))
+        touchPressMoved(pointerEvent(.leftMouseDragged, activeTouch, modifiers: LoomInputEvent.ModifierFlags(event?.modifierFlags ?? [])))
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         let passed = passedOn(touches, ending: true)
         if !passed.isEmpty { super.touchesEnded(passed, with: event) }
-        if liftMotionStop(touches, scrolled: false) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return }
-        touchPressEnded(pointerEvent(.leftMouseUp, activeTouch, event))
+        guard let touch = (motionStopTouch ?? activeTouch) as? UITouch, touches.contains(touch) else { return }
+        endTouchContact(touch, modifiers: LoomInputEvent.ModifierFlags(event?.modifierFlags ?? []))
+    }
+
+    func endTouchContact(_ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags = []) {
+        if liftMotionStop(touch, scrolled: false) { return }
+        guard activeTouch === touch else { return }
+        touchPressEnded(pointerEvent(.leftMouseUp, touch, modifiers: modifiers))
         finishPhysicalTouchTracking()
-        self.activeTouch = nil
-        if activeTouch.type == .direct { endHover() }
+        activeTouch = nil
+        if touch.type == .direct { endHover() }
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         let passed = passedOn(touches, ending: true)
         if !passed.isEmpty { super.touchesCancelled(passed, with: event) }
-        if liftMotionStop(touches, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
-        guard let activeTouch, touches.contains(activeTouch) else { return }
-        touchPressCancelled(at: activeTouch.location(in: self))
+        guard let touch = (motionStopTouch ?? activeTouch) as? UITouch, touches.contains(touch) else { return }
+        if liftMotionStop(touch, scrolled: scrollPan.state == .began || scrollPan.state == .changed) { return }
+        touchPressCancelled(at: touch.location(in: self))
         if scrollPan.state != .began && scrollPan.state != .changed { finishPhysicalTouchTracking() }
-        self.activeTouch = nil
-        if activeTouch.type == .direct { endHover() }
+        activeTouch = nil
+        if touch.type == .direct { endHover() }
     }
 
     func cancelPointer(at p: CGPoint) {
