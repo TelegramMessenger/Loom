@@ -8,6 +8,7 @@ Capture the `Loom` category with Instruments or the unified log. The subsystem d
 
 | Interval | Counts |
 |---|---|
+| `Loom.init` | Construction time, including an initial update when the initializer requests one |
 | `Loom.update`, `Loom.update.scroll`, `Loom.update.prefetch` | Live elements and rows realized during the pass at interval end |
 | `Loom.update.diff` | Old and new list sizes at start, then the sizes of the two unmatched ranges |
 | `Loom.update.diff.hinted`, `Loom.update.diff.apply` | Supplied range and emitted operations for a hinted snapshot, or operation count for a batch apply |
@@ -16,6 +17,7 @@ Capture the `Loom` category with Instruments or the unified log. The subsystem d
 | `Loom.a11y` | Published Loom accessibility nodes and visited elements |
 | `Loom.image` and its related intervals | Images per delivery batch, subscribers per delivery and queued work |
 | `Loom.glide.plan` and its related intervals | Samples built for release, retarget, exported plans and keyframe tracks |
+| `Loom.commit` | Main-thread work between the first and last before-waiting observers after Loom changes layers. Includes Core Animation's implicit commit and other work in that observer band. The interval ends before the run loop sleeps. |
 
 Intervals can nest. Use their union when attributing time to a main-thread turn.
 
@@ -69,7 +71,11 @@ Rows and their layers are built between frames, when the run loop is idle, so a 
 
 Layers are created a fixed distance beyond the viewport and a scroll event asks for an idle pass only when the created rows ahead run low, so prefetch runs in batches, not after every event. Rows leaving the keep range are detached by the next idle pass, not by the scroll event. An idle pass renders only when it realised a row in the rendered range, released a row that still had layers, or moved a scroll anchor.
 
-Set `LoomView.allowsCoveredListInLayoutOverlay` to allow the same layer-only move for a covered lazy list inside a layout-only `ZStack` on either platform. The list and its hosted-media mirror move together. A visible or fading sibling, an active reveal, a geometry binding, or uncovered rows still use the regular scroll pass. The setting defaults to `false`. In the macOS regression fixture with a warmed 400 pt viewport, the covered scroll step goes from one renderer pass to zero. A visible or fading skeleton still takes one pass.
+Set `LoomView.allowsCoveredListInLayoutOverlay` to allow the same layer-only move for a covered lazy list inside a layout-only `ZStack` on either platform. The list and its hosted-media mirror move together. A visible or fading sibling, an active reveal, a geometry binding, or uncovered rows still use the regular scroll pass. The opt-in is consulted during scroll updates. Initial rendering uses the same path while the overlay is visible. The setting defaults to `false`. In the macOS regression fixture with a warmed 400 pt viewport, the covered scroll step goes from one renderer pass to zero. A visible or fading skeleton still takes one pass.
+
+Set `LoomView.budgetsLazyListPrefetch` to select individual lists. Selected lists share one speculative prefetch pass per frame in the view. The pass starts at most two row realizations or evictions and stops starting rows once 4 ms have elapsed. Each row operation runs to completion. The viewport and one neighboring row at each edge stay synchronous, including the visible range of an active motion. Covered scrolling uses the same row range. The ordinary prefetch policy applies to other lists.
+
+Set `LoomView.lazyRowRecyclingKind` to return a stable kind for a list and its raw row item. When a projected row scrolls out, Loom can retain the compatible Core Animation hierarchy and rebind it to the next realization of that kind in the same loop. Layer slots match the compiled node, row position and layer class. Loom rebuilds the logical row and keeps the normal lifetimes for its key, accessibility elements, resources and native views. The renderer bounds the pool and returns unmatched layers to its general pool.
 
 ### One Core Animation commit per scroll frame
 

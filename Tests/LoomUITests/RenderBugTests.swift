@@ -55,9 +55,10 @@ final class RenderBugTests: XCTestCase {
         }.frame(width: 200, height: 200)
         """)
         assertLayersFollowLayout(view, "initial")
+        CATransaction.begin()
+        defer { CATransaction.commit() }
         view.runtime.set("d", .double(0.2))
         set(view, "y", .double(48))
-        CATransaction.flush()
         let inner = try XCTUnwrap(view.element(id: "inner"))
         let box = try XCTUnwrap(view.element(id: "box"))
         let boxLayer = try XCTUnwrap(box.renderObject as? CALayer)
@@ -99,18 +100,22 @@ final class RenderBugTests: XCTestCase {
         XCTAssertNotNil(box.renderObject as? CALayer)
         CATransaction.flush()
 
-        view.runtime.set("d", .double(0))
-        set(view, "y", .double(24))
-        CATransaction.flush()
-        XCTAssertNil(box.renderObject as? CALayer, "a container without an animation draws no layer of its own")
-        XCTAssertTrue(fadeLayer.superlayer != nil)
-        XCTAssertEqual(fadeLayer.frame.origin, CGPoint(x: 12, y: 24))
-        XCTAssertTrue(moves(fadeLayer).isEmpty, "a child moved into its container's host starts where it was drawn")
-        assertLayersFollowLayout(view, "after losing the layer")
+        do {
+            CATransaction.begin()
+            defer { CATransaction.commit() }
+            view.runtime.set("d", .double(0))
+            set(view, "y", .double(24))
+            XCTAssertNil(box.renderObject as? CALayer, "a container without an animation draws no layer of its own")
+            XCTAssertTrue(fadeLayer.superlayer != nil)
+            XCTAssertEqual(fadeLayer.frame.origin, CGPoint(x: 12, y: 24))
+            XCTAssertTrue(moves(fadeLayer).isEmpty, "a child moved into its container's host starts where it was drawn")
+            assertLayersFollowLayout(view, "after losing the layer")
+        }
 
+        CATransaction.begin()
+        defer { CATransaction.commit() }
         view.runtime.set("d", .double(0.2))
         set(view, "y", .double(48))
-        CATransaction.flush()
         let boxLayer = try XCTUnwrap(box.renderObject as? CALayer)
         XCTAssertTrue(fadeLayer.superlayer === boxLayer)
         XCTAssertEqual(fadeLayer.frame.origin, .zero)
@@ -312,8 +317,16 @@ final class RenderBugTests: XCTestCase {
         func shape(_ id: String) throws -> CAShapeLayer {
             try XCTUnwrap((view.element(id: id)?.renderObject as? CALayer)?.sublayers?.compactMap { $0 as? CAShapeLayer }.first, id)
         }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        for (step, wait) in [(1, 0.2), (2, 0.0)] {
+        LoomView.pause(view.content)
+        defer { LoomView.resume(view.content) }
+        CATransaction.flush()
+        for step in [1, 2] {
+            if step == 2 {
+                view.content.timeOffset += 0.2
+                CATransaction.flush()
+            }
+            CATransaction.begin()
+            defer { CATransaction.commit() }
             set(view, "t", .int(step))
             let area = try XCTUnwrap(try shape("area").animation(forKey: "path") as? CABasicAnimation)
             let line = try XCTUnwrap(try shape("line").animation(forKey: "path") as? CABasicAnimation)
@@ -322,7 +335,6 @@ final class RenderBugTests: XCTestCase {
             XCTAssertEqual(area.timingFunction, line.timingFunction)
             XCTAssertEqual(area.fromValue as! CGPath?, line.fromValue as! CGPath?, "step \(step): the mask starts where the line is")
             XCTAssertEqual(try shape("area").path, try shape("line").path)
-            RunLoop.main.run(until: Date().addingTimeInterval(wait))
         }
     }
 

@@ -431,8 +431,11 @@ extension Renderer {
         a.isRemovedOnCompletion = true
         if #available(macOS 12.0, *), let pager, let rate = maximumPagerRefreshRate?(pager) {
             a.preferredFrameRateRange = LoomFrameClock.steadyRange(rate)
+            s.pagerFrameRateRequest = holdMaximumPagerRefreshRate?(rate)
         }
-        a.delegate = LoomRevealDelegate { [weak s, weak pager, weak self] finished in
+        let rateRequest = s.pagerFrameRateRequest
+        a.delegate = LoomRevealDelegate { [weak s, weak pager, weak self, weak rateRequest] finished in
+            if let rateRequest, s?.pagerFrameRateRequest === rateRequest { s?.pagerFrameRateRequest = nil }
             guard let s, s.revealFrom != nil, s.content.animation(forKey: LoomView.revealKey) == nil else { return }
             s.revealFrom = nil
             if finished, let pager { self?.onPagerSettled?(pager) }

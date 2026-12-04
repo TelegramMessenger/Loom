@@ -84,6 +84,34 @@ final class Renderer {
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
     private var pool: [ObjectIdentifier: [LoomLayer]] = [:]
+    var lazyRowRecyclingKind: ((Element, Value) -> String?)? {
+        didSet {
+            recycledRows.removeAll()
+            lazyRowEvictions.removeAll()
+        }
+    }
+    private struct RowLayerSlot: Hashable {
+        let node: Int32
+        let path: [Int]
+    }
+    private final class RecycledRow {
+        weak var loop: Element?
+        weak var outgoing: Element?
+        let kind: String
+        var layers: [RowLayerSlot: LoomLayer] = [:]
+        var members: Set<ObjectIdentifier> = []
+
+        init(loop: Element, kind: String) {
+            self.loop = loop
+            self.kind = kind
+        }
+    }
+    private var recycledRows: [RecycledRow] = []
+    private var lazyRowEvictions: [ObjectIdentifier: RecycledRow] = [:]
+    private var reusingLazyRow: (row: Element, projection: RecycledRow)?
+    #if DEBUG
+    private(set) var reusedRowLayerAttachments = 0
+    #endif
     var captureMasks: [LoomCaptureMask] = []
     var slicedMasks: [LoomSlicedImageMask] = []
     var cubes: [ObjectIdentifier: CGFloat] = [:]
@@ -300,6 +328,7 @@ final class Renderer {
     var onInlineMedia: (() -> Void)?
     var onPagerSettled: ((Element) -> Void)?
     var maximumPagerRefreshRate: ((Element) -> Float?)?
+    var holdMaximumPagerRefreshRate: ((Float) -> LoomFrameRateRequest?)?
     private var pagerOwner: Element?
     var pagers = false
 
@@ -495,9 +524,24 @@ final class Renderer {
         return all[id]?.count ?? 0
     }
 
-    private func dequeue(_ type: LoomLayer.Type) -> LoomLayer {
+    private func takeRowLayer(for element: Element, type: ObjectIdentifier) -> LoomLayer? {
+        guard let reuse = reusingLazyRow else { return nil }
+        var path: [Int] = []
+        var child = element
+        while child !== reuse.row {
+            guard let parent = child.parent, let index = parent.children.firstIndex(where: { $0 === child }) else { return nil }
+            path.append(index)
+            child = parent
+        }
+        let slot = RowLayerSlot(node: element.node, path: path.reversed())
+        guard let layer = reuse.projection.layers[slot], ObjectIdentifier(Swift.type(of: layer)) == type else { return nil }
+        return reuse.projection.layers.removeValue(forKey: slot)
+    }
+
+    private func dequeue(_ type: LoomLayer.Type, for element: Element? = nil) -> LoomLayer {
         let id = ObjectIdentifier(type)
-        if !pool.isEmpty, let l = takePooled(id) {
+        let rowLayer = reusingLazyRow == nil ? nil : element.flatMap { takeRowLayer(for: $0, type: id) }
+        if let l = rowLayer ?? (pool.isEmpty ? nil : takePooled(id)) {
             if l.contentsScale != scale { l.contentsScale = scale }
             if l.rasterSpace !== space { l.rasterSpace = space }
             switch id {
@@ -583,14 +627,16 @@ final class Renderer {
         }
     }
 
-    private func recycle(_ l: LoomLayer) {
+    private func recycle(_ l: LoomLayer, row: RecycledRow? = nil, slot: RowLayerSlot? = nil) {
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
         if LoomLayerRedirects.isClass(l, PieChartLayer.self), let p = l as? PieChartLayer { pieCharts.remove(p) }
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
-        l.removeFromSuperlayer()
+        if row == nil || l.superlayer.map({ row?.members.contains(ObjectIdentifier($0)) == true }) != true {
+            l.removeFromSuperlayer()
+        }
         (l as? ScrollLayer)?.programmaticScroll?.finish(false)
         let sliced = l.slicedImageMask
         if sliced != nil || (l.modelHasMask && l.mask is LoomCaptureMask.Placeholder) {
@@ -652,7 +698,7 @@ final class Renderer {
             i.reset()
         }
         let id = ObjectIdentifier(type(of: l))
-        guard pooledCount(id) < 128, !(l is ScrollLayer) else {
+        guard row != nil || (pooledCount(id) < 128 && !(l is ScrollLayer)) else {
             if l.themeSlot >= 0 { unbindTheme(l) }
             return
         }
@@ -690,10 +736,26 @@ final class Renderer {
         if let f = l as? FireTimerLayer { f.reset(); fireTimers.remove(f) }
         if let r = l as? PieChartLayer { r.reset() }
         if let f = l as? FieldLayer { f.clearPreview() }
+        if let row, let slot {
+            row.layers[slot] = l
+            return
+        }
+        returnPooled(l, type: id)
+    }
+
+    private func returnPooled(_ layer: LoomLayer, type: ObjectIdentifier) {
         var all: [ObjectIdentifier: [LoomLayer]] = [:]
         swap(&all, &pool)
-        all[id, default: []].append(l)
+        if (all[type]?.count ?? 0) < 128 { all[type, default: []].append(layer) }
         swap(&all, &pool)
+    }
+
+    private func releaseRowProjection(_ projection: RecycledRow) {
+        for layer in projection.layers.values {
+            layer.removeFromSuperlayer()
+            returnPooled(layer, type: ObjectIdentifier(Swift.type(of: layer)))
+        }
+        projection.layers.removeAll()
     }
 
     func respace(_ rootElement: Element) {
@@ -749,11 +811,64 @@ final class Renderer {
         }
     }
 
+    func noteLazyRowEviction(in loop: Element, at index: Int) {
+        guard lazyRowRecyclingKind != nil, let row = loop.lazyRows?[index],
+              row.layoutChildren.contains(where: { $0.rendered }),
+              let kind = recyclingKind(for: row, in: loop) else { return }
+        lazyRowEvictions = lazyRowEvictions.filter { $0.value.outgoing != nil }
+        let projection = RecycledRow(loop: loop, kind: kind)
+        projection.outgoing = row
+        lazyRowEvictions[ObjectIdentifier(row)] = projection
+    }
+
+    private func recyclingKind(for row: Element, in loop: Element) -> String? {
+        guard loop.stickyRows == nil, let list = loop.layoutParent, row.locals.count >= 2 else { return nil }
+        return lazyRowRecyclingKind?(list, row.locals[row.locals.count - 2])
+    }
+
+    private func detachRecyclableRow(_ row: Element, into projection: RecycledRow) -> Bool {
+        func collect(_ e: Element) {
+            guard projection.members.count < 64 else { return }
+            if let layer = e.renderObject as? LoomLayer, layer.superlayer != nil {
+                let type = ObjectIdentifier(Swift.type(of: layer))
+                if type == ObjectIdentifier(LoomLayer.self) || type == ObjectIdentifier(TextLayer.self)
+                    || type == ObjectIdentifier(FlatLayer.self) || type == ObjectIdentifier(ImageLayer.self) {
+                    projection.members.insert(ObjectIdentifier(layer))
+                }
+            }
+            e.children.forEach(collect)
+        }
+        collect(row)
+        guard !projection.members.isEmpty else { return false }
+        detach(row, preserveBlendingGlassContext: false, row: projection, path: [])
+        while let index = recycledRows.firstIndex(where: { $0.loop == nil }) {
+            releaseRowProjection(recycledRows.remove(at: index))
+        }
+        while recycledRows.count >= 24 || recycledRows.reduce(projection.layers.count, { $0 + $1.layers.count }) > 384 {
+            releaseRowProjection(recycledRows.removeFirst())
+        }
+        recycledRows.append(projection)
+        return true
+    }
+
     func detach(_ e: Element, preserveBlendingGlassContext: Bool = false) {
+        if let projection = lazyRowEvictions.removeValue(forKey: ObjectIdentifier(e)),
+           projection.outgoing === e,
+           detachRecyclableRow(e, into: projection) { return }
+        detach(e, preserveBlendingGlassContext: preserveBlendingGlassContext, row: nil, path: [])
+    }
+
+    private func detach(_ e: Element, preserveBlendingGlassContext: Bool, row: RecycledRow?, path: [Int]) {
         LoomLayer.geometryGeneration &+= 1
         if !preserveBlendingGlassContext { detachFromBlendingGlassTree(e) }
-        detachNode(e)
-        for c in e.children { detach(c) }
+        detachNode(e, row: row, path: path)
+        if let row {
+            for (index, child) in e.children.enumerated() {
+                detach(child, preserveBlendingGlassContext: false, row: row, path: path + [index])
+            }
+        } else {
+            for c in e.children { detach(c) }
+        }
     }
 
     func parkScrollWindowRows(_ rows: [Element], source: CALayer, in band: CALayer) {
@@ -789,7 +904,7 @@ final class Renderer {
         for row in rows { park(row, underParkedLayer: false) }
     }
 
-    private func detachNode(_ e: Element) {
+    private func detachNode(_ e: Element, row: RecycledRow? = nil, path: [Int] = []) {
         detaches &+= 1
         if e.kind == .scroll { setScroll(ObjectIdentifier(e), nil) }
         if let l = e.renderObject as? LoomLayer {
@@ -797,7 +912,11 @@ final class Renderer {
                 recycleGlassGroup(group, reattachMembers: false)
                 l.surface?.glassGroup = nil
             }
-            recycle(l)
+            if let row, row.members.contains(ObjectIdentifier(l)) {
+                recycle(l, row: row, slot: RowLayerSlot(node: e.node, path: path))
+            } else {
+                recycle(l)
+            }
             liveLayers -= 1
             e.renderObject = nil
         }
@@ -1122,6 +1241,7 @@ final class Renderer {
     }
 
     private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: LoomKeyedRowGhost? = nil) {
+        lazyRowEvictions.removeValue(forKey: ObjectIdentifier(e))
         let own = Renderer.ownFade(e)
         let fades = animation > 0 || own != nil
         var tops: [LoomLayer] = []
@@ -1280,7 +1400,8 @@ final class Renderer {
     }
 
     func moveCoveredList(_ scroll: Element, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
-                         refill: CGFloat, layerOnly: Bool, allowsLayoutOverlay: Bool = false) -> (ScrollLayer, needsPrefetch: Bool)? {
+                         refill: CGFloat, layerOnly: Bool, budgetsPrefetch: ((Element) -> Bool)? = nil,
+                         allowsLayoutOverlay: Bool = false) -> (ScrollLayer, needsPrefetch: Bool)? {
         guard !initial, scroll.dirty.isEmpty,
               let layer = scroll.renderObject as? ScrollLayer,
               layer.lastContentSize == scroll.contentSize, layer.bounds.size == snap(scroll.frame).size,
@@ -1306,13 +1427,14 @@ final class Renderer {
         let bounds = CGRect(origin: scroll.scrollOffset, size: layer.bounds.size)
         let viewport = bounds.offsetBy(dx: -origin.x, dy: -origin.y)
         let reach = layer.glideAhead(at: scroll.scrollOffset.y).map { CGRect(x: viewport.minX, y: $0.lowerBound - origin.y, width: viewport.width, height: $0.upperBound - $0.lowerBound + viewport.height) }
+        let budgeted = budgetsPrefetch?(list) == true
         if let reach, list.children.contains(where: { rows in
             guard rows.isLazy else { return false }
             guard let span = rows.createdSpan else { return true }
             return reach.minY < span.lowerBound || reach.maxY > span.upperBound
         }) { return nil }
         if layerOnly {
-            guard let needsPrefetch = coveredLayerOnlyList(list, viewport: viewport, reach: reach, padding: padding, margin: min(refill, margin), keep: lazyKeep) else { return nil }
+            guard let needsPrefetch = coveredLayerOnlyList(list, viewport: viewport, reach: reach, padding: padding, margin: min(refill, margin), keep: lazyKeep, budgeted: budgeted) else { return nil }
             layer.lastOffset = scroll.scrollOffset
             layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
             return (layer, needsPrefetch)
@@ -1327,21 +1449,30 @@ final class Renderer {
         let heights = rows.rowHeightList
         let top = viewport.minY - list.style.padding.top
         let bottom = top + viewport.height
-        let required = rowRange(rows, viewport, viewport.height * padding)
+        let covered = budgeted ? reach.map { viewport.union($0) } ?? viewport : viewport
+        let required = budgeted
+            ? LoomLazyViewportRows.includingNeighbors(in: rows, top: covered.minY - list.style.padding.top, bottom: covered.maxY - list.style.padding.top)
+            : rowRange(rows, viewport, viewport.height * padding)
         let realizeLo = top - viewport.height * padding
         let realizeHi = bottom + viewport.height * padding
-        let create = rowRange(rows, viewport, createMargin)
+        let creationViewport = budgeted ? covered : viewport
+        let creationTop = budgeted ? covered.minY - list.style.padding.top : top
+        let creationBottom = budgeted ? covered.maxY - list.style.padding.top : bottom
+        let creation = rowRange(rows, creationViewport, createMargin)
+        let create = budgeted ? creation.clamped(to: required) : creation
         var missingPadding = false
         for index in required {
             let height = heights[index]
-            if !LayoutEngine.measured(height)
+            if budgeted {
+                guard LayoutEngine.measured(height), slots[index] != nil else { return nil }
+            } else if !LayoutEngine.measured(height)
                 || (offsets[index] <= realizeHi && offsets[index] + height >= realizeLo && slots[index] == nil) {
                 guard !create.contains(index) else { return nil }
                 missingPadding = true
             }
         }
-        for index in create where !rows.createdRange.contains(index)
-            && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
+        for index in create where (budgeted || !rows.createdRange.contains(index))
+            && offsets[index] < creationBottom + createMargin && offsets[index] + heights[index] > creationTop - createMargin {
             guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
         }
         let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
@@ -1354,7 +1485,7 @@ final class Renderer {
             || reach.map { $0.minY < span.lowerBound || $0.maxY > span.upperBound } == true
         let retained = viewport.height * max(0.25, lazyKeep + 0.5)
         let needsPrefetch = missingPadding || offsets[realized.lowerBound] + heights[realized.lowerBound] < top - retained
-            || offsets[realized.upperBound] > bottom + retained || margin > padding
+            || offsets[realized.upperBound] > bottom + retained || margin > (budgeted ? 0 : padding)
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
         return (layer, needsPrefetch)
@@ -1386,6 +1517,7 @@ final class Renderer {
 
     func renderScroll(_ scroll: Element, host: CALayer, removed: [Element] = [], asyncText: Bool) {
         #if DEBUG
+        LoomCommitSignpost.mark()
         let created = createdLayers
         let signpost = LoomSignposts.begin("Loom.update.render.scroll", count: liveLayers, work: removed.count)
         defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
@@ -1428,7 +1560,8 @@ final class Renderer {
         if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
     }
 
-    private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat) -> Bool? {
+    private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
+                                      budgeted: Bool) -> Bool? {
         guard !list.children.isEmpty, lifted == nil, !routesRaised, viewportImages.isEmpty, !gradientSpaces.hasBindings,
               liveGlassGroups.isEmpty, pendingBlendingGlass.isEmpty, !hasPendingImagePriorities,
               mediaDust.count == 0, LoomShaders.live == 0 else { return nil }
@@ -1437,7 +1570,11 @@ final class Renderer {
         let extra = viewport.height * max(padding, margin)
         let retained = viewport.height * max(0.25, lazyKeep + 0.5)
         let ahead = keepMargin - prefetchSlack
-        var needsPrefetch = false
+        let covered = budgeted ? reach.map { viewport.union($0) } ?? viewport : viewport
+        let creationViewport = budgeted ? covered : viewport
+        let creationTop = budgeted ? covered.minY - list.style.padding.top : top
+        let creationBottom = budgeted ? covered.maxY - list.style.padding.top : bottom
+        var needsPrefetch = budgeted && margin > 0
         var needsProjection = false
         var hasRows = false
         for rows in list.children {
@@ -1454,16 +1591,19 @@ final class Renderer {
             let heights = rows.rowHeightList
             guard offsets.count == slots.count, heights.count == slots.count else { return nil }
             hasRows = true
-            let required = rowRange(rows, viewport, extra)
-            for index in required where offsets[index] <= bottom + extra {
+            let required = budgeted
+                ? LoomLazyViewportRows.includingNeighbors(in: rows, top: covered.minY - list.style.padding.top, bottom: covered.maxY - list.style.padding.top)
+                : rowRange(rows, viewport, extra)
+            for index in required where budgeted || offsets[index] <= bottom + extra {
                 let height = heights[index]
                 guard LayoutEngine.measured(height) else { return nil }
-                if offsets[index] + height >= top - extra, slots[index] == nil { return nil }
+                if (budgeted || offsets[index] + height >= top - extra), slots[index] == nil { return nil }
             }
-            let create = rowRange(rows, viewport, createMargin)
+            let creation = rowRange(rows, creationViewport, createMargin)
+            let create = budgeted ? creation.clamped(to: required) : creation
             let created = rows.createdRange
-            for index in create where !created.contains(index)
-                && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
+            for index in create where (budgeted || !created.contains(index))
+                && offsets[index] < creationBottom + createMargin && offsets[index] + heights[index] > creationTop - createMargin {
                 guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
             }
             let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
@@ -1486,6 +1626,7 @@ final class Renderer {
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
         #if DEBUG
+        LoomCommitSignpost.mark()
         let created = createdLayers
         let signpost = LoomSignposts.begin("Loom.update.render", count: liveLayers, work: removed.count)
         defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
@@ -2006,6 +2147,34 @@ final class Renderer {
             return
         }
         if e.kind.isTransparent {
+            if let loop = e.parent, loop.isLazy, let visible, lazyRowRecyclingKind != nil, reusingLazyRow?.row !== e,
+               animation == 0, !walkingLifted, !walkingPin, loop.stickyRows == nil, loop.pinnedRow?.row !== e {
+                let children = e.layoutChildren
+                let mounted = children.contains { $0.rendered }
+                let outer = visible.insetBy(dx: -keepMargin, dy: -keepMargin)
+                let creation = visible.insetBy(dx: -activeCreateMargin, dy: -activeCreateMargin)
+                if mounted, children.allSatisfy({ !$0.frame.intersects(outer) }),
+                   let kind = recyclingKind(for: e, in: loop),
+                   detachRecyclableRow(e, into: RecycledRow(loop: loop, kind: kind)) {
+                    e.touched = false
+                    e.dirty = []
+                    return
+                }
+                if !mounted, !recycledRows.isEmpty,
+                   children.contains(where: { $0.frame.intersects(creation) }),
+                   let kind = recyclingKind(for: e, in: loop),
+                   let index = recycledRows.lastIndex(where: { $0.loop === loop && $0.kind == kind }) {
+                    let projection = recycledRows.remove(at: index)
+                    let parent = reusingLazyRow
+                    reusingLazyRow = (e, projection)
+                    defer {
+                        reusingLazyRow = parent
+                        releaseRowProjection(projection)
+                    }
+                    walk(e, host: host, offset: offset, forced: forced, visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                    return
+                }
+            }
             var pin: (row: Element, dy: CGFloat)?
             if e.isLazy, let v = visible, e.rowOffsets.count == e.rowCount {
                 let keep = rowRange(e, v, keepMargin)
@@ -2183,7 +2352,7 @@ final class Renderer {
                         promotedFrom = CGPoint(x: cl.frame.minX - c.frame.minX, y: cl.frame.minY - c.frame.minY)
                     }
                 }
-                let l = dequeue(layerClass(e))
+                let l = dequeue(layerClass(e), for: e)
                 if l is SegmentsLayer { segmentsCount += 1 }
                 l.owner = e
                 e.renderObject = l
@@ -2196,6 +2365,11 @@ final class Renderer {
             let keepsFlip = flip?.containsHost(in: host, frame: frame) == true
             if !keepsFlip { flip?.finish() }
             let moved = keepsFlip || l.superlayer === host
+            #if DEBUG
+            if created, moved, reusingLazyRow?.projection.members.contains(ObjectIdentifier(l)) == true {
+                reusedRowLayerAttachments += 1
+            }
+            #endif
             if !moved { attach(l, e, to: host) }
             if let from = promotedFrom {
                 let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
@@ -2582,7 +2756,7 @@ final class Renderer {
         if layer == nil {
             if let old = e.renderObject as? LoomLayer { recycle(old); liveLayers -= 1 }
             for c in e.children { detachKeepingSourceImages(c) }
-            let l = dequeue(FlatLayer.self) as! FlatLayer
+            let l = dequeue(FlatLayer.self, for: e) as! FlatLayer
             l.owner = e
             e.renderObject = l
             liveLayers += 1

@@ -1051,6 +1051,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.init", work: rendersInitially ? 1 : 0)
+        defer { signpost?.end() }
+        #endif
+        #if DEBUG
         _ = LoomMainStall.installed
         if let appearance = native?.liveAppearance {
             liveTheme = appearance.theme
@@ -3771,6 +3775,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         set { storedPrefetchBudget = newValue }
     }
     public var prefetchSlice: Double = 0.001
+    public var budgetsLazyListPrefetch: ((Element) -> Bool)?
+    public var lazyRowRecyclingKind: ((Element, Value) -> String?)? {
+        get { renderer.lazyRowRecyclingKind }
+        set { renderer.lazyRowRecyclingKind = newValue }
+    }
     var storedCoalescesListScrollUpdates = true
     public var coalescesListScrollUpdates: Bool {
         get { storedCoalescesListScrollUpdates }
@@ -3792,10 +3801,45 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     private var prefetchScheduled = false
     private var prefetchPending = false
-    var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
+    private var budgetedPrefetchPending = false
+    private var budgetedPrefetchScheduled = false
+    private var budgetedPrefetchTurn: LoomLazyPrefetchTurn?
+    private var stopBudgetedPrefetchFrame: (() -> Void)?
+    var lazyPrefetchClock: () -> CFTimeInterval = CACurrentMediaTime
+    var scheduleLazyPrefetchFrame: ((@escaping () -> Void) -> Void)?
+    var hasPendingPrefetch: Bool {
+        prefetchPending || prefetchScheduled || budgetedPrefetchPending || budgetedPrefetchScheduled
+    }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
     func schedulePrefetch() {
+        if budgetedPrefetchPending, !budgetedPrefetchScheduled, !isLiveResizing {
+            budgetedPrefetchScheduled = true
+            let pass: () -> Void = { [weak self] in
+                guard let self else { return }
+                if !self.isLiveResizing {
+                    self.budgetedPrefetchPending = false
+                    self.budgetedPrefetchTurn = LoomLazyPrefetchTurn(clock: self.lazyPrefetchClock)
+                    self.prefetchPass(budgeted: true)
+                    self.budgetedPrefetchTurn = nil
+                    if self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
+                        self.schedulePrefetch()
+                        return
+                    }
+                }
+                self.stopBudgetedPrefetchFrame?()
+                self.stopBudgetedPrefetchFrame = nil
+                self.budgetedPrefetchScheduled = false
+                self.schedulePrefetch()
+            }
+            if let scheduleLazyPrefetchFrame {
+                scheduleLazyPrefetchFrame(pass)
+            } else if canDeferToFrames {
+                stopBudgetedPrefetchFrame = loomFrames(maxFps: 0) { _ in pass() }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60, execute: pass)
+            }
+        }
         guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
@@ -3804,17 +3848,30 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func resumeScrollWindowPrefetch() {
-        prefetchPending = true
+        requestLazyPrefetch(in: nil)
         schedulePrefetch()
     }
 
-    private func prefetchPass() {
+    private func requestLazyPrefetch(in scroll: Element?) {
+        guard let budgetsLazyListPrefetch else { prefetchPending = true; return }
+        let lists = scroll.map { lazyLists(in: $0) } ?? runtime.lazyForEaches
+        if lists.isEmpty { prefetchPending = true }
+        for loop in lists {
+            if let list = loop.layoutParent, budgetsLazyListPrefetch(list) {
+                budgetedPrefetchPending = true
+            } else {
+                prefetchPending = true
+            }
+        }
+    }
+
+    private func prefetchPass(budgeted: Bool = false) {
         #if DEBUG
         let realizedRows = runtime.signpostRealizedRows
         let signpost = LoomSignposts.begin("Loom.update.prefetch", count: runtime.liveElements)
         defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
         #endif
-        prefetchScheduled = false
+        if !budgeted { prefetchScheduled = false }
         completeHeldUpdate()
         let t0 = CACurrentMediaTime()
         defer {
@@ -3826,8 +3883,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         metrics.idlePasses += 1
         let offsets = scrollOffsetsBeforeSettle()
         let glide = glideScrollPath()
-        var removed = settleLazyRows(prefetch: true)
-        let compensated = compensateSettle(offsets, removed: &removed, prefetch: true)
+        let cleanPaths = cleanLazyPrefetchPaths()
+        var removed = settleLazyRows(prefetch: true, budgetedPrefetch: budgeted)
+        let compensated = compensateSettle(offsets, removed: &removed, prefetch: true, budgetedPrefetch: budgeted)
         runtime.mergeLazyRowRemovals(into: &removed)
         defer { if compensated { renderer.clearRowShifts() }; renderer.compensateShifts = false }
         if let glide, !compensated, !runtime.hasPendingChanges, prefetchNear || layersPending || removed.contains(where: hasRowProjection),
@@ -3871,13 +3929,43 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if coalescesListScrollUpdates, listWindowEligible, let scroll, let offsets = listScrollOffsets(scroll) {
                 listScrollWindow = (ObjectIdentifier(scroll), offsets)
             }
+        } else {
+            clearUnprojectedPrefetchMarks(on: cleanPaths)
         }
         guard finishLazyRowRemovals(removed) else { return }
-        schedulePrefetch()
+        if !budgeted { schedulePrefetch() }
     }
 
     func hasRowProjection(_ root: Element) -> Bool {
         root.rendered || root.renderObject != nil || root.children.contains(where: hasRowProjection)
+    }
+
+    private func cleanLazyPrefetchPaths() -> [[Element]] {
+        guard !runtime.hasPendingChanges else { return [] }
+        return runtime.lazyForEaches.compactMap { loop in
+            guard !loop.touched, loop.dirty.isEmpty else { return nil }
+            var path = [loop]
+            var parent = loop.parent
+            while let element = parent, !element.touched, element.dirty.isEmpty {
+                path.append(element)
+                parent = element.parent
+            }
+            return path
+        }
+    }
+
+    private func clearUnprojectedPrefetchMarks(on paths: [[Element]]) {
+        for path in paths {
+            guard let loop = path.first, loop.dirty == .children,
+                  !loop.children.contains(where: { $0.touched && hasRowProjection($0) }) else { continue }
+            loop.dirty = []
+            loop.touched = false
+            for element in path.dropFirst() {
+                guard element.dirty.isEmpty, !element.children.contains(where: { $0.touched }) else { break }
+                if let layer = element.renderObject as? ScrollLayer, layer.lastContentSize != element.contentSize { break }
+                element.touched = false
+            }
+        }
     }
 
     func parkScrollWindowControls(_ rows: [Element], for scroll: Element, layer: ScrollLayer, in band: LoomOutgoingScrollWindow) {
@@ -4429,7 +4517,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         return renderer.scrolls.values.compactMap { $0.kind == .scroll ? ($0, $0.scrollOffset.y) : nil }
     }
 
-    private func compensateSettle(_ before: [(Element, CGFloat)], removed: inout [Element], prefetch: Bool = false, only: Element? = nil,
+    private func compensateSettle(_ before: [(Element, CGFloat)], removed: inout [Element], prefetch: Bool = false, budgetedPrefetch: Bool = false, only: Element? = nil,
                                   excludingAnchors: Set<ObjectIdentifier> = []) -> Bool {
         var any = false
         var start = before
@@ -4449,7 +4537,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             guard trailMoved, round == 0 else { break }
             start = before.map { ($0.0, $0.0.scrollOffset.y) }
-            removed += settleLazyRows(prefetch: prefetch, only: only, excludingAnchors: excludingAnchors)
+            removed += settleLazyRows(prefetch: prefetch, budgetedPrefetch: budgetedPrefetch, only: only, excludingAnchors: excludingAnchors)
         }
         renderer.compensateShifts = true
         return any
@@ -4609,13 +4697,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         return shifted || !moved.isEmpty
     }
 
-    private func settleLazyRows(prefetch: Bool = false, only: Element? = nil, excludingAnchors: Set<ObjectIdentifier> = []) -> [Element] {
+    private func settleLazyRows(prefetch: Bool = false, budgetedPrefetch: Bool = false, only: Element? = nil, excludingAnchors: Set<ObjectIdentifier> = []) -> [Element] {
         var removed: [Element] = []
         let alignment = minimalRevealAlignment.flatMap { $0.scroll === only ? $0 : nil }
         prefetchNear = false
-        prefetchPending = false
+        if !budgetedPrefetch { prefetchPending = false }
         let start = CACurrentMediaTime()
-        let deadline = prefetch ? start + prefetchSlice : nil
+        let deadline = prefetch && !budgetedPrefetch ? start + prefetchSlice : nil
         var speculative = 0
         for round in 0..<6 {
             if let deadline, round > 0, CACurrentMediaTime() > deadline {
@@ -4623,7 +4711,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 break
             }
             let t0 = CACurrentMediaTime()
-            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative) else { break }
+            guard realizeVisible(prefetch: prefetch, budgetedPrefetch: budgetedPrefetch, deadline: deadline, speculative: &speculative) else { break }
             let r = runtime.flush()
             removed += r.removed
             let t1 = CACurrentMediaTime()
@@ -4648,7 +4736,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         return removed
     }
 
-    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int) -> Bool {
+    private func realizeVisible(prefetch: Bool, budgetedPrefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int) -> Bool {
         #if DEBUG
         let realizedRows = runtime.signpostRealizedRows
         let originalSpeculative = speculative
@@ -4671,6 +4759,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         for fe in lists {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
+            let budgeted = budgetsLazyListPrefetch?(list) == true
+            if prefetch, budgeted != budgetedPrefetch { continue }
+            func requestPrefetch() {
+                if budgeted { budgetedPrefetchPending = true } else { prefetchPending = true }
+            }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.padding.leading : list.style.padding.top
             var node = list
@@ -4703,8 +4796,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 pinned = r
                 if !fe.isLazyRowRealized(r), runtime.realize(fe, row: r) != nil { changed = true; prefetchNear = true }
             }
-            var needLo = top - viewport * lazyViewportPadding
-            var needHi = top + viewport * (1 + lazyViewportPadding)
+            let padding = budgeted ? 0 : lazyViewportPadding
+            var needLo = top - viewport * padding
+            var needHi = top + viewport * (1 + padding)
             if !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
                 needLo = min(needLo, reach.lowerBound - offsetY)
                 needHi = max(needHi, reach.upperBound - offsetY + viewport)
@@ -4723,13 +4817,19 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 needLo = min(needLo, trail.lowerBound - offsetY - viewport * 0.25)
                 needHi = max(needHi, trail.upperBound - offsetY + viewport * 1.25)
             }
-            let first = firstIndex(atOrAfter: needLo)
+            let required = budgeted ? LoomLazyViewportRows.includingNeighbors(in: fe, top: needLo, bottom: needHi) : nil
+            if let required, let last = required.last {
+                needLo = min(needLo, offsets[required.lowerBound])
+                needHi = max(needHi, offsets[last])
+            }
+            let first = required?.lowerBound ?? firstIndex(atOrAfter: needLo)
+            let end = required?.upperBound ?? offsets.count
             var probe: Bool?
             var probed = false
             var i = first
-            while i < offsets.count && offsets[i] <= needHi {
+            while i < end && offsets[i] <= needHi {
                 i = fe.firstUnrealizedLazyRow(from: i, offsets: offsets, limit: needHi, forward: true)
-                guard i < offsets.count, offsets[i] <= needHi else { break }
+                guard i < end, offsets[i] <= needHi else { break }
                 if probe == nil { probe = !fe.rowHeightList.contains(where: LayoutEngine.measured) }
                 runtime.realize(fe, row: i)
                 changed = true
@@ -4756,14 +4856,19 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 let rlo = top - viewport * refill, rhi = top + viewport * (1 + refill)
                 let nextBelow = fe.firstUnrealizedLazyRow(from: down, offsets: offsets, limit: rhi, forward: true)
                 if nextBelow < offsets.count, offsets[nextBelow] <= rhi {
-                    prefetchPending = true
+                    requestPrefetch()
                 } else {
                     let nextAbove = fe.firstUnrealizedLazyRow(from: up, offsets: offsets, limit: rlo, forward: false)
-                    if nextAbove >= 0, offsets[nextAbove] >= rlo { prefetchPending = true }
+                    if nextAbove >= 0, offsets[nextAbove] >= rlo { requestPrefetch() }
                 }
             }
             let nearLo = top - renderer.keepMargin - viewport * 0.25, nearHi = top + viewport + renderer.keepMargin
             func overBudget() -> Bool {
+                if budgetedPrefetch, let budgetedPrefetchTurn {
+                    if budgetedPrefetchTurn.takeRow() { return false }
+                    requestPrefetch()
+                    return true
+                }
                 guard let deadline, speculative > 0, CACurrentMediaTime() > deadline else { return false }
                 prefetchPending = true
                 return true
@@ -4801,12 +4906,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if prefetch {
                 for k in stale.prefix(prefetchBudget * 2) {
                     if overBudget() { break }
+                    renderer.noteLazyRowEviction(in: fe, at: k)
                     runtime.unrealize(fe, row: k)
                     speculative += 1
                     changed = true
                 }
             } else if !stale.isEmpty {
-                prefetchPending = true
+                requestPrefetch()
             }
         }
         return changed
@@ -5150,6 +5256,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
            path.allSatisfy({ $0.0.frame == $0.1 && $0.0.dirty.isEmpty }),
            let (layer, needsPrefetch) = renderer.moveCoveredList(e, padding: lazyViewportPadding, margin: lazyMargin, keep: lazyKeep,
                                                                refill: lazyRefill, layerOnly: layerOnlyList,
+                                                               budgetsPrefetch: budgetsLazyListPrefetch,
                                                                allowsLayoutOverlay: allowsCoveredListInLayoutOverlay
                                                                    && !runtime.hasGeometryBindings && !hasPendingUpdate
                                                                    && !inactivePaused && revealSession == nil && closingReveals.isEmpty
@@ -5157,7 +5264,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             t1 = t0
             e.touched = false
             for (ancestor, _) in path { ancestor.touched = false }
-            if needsPrefetch { prefetchPending = true }
+            if needsPrefetch { requestLazyPrefetch(in: e) }
             if let container = mediaContainers[ObjectIdentifier(e)] {
                 container.place(frame: container.frame, content: layer.content)
             }
@@ -5200,7 +5307,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         if renderer.prefetchWanted {
             layersPending = true
-            prefetchPending = true
+            requestLazyPrefetch(in: e)
         }
         schedulePrefetch()
         metrics.lastRender = (CACurrentMediaTime() - t1) * 1000
@@ -5235,23 +5342,31 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         #endif
         let viewport = e.frame.height
         let top = e.scrollOffset.y - origin
-        var needLo = top - viewport * lazyViewportPadding
-        var needHi = top + viewport * (1 + lazyViewportPadding)
+        let budgeted = fe.layoutParent.map { budgetsLazyListPrefetch?($0) == true } == true
+        let padding = budgeted ? 0 : lazyViewportPadding
+        var needLo = top - viewport * padding
+        var needHi = top + viewport * (1 + padding)
         if let reach = layer.glideAhead(at: e.scrollOffset.y) {
             needLo = min(needLo, reach.lowerBound - origin)
             needHi = max(needHi, reach.upperBound - origin + viewport)
         }
         let offsets = fe.rowOffsets
+        let required = budgeted ? LoomLazyViewportRows.includingNeighbors(in: fe, top: needLo, bottom: needHi) : nil
+        if let required, let last = required.last {
+            needLo = min(needLo, offsets[required.lowerBound])
+            needHi = max(needHi, offsets[last])
+        }
         var a = 0, b = offsets.count
-        while a < b {
+        while required == nil, a < b {
             let m = (a + b) / 2
             if offsets[m] < needLo { a = m + 1 } else { b = m }
         }
         var missing: [Int] = []
-        var i = max(0, a - 1)
-        while i < offsets.count && offsets[i] <= needHi {
+        var i = required?.lowerBound ?? max(0, a - 1)
+        let end = required?.upperBound ?? offsets.count
+        while i < end && offsets[i] <= needHi {
             i = fe.firstUnrealizedLazyRow(from: i, offsets: offsets, limit: needHi, forward: true)
-            guard i < offsets.count, offsets[i] <= needHi else { break }
+            guard i < end, offsets[i] <= needHi else { break }
             missing.append(i)
             guard missing.count <= LoomView.glideRowsPerFrame else { return false }
             i += 1
@@ -5268,7 +5383,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         let keepLo = min(needLo, top - viewport * max(0.25, lazyKeep + 0.5))
         let keepHi = max(needHi, top + viewport * max(1.25, 1 + lazyKeep + 0.5))
-        if !staleRows(fe, offsets, keepLo: keepLo, keepHi: keepHi, pinned: -1, retained: -1, limit: 1).isEmpty { prefetchPending = true }
+        if !staleRows(fe, offsets, keepLo: keepLo, keepHi: keepHi, pinned: -1, retained: -1, limit: 1).isEmpty {
+            requestLazyPrefetch(in: e)
+        }
         renderGlideScroll(e, layer, host: host, path: path, asyncText: false)
         return true
     }

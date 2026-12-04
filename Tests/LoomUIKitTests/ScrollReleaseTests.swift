@@ -791,34 +791,47 @@ final class ScrollReleaseTests: XCTestCase {
         var drive = LoomTouchScrollConfiguration.ReleaseDrive.layerKeyframes
         var optsIn = false
         view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(releaseDrive: drive, requestsMaximumRefreshRate: optsIn) }
-        func issuedRange() throws -> CAFrameRateRange {
-            try XCTUnwrap(layer.content.animation(forKey: LoomView.glideAnimationKey)).preferredFrameRateRange
+        func issued() throws -> CAKeyframeAnimation {
+            try XCTUnwrap(layer.content.animation(forKey: LoomView.glideAnimationKey) as? CAKeyframeAnimation)
         }
         _ = try XCTUnwrap(performRelease(host, scroll, offset: 150, velocity: 950))
-        XCTAssertNotEqual(try issuedRange(), fixed)
+        XCTAssertNotEqual(try issued().preferredFrameRateRange, fixed)
+        XCTAssertEqual(try issued().calculationMode, .discrete)
+        XCTAssertNil(view.frameClock?.maximumReleaseRate)
         motion.stopGlide(touching: true)
         optsIn = true
         let flight = try XCTUnwrap(performRelease(host, scroll, offset: scroll.maxScrollOffset - 120, velocity: 1500))
         XCTAssertEqual(flight.frames.period, 1 / 120, accuracy: 1e-9)
-        XCTAssertEqual(try issuedRange(), fixed)
+        let animation = try issued()
+        XCTAssertEqual(animation.preferredFrameRateRange, fixed)
+        XCTAssertEqual(animation.calculationMode, .linear)
+        XCTAssertEqual(animation.values?.count, animation.keyTimes?.count)
+        XCTAssertEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
+        let track = try XCTUnwrap(layer.glideTrack)
+        let start = try XCTUnwrap(track.times.first)
+        let next = try XCTUnwrap(track.times.dropFirst().first)
+        XCTAssertEqual(next - start, 1 / 120, accuracy: 1e-8)
+        XCTAssertNotEqual(track.offsets[0], track.offsets[1])
+        XCTAssertEqual(track.offset(at: (start + next) / 2), (track.offsets[0] + track.offsets[1]) / 2, accuracy: 1e-6)
         let issues = view.glideIssues
         view.scrollBounces = false
         now += 0.01
         XCTAssertTrue(motion.tickGlide())
         XCTAssertGreaterThan(view.glideIssues, issues)
-        XCTAssertEqual(try issuedRange(), fixed)
+        XCTAssertEqual(try issued().preferredFrameRateRange, fixed)
         motion.stopGlide(touching: true)
 
         drive = .displayLink
         _ = try XCTUnwrap(performRelease(host, scroll, offset: 120, velocity: 950))
         XCTAssertNil(layer.content.animation(forKey: LoomView.glideAnimationKey))
-        XCTAssertEqual(view.frameClock?.frameRateRange, fixed)
+        XCTAssertEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
         drive = .layerKeyframes
         now += 0.02
         XCTAssertTrue(motion.tickGlide())
-        XCTAssertEqual(try issuedRange(), fixed)
-        XCTAssertNil(view.frameClock?.maximumReleaseRate)
+        XCTAssertEqual(try issued().preferredFrameRateRange, fixed)
+        XCTAssertEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
         motion.stopGlide(touching: true)
+        XCTAssertNil(view.frameClock?.maximumReleaseRate)
 
         view.scroll(scroll, toOffset: 0, animated: false)
         layer.addResidual(y: 20, curve: LoomCurve(kind: .timing("linear"), duration: 10, delay: 0), offset: 0)
@@ -862,6 +875,11 @@ final class ScrollReleaseTests: XCTestCase {
             view.panned(pan)
             let settle = try XCTUnwrap(layer.content.animation(forKey: LoomView.revealKey))
             XCTAssertEqual(settle.preferredFrameRateRange == fixed, optedIn)
+            XCTAssertEqual(view.frameClock?.displayLinkFrameRateRange == fixed, optedIn)
+            XCTAssertEqual(layer.pagerFrameRateRequest != nil, optedIn)
+            layer.cancelReveal()
+            XCTAssertNil(layer.pagerFrameRateRequest)
+            XCTAssertNotEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
         }
     }
 

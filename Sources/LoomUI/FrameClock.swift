@@ -1,6 +1,20 @@
 import LoomPlatform
 import LoomCore
 
+final class LoomFrameRateRequest {
+    private let cancel: () -> Void
+
+    init(cancel: @escaping () -> Void) { self.cancel = cancel }
+
+    deinit {
+        if Thread.isMainThread {
+            cancel()
+        } else {
+            DispatchQueue.main.async(execute: cancel)
+        }
+    }
+}
+
 final class LoomFrameClock: NSObject {
     final class Subscriber {
         let interval: CFTimeInterval
@@ -17,6 +31,7 @@ final class LoomFrameClock: NSObject {
 
     weak var view: LoomPlatformView?
     private var subscribers: [Int: Subscriber] = [:]
+    private var maximumRateRequests: [Int: Float] = [:]
     private var nextId = 0
     private var link: AnyObject?
     private var timer: DispatchSourceTimer?
@@ -52,14 +67,21 @@ final class LoomFrameClock: NSObject {
     var isRunning: Bool { link != nil || timer != nil }
     var subscriberCount: Int { subscribers.count }
 
-    func add(maxFps: Double, fast: Bool = false, _ tick: @escaping (Double) -> Void) -> () -> Void {
+    @available(macOS 14.0, *)
+    var displayLinkFrameRateRange: CAFrameRateRange? {
+        (link as? CADisplayLink)?.preferredFrameRateRange
+    }
+
+    func add(maxFps: Double, fast: Bool = false, maximumRate: Float? = nil, _ tick: @escaping (Double) -> Void) -> () -> Void {
         let id = nextId
         nextId += 1
         subscribers[id] = Subscriber(maxFps: maxFps, fast: fast, tick: tick)
+        maximumRateRequests[id] = maximumRate
         refresh()
         return { [weak self] in
             guard let self = self else { return }
             self.subscribers[id] = nil
+            self.maximumRateRequests[id] = nil
             self.refresh()
         }
     }
@@ -130,6 +152,11 @@ final class LoomFrameClock: NSObject {
 
     private var wantsFast: Bool { subscribers.values.contains { $0.fast } }
 
+    private var fixedRate: Float? {
+        let rate = max(maximumReleaseRate ?? 0, maximumRateRequests.values.max() ?? 0)
+        return rate > 0 ? rate : nil
+    }
+
     private var screenRate: Float {
         Float(LoomFrameClock.screenRate(of: view?.window) ?? 60)
     }
@@ -149,7 +176,7 @@ final class LoomFrameClock: NSObject {
     }
 
     private var pacedRate: Float? {
-        guard maximumReleaseRate == nil else { return nil }
+        guard fixedRate == nil else { return nil }
         let k = divisor
         guard k > 1 else { return nil }
         let rate = topRate / Float(k)
@@ -170,7 +197,7 @@ final class LoomFrameClock: NSObject {
 
     @available(macOS 12.0, *)
     var frameRateRange: CAFrameRateRange {
-        if let maximumReleaseRate { return LoomFrameClock.steadyRange(maximumReleaseRate) }
+        if let fixedRate { return LoomFrameClock.steadyRange(fixedRate) }
         let paced = pacedRate
         if wantsFast {
             if let paced { return LoomFrameClock.steadyRange(paced) }
@@ -190,7 +217,7 @@ final class LoomFrameClock: NSObject {
         nativeRate = topRate
         let paced = pacedRate
         rateDivisor = paced == nil ? 1 : divisor
-        paces = maximumReleaseRate == nil && LoomFramePacing.mode == .auto && screenRate >= LoomFramePacing.pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
+        paces = fixedRate == nil && LoomFramePacing.mode == .auto && screenRate >= LoomFramePacing.pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
         if #available(macOS 14.0, *), let link = link as? CADisplayLink {
             let range = frameRateRange
             if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }

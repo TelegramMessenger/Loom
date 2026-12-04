@@ -34,6 +34,9 @@ enum LoomFrameCommit {
     }
 
     static func deliver(refreshingShaders: Bool = false, _ action: @escaping () -> Void) {
+        #if DEBUG
+        LoomCommitSignpost.mark()
+        #endif
         if frames > 0 {
             deliveries.append(action)
             if refreshingShaders { refreshesShaders = true }
@@ -68,6 +71,7 @@ enum LoomFrameCommit {
             return
         }
         #if DEBUG
+        LoomCommitSignpost.mark()
         let signpost = LoomSignposts.begin("Loom.update.frame", count: frameWork.count + hostWork.count, work: deliveries.count)
         defer { signpost?.end(count: frameWork.count + hostWork.count, work: deliveries.count) }
         #endif
@@ -97,6 +101,7 @@ enum LoomFrameCommit {
     private static func drainOwnTransaction() {
         guard hasPending else { return }
         #if DEBUG
+        LoomCommitSignpost.mark()
         let signpost = LoomSignposts.begin("Loom.update.frame", count: frameWork.count + hostWork.count, work: deliveries.count)
         defer { signpost?.end(count: frameWork.count + hostWork.count, work: deliveries.count) }
         #endif

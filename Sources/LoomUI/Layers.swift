@@ -2443,6 +2443,7 @@ final class ScrollLayer: LoomLayer {
         }
     }
     var revealFrom: CGPoint?
+    var pagerFrameRateRequest: LoomFrameRateRequest?
     var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
     var glidePlanPublication: LoomGlidePlanPublication?
@@ -2490,6 +2491,9 @@ final class ScrollLayer: LoomLayer {
     }
 
     func apply(offset: CGPoint, contentSize: CGSize) {
+        #if DEBUG
+        LoomCommitSignpost.mark()
+        #endif
         appliedOffset = offset
         appliedContentSize = contentSize
         let s = max(1, contentsScale)

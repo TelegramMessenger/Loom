@@ -130,6 +130,7 @@ final class LoomRevealDelegate: NSObject, CAAnimationDelegate {
 
 extension ScrollLayer {
     func cancelReveal(keepMotion: Bool = false) {
+        pagerFrameRateRequest = nil
         guard revealFrom != nil else { return }
         revealFrom = nil
         minimalRevealActive = false

@@ -19,6 +19,11 @@ package enum LoomSignposts {
         lock.withLock { log = replacement }
     }
 
+    package static var isEnabled: Bool {
+        guard #available(macOS 10.14, *) else { return false }
+        return lock.withLock { log.signpostsEnabled }
+    }
+
     package static func begin(_ name: StaticString, count: @autoclosure () -> Int = 0,
                               work: @autoclosure () -> Int = 0) -> Interval? {
         guard #available(macOS 10.14, *) else { return nil }

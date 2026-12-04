@@ -32,10 +32,20 @@ extension LoomView {
         LoomFrameClock.fixedMaximumRate(scrollRefreshRateOverride ?? LoomFrameClock.screenRate(of: window) ?? LoomFrameClock.mainScreenRate ?? 60)
     }
 
+    public var maximumMotionRefreshRateRange: CAFrameRateRange? {
+        maximumScrollRefreshRate.map(LoomFrameClock.steadyRange)
+    }
+
     func configurePagerFrameRate() {
         renderer.maximumPagerRefreshRate = { [weak self] pager in
             guard let self, self.pagerRequestsMaximumRefreshRate?(pager) == true else { return nil }
             return self.maximumScrollRefreshRate
+        }
+        renderer.holdMaximumPagerRefreshRate = { [weak self] rate in
+            guard let self else { return nil }
+            let clock = self.frameClock ?? LoomFrameClock(view: self)
+            self.frameClock = clock
+            return LoomFrameRateRequest(cancel: clock.add(maxFps: 0, maximumRate: rate) { _ in })
         }
     }
 }
@@ -43,7 +53,7 @@ extension LoomView {
 extension LoomLayerScrollMotion {
     func syncTouchReleaseFrameRate() {
         guard let view else { return }
-        let rate = glide.continuesStepping == nil ? nil : glide.maximumRefreshRate
+        let rate = glide.owned ? glide.maximumRefreshRate : nil
         if rate != nil, view.frameClock == nil { view.frameClock = LoomFrameClock(view: view) }
         view.frameClock?.maximumReleaseRate = rate
     }

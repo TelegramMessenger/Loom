@@ -17,10 +17,12 @@ struct LoomGlideFrames: Equatable {
 
     let phase: CFTimeInterval
     let period: CFTimeInterval
+    let interpolates: Bool
 
-    init(phase: CFTimeInterval, period: CFTimeInterval) {
+    init(phase: CFTimeInterval, period: CFTimeInterval, interpolates: Bool = false) {
         self.phase = phase
         self.period = period.isFinite && period > 0 ? period : Self.fallbackPeriod
+        self.interpolates = interpolates
     }
 
     func frame(_ index: Double) -> CFTimeInterval {
@@ -239,6 +241,24 @@ struct LoomGlidePlan {
 
     func samples(from start: CFTimeInterval, until limit: CFTimeInterval? = nil) -> (times: [CFTimeInterval], offsets: [CGFloat]) {
         let done = max(min(finish, limit ?? finish), start)
+        if frames.interpolates {
+            var times = [start]
+            var offsets = [offset(at: start)]
+            var index = ((start - frames.phase) / frames.period).rounded(.down) + 1
+            while frames.frame(index) < done {
+                let time = frames.frame(index)
+                if time > start {
+                    times.append(time)
+                    offsets.append(offset(at: time))
+                }
+                index += 1
+            }
+            if done > start {
+                times.append(done)
+                offsets.append(offset(at: done))
+            }
+            return (times, offsets)
+        }
         let half = frames.period / 2
         var index = frames.nearestIndex(to: start)
         var value = offset(at: frames.frame(index))
@@ -336,6 +356,7 @@ struct LoomGlideTrack {
     var offsets: [CGFloat]
     var position: CGFloat
     var translation: CGFloat = 0
+    var interpolates = false
 
     func offset(at t: CFTimeInterval) -> CGFloat {
         guard let first = times.first, let last = offsets.last else { return -position }
@@ -345,6 +366,11 @@ struct LoomGlideTrack {
         while hi - lo > 1 {
             let mid = (lo + hi) / 2
             if times[mid] <= t { lo = mid } else { hi = mid }
+        }
+        if interpolates {
+            let duration = times[hi] - times[lo]
+            let fraction = duration > 0 ? (t - times[lo]) / duration : 0
+            return translation + offsets[lo] + (offsets[hi] - offsets[lo]) * CGFloat(fraction)
         }
         return translation + offsets[lo]
     }
@@ -359,9 +385,11 @@ extension ScrollLayer {
         guard let first = track.times.first, let last = track.times.last else { return }
         let span = max(last - first, 0) + LoomGlidePlan.hold
         let a = CAKeyframeAnimation(keyPath: "position")
-        a.values = track.offsets.map { NSValue(point: CGPoint(x: 0, y: -$0 - track.position)) }
+        var values = track.offsets.map { NSValue(point: CGPoint(x: 0, y: -$0 - track.position)) }
+        if track.interpolates, let final = values.last { values.append(final) }
+        a.values = values
         a.keyTimes = track.times.map { NSNumber(value: ($0 - first) / span) } + [1]
-        a.calculationMode = .discrete
+        a.calculationMode = track.interpolates ? .linear : .discrete
         a.beginTime = first
         a.duration = span
         a.isAdditive = true
@@ -562,9 +590,14 @@ extension LoomLayerScrollMotion {
     }
 
     func glideFrames(at t: CFTimeInterval, maximumRate: Float? = nil) -> LoomGlideFrames {
-        if glide.now != nil { return LoomGlideFrames(phase: t, period: maximumRate.map { 1 / Double($0) } ?? LoomGlidePlan.replayFramePeriod) }
+        if let maximumRate {
+            let target = view?.frameClock?.frameTarget ?? 0
+            let phase = glide.now == nil && target > 0 ? target : t
+            return LoomGlideFrames(phase: phase, period: 1 / Double(maximumRate), interpolates: true)
+        }
+        if glide.now != nil { return LoomGlideFrames(phase: t, period: LoomGlidePlan.replayFramePeriod) }
         let rate = LoomFrameClock.screenRate(of: view?.window) ?? LoomFrameClock.mainScreenRate ?? 60
-        let period = 1 / (maximumRate.map(Double.init) ?? Double(max(1, rate)))
+        let period = 1 / Double(max(1, rate))
         guard let clock = view?.frameClock, clock.frameTarget > 0 else { return LoomGlideFrames(phase: t, period: period) }
         return LoomGlideFrames(phase: clock.frameTarget, period: period)
     }
@@ -671,7 +704,6 @@ extension LoomLayerScrollMotion {
             finishGlideStream(brakedAt: glide.pendingPlanKind == .retarget ? time : nil)
         } else if !continuesStepping() {
             glide.continuesStepping = nil
-            syncTouchReleaseFrameRate()
             glide.steppedTime = nil
             glide.reason = "display-link-handoff"
             updateLookahead(layer, current, at: time, model: e.scrollOffset.y)
@@ -704,7 +736,7 @@ extension LoomLayerScrollMotion {
         #endif
         glide.base = e.scrollOffset.y - layer.glideLead
         glide.based = true
-        layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y),
+        layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y, interpolates: plan.frames.interpolates),
                          maximumRate: glide.maximumRefreshRate)
         if LoomGlideTrace.enabled, let view {
             LoomGlideTrace.log("issue reason=\(glide.reason) oldEnd=\(glide.issuedEnd.map { LoomGlideTrace.f($0) } ?? "-") newEnd=\(LoomGlideTrace.f(plan.rest)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown)) model=\(LoomGlideTrace.f(e.scrollOffset.y)) position=\(LoomGlideTrace.f(layer.content.position.y)) samples=\(times.count) span=\(String(format: "%.3f", (times.last ?? 0) - (times.first ?? 0)))")

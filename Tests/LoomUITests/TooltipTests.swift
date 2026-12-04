@@ -124,6 +124,29 @@ final class TooltipTests: XCTestCase {
         XCTAssertEqual(region(view, "row 4"), previous.offsetBy(dx: 0, dy: -1))
     }
 
+    func testOffscreenPrefetchDoesNotInvalidateCoveredNativeScroll() throws {
+        let view = try makeView(Self.list, rows: 1_000)
+        view.updatesNativeContentOnScroll = false
+        view.renderMargins = (100, 250)
+        view.prefetchSlice = 0
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, by: 120)
+        let deadline = Date().addingTimeInterval(5)
+        while view.hasPendingPrefetch && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+        }
+        XCTAssertFalse(view.hasPendingPrefetch)
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        XCTAssertTrue(list.isLazyRowRealized(22))
+        XCTAssertNil(region(view, "row 23"))
+        let renders = view.renderer.renders
+        view.scroll(scroll, by: 1)
+        XCTAssertEqual(view.renderer.renders, renders)
+
+        view.scroll(scroll, by: 900)
+        XCTAssertEqual(region(view, "row 23")?.minY, 79)
+    }
+
     func testRegionsFollowRemovalAndHiding() throws {
         for source in [Self.stack, Self.list] {
             let view = try makeView(source)
