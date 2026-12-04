@@ -23,6 +23,14 @@ final class MenuTests: XCTestCase {
         LoomMenuEntry(title: "Delete"),
     ]
 
+    private static let picking: [LoomMenuEntry] = {
+        var move = LoomMenuEntry(title: "Move", submenu: [LoomMenuEntry(title: "Inbox"), LoomMenuEntry(title: "Archive")])
+        move.picksWithSubmenu = true
+        var label = LoomMenuEntry(title: "Label", loadSubmenu: { $0([LoomMenuEntry(title: "Red")]) })
+        label.picksWithSubmenu = true
+        return [LoomMenuEntry(title: "Reply"), move, label]
+    }()
+
     override func tearDown() {
         LoomMenuPresenter.closeAll()
         super.tearDown()
@@ -167,6 +175,51 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(presenter.isClosed)
         XCTAssertNil(presenter.presentation)
         XCTAssertFalse(LoomMenuPresenter.shown.contains { $0.presenter === presenter })
+    }
+
+    func testASubmenuEntryThatPicksOffersItsOwnPickFirst() throws {
+        let host = try LoomHost(Self.document)
+        let presenter = LoomMenuPresenter(entries: Self.picking)
+        var picks: [[Int]] = []
+        presenter.onPick = { picks.append($0) }
+        let (_, menu) = try show(presenter, in: host)
+        let move = try XCTUnwrap(menu.children[1] as? UIMenu)
+        XCTAssertEqual(move.children.map(\.title), ["Move", "Inbox", "Archive"])
+        XCTAssertTrue(move.children.allSatisfy { $0 is UIAction })
+        let label = try XCTUnwrap(menu.children[2] as? UIMenu)
+        XCTAssertEqual(label.children.count, 2)
+        XCTAssertEqual((label.children[0] as? UIAction)?.title, "Label")
+        XCTAssertTrue(label.children[1] is UIDeferredMenuElement)
+        UIButton().sendAction(try XCTUnwrap(move.children[0] as? UIAction))
+        XCTAssertEqual(picks, [[1]])
+        XCTAssertTrue(presenter.isClosed)
+
+        let again = LoomMenuPresenter(entries: Self.picking)
+        again.onPick = { picks.append($0) }
+        let (_, reopened) = try show(again, in: host)
+        UIButton().sendAction(try XCTUnwrap(action("Archive", in: reopened)))
+        XCTAssertEqual(picks, [[1], [1, 1]])
+    }
+
+    func testASheetSubmenuOfAnEntryThatPicksOffersItsOwnPickFirst() throws {
+        let host = try LoomHost(Self.document)
+        let root = UIViewController()
+        host.window.rootViewController = root
+        host.window.makeKeyAndVisible()
+        defer {
+            root.dismiss(animated: false)
+            host.window.isHidden = true
+        }
+        let presenter = LoomMenuPresenter(entries: Self.picking)
+        var picks: [[Int]] = []
+        presenter.onPick = { picks.append($0) }
+        let sheet = LoomMenuSheet(presenter: presenter)
+        sheet.choose(Self.picking[1], path: [1], from: host.view, at: .zero)
+        let alert = try XCTUnwrap(root.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Move", "Inbox", "Archive", LoomMenuPresenter.cancelTitle])
+        sheet.pick(Self.picking[1], path: [1])
+        XCTAssertEqual(picks, [[1]])
+        XCTAssertTrue(presenter.isClosed)
     }
 
     func testUpdatingTheEntriesRebuildsTheMenu() throws {

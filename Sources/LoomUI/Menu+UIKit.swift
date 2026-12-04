@@ -112,7 +112,7 @@ public final class LoomMenuPresenter {
 
     private func element(_ entry: LoomMenuEntry, path: [Int]) -> UIMenuElement {
         if entry.selectable, entry.enabled, !entry.submenu.isEmpty {
-            return UIMenu(title: entry.title, children: elements(entry.submenu, path: path))
+            return UIMenu(title: entry.title, children: picking(entry, path: path) + elements(entry.submenu, path: path))
         }
         if entry.selectable, entry.enabled, let load = entry.loadSubmenu {
             let deferred = UIDeferredMenuElement { [weak self] completion in
@@ -120,13 +120,21 @@ public final class LoomMenuPresenter {
                     completion(self?.elements(LoomMenuEntry.purify(entries), path: path) ?? [])
                 }
             }
-            return UIMenu(title: entry.title, children: [deferred])
+            return UIMenu(title: entry.title, children: picking(entry, path: path) + [deferred])
         }
-        let action = UIAction(title: entry.title) { [weak self] _ in
-            self?.pick(entry, path: path)
-        }
+        let action = action(entry, path: path)
         if !entry.selectable || !entry.enabled { action.attributes = .disabled }
         return action
+    }
+
+    private func picking(_ entry: LoomMenuEntry, path: [Int]) -> [UIMenuElement] {
+        entry.picksWithSubmenu ? [action(entry, path: path)] : []
+    }
+
+    private func action(_ entry: LoomMenuEntry, path: [Int]) -> UIAction {
+        UIAction(title: entry.title) { [weak self] _ in
+            self?.pick(entry, path: path)
+        }
     }
 }
 
@@ -180,12 +188,17 @@ final class LoomMenuSheet: LoomMenuPresentation {
         self.presenter = presenter
     }
 
-    func show(_ entries: [LoomMenuEntry], path: [Int], from view: UIView?, at point: CGPoint) {
+    func show(_ entries: [LoomMenuEntry], path: [Int], picking parent: LoomMenuEntry? = nil, from view: UIView?, at point: CGPoint) {
         guard let view, let host = LoomMenuSheet.host(for: view) else {
             presenter?.close()
             return
         }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        if let parent, parent.picksWithSubmenu {
+            sheet.addAction(UIAlertAction(title: parent.title, style: .default) { [weak self] _ in
+                self?.pick(parent, path: path)
+            })
+        }
         for (index, entry) in entries.enumerated() where entry.selectable {
             let action = UIAlertAction(title: entry.title, style: .default) { [weak self, weak view] _ in
                 self?.choose(entry, path: path + [index], from: view, at: point)
@@ -208,7 +221,7 @@ final class LoomMenuSheet: LoomMenuPresentation {
 
     func choose(_ entry: LoomMenuEntry, path: [Int], from view: UIView?, at point: CGPoint) {
         if !entry.submenu.isEmpty {
-            show(entry.submenu, path: path, from: view, at: point)
+            show(entry.submenu, path: path, picking: entry, from: view, at: point)
         } else if let load = entry.loadSubmenu {
             load { [weak self, weak view] entries in
                 guard let self else { return }
@@ -216,13 +229,17 @@ final class LoomMenuSheet: LoomMenuPresentation {
                 if entries.isEmpty {
                     self.presenter?.close()
                 } else {
-                    self.show(entries, path: path, from: view, at: point)
+                    self.show(entries, path: path, picking: entry, from: view, at: point)
                 }
             }
         } else {
-            presenter?.pick(entry, path: path)
-            presenter?.close()
+            pick(entry, path: path)
         }
+    }
+
+    func pick(_ entry: LoomMenuEntry, path: [Int]) {
+        presenter?.pick(entry, path: path)
+        presenter?.close()
     }
 
     private static func host(for view: UIView) -> UIViewController? {
