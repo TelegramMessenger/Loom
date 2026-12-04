@@ -7,6 +7,19 @@ extension LoomView {
     public static func setSignpostSubsystem(_ subsystem: String?) {
         LoomSignposts.setSubsystem(subsystem)
     }
+
+    static func signpostDocumentName(_ document: Document) -> String? {
+        if let name = document.meta["signpostOwner"]?.asString, !name.isEmpty { return name }
+        if !document.title.isEmpty { return document.title }
+        let root = Int(document.root)
+        if document.nodes.indices.contains(root), case let .constant(.string(id))? = document.nodes[root].prop(.id), !id.isEmpty { return id }
+        return nil
+    }
+
+    static func signpostOwner(_ document: Document, viewID: UUID?) -> String? {
+        guard let viewID else { return nil }
+        return "\(signpostDocumentName(document) ?? "untitled")/\(viewID.uuidString)"
+    }
 }
 
 enum LoomCommitSignpost {

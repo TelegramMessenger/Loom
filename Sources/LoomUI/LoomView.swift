@@ -27,6 +27,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public private(set) var runtime: LoomRuntime {
         get { storedRuntime }
         set {
+            invalidateAccessibilityCollection()
             storedRuntime = newValue
             renderer.pagers = runtime.hasPagers
             firstScrollGeneration = -1
@@ -46,6 +47,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public let layoutEngine: LayoutEngine
     let renderer: Renderer
     let content = CALayer()
+    #if DEBUG
+    private let signpostViewID: UUID?
+    #endif
     var interactionProxies: [String: LoomInteractionView] = [:]
     var interactionHidden: Set<String> = []
     var raisedView: LoomRaisedView?
@@ -179,6 +183,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
     }
     public var allowsCoveredListInLayoutOverlay = false
+    public var updatesNativeControlOnlyWhenChanged: ((Element) -> Bool)?
     public var scrollerInsets = LoomEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
@@ -540,6 +545,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
         }
         appliedTheme = next
+        nativeContentThemeRevision &+= 1
         defer {
             if preservesTextSelectionOnThemeChange { refreshSelectionColor() }
         }
@@ -591,6 +597,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private func recolorNatives() {
         for (id, n) in natives {
             guard let e = renderer.controls[id] else { continue }
+            if nativeStamps[id]?.contentThemeRevision != nil {
+                nativeStamps[id]?.contentThemeRevision = nativeContentThemeRevision
+                nativeStamps[id]?.theme = appliedTheme.identity
+            }
             n.update(e, theme: appliedTheme, animated: false)
             themeStats.natives += 1
         }
@@ -633,11 +643,15 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private var previewNative: LoomNativeControlPreview?
     struct NativeStamp: Equatable {
         let style: UInt32
-        let theme: Int
+        var theme: Int
         let size: CGSize
         var listRow: ObjectIdentifier? = nil
+        var contentThemeRevision: Int? = nil
     }
-    private(set) var natives: [ObjectIdentifier: LoomNativeControl] = [:]
+    private var nativeContentThemeRevision = 0
+    private(set) var natives: [ObjectIdentifier: LoomNativeControl] = [:] {
+        didSet { invalidateAccessibilityCollection() }
+    }
     private var retiredControls: [AnyObject] = []
     var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:]
     var secretFields: [String: LoomSecretField] = [:]
@@ -755,6 +769,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?
     weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityNodes: [ObjectIdentifier: LoomAccessibilityElement] = [:]
+    var accessibilityCollection: LoomAccessibilityCollection?
+    private var prefetchingAccessibilityRows = false
+    var canCacheAccessibilityCollection: Bool {
+        !updating && !isApplyingScroll && !prefetchingAccessibilityRows && !hasPendingUpdate &&
+            (trust != .app || usesAccessibilityRowProxy == nil || accessibilityRowProxyPolicy == nil)
+    }
     var dragGesture: LoomDragGesture?
     var reorder: LoomReorder?
     var revealSession: LoomSwipeSession? {
@@ -791,6 +811,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func nativeChanged(_ e: Element, _ value: Value) {
+        if updatesNativeControlOnlyWhenChanged?(e) == true { nativeStamps[ObjectIdentifier(e)] = nil }
         if e.kind == .searchField {
             flushingNow { applyNative(e, value) }
         } else {
@@ -1051,7 +1072,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         #if DEBUG
-        let signpost = LoomSignposts.begin("Loom.init", work: rendersInitially ? 1 : 0)
+        let viewID = LoomSignposts.isEnabled ? UUID() : nil
+        signpostViewID = viewID
+        let signpost = LoomSignposts.begin("Loom.init", work: rendersInitially ? 1 : 0, owner: Self.signpostOwner(document, viewID: viewID))
         defer { signpost?.end() }
         #endif
         #if DEBUG
@@ -1295,6 +1318,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
+        if Thread.isMainThread { invalidateAccessibilityCollection() }
         guard !scheduled else { return }
         scheduled = true
         guard committed else { return }
@@ -1410,9 +1434,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if force { presentationUpdate?.force = true }
             return
         }
+        invalidateAccessibilityCollection()
         #if DEBUG
         let realizedRows = runtime.signpostRealizedRows
-        let signpost = LoomSignposts.begin("Loom.update", count: runtime.liveElements, work: renderer.liveLayers)
+        let signpost = LoomSignposts.begin("Loom.update", count: runtime.liveElements, work: renderer.liveLayers,
+                                          owner: Self.signpostOwner(runtime.document, viewID: signpostViewID))
         defer { signpost?.end(count: runtime.liveElements, work: max(0, runtime.signpostRealizedRows - realizedRows)) }
         #endif
         listScrollWindow = nil
@@ -1688,8 +1714,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     private func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
         #if DEBUG
+        var contentUpdates = 0
         let signpost = LoomSignposts.begin("Loom.update.native", count: renderer.controls.count, work: natives.count)
-        defer { signpost?.end(count: natives.count, work: fields.count) }
+        defer { signpost?.end(count: natives.count, work: contentUpdates) }
         #endif
         var walked = Set<ObjectIdentifier>()
         swap(&walked, &spareWalkedControls)
@@ -1726,8 +1753,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 liveNative.insert(id)
                 continue
             }
+            let onlyOnChange = updatesNativeControlOnlyWhenChanged?(e) == true
             let presentationHost = renderer.presentationHost(for: e)
             if presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
+               !onlyOnChange || nativeStamps[id]?.contentThemeRevision != nil,
                !walked.contains(id), let scrollId = followFast[id], let container = mediaContainers[scrollId],
                control.view.superview === container.document, hasStableFollowedMediaGeometry(e, id: id) {
                 liveNative.insert(id)
@@ -1778,12 +1807,16 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             } else if container == nil, raisedParent == nil, control.view.superview is LoomMediaScrollContainer.Document {
                 if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
             }
-            let stampSize = layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
+            let stampSize = onlyOnChange ? rect.size : layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
             let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: stampSize,
-                                    listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil)
-            if created || !resizeOnly || nativeStamps[id] != stamp {
+                                    listRow: tracksListMoveRows ? listMoveRowOwner(e) : nil,
+                                    contentThemeRevision: onlyOnChange ? nativeContentThemeRevision : nil)
+            if created || (!resizeOnly && !onlyOnChange) || nativeStamps[id] != stamp {
                 nativeStamps[id] = stamp
                 control.update(e, theme: appliedTheme, animated: !created)
+                #if DEBUG
+                if signpost != nil { contentUpdates += 1 }
+                #endif
             }
             let frame = control.frame(for: rect)
             if let framed = control as? LoomHostFramedControl {
@@ -3866,6 +3899,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func prefetchPass(budgeted: Bool = false) {
+        invalidateAccessibilityCollection()
+        let wasPrefetchingAccessibilityRows = prefetchingAccessibilityRows
+        prefetchingAccessibilityRows = true
+        defer { prefetchingAccessibilityRows = wasPrefetchingAccessibilityRows }
         #if DEBUG
         let realizedRows = runtime.signpostRealizedRows
         let signpost = LoomSignposts.begin("Loom.update.prefetch", count: runtime.liveElements)
@@ -5189,6 +5226,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func applyScrollStep(_ e: Element, preservingOffset: Bool) {
+        invalidateAccessibilityCollection()
         #if DEBUG
         let realizedRows = runtime.signpostRealizedRows
         let signpost = LoomSignposts.begin("Loom.update.scroll", count: runtime.liveElements, work: scrollObservers.count)
@@ -5550,6 +5588,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func windowChanged() {
+        invalidateAccessibilityCollection()
         if window == nil {
             runtime.cancelScheduledActions()
             if runtime.trust < .app { runtime.cancelPendingAwaits() }

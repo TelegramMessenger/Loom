@@ -456,6 +456,9 @@ extension Renderer {
                 a.fromValue = shift
                 a.toValue = 0
                 a.isAdditive = true
+                if #available(macOS 12.0, *), s.pagerFrameRateRequest != nil, let settle = s.content.animation(forKey: LoomView.revealKey) {
+                    a.preferredFrameRateRange = settle.preferredFrameRateRange
+                }
                 l.add(a, forKey: "loom.matched.reveal")
                 return
             }

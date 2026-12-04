@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import LoomUI
 
@@ -32,5 +33,41 @@ final class DefaultMotionGoldenTests: XCTestCase {
         }
         let expected = "404afe6769657f36 3f6884c17033cd00 404b792ec044a20c 3f87532128494ac0 404befceb0b6eaa4 3f98f7e02c8c99a0 404c61e3fc2db0ee 3fa51f7db9894590 404ccf29a3169651 3faf6b6451b9ac30 404d3773dc56291c 3fb58a6fac3c23d8 404d9aabc07038c6 3fbbeccaf2fd1960 404df8cb91600d6c 3fc15fb4101a83b0"
         XCTAssertEqual(encoded(samples), expected.split(separator: " ").map(String.init))
+    }
+
+    func testAnExplicitHighRateGlidePreservesTheRateOnItsMirrorAndPinAnimations() throws {
+        guard #available(macOS 12.0, *) else { throw XCTSkip("CA animation frame-rate ranges require macOS 12") }
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        let layer = ScrollLayer()
+        let pin = CALayer()
+        pin.zPosition = 1
+        layer.content.addSublayer(pin)
+        let first = LoomMediaScrollContainer(frame: .zero)
+        let second = LoomMediaScrollContainer(frame: .zero)
+        let oldMirror = try XCTUnwrap(first.document.layer)
+        let newMirror = try XCTUnwrap(second.document.layer)
+        layer.mirrorDocument = first.document
+        let times = [5.0, 5.0 + 1.0 / 120, 5.0 + 2.0 / 120]
+        let track = LoomGlideTrack(times: times, offsets: [0, 10, 20], position: 0, interpolates: true)
+        layer.issueGlide(track, maximumRate: 120)
+        layer.holdGlidePins(model: 5, maximumRate: 120)
+        let fixed = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        let key = LoomLayerScrolling.glideKey
+        let content = try XCTUnwrap(layer.content.animation(forKey: key) as? CAKeyframeAnimation)
+        let mirrored = try XCTUnwrap(oldMirror.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertEqual(content.preferredFrameRateRange, fixed)
+        XCTAssertEqual(mirrored.preferredFrameRateRange, fixed)
+        XCTAssertEqual(content.keyTimes, mirrored.keyTimes)
+        XCTAssertEqual(pin.animation(forKey: ScrollLayer.pinPrefix + key)?.preferredFrameRateRange, fixed)
+        XCTAssertEqual(pin.animation(forKey: LoomLayerScrolling.glidePinKey)?.preferredFrameRateRange, fixed)
+        newMirror.beginTime = 1
+        layer.mirrorDocument = second.document
+        let transferred = try XCTUnwrap(newMirror.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertNil(oldMirror.animation(forKey: key))
+        XCTAssertEqual(transferred.preferredFrameRateRange, fixed)
+        XCTAssertEqual(transferred.keyTimes, content.keyTimes)
+        XCTAssertEqual(transferred.beginTime, content.beginTime - 1, accuracy: 1e-7)
+        XCTAssertEqual(track.offset(at: 5 + 0.5 / 120), 5, accuracy: 1e-7)
     }
 }

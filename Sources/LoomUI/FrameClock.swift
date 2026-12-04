@@ -16,6 +16,8 @@ final class LoomFrameRateRequest {
 }
 
 final class LoomFrameClock: NSObject {
+    static let motionSampleRate = 120
+
     final class Subscriber {
         let interval: CFTimeInterval
         let fast: Bool
@@ -237,6 +239,7 @@ final class LoomFrameClock: NSObject {
         extraWork = 0
         if #available(macOS 14.0, *), let view = view {
             let link = displayLink(for: view)
+            if let fixedRate { link.preferredFrameRateRange = LoomFrameClock.steadyRange(fixedRate) }
             link.add(to: .main, forMode: .common)
             self.link = link
         } else {

@@ -398,14 +398,18 @@ extension ScrollLayer {
         if #available(macOS 12.0, *) {
             if let maximumRate {
                 a.preferredFrameRateRange = LoomFrameClock.steadyRange(maximumRate)
-            } else if let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.mainScreenRate ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) {
+            } else if !track.interpolates, let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.mainScreenRate ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) {
                 a.preferredFrameRateRange = range
             }
         }
         dropTrackingBlend()
         let key = LoomLayerScrolling.glideKey
         content.add(a, forKey: key)
-        mirror?.add(a, forKey: key)
+        if track.interpolates {
+            installGlideMirror(a)
+        } else {
+            mirror?.add(a, forKey: key)
+        }
         if !counterKeys.contains(key) {
             if counterKeys.count > 32 { counterKeys = counterKeys.filter { content.animation(forKey: $0) != nil } }
             counterKeys.insert(key)
@@ -416,7 +420,19 @@ extension ScrollLayer {
         glideChanged?()
     }
 
-    func holdGlidePins(model: CGFloat) {
+    private func installGlideMirror(_ animation: CAAnimation) {
+        guard let mirror, let copied = animation.copy() as? CAAnimation else { return }
+        copied.beginTime = mirror.convertTime(content.convertTime(animation.beginTime, to: nil), from: nil)
+        mirror.add(copied, forKey: LoomLayerScrolling.glideKey)
+    }
+
+    func replaceInterpolatedGlideMirror(_ old: CALayer?) {
+        guard glideTrack?.interpolates == true, let animation = content.animation(forKey: LoomLayerScrolling.glideKey) else { return }
+        old?.removeAnimation(forKey: LoomLayerScrolling.glideKey)
+        installGlideMirror(animation)
+    }
+
+    func holdGlidePins(model: CGFloat, maximumRate: Float? = nil) {
         guard !glidePins.isEmpty else { return }
         let hold = -model - content.position.y
         let b = CABasicAnimation(keyPath: "position")
@@ -427,6 +443,7 @@ extension ScrollLayer {
         b.isAdditive = true
         b.fillMode = .both
         b.isRemovedOnCompletion = false
+        if #available(macOS 12.0, *), let maximumRate { b.preferredFrameRateRange = LoomFrameClock.steadyRange(maximumRate) }
         for sub in glidePins where sub.superlayer === content && sub.zPosition == 1 { sub.add(b, forKey: LoomLayerScrolling.glidePinKey) }
     }
 
@@ -589,11 +606,11 @@ extension LoomLayerScrollMotion {
                       frames: glideFrames(at: t))
     }
 
-    func glideFrames(at t: CFTimeInterval, maximumRate: Float? = nil) -> LoomGlideFrames {
-        if let maximumRate {
+    func glideFrames(at t: CFTimeInterval, interpolates: Bool = false) -> LoomGlideFrames {
+        if interpolates {
             let target = view?.frameClock?.frameTarget ?? 0
             let phase = glide.now == nil && target > 0 ? target : t
-            return LoomGlideFrames(phase: phase, period: 1 / Double(maximumRate), interpolates: true)
+            return LoomGlideFrames(phase: phase, period: 1 / Double(LoomFrameClock.motionSampleRate), interpolates: true)
         }
         if glide.now != nil { return LoomGlideFrames(phase: t, period: LoomGlidePlan.replayFramePeriod) }
         let rate = LoomFrameClock.screenRate(of: view?.window) ?? LoomFrameClock.mainScreenRate ?? 60
@@ -676,7 +693,7 @@ extension LoomLayerScrollMotion {
         if !glide.issued || layer.glideTrack == nil {
             issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? CACurrentMediaTime()))
         }
-        layer.holdGlidePins(model: e.scrollOffset.y)
+        layer.holdGlidePins(model: e.scrollOffset.y, maximumRate: glide.maximumRefreshRate)
         if LoomGlideTrace.enabled, let view {
             let o = view.glideShown(e)
             let readAt = CACurrentMediaTime()
@@ -739,7 +756,7 @@ extension LoomLayerScrollMotion {
         layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y, interpolates: plan.frames.interpolates),
                          maximumRate: glide.maximumRefreshRate)
         if LoomGlideTrace.enabled, let view {
-            LoomGlideTrace.log("issue reason=\(glide.reason) oldEnd=\(glide.issuedEnd.map { LoomGlideTrace.f($0) } ?? "-") newEnd=\(LoomGlideTrace.f(plan.rest)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown)) model=\(LoomGlideTrace.f(e.scrollOffset.y)) position=\(LoomGlideTrace.f(layer.content.position.y)) samples=\(times.count) span=\(String(format: "%.3f", (times.last ?? 0) - (times.first ?? 0)))")
+            LoomGlideTrace.log("issue reason=\(glide.reason) oldEnd=\(glide.issuedEnd.map { LoomGlideTrace.f($0) } ?? "-") newEnd=\(LoomGlideTrace.f(plan.rest)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown)) model=\(LoomGlideTrace.f(e.scrollOffset.y)) position=\(LoomGlideTrace.f(layer.content.position.y)) samples=\(times.count) span=\(String(format: "%.3f", (times.last ?? 0) - (times.first ?? 0))) sampleHz=\(1 / plan.frames.period) linear=\(plan.frames.interpolates) requestedHz=\(glide.maximumRefreshRate ?? 0)")
         }
         glide.issued = true
         glide.issuedEnd = plan.rest

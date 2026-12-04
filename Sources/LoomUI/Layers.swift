@@ -2685,7 +2685,10 @@ final class ScrollLayer: LoomLayer {
     weak var scrollWindowList: Element?
     weak var mirrorDocument: LoomMediaScrollContainer.Document? {
         didSet {
-            if oldValue !== mirrorDocument { programmaticScroll?.replaceMirror(oldValue?.layer, with: mirror) }
+            if oldValue !== mirrorDocument {
+                programmaticScroll?.replaceMirror(oldValue?.layer, with: mirror)
+                replaceInterpolatedGlideMirror(oldValue?.layer)
+            }
         }
     }
     var mirror: CALayer? { mirrorDocument?.layer }

@@ -8,11 +8,12 @@ Capture the `Loom` category with Instruments or the unified log. The subsystem d
 
 | Interval | Counts |
 |---|---|
-| `Loom.init` | Construction time, including an initial update when the initializer requests one |
+| `Loom.init` | Construction time, including an initial update when the initializer requests one. The owner pairs a document name with a per-view ID. The same ID appears on `Loom.update` when tracing started before construction. |
 | `Loom.update`, `Loom.update.scroll`, `Loom.update.prefetch` | Live elements and rows realized during the pass at interval end |
 | `Loom.update.diff` | Old and new list sizes at start, then the sizes of the two unmatched ranges |
 | `Loom.update.diff.hinted`, `Loom.update.diff.apply` | Supplied range and emitted operations for a hinted snapshot, or operation count for a batch apply |
 | `Loom.update.build`, `Loom.update.layout`, `Loom.update.render` | Elements created and rows reevaluated, measurements and boundaries, or live and newly created layers at interval end |
+| `Loom.update.native` | Mounted native controls and calls to their content update method at interval end |
 | `Loom.lazy.realize` and `Loom.lazy.realize.glide` | Rows actually realized during a viewport or glide pass |
 | `Loom.a11y` | Published Loom accessibility nodes and visited elements |
 | `Loom.image` and its related intervals | Images per delivery batch, subscribers per delivery and queued work |
@@ -20,6 +21,8 @@ Capture the `Loom` category with Instruments or the unified log. The subsystem d
 | `Loom.commit` | Main-thread work between the first and last before-waiting observers after Loom changes layers. Includes Core Animation's implicit commit and other work in that observer band. The interval ends before the run loop sleeps. |
 
 Intervals can nest. Use their union when attributing time to a main-thread turn.
+
+The owner name uses `meta signpostOwner = "Screen name"` when set, then the document's `title`, then its root element's constant `.id`. An unnamed document still has a per-view ID. Use a static name that can appear in performance captures.
 
 ## Reactivity and updates
 
@@ -33,6 +36,12 @@ Intervals can nest. Use their union when attributing time to a main-thread turn.
 - **Hot expressions.** Expressions that run often are fused into a faster form after they have run a few times, and numeric expressions run over unboxed values. The fused form lives only in memory; the binary format does not change.
 - **String slices.** `substring` walks to the requested grapheme boundaries and copies the selected text. Short previews avoid traversing the rest of the string.
 - **Shared static styles.** A node's leading constant modifiers (`Rect().fill(.surface).frame(width: 40, height: 40).cornerRadius(20)`, a stack's `spacing` and `padding`) are applied once into a shared style the second time the node is instantiated; later instances copy it and apply only the props after that prefix. The prefix stops at the first expression, binding or action, so source order is always respected. The shared style keeps colour tokens, so a theme switch recolours it like any other style. Writing constant modifiers before dynamic ones lets more of a repeated row share its style.
+
+### Native controls and accessibility
+
+Set `LoomView.updatesNativeControlOnlyWhenChanged` to select native controls whose `update(_:theme:animated:)` uses the element's own style and measured size, the theme or feedback sent through the factory's `changed` callback. Bind host-driven feedback into the leaf's style, for example its `.accessibility(value:)`. Apply the selector before the first update. Selected controls update on mount, content changes, theme changes and pending feedback. Position changes still place the view and update its mirrors, clipping and playback. Controls whose update reads other host state or needs every callback can use the default cadence. In the two-control scroll fixture, one unchanged control receives one update per scroll step by default and zero with the selector. Its frame moves in both cases.
+
+Repeated accessibility queries use one tree collection per view per main run-loop turn. A scroll or update, a native-view replacement or a change to the VoiceOver filtering state refreshes it when needed. Native hit testing reuses the tree and receives the same hosted-view registrations. Accessibility frames and actions are read live. A view using a dynamic host row-proxy policy collects on demand, so changes to the host's selection remain visible immediately. In the nested-group fixture, 36 queries without a mutation use one tree collection.
 
 ## Documents
 

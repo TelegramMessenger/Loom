@@ -1,5 +1,45 @@
 import LoomPlatform
 import LoomCore
+import CoreFoundation
+
+final class LoomAccessibilityCollection {
+    let children: [Any]
+    let native: [(LoomPlatformView, Element)]
+    let voiceOver: Bool?
+    let trust: LoomTrust
+    let segmentParent: ObjectIdentifier?
+
+    init(children: [Any], native: [(LoomPlatformView, Element)], voiceOver: Bool?, trust: LoomTrust, segmentParent: ObjectIdentifier?) {
+        self.children = children
+        self.native = native
+        self.voiceOver = voiceOver
+        self.trust = trust
+        self.segmentParent = segmentParent
+    }
+}
+
+private enum LoomAccessibilityTurn {
+    private static let views = NSHashTable<LoomView>.weakObjects()
+    private static var scheduled = false
+
+    static func expiresInCurrentTurn(_ view: LoomView) -> Bool {
+        if !scheduled {
+            let runLoop = CFRunLoopGetMain()
+            let activities: CFRunLoopActivity = [.beforeWaiting, .afterWaiting, .exit, .entry]
+            guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, false, CFIndex.max, { _, _ in
+                scheduled = false
+                let expired = views.allObjects
+                views.removeAllObjects()
+                for view in expired { view.invalidateAccessibilityCollection() }
+            }) else { return false }
+            CFRunLoopAddObserver(runLoop, observer, .commonModes)
+            if let mode = CFRunLoopCopyCurrentMode(runLoop) { CFRunLoopAddObserver(runLoop, observer, mode) }
+            scheduled = true
+        }
+        views.add(view)
+        return true
+    }
+}
 
 enum LoomAccessibilityRole {
     case button, checkBox, radioButton, staticText, link, image, slider, levelIndicator, progressIndicator, group, menuItem, tabGroup, textField, radioGroup
@@ -590,8 +630,24 @@ extension LoomView {
         }
     }
 
+    func invalidateAccessibilityCollection() {
+        accessibilityCollection = nil
+    }
+
     func collectAccessibilityChildren(registeringNative registerNative: ((LoomPlatformView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
+        let segmentParent = segmentAccessibilityParent.map(ObjectIdentifier.init)
+        let canCache = Thread.isMainThread && canCacheAccessibilityCollection
+        if canCache, let collection = accessibilityCollection, collection.trust == trust,
+           collection.segmentParent == segmentParent, collection.voiceOver.map({ $0 == Self.isVoiceOverRunning }) ?? true {
+            if let registerNative {
+                for (native, element) in collection.native { registerNative(native, element) }
+            }
+            return collection.children
+        }
+        if Thread.isMainThread { invalidateAccessibilityCollection() }
+        var voiceOver: Bool?
+        var nativeElements: [(LoomPlatformView, Element)] = []
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
         #if DEBUG
         var visited = 0
@@ -615,9 +671,11 @@ extension LoomView {
                 }
                 let proxy = proxyPolicy.flatMap { $0.id == e.style.id && wantsAccessibilityRowProxy(e) ? $0 : nil }
                 if let proxy, !proxy.includes || proxy.model == nil { return }
-                if e.style.accessibilityRole == "sensitive" && !LoomView.isVoiceOverRunning { return }
+                let sensitive = e.style.accessibilityRole == "sensitive"
+                if voiceOver == nil && (sensitive || (canCache && !e.style.secretText.isEmpty)) { voiceOver = Self.isVoiceOverRunning }
+                if sensitive && voiceOver == false { return }
                 if let native = nativeView(for: e) {
-                    registerNative?(native, e)
+                    if canCache || registerNative != nil { nativeElements.append((native, e)) }
                     out.append(native)
                     return
                 }
@@ -697,6 +755,13 @@ extension LoomView {
         }
         let out = collect([runtime.root], parent: nil)
         accessibilityNodes = live
+        if canCache, LoomAccessibilityTurn.expiresInCurrentTurn(self) {
+            accessibilityCollection = LoomAccessibilityCollection(children: out, native: nativeElements, voiceOver: voiceOver,
+                                                                 trust: trust, segmentParent: segmentParent)
+        }
+        if let registerNative {
+            for (native, element) in nativeElements { registerNative(native, element) }
+        }
         return out
     }
 

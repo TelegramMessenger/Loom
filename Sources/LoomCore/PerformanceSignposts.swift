@@ -25,12 +25,16 @@ package enum LoomSignposts {
     }
 
     package static func begin(_ name: StaticString, count: @autoclosure () -> Int = 0,
-                              work: @autoclosure () -> Int = 0) -> Interval? {
+                              work: @autoclosure () -> Int = 0, owner: @autoclosure () -> String? = nil) -> Interval? {
         guard #available(macOS 10.14, *) else { return nil }
         let log = lock.withLock { self.log }
         guard log.signpostsEnabled else { return nil }
         let id = OSSignpostID(log: log)
-        os_signpost(.begin, log: log, name: name, signpostID: id, "count=%{public}ld work=%{public}ld", count(), work())
+        if let owner = owner() {
+            os_signpost(.begin, log: log, name: name, signpostID: id, "count=%{public}ld work=%{public}ld owner=%{public}@", count(), work(), owner as NSString)
+        } else {
+            os_signpost(.begin, log: log, name: name, signpostID: id, "count=%{public}ld work=%{public}ld", count(), work())
+        }
         return Interval { count, work in
             os_signpost(.end, log: log, name: name, signpostID: id, "count=%{public}ld work=%{public}ld", count, work)
         }

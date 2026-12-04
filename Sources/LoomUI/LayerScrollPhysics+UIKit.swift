@@ -159,7 +159,7 @@ extension LoomLayerScrollMotion {
         var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
                                  maxY: e.maxScrollOffset, clipHeight: e.frame.height, bounceTop: bounces(e, top: true),
                                  bounceBottom: bounces(e, top: false), scale: layer.contentsScale,
-                                 frames: glideFrames(at: time, maximumRate: maximumRate))
+                                 frames: glideFrames(at: time, interpolates: configuration.requestsMaximumRefreshRate))
         if completed, let resolveTarget = view.targetForScrollRelease {
             let projection = LoomTouchProjection.target(offset: offset, velocity: velocity, lnRate: log(rate), vScale: scale)
             let projected = min(max(0, projection), e.maxScrollOffset)

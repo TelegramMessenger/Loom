@@ -843,6 +843,53 @@ final class ScrollReleaseTests: XCTestCase {
         XCTAssertEqual(layer.content.animation(forKey: brakeKey)?.preferredFrameRateRange, fixed)
     }
 
+    func testOptedInGlideSamplesAt120WhenTheScreenReports60() throws {
+        let host = try LoomHost(Self.document)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        view.scrollRefreshRateOverride = 60
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(requestsMaximumRefreshRate: true) }
+        let now = CACurrentMediaTime()
+        view.layerScrollMotion.glide.now = { now }
+        XCTAssertNil(view.maximumMotionRefreshRateRange)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        let key = LoomView.glideAnimationKey
+        let pin = CALayer()
+        pin.zPosition = 1
+        layer.content.addSublayer(pin)
+        let flight = try XCTUnwrap(performRelease(host, scroll, offset: 100, velocity: 1100))
+        let installed = try XCTUnwrap(layer.content.animation(forKey: key) as? CAKeyframeAnimation)
+        let times = try XCTUnwrap(installed.keyTimes).map { $0.doubleValue * installed.duration }
+        let values = try XCTUnwrap(installed.values as? [NSValue]).map { $0.cgPointValue.y }
+        XCTAssertEqual(times.count, values.count)
+        XCTAssertGreaterThan(try XCTUnwrap(times.last), 1)
+        XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0.1 - $0.0 <= 1.0 / 120 + 1e-8 })
+        XCTAssertEqual(flight.frames.period, 1.0 / 120, accuracy: 1e-9)
+        XCTAssertEqual(installed.calculationMode, .linear)
+        let rendered = LoomGlideTrack(times: times, offsets: values, position: 0, interpolates: true)
+        let positions = Set((0..<120).map { (rendered.offset(at: Double($0) / 120) * 3).rounded() })
+        XCTAssertGreaterThanOrEqual(positions.count, 90)
+        XCTAssertEqual(installed.preferredFrameRateRange, .default)
+        XCTAssertNil(view.frameClock?.maximumReleaseRate)
+        XCTAssertEqual(pin.animation(forKey: ScrollLayer.pinPrefix + key)?.preferredFrameRateRange, .default)
+        XCTAssertEqual(pin.animation(forKey: LoomLayerScrolling.glidePinKey)?.preferredFrameRateRange, .default)
+
+        let media = LoomMediaScrollContainer(frame: view.bounds)
+        view.addSubview(media)
+        layer.mirrorDocument = media.document
+        media.place(frame: view.bounds, content: layer.content)
+        let mirror = try XCTUnwrap(layer.mirror?.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertEqual(mirror.preferredFrameRateRange, installed.preferredFrameRateRange)
+        XCTAssertEqual(mirror.calculationMode, .linear)
+        XCTAssertEqual(mirror.keyTimes, installed.keyTimes)
+        XCTAssertEqual(mirror.values as? [NSValue], installed.values as? [NSValue])
+        layer.mirrorDocument = nil
+        XCTAssertNil(media.document.layer.animation(forKey: key))
+        view.layerScrollMotion.stopGlide(touching: true)
+    }
+
     func testMaximumRefreshRateIsOptInForPagerSettle() throws {
         let fixed = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
         for optedIn in [false, true] {
@@ -881,6 +928,45 @@ final class ScrollReleaseTests: XCTestCase {
             XCTAssertNil(layer.pagerFrameRateRequest)
             XCTAssertNotEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
         }
+    }
+
+    func testOptedInPagerSettleRatesReachTheNativePageFollowers() throws {
+        let host = try LoomHost("""
+        state page = 0
+        Pager(selection: $page) {
+            Media("first").frame(width: 300, height: 400).id("first")
+            Media("second").frame(width: 300, height: 400).id("second")
+        }.frame(width: 300, height: 400).id("pager")
+        """)
+        let view = host.view
+        view.hostedViewsFollowScroll = false
+        view.media = { _, _ in PagerMedia() }
+        let pager = try XCTUnwrap(view.element(id: "pager"))
+        view.pagerRequestsMaximumRefreshRate = { $0 === pager }
+        view.scrollRefreshRateOverride = 120
+        let fixed = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.runtime.set("page", .int(1))
+        view.updateNow()
+        let layer = try XCTUnwrap(pager.renderObject as? ScrollLayer)
+        let settle = try XCTUnwrap(layer.content.animation(forKey: LoomView.revealKey) as? CASpringAnimation)
+        XCTAssertEqual(settle.preferredFrameRateRange, fixed)
+        XCTAssertEqual(view.frameClock?.displayLinkFrameRateRange, fixed)
+        for id in ["first", "second"] {
+            let element = try XCTUnwrap(view.element(id: id))
+            let native = try XCTUnwrap(view.nativeView(for: element))
+            let key = try XCTUnwrap(native.layer.animationKeys()?.first { $0.hasPrefix(LoomNativeFollow.keyPrefix) })
+            let mirror = try XCTUnwrap(native.layer.animation(forKey: key) as? CASpringAnimation)
+            XCTAssertEqual(mirror.preferredFrameRateRange, fixed)
+            XCTAssertEqual(mirror.speed, settle.speed)
+        }
+    }
+
+    private final class PagerMedia: LoomNativeControl {
+        let view = UIView()
+        var followsAncestorMotion: Bool { true }
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
     }
 
     func testVerticalPanMovesAtRecognitionWithoutCountingHysteresisTwice() throws {

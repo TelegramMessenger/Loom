@@ -1,0 +1,232 @@
+#if os(iOS)
+import CoreFoundation
+import LoomCompiler
+import LoomCore
+import UIKit
+import XCTest
+@testable import LoomUI
+
+final class NativeAndAccessibilityUpdateTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    private func makeView(_ source: String, configure: (LoomView) -> Void) throws -> LoomView {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 250, height: 200))
+        let view = LoomView(document: try document(source), frame: window.bounds, trust: .app, rendersInitially: false)
+        configure(view)
+        window.addSubview(view)
+        window.isHidden = false
+        windows.append(window)
+        view.updateNow()
+        return view
+    }
+
+    private final class Control: LoomNativeControl {
+        let view = UIView()
+        let changed: (Value) -> Void
+        var feedback: [String] = []
+
+        init(changed: @escaping (Value) -> Void) { self.changed = changed }
+
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+            feedback.append(element.style.accessibilityValue.text)
+        }
+    }
+
+    private func document(_ source: String) throws -> Document {
+        try Document(data: LoomCompiler.compile(source).encoded())
+    }
+
+    func testNativeContentUpdatesOnlyForSelectedChangesAndStillMovesWithScroll() throws {
+        var controls: [String: Control] = [:]
+        let view = try makeView("""
+        state feedback = "idle"
+        state height = 40
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 40)
+                Media("first").frame(width: 40, height: height).id("first").accessibility(value: feedback)
+                Media("second").frame(width: 40, height: 40).id("second")
+                Rect().frame(height: 600)
+            }
+        }.fillWidth().fillHeight().id("scroll")
+        """) { view in
+            view.mediaFollowsScroll = false
+            view.hostedViewsFollowScroll = false
+            view.updatesNativeControlOnlyWhenChanged = { $0.style.id == "first" }
+            view.media = { element, changed in
+                let control = Control(changed: changed)
+                controls[element.style.id] = control
+                return control
+            }
+        }
+        let first = try XCTUnwrap(controls["first"])
+        let second = try XCTUnwrap(controls["second"])
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        XCTAssertEqual(first.feedback, ["idle"])
+        let frame = first.view.frame
+        first.feedback.removeAll()
+        second.feedback.removeAll()
+
+        view.scroll(scroll, by: 20)
+        XCTAssertEqual(scroll.scrollOffset.y, 20)
+        XCTAssertNotEqual(first.view.frame.origin, frame.origin)
+        XCTAssertTrue(first.feedback.isEmpty)
+        XCTAssertEqual(second.feedback.count, 1)
+
+        view.runtime.set("feedback", .string("loading"))
+        view.updateNow()
+        XCTAssertEqual(first.feedback, ["loading"])
+        view.runtime.set("height", .int(50))
+        view.updateNow()
+        XCTAssertEqual(first.view.frame.height, 50)
+        XCTAssertEqual(first.feedback, ["loading", "loading"])
+        first.changed(.null)
+        view.updateNow()
+        XCTAssertEqual(first.feedback.count, 3)
+        view.replaceTheme(.dark)
+        XCTAssertEqual(first.feedback.count, 4)
+        view.updateNow()
+        XCTAssertEqual(first.feedback.count, 4)
+    }
+
+    func testOffscreenPrefetchDoesNotUpdateMountedNativeContent() throws {
+        var frames: [() -> Void] = []
+        var controls: [String: Control] = [:]
+        let view = try makeView(#"""
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(0, 100) key row {
+                    Media("row-\(row)").frame(width: 40, height: 20).id("row-\(row)")
+                }
+            }.id("rows")
+        }.fillWidth().fillHeight()
+        """#) { view in
+            view.runtime.rowHeightHint = { _, _ in 20 }
+            view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+            view.lazyPrefetchClock = { 10 }
+            view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.updatesNativeControlOnlyWhenChanged = { $0.kind == .media }
+            view.media = { element, changed in
+                let control = Control(changed: changed)
+                controls[element.style.id] = control
+                return control
+            }
+        }
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let visible = try XCTUnwrap(controls["row-0"])
+        let rows = loop.children.count
+        let initialUpdates = visible.feedback.count
+        try XCTUnwrap(frames.first)()
+        XCTAssertGreaterThan(loop.children.count, rows)
+        XCTAssertEqual(visible.feedback.count, initialUpdates)
+    }
+
+    func testAccessibilityReusesOneCollectionForRepeatedQueriesAndRefreshesAfterChanges() throws {
+        let picture = Control(changed: { _ in })
+        let view = try makeView("""
+        state showPicture = true
+        VStack(spacing: 4) {
+            if showPicture { Media("picture").frame(width: 40, height: 40).id("picture") }
+            Text("First")
+            if !showPicture { Button("Save") {} }
+        }.accessibility(label: "Actions", role: "groupWithChildren")
+        """) { $0.media = { _, _ in picture } }
+        let group = try XCTUnwrap(view.accessibilityElements?.first as? LoomAccessibilityElement)
+        let cached = try XCTUnwrap(view.accessibilityCollection)
+        let hosted = try XCTUnwrap(view.element(id: "picture"))
+        for _ in 0..<35 {
+            XCTAssertEqual(group.accessibilityElements?.count, 2)
+            XCTAssertTrue(view.accessibilityCollection === cached)
+        }
+
+        var registered: [Element] = []
+        let root = view.collectAccessibilityChildren { native, element in
+            XCTAssertTrue(native === picture.view)
+            registered.append(element)
+        }
+        XCTAssertTrue(root.first as? LoomAccessibilityElement === group)
+        XCTAssertEqual(registered.count, 1)
+        XCTAssertTrue(registered.first === hosted)
+        XCTAssertTrue(view.accessibilityCollection === cached)
+
+        view.runtime.set("showPicture", .bool(false))
+        view.updateNow()
+        let children = try XCTUnwrap(group.accessibilityElements)
+        XCTAssertEqual(children.compactMap { ($0 as? LoomAccessibilityElement)?.label }, ["First", "Save"])
+        XCTAssertFalse(children.contains { ($0 as? UIView) === picture.view })
+        let updated = try XCTUnwrap(view.accessibilityCollection)
+        XCTAssertFalse(updated === cached)
+        _ = view.collectAccessibilityChildren { _, _ in XCTFail("Removed native view was registered again") }
+
+        CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0, false)
+        _ = view.accessibilityElements
+        XCTAssertFalse(view.accessibilityCollection === updated)
+    }
+
+    func testAccessibilityCollectionFilledBeforeWaitingExpiresOnWake() throws {
+        let view = try makeView(#"Text("Row")"#) { _ in }
+        CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0, false)
+        view.invalidateAccessibilityCollection()
+        let runLoop = CFRunLoopGetMain()
+        let mode = CFRunLoopMode(rawValue: "LoomAccessibilityWakeTest" as CFString)
+        var checkedWake = false
+        let wake = try XCTUnwrap(CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 30, 0, 0, 0) { _ in
+            checkedWake = true
+            XCTAssertNil(view.accessibilityCollection)
+            CFRunLoopStop(runLoop)
+        })
+        let before = try XCTUnwrap(CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            _ = view.collectAccessibilityChildren(registeringNative: nil)
+            XCTAssertNotNil(view.accessibilityCollection)
+            CFRunLoopTimerSetNextFireDate(wake, CFAbsoluteTimeGetCurrent())
+        })
+        CFRunLoopAddObserver(runLoop, before, mode)
+        CFRunLoopAddTimer(runLoop, wake, mode)
+        defer {
+            CFRunLoopObserverInvalidate(before)
+            CFRunLoopTimerInvalidate(wake)
+        }
+        CFRunLoopRunInMode(mode, 1, false)
+        XCTAssertTrue(checkedWake)
+    }
+
+    func testDynamicAccessibilityRowPolicyIsReadAgainInTheSameTurn() throws {
+        let model = NSObject()
+        var includesRow = true
+        let view = try makeView("""
+        VStack {
+            Text("Row").id("row").accessibility(role: "group")
+        }
+        """) { view in
+            view.usesAccessibilityRowProxy = { $0.style.id == "row" }
+            view.accessibilityRowProxyPolicy = { ("row", includesRow, model) }
+        }
+        XCTAssertEqual(view.accessibilityElements?.count, 1)
+        includesRow = false
+        XCTAssertEqual(view.accessibilityElements?.count, 0)
+        includesRow = true
+        XCTAssertEqual(view.accessibilityElements?.count, 1)
+    }
+
+    #if DEBUG
+    func testInitSignpostOwnerUsesDocumentNameAndPerViewID() throws {
+        let titled = try document("""
+        title "Example"
+        Text("Hi").id("root")
+        """)
+        let untitled = try document(#"Text("Hi").id("root")"#)
+        let named = try document("""
+        title "Example"
+        meta signpostOwner = "custom"
+        Text("Hi").id("root")
+        """)
+        let first = UUID()
+        let second = UUID()
+        XCTAssertEqual(LoomView.signpostOwner(named, viewID: first), "custom/\(first.uuidString)")
+        XCTAssertEqual(LoomView.signpostOwner(titled, viewID: first), "Example/\(first.uuidString)")
+        XCTAssertEqual(LoomView.signpostOwner(untitled, viewID: second), "root/\(second.uuidString)")
+        XCTAssertNotEqual(LoomView.signpostOwner(titled, viewID: first), LoomView.signpostOwner(titled, viewID: second))
+    }
+    #endif
+}
+#endif
