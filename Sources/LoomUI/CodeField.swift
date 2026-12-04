@@ -96,6 +96,7 @@ public final class LoomCodeFieldView: LoomPlatformView {
     #if os(iOS)
     public var keyboardType: UIKeyboardType = .numberPad
     public var textContentType: UITextContentType! = .oneTimeCode
+    var handledPresses: Set<UIPress> = []
     #endif
 
     init(style: Style, digitName: String) {

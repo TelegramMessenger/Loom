@@ -70,7 +70,29 @@ extension LoomCodeFieldView: UIKeyInput {
             }
             return false
         }
+        handledPresses.formUnion(presses.subtracting(unhandled))
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    public override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = presses.subtracting(handledPresses)
+        if !unhandled.isEmpty { super.pressesChanged(unhandled, with: event) }
+    }
+
+    public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = released(presses)
+        if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
+    }
+
+    public override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = released(presses)
+        if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
+    }
+
+    private func released(_ presses: Set<UIPress>) -> Set<UIPress> {
+        let handled = presses.intersection(handledPresses)
+        handledPresses.subtract(handled)
+        return presses.subtracting(handled)
     }
 
     public override func paste(_ sender: Any?) {
