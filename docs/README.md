@@ -1,6 +1,6 @@
 # Loom documentation
 
-Loom is a declarative UI engine for macOS: documents in a small SwiftUI-like language compile to validated data that renders natively with Core Animation. The author's guide is embedded in `loomc` and lives in [Sources/LoomCompiler/Docs](../Sources/LoomCompiler/Docs); this folder holds the engine pages for hosts and contributors. Start with `loomc docs start`, then `loomc docs state` and the topic for your task.
+Loom is a declarative UI engine for macOS and iOS: documents in a small SwiftUI-like language compile to validated data that renders natively with Core Animation. The author's guide is embedded in `loomc` and lives in [Sources/LoomCompiler/Docs](../Sources/LoomCompiler/Docs); this folder holds the engine pages for hosts and contributors. Start with `loomc docs start`, then `loomc docs state` and the topic for your task.
 
 ## Writing documents (`loomc docs <topic>`)
 
