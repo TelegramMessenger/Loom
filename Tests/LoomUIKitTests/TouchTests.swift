@@ -99,6 +99,19 @@ final class TouchTests: XCTestCase {
         XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
     }
 
+    func testLeavingTheWindowDropsAHeldPress() throws {
+        let host = try LoomHost(Self.list)
+        let p = try center(host, "opener")
+        host.view.touchPressBegan(host.event(.leftMouseDown, at: p))
+        XCTAssertEqual(scheduled.count, 1)
+        host.view.removeFromSuperview()
+        XCTAssertTrue(scheduled.allSatisfy(\.isCancelled))
+        runScheduled()
+        host.view.updateNow()
+        XCTAssertNil(host.view.pressed)
+        XCTAssertEqual(host.view.runtime.value(of: "opens")?.asInt, 0)
+    }
+
     func testASliderInAScrollTracksTheTouchAtOnce() throws {
         let host = try LoomHost(Self.list)
         let p = try center(host, "slider")

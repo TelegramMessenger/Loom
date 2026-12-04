@@ -174,6 +174,9 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             endMomentum()
             stopKeyRepeat()
             heldModifierKeys = []
+            _ = dropHeldPress()
+            activeTouch = nil
+            motionStopTouch = nil
         } else {
             backingPropertiesChanged()
         }
