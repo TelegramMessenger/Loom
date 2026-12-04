@@ -196,10 +196,6 @@ extension LoomView: NSTextFieldDelegate {
         target.mouseDown(with: event)
     }
 
-    func contextEvent(at point: CGPoint, in window: NSWindow) -> NSEvent? {
-        NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-    }
-
     func windowPointerHit(_ target: Element, in press: WindowPointerPress) -> (cursor: CGPoint, local: CGPoint)? {
         guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
               !target.style.disabled, let contentView = pressWindow.contentView else { return nil }

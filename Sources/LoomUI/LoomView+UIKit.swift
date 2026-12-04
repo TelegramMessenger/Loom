@@ -694,10 +694,6 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         target.becomeFirstResponder()
     }
 
-    func contextEvent(at point: CGPoint, in window: UIWindow) -> LoomInputEvent? {
-        LoomInputEvent(type: .rightMouseDown, locationInWindow: point, timestamp: ProcessInfo.processInfo.systemUptime, window: window)
-    }
-
     func windowPointerHit(_ target: Element, in press: WindowPointerPress) -> (cursor: CGPoint, local: CGPoint)? {
         guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
               !target.style.disabled, let cursor = activeTouch?.location(in: nil) else { return nil }

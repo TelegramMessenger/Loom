@@ -20,7 +20,7 @@ extension LoomView {
         let frame = absoluteFrame(element)
         let point = local.map { CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y) } ?? CGPoint(x: frame.midX, y: frame.midY)
         let location = convert(point, to: nil)
-        guard let event = automationMenuEvent(at: location) else { return false }
+        guard let event = contextEvent(at: location) else { return false }
         return openMenu(target, event: event)
     }
 }

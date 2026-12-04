@@ -2818,7 +2818,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func openMenuForAccessibility(_ e: Element) -> Bool {
-        guard let initialTarget = menuTarget(e), let window = window else { return false }
+        guard let initialTarget = menuTarget(e), window != nil else { return false }
         let target: Element
         if wantsAccessibilityRowProxy(e) {
             guard prepareAccessibilityRowAction(e), let liveTarget = menuTarget(e) else { return false }
@@ -2828,7 +2828,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         let rect = rect(of: target)
         let point = convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
-        guard let event = contextEvent(at: point, in: window) else { return false }
+        guard let event = contextEvent(at: point) else { return false }
         return openMenu(target, event: event)
     }
 

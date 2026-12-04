@@ -2,7 +2,7 @@
 import LoomPlatform
 
 extension LoomView {
-    func automationMenuEvent(at location: CGPoint) -> LoomInputEvent? {
+    func contextEvent(at location: CGPoint) -> LoomInputEvent? {
         LoomInputEvent(type: .rightMouseDown, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window)
     }
 }
