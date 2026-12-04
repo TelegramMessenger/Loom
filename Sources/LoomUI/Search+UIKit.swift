@@ -168,6 +168,7 @@ final class LoomSearchInput: UITextField {
     var onResign: (() -> Void)?
     var onKey: ((UIKeyboardHIDUsage, UIKeyModifierFlags) -> Bool)?
     var onDeleteBackward: (() -> Bool)?
+    private var handledPresses: Set<UIPress> = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -237,11 +238,34 @@ final class LoomSearchInput: UITextField {
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let unhandled = presses.filter { press in
-            guard let key = press.key, let onKey else { return true }
-            return !onKey(key.keyCode, key.modifierFlags)
+        let handled = presses.filter { press in
+            guard let key = press.key, let onKey else { return false }
+            return onKey(key.keyCode, key.modifierFlags)
         }
+        handledPresses.formUnion(handled)
+        let unhandled = presses.subtracting(handled)
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = presses.subtracting(handledPresses)
+        if !unhandled.isEmpty { super.pressesChanged(unhandled, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = released(presses)
+        if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = released(presses)
+        if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
+    }
+
+    private func released(_ presses: Set<UIPress>) -> Set<UIPress> {
+        let handled = presses.intersection(handledPresses)
+        handledPresses.subtract(handled)
+        return presses.subtracting(handled)
     }
 }
 #endif
