@@ -69,7 +69,7 @@ extension LoomMagnifyView: LoomDragTracking {
         case .changed: phase = .changed
         default: phase = .ended
         }
-        magnify(by: pinch.scale - 1, at: pinch.location(in: self), phase: phase)
+        magnify(by: magnify * (pinch.scale - 1), at: pinch.location(in: self), phase: phase)
         pinch.scale = 1
     }
 
@@ -80,7 +80,9 @@ extension LoomMagnifyView: LoomDragTracking {
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         let location = pan.location(in: self)
         switch pan.state {
-        case .began: beginDrag(at: location)
+        case .began:
+            let travel = pan.translation(in: self)
+            beginDrag(at: CGPoint(x: location.x - travel.x, y: location.y - travel.y))
         case .changed: drag(to: location)
         default: endDrag()
         }
