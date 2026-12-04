@@ -2842,3 +2842,8 @@ final class ScrollLayer: LoomLayer {
     static let indicatorFade: CFTimeInterval = 0.3
 }
 
+extension CALayer {
+    func position(of frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + anchorPoint.x * frame.width, y: frame.minY + anchorPoint.y * frame.height)
+    }
+}

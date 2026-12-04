@@ -497,11 +497,4 @@ public final class LoomNavigationView: LoomPlatformView {
     public static var scrollInverted: () -> Bool = { true }
 
     public static var isScrollInverted: Bool { scrollInverted() }
-
-}
-
-extension CALayer {
-    func position(of frame: CGRect) -> CGPoint {
-        CGPoint(x: frame.minX + anchorPoint.x * frame.width, y: frame.minY + anchorPoint.y * frame.height)
-    }
 }
