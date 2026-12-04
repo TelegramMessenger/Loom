@@ -69,6 +69,8 @@ Rows and their layers are built between frames, when the run loop is idle, so a 
 
 Layers are created a fixed distance beyond the viewport and a scroll event asks for an idle pass only when the created rows ahead run low, so prefetch runs in batches, not after every event. Rows leaving the keep range are detached by the next idle pass, not by the scroll event. An idle pass renders only when it realised a row in the rendered range, released a row that still had layers, or moved a scroll anchor.
 
+Set `LoomView.allowsCoveredListInLayoutOverlay` to allow the same layer-only move for a covered lazy list inside a layout-only `ZStack` on either platform. The list and its hosted-media mirror move together. A visible or fading sibling, an active reveal, a geometry binding, or uncovered rows still use the regular scroll pass. The setting defaults to `false`. In the macOS regression fixture with a warmed 400 pt viewport, the covered scroll step goes from one renderer pass to zero. A visible or fading skeleton still takes one pass.
+
 ### One Core Animation commit per scroll frame
 
 Every top-level `CATransaction` on the main thread is a separate commit to the render server. While a view's scroll frame clock runs, Loom queues bitmap deliveries (text, flattened rows, images) and idle prefetch passes and applies them at the next frame, before its scroll step, in that frame's one transaction. With no scroll clock running, deliveries apply at once, and nothing new wakes the main thread.

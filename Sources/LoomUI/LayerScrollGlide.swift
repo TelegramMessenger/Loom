@@ -355,7 +355,7 @@ struct LoomGlideTrack {
 }
 
 extension ScrollLayer {
-    func issueGlide(_ track: LoomGlideTrack) {
+    func issueGlide(_ track: LoomGlideTrack, maximumRate: Float? = nil) {
         guard let first = track.times.first, let last = track.times.last else { return }
         let span = max(last - first, 0) + LoomGlidePlan.hold
         let a = CAKeyframeAnimation(keyPath: "position")
@@ -367,7 +367,13 @@ extension ScrollLayer {
         a.isAdditive = true
         a.fillMode = .both
         a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.mainScreenRate ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
+        if #available(macOS 12.0, *) {
+            if let maximumRate {
+                a.preferredFrameRateRange = LoomFrameClock.steadyRange(maximumRate)
+            } else if let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.mainScreenRate ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) {
+                a.preferredFrameRateRange = range
+            }
+        }
         dropTrackingBlend()
         let key = LoomLayerScrolling.glideKey
         content.add(a, forKey: key)
@@ -463,6 +469,7 @@ final class LoomLayerGlide {
     var issuedEnd: CGFloat?
     var now: (() -> CFTimeInterval)?
     var continuesStepping: (() -> Bool)?
+    var maximumRefreshRate: Float?
     var steppedTime: CFTimeInterval?
     private(set) var issues = 0
     private(set) var shifted: CGFloat = 0
@@ -491,6 +498,7 @@ final class LoomLayerGlide {
         issuedEnd = nil
         projectedUntil = nil
         continuesStepping = nil
+        maximumRefreshRate = nil
         steppedTime = nil
         reachFraction = 1
         releaseAfterImpact = false
@@ -553,10 +561,10 @@ extension LoomLayerScrollMotion {
                       frames: glideFrames(at: t))
     }
 
-    func glideFrames(at t: CFTimeInterval) -> LoomGlideFrames {
-        if glide.now != nil { return LoomGlideFrames(phase: t, period: LoomGlidePlan.replayFramePeriod) }
+    func glideFrames(at t: CFTimeInterval, maximumRate: Float? = nil) -> LoomGlideFrames {
+        if glide.now != nil { return LoomGlideFrames(phase: t, period: maximumRate.map { 1 / Double($0) } ?? LoomGlidePlan.replayFramePeriod) }
         let rate = LoomFrameClock.screenRate(of: view?.window) ?? LoomFrameClock.mainScreenRate ?? 60
-        let period = 1 / Double(max(1, rate))
+        let period = 1 / (maximumRate.map(Double.init) ?? Double(max(1, rate)))
         guard let clock = view?.frameClock, clock.frameTarget > 0 else { return LoomGlideFrames(phase: t, period: period) }
         return LoomGlideFrames(phase: clock.frameTarget, period: period)
     }
@@ -663,6 +671,7 @@ extension LoomLayerScrollMotion {
             finishGlideStream(brakedAt: glide.pendingPlanKind == .retarget ? time : nil)
         } else if !continuesStepping() {
             glide.continuesStepping = nil
+            syncTouchReleaseFrameRate()
             glide.steppedTime = nil
             glide.reason = "display-link-handoff"
             updateLookahead(layer, current, at: time, model: e.scrollOffset.y)
@@ -695,7 +704,8 @@ extension LoomLayerScrollMotion {
         #endif
         glide.base = e.scrollOffset.y - layer.glideLead
         glide.based = true
-        layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y))
+        layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y),
+                         maximumRate: glide.maximumRefreshRate)
         if LoomGlideTrace.enabled, let view {
             LoomGlideTrace.log("issue reason=\(glide.reason) oldEnd=\(glide.issuedEnd.map { LoomGlideTrace.f($0) } ?? "-") newEnd=\(LoomGlideTrace.f(plan.rest)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown)) model=\(LoomGlideTrace.f(e.scrollOffset.y)) position=\(LoomGlideTrace.f(layer.content.position.y)) samples=\(times.count) span=\(String(format: "%.3f", (times.last ?? 0) - (times.first ?? 0)))")
         }
@@ -803,6 +813,7 @@ extension LoomLayerScrollMotion {
         let shift = (element?.scrollOffset.y ?? 0) - glide.lastModel
         let steppedOffset = glide.continuesStepping == nil ? nil : glide.lastModel
         glide.release()
+        syncTouchReleaseFrameRate()
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
         let s = state(e)
         let now = time ?? glide.now?() ?? CACurrentMediaTime()
@@ -829,10 +840,12 @@ extension LoomLayerScrollMotion {
         LoomGlideTrace.log("stream.end model=\(glide.element.map { LoomGlideTrace.f($0.scrollOffset.y) } ?? "-")")
         guard let e = glide.element else {
             glide.release()
+            syncTouchReleaseFrameRate()
             return
         }
         let s = state(e)
         glide.release()
+        syncTouchReleaseFrameRate()
         latched = nil
         if let layer = e.renderObject as? ScrollLayer {
             if let time {

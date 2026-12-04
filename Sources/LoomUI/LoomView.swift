@@ -178,6 +178,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             syncFields()
         }
     }
+    public var allowsCoveredListInLayoutOverlay = false
     public var scrollerInsets = LoomEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
@@ -224,6 +225,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var scrollBounces = true
     public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
     public var touchScrollConfiguration: ((Element) -> LoomTouchScrollConfiguration?)?
+    public var pagerRequestsMaximumRefreshRate: ((Element) -> Bool)?
+    var scrollRefreshRateOverride: Int?
     public var touchPressDelay: TimeInterval = 0.15
     /// Optional delay and tap tolerance for the interactive target under the initial contact.
     public var touchPressProfile: ((Element) -> LoomTouchPressProfile?)?
@@ -239,6 +242,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var touchScrollPanSample: LoomTouchScrollPanSample?
     var touchScrollPanStart: LoomTouchScrollPanSample?
     var touchScrollTranslation: CGPoint = .zero
+    var touchRecognizerTranslation: CGPoint = .zero
     var touchScrollHysteresis: CGPoint = .zero
     var touchScrollPanOwnsScroll = false
     weak var touchScrollTrackingElement: Element?
@@ -1087,6 +1091,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         renderer.glassGroupFactory = native?.makeGlassGroup
         renderer.onInlineMedia = { [weak self] in self?.scheduleInlinePlayback() }
         renderer.onPagerSettled = { [weak self] e in self?.pagerSettled(e) }
+        configurePagerFrameRate()
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost() }
         renderer.loweredHost = { [weak self] in self?.belowLayerHost() }
         renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
@@ -4969,6 +4974,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
+        let glide = layerScroll?.glide
+        scrollByUser(e, by: dy, maximumRate: glide?.element === e ? glide?.maximumRefreshRate : nil)
+    }
+
+    func scrollByUser(_ e: Element, by dy: CGFloat, maximumRate: Float?) {
         cancelPendingMinimalReveal()
         releaseHeldPositionForNavigation(e)
         if let layer = e.renderObject as? ScrollLayer, layer.programmaticScroll != nil {
@@ -4982,7 +4992,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             l.dropResiduals()
             e.scrollOffset.y = presented
             if abs(exact - presented) > 0.01 {
-                l.addResidual(y: presented - exact, curve: LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0), offset: presented)
+                l.addResidual(y: presented - exact, curve: LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0),
+                              offset: presented, maximumRate: maximumRate)
             }
             frozen = true
         }
@@ -5138,7 +5149,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if canMoveViewport, !runtime.hasPendingChanges, !runtime.mergeLazyRowRemovals(into: &removed),
            path.allSatisfy({ $0.0.frame == $0.1 && $0.0.dirty.isEmpty }),
            let (layer, needsPrefetch) = renderer.moveCoveredList(e, padding: lazyViewportPadding, margin: lazyMargin, keep: lazyKeep,
-                                                               refill: lazyRefill, layerOnly: layerOnlyList) {
+                                                               refill: lazyRefill, layerOnly: layerOnlyList,
+                                                               allowsLayoutOverlay: allowsCoveredListInLayoutOverlay
+                                                                   && !runtime.hasGeometryBindings && !hasPendingUpdate
+                                                                   && !inactivePaused && revealSession == nil && closingReveals.isEmpty
+                                                                   && nativeExits.isEmpty) {
             t1 = t0
             e.touched = false
             for (ancestor, _) in path { ancestor.touched = false }

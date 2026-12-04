@@ -299,6 +299,7 @@ final class Renderer {
     var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 || !nativePlayback.isEmpty }
     var onInlineMedia: (() -> Void)?
     var onPagerSettled: ((Element) -> Void)?
+    var maximumPagerRefreshRate: ((Element) -> Float?)?
     private var pagerOwner: Element?
     var pagers = false
 
@@ -1242,17 +1243,69 @@ final class Renderer {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    private func hasIndependentOverlayContent(_ e: Element) -> Bool {
+        e.style.aboveNatives || e.style.belowNatives || controls[ObjectIdentifier(e)] != nil
+            || e.children.contains(where: hasIndependentOverlayContent)
+    }
+
+    private func inactiveCoveredListSibling(_ e: Element) -> Bool {
+        if e.style.hidden || e.style.opacity == 0 {
+            if let layer = e.renderObject as? LoomLayer {
+                return layer.animationKeys()?.isEmpty != false && (layer.isHidden || layer.opacity == 0)
+                    && !hasIndependentOverlayContent(e)
+            }
+            return !e.rendered && !hasIndependentOverlayContent(e)
+        }
+        return !e.touched && e.dirty.isEmpty
+            && (e.kind.isTransparent || e.kind == .zstack || e.kind == .vstack || e.kind == .hstack)
+            && e.renderObject == nil && !Renderer.needsLayer(e) && e.style.reveal == .null
+            && e.children.allSatisfy(inactiveCoveredListSibling)
+    }
+
+    private func coveredList(in overlay: Element) -> (Element, CGPoint)? {
+        guard overlay.kind == .zstack, !overlay.touched, overlay.dirty.isEmpty,
+              overlay.renderObject == nil, !Renderer.needsLayer(overlay), overlay.style.reveal == .null else { return nil }
+        var result: (Element, CGPoint)?
+        func collect(_ child: Element) -> Bool {
+            if child.style.hidden { return inactiveCoveredListSibling(child) }
+            guard !child.touched, child.dirty.isEmpty else { return false }
+            if child.kind.isTransparent { return child.children.allSatisfy(collect) }
+            let candidate = child.kind == .list ? (child, child.frame.origin) : coveredList(in: child)
+            guard let (list, origin) = candidate else { return inactiveCoveredListSibling(child) }
+            guard result == nil else { return false }
+            result = (list, CGPoint(x: origin.x + overlay.frame.minX, y: origin.y + overlay.frame.minY))
+            return true
+        }
+        return overlay.children.allSatisfy(collect) ? result : nil
+    }
+
     func moveCoveredList(_ scroll: Element, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
-                         refill: CGFloat, layerOnly: Bool) -> (ScrollLayer, needsPrefetch: Bool)? {
+                         refill: CGFloat, layerOnly: Bool, allowsLayoutOverlay: Bool = false) -> (ScrollLayer, needsPrefetch: Bool)? {
         guard !initial, scroll.dirty.isEmpty,
               let layer = scroll.renderObject as? ScrollLayer,
               layer.lastContentSize == scroll.contentSize, layer.bounds.size == snap(scroll.frame).size,
               layer.revealFrom == nil, layer.activeTrail == nil, !layer.hasResiduals,
-              scroll.children.count == 1, let list = scroll.children.first, list.kind == .list,
-              !list.touched, list.dirty.isEmpty else { return nil }
+              scroll.children.count == 1, let child = scroll.children.first else { return nil }
+        let list: Element
+        let origin: CGPoint
+        if child.kind == .list {
+            list = child
+            origin = child.frame.origin
+        } else {
+            guard allowsLayoutOverlay,
+                  let (covered, position) = coveredList(in: child),
+                  !(layer.content.sublayers ?? []).contains(where: { layer in
+                      guard let layer = layer as? LoomLayer, layer.owner == nil else { return false }
+                      return layer.animationKeys()?.isEmpty == false
+                  }),
+                  layer.mirror?.sublayers?.contains(where: { $0.animationKeys()?.contains(where: { $0.hasPrefix("loom.retire") }) == true }) != true else { return nil }
+            list = covered
+            origin = position
+        }
+        guard !list.touched, list.dirty.isEmpty else { return nil }
         let bounds = CGRect(origin: scroll.scrollOffset, size: layer.bounds.size)
-        let viewport = bounds.offsetBy(dx: -list.frame.minX, dy: -list.frame.minY)
-        let reach = layer.glideAhead(at: scroll.scrollOffset.y).map { CGRect(x: viewport.minX, y: $0.lowerBound - list.frame.minY, width: viewport.width, height: $0.upperBound - $0.lowerBound + viewport.height) }
+        let viewport = bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+        let reach = layer.glideAhead(at: scroll.scrollOffset.y).map { CGRect(x: viewport.minX, y: $0.lowerBound - origin.y, width: viewport.width, height: $0.upperBound - $0.lowerBound + viewport.height) }
         if let reach, list.children.contains(where: { rows in
             guard rows.isLazy else { return false }
             guard let span = rows.createdSpan else { return true }

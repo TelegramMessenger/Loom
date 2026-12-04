@@ -21,4 +21,12 @@ extension LoomFrameClock {
         view.displayLink(target: self, selector: #selector(step(_:)))
     }
 }
+
+extension LoomView {
+    func configurePagerFrameRate() {}
+}
+
+extension LoomLayerScrollMotion {
+    func syncTouchReleaseFrameRate() {}
+}
 #endif

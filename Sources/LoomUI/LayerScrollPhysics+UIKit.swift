@@ -12,15 +12,20 @@ public struct LoomTouchScrollConfiguration {
     public var usesScrollViewVelocityBlend: Bool
     public var releaseDrive: ReleaseDrive
     public var catchesMotionOnTouchDown: Bool
+    public var usesRecognizerRelativeTranslation: Bool
+    public var requestsMaximumRefreshRate: Bool
     public var shouldStopRelease: ((CGFloat) -> Bool)?
 
     public init(decelerationRate: UIScrollView.DecelerationRate = .normal, usesScrollViewVelocityBlend: Bool = false,
                 releaseDrive: ReleaseDrive = .layerKeyframes, catchesMotionOnTouchDown: Bool = false,
+                usesRecognizerRelativeTranslation: Bool = false, requestsMaximumRefreshRate: Bool = false,
                 shouldStopRelease: ((CGFloat) -> Bool)? = nil) {
         self.decelerationRate = decelerationRate
         self.usesScrollViewVelocityBlend = usesScrollViewVelocityBlend
         self.releaseDrive = releaseDrive
         self.catchesMotionOnTouchDown = catchesMotionOnTouchDown
+        self.usesRecognizerRelativeTranslation = usesRecognizerRelativeTranslation
+        self.requestsMaximumRefreshRate = requestsMaximumRefreshRate
         self.shouldStopRelease = shouldStopRelease
     }
 
@@ -35,6 +40,7 @@ struct LoomTouchScrollPanSample {
     let velocity: CGPoint
     let time: CFTimeInterval
     var scrollViewVelocity: CGPoint?
+    var recognizerTranslation: CGPoint?
     var replaysTouch = false
 }
 
@@ -83,6 +89,7 @@ extension LoomLayerScrollMotion {
         guard let view, let currentSample = view.touchScrollPanSample,
               let configuration = view.touchScrollConfiguration?(e) else { return false }
         let sample = phase == .began ? view.touchScrollPanStart ?? currentSample : currentSample
+        let translation = configuration.usesRecognizerRelativeTranslation ? sample.recognizerTranslation ?? sample.translation : sample.translation
         let velocity = configuration.usesScrollViewVelocityBlend ? sample.scrollViewVelocity ?? sample.velocity : sample.velocity
         view.touchScrollPanOwnsScroll = true
         if phase == .mayBegin || phase == .began || state.touchDrag == nil {
@@ -91,7 +98,7 @@ extension LoomLayerScrollMotion {
             trackpadElement = nil
             trackpadDirty = false
             if let layer = e.renderObject as? ScrollLayer, layer.hasResiduals || layer.revealFrom != nil {
-                view.scrollByUser(e, by: 0)
+                view.scrollByUser(e, by: 0, maximumRate: configuration.requestsMaximumRefreshRate ? view.maximumScrollRefreshRate : nil)
             }
             if !state.touchTrackingBegan {
                 beginTouchTracking(e, at: sample.time)
@@ -105,8 +112,8 @@ extension LoomLayerScrollMotion {
             setTracking(true, e, state)
         }
         if phase == .began || phase == .changed {
-            state.touchRelease.note(recognizerVelocity: velocity, translation: sample.translation)
-            if let y = state.touchDrag?.move(translation: sample.translation.y, displayed: e.scrollOffset.y,
+            state.touchRelease.note(recognizerVelocity: velocity, translation: translation)
+            if let y = state.touchDrag?.move(translation: translation.y, displayed: e.scrollOffset.y,
                                             maxY: e.maxScrollOffset, height: e.frame.height,
                                             bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false)) {
                 move(e, to: y)
@@ -144,13 +151,15 @@ extension LoomLayerScrollMotion {
         }
         let time = replayTime ?? glide.now?() ?? CACurrentMediaTime()
         let rate = configuration.rate
+        let maximumRate = configuration.requestsMaximumRefreshRate ? view.maximumScrollRefreshRate : nil
         let offset = e.scrollOffset.y
         #if DEBUG
         let signpost = LoomSignposts.begin("Loom.glide.plan", work: completed ? 1 : 0)
         #endif
         var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
                                  maxY: e.maxScrollOffset, clipHeight: e.frame.height, bounceTop: bounces(e, top: true),
-                                 bounceBottom: bounces(e, top: false), scale: layer.contentsScale, frames: glideFrames(at: time))
+                                 bounceBottom: bounces(e, top: false), scale: layer.contentsScale,
+                                 frames: glideFrames(at: time, maximumRate: maximumRate))
         if completed, let resolveTarget = view.targetForScrollRelease {
             let projection = LoomTouchProjection.target(offset: offset, velocity: velocity, lnRate: log(rate), vScale: scale)
             let projected = min(max(0, projection), e.maxScrollOffset)
@@ -178,7 +187,7 @@ extension LoomLayerScrollMotion {
             guard let view, let e else { return false }
             return view.touchScrollConfiguration?(e)?.releaseDrive == .displayLink
         } : nil
-        if !startGlide(plan, for: e, on: layer, continuesStepping: continuesStepping) {
+        if !startGlide(plan, for: e, on: layer, continuesStepping: continuesStepping, maximumRefreshRate: maximumRate) {
             move(e, to: plan.rest)
             state.touchRelease.resetStreakAfterDeceleration()
             scheduleLiveEnd(state, e)
@@ -206,7 +215,7 @@ extension LoomView {
         guard Thread.isMainThread, scroll.kind == .scroll, scroll.rendered, renderer.scrolls[ObjectIdentifier(scroll)] === scroll,
               timestamp.isFinite,
               translation.x.isFinite, translation.y.isFinite, velocity.x.isFinite, velocity.y.isFinite,
-              let configure = touchScrollConfiguration, configure(scroll) != nil else { return false }
+              let configuration = touchScrollConfiguration?(scroll) else { return false }
         let motion = layerScrollMotion
         switch phase {
         case .mayBegin:
@@ -222,7 +231,9 @@ extension LoomView {
             return false
         }
         let travel = CGPoint(x: translation.x - touchScrollHysteresis.x, y: translation.y - touchScrollHysteresis.y)
-        let sample = LoomTouchScrollPanSample(translation: travel, velocity: velocity, time: timestamp, replaysTouch: true)
+        let sample = LoomTouchScrollPanSample(translation: travel, velocity: velocity, time: timestamp,
+                                             recognizerTranslation: configuration.usesRecognizerRelativeTranslation ? translation : nil,
+                                             replaysTouch: true)
         touchScrollPanSample = sample
         if phase == .began { touchScrollPanStart = sample }
         defer {

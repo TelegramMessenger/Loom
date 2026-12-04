@@ -20,6 +20,72 @@ private final class HostedFollowRow: LoomHostedLayer {
 }
 
 final class MediaFollowsScrollTests: XCTestCase {
+    func testCoveredOverlayKeepsHostedMediaOnTheListTrack() throws {
+        let doc = try Document(data: LoomCompiler.compile(#"""
+        state skeleton = 0.0
+        ScrollView {
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    VStack {
+                        Rect().fill(.card).frame(width: 300, height: 400)
+                    }.opacity(skeleton).animation(duration: 0.25, curve: "easeInOut").id("skeleton")
+                }.frame(height: skeleton == 0 ? 0 : nil).fillWidth().hitThrough()
+                List(spacing: 0) {
+                    for row in range(0, 100) key row {
+                        Media("picture").frame(height: 40).fillWidth().id("media-\(row)")
+                    }
+                }.fillWidth().opacity(1).animation(duration: 0.25, curve: "easeInOut")
+            }.fillWidth()
+        }.frame(width: 300, height: 400).id("scroll")
+        """#).encoded())
+        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        view.media = { _, _ in FollowRow() }
+        view.mediaFollowsScroll = true
+        view.updatesNativeContentOnScroll = false
+        view.coalescesListScrollUpdates = false
+        view.runtime.rowHeightHint = { _, _ in 40 }
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        view.scroll(scroll, toOffset: 360, animated: false)
+        view.scroll(scroll, toOffset: 200, animated: false)
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let media = try XCTUnwrap(view.element(id: "media-8"))
+        let hosted = try XCTUnwrap(view.nativeView(for: media))
+        let mirror = try XCTUnwrap(layer.mirrorDocument)
+        XCTAssertTrue(hosted.superview === mirror)
+
+        func step(expectRender: Bool) {
+            let renders = view.renderer.renders
+            let before = hosted.convert(hosted.bounds, to: view)
+            let offset = scroll.scrollOffset.y
+            view.scrollByUser(scroll, by: 1)
+            XCTAssertEqual(scroll.scrollOffset.y, offset + 1)
+            XCTAssertEqual(view.renderer.renders - renders, expectRender ? 1 : 0)
+            XCTAssertEqual(mirror.frame.origin, layer.content.position)
+            XCTAssertEqual(hosted.convert(hosted.bounds, to: view).minY, before.minY - 1, accuracy: 0.01)
+            XCTAssertTrue(view.nativeView(for: media) === hosted)
+        }
+
+        XCTAssertFalse(view.allowsCoveredListInLayoutOverlay)
+        step(expectRender: true)
+        view.allowsCoveredListInLayoutOverlay = true
+        step(expectRender: false)
+
+        let skeleton = try XCTUnwrap(view.element(id: "skeleton"))
+        let fading = try XCTUnwrap(skeleton.renderObject as? CALayer)
+        let exit = CABasicAnimation(keyPath: "opacity")
+        exit.fromValue = 1
+        exit.toValue = 0
+        exit.duration = 10
+        fading.add(exit, forKey: "test.fade")
+        step(expectRender: true)
+        fading.removeAnimation(forKey: "test.fade")
+
+        view.runtime.set("skeleton", .double(1))
+        view.updateNow()
+        step(expectRender: true)
+    }
+
     private var windows: [NSWindow] = []
 
     override func tearDown() {

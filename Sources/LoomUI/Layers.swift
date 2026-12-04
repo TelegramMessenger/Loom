@@ -2594,9 +2594,10 @@ final class ScrollLayer: LoomLayer {
         trail = (t.lowerBound + dy)...(t.upperBound + dy)
     }
 
-    func addResidual(y: CGFloat, curve: LoomCurve, offset: CGFloat, counter: Bool = true) {
+    func addResidual(y: CGFloat, curve: LoomCurve, offset: CGFloat, counter: Bool = true, maximumRate: Float? = nil) {
         guard y != 0 else { return }
         let a = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: y)), to: NSValue(point: .zero), additive: true)
+        if #available(macOS 12.0, *), let maximumRate { a.preferredFrameRateRange = LoomFrameClock.steadyRange(maximumRate) }
         addResidual(a, from: offset - y, to: offset, counter: counter)
     }
 

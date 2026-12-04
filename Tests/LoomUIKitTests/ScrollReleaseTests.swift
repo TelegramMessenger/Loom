@@ -3,7 +3,7 @@ import LoomCore
 import LoomPlatform
 import UIKit
 import XCTest
-@testable import LoomUI
+@_spi(LoomBench) @testable import LoomUI
 
 final class ScrollReleaseTests: XCTestCase {
     private static let document = """
@@ -699,6 +699,170 @@ final class ScrollReleaseTests: XCTestCase {
         pan.travel.y = -20
         host.view.panned(pan)
         XCTAssertEqual(scroll.scrollOffset.y, 124)
+    }
+
+    func testRecognizerRelativeDragExcludesRawTravelBeforeRecognition() throws {
+        for preRecognition in [CGFloat(16), 96] {
+            for optedIn in [false, true] {
+                let host = try LoomHost(Self.document)
+                let view = host.view
+                let scroll = try XCTUnwrap(view.element(id: "list"))
+                view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(usesRecognizerRelativeTranslation: optedIn) }
+                view.scroll(scroll, toOffset: 100, animated: false)
+                let origin = CGPoint(x: 150, y: 200)
+                let pan = ScriptedPan()
+                pan.physicalOrigin = origin
+                pan.start = view.convert(CGPoint(x: origin.x, y: origin.y - preRecognition), to: nil)
+                pan.state = .began
+                pan.travel.y = -5
+                view.panned(pan)
+                let first = optedIn ? 105 : 95 + preRecognition
+                XCTAssertEqual(scroll.scrollOffset.y, first)
+                pan.state = .changed
+                pan.start.y += pan.travel.y
+                pan.travel.y = -20
+                view.panned(pan)
+                XCTAssertEqual(scroll.scrollOffset.y, first + 20)
+                pan.state = .cancelled
+                view.panned(pan)
+
+                if optedIn {
+                    view.scroll(scroll, toOffset: 100, animated: false)
+                    let time = CACurrentMediaTime()
+                    XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: CGPoint(x: 0, y: -5),
+                                                        timestamp: time, velocity: .zero))
+                    XCTAssertEqual(scroll.scrollOffset.y, first)
+                    XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .changed, translation: CGPoint(x: 0, y: -25),
+                                                        timestamp: time + 0.02, velocity: .zero))
+                    XCTAssertEqual(scroll.scrollOffset.y, first + 20)
+                }
+            }
+        }
+    }
+
+    func testDeferredRevealKeepsTranslationFromRecognizerBegin() throws {
+        let host = try LoomHost("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(width: 300, height: 80).fill(.card).id("row")
+                    .reveal(style: "itemList", trailing: [["id": "pin", "title": "Pin"]]) { }
+                Rect().frame(width: 300, height: 1200)
+            }
+        }.frame(width: 300, height: 400).id("list")
+        """)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let row = try host.frame(of: "row")
+        let origin = CGPoint(x: row.midX, y: row.midY)
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(usesRecognizerRelativeTranslation: true) }
+        let pan = ScriptedPan()
+        pan.physicalOrigin = origin
+        pan.start = view.convert(CGPoint(x: origin.x, y: origin.y - 3), to: nil)
+        pan.state = .began
+        pan.travel.y = -3
+        view.panned(pan)
+        XCTAssertNotNil(view.pendingTouchRevealPan)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        pan.state = .changed
+        pan.travel.y = -9
+        view.panned(pan)
+        XCTAssertNil(view.pendingTouchRevealPan)
+        XCTAssertNil(view.revealSession)
+        XCTAssertEqual(scroll.scrollOffset.y, 9)
+        pan.start.y += pan.travel.y
+        pan.travel.y = -10
+        view.panned(pan)
+        XCTAssertEqual(scroll.scrollOffset.y, 19)
+    }
+
+    func testMaximumRefreshRateForReleaseRetargetAndSteppedHandoff() throws {
+        let host = try LoomHost(Self.document)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        let fixed = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        var now = CACurrentMediaTime()
+        motion.glide.now = { now }
+        view.scrollRefreshRateOverride = 120
+        XCTAssertNil(LoomFrameClock.fixedMaximumRate(60))
+        XCTAssertNil(LoomFrameClock.fixedMaximumRate(61))
+        XCTAssertEqual(LoomFrameClock.fixedMaximumRate(90), 90)
+        var drive = LoomTouchScrollConfiguration.ReleaseDrive.layerKeyframes
+        var optsIn = false
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(releaseDrive: drive, requestsMaximumRefreshRate: optsIn) }
+        func issuedRange() throws -> CAFrameRateRange {
+            try XCTUnwrap(layer.content.animation(forKey: LoomView.glideAnimationKey)).preferredFrameRateRange
+        }
+        _ = try XCTUnwrap(performRelease(host, scroll, offset: 150, velocity: 950))
+        XCTAssertNotEqual(try issuedRange(), fixed)
+        motion.stopGlide(touching: true)
+        optsIn = true
+        let flight = try XCTUnwrap(performRelease(host, scroll, offset: scroll.maxScrollOffset - 120, velocity: 1500))
+        XCTAssertEqual(flight.frames.period, 1 / 120, accuracy: 1e-9)
+        XCTAssertEqual(try issuedRange(), fixed)
+        let issues = view.glideIssues
+        view.scrollBounces = false
+        now += 0.01
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertGreaterThan(view.glideIssues, issues)
+        XCTAssertEqual(try issuedRange(), fixed)
+        motion.stopGlide(touching: true)
+
+        drive = .displayLink
+        _ = try XCTUnwrap(performRelease(host, scroll, offset: 120, velocity: 950))
+        XCTAssertNil(layer.content.animation(forKey: LoomView.glideAnimationKey))
+        XCTAssertEqual(view.frameClock?.frameRateRange, fixed)
+        drive = .layerKeyframes
+        now += 0.02
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(try issuedRange(), fixed)
+        XCTAssertNil(view.frameClock?.maximumReleaseRate)
+        motion.stopGlide(touching: true)
+
+        view.scroll(scroll, toOffset: 0, animated: false)
+        layer.addResidual(y: 20, curve: LoomCurve(kind: .timing("linear"), duration: 10, delay: 0), offset: 0)
+        let pan = ScriptedPan()
+        pan.start = view.convert(CGPoint(x: 150, y: 200), to: nil)
+        pan.state = .began
+        view.panned(pan)
+        let brakeKey = try XCTUnwrap(layer.content.animationKeys()?.first { $0.hasPrefix(ScrollLayer.residualPrefix) })
+        XCTAssertEqual(layer.content.animation(forKey: brakeKey)?.preferredFrameRateRange, fixed)
+    }
+
+    func testMaximumRefreshRateIsOptInForPagerSettle() throws {
+        let fixed = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        for optedIn in [false, true] {
+            let host = try LoomHost("""
+            state page = 0
+            Pager(selection: $page) {
+                Rect().fill(.card).frame(width: 300, height: 400)
+                Rect().fill(.background).frame(width: 300, height: 400)
+            }.frame(width: 300, height: 400).id("pages")
+            """)
+            let view = host.view
+            let pager = try XCTUnwrap(view.element(id: "pages"))
+            let layer = try XCTUnwrap(pager.renderObject as? ScrollLayer)
+            view.scrollRefreshRateOverride = 120
+            if optedIn { view.pagerRequestsMaximumRefreshRate = { $0 === pager } }
+            let pan = ScriptedPan()
+            pan.start = view.convert(CGPoint(x: 150, y: 100), to: nil)
+            let direction: CGFloat = LoomNavigationView.isScrollInverted ? -1 : 1
+            pan.state = .began
+            pan.travel.x = direction * 18
+            view.panned(pan)
+            pan.state = .changed
+            for distance in [CGFloat(66), 54] {
+                pan.travel.x = direction * distance
+                view.panned(pan)
+            }
+            XCTAssertGreaterThan(pager.scrollOffset.x, 0)
+            pan.state = .ended
+            pan.travel = .zero
+            view.panned(pan)
+            let settle = try XCTUnwrap(layer.content.animation(forKey: LoomView.revealKey))
+            XCTAssertEqual(settle.preferredFrameRateRange == fixed, optedIn)
+        }
     }
 
     func testVerticalPanMovesAtRecognitionWithoutCountingHysteresisTwice() throws {

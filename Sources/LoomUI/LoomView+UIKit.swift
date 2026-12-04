@@ -850,15 +850,19 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let time = touchVelocity == nil ? ProcessInfo.processInfo.systemUptime : layerScroll?.glide.now?() ?? ProcessInfo.processInfo.systemUptime
         if let touchVelocity {
             if phase == .began {
+                touchRecognizerTranslation = .zero
                 touchScrollTranslation = CGPoint(x: initialTravel.x - translation.x, y: initialTravel.y - translation.y)
                 touchScrollHysteresis = CGPoint(x: copysign(min(abs(initialTravel.x), 10), initialTravel.x),
                                                 y: copysign(min(abs(initialTravel.y), 10), initialTravel.y))
             }
             touchScrollTranslation.x += translation.x
             touchScrollTranslation.y += translation.y
+            touchRecognizerTranslation.x += translation.x
+            touchRecognizerTranslation.y += translation.y
             let travel = CGPoint(x: touchScrollTranslation.x - touchScrollHysteresis.x, y: touchScrollTranslation.y - touchScrollHysteresis.y)
             let sampled = phase == .ended && touchVelocity == .zero ? nil : recognizer?.sampledVelocity
-            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time, scrollViewVelocity: sampled)
+            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time,
+                                                 scrollViewVelocity: sampled, recognizerTranslation: touchRecognizerTranslation)
             touchScrollPanSample = sample
             if phase == .began { touchScrollPanStart = sample }
         }

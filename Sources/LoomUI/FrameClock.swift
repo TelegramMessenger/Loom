@@ -36,6 +36,10 @@ final class LoomFrameClock: NSObject {
     private(set) var frameTarget: CFTimeInterval = 0
     private(set) var framePeriod: CFTimeInterval = 0
 
+    var maximumReleaseRate: Float? {
+        didSet { if maximumReleaseRate != oldValue { refresh() } }
+    }
+
     init(view: LoomPlatformView) {
         self.view = view
     }
@@ -145,6 +149,7 @@ final class LoomFrameClock: NSObject {
     }
 
     private var pacedRate: Float? {
+        guard maximumReleaseRate == nil else { return nil }
         let k = divisor
         guard k > 1 else { return nil }
         let rate = topRate / Float(k)
@@ -165,6 +170,7 @@ final class LoomFrameClock: NSObject {
 
     @available(macOS 12.0, *)
     var frameRateRange: CAFrameRateRange {
+        if let maximumReleaseRate { return LoomFrameClock.steadyRange(maximumReleaseRate) }
         let paced = pacedRate
         if wantsFast {
             if let paced { return LoomFrameClock.steadyRange(paced) }
@@ -184,7 +190,7 @@ final class LoomFrameClock: NSObject {
         nativeRate = topRate
         let paced = pacedRate
         rateDivisor = paced == nil ? 1 : divisor
-        paces = LoomFramePacing.mode == .auto && screenRate >= LoomFramePacing.pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
+        paces = maximumReleaseRate == nil && LoomFramePacing.mode == .auto && screenRate >= LoomFramePacing.pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
         if #available(macOS 14.0, *), let link = link as? CADisplayLink {
             let range = frameRateRange
             if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
