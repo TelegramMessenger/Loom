@@ -15,7 +15,6 @@ extension UIColor {
     package static var secondaryLabelColor: UIColor { .secondaryLabel }
     package static var linkColor: UIColor { .link }
     package static var selectedTextBackgroundColor: UIColor { UIColor.systemBlue.withAlphaComponent(0.3) }
-    package static var controlAccentColor: UIColor { .systemBlue }
 
     package var alphaComponent: CGFloat { cgColor.alpha }
 }
