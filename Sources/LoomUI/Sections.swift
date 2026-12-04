@@ -18,6 +18,7 @@ public final class LoomSectionView: LoomPlatformView {
     var monitor: Any?
     #else
     var pagingPan: UIPanGestureRecognizer?
+    var pagingStart = CGPoint.zero
     #endif
 
     public init(frame: CGRect, pages: [LoomPlatformView], selected: Int = 0) {

@@ -65,6 +65,26 @@ final class SectionPagingTests: XCTestCase {
         section.removeFromSuperview()
     }
 
+    func testASwipeThatLeavesThePageableRegionBeforeItIsRecognisedStillPages() throws {
+        let (section, pan) = try sections(selected: 0)
+        var asked: [CGPoint] = []
+        section.canPage = { point in
+            asked.append(point)
+            return point.x >= 100
+        }
+        pan.start = CGPoint(x: 110, y: 100)
+        pan.travel = CGPoint(x: -20, y: 0)
+        pan.speed = CGPoint(x: -400, y: 0)
+        XCTAssertTrue(section.gestureRecognizerShouldBegin(pan))
+        step(section, pan, travel: CGPoint(x: -20, y: 0), .began)
+        XCTAssertEqual(section.pages[1].superview, section)
+        step(section, pan, travel: CGPoint(x: -140, y: 0), .changed)
+        step(section, pan, travel: .zero, .ended)
+        XCTAssertTrue(asked.allSatisfy { $0 == CGPoint(x: 110, y: 100) })
+        XCTAssertGreaterThan(asked.count, 1)
+        section.removeFromSuperview()
+    }
+
     func testAPanBeginsTowardsItsTranslationWhenTheFingerReversesBeforeItIsRecognised() throws {
         for inverted in [false, true] {
             LoomNavigationView.scrollInverted = { inverted }

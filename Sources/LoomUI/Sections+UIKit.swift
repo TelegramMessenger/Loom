@@ -44,9 +44,13 @@ extension LoomSectionView {
 
     @objc func handlePagingPan(_ pan: UIPanGestureRecognizer) {
         let delta = pan.translation(in: self)
+        if pan.state == .began {
+            let location = pan.location(in: self)
+            pagingStart = convert(CGPoint(x: location.x - delta.x, y: location.y - delta.y), to: nil)
+        }
         pan.setTranslation(.zero, in: self)
         let scrollingDeltaX = LoomNavigationView.isScrollInverted ? delta.x : -delta.x
-        handleScrollEvent(LoomInputEvent(type: .scrollWheel, locationInWindow: pan.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pan.state.loomPhase, scrollingDeltaX: scrollingDeltaX, scrollingDeltaY: delta.y))
+        handleScrollEvent(LoomInputEvent(type: .scrollWheel, locationInWindow: pagingStart, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pan.state.loomPhase, scrollingDeltaX: scrollingDeltaX, scrollingDeltaY: delta.y))
     }
 }
 #endif
