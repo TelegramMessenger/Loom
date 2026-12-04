@@ -59,52 +59,6 @@ public struct LoomMenuEntry {
     }
 }
 
-public enum LoomMenuNavigation {
-    public static func next(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        guard let selected else { return entries.firstIndex(where: { $0.selectable }) }
-        var i = selected + 1
-        while i < entries.count {
-            if entries[i].selectable { return i }
-            i += 1
-        }
-        return selected
-    }
-
-    public static func previous(_ entries: [LoomMenuEntry], from selected: Int?) -> Int? {
-        guard let selected else { return entries.lastIndex(where: { $0.selectable }) }
-        var i = selected - 1
-        while i >= 0 {
-            if entries[i].selectable { return i }
-            i -= 1
-        }
-        return selected
-    }
-
-    public static func search(_ entries: [LoomMenuEntry], query: String) -> Int? {
-        let query = query.lowercased()
-        return entries.firstIndex(where: { $0.selectable && $0.searchable.hasPrefix(query) })
-    }
-
-    public static func keyEquivalent(_ entries: [LoomMenuEntry], key: String) -> Int? {
-        entries.lastIndex(where: { $0.selectable && $0.key == key })
-    }
-
-    public static func keyEquivalent(for event: LoomInputEvent) -> String? {
-        guard event.modifierFlags.contains(.command) else { return nil }
-        switch event.keyCode {
-        case 1: return "⌘S"
-        case 8: return "⌘C"
-        case 15: return "⌘R"
-        case 14: return "⌘E"
-        default: return nil
-        }
-    }
-
-    public static func typed(_ event: LoomInputEvent) -> String {
-        (event.characters ?? "").trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-    }
-}
-
 extension LoomMenuPresenter {
     struct Weak {
         weak var presenter: LoomMenuPresenter?
