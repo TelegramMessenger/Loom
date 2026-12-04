@@ -718,8 +718,11 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func reshapeField(_ field: LoomFieldView, multiline: Bool, id: ObjectIdentifier) -> LoomFieldView {
-        guard fallbackSecrets[id] == nil else { return field }
         let replacement: LoomFieldView = multiline ? makeEditor() : makeField()
+        if let secret = fallbackSecrets[id] {
+            replacement.stringValue = field.stringValue
+            secret.field = replacement
+        }
         field.removeFromSuperview()
         retire(fields.updateValue(replacement, forKey: id))
         return replacement

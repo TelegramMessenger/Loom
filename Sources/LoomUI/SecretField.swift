@@ -96,7 +96,7 @@ extension LoomView {
 }
 
 final class LoomFieldSecretInput: LoomSecretInput {
-    let field: LoomFieldView
+    var field: LoomFieldView
     private weak var owner: LoomView?
     private weak var element: Element?
     var onSubmit: ((String) -> Void)?
