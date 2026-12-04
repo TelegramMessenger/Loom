@@ -7,10 +7,8 @@ public final class LoomInputEvent {
         case leftMouseDragged
         case leftMouseUp
         case rightMouseDown
-        case mouseMoved
         case scrollWheel
         case magnify
-        case smartMagnify
         case rotate
         case keyDown
         case keyUp
