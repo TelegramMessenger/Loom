@@ -34,7 +34,7 @@ enum LoomMaterialTemplates {
     static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw }
 
     static func find(_ l: CALayer) -> CALayer? {
-        if NSStringFromClass(type(of: l)).hasSuffix("CABackdropLayer") { return l }
+        if isBackdrop(l) { return l }
         for s in l.sublayers ?? [] { if let f = find(s) { return f } }
         return nil
     }

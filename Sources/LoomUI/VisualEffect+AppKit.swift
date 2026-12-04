@@ -42,6 +42,10 @@ extension LoomMaterialTemplates {
         return body(layer)
     }
 
+    static func isBackdrop(_ l: CALayer) -> Bool {
+        NSStringFromClass(type(of: l)) == "CABackdropLayer"
+    }
+
     static func template(_ key: LoomMaterialKey, in layer: CALayer) -> CALayer? {
         if key.inactive {
             guard let group = layer.sublayers?.first, let flat = group.sublayers?.filter({ type(of: $0) == CALayer.self }), !flat.isEmpty else { return nil }
