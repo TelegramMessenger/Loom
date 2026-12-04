@@ -61,10 +61,12 @@ final class ScriptedPan: LoomScrollPanGestureRecognizer {
     var speed = CGPoint.zero
     var physicalOrigin: CGPoint?
     var scrollViewSpeed: CGPoint?
+    var itemListSpeed: CGFloat = 0
     var scripted = UIGestureRecognizer.State.possible
 
     override var touchOrigin: CGPoint? { physicalOrigin }
     override var sampledVelocity: CGPoint? { scrollViewSpeed }
+    override var itemListRevealVelocity: CGFloat { itemListSpeed }
 
     override var state: UIGestureRecognizer.State {
         get { scripted }

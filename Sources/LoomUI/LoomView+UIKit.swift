@@ -7,15 +7,25 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     private var recordedOrigin: CGPoint?
     private weak var sampledTouch: UITouch?
     private var touchVelocity: LoomTouchPanVelocity?
+    private var revealVelocity: LoomItemListRevealVelocity?
 
     var touchOrigin: CGPoint? { recordedOrigin }
     var sampledVelocity: CGPoint? { touchVelocity?.value }
+    var itemListRevealVelocity: CGFloat { revealVelocity?.value ?? 0 }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let view = view as? LoomView, view.revealPanClaimsDescendants || view.touchScrollConfiguration != nil,
-           recordedOrigin == nil, touches.count == 1, let touch = touches.first {
+        if let view = view as? LoomView, recordedOrigin == nil, touches.count == 1, let touch = touches.first {
             let origin = touch.location(in: view)
+            let itemList = view.itemListReveal(at: origin)
+            guard view.revealPanClaimsDescendants || view.touchScrollConfiguration != nil || itemList else {
+                super.touchesBegan(touches, with: event)
+                return
+            }
             recordedOrigin = origin
+            if itemList {
+                sampledTouch = touch
+                revealVelocity = LoomItemListRevealVelocity(x: origin.x, time: touch.timestamp)
+            }
             if let configuration = view.touchScrollConfiguration,
                let scroll = view.layerScrollTarget(at: origin, bouncing: view.scrollBounces),
                configuration(scroll)?.usesScrollViewVelocityBlend == true {
@@ -25,6 +35,7 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
         } else {
             sampledTouch = nil
             touchVelocity = nil
+            revealVelocity = nil
         }
         super.touchesBegan(touches, with: event)
     }
@@ -32,6 +43,11 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = sampledTouch, touches.contains(touch) {
             touchVelocity?.move(to: touch.location(in: view), at: event.timestamp)
+            if revealVelocity != nil {
+                for point in event.coalescedTouches(for: touch) ?? [touch] {
+                    revealVelocity?.sample(x: point.location(in: view).x, time: point.timestamp)
+                }
+            }
         }
         super.touchesMoved(touches, with: event)
     }
@@ -40,6 +56,7 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
         recordedOrigin = nil
         sampledTouch = nil
         touchVelocity = nil
+        revealVelocity = nil
         super.reset()
     }
 }
@@ -365,6 +382,28 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         activeTouch = nil
     }
 
+    func cancelItemListRevealPress(on row: Element, at p: CGPoint) {
+        func belongsToRow(_ candidate: Element?) -> Bool {
+            var element = candidate
+            while let current = element {
+                if current === row { return true }
+                element = current.parent
+            }
+            return false
+        }
+        let pressedLayer = belongsToRow(pressed) ? pressed?.renderObject as? CALayer : nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if activeTouch != nil || heldPress != nil {
+            cancelTouchPressForPan(at: p)
+        } else if belongsToRow(pressed) || belongsToRow(pressElement) {
+            touchPressCancelled(at: p)
+        }
+        pressedLayer?.removeAnimation(forKey: "backgroundColor")
+        if row.style.pressColor != nil { (row.renderObject as? CALayer)?.removeAnimation(forKey: "backgroundColor") }
+        CATransaction.commit()
+    }
+
     func cancelImmediatePressForScroll() {
         guard touchPressDelay <= 0, let activeTouch else { return }
         cancelTouchPressForPan(at: activeTouch.location(in: self))
@@ -567,7 +606,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let recordedOrigin = phase == .began ? recognizer?.touchOrigin : nil
         var origin: CGPoint?
         var initialTravel = translation
-        if phase == .began, recordedOrigin != nil || touchVelocity != nil || revealPanClaimsDescendants {
+        if phase == .began, recordedOrigin != nil || touchVelocity != nil || revealPanClaimsDescendants || abs(translation.x) > abs(translation.y) {
             let position = pan.location(in: self)
             if let recordedOrigin {
                 origin = recordedOrigin
@@ -576,7 +615,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
                 origin = CGPoint(x: position.x - translation.x, y: position.y - translation.y)
             }
         }
-        let revealStart = revealPanClaimsDescendants ? origin : nil
+        let itemListPan = abs(initialTravel.x) > abs(initialTravel.y) && origin.map { itemListReveal(at: $0) } == true
+        let revealStart = (revealPanClaimsDescendants || itemListPan) ? origin : nil
         if let revealStart, abs(initialTravel.x) > abs(initialTravel.y),
            revealPanYields(at: revealStart, horizontalTravel: initialTravel.x) {
             touchRevealYieldsPan = true

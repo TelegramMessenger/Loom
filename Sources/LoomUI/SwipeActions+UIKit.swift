@@ -2,6 +2,12 @@
 import LoomPlatform
 import LoomCore
 
+extension LoomSwipeMetrics {
+    static func itemListCaptionLineHeight(_ font: LoomFont) -> CGFloat {
+        font.lineHeight
+    }
+}
+
 public enum LoomRevealSide {
     case leading
     case trailing
@@ -9,9 +15,58 @@ public enum LoomRevealSide {
 
 struct LoomTouchRevealPan {
     weak var session: LoomSwipeSession?
+    var itemListTravel: LoomItemListRevealTravel?
+}
+
+struct LoomItemListRevealVelocity {
+    private var samples: [(time: TimeInterval, x: CGFloat)]
+    private(set) var value: CGFloat = 0
+
+    init(x: CGFloat, time: TimeInterval) {
+        samples = [(time, x)]
+    }
+
+    mutating func sample(x: CGFloat, time: TimeInterval) {
+        samples.append((time, x))
+        samples.removeAll { time - $0.time > 0.08 }
+        guard samples.count > 1 else { return }
+        let first = samples[0].time
+        let count = Double(samples.count)
+        let meanTime = samples.reduce(0) { $0 + ($1.time - first) } / count
+        let meanX = samples.reduce(0) { $0 + Double($1.x) } / count
+        var covariance = 0.0
+        var variance = 0.0
+        for sample in samples {
+            let dt = sample.time - first - meanTime
+            covariance += dt * (Double(sample.x) - meanX)
+            variance += dt * dt
+        }
+        if variance > 0.000001 { value = CGFloat(covariance / variance) }
+    }
+}
+
+struct LoomItemListRevealTravel {
+    private let hysteresis: CGFloat
+    private var travel: CGFloat = 0
+    private(set) var crossed = false
+
+    init(direction: CGFloat) {
+        hysteresis = copysign(25, direction)
+    }
+
+    mutating func move(by delta: CGFloat) -> CGFloat {
+        travel += delta
+        if travel * hysteresis >= hysteresis * hysteresis { crossed = true }
+        return crossed ? travel - hysteresis : 0
+    }
 }
 
 extension LoomView {
+    func itemListReveal(at point: CGPoint) -> Bool {
+        guard let row = revealElement(at: point), case let .record(options) = row.style.reveal else { return false }
+        return options["style"]?.asString == "itemList"
+    }
+
     func revealPanYields(at start: CGPoint, horizontalTravel: CGFloat) -> Bool {
         guard revealElement(at: start) != nil else { return false }
         if runtime.hasPagers, let pager = pager(at: start) {
@@ -35,15 +90,38 @@ extension LoomView {
             pendingReveal = nil
             revealWheelGesture = .idle
             revealWheelCandidate = nil
-            cancelTouchPressForPan(at: start)
-            touchRevealPan = LoomTouchRevealPan(session: session)
+            if session.style.itemList {
+                cancelItemListRevealPress(on: row, at: start)
+                let delta = revealHorizontalDelta(translation.x)
+                var travel = LoomItemListRevealTravel(direction: delta)
+                let distance = travel.move(by: delta)
+                touchRevealPan = LoomTouchRevealPan(session: session, itemListTravel: travel)
+                if travel.crossed { updateItemListReveal(session, translation: distance, pan: pan) }
+            } else {
+                cancelTouchPressForPan(at: start)
+                touchRevealPan = LoomTouchRevealPan(session: session)
+            }
             onClaimedRevealScroll?(event)
             return true
         }
-        guard let ownership = touchRevealPan else { return false }
+        guard var ownership = touchRevealPan else { return false }
         let ended = event.phase == .ended || event.phase == .cancelled
         if ended { touchRevealPan = nil }
         guard let session = ownership.session, session === revealSession, session.tracking else { return true }
+        if var travel = ownership.itemListTravel {
+            let cancelled = event.phase == .cancelled
+            let distance = travel.move(by: cancelled ? 0 : revealHorizontalDelta(translation.x))
+            if ended {
+                let velocity = itemListRevealVelocity(pan)
+                endReveal(translation: distance, velocity: travel.crossed ? velocity : 0, cancelled: cancelled || !travel.crossed)
+            } else if event.phase == .changed {
+                ownership.itemListTravel = travel
+                touchRevealPan = ownership
+                if travel.crossed { updateItemListReveal(session, translation: distance, pan: pan) }
+                onClaimedRevealScroll?(event)
+            }
+            return true
+        }
         let velocity = revealHorizontalDelta(pan.velocity(in: self).x)
         if ended {
             let cancelled = event.phase == .cancelled
@@ -54,6 +132,18 @@ extension LoomView {
             onClaimedRevealScroll?(event)
         }
         return true
+    }
+
+    private func updateItemListReveal(_ session: LoomSwipeSession, translation: CGFloat, pan: UIPanGestureRecognizer) {
+        guard let row = session.element else { return }
+        let bounds = rect(of: row)
+        let x = pan.location(in: self).x
+        let edgeDistance = session.direction < 0 ? x - bounds.minX : bounds.maxX - x
+        updateReveal(translation: translation, velocity: itemListRevealVelocity(pan), distanceFromCommitEdge: edgeDistance)
+    }
+
+    private func itemListRevealVelocity(_ pan: UIPanGestureRecognizer) -> CGFloat {
+        revealHorizontalDelta((pan as? LoomScrollPanGestureRecognizer)?.itemListRevealVelocity ?? 0)
     }
 
     @discardableResult

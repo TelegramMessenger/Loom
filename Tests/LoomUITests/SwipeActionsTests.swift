@@ -52,7 +52,117 @@ final class SwipeActionsTests: XCTestCase {
         let props = doc.nodes.flatMap { $0.props.map(\.key) }
         XCTAssertTrue(props.contains(.reveal))
         XCTAssertTrue(props.contains(.onReveal))
-        XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }")) { error in
+            let message = "reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, "
+                + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin: and an action block"
+            XCTAssertTrue(String(describing: error).contains(message))
+        }
+    }
+
+    func testItemListPillUsesExplicitGeometryFontAndTrailingSafeInset() throws {
+        let (view, window, _) = try make(source: """
+        Rect().fill(.card).frame(width: 400, height: 62).id("row")
+            .reveal(style: "itemList", trailingInset: 12, pillMinWidth: 60, pillHeight: 32, pillFontSize: 15,
+                pillCornerRadius: 14, pillMargin: 10, trailing: [["id": "delete", "title": "Delete"]]) { }
+        """)
+        defer { window.close() }
+        let row = try XCTUnwrap(view.element(id: "row"))
+        XCTAssertTrue(view.beginReveal(row, direction: -1))
+        let session = try XCTUnwrap(view.revealSession)
+        let button = try XCTUnwrap(session.buttons.first)
+        let font = NSFont.systemFont(ofSize: 15, weight: .regular)
+        let expected = LoomSwipeButton.titleImage("Delete", font: font, color: button.option.iconColor, scale: session.scale).1
+        XCTAssertEqual(button.titleSize, expected)
+        let width = max(60, ceil(expected.width + 16))
+        XCTAssertEqual(session.motion.parameters.openDistance, Double(width + 32))
+        view.updateReveal(translation: -110, velocity: 0)
+        let frame = session.frame(session.motion)
+        let pill = try XCTUnwrap(frame.buttons.first)
+        XCTAssertEqual(pill.background.size, CGSize(width: width, height: 32))
+        XCTAssertEqual(pill.radius, 14)
+        XCTAssertEqual(frame.strip.maxX - (frame.strip.minX + pill.slot.minX + pill.background.maxX), 22, accuracy: 0.5)
+    }
+
+    func testItemListMotionSettlesTheMeasuredOpenAndCloseDistances() {
+        var motion = LoomSwipeMotion()
+        motion.configure(LoomSwipeParameters(width: 402, buttonWidth: 60, count: 1, isDestructive: true, itemList: true))
+        motion.begin()
+        motion.change(translation: 110, velocity: 540, distanceFromCommitEdge: 250)
+        XCTAssertEqual(motion.body.value, 110)
+        XCTAssertEqual(motion.buttonGeometry.first?.width, 60)
+        XCTAssertFalse(motion.end(translation: 110, velocity: 540, cancelled: false))
+        for _ in 0..<48 { motion.advance(by: 1.0 / 120) }
+        XCTAssertEqual(motion.body.value, 80, accuracy: 1.3)
+        motion.settle(to: motion.parameters.openDistance, velocity: 0, animated: false)
+
+        motion.begin()
+        motion.change(translation: -110, velocity: -450, distanceFromCommitEdge: 385)
+        XCTAssertEqual(motion.body.value, -pow(30, 0.7), accuracy: 1e-9)
+        XCTAssertEqual(motion.buttonGeometry.first?.width, 60)
+        XCTAssertFalse(motion.end(translation: -110, velocity: -450, cancelled: false))
+        var peak = -motion.body.value
+        var returnedAt: Double?
+        for frame in 1...90 {
+            motion.advance(by: 1.0 / 120)
+            peak = max(peak, -motion.body.value)
+            if returnedAt == nil, abs(motion.body.value) <= 1 {
+                returnedAt = Double(frame) / 120
+                XCTAssertNotEqual(motion.body.value, 0)
+            }
+        }
+        XCTAssertEqual(peak, 10, accuracy: 1)
+        XCTAssertEqual(returnedAt ?? .infinity, 0.35, accuracy: 0.04)
+    }
+
+    func testItemListIconCaptionKeepsThePillGeometryAndFadesDuringFullSwipe() throws {
+        for height in [58, 98] {
+            let (view, window, box) = try make(source: """
+            VStack(spacing: 0) {
+                Rect().fill(.card).frame(width: 400, height: \(height)).id("row")
+                    .reveal(style: "itemList", trailing: [["id": "hide", "title": "A long localized caption", "icon": "thumb",
+                        "color": "#334455", "iconColor": "#eeddaa", "textColor": "#667788"]]) { emit("picked", action) }
+            }
+            """)
+            defer { window.close() }
+            var cap: CGFloat?
+            var foreground: CGColor?
+            view.makeRevealIcon = { _, color, maxSide, _ in
+                cap = maxSide
+                foreground = color
+                return LoomRevealIcon(layer: CALayer(), size: CGSize(width: 22, height: 22), verticalOffset: 0, setPlaying: { _ in })
+            }
+            let row = try XCTUnwrap(view.element(id: "row"))
+            XCTAssertTrue(view.beginReveal(row, direction: -1))
+            let session = try XCTUnwrap(view.revealSession)
+            let button = try XCTUnwrap(session.buttons.first)
+            XCTAssertEqual(session.size.height, CGFloat(height))
+            let compact = height == 58
+            let shape = compact ? CGSize(width: 60, height: 32) : CGSize(width: 50, height: 50)
+            let width: CGFloat = compact ? 70 : 60
+            XCTAssertEqual(cap, compact ? 24 : 40)
+            XCTAssertEqual(foreground, button.option.iconColor)
+            XCTAssertEqual(button.background.backgroundColor, button.option.color)
+            XCTAssertEqual(button.titleSize, LoomSwipeButton.titleImage(button.option.title,
+                font: NSFont.systemFont(ofSize: 11, weight: .regular), color: button.option.textColor, scale: session.scale, maxWidth: width).1)
+            XCTAssertLessThanOrEqual(button.titleSize.width, width)
+            XCTAssertEqual(session.metrics.expandedIconInset, compact ? 16 : 20)
+            XCTAssertEqual(session.motion.parameters.openDistance, Double(shape.width + 20))
+
+            view.updateReveal(translation: -290, velocity: -500)
+            var motion = session.motion
+            XCTAssertTrue(motion.isArmed)
+            for _ in 0..<24 { motion.advance(by: 1.0 / 120) }
+            let frame = try XCTUnwrap(session.frame(motion).buttons.first)
+            XCTAssertEqual(frame.background.size, shape)
+            XCTAssertEqual(frame.slot.width, width)
+            XCTAssertEqual(frame.icon.midX, shape.width / 2, accuracy: 1 / session.scale)
+            XCTAssertEqual(frame.icon.midY, shape.height / 2, accuracy: 1 / session.scale)
+            XCTAssertEqual(frame.title.minY - frame.background.maxY, 4, accuracy: 1 / session.scale)
+            XCTAssertLessThan(frame.titleOpacity, 1)
+            view.endReveal(translation: -290, velocity: -500)
+            XCTAssertEqual(box.events.map(\.0), ["picked"])
+            XCTAssertEqual(session.motion.body.target, 0)
+        }
     }
 
     func testDragOffsetsFollowMotionAndSettleIsKeyframed() throws {

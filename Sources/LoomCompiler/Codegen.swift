@@ -1457,7 +1457,10 @@ struct Codegen {
                         revealExclusive = b
                         continue
                     }
-                    guard let label = a.label, Codegen.revealLabels.contains(label) else { throw error("reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge: and an action block", m.loc) }
+                    guard let label = a.label, Codegen.revealLabels.contains(label) else {
+                        let labels = Codegen.revealLabels.map { "\($0):" }.joined(separator: ", ")
+                        throw error("reveal takes \(labels) and an action block", m.loc)
+                    }
                     fields.append((label, e))
                 }
             }
@@ -1719,7 +1722,10 @@ struct Codegen {
 
     static let loadMoreLabels: Set<String> = ["id", "threshold", "hasMore", "loading", "token", "enabled"]
 
-    static let revealLabels: Set<String> = ["leading", "trailing", "trailingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge"]
+    static let revealLabels: [String] = [
+        "leading", "trailing", "trailingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge",
+        "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin"
+    ]
 
     static func actionKey(_ name: String?) -> PropKey {
         switch name {

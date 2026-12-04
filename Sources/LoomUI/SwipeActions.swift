@@ -73,6 +73,7 @@ struct LoomSwipeParameters {
     var count: Int = 0
     var isDestructive = false
     var displayScale: Double = 2
+    var itemList = false
 
     var openDistance: Double {
         count == 0 ? 0 : sideInset + 2 * edgeInset + Double(count) * buttonWidth + Double(count - 1) * spacing
@@ -106,11 +107,11 @@ struct LoomSwipeGeometry {
     var scale: Double
     var opacity: Double
 
-    static func calculate(reveal: Double, expansion: Double, parameters p: LoomSwipeParameters) -> [LoomSwipeGeometry] {
-        (0..<p.count).map { at($0, reveal: reveal, expansion: expansion, parameters: p) }
+    static func calculate(reveal: Double, expansion: Double, parameters p: LoomSwipeParameters, stretches: Bool = true) -> [LoomSwipeGeometry] {
+        (0..<p.count).map { at($0, reveal: reveal, expansion: expansion, parameters: p, stretches: stretches) }
     }
 
-    static func at(_ index: Int, reveal: Double, expansion: Double, parameters p: LoomSwipeParameters) -> LoomSwipeGeometry {
+    static func at(_ index: Int, reveal: Double, expansion: Double, parameters p: LoomSwipeParameters, stretches: Bool = true) -> LoomSwipeGeometry {
         let distance = max(0, reveal)
         let consolidation = p.isDestructive ? 0 : min(1, max(0, expansion))
         do {
@@ -121,7 +122,7 @@ struct LoomSwipeGeometry {
             var opacity = scale
             var width = p.buttonWidth
             var center = outside + width / 2
-            if index == 0 {
+            if index == 0 && stretches {
                 let stretchedWidth = width + max(0, distance - p.openDistance)
                 let expandedWidth = max(width, distance - p.sideInset - 2 * p.edgeInset)
                 width = stretchedWidth + (expandedWidth - stretchedWidth) * consolidation
@@ -171,9 +172,10 @@ struct LoomSwipeMotion {
     }
     var wantsOpen: Bool { state == .dragging || body.target > 0 }
     var isExpanded: Bool { isArmed || state == .filling }
+    var stretchesPrimaryButton: Bool { !parameters.itemList || state == .filling }
 
     var buttonGeometry: [LoomSwipeGeometry] {
-        LoomSwipeGeometry.calculate(reveal: body.value, expansion: expansion.value, parameters: parameters)
+        LoomSwipeGeometry.calculate(reveal: body.value, expansion: expansion.value, parameters: parameters, stretches: stretchesPrimaryButton)
     }
 
     mutating func configure(_ parameters: LoomSwipeParameters) {
@@ -224,7 +226,7 @@ struct LoomSwipeMotion {
         let fingerTarget = parameters.resisted(proposed)
         let target = fingerTarget + (armed ? parameters.armedDistance - confirmation : 0)
         if (armed || continuingSpring) && !reduceMotion {
-            if let lastFingerTarget = lastFingerTarget { body.value += fingerTarget - lastFingerTarget }
+            if !parameters.itemList, let lastFingerTarget { body.value += fingerTarget - lastFingerTarget }
             body.target = target
         } else {
             body.snap(to: target)
@@ -263,7 +265,7 @@ struct LoomSwipeMotion {
     private mutating func retargetButtons() {
         expansion.target = isExpanded ? 1 : 0
         for i in scales.indices {
-            let g = LoomSwipeGeometry.at(i, reveal: body.target, expansion: expansion.target, parameters: parameters)
+            let g = LoomSwipeGeometry.at(i, reveal: body.target, expansion: expansion.target, parameters: parameters, stretches: stretchesPrimaryButton)
             scales[i].target = g.scale
             opacities[i].target = g.opacity
             opacities[i].response = state == .dragging ? 0.25 : 0.5
@@ -305,6 +307,47 @@ struct LoomSwipeMotion {
     }
 }
 
+struct LoomSwipeStyle {
+    let itemList: Bool
+    let widestTitle: Bool
+    let minWidth: CGFloat?
+    let height: CGFloat?
+    let fontSize: CGFloat?
+    let cornerRadius: CGFloat?
+    let margin: CGFloat?
+
+    init(_ record: LoomRecord) {
+        let style = record["style"]?.asString
+        itemList = style == "itemList"
+        widestTitle = itemList || style == "pills"
+        func number(_ field: String, allowed: ClosedRange<Double>) -> CGFloat? {
+            guard let value = record[field]?.asDouble, allowed.contains(value) else { return nil }
+            return CGFloat(value)
+        }
+        let side = Double(LoomRuntimeLimits.bitmapSide)
+        minWidth = number("pillMinWidth", allowed: 1...side)
+        height = number("pillHeight", allowed: 1...side)
+        fontSize = number("pillFontSize", allowed: 1...LoomRuntimeLimits.fontSize)
+        cornerRadius = number("pillCornerRadius", allowed: 0...side)
+        margin = number("pillMargin", allowed: 0...side)
+    }
+
+    func font(inside: Bool) -> LoomFont {
+        LoomFont.systemFont(ofSize: fontSize ?? (inside ? 13 : 11), weight: itemList || fontSize != nil ? .regular : .medium)
+    }
+
+    func apply(to base: LoomSwipeMetrics) -> LoomSwipeMetrics {
+        var metrics = base
+        if let minWidth {
+            metrics.slotWidth += minWidth - metrics.shapeSize.width
+            metrics.shapeSize.width = minWidth
+        }
+        if let height { metrics.shapeSize.height = height }
+        if let cornerRadius { metrics.cornerRadius = cornerRadius }
+        return metrics
+    }
+}
+
 struct LoomSwipeMetrics {
     var scale: CGFloat
     var iconScale: CGFloat = 1.5
@@ -321,9 +364,9 @@ struct LoomSwipeMetrics {
     var titleGap: CGFloat { 6 * scale }
     var iconlessTitleExpandedHorizontalPadding: CGFloat { 8 * scale }
 
-    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: LoomFont) -> LoomSwipeMetrics {
+    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: LoomFont, itemList: Bool = false) -> LoomSwipeMetrics {
         let side = 50 * scale
-        let titleLineHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+        let titleLineHeight = ceil(itemList ? itemListCaptionLineHeight(titleFont) : titleFont.ascender - titleFont.descender + titleFont.leading)
         if height < side + 4 * scale + titleLineHeight || !hasVisualIcons {
             return LoomSwipeMetrics(scale: scale, shapeSize: CGSize(width: 60 * scale, height: 32 * scale), slotWidth: 70 * scale, titleWidth: 70 * scale, iconMaxSide: 24 * scale, cornerRadius: 16 * scale, expandedIconInset: 16 * scale, spacing: 10 * scale, edgeInset: 10 * scale)
         }
@@ -404,13 +447,14 @@ final class LoomSwipeButton {
     var highlighted = false
     private(set) var iconPlaying = false
 
-    init(option: LoomSwipeOption, image: CGImage?, animatedIcon: LoomRevealIcon?, scale: CGFloat) {
+    init(option: LoomSwipeOption, image: CGImage?, animatedIcon: LoomRevealIcon?, scale: CGFloat, style: LoomSwipeStyle, captionWidth: CGFloat?) {
         self.option = option
         self.image = image
         self.animatedIcon = animatedIcon
         let inside = image == nil && animatedIcon == nil
-        let font = LoomFont.systemFont(ofSize: inside ? 13 : 11, weight: .medium)
-        let (titleImage, size) = LoomSwipeButton.titleImage(option.title, font: font, color: inside ? option.iconColor : option.textColor, scale: scale)
+        let font = style.font(inside: inside)
+        let (titleImage, size) = LoomSwipeButton.titleImage(option.title, font: font, color: inside ? option.iconColor : option.textColor,
+                                                           scale: scale, limitBitmap: style.fontSize != nil, maxWidth: inside ? nil : captionWidth)
         titleSize = size
         for l in [slot, background, highlight, iconClip, icon, title] {
             l.anchorPoint = .zero
@@ -441,7 +485,9 @@ final class LoomSwipeButton {
         slot.addSublayer(title)
     }
 
-    var titleWidthForGroupPillSizing: CGFloat { titleSize.width + (displaysTitleInsidePill ? 8 * 0.8 : 0) }
+    func titleWidthForGroupPillSizing(scale: CGFloat) -> CGFloat {
+        titleSize.width + (displaysTitleInsidePill ? 8 * scale : 0)
+    }
 
     func updateIcon(scale: Double, opacity: Double) {
         setIconPlaying(Self.iconShouldPlay(scale: scale, opacity: opacity, playing: iconPlaying))
@@ -464,12 +510,19 @@ final class LoomSwipeButton {
         return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
     }
 
-    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat, limitBitmap: Bool = false, maxWidth: CGFloat? = nil) -> (CGImage?, CGSize) {
         let scale = max(1, scale)
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: LoomColor.loom(cgColor: color) ?? .black])
-        let line = CTLineCreateWithAttributedString(string)
+        var line = CTLineCreateWithAttributedString(string)
+        if let maxWidth, CTLineGetTypographicBounds(line, nil, nil, nil) > Double(maxWidth) {
+            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: string.attributes(at: 0, effectiveRange: nil)))
+            line = CTLineCreateTruncatedLine(line, Double(maxWidth), .end, token) ?? token
+        }
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        if limitBitmap, LoomRuntimeLimits.bitmap(width: max(width, 1 / scale), height: max(ascent + descent, 1 / scale), scale: scale) == nil {
+            return (nil, .zero)
+        }
         let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
         let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
         guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
@@ -514,7 +567,8 @@ final class LoomSwipeSession {
     private(set) var options: [LoomSwipeOption]
     private(set) var buttons: [LoomSwipeButton]
     private(set) var metrics: LoomSwipeMetrics
-    private let pills: Bool
+    let style: LoomSwipeStyle
+    private let sideInset: CGFloat
     let container = CALayer()
     let containerFollowsRow: Bool
     var surface: CALayer?
@@ -552,19 +606,20 @@ final class LoomSwipeSession {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, style: LoomSwipeStyle, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds
         self.direction = direction
         self.optionLists = optionLists
         self.options = options
-        self.pills = pills
+        self.style = style
         self.scale = max(1, scale)
         rowSize = row.bounds.size
-        size = CGSize(width: max(0, rowSize.width - max(0, trailingInset)), height: rowSize.height)
+        sideInset = style.itemList && direction < 0 ? max(0, trailingInset) : 0
+        size = style.itemList ? rowSize : CGSize(width: max(0, rowSize.width - max(0, trailingInset)), height: rowSize.height)
         time = CACurrentMediaTime()
-        (buttons, metrics) = Self.makeButtons(options, height: size.height, scale: self.scale, pills: pills, images: images, animatedIcon: animatedIcon)
+        (buttons, metrics) = Self.makeButtons(options, height: size.height, scale: self.scale, style: style, images: images, animatedIcon: animatedIcon)
         container.anchorPoint = .zero
         container.masksToBounds = true
         container.edgeAntialiasingMask = []
@@ -585,25 +640,30 @@ final class LoomSwipeSession {
         installButtons()
     }
 
-    private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, pills: Bool, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
-        let titleFont = LoomFont.systemFont(ofSize: 11, weight: .medium)
-        let visualMetrics = LoomSwipeMetrics.metrics(for: height, hasVisualIcons: true, scale: 0.8, titleFont: titleFont)
+    private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, style: LoomSwipeStyle, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
+        let titleFont = style.font(inside: false)
+        let metricScale: CGFloat = style.itemList ? 1 : 0.8
+        let visualMetrics = LoomSwipeMetrics.metrics(for: height, hasVisualIcons: true, scale: metricScale, titleFont: titleFont, itemList: style.itemList)
+        let captionWidth = style.itemList ? max(visualMetrics.titleWidth, style.minWidth ?? 0) : nil
         let buttons = options.map { option in
             LoomSwipeButton(option: option, image: option.icon.isEmpty ? nil : images(option.icon),
-                            animatedIcon: animatedIcon?(option.id, option.color, visualMetrics.iconMaxSide, scale), scale: scale)
+                            animatedIcon: animatedIcon?(option.id, style.itemList ? option.iconColor : option.color, visualMetrics.iconMaxSide, scale),
+                            scale: scale, style: style, captionWidth: captionWidth)
         }
         let hasIcons = buttons.contains { !$0.displaysTitleInsidePill }
-        let base = hasIcons ? visualMetrics : LoomSwipeMetrics.metrics(for: height, hasVisualIcons: false, scale: 0.8, titleFont: titleFont)
-        let metrics = hasIcons && !pills
+        let base = style.apply(to: hasIcons ? visualMetrics : LoomSwipeMetrics.metrics(for: height, hasVisualIcons: false, scale: metricScale, titleFont: titleFont, itemList: style.itemList))
+        let sizingButtons = style.itemList ? buttons.filter(\.displaysTitleInsidePill) : buttons
+        var metrics = hasIcons && !style.widestTitle && style.minWidth == nil
             ? base.withTitleWidths(buttons.map(\.titleSize.width))
-            : base.withGroupTitleWidth(buttons.reduce(0) { max($0, $1.titleWidthForGroupPillSizing) })
+            : base.withGroupTitleWidth(sizingButtons.reduce(0) { max($0, $1.titleWidthForGroupPillSizing(scale: metricScale)) })
+        if let margin = style.margin { metrics.edgeInset = margin }
         return (buttons, metrics)
     }
 
     private func installButtons() {
         let order = direction > 0 ? Array(buttons.reversed()) : buttons
         for button in order { container.addSublayer(button.slot) }
-        motion.configure(LoomSwipeParameters(width: Double(size.width), buttonWidth: Double(metrics.shapeSize.width), spacing: Double(metrics.spacing), edgeInset: Double(metrics.edgeInset), sideInset: 0, count: options.count, isDestructive: primary?.destructive ?? false, displayScale: Double(self.scale)))
+        motion.configure(LoomSwipeParameters(width: Double(size.width), buttonWidth: Double(metrics.shapeSize.width), spacing: Double(metrics.spacing), edgeInset: Double(metrics.edgeInset), sideInset: Double(sideInset), count: options.count, isDestructive: primary?.destructive ?? false, displayScale: Double(self.scale), itemList: style.itemList))
     }
 
     func matchesOptionStructure(_ updated: [LoomSwipeOption]) -> Bool {
@@ -618,7 +678,7 @@ final class LoomSwipeSession {
         applied.removeAll()
         animated.removeAll()
         options = updated
-        (buttons, metrics) = Self.makeButtons(updated, height: size.height, scale: scale, pills: pills, images: images, animatedIcon: animatedIcon)
+        (buttons, metrics) = Self.makeButtons(updated, height: size.height, scale: scale, style: style, images: images, animatedIcon: animatedIcon)
         installButtons()
         if motion.state == .open || motion.state == .settling(open: true) {
             motion.settle(to: motion.parameters.openDistance, velocity: motion.body.velocity, animated: shouldAnimate)
@@ -659,7 +719,7 @@ final class LoomSwipeSession {
         guard order < m.parameters.count, order < m.scales.count else {
             return LoomSwipeButtonFrame(slot: .zero, opacity: 0, scale: 0, background: .zero, radius: 0, icon: .zero, title: .zero, titleOpacity: 0)
         }
-        let g = LoomSwipeGeometry.at(order, reveal: m.body.value, expansion: m.expansion.value, parameters: m.parameters)
+        let g = LoomSwipeGeometry.at(order, reveal: m.body.value, expansion: m.expansion.value, parameters: m.parameters, stretches: m.stretchesPrimaryButton)
         let isPrimary = order == 0
         let stretched = isPrimary && g.width > Double(metrics.shapeSize.width) + 0.001
         let center = isLeft ? CGFloat(g.center) : distance - CGFloat(g.center)
@@ -688,10 +748,12 @@ final class LoomSwipeSession {
         let contentScale = max(0.0001, motionScale)
         let contentOpacity = max(0, min(1, motionOpacity))
         let centered = isPrimary ? background.midX : shape.midX
+        let contentExpansion = style.itemList && !stretched ? 0 : expanded
         var iconX = centered
-        if isPrimary && expanded > 0 {
-            let target = isLeft ? background.maxX - m.cornerRadius : background.minX + m.cornerRadius
-            iconX = centered + (target - centered) * expanded
+        if isPrimary && contentExpansion > 0 {
+            let inset = style.itemList ? m.expandedIconInset : m.cornerRadius
+            let target = isLeft ? background.maxX - inset : background.minX + inset
+            iconX = centered + (target - centered) * contentExpansion
         }
         var icon = CGRect.zero
         if let animation = b.animatedIcon {
@@ -711,10 +773,10 @@ final class LoomSwipeSession {
         let title: CGRect
         if b.displaysTitleInsidePill {
             var titleX = background.midX
-            if isPrimary && expanded > 0 {
+            if isPrimary && contentExpansion > 0 {
                 let inset = max(m.expandedIconInset, titleSize.width / 2 + m.iconlessTitleExpandedHorizontalPadding)
                 let target = isLeft ? background.maxX - inset : background.minX + inset
-                titleX = background.midX + (target - background.midX) * expanded
+                titleX = background.midX + (target - background.midX) * contentExpansion
             }
             title = CGRect(x: floorPx(titleX - titleSize.width / 2), y: floorPx(background.midY - titleSize.height / 2), width: titleSize.width, height: titleSize.height)
         } else {
@@ -1343,7 +1405,7 @@ extension LoomView {
             guard !r.isEmpty else { return nil }
             let theme = self.theme
             let surface = rec["surface"].flatMap { ColorRef($0) }.flatMap { theme.colorOrNil($0) }.map { ($0, CGFloat(rec["surfaceRadius"]?.asDouble ?? 14), CGFloat(rec["surfaceInset"]?.asDouble ?? 3)) }
-            let session = LoomSwipeSession(element: e, row: row, direction: direction > 0 ? 1 : -1, optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, pills: rec["style"]?.asString == "pills", surface: surface, scale: window?.backingScaleFactor ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
+            let session = LoomSwipeSession(element: e, row: row, direction: direction > 0 ? 1 : -1, optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, style: LoomSwipeStyle(rec), surface: surface, scale: window?.backingScaleFactor ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }
@@ -1351,6 +1413,10 @@ extension LoomView {
     }
 
     public func updateReveal(translation: CGFloat, velocity: CGFloat? = nil) {
+        updateReveal(translation: translation, velocity: velocity, distanceFromCommitEdge: .greatestFiniteMagnitude)
+    }
+
+    func updateReveal(translation: CGFloat, velocity: CGFloat?, distanceFromCommitEdge: CGFloat) {
         guard let s = revealSession, s.motion.state == .dragging else { return }
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
@@ -1360,7 +1426,7 @@ extension LoomView {
         s.samples.removeAll { sampled - $0.time > 0.1 }
         let v = velocity ?? revealVelocity(s, sampled)
         let wasArmed = s.motion.isArmed
-        s.motion.change(translation: Double(translation * s.direction), velocity: Double(v * s.direction), distanceFromCommitEdge: .greatestFiniteMagnitude, reduceMotion: LoomDisplayOptions.reduceMotion)
+        s.motion.change(translation: Double(translation * s.direction), velocity: Double(v * s.direction), distanceFromCommitEdge: Double(distanceFromCommitEdge), reduceMotion: LoomDisplayOptions.reduceMotion)
         if wasArmed != s.motion.isArmed { revealArmedFeedback() }
         settleReveal(s, now)
     }
