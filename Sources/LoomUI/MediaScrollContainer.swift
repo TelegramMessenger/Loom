@@ -127,7 +127,7 @@ extension LoomView {
 }
 
 extension LoomView {
-    private func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
+    func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
         let id = ObjectIdentifier(x)
         let container: LoomMediaScrollContainer
         if let c = mediaContainers[id] {

@@ -683,7 +683,7 @@ extension LoomLayerScrollMotion {
         return inner
     }
 
-    func stopGlide(touching: Bool, reason: @autoclosure () -> String = "") {
+    func stopGlide(touching: Bool, reason: @autoclosure () -> String = "", at time: CFTimeInterval? = nil) {
         guard glide.owned else { return }
         if LoomGlideTrace.enabled, let e = glide.element, let view {
             let o = view.glideShown(e)
@@ -695,7 +695,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
         let s = state(e)
-        let now = glide.now?() ?? CACurrentMediaTime()
+        let now = time ?? glide.now?() ?? CACurrentMediaTime()
         let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? steppedOffset ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {

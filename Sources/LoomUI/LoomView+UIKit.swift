@@ -311,9 +311,12 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
                 touchScrollTrackingElement = scroll
             }
         }
-        if coasting {
-            let held = layerScroll?.glide.owned == true ? layerScroll?.glide.element : nil
-            if layerScroll?.glide.plan?.touchFlight != nil { touchScrollBrakedElement = held }
+        let programmaticCatch = catchProgrammaticScroll(at: touch.location(in: self))
+        if coasting || programmaticCatch != nil {
+            let held = layerScroll?.glide.owned == true ? layerScroll?.glide.element : programmaticCatch
+            if layerScroll?.glide.plan?.touchFlight != nil || (programmaticCatch != nil && programmaticCatch === touchScrollTrackingElement) {
+                touchScrollBrakedElement = held
+            }
             if let motion = layerScroll, motion.glide.owned { motion.stopGlide(touching: true, reason: "touch") }
             motionStopTouch = touch
             touchScroll(touch, phase: .mayBegin, scrolling: held)

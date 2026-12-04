@@ -5,6 +5,10 @@ extension LoomView {
     public static let scrollTimingFunction = CAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
 
     public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction explicitTiming: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
+        let interruptsProgrammatic = (e.renderObject as? ScrollLayer)?.programmaticScroll != nil
+        if interruptsProgrammatic {
+            cancelScrollAnimation(in: e)
+        }
         let timingFunction = explicitTiming ?? LoomView.scrollTimingFunction
         let maxY = max(0, e.contentSize.height - e.frame.height)
         let target = min(max(0, y), maxY)
@@ -28,7 +32,7 @@ extension LoomView {
         let viewport = e.frame.height
         let presented = old + layer.residualOffsetY()
         let distance = abs(presented - target)
-        var far = distance > viewport
+        var far = !interruptsProgrammatic && distance > viewport
         let settleMayNear = far && target >= maxY - 0.5 && distance <= 2 * viewport
         if far && !settleMayNear {
             layer.cancelReveal()
@@ -64,8 +68,11 @@ extension LoomView {
 
     public func visualScrollOffset(of e: Element) -> CGPoint {
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollOffset }
-        let position = layer.content.presentation()?.position ?? layer.content.position
-        return CGPoint(x: -position.x, y: -position.y)
+        if let position = layer.content.presentation()?.position {
+            return CGPoint(x: -position.x, y: -position.y)
+        }
+        let position = layer.content.position
+        return CGPoint(x: -position.x, y: layer.programmaticScroll.map { -position.y - $0.initialCorrection } ?? -position.y)
     }
 
     public func scrollContentLayers(of e: Element) -> [CALayer] {

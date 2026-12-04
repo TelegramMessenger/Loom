@@ -590,6 +590,7 @@ final class Renderer {
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
         l.removeFromSuperlayer()
+        (l as? ScrollLayer)?.programmaticScroll?.finish(false)
         let sliced = l.slicedImageMask
         if sliced != nil || (l.modelHasMask && l.mask is LoomCaptureMask.Placeholder) {
             LoomCaptureMask.setRequest(nil, on: l)
@@ -752,6 +753,39 @@ final class Renderer {
         if !preserveBlendingGlassContext { detachFromBlendingGlassTree(e) }
         detachNode(e)
         for c in e.children { detach(c) }
+    }
+
+    func parkScrollWindowRows(_ rows: [Element], source: CALayer, in band: CALayer) {
+        func park(_ element: Element, underParkedLayer: Bool) {
+            var parked = underParkedLayer
+            if let layer = element.renderObject as? LoomLayer {
+                if !parked, let parent = layer.superlayer, Renderer.reaches(layer, source) {
+                    let position = source.convert(layer.presentation()?.position ?? layer.position, from: parent)
+                    for key in layer.animationKeys() ?? [] where (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath == "position" {
+                        layer.removeAnimation(forKey: key)
+                    }
+                    band.addSublayer(layer)
+                    layer.position = position
+                    parked = true
+                }
+                if parked, Renderer.reaches(layer, band) {
+                    detachFromBlendingGlassTree(element)
+                    if element.kind == .scroll { setScroll(ObjectIdentifier(element), nil) }
+                    if layer.themeSlot >= 0 { unbindTheme(layer) }
+                    layer.owner = nil
+                    element.renderObject = nil
+                    liveLayers -= 1
+                }
+            }
+            if element.renderObject == nil {
+                unbindControl(element)
+                if element.kind == .particles { setSprite(ObjectIdentifier(element), nil) }
+                element.rendered = false
+                element.touched = true
+            }
+            for child in element.children { park(child, underParkedLayer: parked) }
+        }
+        for row in rows { park(row, underParkedLayer: false) }
     }
 
     private func detachNode(_ e: Element) {

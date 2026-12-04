@@ -157,6 +157,7 @@ final class LoomLayerScrollMotion {
             latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
         }
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
+        if (e.renderObject as? ScrollLayer)?.programmaticScroll != nil { view.cancelScrollAnimation(in: e) }
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
         lastInput = CACurrentMediaTime()

@@ -2671,7 +2671,13 @@ final class ScrollLayer: LoomLayer {
         return remaining
     }
 
-    weak var mirrorDocument: LoomMediaScrollContainer.Document?
+    var programmaticScroll: LoomProgrammaticScroll?
+    weak var scrollWindowList: Element?
+    weak var mirrorDocument: LoomMediaScrollContainer.Document? {
+        didSet {
+            if oldValue !== mirrorDocument { programmaticScroll?.replaceMirror(oldValue?.layer, with: mirror) }
+        }
+    }
     var mirror: CALayer? { mirrorDocument?.layer }
 
     func addContentAnimation(_ a: CAAnimation, forKey key: String, counter: Bool = true) {
@@ -2751,6 +2757,7 @@ final class ScrollLayer: LoomLayer {
     }
 
     func dropResiduals() {
+        programmaticScroll?.finish(false)
         navigation = nil
         records.removeAll()
         let glided = glideTrack != nil || trackingBlend != nil

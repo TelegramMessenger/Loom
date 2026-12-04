@@ -91,12 +91,13 @@ struct LoomMinimalRevealAlignment {
     let edge: Edge
     let previous: Element?
     let presentedOffset: CGFloat?
+    let preservesPresentedStart: Bool
 
     func animationStart() -> (offset: CGFloat, near: Bool)? {
         guard let presentedOffset else { return nil }
         let target = scroll.scrollOffset.y
         let viewport = scroll.frame.height
-        if abs(presentedOffset - target) <= viewport { return (presentedOffset, true) }
+        if preservesPresentedStart || abs(presentedOffset - target) <= viewport { return (presentedOffset, true) }
         let from = presentedOffset < target ? target - viewport : target + viewport
         return (min(max(0, from), scroll.maxScrollOffset), false)
     }
@@ -230,12 +231,16 @@ extension LoomView {
             if flash { flashRow(row, in: scroll, delay: 0) }
             return true
         }
-        let current = scroll.scrollOffset.y + layer.residualOffsetY()
+        let programmatic = layer.programmaticScroll
+        let current = programmatic == nil ? scroll.scrollOffset.y + layer.residualOffsetY() : visualScrollOffset(of: scroll).y
         let viewport = scroll.frame.height
-        let near = abs(current - target) <= viewport
+        let near = programmatic != nil || abs(current - target) <= viewport
         let from = near ? current : min(max(0, current < target ? target - viewport : target + viewport), scroll.maxScrollOffset)
-        if !near { layer.dropResiduals() }
-        let p0 = near ? layer.content.position.y : -from
+        if let programmatic {
+            programmatic.finish(false)
+            layer.extendTrail(from, target, until: layer.localTime + LoomView.revealDuration + 0.05)
+        } else if !near { layer.dropResiduals() }
+        let p0 = near && programmatic == nil ? layer.content.position.y : -from
         layer.revealFrom = CGPoint(x: scroll.scrollOffset.x, y: from)
         layer.revealTarget = target
         releaseHeldPositionForNavigation(scroll)
@@ -274,12 +279,18 @@ extension LoomView {
         if let previous, element(id: previous) == nil, runtime.realizeRow(withId: previous) != nil { updateNow() }
         let previousRow = previous.flatMap { element(id: $0) }
         let layer = scroll.renderObject as? ScrollLayer
-        let startPosition = layer?.content.position.y ?? 0
-        let presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
-        let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previousRow, presentedOffset: presented)
+        let programmatic = layer?.programmaticScroll
+        let presented = layer.map { programmatic == nil ? scroll.scrollOffset.y + $0.residualOffsetY() : visualScrollOffset(of: scroll).y }
+        let startPosition = programmatic == nil ? (layer?.content.position.y ?? 0) : -(presented ?? scroll.scrollOffset.y)
+        let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previousRow,
+                                                   presentedOffset: presented, preservesPresentedStart: programmatic != nil)
         let target = alignment.target(in: self).offset
         guard target != scroll.scrollOffset.y else { return }
 
+        if let layer, let programmatic, let presented {
+            programmatic.finish(false)
+            layer.extendTrail(presented, target, until: layer.localTime + LoomView.revealDuration + 0.05)
+        }
         layer?.cancelReveal(keepMotion: true)
         releaseHeldPositionForNavigation(scroll)
         navigateScroll(scroll, by: target - scroll.scrollOffset.y, aligning: alignment)

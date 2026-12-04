@@ -32,6 +32,7 @@ struct LoomTouchScrollPanSample {
     let velocity: CGPoint
     let time: CFTimeInterval
     var scrollViewVelocity: CGPoint?
+    var replaysTouch = false
 }
 
 extension LoomLayerScrollMotion {
@@ -106,13 +107,14 @@ extension LoomLayerScrollMotion {
             endTouchTracking(e)
             state.touchDrag = nil
             setTracking(false, e, state)
-            releaseTouch(e, state, configuration: configuration, outcome: outcome, completed: completed)
+            releaseTouch(e, state, configuration: configuration, outcome: outcome, completed: completed,
+                         replayTime: sample.replaysTouch ? sample.time : nil)
         }
         return true
     }
 
     private func releaseTouch(_ e: Element, _ state: State, configuration: LoomTouchScrollConfiguration,
-                              outcome: LoomTouchReleaseDecision.Outcome, completed: Bool) {
+                              outcome: LoomTouchReleaseDecision.Outcome, completed: Bool, replayTime: CFTimeInterval?) {
         guard let view, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else {
             scheduleLiveEnd(state, e)
             return
@@ -127,7 +129,7 @@ extension LoomLayerScrollMotion {
             velocity = 0
             scale = 1
         }
-        let time = glide.now?() ?? CACurrentMediaTime()
+        let time = replayTime ?? glide.now?() ?? CACurrentMediaTime()
         let rate = configuration.rate
         let offset = e.scrollOffset.y
         var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
@@ -177,6 +179,40 @@ extension LoomView {
     public func isDisplayLinkDrivenScrollRelease(in scroll: Element) -> Bool {
         guard let glide = layerScroll?.glide, glide.owned, glide.element === scroll else { return false }
         return glide.continuesStepping != nil
+    }
+
+    @_spi(LoomBench) @discardableResult
+    public func replayTouchScroll(in scroll: Element, phase: LoomInputEvent.Phase, translation: CGPoint,
+                                  timestamp: CFTimeInterval, velocity: CGPoint) -> Bool {
+        guard Thread.isMainThread, scroll.kind == .scroll, scroll.rendered, renderer.scrolls[ObjectIdentifier(scroll)] === scroll,
+              timestamp.isFinite,
+              translation.x.isFinite, translation.y.isFinite, velocity.x.isFinite, velocity.y.isFinite,
+              let configure = touchScrollConfiguration, configure(scroll) != nil else { return false }
+        let motion = layerScrollMotion
+        switch phase {
+        case .mayBegin:
+            motion.stopGlide(touching: true, reason: "touch-replay contact", at: timestamp)
+            touchScrollHysteresis = .zero
+        case .began:
+            motion.stopGlide(touching: true, reason: "touch-replay began", at: timestamp)
+            touchScrollHysteresis = CGPoint(x: copysign(min(abs(translation.x), 10), translation.x),
+                                            y: copysign(min(abs(translation.y), 10), translation.y))
+        case .changed, .ended, .cancelled:
+            guard motion.latched === scroll, motion.state(scroll).touchDrag != nil else { return false }
+        default:
+            return false
+        }
+        let travel = CGPoint(x: translation.x - touchScrollHysteresis.x, y: translation.y - touchScrollHysteresis.y)
+        let sample = LoomTouchScrollPanSample(translation: travel, velocity: velocity, time: timestamp, replaysTouch: true)
+        touchScrollPanSample = sample
+        if phase == .began { touchScrollPanStart = sample }
+        defer {
+            touchScrollPanSample = nil
+            touchScrollPanOwnsScroll = false
+            if phase == .ended || phase == .cancelled { touchScrollPanStart = nil }
+        }
+        let event = LoomInputEvent(type: .scrollWheel, locationInWindow: .zero, timestamp: timestamp, window: window, phase: phase)
+        return motion.wheel(event, at: .zero, scrolling: scroll)
     }
 }
 
