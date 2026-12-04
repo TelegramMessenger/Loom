@@ -89,14 +89,14 @@ Untrusted values reach these loops only through admission points that check or c
 
 | Class | Sites | Invariant |
 |---|---|---|
-| Pixel loops on engine bitmaps | Rounded image corners (`ImagePipeline`), the wallpaper gradient, the modal blank test (`ModalMorph`), colour-picker `vImage` buffers, `RasterSpace` readback | The bitmap is allocated by the engine (`LoomBitmap`, `CGContext`); loops run over the context's own width, height and bytes per row, and document values (corner radii, sizes) only shrink those ranges through `min`/`max` against the bitmap |
+| Pixel loops on engine bitmaps | Rounded image corners (`ImagePipeline`), the wallpaper gradient, the modal blank test (`ModalMorph+AppKit`), colour-picker `vImage` buffers, `RasterSpace` readback | The bitmap is allocated by the engine (`LoomBitmap`, `CGContext`); loops run over the context's own width, height and bytes per row, and document values (corner radii, sizes) only shrink those ranges through `min`/`max` against the bitmap |
 | Glyph buffers | `TextSystem` glyph ink, `PickerEmojiRaster` | Temporary buffers are sized by `CTRunGetGlyphCount` of the same run; the ink cache is 256 slots per font indexed by `glyph & 255`, created, read and purged under one lock |
 | Text comparison | `TextMorph` prefix and suffix | 256-unit scratch filled by `getCharacters` with ranges inside both strings |
 | Parallel rasterisation | `Flatten`, `Layers` | A buffer of exactly the job count, initialised before `concurrentPerform` writes each index once, then copied out and freed |
 | Colour formatting | `ColorHex` | `withUnsafeBytes(of:)` reads a local nine-byte tuple (`#` and eight hex digits) as UTF-8; each digit comes from a checked array lookup of a value in 0…15 |
-| Objective-C and CF interop | `Glass`, `Spoilers`, `Shaders`, `ImageSource`, `ModalMorph`, `LoomView` | `IMP`s are cast to their declared C signatures; the shader subclass's methods downcast to `LoomLayer` because only `LoomLayer` instances are given that subclass; CF values are cast after their type is known (`CFGetTypeID`, `CTRun` attributes); `sortSubviews` gets a pointer to a local that outlives the call |
+| Objective-C and CF interop | `Glass+AppKit`, `Spoilers`, `Shaders`, `ImageSource`, `ModalMorph+AppKit`, `LoomView+AppKit` | `IMP`s are cast to their declared C signatures; the shader subclass's methods downcast to `LoomLayer` because only `LoomLayer` instances are given that subclass; CF values are cast after their type is known (`CFGetTypeID`, `CTRun` attributes); `sortSubviews` gets a pointer to a local that outlives the call |
 | Ownership and locks | `LoomBitmap`, `ThemeImages`, `HostText`, `SwipeActions` | `calloc` backing is released once, by the `CGDataProvider` callback; `os_unfair_lock` storage lives as long as its object; a swipe track index is checked against the track count |
-| Signatures required by AppKit | `Tooltips`, `TokenizedInput` | The `userData` pointer parameter is unused |
+| Signatures required by AppKit | `Tooltips+AppKit`, `TokenizedInput+AppKit` | The `userData` pointer parameter is unused |
 
 ## Parsers and helper processes
 
