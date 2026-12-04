@@ -1,5 +1,12 @@
 #if os(macOS)
 import LoomPlatform
+import LoomCore
+
+extension LoomLayerScrollMotion {
+    func releaseTargetPlan(_ e: Element, _ layer: ScrollLayer, at time: CFTimeInterval, from offset: CGFloat, seed: CGFloat) -> LoomGlidePlan? {
+        nil
+    }
+}
 
 extension LoomInputEvent {
     var loomTrackpadSample: ScrollGestureVelocityModel.Event {

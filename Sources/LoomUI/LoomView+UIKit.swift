@@ -451,16 +451,34 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         return zooms == 2 || (zooms == 1 && pair.contains { $0 === scrollPan } && runtime.pinchHandlers)
     }
 
-    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+    @objc func panned(_ pan: UIPanGestureRecognizer) {
         let phase = pan.state.loomPhase
-        if phase == .began { stopMomentum() }
+        if phase == .began {
+            touchScrollCancelledByHost = false
+            stopMomentum()
+        } else if touchScrollCancelledByHost {
+            return
+        }
         let delta = phase == .began ? .zero : pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
         let location = pan.location(in: nil)
         let coasts = phase == .ended && !settlesWithoutMomentum
         let feedsLayerScroll = layerScroll?.tracking == true
+        touchScrollReleaseVelocityY = phase == .ended ? -pan.velocity(in: self).y : nil
+        defer { touchScrollReleaseVelocityY = nil }
         pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
         if coasts { startMomentum(pan.velocity(in: self), at: location, scrollsContent: !feedsLayerScroll) }
+    }
+
+    public func cancelUserScroll(in scroll: Element) {
+        let offset = scroll.scrollOffset.y
+        scrollPan.isEnabled = false
+        scrollPan.isEnabled = true
+        touchScrollCancelledByHost = true
+        stopMomentum()
+        let motion = layerScrollMotion
+        motion.cancelTracking(scroll)
+        motion.place(scroll, offset)
     }
 
     private var settlesWithoutMomentum: Bool {

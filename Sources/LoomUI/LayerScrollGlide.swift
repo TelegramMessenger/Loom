@@ -49,6 +49,7 @@ struct LoomGlidePlan {
     let bounceTime: CFTimeInterval?
     private let lower: Double?
     private let upper: Double?
+    private let requestedRest: CGFloat?
 
     init(at time: CFTimeInterval, from anchor: CGFloat, velocity v: CGFloat, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames? = nil) {
         let scale = max(1, scale)
@@ -67,7 +68,7 @@ struct LoomGlidePlan {
                   frames: frames ?? LoomGlideFrames(phase: time, period: Self.replayFramePeriod))
     }
 
-    private init(at time: CFTimeInterval, momentum: LoomScrollMomentum, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames) {
+    private init(at time: CFTimeInterval, momentum initialMomentum: LoomScrollMomentum, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames, requestedRest: CGFloat? = nil) {
         anchorTime = time
         self.maxY = maxY
         self.clipHeight = clipHeight
@@ -75,6 +76,8 @@ struct LoomGlidePlan {
         self.bounceBottom = bounceBottom
         self.scale = scale
         self.frames = frames
+        self.requestedRest = requestedRest
+        let momentum = requestedRest.map { initialMomentum.settling(at: Double(min(max(0, $0), maxY))) } ?? initialMomentum
         self.momentum = momentum
         let high = Double(max(0, maxY))
         lower = bounceTop ? nil : 0
@@ -119,6 +122,12 @@ struct LoomGlidePlan {
 
     var anchor: CGFloat { CGFloat(momentum.initialOrigin) }
 
+    func settling(at target: CGFloat) -> LoomGlidePlan {
+        let target = min(max(0, target), maxY)
+        guard target != rest else { return self }
+        return LoomGlidePlan(at: anchorTime, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: target)
+    }
+
     func translated(by moved: CGFloat, maxY newMaxY: CGFloat) -> LoomGlidePlan {
         let geometry = Self.geometry(maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
         let resynchronized = LoomScrollMomentum(
@@ -132,7 +141,7 @@ struct LoomGlidePlan {
             decelerationRate: momentum.decelerationRate,
             roundsToPoints: momentum.roundsToPoints
         )
-        return LoomGlidePlan(at: anchorTime, momentum: resynchronized, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames)
+        return LoomGlidePlan(at: anchorTime, momentum: resynchronized, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: requestedRest)
     }
 
     func isBouncing(at t: CFTimeInterval) -> Bool {

@@ -216,6 +216,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var linkCursor = false
     #else
     public var scrollBounces = true
+    public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
+    var touchScrollReleaseVelocityY: CGFloat?
+    var touchScrollCancelledByHost = false
     let scrollPan = UIPanGestureRecognizer()
     var activeTouch: UITouch?
     var motionStopTouch: UITouch?

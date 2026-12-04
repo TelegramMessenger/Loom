@@ -89,7 +89,7 @@ extension LoomLayerScrollMotion {
         (e.renderObject as? ScrollLayer)?.flashIndicator()
     }
 
-    func releaseTrackpad(_ e: Element, _ s: State) {
+    func releaseTrackpad(_ e: Element, _ s: State, ended: Bool) {
         guard trackpad != nil else {
             scheduleLiveEnd(s, e)
             return
@@ -99,18 +99,20 @@ extension LoomLayerScrollMotion {
         move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)))
         let seed = CGFloat(lift.velocity)
         let outOfBounds = e.overscrollY != 0
-        if seed != 0 || outOfBounds, startPhysicsGlide(e, velocity: seed) { return }
+        if seed != 0 || outOfBounds || ended, startPhysicsGlide(e, velocity: seed, completedRelease: ended) { return }
         if outOfBounds { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
         scheduleLiveEnd(s, e)
     }
 
     @discardableResult
-    func startPhysicsGlide(_ e: Element, velocity v: CGFloat) -> Bool {
+    func startPhysicsGlide(_ e: Element, velocity v: CGFloat, completedRelease: Bool = false) -> Bool {
         guard let view, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
+        let targetPlan = completedRelease ? releaseTargetPlan(e, layer, at: glide.now?() ?? CACurrentMediaTime(), from: e.scrollOffset.y, seed: v) : nil
+        guard targetPlan != nil || v != 0 || e.overscrollY != 0 else { return false }
         if glide.owned { stopGlide(touching: true, reason: "release") }
-        let t = glide.now?() ?? CACurrentMediaTime()
+        let t = targetPlan?.anchorTime ?? glide.now?() ?? CACurrentMediaTime()
         let model = e.scrollOffset.y
-        let plan = glidePlan(e, layer, at: t, from: model, velocity: v)
+        let plan = targetPlan ?? glidePlan(e, layer, at: t, from: model, velocity: v)
         guard plan.finish > t else { return false }
         glide.release()
         glide.element = e
@@ -127,7 +129,7 @@ extension LoomLayerScrollMotion {
         gliding = true
         lastInput = CACurrentMediaTime()
         if LoomGlideTrace.enabled {
-            LoomGlideTrace.log("physics v=\(String(format: "%.1f", Double(v))) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
+            LoomGlideTrace.log("physics v=\(String(format: "%.1f", plan.momentum.initialVelocity)) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
         }
         LoomFrameCommit.frame(bracket: true) { _ = tickGlide() }
         startFrames()

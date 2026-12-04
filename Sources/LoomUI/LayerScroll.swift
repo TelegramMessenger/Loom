@@ -179,7 +179,7 @@ final class LoomLayerScrollMotion {
         synchronizeTrackpad(e)
         if lifted {
             tracking = false
-            releaseTrackpad(e, s)
+            releaseTrackpad(e, s, ended: !phase.contains(.cancelled))
         }
         if tracking || gliding, view.canDeferToFrames { startFrames() }
         return true
@@ -309,6 +309,14 @@ final class LoomLayerScrollMotion {
             trackpad = nil
             trackpadDirty = false
         }
+    }
+
+    func cancelTracking(_ e: Element) {
+        reset(e)
+        if latched === e || trackpadElement === e { tracking = false }
+        if latched === e { latched = nil }
+        if trackpadElement === e { trackpadElement = nil }
+        if let s = states[ObjectIdentifier(e)] { endLive(s, e) }
     }
 
     private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer, CGRect)? {
