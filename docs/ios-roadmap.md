@@ -67,7 +67,7 @@ Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` bui
 
 - Documents with plugins, or with an open swipe reveal, get presses without the scroll delay, because plugins have no side-effect-free hit query.
 - A drag that starts on the colour picker, the split-view handle, a zoomed magnifier or an overflowing token field is not taken by the document's scroll pan. Host-provided native views cannot opt into this yet (the `LoomDragTracking` protocol is internal), and the section paging pan and the 24 pt navigation edge swipe do not consult it.
-- `LoomUIKitTests` cannot check screen-space accessibility frames, because test windows have no scene.
+- `LoomUIKitTests` cannot check screen-space accessibility frames: in the test host `UIAccessibility.convertToScreenCoordinates` returns its input unchanged and `accessibilityFrameInContainerSpace` reads back as zero, so the tests check frames in view space instead.
 - A multiline field submits on Return from the software keyboard; a newline needs Shift- or Option-Return on a hardware keyboard, as on the Mac.
 - When a modal resizes its width while host content inside it is a scrolling `UIScrollView`, the 0.2 s size animation holds the scroll position until it ends (the animation keeps the `"bounds"` key path shared with macOS).
 - iOS does not report an ancestor becoming hidden, so a LoomView under a newly hidden container stops its clock and timers at the next layout; it restarts at once when the container is shown again.
