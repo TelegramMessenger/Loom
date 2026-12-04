@@ -60,7 +60,7 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(try element(host, "Volume").accessibilityValue, "0")
     }
 
-    func testFramesLieInsideTheViewOnScreen() throws {
+    func testFramesLieInsideTheViewInViewSpace() throws {
         let host = try LoomHost(Self.screen)
         let screenRect = UIAccessibility.convertToScreenCoordinates(host.view.bounds, in: host.view)
         for label in ["Settings", "Save", "Volume"] {

@@ -42,7 +42,7 @@ extension LoomNavigationView {
         }
     }
 
-    @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {
+    @objc func handleSwipePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
             beginInteractivePop()

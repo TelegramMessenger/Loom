@@ -63,7 +63,7 @@ public final class LoomTimePickerView: UIView {
         datePicker.accessibilityLabel = label.isEmpty ? names.time : label
     }
 
-    @objc private func dateChanged() {
+    @objc func dateChanged() {
         let parts = LoomTimePickerView.calendar.dateComponents([.hour, .minute], from: datePicker.date)
         let value = LoomTimeValue(hours: parts.hour ?? 0, minutes: parts.minute ?? 0, seconds: time.seconds)
         time = value

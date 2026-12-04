@@ -119,8 +119,9 @@ final class CodeFieldTests: XCTestCase {
         host.view.bindSecretField("password", secret)
         let field = try XCTUnwrap(host.view.descendants.compactMap { $0 as? UITextField }.first)
         XCTAssertTrue(field.isSecureTextEntry)
+        XCTAssertEqual(field.actions(forTarget: host.view, forControlEvent: .editingChanged), [NSStringFromSelector(#selector(LoomView.fieldEdited(_:)))])
         field.text = "hunter2"
-        field.fire(.editingChanged)
+        host.view.fieldEdited(field)
         XCTAssertEqual(secret.text, "hunter2")
         XCTAssertFalse(host.view.textFieldShouldReturn(field))
         host.view.updateNow()

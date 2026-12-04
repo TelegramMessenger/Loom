@@ -82,17 +82,15 @@ final class PinchTests: XCTestCase {
         let photo = try host.frame(of: "photo")
         let pinch = ScriptedPinch()
         pinch.point = host.view.convert(CGPoint(x: photo.midX, y: photo.midY), to: nil)
-        let handler = NSSelectorFromString("pinched:")
-        XCTAssertTrue(host.view.responds(to: handler))
         pinch.state = .began
         pinch.scale = 1.5
-        host.view.perform(handler, with: pinch)
+        host.view.pinched(pinch)
         XCTAssertEqual(pinch.scale, 1)
         pinch.state = .changed
         pinch.scale = 1.2
-        host.view.perform(handler, with: pinch)
+        host.view.pinched(pinch)
         pinch.state = .ended
-        host.view.perform(handler, with: pinch)
+        host.view.pinched(pinch)
         host.view.updateNow()
         XCTAssertEqual(host.view.runtime.value(of: "zoom")?.asDouble ?? 0, 1.8, accuracy: 0.0001)
         XCTAssertEqual(host.view.runtime.value(of: "ends")?.asInt, 1)

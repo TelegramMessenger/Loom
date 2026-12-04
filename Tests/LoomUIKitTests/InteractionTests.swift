@@ -57,6 +57,46 @@ final class InteractionTests: XCTestCase {
         """)
         XCTAssertTrue(host.view.descendants.contains { $0 is UITextField })
     }
+
+    func testAFocusedFieldKeepsFocusAndTextWhenItSwitchesBetweenOneAndSeveralLines() throws {
+        let host = try LoomHost("""
+        state lines = 1
+        state name = ""
+        VStack { TextField("Name", text: $name).lineLimit(lines).frame(width: 200).id("name") }
+        """)
+        host.window.makeKeyAndVisible()
+        defer {
+            host.window.endEditing(true)
+            host.window.isHidden = true
+        }
+        let element = try XCTUnwrap(host.view.element(id: "name"))
+        let field = try XCTUnwrap(host.view.textField(for: element) as? UITextField)
+        XCTAssertTrue(field.becomeFirstResponder())
+        field.text = "one two"
+        host.view.fieldTextChanged(field)
+        host.view.runtime.set("lines", .int(3))
+        host.view.updateNow()
+        let editor = try XCTUnwrap(host.view.textField(for: element) as? LoomMultilineEditor)
+        XCTAssertNil(field.superview)
+        XCTAssertTrue(editor.superview === host.view)
+        XCTAssertTrue(editor.isFirstResponder)
+        XCTAssertEqual(editor.text, "one two")
+        editor.text = "three"
+        host.view.textViewDidChange(editor)
+        host.view.runtime.set("lines", .int(1))
+        host.view.updateNow()
+        let single = try XCTUnwrap(host.view.textField(for: element) as? UITextField)
+        XCTAssertNil(editor.superview)
+        XCTAssertTrue(single.isFirstResponder)
+        XCTAssertEqual(single.text, "three")
+        XCTAssertEqual(host.view.runtime.value(of: "name")?.asString, "three")
+        XCTAssertTrue(single.resignFirstResponder())
+        host.view.runtime.set("lines", .int(3))
+        host.view.updateNow()
+        let unfocused = try XCTUnwrap(host.view.textField(for: element) as? LoomMultilineEditor)
+        XCTAssertFalse(unfocused.isFirstResponder)
+        XCTAssertEqual(unfocused.text, "three")
+    }
 }
 
 extension LoomHost {

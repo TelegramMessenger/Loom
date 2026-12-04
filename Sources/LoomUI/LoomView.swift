@@ -2833,7 +2833,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func contextPress(with event: LoomInputEvent) -> Bool {
-        return openContextMenu(event, at: convert(event.locationInWindow, from: nil))
+        openContextMenu(event, at: convert(event.locationInWindow, from: nil))
     }
 
     var pressedLink: (Element, String)?

@@ -10,6 +10,12 @@ import XCTest
 final class NavigationTests: XCTestCase {
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
 
+    override func tearDown() {
+        window.endEditing(true)
+        window.isHidden = true
+        super.tearDown()
+    }
+
     private func page(_ color: String) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("Rect().fillWidth().fillHeight().background(\"\(color)\")").encoded())
         return LoomView(document: doc, theme: LoomTheme.light, frame: window.bounds)
@@ -116,35 +122,33 @@ final class NavigationTests: XCTestCase {
         let pan = try scriptedPan(on: nav)
         var popped: [UIView] = []
         nav.onPopped = { popped.append($0) }
-        let handler = NSSelectorFromString("handleSwipePan:")
-        XCTAssertTrue(nav.responds(to: handler))
         pan.start = CGPoint(x: 5, y: 200)
         pan.state = .began
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         XCTAssertNotNil(nav.swipe)
         XCTAssertTrue(root.window === window)
         pan.travel = CGPoint(x: 60, y: 0)
         pan.state = .changed
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         XCTAssertEqual(nav.swipe?.delta, 60)
         XCTAssertEqual(next.superview?.superview?.frame.minX, 60)
         pan.travel = CGPoint(x: 20, y: 0)
         pan.speed = CGPoint(x: 50, y: 0)
         pan.state = .ended
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         XCTAssertNil(nav.swipe)
         XCTAssertTrue(nav.top === next, "a short slow release goes back")
         waitUntil { root.window == nil }
 
         pan.travel = .zero
         pan.state = .began
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         pan.travel = CGPoint(x: 30, y: 0)
         pan.state = .changed
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         pan.speed = CGPoint(x: 900, y: 0)
         pan.state = .ended
-        nav.perform(handler, with: pan)
+        nav.handleSwipePan(pan)
         XCTAssertTrue(nav.top === root, "a fast flick commits")
         waitUntil { popped.first === next }
     }

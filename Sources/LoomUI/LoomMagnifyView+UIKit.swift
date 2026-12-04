@@ -60,7 +60,7 @@ extension LoomMagnifyView: LoomDragTracking {
         pansContent
     }
 
-    @objc private func handlePinch(_ pinch: UIPinchGestureRecognizer) {
+    @objc func handlePinch(_ pinch: UIPinchGestureRecognizer) {
         let phase: LoomInputEvent.Phase
         switch pinch.state {
         case .began: phase = .began
@@ -75,7 +75,7 @@ extension LoomMagnifyView: LoomDragTracking {
         smartMagnify(at: tap.location(in: self))
     }
 
-    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+    @objc func handlePan(_ pan: UIPanGestureRecognizer) {
         let location = pan.location(in: self)
         switch pan.state {
         case .began:

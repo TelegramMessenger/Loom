@@ -506,7 +506,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: m.location, timestamp: ProcessInfo.processInfo.systemUptime, window: window, momentumPhase: .ended))
     }
 
-    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+    @objc func pinched(_ pinch: UIPinchGestureRecognizer) {
         let event = LoomInputEvent(type: .magnify, locationInWindow: pinch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pinch.state.loomPhase, magnification: pinch.scale - 1)
         pinch.scale = 1
         _ = magnifyGesture(with: event)
@@ -722,9 +722,13 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func reshapeField(_ field: LoomFieldView, multiline: Bool, id: ObjectIdentifier) -> LoomFieldView {
         let replacement: LoomFieldView = multiline ? makeEditor() : makeField()
+        replacement.stringValue = field.stringValue
         if let secret = fallbackSecrets[id] {
-            replacement.stringValue = field.stringValue
             secret.field = replacement
+        }
+        if field.isFirstResponder, let parent = field.superview {
+            parent.insertSubview(replacement, aboveSubview: field)
+            replacement.becomeFirstResponder()
         }
         field.removeFromSuperview()
         retire(fields.updateValue(replacement, forKey: id))
@@ -751,7 +755,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if let field = field as? UITextField, field.isSecureTextEntry != e.style.secure { field.isSecureTextEntry = e.style.secure }
     }
 
-    @objc private func fieldEdited(_ field: UITextField) {
+    @objc func fieldEdited(_ field: UITextField) {
         fieldTextChanged(field)
     }
 

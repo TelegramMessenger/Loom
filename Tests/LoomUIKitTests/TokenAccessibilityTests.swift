@@ -6,6 +6,12 @@ import XCTest
 final class TokenAccessibilityTests: XCTestCase {
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
 
+    override func tearDown() {
+        window.endEditing(true)
+        window.isHidden = true
+        super.tearDown()
+    }
+
     private static let image: CGImage = {
         UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
             UIColor.gray.setFill()

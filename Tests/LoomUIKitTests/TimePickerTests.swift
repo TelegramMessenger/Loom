@@ -40,9 +40,11 @@ final class TimePickerTests: XCTestCase {
 
     func testPickingATimeUpdatesTheDocument() throws {
         let host = try LoomHost(Self.alarm)
-        let date = try picker(host).datePicker
+        let picker = try picker(host)
+        let date = picker.datePicker
+        XCTAssertEqual(date.actions(forTarget: picker, forControlEvent: .valueChanged), [NSStringFromSelector(#selector(LoomTimePickerView.dateChanged))])
         date.date = try XCTUnwrap(Self.utc.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: 7, minute: 45)))
-        date.fire(.valueChanged)
+        picker.dateChanged()
         host.view.updateNow()
         XCTAssertEqual(field(host, "hours"), 7)
         XCTAssertEqual(field(host, "minutes"), 45)
@@ -55,7 +57,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "changes")?.asInt, 1)
     }
 
-    func testThePickerTakesNoKeyboardFocusFromTheFields() throws {
+    func testFocusingThePickerMovesFocusFromTheFieldToTheView() throws {
         let host = try LoomHost("""
         state alarm = ["hours": 9, "minutes": 30]
         state name = ""
@@ -88,16 +90,6 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(date.size, CGSize(width: min(fitting.width, 120), height: fitting.height))
         XCTAssertEqual(date.midX, 60, accuracy: 1)
         XCTAssertEqual(date.midY, 15, accuracy: 1)
-    }
-}
-
-extension UIControl {
-    func fire(_ events: UIControl.Event) {
-        for case let target as NSObject in allTargets.map(\.base) {
-            for name in actions(forTarget: target, forControlEvent: events) ?? [] {
-                _ = target.perform(NSSelectorFromString(name), with: self)
-            }
-        }
     }
 }
 #endif

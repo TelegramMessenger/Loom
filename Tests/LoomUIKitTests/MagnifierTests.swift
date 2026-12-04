@@ -6,6 +6,12 @@ import XCTest
 final class MagnifierTests: XCTestCase {
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
 
+    override func tearDown() {
+        window.endEditing(true)
+        window.isHidden = true
+        super.tearDown()
+    }
+
     private func magnifier() -> LoomMagnifyView {
         let view = LoomMagnifyView(UIView(), contentSize: CGSize(width: 300, height: 300))
         view.frame = window.bounds
@@ -17,13 +23,13 @@ final class MagnifierTests: XCTestCase {
     private func pinch(_ view: LoomMagnifyView, _ pinch: ScriptedPinch, scale: CGFloat, _ state: UIGestureRecognizer.State) {
         pinch.scripted = state
         pinch.scale = scale
-        view.perform(NSSelectorFromString("handlePinch:"), with: pinch)
+        view.handlePinch(pinch)
     }
 
     private func pan(_ view: LoomMagnifyView, _ pan: ScriptedPan, travel: CGPoint, _ state: UIGestureRecognizer.State) {
         pan.scripted = state
         pan.travel = travel
-        view.perform(NSSelectorFromString("handlePan:"), with: pan)
+        view.handlePan(pan)
     }
 
     func testPinchScalesTheCurrentMagnification() throws {
