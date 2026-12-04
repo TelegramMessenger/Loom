@@ -85,13 +85,13 @@ final class KeyTests: XCTestCase {
     }
 
     func testARepeatCarriesTheModifiersHeldWhenItFires() {
-        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift, .numericPad, .function])))
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift, .numericPad])))
         host.view.keyModifiersChanged([])
         fireNext()
         host.view.keyModifiersChanged([.command, .option])
         fireNext()
         XCTAssertEqual(recorder.repeats, [false, true, true])
-        XCTAssertEqual(recorder.modifiers, [[.shift, .numericPad, .function], [.numericPad, .function], [.command, .option, .numericPad, .function]])
+        XCTAssertEqual(recorder.modifiers, [[.shift, .numericPad], [.numericPad], [.command, .option, .numericPad]])
     }
 
     func testReleasingOneOfTwoHeldShiftKeysKeepsTheRepeatShifted() {
