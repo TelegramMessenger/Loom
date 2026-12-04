@@ -17,6 +17,7 @@ public final class LoomMenuPresenter {
 
     private var entries: [LoomMenuEntry]
     private(set) var presentation: LoomMenuPresentation?
+    var makeDeferredElement: (@escaping (@escaping ([UIMenuElement]) -> Void) -> Void) -> UIMenuElement = { UIDeferredMenuElement($0) }
 
     public init(entries: [LoomMenuEntry]) {
         self.entries = LoomMenuEntry.purify(entries)
@@ -116,7 +117,7 @@ public final class LoomMenuPresenter {
             return UIMenu(title: entry.title, children: picking(entry, path: path) + elements(entry.submenu, path: path))
         }
         if entry.selectable, entry.enabled, let load = entry.loadSubmenu {
-            let deferred = UIDeferredMenuElement { [weak self] completion in
+            let deferred = makeDeferredElement { [weak self] completion in
                 load { entries in
                     completion(self?.loadedElements(entries, of: entry, path: path) ?? [])
                 }
@@ -128,7 +129,7 @@ public final class LoomMenuPresenter {
         return action
     }
 
-    func loadedElements(_ entries: [LoomMenuEntry], of entry: LoomMenuEntry, path: [Int]) -> [UIMenuElement] {
+    private func loadedElements(_ entries: [LoomMenuEntry], of entry: LoomMenuEntry, path: [Int]) -> [UIMenuElement] {
         let entries = LoomMenuEntry.purify(entries)
         if entries.isEmpty, !entry.picksWithSubmenu {
             return elements([LoomMenuEntry(title: Self.emptySubmenuTitle, enabled: false)], path: path)

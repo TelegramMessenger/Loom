@@ -252,23 +252,47 @@ final class MenuTests: XCTestCase {
     }
 
     func testAnEmptyLoadedSubmenuShowsADisabledPlaceholderUnlessItsEntryPicks() throws {
-        var tags = LoomMenuEntry(title: "Tags", loadSubmenu: { $0([]) })
+        var loaded: [LoomMenuEntry] = []
+        var tags = LoomMenuEntry(title: "Tags", loadSubmenu: { $0(loaded) })
         tags.picksWithSubmenu = true
-        let plain = LoomMenuEntry(title: "Plain", loadSubmenu: { $0([]) })
+        let plain = LoomMenuEntry(title: "Plain", loadSubmenu: { $0(loaded) })
+        let host = try LoomHost(Self.document)
         let presenter = LoomMenuPresenter(entries: [tags, plain])
         var picks: [[Int]] = []
         presenter.onPick = { picks.append($0) }
-        for loaded in [[], [LoomMenuEntry(title: "", separator: true)]] {
-            let placeholder = presenter.loadedElements(loaded, of: plain, path: [1])
+        var providers: [(@escaping ([UIMenuElement]) -> Void) -> Void] = []
+        presenter.makeDeferredElement = { provider in
+            providers.append(provider)
+            return UIDeferredMenuElement(provider)
+        }
+        let (_, menu) = try show(presenter, in: host)
+        XCTAssertEqual(menu.children.map(\.title), ["Tags", "Plain"])
+        let tagsMenu = try XCTUnwrap(menu.children[0] as? UIMenu)
+        XCTAssertTrue(tagsMenu.children[0] is UIAction)
+        XCTAssertTrue(tagsMenu.children[1] is UIDeferredMenuElement)
+        let plainMenu = try XCTUnwrap(menu.children[1] as? UIMenu)
+        XCTAssertEqual(plainMenu.children.count, 1)
+        XCTAssertTrue(plainMenu.children[0] is UIDeferredMenuElement)
+        let tagsProvider = try XCTUnwrap(providers.dropLast().last)
+        let plainProvider = try XCTUnwrap(providers.last)
+        func load(_ provider: (@escaping ([UIMenuElement]) -> Void) -> Void) throws -> [UIMenuElement] {
+            var result: [UIMenuElement]?
+            provider { result = $0 }
+            return try XCTUnwrap(result)
+        }
+        for empty in [[], [LoomMenuEntry(title: "", separator: true)]] {
+            loaded = empty
+            let placeholder = try load(plainProvider)
             XCTAssertEqual(placeholder.map(\.title), [LoomMenuPresenter.emptySubmenuTitle])
             let action = try XCTUnwrap(placeholder.first as? UIAction)
             XCTAssertTrue(action.attributes.contains(.disabled))
             UIButton().sendAction(action)
+            XCTAssertTrue(try load(tagsProvider).isEmpty)
         }
         XCTAssertEqual(picks, [])
         XCTAssertFalse(presenter.isClosed)
-        XCTAssertTrue(presenter.loadedElements([], of: tags, path: [0]).isEmpty)
-        let red = presenter.loadedElements([LoomMenuEntry(title: "Red")], of: plain, path: [1])
+        loaded = [LoomMenuEntry(title: "Red")]
+        let red = try load(plainProvider)
         XCTAssertEqual(red.map(\.title), ["Red"])
         UIButton().sendAction(try XCTUnwrap(red.first as? UIAction))
         XCTAssertEqual(picks, [[1, 0]])
