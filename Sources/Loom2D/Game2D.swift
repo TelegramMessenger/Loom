@@ -49,7 +49,7 @@ final class LoomGame2D {
     }
 
     struct Tilemap {
-        unowned let element: Element
+        weak var element: Element?
         var spec: Value
         var mapValue: Value
         var map: LoomTilemap
@@ -612,7 +612,7 @@ extension LoomPhysicsPlugin {
 
     func attachTilemapRoot(_ i: Int) {
         let t = game.tilemaps[i]
-        guard let host = t.element.renderObject as? CALayer else { return }
+        guard let host = t.element?.renderObject as? CALayer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if t.root.superlayer !== host { host.addSublayer(t.root) }
@@ -631,13 +631,14 @@ extension LoomPhysicsPlugin {
         }
         t.root.removeFromSuperlayer()
         game.tilemaps.remove(at: i)
-        game.tilemapIndex = Dictionary(uniqueKeysWithValues: game.tilemaps.enumerated().map { (ObjectIdentifier($0.element.element), $0.offset) })
+        game.tilemapIndex = Dictionary(uniqueKeysWithValues: game.tilemaps.enumerated().compactMap { entry in entry.element.element.map { (ObjectIdentifier($0), entry.offset) } })
     }
 
     func pruneTilemaps(_ seen: Set<ObjectIdentifier>) {
         var i = game.tilemaps.count - 1
         while i >= 0 {
-            if !seen.contains(ObjectIdentifier(game.tilemaps[i].element)) { removeTilemap(i) }
+            let live = game.tilemaps[i].element.map { seen.contains(ObjectIdentifier($0)) } ?? false
+            if !live { removeTilemap(i) }
             i -= 1
         }
     }
@@ -709,7 +710,7 @@ extension LoomPhysicsPlugin {
         guard let i = game.tileBodies[body], i < game.tilemaps.count else { return nil }
         let u = Int(world.shapeUserData(shape))
         if u > 0, u <= game.tilemaps[i].triggers.count { return game.tilemaps[i].triggers[u - 1] }
-        return game.tilemaps[i].element.style.id
+        return game.tilemaps[i].element?.style.id
     }
 
     func cullTilemaps() {
