@@ -11,6 +11,7 @@ final class NavigationResizeTests: XCTestCase {
         let stage = LoomNavigationStage(frame: window.bounds)
         window.addSubview(stage)
         let page = UIScrollView(frame: CGRect(x: 0, y: 40, width: 300, height: 360))
+        page.contentInsetAdjustmentBehavior = .never
         page.contentSize = CGSize(width: 300, height: 2000)
         page.contentOffset = CGPoint(x: 0, y: 100)
         stage.addSubview(page)
