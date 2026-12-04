@@ -47,6 +47,28 @@ final class SectionPagingTests: XCTestCase {
         }
     }
 
+    func testAPanBeginsTowardsItsTranslationWhenTheFingerReversesBeforeItIsRecognised() throws {
+        for inverted in [false, true] {
+            LoomNavigationView.scrollInverted = { inverted }
+            let (section, pan) = try sections(selected: 0)
+            pan.start = CGPoint(x: 150, y: 100)
+            pan.travel = CGPoint(x: -12, y: 2)
+            pan.speed = CGPoint(x: 400, y: 20)
+            XCTAssertTrue(section.gestureRecognizerShouldBegin(pan), "inverted \(inverted)")
+            step(section, pan, travel: CGPoint(x: -12, y: 2), .began)
+            XCTAssertEqual(section.pages[1].superview, section, "inverted \(inverted)")
+            step(section, pan, travel: .zero, .cancelled)
+            XCTAssertEqual(section.selectedIndex, 0, "inverted \(inverted)")
+            pan.travel = CGPoint(x: 12, y: 2)
+            pan.speed = CGPoint(x: -400, y: 20)
+            XCTAssertFalse(section.gestureRecognizerShouldBegin(pan), "inverted \(inverted)")
+            pan.travel = CGPoint(x: 2, y: 12)
+            pan.speed = CGPoint(x: -400, y: 20)
+            XCTAssertFalse(section.gestureRecognizerShouldBegin(pan), "inverted \(inverted)")
+            section.removeFromSuperview()
+        }
+    }
+
     func testARightwardFingerPanGoesToThePreviousPageWhateverTheScrollPreference() throws {
         for inverted in [false, true] {
             LoomNavigationView.scrollInverted = { inverted }

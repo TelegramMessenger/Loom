@@ -24,8 +24,9 @@ extension LoomSectionView {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === pagingPan else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        let velocity = pan.velocity(in: self)
-        return abs(velocity.x) > abs(velocity.y) && canBeginPaging(towards: velocity.x, at: pan.location(in: self))
+        let translation = pan.translation(in: self)
+        let direction = translation == .zero ? pan.velocity(in: self) : translation
+        return abs(direction.x) > abs(direction.y) && canBeginPaging(towards: direction.x, at: pan.location(in: self))
     }
 
     func removeScrollMonitor() {
