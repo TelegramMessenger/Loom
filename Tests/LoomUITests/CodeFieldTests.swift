@@ -232,6 +232,19 @@ final class CodeFieldTests: XCTestCase {
         w.close()
     }
 
+    func testPasteSkipsTextWhoseNumeralsAreNotDigits() throws {
+        let (w, view) = try make(count: 5)
+        let f = try field(view)
+        f.focus(0)
+        f.insertPasted(["十二三四五", "一二三四五"])
+        XCTAssertEqual(f.code, "")
+        f.insertPasted(["十二三四五", "٥٤٣٢١"])
+        view.updateNow()
+        XCTAssertEqual(slot(view, "code"), .string("54321"))
+        XCTAssertEqual(kinds(view), ["paste"])
+        w.close()
+    }
+
     func testTheBindingClearsAndFillsTheCells() throws {
         let (w, view) = try make(count: 4, code: "1234")
         let f = try field(view)

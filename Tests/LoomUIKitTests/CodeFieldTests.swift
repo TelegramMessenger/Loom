@@ -58,6 +58,25 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "submits")?.asInt, 1)
     }
 
+    func testOnlyDecimalDigitsAreTyped() throws {
+        let host = try LoomHost(Self.login)
+        let field = try focused(host)
+        for numeral in ["十", "万", "一", "²"] { field.insertText(numeral) }
+        XCTAssertEqual(code(host), "")
+        XCTAssertFalse(field.hasText)
+        field.insertText("٣")
+        XCTAssertEqual(code(host), "3")
+    }
+
+    func testAPasteSkipsTextWhoseNumeralsAreNotDigits() throws {
+        let host = try LoomHost(Self.login)
+        let field = try focused(host)
+        field.insertPasted(["十二三四", "一二三四"])
+        XCTAssertEqual(code(host), "")
+        field.insertPasted(["十二三四", "٤٢١٧"])
+        XCTAssertEqual(code(host), "4217")
+    }
+
     func testAnAutofilledCodeFillsEveryCellAndSubmits() throws {
         let host = try LoomHost(Self.login)
         let field = try focused(host)

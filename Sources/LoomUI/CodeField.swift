@@ -378,9 +378,14 @@ public final class LoomCodeFieldView: LoomPlatformView {
         if let layer = backingLayer { LoomView.addShake(to: layer) }
     }
 
+    static func digit(_ character: Character) -> Int? {
+        guard character.unicodeScalars.count == 1, character.unicodeScalars.first?.properties.numericType == .decimal else { return nil }
+        return character.wholeNumberValue
+    }
+
     func insertPasted(_ texts: [String]) {
         for text in texts {
-            let digits = text.compactMap { $0.wholeNumberValue }
+            let digits = text.compactMap(LoomCodeFieldView.digit)
             guard !digits.isEmpty else { continue }
             insert(digits)
             return
