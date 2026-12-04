@@ -4,6 +4,7 @@ import LoomCore
 
 public final class LoomMenuPresenter {
     public static var cancelTitle = "Cancel"
+    public static var emptySubmenuTitle = "No Items"
 
     public var name: String?
     public var onPick: (([Int]) -> Void)?
@@ -117,7 +118,7 @@ public final class LoomMenuPresenter {
         if entry.selectable, entry.enabled, let load = entry.loadSubmenu {
             let deferred = UIDeferredMenuElement { [weak self] completion in
                 load { entries in
-                    completion(self?.elements(LoomMenuEntry.purify(entries), path: path) ?? [])
+                    completion(self?.loadedElements(entries, of: entry, path: path) ?? [])
                 }
             }
             return UIMenu(title: entry.title, children: picking(entry, path: path) + [deferred])
@@ -125,6 +126,14 @@ public final class LoomMenuPresenter {
         let action = action(entry, path: path)
         if !entry.selectable || !entry.enabled { action.attributes = .disabled }
         return action
+    }
+
+    func loadedElements(_ entries: [LoomMenuEntry], of entry: LoomMenuEntry, path: [Int]) -> [UIMenuElement] {
+        let entries = LoomMenuEntry.purify(entries)
+        if entries.isEmpty, !entry.picksWithSubmenu {
+            return elements([LoomMenuEntry(title: Self.emptySubmenuTitle, enabled: false)], path: path)
+        }
+        return elements(entries, path: path)
     }
 
     private func picking(_ entry: LoomMenuEntry, path: [Int]) -> [UIMenuElement] {

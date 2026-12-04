@@ -9,10 +9,10 @@ extension LoomSectionView {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, monitor == nil else { return }
+        guard window != nil, pagingPan == nil else { return }
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePagingPan(_:)))
         addGestureRecognizer(pan)
-        monitor = pan
+        pagingPan = pan
     }
 
     public override func layoutSubviews() {
@@ -21,29 +21,29 @@ extension LoomSectionView {
     }
 
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === monitor as AnyObject? else {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === pagingPan else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
         let velocity = pan.velocity(in: self)
-        let delta = LoomNavigationView.isScrollInverted ? velocity.x : -velocity.x
-        return abs(velocity.x) > abs(velocity.y) && canBeginPaging(towards: delta, at: pan.location(in: self))
+        return abs(velocity.x) > abs(velocity.y) && canBeginPaging(towards: velocity.x, at: pan.location(in: self))
     }
 
     func removeScrollMonitor() {
-        if let pan = monitor as? UIGestureRecognizer {
-            removeGestureRecognizer(pan)
+        if let pagingPan {
+            removeGestureRecognizer(pagingPan)
+            self.pagingPan = nil
         }
-        monitor = nil
     }
 
     func pagingLocation(of event: LoomInputEvent, in window: UIWindow) -> CGPoint {
         convert(event.locationInWindow, from: nil)
     }
 
-    @objc private func handlePagingPan(_ pan: UIPanGestureRecognizer) {
+    @objc func handlePagingPan(_ pan: UIPanGestureRecognizer) {
         let delta = pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
-        handleScrollEvent(LoomInputEvent(type: .scrollWheel, locationInWindow: pan.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pan.state.loomPhase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
+        let scrollingDeltaX = LoomNavigationView.isScrollInverted ? delta.x : -delta.x
+        handleScrollEvent(LoomInputEvent(type: .scrollWheel, locationInWindow: pan.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: pan.state.loomPhase, scrollingDeltaX: scrollingDeltaX, scrollingDeltaY: delta.y))
     }
 }
 #endif

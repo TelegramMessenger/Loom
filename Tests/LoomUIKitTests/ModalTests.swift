@@ -134,5 +134,14 @@ final class ModalTests: XCTestCase {
         XCTAssertEqual(animation.fromValue as? NSValue, NSValue(cgRect: CGRect(x: 0, y: 300, width: 200, height: 120)))
         XCTAssertEqual(animation.toValue as? NSValue, NSValue(cgRect: CGRect(x: 0, y: 300, width: 240, height: 160)))
     }
+
+    func testASnapshotOfADocumentOutsideAWindowShowsItsContent() throws {
+        let sheet = try content()
+        XCTAssertNil(sheet.window)
+        let pixels = Pixels(try XCTUnwrap(LoomModalMorph.snapshotImage(sheet)))
+        XCTAssertEqual(pixels.width, Int((sheet.bounds.width * sheet.backingScale).rounded()))
+        XCTAssertEqual(pixels.color(x: pixels.width / 2, y: pixels.height / 4), .black)
+        XCTAssertEqual(pixels.color(x: pixels.width / 2, y: pixels.height * 3 / 4), .white)
+    }
 }
 #endif

@@ -251,6 +251,29 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(other.isClosed)
     }
 
+    func testAnEmptyLoadedSubmenuShowsADisabledPlaceholderUnlessItsEntryPicks() throws {
+        var tags = LoomMenuEntry(title: "Tags", loadSubmenu: { $0([]) })
+        tags.picksWithSubmenu = true
+        let plain = LoomMenuEntry(title: "Plain", loadSubmenu: { $0([]) })
+        let presenter = LoomMenuPresenter(entries: [tags, plain])
+        var picks: [[Int]] = []
+        presenter.onPick = { picks.append($0) }
+        for loaded in [[], [LoomMenuEntry(title: "", separator: true)]] {
+            let placeholder = presenter.loadedElements(loaded, of: plain, path: [1])
+            XCTAssertEqual(placeholder.map(\.title), [LoomMenuPresenter.emptySubmenuTitle])
+            let action = try XCTUnwrap(placeholder.first as? UIAction)
+            XCTAssertTrue(action.attributes.contains(.disabled))
+            UIButton().sendAction(action)
+        }
+        XCTAssertEqual(picks, [])
+        XCTAssertFalse(presenter.isClosed)
+        XCTAssertTrue(presenter.loadedElements([], of: tags, path: [0]).isEmpty)
+        let red = presenter.loadedElements([LoomMenuEntry(title: "Red")], of: plain, path: [1])
+        XCTAssertEqual(red.map(\.title), ["Red"])
+        UIButton().sendAction(try XCTUnwrap(red.first as? UIAction))
+        XCTAssertEqual(picks, [[1, 0]])
+    }
+
     func testUpdatingTheEntriesRebuildsTheMenu() throws {
         let host = try LoomHost(Self.document)
         let source = NSObject()

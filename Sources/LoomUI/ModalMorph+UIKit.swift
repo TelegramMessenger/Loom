@@ -24,15 +24,28 @@ extension LoomModalMorph {
             return nil
         }
         view.layoutIfNeeded()
-        return renderImage(view, rect: view.bounds, afterScreenUpdates: true)
+        if view.window != nil, let image = renderImage(view, rect: view.bounds, afterScreenUpdates: true) {
+            return image
+        }
+        return layerImage(view)
     }
 
     private static func renderImage(_ view: UIView, rect: CGRect, afterScreenUpdates: Bool) -> CGImage? {
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = view.window?.screen.scale ?? format.scale
         let renderer = UIGraphicsImageRenderer(bounds: rect, format: format)
-        return renderer.image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: afterScreenUpdates)
+        var drawn = false
+        let image = renderer.image { _ in
+            drawn = view.drawHierarchy(in: view.bounds, afterScreenUpdates: afterScreenUpdates)
+        }
+        return drawn ? image.cgImage : nil
+    }
+
+    private static func layerImage(_ view: UIView) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = view.backingScale
+        return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
+            view.layer.render(in: context.cgContext)
         }.cgImage
     }
 }

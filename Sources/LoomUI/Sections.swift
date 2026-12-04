@@ -14,7 +14,11 @@ public final class LoomSectionView: LoomPlatformView {
     private var offset: CGFloat = 0
     private var generation = 0
     private var paging = LoomPaging()
+    #if os(macOS)
     var monitor: Any?
+    #else
+    var pagingPan: UIPanGestureRecognizer?
+    #endif
 
     public init(frame: CGRect, pages: [LoomPlatformView], selected: Int = 0) {
         precondition(!pages.isEmpty)

@@ -57,6 +57,9 @@ final class MagnifierTests: XCTestCase {
         pan(view, gesture, travel: CGPoint(x: 40, y: 30), .changed)
         XCTAssertEqual(view.contentView.frame.origin, CGPoint(x: origin.x + 40, y: origin.y + 30))
         pan(view, gesture, travel: CGPoint(x: 40, y: 30), .ended)
+        XCTAssertEqual(view.contentView.frame.origin, CGPoint(x: origin.x + 40, y: origin.y + 30))
+        pan(view, gesture, travel: CGPoint(x: 70, y: 60), .changed)
+        XCTAssertEqual(view.contentView.frame.origin, CGPoint(x: origin.x + 40, y: origin.y + 30), "a change after the pan ended does not move the content")
     }
 }
 #endif
