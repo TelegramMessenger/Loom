@@ -60,8 +60,6 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         applyStyle()
     }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
     func styleInput() {
         input?.textColor = style.textColor
         input?.insertionPointColor = style.textColor

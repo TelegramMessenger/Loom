@@ -47,7 +47,7 @@ public final class LoomMagnifyView: LoomPlatformView {
     }
 
     var magnifiedSize: CGSize {
-        let s = scale
+        let s = backingScale
         return CGSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
     }
 
@@ -142,7 +142,7 @@ public final class LoomMagnifyView: LoomPlatformView {
     func clamp(_ point: CGPoint, x: Bool = true, y: Bool = true) -> CGPoint {
         var p = point
         let size = magnifiedSize
-        let s = scale
+        let s = backingScale
         if x { p.x = loomFloorPixels(max(min(0, p.x), p.x + (frame.width - (p.x + size.width))), scale: s) }
         if y { p.y = loomFloorPixels(max(min(0, p.y), p.y + (frame.height - (p.y + size.height))), scale: s) }
         return p

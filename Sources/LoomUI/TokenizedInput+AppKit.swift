@@ -53,8 +53,6 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         titleCache.removeAll()

@@ -21,10 +21,6 @@ extension LoomModalView {
     public static var windowRedirect: ((NSWindow) -> NSWindow)?
     public static var resolveWindowTarget: ((NSWindow) -> WindowTarget?)?
 
-    static func scale(_ view: NSView) -> CGFloat {
-        view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    }
-
     static func makeEffect(frame: CGRect) -> NSVisualEffectView {
         let effect = NSVisualEffectView(frame: frame)
         effect.material = NSVisualEffectView.Material(rawValue: LoomMaterialTemplates.ultraDarkRaw) ?? .titlebar

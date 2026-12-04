@@ -135,9 +135,9 @@ extension LoomTokenizedView {
         backingLayer?.backgroundColor = style.background.cgColor
         container.backgroundColor = style.grayBackground.cgColor
         styleInput()
-        let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: scale)
+        let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: backingScale)
         placeholderText.contents = image.image
-        placeholderText.contentsScale = scale
+        placeholderText.contentsScale = backingScale
         placeholderText.frame = LoomTokenizedView.padded(CGRect(origin: .zero, size: image.size))
         placeholder.backgroundColor = style.grayBackground.cgColor
         placeholder.bounds = CGRect(origin: .zero, size: image.size)
@@ -207,7 +207,7 @@ extension LoomTokenizedView {
 
     private func renderToken(_ t: TokenLayer) {
         let key = t.token.title
-        let scale = self.scale
+        let scale = backingScale
         let image: TitleRaster
         if let cached = titleCache[key], cached.scale == scale {
             image = cached
@@ -491,7 +491,7 @@ extension LoomTokenizedView {
         let previous = titleCache
         titleCache.removeAll()
         let width = maxTokenWidth
-        let scale = self.scale
+        let scale = backingScale
         for layer in tokenLayers {
             let title = layer.token.title
             if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,

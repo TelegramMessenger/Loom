@@ -2,8 +2,6 @@
 import LoomPlatform
 
 extension LoomMagnifyView: LoomDragTracking {
-    var scale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
-
     func setContentFrame(_ frame: CGRect, animated: Bool) {
         if animated {
             UIView.animate(withDuration: 0.25) { self.contentView.frame = frame }

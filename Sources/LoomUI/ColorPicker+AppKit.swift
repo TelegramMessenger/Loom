@@ -5,8 +5,6 @@ extension LoomColorPickerView {
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
     func configureDrawing() {
         layerContentsRedrawPolicy = .onSetNeedsDisplay
     }

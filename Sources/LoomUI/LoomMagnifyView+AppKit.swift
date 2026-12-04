@@ -7,8 +7,6 @@ extension LoomMagnifyView {
         return contentView.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
     func setContentFrame(_ frame: CGRect, animated: Bool) {
         if animated { contentView.animator().frame = frame } else { contentView.frame = frame }
     }

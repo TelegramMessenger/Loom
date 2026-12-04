@@ -207,7 +207,7 @@ public final class LoomModalView: LoomPlatformView {
         self.style = style
         self.options = options
         contentSize = CGSize(width: max(size.width, 2), height: max(size.height, 2))
-        let scale = LoomModalView.scale(parent)
+        let scale = parent.backingScale
         var style = style
         if style.fullScreen || options.contains(.contentBelowBackground) { style.border = nil }
         let bounds = parent.bounds.insetBy(dx: style.inset, dy: style.inset)
@@ -358,7 +358,7 @@ public final class LoomModalView: LoomPlatformView {
                 case .bottomToCenter:
                     LoomModalView.add(layer, "position", from: NSValue(point: CGPoint(x: position.x, y: position.y + 100)), to: NSValue(point: position), duration: 0.2, spring: true)
                 case .scaleCenter:
-                    LoomModalView.scaleSpring(layer, from: 0.5, size: container.frame.size, scale: LoomModalView.scale(self), duration: 0.35)
+                    LoomModalView.scaleSpring(layer, from: 0.5, size: container.frame.size, scale: backingScale, duration: 0.35)
                 case let .scaleFrom(rect):
                     let to = container.frame
                     LoomModalView.add(layer, "opacity", from: 0.1, to: 1, duration: 0.15, spring: true)

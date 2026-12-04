@@ -648,7 +648,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
         guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }
-        let scale = LoomScenePlugin.backingScale(of: view)
+        let scale = view.backingScale
         let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes)
         guard dimensions.width > 0, dimensions.height > 0 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(dimensions.width), height: Int(dimensions.height), mipmapped: false)
@@ -675,7 +675,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if usesPanels { placePanels() }
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
-        let scale = LoomScenePlugin.backingScale(of: view)
+        let scale = view.backingScale
         guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }

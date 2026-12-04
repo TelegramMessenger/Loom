@@ -2,8 +2,6 @@
 import LoomPlatform
 
 extension LoomColorPickerView: LoomDragTracking {
-    var scale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
-
     func configureDrawing() {
         contentMode = .redraw
     }

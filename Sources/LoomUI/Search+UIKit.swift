@@ -52,8 +52,6 @@ public final class LoomSearchView: UIView, UITextFieldDelegate {
         if previousTraitCollection?.displayScale != traitCollection.displayScale { applyStyle() }
     }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? UIScreen.main.scale }
-
     func styleInput() {
         input?.textColor = style.textColor
         input?.tintColor = style.textColor

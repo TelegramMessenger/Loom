@@ -137,7 +137,7 @@ public final class LoomColorPickerView: LoomPlatformView {
 
     func flush() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let key = DrawKey(size: bounds.size, scale: scale, space: LoomRasterSpace.of(window))
+        let key = DrawKey(size: bounds.size, scale: backingScale, space: LoomRasterSpace.of(window))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if key != drawn {

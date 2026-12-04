@@ -5,10 +5,6 @@ import UIKit.UIGestureRecognizerSubclass
 extension LoomModalView {
     typealias EffectView = UIVisualEffectView
 
-    static func scale(_ view: UIView) -> CGFloat {
-        view.window?.screen.scale ?? UIScreen.main.scale
-    }
-
     static func makeEffect(frame: CGRect) -> UIVisualEffectView {
         let effect = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
         effect.frame = frame

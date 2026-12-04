@@ -74,14 +74,14 @@ extension LoomSearchView {
     func applyStyle() {
         backingLayer?.backgroundColor = style.background
         backingLayer?.cornerRadius = style.cornerRadius
-        let image = LoomSearchView.placeholderImage(style.placeholder, font: style.font, color: style.placeholderColor, scale: scale)
+        let image = LoomSearchView.placeholderImage(style.placeholder, font: style.font, color: style.placeholderColor, scale: backingScale)
         placeholderSize = image.size
         placeholder.contents = image.image
-        placeholder.contentsScale = scale
+        placeholder.contentsScale = backingScale
         icon.contents = style.searchImage
-        icon.contentsScale = scale
+        icon.contentsScale = backingScale
         clear.contents = style.clearImage
-        clear.contentsScale = scale
+        clear.contentsScale = backingScale
         let imageScale = max(1, style.imageScale)
         clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         styleInput()
@@ -107,10 +107,10 @@ extension LoomSearchView {
             return
         }
         let color = (style.textColor.loomSRGB ?? style.textColor).cgColor
-        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: spinnerSize.width, height: spinnerSize.height, scale: scale)
+        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: spinnerSize.width, height: spinnerSize.height, scale: backingScale)
         if key == spinnerKey, spinner.animation(forKey: "spin") != nil { return }
         spinnerKey = key
-        spinner.contentsScale = scale
+        spinner.contentsScale = backingScale
         guard let frames = SpinnerLayer.frames(key, color: color) else { return }
         spinner.contents = frames[0]
         let a = CAKeyframeAnimation(keyPath: "contents")
