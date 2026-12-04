@@ -55,11 +55,16 @@ final class ScriptedPinch: UIPinchGestureRecognizer {
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
-final class ScriptedPan: UIPanGestureRecognizer {
+final class ScriptedPan: LoomScrollPanGestureRecognizer {
     var start = CGPoint.zero
     var travel = CGPoint.zero
     var speed = CGPoint.zero
+    var physicalOrigin: CGPoint?
+    var scrollViewSpeed: CGPoint?
     var scripted = UIGestureRecognizer.State.possible
+
+    override var touchOrigin: CGPoint? { physicalOrigin }
+    override var sampledVelocity: CGPoint? { scrollViewSpeed }
 
     override var state: UIGestureRecognizer.State {
         get { scripted }

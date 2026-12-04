@@ -219,6 +219,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
     public var touchScrollConfiguration: ((Element) -> LoomTouchScrollConfiguration?)?
     public var touchPressDelay: TimeInterval = 0.15
+    public var revealPanClaimsDescendants = false
     var touchScrollReleaseVelocityY: CGFloat?
     var touchScrollCancelledByHost = false
     var touchScrollPanSample: LoomTouchScrollPanSample?
@@ -228,7 +229,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var touchScrollPanOwnsScroll = false
     weak var touchScrollTrackingElement: Element?
     weak var touchScrollBrakedElement: Element?
-    let scrollPan = UIPanGestureRecognizer()
+    var touchRevealPan: LoomTouchRevealPan?
+    var touchRevealYieldsPan = false
+    let scrollPan = LoomScrollPanGestureRecognizer()
     var activeTouch: UITouch?
     var motionStopTouch: UITouch?
     var passedTouches: Set<UITouch> = []
@@ -3435,10 +3438,14 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public func scrollWheel(with event: LoomInputEvent, at p: CGPoint) {
+        scrollWheel(with: event, at: p, allowsReveal: true)
+    }
+
+    func scrollWheel(with event: LoomInputEvent, at p: CGPoint, allowsReveal: Bool, revealOrigin: CGPoint? = nil) {
         pendingReveal = nil
         if runtime.hasSwallowsScroll, !paging.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
         if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.modifierFlags) { return }
-        if handleRevealScrollWheel(event, at: p) { return }
+        if allowsReveal, handleRevealScrollWheel(event, at: revealOrigin ?? p) { return }
         scrollWheelAfterReveal(event, at: p)
     }
 

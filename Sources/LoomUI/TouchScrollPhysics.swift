@@ -1,6 +1,8 @@
 import Foundation
 
 struct LoomTouchFlight {
+    private static let scrollDuration: TimeInterval = 0.3
+
     struct Sample {
         let time: TimeInterval
         let offset: CGFloat
@@ -12,12 +14,15 @@ struct LoomTouchFlight {
     let vScale: CGFloat
     let bounceTime: TimeInterval?
     let target: CGFloat?
+    let scrollStart: TimeInterval?
 
     init(at time: TimeInterval, from offset: CGFloat, velocity: CGFloat, rate: CGFloat, vScale: CGFloat,
-         maxY: CGFloat, bounceTop: Bool, bounceBottom: Bool, frames: LoomGlideFrames, target: CGFloat? = nil) {
+         maxY: CGFloat, bounceTop: Bool, bounceBottom: Bool, frames: LoomGlideFrames, target: CGFloat? = nil,
+         scrollStart: TimeInterval? = nil) {
         self.rate = rate
         self.vScale = vScale
         self.target = target
+        self.scrollStart = scrollStart
         let origin = offset < 0 && !bounceTop ? 0 : offset > maxY && !bounceBottom ? maxY : offset
         let distance = target.map { $0 - origin }
         let seed = distance.map {
@@ -27,7 +32,9 @@ struct LoomTouchFlight {
         var edge: TimeInterval?
         var nextIndex = floor((time - frames.phase) / frames.period) + 1
         var tick = time
-        if let target, let distance, distance != 0 {
+        if let target, let scrollStart {
+            points = Self.scrollSamples(at: time, from: origin, to: target, startingAt: scrollStart, frames: frames, firstFrame: nextIndex)
+        } else if let target, let distance, distance != 0 {
             let duration = log(LoomTouchDeceleration.velocityFloor / abs(seed)) / log(rate) / 1000
             let finish = time + duration
             while true {
@@ -42,6 +49,7 @@ struct LoomTouchFlight {
         } else if target == nil && (abs(seed) >= LoomTouchDeceleration.velocityFloor || offset < 0 || offset > maxY) {
             var decay = LoomTouchDeceleration(offset: origin, velocity: seed, min: 0, max: maxY, rate: rate, vScale: vScale,
                                               bounceTop: bounceTop, bounceBottom: bounceBottom)
+            if origin < 0 || origin > maxY { edge = time }
             while true {
                 let next = frames.frame(nextIndex)
                 let result = decay.step(dtMs: (next - tick) * 1000)
@@ -55,6 +63,36 @@ struct LoomTouchFlight {
         }
         samples = points
         bounceTime = edge
+    }
+
+    private static func scrollSamples(at time: TimeInterval, from offset: CGFloat, to target: CGFloat,
+                                      startingAt start: TimeInterval, frames: LoomGlideFrames, firstFrame: Double) -> [Sample] {
+        let finish = start + scrollDuration
+        let initialProgress = scrollProgress(at: time, from: start)
+        guard offset != target, time < finish, initialProgress < 1 else {
+            return [Sample(time: time, offset: target, velocity: 0)]
+        }
+        let distance = (target - offset) / (1 - initialProgress)
+        func sample(_ t: TimeInterval) -> Sample {
+            let progress = scrollProgress(at: t, from: start)
+            let phase = (t - start) / scrollDuration
+            let velocity = distance * sin(.pi * phase) * .pi / (2 * scrollDuration * 1000)
+            return Sample(time: t, offset: offset + distance * (progress - initialProgress), velocity: velocity)
+        }
+        var points = [sample(time)]
+        var next = firstFrame
+        while frames.frame(next) < finish {
+            points.append(sample(frames.frame(next)))
+            next += 1
+        }
+        points.append(Sample(time: finish, offset: target, velocity: 0))
+        return points
+    }
+
+    private static func scrollProgress(at time: TimeInterval, from start: TimeInterval) -> CGFloat {
+        let phase = min(max((time - start) / scrollDuration, 0), 1)
+        let wave = sin(.pi * phase / 2)
+        return wave * wave
     }
 
     var first: Sample { samples[0] }

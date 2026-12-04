@@ -18,6 +18,7 @@ final class TouchScrollRecordingTests: XCTestCase {
         struct Touch: Decodable {
             enum Phase: String, Decodable { case began, moved, ended, cancelled }
             let t: TimeInterval
+            let centroid: CGPoint
             let phase: Phase
             let translation: CGPoint
             let velocity: CGPoint
@@ -78,6 +79,41 @@ final class TouchScrollRecordingTests: XCTestCase {
             let sample = try XCTUnwrap(replay(recording(name)).last)
             XCTAssertEqual(sample.replayed, sample.observed, accuracy: tolerance, name)
         }
+    }
+
+    func testScrollViewVelocityBlendMatchesRecordedTouchMoves() throws {
+        for fixture in fixtures {
+            var blend: LoomTouchPanVelocity?
+            var moved = 0
+            for touch in try recording(fixture.name).touches {
+                switch touch.phase {
+                case .began:
+                    blend = LoomTouchPanVelocity(at: touch.centroid, time: touch.t)
+                    moved = 0
+                case .moved:
+                    blend?.move(to: touch.centroid, at: touch.t)
+                    let velocity = try XCTUnwrap(blend?.value)
+                    XCTAssertEqual(velocity.x, touch.velocity.x, accuracy: 0.5, fixture.name)
+                    if moved > 0 {
+                        XCTAssertEqual(velocity.y, touch.velocity.y, accuracy: 0.5, fixture.name)
+                    }
+                    moved += 1
+                case .ended, .cancelled:
+                    blend = nil
+                }
+            }
+            XCTAssertGreaterThan(moved, 5, fixture.name)
+        }
+    }
+
+    func testScrollViewVelocityBlendIgnoresAPreviousIntervalBelowTheGate() throws {
+        let interval = 0x1p-24
+        var blend = LoomTouchPanVelocity(at: .zero, time: 0)
+        blend.move(to: CGPoint(x: 500 * interval, y: 0), at: interval)
+        blend.move(to: CGPoint(x: 100 + 500 * interval, y: 0), at: 0.25 + interval)
+        XCTAssertEqual(try XCTUnwrap(blend.value).x, 80, accuracy: 0.5)
+        blend.move(to: CGPoint(x: 200 + 500 * interval, y: 0), at: 0.5 + interval)
+        XCTAssertEqual(try XCTUnwrap(blend.value).x, 400, accuracy: 0.5)
     }
 
     func testScriptedPanAndIssuedGlideReplayEveryMediumFlickFrame() throws {

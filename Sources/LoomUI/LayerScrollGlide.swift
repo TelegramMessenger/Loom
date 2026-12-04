@@ -94,7 +94,7 @@ struct LoomGlidePlan {
 
     init(at time: CFTimeInterval, from offset: CGFloat, touchVelocity: CGFloat, rate: CGFloat, vScale: CGFloat,
          maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat,
-         frames: LoomGlideFrames, target: CGFloat? = nil) {
+         frames: LoomGlideFrames, target: CGFloat? = nil, scrollStart: TimeInterval? = nil) {
         anchorTime = time
         self.maxY = maxY
         self.clipHeight = clipHeight
@@ -108,7 +108,7 @@ struct LoomGlidePlan {
         upper = nil
         let flight = LoomTouchFlight(at: time, from: offset, velocity: touchVelocity, rate: rate, vScale: vScale,
                                      maxY: maxY, bounceTop: bounceTop, bounceBottom: bounceBottom, frames: frames,
-                                     target: target.map { min(max(0, $0), maxY) })
+                                     target: target.map { min(max(0, $0), maxY) }, scrollStart: scrollStart)
         touchFlight = flight
         finish = flight.last.time
         rest = flight.last.offset
@@ -149,13 +149,13 @@ struct LoomGlidePlan {
 
     var initialVelocity: CGFloat { touchFlight.map { $0.first.velocity * 1000 } ?? CGFloat(momentum?.initialVelocity ?? 0) }
 
-    func settling(at target: CGFloat) -> LoomGlidePlan {
+    func settling(at target: CGFloat, animatedTouchScroll: Bool = false) -> LoomGlidePlan {
         let target = min(max(0, target), maxY)
         if let flight = touchFlight {
-            guard target != rest else { return self }
+            guard animatedTouchScroll || target != rest else { return self }
             return LoomGlidePlan(at: anchorTime, from: anchor, touchVelocity: flight.first.velocity, rate: flight.rate, vScale: flight.vScale,
                                  maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                                 frames: frames, target: target)
+                                 frames: frames, target: target, scrollStart: animatedTouchScroll ? anchorTime : nil)
         }
         guard target != rest, let momentum else { return self }
         return LoomGlidePlan(at: anchorTime, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: target)
@@ -165,12 +165,14 @@ struct LoomGlidePlan {
         if let flight = touchFlight {
             let time = time ?? CACurrentMediaTime()
             let bouncing = isBouncing(at: time)
-            let rebuild = bouncing || newMaxY != maxY
+            let shiftedTarget = requestedRest.map { $0 + moved }
+            let clipsScrollTarget = flight.scrollStart != nil && shiftedTarget.map { $0 < 0 || $0 > newMaxY } == true
+            let rebuild = bouncing || newMaxY != maxY || clipsScrollTarget
             let sample = rebuild ? flight.sample(at: time) : flight.first
             return LoomGlidePlan(at: rebuild ? time : anchorTime, from: sample.offset + moved, touchVelocity: sample.velocity,
                                  rate: flight.rate, vScale: bouncing ? 1 : flight.vScale,
                                  maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                                 frames: frames, target: requestedRest.map { $0 + moved })
+                                 frames: frames, target: shiftedTarget, scrollStart: flight.scrollStart)
         }
         guard let momentum else { return self }
         let geometry = Self.geometry(maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
@@ -194,7 +196,8 @@ struct LoomGlidePlan {
         let stopped = (!top && sample.offset < 0) || (!bottom && sample.offset > maxY)
         return LoomGlidePlan(at: time, from: sample.offset, touchVelocity: stopped ? 0 : sample.velocity,
                              rate: flight.rate, vScale: flight.vScale, maxY: maxY, clipHeight: clipHeight,
-                             bounceTop: top, bounceBottom: bottom, scale: scale, frames: frames, target: requestedRest)
+                             bounceTop: top, bounceBottom: bottom, scale: scale, frames: frames, target: requestedRest,
+                             scrollStart: flight.scrollStart)
     }
 
     func isBouncing(at t: CFTimeInterval) -> Bool {

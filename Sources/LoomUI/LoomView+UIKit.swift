@@ -1,6 +1,48 @@
 #if os(iOS)
 import LoomPlatform
 import LoomCore
+import UIKit.UIGestureRecognizerSubclass
+
+class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
+    private var recordedOrigin: CGPoint?
+    private weak var sampledTouch: UITouch?
+    private var touchVelocity: LoomTouchPanVelocity?
+
+    var touchOrigin: CGPoint? { recordedOrigin }
+    var sampledVelocity: CGPoint? { touchVelocity?.value }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let view = view as? LoomView, view.revealPanClaimsDescendants || view.touchScrollConfiguration != nil,
+           recordedOrigin == nil, touches.count == 1, let touch = touches.first {
+            let origin = touch.location(in: view)
+            recordedOrigin = origin
+            if let configuration = view.touchScrollConfiguration,
+               let scroll = view.layerScrollTarget(at: origin, bouncing: view.scrollBounces),
+               configuration(scroll)?.usesScrollViewVelocityBlend == true {
+                sampledTouch = touch
+                touchVelocity = LoomTouchPanVelocity(at: origin, time: event.timestamp)
+            }
+        } else {
+            sampledTouch = nil
+            touchVelocity = nil
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = sampledTouch, touches.contains(touch) {
+            touchVelocity?.move(to: touch.location(in: view), at: event.timestamp)
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func reset() {
+        recordedOrigin = nil
+        sampledTouch = nil
+        touchVelocity = nil
+        super.reset()
+    }
+}
 
 protocol LoomFieldEditing: UIView {
     var stringValue: String { get set }
@@ -178,6 +220,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             activeTouch = nil
             motionStopTouch = nil
             touchScrollBrakedElement = nil
+            touchRevealPan = nil
+            touchRevealYieldsPan = false
             finishPhysicalTouchTracking()
         } else {
             backingPropertiesChanged()
@@ -268,7 +312,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         LoomView.scheduleTouchPressWork(delay, delivery)
     }
 
-    private func pressTracksPointer(at p: CGPoint) -> Bool {
+    func pressTracksPointer(at p: CGPoint) -> Bool {
         if let (e, _) = hit(runtime.root, p, isInteractive), [.slider, .segments, .chart, .chartPreview].contains(e.kind) { return true }
         return hit(runtime.root, p, { ($0.kind == .toggle || $0.style.onDrag != nil) && !$0.style.disabled }) != nil
     }
@@ -312,6 +356,18 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     func touchPressCancelled(at p: CGPoint) {
         guard dropHeldPress() == nil else { return }
         cancelPointer(at: p)
+    }
+
+    func cancelTouchPressForPan(at p: CGPoint) {
+        guard activeTouch != nil || heldPress != nil else { return }
+        touchPressCancelled(at: p)
+        if activeTouch?.type == .direct { endHover() }
+        activeTouch = nil
+    }
+
+    func cancelImmediatePressForScroll() {
+        guard touchPressDelay <= 0, let activeTouch else { return }
+        cancelTouchPressForPan(at: activeTouch.location(in: self))
     }
 
     private func passedOn(_ touches: Set<UITouch>, ending: Bool) -> Set<UITouch> {
@@ -431,10 +487,23 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func takesPan(_ pan: UIPanGestureRecognizer) -> Bool {
         if !plugins.isEmpty || revealSession != nil { return true }
-        let t = pan.translation(in: self)
         let now = pan.location(in: self)
+        if let origin = (pan as? LoomScrollPanGestureRecognizer)?.touchOrigin {
+            let horizontal = abs(now.x - origin.x) > abs(now.y - origin.y)
+            if horizontal, revealPanClaimsDescendants {
+                return scrollPanBegins(at: origin, vertically: false, horizontally: true)
+            }
+            if horizontal, revealElement(at: origin) != nil { return true }
+            if !horizontal, usesTouchScroll(at: origin) { return true }
+        }
+        let t = pan.translation(in: self)
         let horizontal = abs(t.x) > abs(t.y)
         return scrollPanBegins(at: CGPoint(x: now.x - t.x, y: now.y - t.y), vertically: !horizontal, horizontally: horizontal)
+    }
+
+    private func usesTouchScroll(at p: CGPoint) -> Bool {
+        guard let configuration = touchScrollConfiguration, let target = layerScrollTarget(at: p, bouncing: scrollBounces) else { return false }
+        return configuration(target) != nil
     }
 
     private func scrollPanBegins(at p: CGPoint, vertically: Bool, horizontally: Bool) -> Bool {
@@ -486,13 +555,36 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if phase == .began {
             touchScrollCancelledByHost = false
             touchScrollPanOwnsScroll = false
+            touchRevealPan = nil
+            touchRevealYieldsPan = false
             stopMomentum()
         } else if touchScrollCancelledByHost {
             return
         }
         let translation = pan.translation(in: self)
         let touchVelocity = touchScrollConfiguration.map { _ in pan.velocity(in: self) }
-        let delta = phase == .began ? .zero : translation
+        let recognizer = pan as? LoomScrollPanGestureRecognizer
+        let recordedOrigin = phase == .began ? recognizer?.touchOrigin : nil
+        var origin: CGPoint?
+        var initialTravel = translation
+        if phase == .began, recordedOrigin != nil || touchVelocity != nil || revealPanClaimsDescendants {
+            let position = pan.location(in: self)
+            if let recordedOrigin {
+                origin = recordedOrigin
+                initialTravel = CGPoint(x: position.x - recordedOrigin.x, y: position.y - recordedOrigin.y)
+            } else {
+                origin = CGPoint(x: position.x - translation.x, y: position.y - translation.y)
+            }
+        }
+        let revealStart = revealPanClaimsDescendants ? origin : nil
+        if let revealStart, abs(initialTravel.x) > abs(initialTravel.y),
+           revealPanYields(at: revealStart, horizontalTravel: initialTravel.x) {
+            touchRevealYieldsPan = true
+        }
+        let verticalTouchOrigin = origin.flatMap { start in
+            abs(initialTravel.y) > abs(initialTravel.x) && usesTouchScroll(at: start) ? start : nil
+        }
+        let delta = phase == .began ? (verticalTouchOrigin == nil ? .zero : initialTravel) : translation
         pan.setTranslation(.zero, in: self)
         let location = pan.location(in: nil)
         let coasts = phase == .ended && !settlesWithoutMomentum
@@ -501,14 +593,15 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let time = touchVelocity == nil ? ProcessInfo.processInfo.systemUptime : layerScroll?.glide.now?() ?? ProcessInfo.processInfo.systemUptime
         if let touchVelocity {
             if phase == .began {
-                touchScrollTranslation = .zero
-                touchScrollHysteresis = CGPoint(x: copysign(min(abs(translation.x), 10), translation.x),
-                                                y: copysign(min(abs(translation.y), 10), translation.y))
+                touchScrollTranslation = CGPoint(x: initialTravel.x - translation.x, y: initialTravel.y - translation.y)
+                touchScrollHysteresis = CGPoint(x: copysign(min(abs(initialTravel.x), 10), initialTravel.x),
+                                                y: copysign(min(abs(initialTravel.y), 10), initialTravel.y))
             }
             touchScrollTranslation.x += translation.x
             touchScrollTranslation.y += translation.y
             let travel = CGPoint(x: touchScrollTranslation.x - touchScrollHysteresis.x, y: touchScrollTranslation.y - touchScrollHysteresis.y)
-            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time)
+            let sampled = phase == .ended && touchVelocity == .zero ? nil : recognizer?.sampledVelocity
+            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time, scrollViewVelocity: sampled)
             touchScrollPanSample = sample
             if phase == .began { touchScrollPanStart = sample }
         }
@@ -517,10 +610,19 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             touchScrollPanSample = nil
             if phase == .ended || phase == .cancelled {
                 touchScrollPanStart = nil
+                touchRevealYieldsPan = false
                 finishPhysicalTouchTracking()
             }
         }
-        pointerScrolled(with: LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: time, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y))
+        let event = LoomInputEvent(type: .scrollWheel, locationInWindow: location, timestamp: time, window: window, phase: phase, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y)
+        if touchRevealYieldsPan {
+            scrollWheel(with: event, at: origin ?? convert(location, from: nil), allowsReveal: false)
+        } else if let verticalTouchOrigin {
+            scrollWheel(with: event, at: verticalTouchOrigin)
+        } else {
+            if routeTouchRevealPan(pan, from: revealStart, translation: initialTravel, event: event) { return }
+            scrollWheel(with: event, at: convert(location, from: nil), allowsReveal: true, revealOrigin: recordedOrigin)
+        }
         if coasts && !touchScrollPanOwnsScroll { startMomentum(pan.velocity(in: self), at: location, scrollsContent: !feedsLayerScroll) }
     }
 

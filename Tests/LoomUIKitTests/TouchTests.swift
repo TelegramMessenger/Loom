@@ -77,6 +77,34 @@ final class TouchTests: XCTestCase {
         XCTAssertEqual(host.view.runtime.value(of: "taps")?.asInt, 0)
     }
 
+    func testImmediateRowPressStaysHighlightedDuringAHoldAndCancelsWithoutATap() throws {
+        let host = try LoomHost("""
+        state highlighted = false
+        state taps = 0
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(width: 300, height: 62).id("row").onTap { taps += 1 }
+                    .onPress { highlighted = pressed }
+                Rect().frame(width: 300, height: 1200)
+            }
+        }
+        """)
+        let view = host.view
+        view.touchPressDelay = 0
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        let start = try center(host, "row")
+        view.touchPressBegan(host.event(.leftMouseDown, at: start))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "highlighted"), .bool(true))
+        view.touchPressMoved(host.event(.leftMouseDragged, at: CGPoint(x: start.x, y: start.y + 2)))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "highlighted"), .bool(true))
+        view.touchPressCancelled(at: start)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "highlighted"), .bool(false))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+    }
+
     func testAnEightyMillisecondDelayBelongsOnlyToItsView() throws {
         let host = try LoomHost(Self.list)
         let other = try LoomHost(Self.list)

@@ -1566,7 +1566,7 @@ extension LoomView {
             return !requiresHorizontalRevealStart && point.flatMap { revealElement(at: $0) } != nil
         }
         let dy = event.scrollingDeltaY
-        let dx = revealWheelDelta(event)
+        let dx = revealHorizontalDelta(event.scrollingDeltaX)
         if phase == .began {
             if case .tracking = revealWheelGesture { closeReveal() }
             revealWheelGesture = .idle
@@ -1625,9 +1625,9 @@ extension LoomView {
         return false
     }
 
-    private func revealWheelDelta(_ event: LoomInputEvent) -> CGFloat {
+    func revealHorizontalDelta(_ value: CGFloat) -> CGFloat {
         let inverted = revealScrollInverted?() ?? LoomNavigationView.isScrollInverted
-        return inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
+        return inverted ? value : -value
     }
 
     func syncReveal() {

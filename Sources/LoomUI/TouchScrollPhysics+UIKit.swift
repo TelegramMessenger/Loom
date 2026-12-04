@@ -1,6 +1,31 @@
 #if os(iOS)
 import Foundation
 
+struct LoomTouchPanVelocity {
+    private var position: CGPoint
+    private var time: TimeInterval
+    private var interval: TimeInterval = 0
+    private var last = CGPoint.zero
+    private(set) var value: CGPoint?
+
+    init(at position: CGPoint, time: TimeInterval) {
+        self.position = position
+        self.time = time
+    }
+
+    mutating func move(to position: CGPoint, at time: TimeInterval) {
+        let elapsed = time - self.time
+        guard elapsed > 0 else { return }
+        let speed = CGPoint(x: (position.x - self.position.x) / elapsed, y: (position.y - self.position.y) / elapsed)
+        let previous = interval > 0x1p-23 ? last : .zero
+        value = CGPoint(x: 0.2 * speed.x + 0.8 * previous.x, y: 0.2 * speed.y + 0.8 * previous.y)
+        self.position = position
+        self.time = time
+        interval = elapsed
+        last = speed
+    }
+}
+
 struct LoomTouchReleaseDecision {
     enum Outcome: Equatable {
         case decelerate(velocity: CGPoint, vScale: CGFloat)

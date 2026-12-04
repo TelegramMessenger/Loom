@@ -4,9 +4,11 @@ import LoomCore
 
 public struct LoomTouchScrollConfiguration {
     public var decelerationRate: UIScrollView.DecelerationRate
+    public var usesScrollViewVelocityBlend: Bool
 
-    public init(decelerationRate: UIScrollView.DecelerationRate = .normal) {
+    public init(decelerationRate: UIScrollView.DecelerationRate = .normal, usesScrollViewVelocityBlend: Bool = false) {
         self.decelerationRate = decelerationRate
+        self.usesScrollViewVelocityBlend = usesScrollViewVelocityBlend
     }
 
     var rate: CGFloat {
@@ -19,6 +21,7 @@ struct LoomTouchScrollPanSample {
     let translation: CGPoint
     let velocity: CGPoint
     let time: CFTimeInterval
+    var scrollViewVelocity: CGPoint?
 }
 
 extension LoomLayerScrollMotion {
@@ -56,6 +59,7 @@ extension LoomLayerScrollMotion {
         guard let view, let currentSample = view.touchScrollPanSample,
               let configuration = view.touchScrollConfiguration?(e) else { return false }
         let sample = phase == .began ? view.touchScrollPanStart ?? currentSample : currentSample
+        let velocity = configuration.usesScrollViewVelocityBlend ? sample.scrollViewVelocity ?? sample.velocity : sample.velocity
         view.touchScrollPanOwnsScroll = true
         if phase == .mayBegin || phase == .began || state.touchDrag == nil {
             latched = e
@@ -72,9 +76,12 @@ extension LoomLayerScrollMotion {
             state.touchDrag = LoomTouchScrollDrag(offset: e.scrollOffset.y, maxY: e.maxScrollOffset, height: e.frame.height)
         }
         if phase == .mayBegin { return true }
-        if phase == .began { setTracking(true, e, state) }
+        if phase == .began {
+            view.cancelImmediatePressForScroll()
+            setTracking(true, e, state)
+        }
         if phase == .began || phase == .changed {
-            state.touchRelease.note(recognizerVelocity: sample.velocity, translation: sample.translation)
+            state.touchRelease.note(recognizerVelocity: velocity, translation: sample.translation)
             if let y = state.touchDrag?.move(translation: sample.translation.y, displayed: e.scrollOffset.y,
                                             maxY: e.maxScrollOffset, height: e.frame.height,
                                             bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false)) {
@@ -83,7 +90,7 @@ extension LoomLayerScrollMotion {
         }
         if phase == .ended || phase == .cancelled {
             let completed = phase == .ended
-            let outcome = completed ? state.touchRelease.release(recognizerVelocity: sample.velocity, at: sample.time) : .stop
+            let outcome = completed ? state.touchRelease.release(recognizerVelocity: velocity, at: sample.time) : .stop
             if !completed { state.touchRelease.resetStreakAfterDeceleration() }
             endTouchTracking(e)
             state.touchDrag = nil
@@ -117,7 +124,14 @@ extension LoomLayerScrollMotion {
             let projection = LoomTouchProjection.target(offset: offset, velocity: velocity, lnRate: log(rate), vScale: scale)
             let projected = min(max(0, projection), e.maxScrollOffset)
             if let target = resolveTarget(e, velocity * 1000, projected), target.isFinite, e.rendered {
-                plan = plan.settling(at: target)
+                let clamped = min(max(0, target), e.maxScrollOffset)
+                if outcome == .stop {
+                    if offset >= 0, offset <= e.maxScrollOffset {
+                        plan = plan.settling(at: clamped, animatedTouchScroll: true)
+                    }
+                } else if abs(clamped - projected) > 0.5 {
+                    plan = plan.settling(at: clamped)
+                }
             }
         }
         if !e.rendered || e.renderObject as? ScrollLayer !== layer {

@@ -68,7 +68,7 @@ extension LoomView {
         }
     }
 
-    private func canBeginPaging(_ e: Element, towards delta: CGFloat, at p: CGPoint) -> Bool {
+    func canBeginPaging(_ e: Element, towards delta: CGFloat, at p: CGPoint) -> Bool {
         guard !e.style.disabled, e.rendered else { return false }
         let neighbor = delta > 0 ? e.selectedPage - 1 : e.selectedPage + 1
         guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }

@@ -78,6 +78,14 @@ final class TouchDecelerationTests: XCTestCase {
         XCTAssertLessThan(d.offset, 72.75)
     }
 
+    func testAReleaseAlreadyPastTheEdgeIsBouncingFromLift() {
+        let flight = LoomTouchFlight(at: 10, from: -24, velocity: 0, rate: 0.998, vScale: 1,
+                                     maxY: 1000, bounceTop: true, bounceBottom: true,
+                                     frames: LoomGlideFrames(phase: 10, period: 1.0 / 60))
+        XCTAssertEqual(flight.bounceTime, 10)
+        XCTAssertEqual(flight.last.offset, 0)
+    }
+
     func testBounceEventuallySettlesAtEdge() {
         var d = makeDecel(offset: 1010, velocity: 2.0)
         var settled = false

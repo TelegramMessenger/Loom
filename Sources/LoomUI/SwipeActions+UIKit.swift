@@ -7,7 +7,55 @@ public enum LoomRevealSide {
     case trailing
 }
 
+struct LoomTouchRevealPan {
+    weak var session: LoomSwipeSession?
+}
+
 extension LoomView {
+    func revealPanYields(at start: CGPoint, horizontalTravel: CGFloat) -> Bool {
+        guard revealElement(at: start) != nil else { return false }
+        if runtime.hasPagers, let pager = pager(at: start) {
+            let delta = LoomNavigationView.isScrollInverted ? horizontalTravel : -horizontalTravel
+            if canBeginPaging(pager, towards: delta, at: start) { return true }
+        }
+        return horizontalScroll(at: start) != nil || pressTracksPointer(at: start)
+            || hit(runtime.root, start, { !$0.style.disabled && $0.style.onSwipe != nil }) != nil
+            || nativeTracksDrag(from: hitTest(start, with: nil), at: convert(start, to: nil))
+    }
+
+    func routeTouchRevealPan(_ pan: UIPanGestureRecognizer, from start: CGPoint?, translation: CGPoint, event: LoomInputEvent) -> Bool {
+        if event.phase == .began {
+            guard let start, abs(translation.x) > abs(translation.y), !tracksPointer(pan),
+                  !runtime.scrollHandlers || scrollHandler(at: start) == nil,
+                  !runtime.hasSwallowsScroll || !topmostHit(at: start, hasGuard: { $0.style.swallowsScroll }),
+                  let row = revealElement(at: start) else { return false }
+            let direction: CGFloat = revealHorizontalDelta(translation.x) > 0 ? 1 : -1
+            guard revealSession?.element === row || allowsRevealDirection?(direction) != false,
+                  beginReveal(row, direction: direction), let session = revealSession, session.element === row else { return false }
+            pendingReveal = nil
+            revealWheelGesture = .idle
+            revealWheelCandidate = nil
+            cancelTouchPressForPan(at: start)
+            touchRevealPan = LoomTouchRevealPan(session: session)
+            onClaimedRevealScroll?(event)
+            return true
+        }
+        guard let ownership = touchRevealPan else { return false }
+        let ended = event.phase == .ended || event.phase == .cancelled
+        if ended { touchRevealPan = nil }
+        guard let session = ownership.session, session === revealSession, session.tracking else { return true }
+        let velocity = revealHorizontalDelta(pan.velocity(in: self).x)
+        if ended {
+            let cancelled = event.phase == .cancelled
+            let distance = session.lastTranslation + (cancelled ? 0 : revealHorizontalDelta(translation.x))
+            endReveal(translation: distance, velocity: velocity, cancelled: cancelled)
+        } else if event.phase == .changed {
+            updateReveal(translation: session.lastTranslation + revealHorizontalDelta(translation.x), velocity: velocity)
+            onClaimedRevealScroll?(event)
+        }
+        return true
+    }
+
     @discardableResult
     public func setRevealOpened(id: String, side: LoomRevealSide?, animated: Bool = true) -> Bool {
         guard let e = element(id: id), e.rendered, let row = e.renderObject as? CALayer, row.superlayer != nil else { return false }
