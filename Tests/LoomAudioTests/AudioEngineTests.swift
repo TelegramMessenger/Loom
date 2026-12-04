@@ -44,6 +44,28 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(engine.failed)
     }
 
+    func testOfflineEngineStartsAtTheFirstPlayAndRendersItsOnset() {
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertTrue(session.play(tone(0.5)))
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(engine.starts, 1)
+        let first = engine.render(frames: 480)!
+        XCTAssertGreaterThan(rms(first, channel: 0), 0.05)
+    }
+
+    func testOfflineEnginePlayedWhilePausedStartsAtTheUnpause() {
+        session.setUserPaused(true)
+        XCTAssertTrue(session.play(tone(0.5)))
+        session.playMusic(tone(0.5, freq: 330), fade: 0)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertEqual(engine.starts, 0)
+        session.setUserPaused(false)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(engine.starts, 1)
+        let first = engine.render(frames: 480)!
+        XCTAssertGreaterThan(rms(first, channel: 0), 0.05)
+    }
+
     func testOneShotPlaysThenEnds() {
         XCTAssertTrue(session.play(tone(0.1)))
         let b = render(0.08)
