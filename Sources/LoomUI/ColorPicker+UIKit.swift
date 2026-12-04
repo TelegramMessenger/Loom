@@ -1,7 +1,7 @@
 #if os(iOS)
 import LoomPlatform
 
-extension LoomColorPickerView {
+extension LoomColorPickerView: LoomDragTracking {
     var scale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
 
     func configureDrawing() {
@@ -19,6 +19,10 @@ extension LoomColorPickerView {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         setNeedsDisplay()
+    }
+
+    func tracksDrag(at point: CGPoint) -> Bool {
+        true
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

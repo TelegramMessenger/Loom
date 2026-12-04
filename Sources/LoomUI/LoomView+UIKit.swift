@@ -12,6 +12,10 @@ protocol LoomFieldEditing: UIView {
 
 typealias LoomFieldView = any LoomFieldEditing
 
+protocol LoomDragTracking: UIView {
+    func tracksDrag(at point: CGPoint) -> Bool
+}
+
 extension UITextField: LoomFieldEditing {}
 
 extension LoomMultilineEditor: LoomFieldEditing {
@@ -79,6 +83,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         layer.addSublayer(content)
         isMultipleTouchEnabled = true
         scrollPan.addTarget(self, action: #selector(panned(_:)))
+        scrollPan.delegate = self
         addGestureRecognizer(scrollPan)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         pinch.delegate = self
@@ -410,6 +415,19 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         }
         if gestureRecognizer.view === self, gestureRecognizer is UIPinchGestureRecognizer || gestureRecognizer is UIRotationGestureRecognizer { return runtime.pinchHandlers }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        gestureRecognizer !== scrollPan || !nativeTracksDrag(from: touch.view, at: touch.location(in: nil))
+    }
+
+    func nativeTracksDrag(from hit: UIView?, at location: CGPoint) -> Bool {
+        var view = hit
+        while let v = view, v !== self {
+            if let tracking = v as? LoomDragTracking, tracking.tracksDrag(at: v.convert(location, from: nil)) { return true }
+            view = v.superview
+        }
+        return false
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

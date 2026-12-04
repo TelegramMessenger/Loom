@@ -1,7 +1,7 @@
 #if os(iOS)
 import LoomPlatform
 
-extension LoomMagnifyView {
+extension LoomMagnifyView: LoomDragTracking {
     var scale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
 
     func setContentFrame(_ frame: CGRect, animated: Bool) {
@@ -50,8 +50,16 @@ extension LoomMagnifyView {
         guard gestureRecognizer is UIPanGestureRecognizer, gestureRecognizer.view === self else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
+        return pansContent
+    }
+
+    private var pansContent: Bool {
         let size = magnifiedSize
         return size.width > frame.width || size.height > frame.height
+    }
+
+    func tracksDrag(at point: CGPoint) -> Bool {
+        pansContent
     }
 
     @objc private func handlePinch(_ pinch: UIPinchGestureRecognizer) {

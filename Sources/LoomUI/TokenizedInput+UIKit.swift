@@ -1,7 +1,7 @@
 #if os(iOS)
 import LoomPlatform
 
-public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInteractionDelegate {
+public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInteractionDelegate, LoomDragTracking {
     public var style: Style {
         didSet { applyStyle() }
     }
@@ -107,7 +107,13 @@ public final class LoomTokenizedView: UIView, UITextFieldDelegate, UIToolTipInte
 
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === scrollPan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        return contentHeight > bounds.height
+        return scrollsTokens
+    }
+
+    private var scrollsTokens: Bool { contentHeight > bounds.height }
+
+    func tracksDrag(at point: CGPoint) -> Bool {
+        scrollsTokens
     }
 
     @objc private func scrolled(_ pan: UIPanGestureRecognizer) {

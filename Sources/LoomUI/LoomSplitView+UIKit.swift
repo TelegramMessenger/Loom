@@ -16,7 +16,7 @@ extension LoomSplitBackdrop {
     }
 }
 
-extension LoomSplitView: UIPointerInteractionDelegate {
+extension LoomSplitView: UIPointerInteractionDelegate, LoomDragTracking {
     typealias HandleTracking = UIPointerInteraction
 
     private static let handlePointerLength: CGFloat = 24
@@ -91,6 +91,10 @@ extension LoomSplitView: UIPointerInteractionDelegate {
             return self
         }
         return super.hitTest(point, with: event)
+    }
+
+    func tracksDrag(at point: CGPoint) -> Bool {
+        inHandle(point)
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
