@@ -95,6 +95,26 @@ struct LoomTouchFlight {
         return wave * wave
     }
 
+    private init(continuing flight: LoomTouchFlight, samples: [Sample], translatedBy shift: CGFloat) {
+        self.samples = samples
+        rate = flight.rate
+        vScale = flight.vScale
+        bounceTime = nil
+        target = flight.target.map { $0 + shift }
+        scrollStart = flight.scrollStart
+    }
+
+    func translatedRemaining(by shift: CGFloat, at time: TimeInterval, maxY: CGFloat) -> LoomTouchFlight? {
+        guard bounceTime == nil, time >= first.time, time < last.time else { return nil }
+        func translated(_ point: Sample) -> Sample {
+            Sample(time: point.time, offset: point.offset + shift, velocity: point.velocity)
+        }
+        var remaining = [translated(sample(at: time))]
+        remaining.append(contentsOf: samples.lazy.drop(while: { $0.time <= time }).map(translated))
+        guard remaining.allSatisfy({ $0.offset >= 0 && $0.offset <= maxY }) else { return nil }
+        return LoomTouchFlight(continuing: self, samples: remaining, translatedBy: shift)
+    }
+
     var first: Sample { samples[0] }
     var last: Sample { samples[samples.count - 1] }
 

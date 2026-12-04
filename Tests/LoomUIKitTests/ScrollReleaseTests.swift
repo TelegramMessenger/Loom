@@ -276,6 +276,213 @@ final class ScrollReleaseTests: XCTestCase {
         }
     }
 
+    func testStoppedOverscrollHonorsAnInBoundsTargetOnOneFlight() throws {
+        for atTop in [true, false] {
+            let host = try LoomHost(Self.document)
+            let view = host.view
+            let scroll = try XCTUnwrap(view.element(id: "list"))
+            let motion = view.layerScrollMotion
+            var now = 10.0
+            motion.glide.now = { now }
+            let edge = atTop ? 0 : scroll.maxScrollOffset
+            let offset = edge + (atTop ? -20 : 20)
+            let target = edge + (atTop ? 96 : -96)
+            view.touchScrollConfiguration = { _ in
+                LoomTouchScrollConfiguration(shouldStopRelease: { velocity in
+                    XCTAssertEqual(velocity, 650, accuracy: 1e-8)
+                    return true
+                })
+            }
+            view.targetForScrollRelease = { _, velocity, projection in
+                XCTAssertEqual(velocity, 0)
+                XCTAssertEqual(projection, edge)
+                return target
+            }
+
+            let plan = try XCTUnwrap(performRelease(host, scroll, offset: offset, velocity: 650))
+            XCTAssertEqual(plan.anchor, offset, accuracy: 1e-8)
+            XCTAssertEqual(plan.rest, target)
+            XCTAssertNil(plan.bounceTime)
+            XCTAssertEqual(plan.finish - plan.anchorTime, 0.3, accuracy: 1e-8)
+            now = plan.anchorTime + 0.15
+            XCTAssertTrue(motion.tickGlide())
+            XCTAssertEqual(scroll.scrollOffset.y, (offset + target) / 2, accuracy: 1e-8)
+            now = plan.finish
+            XCTAssertTrue(motion.tickGlide())
+            XCTAssertEqual(scroll.scrollOffset.y, target)
+            XCTAssertFalse(motion.glide.owned)
+        }
+    }
+
+    func testDisplayLinkReleaseHandsTheRemainingPlanToTheContentClock() throws {
+        let host = try LoomHost(Self.document)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        var drive = LoomTouchScrollConfiguration.ReleaseDrive.displayLink
+        var now = 10.0
+        var observed: [CGFloat] = []
+        var handoffOffset: CGFloat?
+        motion.glide.now = { now }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(releaseDrive: drive) }
+        view.targetForScrollRelease = { _, _, _ in 350 }
+        view.addScrollObserver { [weak view] element in
+            guard let view, view.isDisplayLinkDrivenScrollRelease(in: element) else { return }
+            let pixel = 1 / max(1, layer.contentsScale)
+            XCTAssertEqual(-layer.content.position.y, element.scrollOffset.y, accuracy: pixel)
+            XCTAssertNil(view.glidePath(of: element))
+            observed.append(element.scrollOffset.y)
+            if observed.count == 2 {
+                handoffOffset = -layer.content.position.y
+                drive = .layerKeyframes
+            }
+        }
+
+        let plan = try XCTUnwrap(performRelease(host, scroll, offset: 60, velocity: 900))
+        XCTAssertTrue(view.isDisplayLinkDrivenScrollRelease(in: scroll))
+        XCTAssertNil(layer.content.animation(forKey: LoomView.glideAnimationKey))
+        now = plan.frames.frame(8)
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(observed, [plan.offset(at: now)])
+        XCTAssertNil(layer.glideTrack)
+        now = plan.frames.frame(16)
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(observed.last, plan.offset(at: now))
+        let continuation = try XCTUnwrap(motion.glide.plan)
+        let track = try XCTUnwrap(layer.glideTrack)
+        XCTAssertFalse(view.isDisplayLinkDrivenScrollRelease(in: scroll))
+        XCTAssertEqual(track.times.first, layer.content.convertTime(now, from: nil))
+        XCTAssertEqual(track.offsets.first, try XCTUnwrap(handoffOffset))
+        XCTAssertEqual(continuation.speed(at: now), plan.speed(at: now))
+        XCTAssertEqual(continuation.finish, plan.finish)
+        XCTAssertEqual(continuation.rest, 350)
+        now = continuation.finish
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(scroll.scrollOffset.y, 350)
+        XCTAssertFalse(motion.glide.owned)
+    }
+
+    func testRemovingAViewportInsetAndHandingOffOnTheSameSteppedFrame() throws {
+        let host = try LoomHost(#"""
+        state inset = 96
+        state rows = range(0, 32)
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row {
+                    Rect().fill("#2481cc").frame(height: 64).fillWidth().id("row-\(row)")
+                }
+            }
+        }.frame(width: 300, height: 400).contentInsets(top: inset).id("list")
+        """#, trust: .app)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let row = try XCTUnwrap(view.element(id: "row-0"))
+        let rowLayer = try XCTUnwrap(row.renderObject as? CALayer)
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        let pixel = 1 / max(1, layer.contentsScale)
+        var drive = LoomTouchScrollConfiguration.ReleaseDrive.displayLink
+        var insetPasses = 0
+        var steppedOffset: CGFloat?
+        var now = 10.0
+        motion.glide.now = { now }
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(releaseDrive: drive) }
+        view.addScrollObserver { [weak view] element in
+            guard let view, element === scroll, drive == .displayLink, view.isDisplayLinkDrivenScrollRelease(in: element),
+                  element.scrollOffset.y - element.contentInsetTop > 4 else { return }
+            guard let hold = view.scrollPosition(of: element) else {
+                XCTFail("Expected the visible row's scroll anchor")
+                return
+            }
+            XCTAssertEqual(hold.key.asInt, 0)
+            let rowY = rowLayer.convert(rowLayer.bounds, to: view.content).minY
+            let oldOffset = element.scrollOffset.y
+            view.performAfterScrollUpdate { [weak view] in
+                guard let view else { return }
+                insetPasses += 1
+                XCTAssertFalse(view.isApplyingScroll)
+                XCTAssertNil(layer.glideTrack)
+                view.setScrollPosition(hold, in: element, updateImmediately: false)
+                view.runtime.set("inset", .int(0))
+                view.updateNow()
+                view.setScrollPosition(nil, in: element, updateImmediately: false)
+                XCTAssertEqual(element.scrollOffset.y, oldOffset - 96, accuracy: 1e-8)
+                XCTAssertEqual(rowLayer.convert(rowLayer.bounds, to: view.content).minY, rowY, accuracy: pixel)
+                steppedOffset = -layer.content.position.y
+            }
+            drive = .layerKeyframes
+        }
+
+        let original = try XCTUnwrap(performRelease(host, scroll, offset: 60, velocity: 900))
+        now = original.frames.frame(5)
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(insetPasses, 0)
+        XCTAssertNil(layer.glideTrack)
+        let shiftedBefore = motion.glide.shifted
+
+        now = original.frames.frame(6) + original.frames.period / 3
+        XCTAssertGreaterThan(original.offset(at: now) - 96, 4)
+        XCTAssertTrue(motion.tickGlide())
+        let continuation = try XCTUnwrap(motion.glide.plan)
+        let track = try XCTUnwrap(layer.glideTrack)
+        let handoffTime = layer.content.convertTime(now, from: nil)
+        XCTAssertEqual(insetPasses, 1)
+        XCTAssertEqual(scroll.contentInsetTop, 0)
+        XCTAssertEqual(motion.glide.shifted - shiftedBefore, -96, accuracy: 1e-8)
+        XCTAssertEqual(continuation.rest, original.rest - 96)
+        XCTAssertEqual(continuation.finish, original.finish)
+        XCTAssertEqual(continuation.speed(at: now), original.speed(at: now))
+        XCTAssertEqual(track.times.first, handoffTime)
+        XCTAssertEqual(track.offset(at: handoffTime), try XCTUnwrap(steppedOffset))
+        let animation = try XCTUnwrap(layer.content.animation(forKey: LoomView.glideAnimationKey) as? CAKeyframeAnimation)
+        XCTAssertEqual(animation.beginTime, handoffTime)
+        XCTAssertEqual(try XCTUnwrap((animation.values as? [NSValue])?.first).cgPointValue.y, 0)
+        XCTAssertFalse(view.isDisplayLinkDrivenScrollRelease(in: scroll))
+
+        now = continuation.finish
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(scroll.scrollOffset.y, original.rest - 96)
+        XCTAssertFalse(motion.glide.owned)
+    }
+
+    func testScrollObserverCanApplyInsetBeforeTheTouchStepReturns() throws {
+        let host = try LoomHost("""
+        state inset = 0
+        ScrollView {
+            Rect().frame(width: 300, height: 1500)
+        }.frame(width: 300, height: 400).contentInsets(top: inset).id("list")
+        """)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration() }
+        var applied = false
+        view.addScrollObserver { [weak view] element in
+            guard let view, !applied, element.scrollOffset.y < -1 else { return }
+            XCTAssertTrue(view.isApplyingScroll)
+            view.performAfterScrollUpdate { [weak view] in
+                guard let view else { return }
+                XCTAssertFalse(view.isApplyingScroll)
+                XCTAssertFalse(view.isUpdating)
+                applied = true
+                view.runtime.set("inset", .int(96))
+                view.updateNow()
+            }
+        }
+        let pan = ScriptedPan()
+        let point = CGPoint(x: 150, y: 200)
+        pan.physicalOrigin = point
+        pan.start = view.convert(point, to: nil)
+        pan.travel.y = 30
+        pan.state = .began
+        view.panned(pan)
+        XCTAssertTrue(applied)
+        XCTAssertEqual(scroll.contentInsetTop, 96)
+        pan.travel = .zero
+        pan.state = .cancelled
+        view.panned(pan)
+    }
+
     func testSlowSnapKeepsItsCurveClockWhenTheBoundsChange() throws {
         let host = try LoomHost(Self.document)
         let view = host.view

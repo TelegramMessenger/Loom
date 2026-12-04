@@ -8,6 +8,10 @@ extension LoomSwipeMetrics {
     }
 }
 
+extension LoomSwipeSession {
+    static func leadingSafeInset(_ inset: CGFloat) -> CGFloat { max(0, inset) }
+}
+
 public enum LoomRevealSide {
     case leading
     case trailing

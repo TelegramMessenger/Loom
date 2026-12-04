@@ -7,6 +7,10 @@ extension LoomSwipeMetrics {
     }
 }
 
+extension LoomSwipeSession {
+    static func leadingSafeInset(_ inset: CGFloat) -> CGFloat { 0 }
+}
+
 extension LoomView {
     func revealArmedFeedback() {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)

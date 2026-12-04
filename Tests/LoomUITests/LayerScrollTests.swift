@@ -47,6 +47,38 @@ final class LayerScrollTests: XCTestCase {
         -floor(clip * (1 - 1 / (1 + 0.075 * pulled / clip)))
     }
 
+    func testDisplayLinkHandoffKeepsTheRetargetedGlideOnItsClock() throws {
+        let (view, window) = try make(source())
+        defer { window.close() }
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let motion = view.layerScrollMotion
+        motion.place(scroll, 100)
+        let plan = motion.glidePlan(scroll, layer, at: clock, from: 100, velocity: 1200).settling(at: 420)
+        var continueStepping = true
+        var committed: CGFloat?
+        let observer = view.addScrollObserver { _ in
+            XCTAssertNil(layer.glideTrack)
+            committed = -layer.content.position.y
+            continueStepping = false
+        }
+        XCTAssertTrue(motion.startGlide(plan, for: scroll, on: layer, continuesStepping: { continueStepping }))
+        XCTAssertNil(layer.glideTrack)
+        clock += 0.05
+        XCTAssertTrue(motion.tickGlide())
+        let issued = try XCTUnwrap(layer.glideTrack)
+        let continuation = try XCTUnwrap(motion.glide.plan)
+        XCTAssertEqual(issued.times.first, layer.content.convertTime(clock, from: nil))
+        XCTAssertEqual(issued.offsets.first, try XCTUnwrap(committed))
+        XCTAssertEqual(continuation.finish, plan.finish)
+        XCTAssertEqual(continuation.speed(at: clock), plan.speed(at: clock))
+        XCTAssertEqual(continuation.rest, 420)
+        view.removeScrollObserver(observer)
+        clock = plan.finish
+        XCTAssertTrue(motion.tickGlide())
+        XCTAssertEqual(scroll.scrollOffset.y, 420)
+    }
+
     private func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent {
         let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)

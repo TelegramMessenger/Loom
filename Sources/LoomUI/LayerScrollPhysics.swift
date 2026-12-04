@@ -118,7 +118,7 @@ extension LoomLayerScrollMotion {
     }
 
     @discardableResult
-    func startGlide(_ plan: LoomGlidePlan, for e: Element, on layer: ScrollLayer) -> Bool {
+    func startGlide(_ plan: LoomGlidePlan, for e: Element, on layer: ScrollLayer, continuesStepping: (() -> Bool)? = nil) -> Bool {
         guard let view, plan.finish > plan.anchorTime else { return false }
         let t = plan.anchorTime
         let model = e.scrollOffset.y
@@ -132,6 +132,11 @@ extension LoomLayerScrollMotion {
         glide.lastMaxY = e.maxScrollOffset
         glide.issued = false
         glide.plan = plan
+        glide.continuesStepping = continuesStepping
+        if continuesStepping != nil {
+            layer.dropTrackingBlend()
+            layer.dropGlide()
+        }
         glide.reason = "release"
         LoomTraceClock.glideActive = true
         gliding = true

@@ -1389,7 +1389,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         scheduled = false
         let first = !committed
         let wasUpdating = updating
-        defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
+        defer {
+            if !wasUpdating {
+                if !scrollRequests.isEmpty { performScrollRequests() }
+                drainAfterScrollUpdate()
+            }
+        }
         updating = true
         defer {
             updating = wasUpdating
@@ -4911,10 +4916,34 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     public var isApplyingScroll: Bool { applyingScrollDepth > 0 }
     private var applyingScrollDepth = 0
+    private var afterScrollUpdate: [() -> Void] = []
+    private var drainingAfterScrollUpdate = false
     public private(set) var scrollAppliedWithinListWindow = false
 
+    public func performAfterScrollUpdate(_ work: @escaping () -> Void) {
+        if updating || isApplyingScroll || drainingAfterScrollUpdate {
+            afterScrollUpdate.append(work)
+        } else {
+            work()
+        }
+    }
+
+    private func drainAfterScrollUpdate() {
+        guard !afterScrollUpdate.isEmpty, !updating, !isApplyingScroll, !drainingAfterScrollUpdate else { return }
+        drainingAfterScrollUpdate = true
+        defer { drainingAfterScrollUpdate = false }
+        while !afterScrollUpdate.isEmpty {
+            var work: [() -> Void] = []
+            swap(&work, &afterScrollUpdate)
+            for item in work { item() }
+        }
+    }
+
     func applyScroll(_ e: Element) {
-        LoomFrameCommit.frame(drains: !updating) { applyScrollStep(e) }
+        LoomFrameCommit.frame(drains: !updating) {
+            applyScrollStep(e)
+            drainAfterScrollUpdate()
+        }
     }
 
     private func applyScrollStep(_ e: Element) {

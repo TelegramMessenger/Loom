@@ -53,10 +53,27 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertTrue(props.contains(.reveal))
         XCTAssertTrue(props.contains(.onReveal))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }")) { error in
-            let message = "reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, "
+            let message = "reveal takes leading:, trailing:, trailingInset:, leadingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, "
                 + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin: and an action block"
             XCTAssertTrue(String(describing: error).contains(message))
         }
+    }
+
+    func testItemListLeadingInsetIsAcceptedAndIgnoredOnMacOS() throws {
+        let (view, window, _) = try make(source: """
+        Rect().fill(.card).frame(width: 400, height: 62).id("row")
+            .reveal(style: "itemList", leadingInset: 24, leading: [["id": "pin", "title": "Pin"]]) { }
+        """)
+        defer { window.close() }
+        let row = try XCTUnwrap(view.element(id: "row"))
+        XCTAssertTrue(view.beginReveal(row, direction: 1))
+        let session = try XCTUnwrap(view.revealSession)
+        XCTAssertEqual(session.motion.parameters.sideInset, 0)
+        XCTAssertEqual(session.motion.parameters.openDistance, 80)
+        view.updateReveal(translation: 80, velocity: 0)
+        let frame = session.frame(session.motion)
+        let pill = try XCTUnwrap(frame.buttons.first)
+        XCTAssertEqual(pill.slot.minX + pill.background.minX, 10, accuracy: 1 / session.scale)
     }
 
     func testItemListPillUsesExplicitGeometryFontAndTrailingSafeInset() throws {

@@ -3,12 +3,22 @@ import LoomPlatform
 import LoomCore
 
 public struct LoomTouchScrollConfiguration {
+    public enum ReleaseDrive: Equatable {
+        case layerKeyframes
+        case displayLink
+    }
+
     public var decelerationRate: UIScrollView.DecelerationRate
     public var usesScrollViewVelocityBlend: Bool
+    public var releaseDrive: ReleaseDrive
+    public var shouldStopRelease: ((CGFloat) -> Bool)?
 
-    public init(decelerationRate: UIScrollView.DecelerationRate = .normal, usesScrollViewVelocityBlend: Bool = false) {
+    public init(decelerationRate: UIScrollView.DecelerationRate = .normal, usesScrollViewVelocityBlend: Bool = false,
+                releaseDrive: ReleaseDrive = .layerKeyframes, shouldStopRelease: ((CGFloat) -> Bool)? = nil) {
         self.decelerationRate = decelerationRate
         self.usesScrollViewVelocityBlend = usesScrollViewVelocityBlend
+        self.releaseDrive = releaseDrive
+        self.shouldStopRelease = shouldStopRelease
     }
 
     var rate: CGFloat {
@@ -90,17 +100,19 @@ extension LoomLayerScrollMotion {
         }
         if phase == .ended || phase == .cancelled {
             let completed = phase == .ended
-            let outcome = completed ? state.touchRelease.release(recognizerVelocity: velocity, at: sample.time) : .stop
+            let stop = completed && configuration.shouldStopRelease?(-velocity.y) == true
+            let outcome = completed ? state.touchRelease.release(recognizerVelocity: stop ? .zero : velocity, at: sample.time) : .stop
             if !completed { state.touchRelease.resetStreakAfterDeceleration() }
             endTouchTracking(e)
             state.touchDrag = nil
             setTracking(false, e, state)
-            releaseTouch(e, state, rate: configuration.rate, outcome: outcome, completed: completed)
+            releaseTouch(e, state, configuration: configuration, outcome: outcome, completed: completed)
         }
         return true
     }
 
-    private func releaseTouch(_ e: Element, _ state: State, rate: CGFloat, outcome: LoomTouchReleaseDecision.Outcome, completed: Bool) {
+    private func releaseTouch(_ e: Element, _ state: State, configuration: LoomTouchScrollConfiguration,
+                              outcome: LoomTouchReleaseDecision.Outcome, completed: Bool) {
         guard let view, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else {
             scheduleLiveEnd(state, e)
             return
@@ -116,6 +128,7 @@ extension LoomLayerScrollMotion {
             scale = 1
         }
         let time = glide.now?() ?? CACurrentMediaTime()
+        let rate = configuration.rate
         let offset = e.scrollOffset.y
         var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
                                  maxY: e.maxScrollOffset, clipHeight: e.frame.height, bounceTop: bounces(e, top: true),
@@ -126,7 +139,9 @@ extension LoomLayerScrollMotion {
             if let target = resolveTarget(e, velocity * 1000, projected), target.isFinite, e.rendered {
                 let clamped = min(max(0, target), e.maxScrollOffset)
                 if outcome == .stop {
-                    if offset >= 0, offset <= e.maxScrollOffset {
+                    let edge: CGFloat? = offset < 0 ? 0 : offset > e.maxScrollOffset ? e.maxScrollOffset : nil
+                    let interiorRetarget = target == clamped && clamped != edge
+                    if edge == nil || interiorRetarget {
                         plan = plan.settling(at: clamped, animatedTouchScroll: true)
                     }
                 } else if abs(clamped - projected) > 0.5 {
@@ -138,7 +153,11 @@ extension LoomLayerScrollMotion {
             scheduleLiveEnd(state, e)
             return
         }
-        if !startGlide(plan, for: e, on: layer) {
+        let continuesStepping: (() -> Bool)? = configuration.releaseDrive == .displayLink ? { [weak view, weak e] in
+            guard let view, let e else { return false }
+            return view.touchScrollConfiguration?(e)?.releaseDrive == .displayLink
+        } : nil
+        if !startGlide(plan, for: e, on: layer, continuesStepping: continuesStepping) {
             move(e, to: plan.rest)
             state.touchRelease.resetStreakAfterDeceleration()
             scheduleLiveEnd(state, e)
@@ -151,6 +170,13 @@ extension LoomLayerScrollMotion {
         let projected = glidePlan(e, layer, at: time, from: offset, velocity: velocity)
         guard let target = resolveTarget(e, velocity, projected.rest), target.isFinite else { return nil }
         return projected.settling(at: target)
+    }
+}
+
+extension LoomView {
+    public func isDisplayLinkDrivenScrollRelease(in scroll: Element) -> Bool {
+        guard let glide = layerScroll?.glide, glide.owned, glide.element === scroll else { return false }
+        return glide.continuesStepping != nil
     }
 }
 

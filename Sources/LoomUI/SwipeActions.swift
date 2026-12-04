@@ -606,7 +606,7 @@ final class LoomSwipeSession {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, style: LoomSwipeStyle, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, style: LoomSwipeStyle, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds
@@ -616,7 +616,11 @@ final class LoomSwipeSession {
         self.style = style
         self.scale = max(1, scale)
         rowSize = row.bounds.size
-        sideInset = style.itemList && direction < 0 ? max(0, trailingInset) : 0
+        if style.itemList {
+            sideInset = direction > 0 ? Self.leadingSafeInset(leadingInset) : max(0, trailingInset)
+        } else {
+            sideInset = 0
+        }
         size = style.itemList ? rowSize : CGSize(width: max(0, rowSize.width - max(0, trailingInset)), height: rowSize.height)
         time = CACurrentMediaTime()
         (buttons, metrics) = Self.makeButtons(options, height: size.height, scale: self.scale, style: style, images: images, animatedIcon: animatedIcon)
@@ -1405,7 +1409,11 @@ extension LoomView {
             guard !r.isEmpty else { return nil }
             let theme = self.theme
             let surface = rec["surface"].flatMap { ColorRef($0) }.flatMap { theme.colorOrNil($0) }.map { ($0, CGFloat(rec["surfaceRadius"]?.asDouble ?? 14), CGFloat(rec["surfaceInset"]?.asDouble ?? 3)) }
-            let session = LoomSwipeSession(element: e, row: row, direction: direction > 0 ? 1 : -1, optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, style: LoomSwipeStyle(rec), surface: surface, scale: window?.backingScaleFactor ?? 2, trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
+            let session = LoomSwipeSession(element: e, row: row, direction: direction > 0 ? 1 : -1,
+                optionLists: lists, options: r, images: { theme.images?($0) }, animatedIcon: makeRevealIcon,
+                style: LoomSwipeStyle(rec), surface: surface, scale: window?.backingScaleFactor ?? 2,
+                leadingInset: CGFloat(rec["leadingInset"]?.asDouble ?? 0),
+                trailingInset: CGFloat(rec["trailingInset"]?.asDouble ?? 0))
             _ = session.syncNativeViews(revealNativeViews(in: e))
             revealSession = session
         }

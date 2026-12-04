@@ -1723,7 +1723,7 @@ struct Codegen {
     static let loadMoreLabels: Set<String> = ["id", "threshold", "hasMore", "loading", "token", "enabled"]
 
     static let revealLabels: [String] = [
-        "leading", "trailing", "trailingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge",
+        "leading", "trailing", "trailingInset", "leadingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge",
         "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin"
     ]
 

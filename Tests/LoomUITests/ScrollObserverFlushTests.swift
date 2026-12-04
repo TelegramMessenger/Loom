@@ -5,6 +5,37 @@ import XCTest
 @testable import LoomUI
 
 final class ScrollObserverFlushTests: XCTestCase {
+    func testADeferredInsetUpdateCompletesInTheScrollObserversTurn() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state inset = 0
+        ScrollView {
+            Rect().frame(height: 1500).fillWidth()
+        }.fillWidth().fillHeight().contentInsets(top: inset)
+        """), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.firstScroll())
+        var order: [String] = []
+        view.addScrollObserver { [weak view] element in
+            guard let view, order.isEmpty else { return }
+            order.append("observer")
+            XCTAssertTrue(view.isApplyingScroll)
+            view.performAfterScrollUpdate { [weak view] in
+                guard let view else { return }
+                order.append("inset")
+                XCTAssertFalse(view.isApplyingScroll)
+                XCTAssertFalse(view.isUpdating)
+                view.runtime.set("inset", .int(96))
+                view.updateNow()
+                XCTAssertEqual(element.contentInsetTop, 96)
+            }
+            XCTAssertEqual(element.contentInsetTop, 0)
+        }
+        view.scroll(scroll, toOffset: 50, animated: false)
+        order.append("returned")
+        XCTAssertEqual(order, ["observer", "inset", "returned"])
+        XCTAssertEqual(scroll.contentInsetTop, 96)
+    }
+
     private func make(coalesces: Bool) throws -> LoomView {
         let view = LoomView(document: try Document(data: LoomCompiler.compile(#"""
         state ids = range(0, 200)

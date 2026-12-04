@@ -5,6 +5,61 @@ import XCTest
 @testable import LoomUI
 
 final class TouchRevealProfileTests: XCTestCase {
+    func testItemListLeadingInsetMovesThePillAndItsHitTarget() throws {
+        let host = try LoomHost("""
+        state selected = ""
+        VStack {
+            Rect().fill(.card).frame(width: 402, height: 62).id("row")
+                .reveal(style: "itemList", leadingInset: 24, trailingInset: 12,
+                    leading: [["id": "pin", "title": "Pin"]], trailing: [["id": "hide", "title": "Hide"]]) {
+                    selected = action
+                }
+        }
+        """, size: CGSize(width: 402, height: 400))
+        let view = host.view
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .trailing, animated: false))
+        XCTAssertEqual(view.revealSession?.motion.parameters.openDistance, 92)
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: nil, animated: false))
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .leading, animated: false))
+        let session = try XCTUnwrap(view.revealSession)
+        let frame = session.frame(session.motion)
+        let pill = try XCTUnwrap(frame.buttons.first)
+        XCTAssertEqual(frame.offset, 104)
+        XCTAssertEqual(pill.slot.minX + pill.background.minX, 34, accuracy: 1 / session.scale)
+
+        let gutter = session.container.convert(CGPoint(x: 16, y: pill.background.midY), to: view.content)
+        _ = view.revealMouseDown(gutter)
+        XCTAssertNil(session.pressed)
+        XCTAssertFalse(view.revealMouseUp(gutter))
+        XCTAssertEqual(view.runtime.value(of: "selected")?.asString, "")
+
+        XCTAssertTrue(view.setRevealOpened(id: "row", side: .leading, animated: false))
+        let open = try XCTUnwrap(view.revealSession)
+        let point = CGPoint(x: pill.slot.minX + pill.background.midX, y: pill.background.midY)
+        let hit = open.container.convert(point, to: view.content)
+        XCTAssertTrue(view.revealMouseDown(hit))
+        XCTAssertEqual(open.pressed, 0)
+        XCTAssertTrue(view.revealMouseUp(hit))
+        XCTAssertEqual(view.runtime.value(of: "selected")?.asString, "pin")
+    }
+
+    func testLeadingInsetIsClampedForItemListAndIgnoredByTheDefaultStyle() throws {
+        for (style, inset) in [("itemList", -24), ("", 24)] {
+            let host = try LoomHost("""
+            VStack {
+                Rect().fill(.card).frame(width: 402, height: 62).id("row")
+                    .reveal(style: "\(style)", leadingInset: \(inset), leading: [["id": "pin", "title": "Pin"]]) { }
+            }
+            """, size: CGSize(width: 402, height: 400))
+            XCTAssertTrue(host.view.setRevealOpened(id: "row", side: .leading, animated: false))
+            let session = try XCTUnwrap(host.view.revealSession)
+            XCTAssertEqual(session.motion.parameters.sideInset, 0)
+            let frame = session.frame(session.motion)
+            let pill = try XCTUnwrap(frame.buttons.first)
+            XCTAssertEqual(pill.slot.minX + pill.background.minX, session.metrics.edgeInset, accuracy: 1 / session.scale)
+        }
+    }
+
     func testTrailingNewsRevealWithDefaultStyleAndBlendedVerticalScroll() throws {
         try checkNewsReveal(style: "")
     }
