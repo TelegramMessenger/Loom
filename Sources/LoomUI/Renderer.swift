@@ -196,6 +196,16 @@ final class Renderer {
     var controls: [ObjectIdentifier: Element] = [:]
     private var mediaFrames: [ObjectIdentifier: (frame: CGRect, host: CALayer)] = [:]
     var walkedControls = Set<ObjectIdentifier>()
+    var tracksNativeControlChanges = false {
+        didSet { if !tracksNativeControlChanges { nativeControlRevisions.removeAll() } }
+    }
+    var changedNativeControls = Set<ObjectIdentifier>()
+    private struct NativeControlRevision: Equatable {
+        let style: UInt32
+        let size: CGSize
+    }
+    private var nativeControlRevisions: [ObjectIdentifier: NativeControlRevision] = [:]
+    var hasNativePresentationRoutes: Bool { !presentations.isEmpty || presentationRoutesChanged }
     private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField, .timePicker, .colorPicker, .codeField]
     var nativeKinds = Renderer.defaultNativeKinds {
         didSet {
@@ -476,6 +486,21 @@ final class Renderer {
         swap(&walked, &walkedControls)
         walked.insert(id)
         swap(&walked, &walkedControls)
+    }
+
+    func noteNativeControlChange(_ id: ObjectIdentifier) {
+        if tracksNativeControlChanges { changedNativeControls.insert(id) }
+    }
+
+    private func recordNativeControl(_ e: Element, _ id: ObjectIdentifier, geometryChanged: Bool) {
+        guard tracksNativeControlChanges else { return }
+        let revision = NativeControlRevision(style: e.styleStamp, size: e.frame.size)
+        if nativeControlRevisions[id] != revision {
+            nativeControlRevisions[id] = revision
+            noteNativeControlChange(id)
+        } else if geometryChanged {
+            noteNativeControlChange(id)
+        }
     }
 
     func setSprite(_ id: ObjectIdentifier, _ e: Element?) {
@@ -802,13 +827,19 @@ final class Renderer {
     }
 
     private func unbindControl(_ e: Element) {
+        let id = ObjectIdentifier(e)
         if e.kind == .media {
-            let id = ObjectIdentifier(e)
             mediaFrames[id] = nil
-            controls[id] = nil
+            if controls.removeValue(forKey: id) != nil { untrackNativeControl(id) }
         } else if e.kind == .textField || hostsNative(e.kind) {
-            controls[ObjectIdentifier(e)] = nil
+            if controls.removeValue(forKey: id) != nil { untrackNativeControl(id) }
         }
+    }
+
+    private func untrackNativeControl(_ id: ObjectIdentifier) {
+        guard tracksNativeControlChanges else { return }
+        nativeControlRevisions[id] = nil
+        noteNativeControlChange(id)
     }
 
     func noteLazyRowEviction(in loop: Element, at index: Int) {
@@ -2331,7 +2362,10 @@ final class Renderer {
         if wantsLayer(e, host: host) {
             if e.kind == .media, !mediaFrames.isEmpty {
                 let id = ObjectIdentifier(e)
-                if mediaFrames.removeValue(forKey: id) != nil { controls[id] = nil }
+                if mediaFrames.removeValue(forKey: id) != nil {
+                    controls[id] = nil
+                    noteNativeControlChange(id)
+                }
             }
             var layer = e.renderObject as? LoomLayer
             let created = layer == nil
@@ -2420,6 +2454,14 @@ final class Renderer {
             }
             let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
             let center = CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
+            let nativeGeometryChanged = tracksNativeControlChanges &&
+                (created || rehosted || sizeChanged || l.position != center || l.anchorPoint != anchor || e.dirty.contains(.transform))
+            if nativeGeometryChanged, e.kind != .scroll, !e.children.isEmpty {
+                e.forEachDescendant { descendant in
+                    let id = ObjectIdentifier(descendant)
+                    if controls[id] != nil { noteNativeControlChange(id) }
+                }
+            }
             if animate, holdsRowPlacement, rowLevel, shift != 0 {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -2505,6 +2547,7 @@ final class Renderer {
             }
             if e.kind == .textField || (nativeKinds.contains(e.kind) && l.hosted == nil) {
                 let id = ObjectIdentifier(e)
+                recordNativeControl(e, id, geometryChanged: nativeGeometryChanged)
                 controls[id] = e
                 noteWalkedControl(id)
                 if e.kind == .media, liftsOverMedia, followsMedia, scrollRaisedHost != nil, !walkingLifted { markOverMedia(e) }
@@ -2519,6 +2562,10 @@ final class Renderer {
             }
             if e.kind == .media {
                 let id = ObjectIdentifier(e)
+                if tracksNativeControlChanges {
+                    let old = mediaFrames[id]
+                    recordNativeControl(e, id, geometryChanged: old?.frame != frame || old?.host !== host)
+                }
                 controls[id] = e
                 mediaFrames[id] = (frame, host)
                 noteWalkedControl(id)

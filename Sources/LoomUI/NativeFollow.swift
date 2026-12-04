@@ -377,7 +377,7 @@ extension LoomView {
         return false
     }
 
-    func syncNativeMotion() {
+    func syncNativeMotion(incremental: Bool = false) {
         let hub = renderer.followHub
         guard !natives.isEmpty else {
             hub.deactivate()
@@ -392,7 +392,9 @@ extension LoomView {
         swap(&pending, &hub.pending)
         let now = CACurrentMediaTime()
         var processed: [ObjectIdentifier: Int] = [:]
-        for (id, control) in natives {
+        let candidates = incremental && dirty.isEmpty && followedTargets.anyObject == nil
+            ? Dictionary(uniqueKeysWithValues: pending.compactMap { id in natives[id].map { (id, $0) } }) : natives
+        for (id, control) in candidates {
             guard let e = renderer.controls[id], e.kind == .media, let superview = control.view.superview else { continue }
             let document = superview as? LoomMediaScrollContainer.Document
             guard superview === self || document != nil else { continue }

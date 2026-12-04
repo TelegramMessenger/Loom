@@ -24,11 +24,17 @@ final class NativeAndAccessibilityUpdateTests: XCTestCase {
         let view = UIView()
         let changed: (Value) -> Void
         var feedback: [String] = []
+        var placements = 0
 
         init(changed: @escaping (Value) -> Void) { self.changed = changed }
 
         func update(_ element: Element, theme: LoomTheme, animated: Bool) {
             feedback.append(element.style.accessibilityValue.text)
+        }
+
+        func frame(for rect: CGRect) -> CGRect {
+            placements += 1
+            return rect
         }
     }
 
@@ -172,6 +178,96 @@ final class NativeAndAccessibilityUpdateTests: XCTestCase {
         view.scroll(scroll, by: 1.25)
         XCTAssertEqual(first.feedback.count, 2)
         XCTAssertEqual(second.feedback.count, 1)
+    }
+
+    func testIncrementalNativeSyncVisitsOnlyChangedHostedControls() throws {
+        var reads: [String] = []
+        var controls: [String: Control] = [:]
+        var revision = 0
+        let view = try makeView(#"""
+        state rows = range(0, 55)
+        state first = "idle"
+        state second = "idle"
+        state firstHeight = 3.0
+        state shift = 0
+        ScrollView {
+            VStack(spacing: 0) {
+                for row in rows key row {
+                    ZStack {
+                        Media("row-\(row)").frame(width: 40, height: row == 0 ? firstHeight : 3).id("row-\(row)")
+                            .accessibility(value: row == 0 ? first : (row == 1 ? second : "idle"))
+                    }.frame(width: 40, height: 3).background(.surface).offset(x: row == 2 ? shift : 0)
+                }
+                Rect().frame(height: 600)
+            }
+        }.fillWidth().fillHeight().id("scroll")
+        """#) { view in
+            view.mediaFollowsScroll = true
+            view.updatesNativeContentOnScroll = false
+            view.nativesFollowPaintOrder = true
+            view.updatesNativeControlOnlyWhenChanged = { $0.kind == .media }
+            view.nativeControlContentKey = { element in
+                let id = element.style.id
+                reads.append(id)
+                return .list([element.style.accessibilityValue, .int(id == "row-3" ? revision : 0)])
+            }
+            view.incrementallyUpdatesScrollHostedNatives = true
+            view.media = { element, changed in
+                let control = Control(changed: changed)
+                controls[element.style.id] = control
+                return control
+            }
+        }
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        XCTAssertEqual(controls.count, 55)
+        XCTAssertEqual(view.natives.count, 55)
+        let initialPlacements = controls.values.reduce(0) { $0 + $1.placements }
+        reads.removeAll()
+        for _ in 0..<4 { view.scroll(scroll, by: 1) }
+        XCTAssertEqual(scroll.scrollOffset.y, 4)
+        XCTAssertTrue(reads.isEmpty)
+        XCTAssertEqual(controls.values.reduce(0) { $0 + $1.placements }, initialPlacements)
+
+        view.runtime.set("first", .string("loading"))
+        view.runtime.set("second", .string("done"))
+        view.updateNow()
+        XCTAssertEqual(reads.sorted(), ["row-0", "row-1"])
+        XCTAssertEqual(controls.values.reduce(0) { $0 + $1.placements }, initialPlacements + 2)
+        XCTAssertEqual(controls["row-0"]?.feedback.last, "loading")
+        XCTAssertEqual(controls["row-1"]?.feedback.last, "done")
+        reads.removeAll()
+        view.runtime.set("firstHeight", .double(3.05))
+        view.updateNow()
+        XCTAssertEqual(reads, ["row-0"])
+        XCTAssertEqual(controls["row-0"]?.feedback.count, 3)
+        reads.removeAll()
+        let moved = try XCTUnwrap(controls["row-2"])
+        let origin = moved.view.frame.origin
+        view.runtime.set("shift", .int(12))
+        view.updateNow()
+        XCTAssertEqual(reads, ["row-2"])
+        XCTAssertEqual(moved.view.frame.minX, origin.x + 12, accuracy: 0.01)
+        XCTAssertEqual(moved.feedback.count, 1)
+
+        reads.removeAll()
+        revision = 1
+        view.invalidateNativeControlContent(for: try XCTUnwrap(view.element(id: "row-3")))
+        view.updateNow()
+        XCTAssertEqual(reads, ["row-3"])
+        XCTAssertEqual(controls["row-3"]?.feedback.count, 2)
+
+        reads.removeAll()
+        let removed = try XCTUnwrap(controls["row-54"])
+        view.runtime.set("rows", .list(((0..<54).map { .int($0) }) + [.int(55)]))
+        view.updateNow()
+        XCTAssertEqual(reads, ["row-55"])
+        XCTAssertNil(removed.view.superview)
+        XCTAssertNotNil(controls["row-55"]?.view.superview)
+        XCTAssertEqual(view.natives.count, 55)
+        reads.removeAll()
+        view.incrementallyUpdatesScrollHostedNatives = false
+        view.updateNow()
+        XCTAssertEqual(reads.count, 55)
     }
 
     func testAccessibilityReusesOneCollectionForRepeatedQueriesAndRefreshesAfterChanges() throws {

@@ -183,8 +183,26 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
     }
     public var allowsCoveredListInLayoutOverlay = false
-    public var updatesNativeControlOnlyWhenChanged: ((Element) -> Bool)?
-    public var nativeControlContentKey: ((Element) -> Value?)?
+    public var updatesNativeControlOnlyWhenChanged: ((Element) -> Bool)? {
+        didSet { incrementalNativeSyncReady = false }
+    }
+    public var nativeControlContentKey: ((Element) -> Value?)? {
+        didSet { incrementalNativeSyncReady = false }
+    }
+    public var incrementallyUpdatesScrollHostedNatives = false {
+        didSet {
+            renderer.tracksNativeControlChanges = incrementallyUpdatesScrollHostedNatives
+            renderer.changedNativeControls.removeAll()
+            incrementalNativeSyncReady = false
+        }
+    }
+
+    public func invalidateNativeControlContent(for element: Element) {
+        let id = ObjectIdentifier(element)
+        guard incrementallyUpdatesScrollHostedNatives, renderer.controls[id] === element else { return }
+        renderer.noteNativeControlChange(id)
+        loomRuntimeNeedsFlush(runtime)
+    }
     public var scrollerInsets = LoomEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
@@ -659,6 +677,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         var content: NativeContent? = nil
     }
     private var nativeContentThemeRevision = 0
+    private var incrementalNativeSyncReady = false
     private(set) var natives: [ObjectIdentifier: LoomNativeControl] = [:] {
         didSet { invalidateAccessibilityCollection() }
     }
@@ -821,7 +840,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func nativeChanged(_ e: Element, _ value: Value) {
-        if updatesNativeControlOnlyWhenChanged?(e) == true { nativeStamps[ObjectIdentifier(e)] = nil }
+        if updatesNativeControlOnlyWhenChanged?(e) == true {
+            let id = ObjectIdentifier(e)
+            nativeStamps[id] = nil
+            renderer.noteNativeControlChange(id)
+        }
         if e.kind == .searchField {
             flushingNow { applyNative(e, value) }
         } else {
@@ -981,6 +1004,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
         }
         natives = [:]
+        incrementalNativeSyncReady = false
         clipOwners = [:]
         nativeStamps = [:]
         hostSlots = [:]
@@ -1044,6 +1068,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
         }
         natives = [:]
+        incrementalNativeSyncReady = false
         clipOwners = [:]
         nativeStamps = [:]
         hostSlots = [:]
@@ -1710,6 +1735,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     func syncNativesAfterPluginMove() {
         guard !natives.isEmpty || !fields.isEmpty else { return }
+        incrementalNativeSyncReady = false
         syncFields(resizeOnly: true)
     }
 
@@ -1720,6 +1746,19 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
               composer?.hasTween(for: id) != true, revealSession?.row !== layer,
               !closingReveals.contains(where: { $0.row === layer }) else { return false }
         return layer.animation(forKey: LoomGlassTouch.key) == nil
+    }
+
+    private func supportsIncrementalNativeSync(_ e: Element) -> Bool {
+        guard e.kind == .media, updatesNativeControlOnlyWhenChanged?(e) == true else { return false }
+        var parent = e.parent
+        while let element = parent {
+            if element.kind == .scroll {
+                guard let layer = element.renderObject as? ScrollLayer else { return false }
+                return !layer.horizontal && layer.superlayer != nil
+            }
+            parent = element.parent
+        }
+        return false
     }
 
     private func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
@@ -1743,13 +1782,29 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         guard !renderer.controls.isEmpty || !natives.isEmpty || !fields.isEmpty || !mediaContainers.isEmpty || !reusableMedia.isEmpty || !lastLiveNatives.isEmpty else {
             renderer.followHub.deactivate()
             nativeAppearSuppressed = false
+            if incrementallyUpdatesScrollHostedNatives {
+                renderer.changedNativeControls.removeAll(keepingCapacity: true)
+                incrementalNativeSyncReady = false
+            }
             return
         }
+        let canNarrow = incrementallyUpdatesScrollHostedNatives && mediaFollowsScroll && !updatesNativeContentOnScroll &&
+            animation == 0 && !isLiveResizing && !inactivePaused && !nativeAppearSuppressed && composer == nil &&
+            raisedView == nil && scrollRaisedViews.isEmpty && renderer.scrollRaised.isEmpty &&
+            renderer.lifted == nil && !renderer.hasNativePresentationRoutes && pressedGlass.isEmpty &&
+            revealSession == nil && closingReveals.isEmpty && interactionHidden.isEmpty &&
+            nativeExits.isEmpty && reusableMedia.isEmpty && fields.isEmpty
+        var changed = Set<ObjectIdentifier>()
+        if incrementallyUpdatesScrollHostedNatives { swap(&changed, &renderer.changedNativeControls) }
+        let incremental = canNarrow && incrementalNativeSyncReady && natives.count == lastLiveNatives.count &&
+            changed.allSatisfy { id in renderer.controls[id].map(supportsIncrementalNativeSync) ?? true }
+        let dirtyControls = incremental ? Dictionary(uniqueKeysWithValues: changed.compactMap { id in renderer.controls[id].map { (id, $0) } }) : nil
+        var hostedCount = 0
         let skipFollowedMedia = allowFollowedMediaSkip && !isLiveResizing
         var live = Set<ObjectIdentifier>()
         var liveNative = Set<ObjectIdentifier>()
         var placedContainers = Set<ObjectIdentifier>()
-        if nativesFollowPaintOrder {
+        if nativesFollowPaintOrder, !incremental {
             let order = nativePaintOrder()
             orderNatives(order)
             nativeOrder = order
@@ -1758,13 +1813,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         var representatives: [ObjectIdentifier: Element] = [:]
         if !renderer.scrollRaised.isEmpty || mediaContainers.values.contains(where: { $0.document.raised != nil }) { syncScrollRaised(animation: animation) }
         if !pressedGlass.isEmpty { dropReleasedGlass() }
-        for (id, e) in renderer.controls where renderer.nativeKinds.contains(e.kind) {
+        for (id, e) in dirtyControls ?? renderer.controls where renderer.nativeKinds.contains(e.kind) {
             if renderer.lifted != nil, renderer.isLifted(e) {
                 liveNative.insert(id)
                 continue
             }
             let contentStamp: NativeStamp?
-            if updatesNativeControlOnlyWhenChanged?(e) == true {
+            if incremental || updatesNativeControlOnlyWhenChanged?(e) == true {
                 let key = nativeControlContentKey?(e)
                 let content = key.map(NativeContent.hostKey) ?? .style(e.style.snapshot)
                 contentStamp = NativeStamp(style: 0, theme: appliedTheme.identity, size: e.frame.size,
@@ -1774,11 +1829,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 contentStamp = nil
             }
             let presentationHost = renderer.presentationHost(for: e)
-            if presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
+            if !incremental, presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
                contentStamp == nil || nativeStamps[id] == contentStamp,
                !walked.contains(id), let scrollId = followFast[id], let container = mediaContainers[scrollId],
                control.view.superview === container.document, hasStableFollowedMediaGeometry(e, id: id) {
                 liveNative.insert(id)
+                if canNarrow, contentStamp != nil { hostedCount += 1 }
                 if representatives[scrollId] == nil { representatives[scrollId] = e }
                 continue
             }
@@ -1812,6 +1868,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 created = true
                 noteFollowCandidate(id, control)
             }
+            if canNarrow, contentStamp != nil, container != nil, e.kind == .media { hostedCount += 1 }
             if let container, control.view.superview !== container.view.document {
                 noteFollowCandidate(id, control)
                 container.view.document.addMedia(control.view)
@@ -1900,11 +1957,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         for (scrollId, e) in representatives where !placedContainers.contains(scrollId) {
             if mediaContainer(for: e, placed: &placedContainers) == nil {
                 followFast = followFast.filter { $0.value != scrollId }
+                incrementalNativeSyncReady = false
                 syncFields(animation: 0)
                 return
             }
         }
-        for (id, n) in natives where !liveNative.contains(id) {
+        let retirementCandidates = incremental ? Dictionary(uniqueKeysWithValues: changed.compactMap { id in natives[id].map { (id, $0) } }) : natives
+        for (id, n) in retirementCandidates where !liveNative.contains(id) {
             let exit = nativeExits.removeValue(forKey: id)
             if retainsFollowedMedia, n.view.superview is LoomMediaScrollContainer.Document, retainsFollowedMediaControl?(n) ?? true {
                 resetFollowedOpacity(n.view)
@@ -1922,10 +1981,21 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if !hostSlots.isEmpty { hostSlots[id] = nil }
             followFast[id] = nil
         }
-        lastLiveNatives = liveNative
+        if incremental {
+            lastLiveNatives.subtract(changed)
+            lastLiveNatives.formUnion(liveNative)
+            for (id, container) in mediaContainers where !placedContainers.contains(id) && !container.document.subviews.isEmpty {
+                guard let scroll = renderer.scrolls[id], let layer = scroll.renderObject as? ScrollLayer else { continue }
+                container.place(frame: mediaContainerFrame(scroll), content: layer.content)
+                applyContainerScale(container, scroll: scroll)
+            }
+        } else {
+            lastLiveNatives = liveNative
+            incrementalNativeSyncReady = canNarrow && hostedCount == renderer.controls.count && hostedCount == natives.count
+        }
         nativeAppearSuppressed = false
         if !scrollRaisedViews.isEmpty { placeScrollRaisedViews(&placedContainers) }
-        syncNativeMotion()
+        syncNativeMotion(incremental: incremental)
         if !mediaContainers.isEmpty {
             for (id, c) in mediaContainers where !placedContainers.contains(id) && c.document.subviews.isEmpty {
                 c.removeFromSuperview()
@@ -1941,7 +2011,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             reusableMedia = [:]
         }
-        for (id, e) in renderer.controls where e.kind == .textField && !renderer.nativeKinds.contains(e.kind) {
+        for (id, e) in dirtyControls ?? renderer.controls where e.kind == .textField && !renderer.nativeKinds.contains(e.kind) {
             let raisedParent = raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e)
             let raisedSpace = (raisedParent as? LoomRaisedView)?.space
             let container = hostedViewsFollowScroll && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
@@ -2449,6 +2519,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     func releaseKeyedRowNative(_ element: Element) {
         let id = ObjectIdentifier(element)
+        renderer.noteNativeControlChange(id)
         natives[id] = nil
         nativeStamps[id] = nil
         clipOwners[id] = nil
@@ -4049,6 +4120,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         container.document.addMedia(band.nativeHost)
         for id in ids {
             guard let control = natives.removeValue(forKey: id) else { continue }
+            renderer.noteNativeControlChange(id)
             let frame = control.view.convert(control.view.bounds, to: container.document)
             band.nativeHost.addSubview(control.view)
             control.view.frame = frame
@@ -5488,7 +5560,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         e.touched = true
         renderer.renderScroll(e, host: host, removed: removed, asyncText: asyncText)
         for (ancestor, _) in path { ancestor.touched = false }
-        if renderer.controls.count != controls || renderer.scrollRaised.count != raised || !renderer.walkedControls.isEmpty {
+        if renderer.controls.count != controls || renderer.scrollRaised.count != raised || !renderer.walkedControls.isEmpty || !renderer.changedNativeControls.isEmpty {
             syncFields(resizeOnly: !updatesNativeContentOnScroll, allowFollowedMediaSkip: true)
         } else if let container = mediaContainers[ObjectIdentifier(e)] {
             container.place(frame: container.frame, content: layer.content)
