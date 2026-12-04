@@ -3,7 +3,7 @@ import LoomCore
 
 extension LoomDocs {
     public static let referencePages = ["state", "language", "layout", "lists", "overlays", "input", "accessibility", "controls", "views", "text", "theme", "surface", "animation", "stdlib"]
-    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting"]
+    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting", "hosting-surfaces"]
 
     public static var languageReference: String {
         referencePages.compactMap { page($0) }.joined(separator: "\n\n")
