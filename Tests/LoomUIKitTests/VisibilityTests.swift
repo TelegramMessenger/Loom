@@ -12,8 +12,9 @@ final class VisibilityTests: XCTestCase {
     }
 
     func testShadersAndSpritesRunInAWindowWithoutASceneLikeTheFrameClock() {
-        XCTAssertNil(window.windowScene)
         window.isHidden = false
+        window.windowScene = nil
+        XCTAssertNil(window.windowScene)
         XCTAssertTrue(LoomFrameClock.shows(window))
         XCTAssertTrue(LoomShaderTicker.isOnScreen(window))
         let sprites = LoomSpriteView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
