@@ -66,6 +66,8 @@ Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` bui
 ### Known limits on iOS
 
 - Documents with plugins, or with an open swipe reveal, get presses without the scroll delay, because plugins have no side-effect-free hit query.
+- A multiline field submits on Return from the software keyboard; a newline needs Shift- or Option-Return on a hardware keyboard, as on the Mac.
+- When a modal resizes its width while host content inside it is a scrolling `UIScrollView`, the 0.2 s size animation holds the scroll position until it ends (the animation keeps the `"bounds"` key path shared with macOS).
 - iOS does not report an ancestor becoming hidden, so a LoomView under a newly hidden container stops its clock and timers at the next layout; it restarts at once when the container is shown again.
 - Third-party plugins that do not implement `mouseCancelled` get `mouseUp` on a cancelled touch; the built-in 2D physics and tab group plugins cancel without committing.
 - `LoomUIKitTests` drive menus, modals, navigation and back-swipe, accessibility, text selection, code, secret, search and token fields, native frame animations, the time picker, drop sessions, 2D and 3D plugins on Metal, and pinch with scrolling in the simulator. A `UITouch` cannot be constructed there, so touches enter through the same entry points the touch handlers call, and gesture recognizers are subclassed to report their state. The iOS 15 action sheet is presented and its choices are driven on the iOS 27.2 runtime; the on-screen edit menu was not shown, and no iOS 15 runtime is installed.
@@ -74,6 +76,7 @@ Everything in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` bui
 
 ### macOS only
 
+- The liquid-glass lens (`LoomLensRuntime`), which needs `NSGlassEffectView` templates; on iOS glass uses the material blur instead.
 - Pointer lock and capture hints (`onLook` never fires on iOS), cursors and cursor callbacks (`pointerCursor`), tracking areas, live resize.
 - `scrollElasticity` (iOS has `scrollBounces`), window key/main-state materials, the AppKit menu window styles and top panels, child-window modal overlays (`LoomModalOverlayPresentation`), `LoomPreviewWindow`, chart preview cursors.
 - Ahead-of-time shader compilation (`LoomShaderBuild`), the editor, gallery, `loomc`, benches and the XPC asset services.

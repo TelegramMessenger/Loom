@@ -5224,6 +5224,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             #if os(macOS)
             releasePointerLock()
             hideInputCaptureHint()
+            #else
+            heldModifierKeys = []
             #endif
             onKeyboardFocus?(false)
         }

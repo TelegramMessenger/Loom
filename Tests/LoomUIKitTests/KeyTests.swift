@@ -115,6 +115,23 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(recorder.modifiers, [[.shift], [.shift, .control], [.shift]])
     }
 
+    func testHeldModifiersAreForgottenWhenTheViewResignsFirstResponder() {
+        host.view.modifierKeyChanged(.keyboardLeftShift, down: true, flags: [.shift])
+        XCTAssertTrue(host.view.resignFirstResponder())
+        XCTAssertTrue(host.view.becomeFirstResponder())
+        host.view.modifierKeyChanged(.keyboardRightShift, down: true, flags: [.shift])
+        XCTAssertTrue(host.view.keyPressBegan(key(.keyDown, 125, [.shift])))
+        host.view.modifierKeyChanged(.keyboardRightShift, down: false, flags: [.shift])
+        fireNext()
+        XCTAssertEqual(recorder.modifiers, [[.shift], []])
+    }
+
+    func testHeldModifiersAreForgottenWhenTheViewLeavesItsWindow() {
+        host.view.modifierKeyChanged(.keyboardLeftShift, down: true, flags: [.shift])
+        host.view.removeFromSuperview()
+        XCTAssertTrue(host.view.heldModifierKeys.isEmpty)
+    }
+
     func testAKeyPressDropsAHeldModifierWhoseReleaseWasMissed() {
         host.view.modifierKeyChanged(.keyboardLeftShift, down: true, flags: [.shift])
         host.view.keepHeldModifiers(in: [])
