@@ -746,8 +746,9 @@ public final class LoomAudioSession {
                 if !v.loop { v.ends += shift }
                 if v.fading { v.fadeStart += shift }
             }
-            if attached { engine.ensureRunning() }
-            for v in voices + decks where v.active { v.player.play() }
+            if !attached || engine.ensureRunning() {
+                for v in voices + decks where v.active { v.player.play() }
+            }
             if var fade = musicFade {
                 fade.start += shift
                 musicFade = fade
