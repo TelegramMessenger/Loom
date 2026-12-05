@@ -1745,13 +1745,13 @@ final class ImageLayer: LoomLayer {
     static func render(_ name: String, size: CGSize, color: LoomCGColor, scale: CGFloat, weight: String?, symbolsOnly: Bool = false) -> LoomCGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale, rounding: .towardZero),
               !symbolsOnly || pw * ph <= 512 * 512 else { return nil }
-        var image: LoomImage? = nil
+        var image: PlatformSymbolImage? = nil
         let scheme = name.utf8.contains(58)
-        if #available(macOS 11.0, *), !scheme, isSymbolName(name) {
-            image = LoomImage.loomSymbol(name, pointSize: min(size.width, size.height) * 0.8, weight: LoomTheme.weight(weight ?? "regular"))
+        if !scheme, isSymbolName(name) {
+            image = PlatformSymbolImage.symbol(name, pointSize: min(size.width, size.height) * 0.8, weight: weight ?? "regular")
         }
         if symbolsOnly && image == nil { return nil }
-        if image == nil, !scheme, LoomRuntimeLimits.isPlainImageName(name) { image = LoomImage(named: name) }
+        if image == nil, !scheme, LoomRuntimeLimits.isPlainImageName(name) { image = PlatformSymbolImage.named(name) }
         guard let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)
@@ -1759,7 +1759,7 @@ final class ImageLayer: LoomLayer {
             let s = img.size
             let f = min(size.width / max(s.width, 1), size.height / max(s.height, 1))
             let r = CGRect(x: (size.width - s.width * f) / 2, y: (size.height - s.height * f) / 2, width: s.width * f, height: s.height * f)
-            img.loomDraw(in: r, context: ctx)
+            img.draw(in: ctx, rect: r)
             ctx.setBlendMode(.sourceIn)
             ctx.setFillColor(color)
             ctx.fill(CGRect(origin: .zero, size: size))
