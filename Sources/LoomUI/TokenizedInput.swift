@@ -186,7 +186,7 @@ public final class LoomTokenizedView: NSView {
         layoutContainer(animated: false)
     }
 
-    static let pad = NSEdgeInsets(top: 3, left: 2, bottom: 3, right: 2)
+    static let pad = PlatformEdgeInsets(top: 3, left: 2, bottom: 3, right: 2)
 
     static func padded(_ frame: NSRect) -> NSRect {
         NSRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)

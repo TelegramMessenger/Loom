@@ -1,5 +1,6 @@
 import LoomPlatform
 import Accelerate
+import LoomGeometry
 
 public final class LoomImagePipeline: LoomImageSource {
     public typealias Deliver = (_ image: LoomCGImage?, _ final: Bool) -> Void
@@ -370,27 +371,27 @@ public enum LoomImageTransform {
         return bitmap.makeImage()
     }
 
-    public static func slice(_ mode: String) -> LoomEdgeInsets? {
+    public static func slice(_ mode: String) -> PlatformEdgeInsets? {
         guard mode.hasPrefix("slice") else { return nil }
         return insets(mode.dropFirst(5))
     }
 
-    public static func nine(_ mode: String) -> LoomEdgeInsets? {
+    public static func nine(_ mode: String) -> PlatformEdgeInsets? {
         guard mode.hasPrefix("nine") else { return nil }
         return insets(mode.dropFirst(4))
     }
 
-    static func insets(_ args: Substring) -> LoomEdgeInsets {
+    static func insets(_ args: Substring) -> PlatformEdgeInsets {
         let v = args.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }.map { CGFloat(max(0, $0)) }
         switch v.count {
-        case 1: return LoomEdgeInsets(top: v[0], left: v[0], bottom: v[0], right: v[0])
-        case 2: return LoomEdgeInsets(top: v[0], left: v[1], bottom: v[0], right: v[1])
-        case 4: return LoomEdgeInsets(top: v[0], left: v[1], bottom: v[2], right: v[3])
-        default: return LoomEdgeInsets()
+        case 1: return PlatformEdgeInsets(top: v[0], left: v[0], bottom: v[0], right: v[0])
+        case 2: return PlatformEdgeInsets(top: v[0], left: v[1], bottom: v[0], right: v[1])
+        case 4: return PlatformEdgeInsets(top: v[0], left: v[1], bottom: v[2], right: v[3])
+        default: return PlatformEdgeInsets()
         }
     }
 
-    public static func contentsCenter(_ insets: LoomEdgeInsets, imageSize: CGSize) -> CGRect {
+    public static func contentsCenter(_ insets: PlatformEdgeInsets, imageSize: CGSize) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
         var r = CGRect(x: 0, y: 0, width: 1, height: 1)
         if insets.left > 0 || insets.right > 0 {
@@ -404,7 +405,7 @@ public enum LoomImageTransform {
         return r
     }
 
-    public static func drawSlice(_ img: LoomCGImage, in ctx: LoomCGContext, bounds: CGRect, insets: LoomEdgeInsets, scale: CGFloat) {
+    public static func drawSlice(_ img: LoomCGImage, in ctx: LoomCGContext, bounds: CGRect, insets: PlatformEdgeInsets, scale: CGFloat) {
         let iw = CGFloat(img.width) / scale, ih = CGFloat(img.height) / scale
         let l = min(insets.left, iw), r = min(insets.right, iw - l), t = min(insets.top, ih), b = min(insets.bottom, ih - t)
         let sx = [0, l, iw - r, iw], sy = [0, t, ih - b, ih]

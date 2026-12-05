@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 #if DEBUG
 import LoomCore
 #endif
@@ -35,7 +36,7 @@ public struct LoomSplitProportion: Equatable {
 public protocol LoomSplitPane: AnyObject {
     var splitPaneView: NSView { get }
     var splitPaneIsLoaded: Bool { get }
-    var splitPaneInsets: NSEdgeInsets { get }
+    var splitPaneInsets: PlatformEdgeInsets { get }
     func splitPanePrepare(frame: NSRect)
     func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat)
     func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool)
@@ -49,7 +50,7 @@ public protocol LoomSplitPane: AnyObject {
 
 public extension LoomSplitPane {
     var splitPaneIsLoaded: Bool { true }
-    var splitPaneInsets: NSEdgeInsets { NSEdgeInsets() }
+    var splitPaneInsets: PlatformEdgeInsets { PlatformEdgeInsets() }
     func splitPanePrepare(frame: NSRect) {}
     func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) {}
     func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) {

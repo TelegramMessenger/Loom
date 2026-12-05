@@ -1729,7 +1729,7 @@ final class ImageLayer: LoomLayer {
         add(a, forKey: "opacity")
     }
 
-    static func nine(_ image: LoomCGImage, insets: LoomEdgeInsets, size: CGSize, scale: CGFloat) -> LoomCGImage? {
+    static func nine(_ image: LoomCGImage, insets: PlatformEdgeInsets, size: CGSize, scale: CGFloat) -> LoomCGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale, rounding: .towardZero), let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)
@@ -2629,7 +2629,7 @@ final class ScrollLayer: LoomLayer {
         if expanded { showIndicator() } else { flashIndicator() }
     }
 
-    var scrollerInsets = LoomEdgeInsets()
+    var scrollerInsets = PlatformEdgeInsets()
 
     func knobRect(offset: CGFloat, contentSize: CGSize) -> CGRect {
         let s = max(1, contentsScale)

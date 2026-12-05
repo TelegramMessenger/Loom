@@ -286,7 +286,7 @@ final class Renderer {
     }
     var textSystem: TextSystem?
     weak var hostView: NSView?
-    var scrollerInsets = NSEdgeInsets()
+    var scrollerInsets = PlatformEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
     weak var hoverBackground: Element?
@@ -2326,8 +2326,8 @@ final class Renderer {
                 if e.kind == .scroll {
                     setScroll(ObjectIdentifier(e), e)
                     if let own = e.styleScrollerInsets {
-                        let insets = NSEdgeInsets(top: own.top, left: 0, bottom: own.bottom, right: 0)
-                        if !NSEdgeInsetsEqual(s.scrollerInsets, insets) { s.scrollerInsets = insets }
+                        let insets = PlatformEdgeInsets(top: own.top, left: 0, bottom: own.bottom, right: 0)
+                        if !PlatformEdgeInsetsEqual(s.scrollerInsets, insets) { s.scrollerInsets = insets }
                     }
                 }
                 s.horizontal = e.kind == .hscroll

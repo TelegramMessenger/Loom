@@ -253,7 +253,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
     }
     public var scrollElasticity: NSScrollView.Elasticity = .automatic
-    public var scrollerInsets = NSEdgeInsets() {
+    public var scrollerInsets = PlatformEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
             let insets = scrollerInsets
