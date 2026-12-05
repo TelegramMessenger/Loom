@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 let p3MaxMagnitude: Float = 1e12
 let p3MaxShapes = 1 << 22

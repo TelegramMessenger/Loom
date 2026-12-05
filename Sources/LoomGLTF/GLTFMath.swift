@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 enum GLTFMath {
     static func tqs(_ t: GF3, _ r: GF4, _ s: GF3) -> GM4 {

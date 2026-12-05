@@ -1,6 +1,6 @@
 import Loom3DPhysics
 import LoomCore
-import simd
+import LoomSIMD
 
 struct TerrainNoise {
     let seed: UInt32

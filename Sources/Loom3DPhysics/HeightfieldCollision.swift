@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 extension P3World {
     package func addHeightfield(_ body: Int32, samples: P3HeightSamples, cell: V3, definition: P3ShapeDef, initialRanges: [SIMD2<Float>]? = nil) -> [Int32] {

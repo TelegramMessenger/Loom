@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public enum P3Geometry {
     case sphere(radius: Float)

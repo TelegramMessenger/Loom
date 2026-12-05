@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public struct Vertex3D: Equatable {
     public var x: Float, y: Float, z: Float

@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public struct P3ShapeCastHit: Equatable {
     public var shape: Int32

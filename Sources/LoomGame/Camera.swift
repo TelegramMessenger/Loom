@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public struct LoomCameraRig: Equatable {
     public var smoothing: Float = 0.15

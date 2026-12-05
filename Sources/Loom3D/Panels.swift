@@ -1,7 +1,7 @@
 import AppKit
 import IOSurface
 import Metal
-import simd
+import LoomSIMD
 import LoomCore
 import LoomUI
 

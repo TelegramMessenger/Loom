@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 import LoomGame
 
 extension P2World {

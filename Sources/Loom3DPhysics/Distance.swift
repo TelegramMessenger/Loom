@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 struct P3Proxy {
     var verts: UnsafePointer<V3>?
