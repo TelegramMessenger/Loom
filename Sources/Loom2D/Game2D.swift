@@ -35,14 +35,14 @@ final class LoomGame2D {
         var clip: String?
         var flip: Bool?
         var playing: Bool
-        let layer: CALayer
+        let layer: LoomCALayer
         var shown: Int32 = -1
         var shownFlip = false
         var shownAtlas = false
     }
 
     struct Chunk {
-        let layer: CALayer
+        let layer: LoomCALayer
         var drawn = false
         var attached = false
         var lastSeen = 0
@@ -60,7 +60,7 @@ final class LoomGame2D {
         var category: UInt32
         var mask: UInt32
         var friction: Float
-        let root: CALayer
+        let root: LoomCALayer
         var atlasKeys: [String]
         var chunks: [Int: Chunk] = [:]
         var bodies: [Int32]
@@ -252,7 +252,7 @@ extension LoomPhysicsPlugin {
     }
 
     func applyCamera(_ alpha: Float) {
-        guard let cam = game.camera, let c = container, let layer = c.renderObject as? CALayer else { return }
+        guard let cam = game.camera, let c = container, let layer = c.renderObject as? LoomCALayer else { return }
         if !game.rig.started, let p = cameraTargetPoint() {
             game.rig.viewHalf = SIMD3(Float(containerSize.width) / (2 * cam.zoom), Float(containerSize.height) / (2 * cam.zoom), 0)
             game.rig.reset(to: SIMD3(Float(p.x), Float(p.y), 0))
@@ -267,10 +267,10 @@ extension LoomPhysicsPlugin {
         let w = containerSize.width, h = containerSize.height
         var t = CATransform3DMakeScale(z, z, 1)
         t = CATransform3DConcat(t, CATransform3DMakeTranslation(-z * (snapped.x - w / 2), -z * (snapped.y - h / 2), 0))
-        let wasDisabled = CATransaction.disableActions()
-        CATransaction.setDisableActions(true)
+        let wasDisabled = LoomCATransaction.disableActions()
+        LoomCATransaction.setDisableActions(true)
         layer.sublayerTransform = t
-        CATransaction.setDisableActions(wasDisabled)
+        LoomCATransaction.setDisableActions(wasDisabled)
     }
 
     func contentPoint(_ q: CGPoint) -> CGPoint {
@@ -380,7 +380,7 @@ extension LoomPhysicsPlugin {
         guard let parsed = LoomGameValues.spriteSheet(r["sheet"]) else { return false }
         if view?.effectBudget != nil, !admitsSprite(parsed.sheet, parsed.pixels) { return false }
         let atlas = registerAtlas(parsed.sheet.image, pixels: parsed.pixels)
-        let layer = CALayer()
+        let layer = LoomCALayer()
         layer.magnificationFilter = .nearest
         layer.minificationFilter = .nearest
         layer.contentsGravity = .resize
@@ -433,19 +433,19 @@ extension LoomPhysicsPlugin {
 
     func attachSpriteLayer(_ i: Int) {
         let s = game.sprites[i]
-        guard let host = s.element.renderObject as? CALayer else { return }
+        guard let host = s.element.renderObject as? LoomCALayer else { return }
         if s.layer.superlayer !== host {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             host.addSublayer(s.layer)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             game.sprites[i].shown = -1
         }
         if s.layer.frame != host.bounds {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             s.layer.frame = host.bounds
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         drawSprite(i)
     }
@@ -619,7 +619,7 @@ extension LoomPhysicsPlugin {
             recordAdmissionFailure("Tilemap", "Tilemap dimensions or cell data are invalid")
             return false
         }
-        let root = CALayer()
+        let root = LoomCALayer()
         root.actions = ["sublayers": NSNull(), "bounds": NSNull(), "position": NSNull()]
         root.anchorPoint = .zero
         let keys = parsed.map.tilesets.map { registerAtlas($0.image, pixels: parsed.pixels[$0.image]) }
@@ -668,14 +668,14 @@ extension LoomPhysicsPlugin {
 
     func attachTilemapRoot(_ i: Int) {
         let t = game.tilemaps[i]
-        guard let host = t.element?.renderObject as? CALayer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        guard let host = t.element?.renderObject as? LoomCALayer else { return }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if t.root.superlayer !== host { host.addSublayer(t.root) }
         let size = CGSize(width: CGFloat(Float(t.map.width * t.map.tileWidth) * t.scale), height: CGFloat(Float(t.map.height * t.map.tileHeight) * t.scale))
         if t.root.bounds.size != size { t.root.bounds = CGRect(origin: .zero, size: size) }
         if t.root.position != .zero { t.root.position = .zero }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         cullTilemap(i)
     }
 
@@ -788,8 +788,8 @@ extension LoomPhysicsPlugin {
         guard range != t.visible else { return }
         t.visible = range
         game.frame += 1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         var draws = 0
         if x0 <= x1 && y0 <= y1 {
             for cy in Int(y0)...Int(y1) {
@@ -819,13 +819,13 @@ extension LoomPhysicsPlugin {
             let old = t.chunks.filter { !$0.value.attached }.sorted { $0.value.lastSeen < $1.value.lastSeen }
             for (k, _) in old.prefix(t.chunks.count - budget) { t.chunks[k] = nil }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if draws == LoomGame2D.chunkDrawsPerFrame { t.visible = SIMD4(0, 0, -1, -1) }
         game.tilemaps[i] = t
     }
 
-    func makeChunkLayer(_ frame: CGRect) -> CALayer {
-        let l = CALayer()
+    func makeChunkLayer(_ frame: CGRect) -> LoomCALayer {
+        let l = LoomCALayer()
         l.frame = frame
         l.magnificationFilter = .nearest
         l.minificationFilter = .nearest

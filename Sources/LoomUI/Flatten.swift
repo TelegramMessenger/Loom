@@ -132,9 +132,9 @@ final class FlatLayer: LoomLayer {
         for o in removed { o?.removeFromSuperlayer() }
     }
 
-    func orderOverlays(above lifted: [CALayer?]) {
+    func orderOverlays(above lifted: [LoomCALayer?]) {
         guard !overlays.isEmpty else { return }
-        var chain: [CALayer] = []
+        var chain: [LoomCALayer] = []
         for (i, l) in lifted.enumerated() {
             if let l, l.superlayer === self { chain.append(l) }
             if i < overlays.count, let o = overlays[i] { chain.append(o) }

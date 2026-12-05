@@ -400,8 +400,8 @@ extension LoomView {
     }
 
     @discardableResult
-    private func flashRow(_ row: Element, in scroll: Element?, delay: Double) -> CALayer {
-        let host: CALayer
+    private func flashRow(_ row: Element, in scroll: Element?, delay: Double) -> LoomCALayer {
+        let host: LoomCALayer
         var frame = revealRowFrame(row)
         if let card = revealCard(row, below: scroll), let layer = card.renderObject as? LoomLayer, !(layer is FlatLayer) {
             host = layer
@@ -416,7 +416,7 @@ extension LoomView {
             frame.origin.x = 0
             frame.size.width = bounds.width
         }
-        let flash = CALayer()
+        let flash = LoomCALayer()
         flash.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull()]
         flash.frame = frame
         flash.backgroundColor = theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: 0.4)

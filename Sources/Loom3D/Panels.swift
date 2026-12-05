@@ -76,12 +76,12 @@ extension LoomScenePlugin {
         }
         placements = next
         order.sort { $0.0 > $1.0 }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         var front: CGFloat = 1, back: CGFloat = -1000
         var moved = false
         for (_, e, p) in order {
-            guard let l = e.renderObject as? CALayer else { continue }
+            guard let l = e.renderObject as? LoomCALayer else { continue }
             let z: CGFloat
             if p.behind {
                 z = back
@@ -98,7 +98,7 @@ extension LoomScenePlugin {
         }
         panelsBehind = anyBehind
         updateBackdrop()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if moved { view.pluginMovedLayers() }
     }
 
@@ -115,13 +115,13 @@ extension LoomScenePlugin {
     }
 
     func updateBackdrop() {
-        guard let c = container, let host = c.renderObject as? CALayer else { return }
+        guard let c = container, let host = c.renderObject as? LoomCALayer else { return }
         guard panelsBehind, (config.background >> 24) & 255 > 0 else {
             backdrop?.removeFromSuperlayer()
             backdrop = nil
             return
         }
-        let b = backdrop ?? CALayer()
+        let b = backdrop ?? LoomCALayer()
         backdrop = b
         if b.superlayer !== host { host.addSublayer(b) }
         b.zPosition = -10000
@@ -165,7 +165,7 @@ final class PanelTexture {
         return true
     }
 
-    func raster(_ layer: CALayer, size: CGSize, presentation: Bool) {
+    func raster(_ layer: LoomCALayer, size: CGSize, presentation: Bool) {
         guard surfaces.count == 2 else { return }
         let next = (current + 1) % 2
         let s = surfaces[next]
@@ -226,7 +226,7 @@ extension LoomScenePlugin {
         var live = Set<ObjectIdentifier>()
         var ready: [(node: Node3D, element: Element, layer: CALayer, texture: PanelTexture)] = []
         for n in textured {
-            guard let e = n.element, let l = e.renderObject as? CALayer, e.frame.width >= 1, e.frame.height >= 1 else { continue }
+            guard let e = n.element, let l = e.renderObject as? LoomCALayer, e.frame.width >= 1, e.frame.height >= 1 else { continue }
             let id = ObjectIdentifier(e)
             live.insert(id)
             let t = panelTextures[id] ?? PanelTexture()

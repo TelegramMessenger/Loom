@@ -140,8 +140,8 @@ public final class LoomColorPickerView: NSView {
     func flush() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let key = DrawKey(size: bounds.size, scale: scale, space: LoomRasterSpace.of(window))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if key != drawn {
             drawn = key
             dirty = .all
@@ -156,7 +156,7 @@ public final class LoomColorPickerView: NSView {
         if dirty.contains(.knob) { drawKnob(key) }
         dirty = []
         placeKnobs(key.scale)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func knobOrigin() -> CGPoint {
@@ -252,10 +252,10 @@ public final class LoomColorPickerView: NSView {
         onChange?(hex)
     }
 
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
 
-    static func plainLayer() -> CALayer {
-        let l = CALayer()
+    static func plainLayer() -> LoomCALayer {
+        let l = LoomCALayer()
         l.actions = noActions
         l.anchorPoint = .zero
         return l

@@ -77,7 +77,7 @@ final class LoomVariableBlur {
         return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations)
     }()
 
-    private static let backdropClass: CALayer.Type? = NSClassFromString("CABackdropLayer") as? CALayer.Type
+    private static let backdropClass: LoomCALayer.Type? = NSClassFromString("CABackdropLayer") as? LoomCALayer.Type
 
     static func filter(_ name: String) -> NSObject? {
         guard let cls = NSClassFromString("CAFilter"), let object = cls as AnyObject as? NSObjectProtocol else { return nil }
@@ -123,9 +123,9 @@ final class LoomVariableBlur {
         return ctx.makeImage()
     }
 
-    let layer: CALayer
+    let layer: LoomCALayer
     let radius: CGFloat
-    private let maskSource: CALayer?
+    private let maskSource: LoomCALayer?
     private var maskKey: MaskKey?
     private var mask: CGImage?
 
@@ -137,7 +137,7 @@ final class LoomVariableBlur {
         layer.delegate = LoomActionlessDelegate.shared
         self.radius = radius
         if #available(macOS 26.0, *) {
-            let source = CALayer()
+            let source = LoomCALayer()
             source.name = LoomVariableBlur.maskSourceName
             source.anchorPoint = .zero
             source.delegate = LoomActionlessDelegate.shared
@@ -159,10 +159,10 @@ final class LoomVariableBlur {
             guard let mask else { return }
             blur.setValue(mask, forKey: "inputMaskImage")
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.filters = [blur]
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func update(size: CGSize, edgeSize: CGFloat, fade: Fade, scale: CGFloat, curve: LoomCurve?) {

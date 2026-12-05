@@ -27,7 +27,7 @@ final class LoomMediaScrollContainer: NSView {
             }
         }
 
-        func raisedLayer(owner: LoomView, scroll: Element) -> CALayer {
+        func raisedLayer(owner: LoomView, scroll: Element) -> LoomCALayer {
             if let raised, raised.superview === self {
                 raised.scroll = scroll
                 return raised.content
@@ -49,7 +49,7 @@ final class LoomMediaScrollContainer: NSView {
             subviews.first { $0 is LoomRaisedView || ($0 === overlay && overlay != nil) }
         }
 
-        func follow(_ content: CALayer) {
+        func follow(_ content: LoomCALayer) {
             let followed = CGRect(origin: content.position, size: content.bounds.size)
             guard frame != followed else { return }
             frame = followed
@@ -99,9 +99,9 @@ final class LoomMediaScrollContainer: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var visibleMask: CALayer?
+    private var visibleMask: LoomCALayer?
 
-    func place(frame: CGRect, content: CALayer) {
+    func place(frame: CGRect, content: LoomCALayer) {
         if self.frame != frame { self.frame = frame }
         document.follow(content)
         document.raised?.fit(document.bounds)
@@ -126,7 +126,7 @@ final class LoomMediaScrollContainer: NSView {
 }
 
 extension LoomView {
-    func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: CALayer)? {
+    func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: LoomCALayer)? {
         guard e.kind == .media || hostedViewsFollowScroll else { return nil }
         var p = e.parent
         while let x = p {
@@ -183,7 +183,7 @@ extension LoomView {
         return container
     }
 
-    func scrollRaisedLayerHost(_ x: Element) -> CALayer? {
+    func scrollRaisedLayerHost(_ x: Element) -> LoomCALayer? {
         guard x.kind == .scroll, let s = x.renderObject as? ScrollLayer, !s.horizontal, s.superlayer != nil else { return nil }
         guard mediaFollowsScroll || hostedViewsFollowScroll else { return nil }
         let container = mediaContainer(scroll: x, layer: s)

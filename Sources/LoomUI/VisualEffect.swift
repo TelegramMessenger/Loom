@@ -1,8 +1,8 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomMaterialLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomMaterialLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct LoomMaterialKey: Hashable {
@@ -92,7 +92,7 @@ enum LoomMaterialTemplates {
         view.displayIfNeeded()
         defer { window.contentView = nil }
         if key.inactive {
-            guard let group = view.layer?.sublayers?.first, let flat = group.sublayers?.filter({ type(of: $0) == CALayer.self }), !flat.isEmpty else { return nil }
+            guard let group = view.layer?.sublayers?.first, let flat = group.sublayers?.filter({ type(of: $0) == LoomCALayer.self }), !flat.isEmpty else { return nil }
             group.removeFromSuperlayer()
             group.autoresizingMask = []
             group.sublayers = flat
@@ -124,7 +124,7 @@ enum LoomMaterialTemplates {
         return data
     }
 
-    static func find(_ l: CALayer?) -> CALayer? {
+    static func find(_ l: LoomCALayer?) -> LoomCALayer? {
         guard let l = l else { return nil }
         if NSStringFromClass(type(of: l)) == "CABackdropLayer" { return l }
         for s in l.sublayers ?? [] { if let f = find(s) { return f } }
@@ -135,12 +135,12 @@ enum LoomMaterialTemplates {
         key.reduced ? fills[key] != nil : cache[key] != nil
     }
 
-    static func clone(_ key: LoomMaterialKey) -> CALayer? {
+    static func clone(_ key: LoomMaterialKey) -> LoomCALayer? {
         if let layer = cloneExact(key) { return layer }
         return key.inactive ? cloneExact(key.with(inactive: false)) : nil
     }
 
-    private static func cloneExact(_ key: LoomMaterialKey) -> CALayer? {
+    private static func cloneExact(_ key: LoomMaterialKey) -> LoomCALayer? {
         if key.reduced {
             guard let color = fill(key) else { return nil }
             let layer = LoomMaterialLayer()
@@ -151,7 +151,7 @@ enum LoomMaterialTemplates {
         guard let d = data(key) else { return nil }
         let u = try? NSKeyedUnarchiver(forReadingFrom: d)
         u?.requiresSecureCoding = false
-        return u?.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CALayer
+        return u?.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? LoomCALayer
     }
 }
 
@@ -166,7 +166,7 @@ final class LoomMaterial {
     let root = LoomMaterialLayer()
     let tint = LoomMaterialLayer()
     private(set) var key: LoomMaterialKey?
-    private(set) var backdrop: CALayer?
+    private(set) var backdrop: LoomCALayer?
     var followsWindow = false
     var activeTint: CGColor?
     var inactiveTint: CGColor?
@@ -369,10 +369,10 @@ extension Renderer {
         guard inactive != windowInactive else { return }
         windowInactive = inactive
         guard followingMaterials.count > 0 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for m in followingMaterials.allObjects { m.setInactive(inactive) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func recycleMaterial(_ m: LoomMaterial) {

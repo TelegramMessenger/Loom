@@ -1,8 +1,8 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomBakedGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomBakedGlassLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct LoomBakedGlassKey: Hashable {
@@ -104,7 +104,7 @@ extension Renderer {
         let card = theme.color(ColorRef(.string("card")), default: "card")
         let key = LoomBakedGlassKey(dark: dark, fill: LoomBakedGlass.fill(spec, dark: dark, card: card), radius: radius, scale: scale, shadow: spec.shadow, border: spec.border)
         let surface = l.surfaceIfNeeded()
-        let b: CALayer
+        let b: LoomCALayer
         if let existing = surface.baked {
             b = existing
         } else {

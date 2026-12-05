@@ -81,7 +81,7 @@ public struct LoomImageOptions: Hashable {
 }
 
 public protocol LoomInlineMedia: AnyObject {
-    var layer: CALayer { get }
+    var layer: LoomCALayer { get }
     func setPlayable(_ playable: Bool)
     func hosted(in view: NSView?)
 }

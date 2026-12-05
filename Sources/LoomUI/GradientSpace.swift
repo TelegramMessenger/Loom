@@ -73,7 +73,7 @@ struct LoomGradientSpaces {
         return true
     }
 
-    func resample(in root: CALayer, only name: String? = nil) {
+    func resample(in root: LoomCALayer, only name: String? = nil) {
         guard let bindings else { return }
         for case let layer as LoomGradientLayer in bindings.keyEnumerator().allObjects {
             guard let b = bindings.object(forKey: layer), name == nil || b.space == name else { continue }
@@ -81,12 +81,12 @@ struct LoomGradientSpaces {
         }
     }
 
-    func resample(_ layer: LoomGradientLayer, in root: CALayer) {
+    func resample(_ layer: LoomGradientLayer, in root: LoomCALayer) {
         guard let b = binding(layer) else { return }
         resample(layer, b, in: root)
     }
 
-    private func resample(_ layer: LoomGradientLayer, _ b: Binding, in root: CALayer) {
+    private func resample(_ layer: LoomGradientLayer, _ b: Binding, in root: LoomCALayer) {
         guard layer.superlayer != nil else { return }
         guard let space = spaces[b.space] else {
             if b.sampled != nil || layer.colors != nil {
@@ -157,9 +157,9 @@ extension LoomView {
 
     private func resampleGradientSpace(_ name: String) {
         guard renderer.gradientSpaces.hasBindings else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         renderer.gradientSpaces.resample(in: renderer.root, only: name)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

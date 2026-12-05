@@ -39,14 +39,14 @@ public final class LoomInteractionView: NSView {
         view.layer?.contents = elementSnapshot
         view.layer?.contentsGravity = .resize
         view.layer?.masksToBounds = true
-        if let host = host, let e = host.element(id: elementId), let layer = e.renderObject as? CALayer {
+        if let host = host, let e = host.element(id: elementId), let layer = e.renderObject as? LoomCALayer {
             view.layer?.cornerRadius = layer.cornerRadius
         }
         return view
     }
 }
 
-final class LoomInteractionLayer: CALayer {
+final class LoomInteractionLayer: LoomCALayer {
     var onOpacity: (() -> Void)?
 
     override var opacity: Float {
@@ -74,7 +74,7 @@ public extension LoomView {
             interactionProxies[id] = proxy
         }
         if proxy.frame != frame { proxy.frame = frame }
-        let cornerRadius = (e.renderObject as? CALayer)?.cornerRadius ?? 0
+        let cornerRadius = (e.renderObject as? LoomCALayer)?.cornerRadius ?? 0
         if proxy.layer?.cornerRadius != cornerRadius { proxy.layer?.cornerRadius = cornerRadius }
         if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
         return proxy
@@ -110,11 +110,11 @@ public extension LoomView {
             proxy.removeFromSuperview()
             interactionProxies[id] = nil
         }
-        guard let layer = element(id: id)?.renderObject as? CALayer, layer.isHidden != hidden else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        guard let layer = element(id: id)?.renderObject as? LoomCALayer, layer.isHidden != hidden else { return }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.isHidden = hidden
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     internal func setInteractionHeld(_ held: Bool, id: String) {
@@ -123,16 +123,16 @@ public extension LoomView {
         swap(&ids, &interactionHidden)
         if held { ids.insert(id) } else { ids.remove(id) }
         swap(&ids, &interactionHidden)
-        guard let layer = element(id: id)?.renderObject as? CALayer, layer.isHidden != held else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        guard let layer = element(id: id)?.renderObject as? LoomCALayer, layer.isHidden != held else { return }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.isHidden = held
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func snapshot(id: String) -> CGImage? {
         guard let e = element(id: id) else { return nil }
-        if let layer = e.renderObject as? CALayer, layer.sublayers?.isEmpty ?? true, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+        if let layer = e.renderObject as? LoomCALayer, layer.sublayers?.isEmpty ?? true, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
             return (contents as! CGImage)
         }
         let frame = rect(of: e)
@@ -144,7 +144,7 @@ public extension LoomView {
         ctx.translateBy(x: 0, y: frame.height)
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -frame.minX, y: -frame.minY)
-        let hiddenLayer = e.renderObject as? CALayer
+        let hiddenLayer = e.renderObject as? LoomCALayer
         let wasHidden = hiddenLayer?.isHidden ?? false
         if wasHidden { hiddenLayer?.isHidden = false }
         root.render(in: ctx)
@@ -154,7 +154,7 @@ public extension LoomView {
 
     internal func applyInteractionHidden() {
         for id in interactionHidden {
-            guard let layer = element(id: id)?.renderObject as? CALayer, !layer.isHidden else { continue }
+            guard let layer = element(id: id)?.renderObject as? LoomCALayer, !layer.isHidden else { continue }
             layer.isHidden = true
         }
     }

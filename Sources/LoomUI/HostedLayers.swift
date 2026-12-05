@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 public protocol LoomHostedLayer: AnyObject {
-    var layer: CALayer { get }
+    var layer: LoomCALayer { get }
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme)
     func hosted(in view: NSView?)
     var playsMedia: Bool { get }
@@ -57,11 +57,11 @@ extension Renderer {
             }
         }
         guard let h = l.hosted else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if h.layer.frame != l.bounds { h.layer.frame = l.bounds }
         h.update(e, size: l.bounds.size, scale: scale, space: space, theme: theme)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func unhost(_ l: LoomLayer) {
@@ -180,7 +180,7 @@ extension Renderer {
         }
     }
 
-    private func playbackPresentation(for layer: LoomLayer) -> CALayer? {
+    private func playbackPresentation(for layer: LoomLayer) -> LoomCALayer? {
         guard let element = layer.owner, let host = presentationHost(for: element),
               let window = (hostView as? NSView)?.window, host.window === window else { return nil }
         return host.layer
@@ -201,9 +201,9 @@ extension Renderer {
         return !view.rect(of: target).intersection(visible).isEmpty
     }
 
-    private static func attachedScrollContent(_ l: CALayer, to root: CALayer) -> CALayer? {
-        var content: CALayer?
-        var current: CALayer? = l
+    private static func attachedScrollContent(_ l: LoomCALayer, to root: LoomCALayer) -> LoomCALayer? {
+        var content: LoomCALayer?
+        var current: LoomCALayer? = l
         while let layer = current {
             if layer === root { return content ?? root }
             if layer.isHidden { return nil }

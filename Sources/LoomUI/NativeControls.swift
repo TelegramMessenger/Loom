@@ -114,7 +114,7 @@ public protocol LoomHostedGlassGroup: AnyObject {
     func add(_ glass: LoomHostedGlass)
     func remove(_ glass: LoomHostedGlass)
     func setOrder(_ glasses: [LoomHostedGlass]) -> Bool
-    func place(_ glass: LoomHostedGlass, frame: CGRect, transition: LoomGlassTransition?) -> [CALayer]
+    func place(_ glass: LoomHostedGlass, frame: CGRect, transition: LoomGlassTransition?) -> [LoomCALayer]
     func press(_ glass: LoomHostedGlass, transform: CATransform3D, spring: LoomSpring?)
     func layout(size: CGSize)
 }

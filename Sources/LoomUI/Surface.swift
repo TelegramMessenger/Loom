@@ -2,21 +2,21 @@ import LoomPlatform
 import LoomCore
 import LoomUICore
 
-final class LoomReplicatorLayer: CAReplicatorLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomReplicatorLayer: LoomCAReplicatorLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomTransformLayer: CATransformLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomTransformLayer: LoomCATransformLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-class LoomEmitterLayer: CAEmitterLayer {
+class LoomEmitterLayer: LoomCAEmitterLayer {
     var signature: Value = .null
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomMaskHostLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomMaskHostLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 final class LoomSurface {
@@ -26,13 +26,13 @@ final class LoomSurface {
     var maskHost: LoomMaskHostLayer?
     var glass: LoomGlass?
     var hostedGlass: LoomHostedGlassSlot?
-    var baked: CALayer?
+    var baked: LoomCALayer?
     var glassGroup: LoomHostedGlassGroupSlot?
     var material: LoomMaterial?
     var variableBlur: LoomVariableBlur?
     var beginTime: CGFloat = 0
     var hostChanged = false
-    var childHost: CALayer? { replicator ?? scene }
+    var childHost: LoomCALayer? { replicator ?? scene }
     var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && beginTime == 0 }
 }
 
@@ -354,7 +354,7 @@ extension Renderer {
             for c in x.children {
                 if c.kind.isTransparent {
                     collect(c)
-                } else if let cl = c.renderObject as? CALayer, cl.superlayer === host, !cl.isHidden {
+                } else if let cl = c.renderObject as? LoomCALayer, cl.superlayer === host, !cl.isHidden {
                     rects.append((cl.frame, cl.cornerRadius))
                 }
             }
@@ -363,11 +363,11 @@ extension Renderer {
         dust.cut(rects)
     }
 
-    private func cell(_ v: Value, defaults: Value, _ e: Element) -> CAEmitterCell {
+    private func cell(_ v: Value, defaults: Value, _ e: Element) -> LoomCAEmitterCell {
         func n(_ name: String, _ d: CGFloat) -> CGFloat {
             LoomSurfaceValues.number(v, name, default: LoomSurfaceValues.number(defaults, name, default: d))
         }
-        let c = CAEmitterCell()
+        let c = LoomCAEmitterCell()
         c.birthRate = Float(n("birthRate", 10))
         c.lifetime = Float(min(n("lifetime", 2), CGFloat(limits.duration)))
         c.lifetimeRange = Float(n("lifetimeRange", 0))
@@ -406,7 +406,7 @@ extension Renderer {
         return bitmap.makeImage()
     }
 
-    func maskHost(_ l: LoomLayer) -> CALayer {
+    func maskHost(_ l: LoomLayer) -> LoomCALayer {
         let surface = l.surfaceIfNeeded()
         let host = surface.maskHost ?? LoomMaskHostLayer()
         surface.maskHost = host

@@ -3,11 +3,11 @@ import LoomCore
 
 final class LoomPressedGlass {
     weak var element: Element?
-    weak var layer: CALayer?
+    weak var layer: LoomCALayer?
     var press: CATransform3D
     let views = NSHashTable<NSView>.weakObjects()
 
-    init(element: Element, layer: CALayer, press: CATransform3D) {
+    init(element: Element, layer: LoomCALayer, press: CATransform3D) {
         self.element = element
         self.layer = layer
         self.press = press
@@ -19,7 +19,7 @@ extension LoomView {
         let id = ObjectIdentifier(glass)
         let entry: LoomPressedGlass?
         let inside: [NSView]
-        if let press, let layer = glass.renderObject as? CALayer {
+        if let press, let layer = glass.renderObject as? LoomCALayer {
             let pressed: LoomPressedGlass
             if let existing = pressedGlass[id], existing.element === glass {
                 pressed = existing
@@ -67,7 +67,7 @@ extension LoomView {
         return nil
     }
 
-    func unpressedFrame(_ r: CGRect, by glass: LoomPressedGlass, in content: CALayer?) -> CGRect {
+    func unpressedFrame(_ r: CGRect, by glass: LoomPressedGlass, in content: LoomCALayer?) -> CGRect {
         let p = glass.press
         guard let l = glass.layer, let parent = l.superlayer, p.m11 != 0, p.m22 != 0 else { return r }
         let space = content ?? renderer.root
@@ -76,7 +76,7 @@ extension LoomView {
                       width: r.width / p.m11, height: r.height / p.m22)
     }
 
-    static func pressGeometry(_ l: CALayer, _ parent: CALayer, _ p: CATransform3D, in space: CALayer) -> (center: CGPoint, translation: CGPoint) {
+    static func pressGeometry(_ l: LoomCALayer, _ parent: LoomCALayer, _ p: CATransform3D, in space: LoomCALayer) -> (center: CGPoint, translation: CGPoint) {
         let c = space.convert(l.position, from: parent)
         let o = space.convert(CGPoint.zero, from: parent)
         let m = space.convert(CGPoint(x: p.m41, y: p.m42), from: parent)
@@ -96,8 +96,8 @@ extension LoomView {
             target.m42 = (p.m22 - 1) * (position.y - c.y) + t.y
         }
         if spring == nil, CATransform3DEqualToTransform(layer.transform, target) { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let from = LoomPresented.transform(layer)
         if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
         layer.transform = target
@@ -107,6 +107,6 @@ extension LoomView {
             a.fillMode = .both
             layer.add(a, forKey: LoomGlassTouch.key)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

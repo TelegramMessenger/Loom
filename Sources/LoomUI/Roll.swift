@@ -31,7 +31,7 @@ final class TextRoll {
     }
 
     private struct Column {
-        let cells: [CALayer]
+        let cells: [LoomCALayer]
         let steps: Int
         let height: CGFloat
     }
@@ -40,8 +40,8 @@ final class TextRoll {
     static let minScale: CGFloat = 0.3
     static let maxDigits = 32
 
-    let container: CALayer = {
-        let l = CALayer()
+    let container: LoomCALayer = {
+        let l = LoomCALayer()
         l.anchorPoint = .zero
         l.actions = ["position": NSNull(), "bounds": NSNull(), "sublayers": NSNull()]
         return l
@@ -117,13 +117,13 @@ final class TextRoll {
             contextualDigits = nil
         }
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         container.frame = CGRect(origin: .zero, size: box.size)
         if digits.count < string.length {
             let rest = NSMutableAttributedString(attributedString: attributed)
             for d in digits { clear(rest, NSRange(location: d.index, length: 1)) }
-            let layer = CALayer()
+            let layer = LoomCALayer()
             layer.frame = window
             layer.contentsScale = scale
             layer.contents = TextRoll.render(CTLineCreateWithAttributedString(rest), at: CGPoint(x: pen, y: baseline), size: window.size, scale: scale, space: space, smooth: smooth)
@@ -164,7 +164,7 @@ final class TextRoll {
             let frame = CGRect(x: minX, y: window.minY, width: maxX - minX, height: window.height)
             let mid = baseline - (font.map { CTFontGetCapHeight($0) } ?? ascent / 2) / 2
             let height = font.map { CTFontGetAscent($0) + CTFontGetDescent($0) } ?? window.height
-            var cells: [CALayer] = []
+            var cells: [LoomCALayer] = []
             cells.reserveCapacity(steps + 1)
             for step in 0...steps {
                 let value = step % 10
@@ -179,7 +179,7 @@ final class TextRoll {
                     image = TextRoll.render(variants[value], at: CGPoint(x: x, y: baseline), size: frame.size, scale: scale, space: space, smooth: smooth)
                     images[key] = image
                 }
-                let cell = CALayer()
+                let cell = LoomCALayer()
                 cell.contentsScale = scale
                 cell.anchorPoint = CGPoint(x: (center - minX) / frame.width, y: mid / frame.height)
                 cell.frame = frame
@@ -190,7 +190,7 @@ final class TextRoll {
             }
             if steps > 0 { columns.append(Column(cells: cells, steps: steps, height: height)) }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: CGColorSpace, smooth: Bool) -> CGImage? {
@@ -248,8 +248,8 @@ final class TextRoll {
         let progress = (0...samples).map { TextRoll.progress(Double($0) / Double(samples), timing) }
         let begin = container.convertTime(start, from: nil)
         var first = true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for column in columns {
             for (step, cell) in column.cells.enumerated() {
                 let morphs = progress.map { TextRoll.morph(CGFloat(step) - CGFloat($0) * CGFloat(column.steps), height: column.height) }
@@ -273,14 +273,14 @@ final class TextRoll {
                 cell.add(opacity, forKey: "rollOpacity")
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if first { completion() }
     }
 
     func remove() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         container.removeFromSuperlayer()
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

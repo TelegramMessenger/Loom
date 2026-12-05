@@ -7,29 +7,29 @@ final class LoomCardFlip {
     static let shadeColor = LoomColor(red: 0, green: 0x3a / 255.0, blue: 0x80 / 255.0, alpha: 1).cgColor
     private static var key = 0
 
-    static func continuousCorners(_ layer: CALayer) -> Bool {
+    static func continuousCorners(_ layer: LoomCALayer) -> Bool {
         if #available(macOS 10.15, *) { return layer.cornerCurve == .continuous }
         return false
     }
 
-    private final class Face: CALayer {
+    private final class Face: LoomCALayer {
         override init() {
             super.init()
             edgeAntialiasingMask = []
         }
         override init(layer: Any) { super.init(layer: layer) }
         required init?(coder: NSCoder) { fatalError() }
-        override func action(forKey event: String) -> CAAction? { NSNull() }
+        override func action(forKey event: String) -> LoomCAAction? { NSNull() }
     }
 
-    private weak var host: CALayer?
+    private weak var host: LoomCALayer?
     private let container = Face()
     private let incoming = Face()
     private var savedFrame: CGRect = .zero
     private var savedIndex: UInt32 = 0
-    private weak var savedSuperlayer: CALayer?
+    private weak var savedSuperlayer: LoomCALayer?
 
-    static func snapshot(_ layer: CALayer) -> CGImage? {
+    static func snapshot(_ layer: LoomCALayer) -> CGImage? {
         let bounds = layer.bounds
         let scale = max(1, layer.contentsScale)
         let width = Int((bounds.width * scale).rounded(.up)), height = Int((bounds.height * scale).rounded(.up))
@@ -45,20 +45,20 @@ final class LoomCardFlip {
         return ctx.makeImage()
     }
 
-    static func running(on layer: CALayer) -> LoomCardFlip? {
+    static func running(on layer: LoomCALayer) -> LoomCardFlip? {
         objc_getAssociatedObject(layer, &key) as? LoomCardFlip
     }
 
-    static func finish(on layer: CALayer) {
+    static func finish(on layer: LoomCALayer) {
         running(on: layer)?.finish()
     }
 
-    func containsHost(in parent: CALayer, frame: CGRect) -> Bool {
+    func containsHost(in parent: LoomCALayer, frame: CGRect) -> Bool {
         container.superlayer === parent && savedFrame == frame
     }
 
     @discardableResult
-    static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
+    static func start(host: LoomCALayer, from snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
         finish(on: host)
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
@@ -83,14 +83,14 @@ final class LoomCardFlip {
         return (face, shade)
     }
 
-    private func begin(host: CALayer, superlayer: CALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
+    private func begin(host: LoomCALayer, superlayer: LoomCALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
         self.host = host
         savedSuperlayer = superlayer
         savedIndex = index
         savedFrame = host.frame
         let bounds = CGRect(origin: .zero, size: savedFrame.size)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         container.frame = savedFrame
         container.masksToBounds = false
         var perspective = CATransform3DIdentity
@@ -117,14 +117,14 @@ final class LoomCardFlip {
         incoming.addSublayer(incomingShade)
         container.addSublayer(outgoing)
         container.addSublayer(incoming)
-        CATransaction.commit()
+        LoomCATransaction.commit()
 
         let steps = 60
         let shades = (0 ... steps).map { NSNumber(value: Double(sin(CGFloat($0) / CGFloat(steps) * .pi) * LoomCardFlip.maximumShade)) }
         let scales = (0 ... steps).map { NSNumber(value: Double(1 - sin(CGFloat($0) / CGFloat(steps) * .pi) * (1 - LoomCardFlip.minimumScale))) }
         let timing = CAMediaTimingFunction(name: .easeOut)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.finish() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock { [weak self] in self?.finish() }
         let scale = CAKeyframeAnimation(keyPath: "transform.scale")
         scale.values = scales
         scale.duration = LoomCardFlip.duration
@@ -146,15 +146,15 @@ final class LoomCardFlip {
             rotation.timingFunction = timing
             entry.0.add(rotation, forKey: "flipRotation")
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func finish() {
         guard let host = host else { container.removeFromSuperlayer(); return }
         self.host = nil
         objc_setAssociatedObject(host, &LoomCardFlip.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let moved = host.frame != CGRect(origin: .zero, size: savedFrame.size)
         let target = moved ? host.frame : savedFrame
         host.removeFromSuperlayer()
@@ -165,6 +165,6 @@ final class LoomCardFlip {
         }
         host.frame = target
         container.removeFromSuperlayer()
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

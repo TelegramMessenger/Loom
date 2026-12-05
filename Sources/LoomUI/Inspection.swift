@@ -37,14 +37,14 @@ extension LoomView {
     }
 
     public func renderedFrame(_ e: Element) -> CGRect {
-        if let layer = e.renderObject as? CALayer, layer.superlayer != nil, layer.isDescendant(of: content) {
+        if let layer = e.renderObject as? LoomCALayer, layer.superlayer != nil, layer.isDescendant(of: content) {
             let rect = LoomPresented.convert(LoomPresented.bounds(layer), from: layer, to: content)
             if rect.width.isFinite && rect.height.isFinite && rect.minX.isFinite && rect.minY.isFinite { return rect }
         }
         let laid = absoluteFrame(e)
         var p = e.parent
         while let x = p {
-            if x.renderObject is CALayer {
+            if x.renderObject is LoomCALayer {
                 let moved = renderedFrame(x)
                 let base = absoluteFrame(x)
                 return laid.offsetBy(dx: moved.minX - base.minX, dy: moved.minY - base.minY)
@@ -59,24 +59,24 @@ extension LoomView {
     }
 
     public func outline(_ groups: [(elements: [Element], border: CGColor, fill: CGColor?)]) {
-        let host: CALayer
+        let host: LoomCALayer
         if let existing = content.sublayers?.first(where: { $0.name == "loom.inspect" }) {
             host = existing
         } else {
-            host = CALayer()
+            host = LoomCALayer()
             host.name = "loom.inspect"
             host.zPosition = 2000
             content.addSublayer(host)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         host.frame = content.bounds
         let frames: [(CGRect, CGColor, CGColor?)] = groups.flatMap { g in
             g.elements.map { (renderedFrame($0), g.border, g.fill) }.filter { $0.0.width > 0 && $0.0.height > 0 }
         }
         var layers = host.sublayers ?? []
         while layers.count < frames.count {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.borderWidth = 1
             host.addSublayer(l)
             layers.append(l)
@@ -91,6 +91,6 @@ extension LoomView {
                 l.isHidden = true
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

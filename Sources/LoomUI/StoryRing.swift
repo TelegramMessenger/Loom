@@ -179,7 +179,7 @@ struct LoomStoryRingModel: Equatable {
     }
 }
 
-private final class StoryRingDrawLayer: CALayer {
+private final class StoryRingDrawLayer: LoomCALayer {
     var model = LoomStoryRingModel()
 
     override init() {
@@ -194,7 +194,7 @@ private final class StoryRingDrawLayer: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     override func draw(in ctx: CGContext) {
         if !contentsAreFlipped() {
@@ -205,19 +205,19 @@ private final class StoryRingDrawLayer: CALayer {
     }
 }
 
-private final class StoryRingQuietShape: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+private final class StoryRingQuietShape: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-private final class StoryRingQuietReplicator: CAReplicatorLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+private final class StoryRingQuietReplicator: LoomCAReplicatorLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-private final class StoryRingQuietGradient: CAGradientLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+private final class StoryRingQuietGradient: LoomCAGradientLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-private final class StoryRingProgressLayer: CALayer {
+private final class StoryRingProgressLayer: LoomCALayer {
     enum Value: Equatable {
         case indefinite
         case progress(Float)
@@ -261,7 +261,7 @@ private final class StoryRingProgressLayer: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     func reset() {
         params = nil
@@ -361,7 +361,7 @@ final class StoryRingLayer: LoomLayer {
 
     var showsProgress: Bool { colorLayer != nil }
 
-    var ringLayer: CALayer { ring }
+    var ringLayer: LoomCALayer { ring }
 
     func reset() {
         model = nil
@@ -389,8 +389,8 @@ final class StoryRingLayer: LoomLayer {
         let animated = model != nil
         let previous = model
         model = next
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if previous?.drawing != next.drawing || ring.frame.size != bounds.size {
             ring.model = next.drawing
             if ring.frame != bounds { ring.frame = bounds }
@@ -402,7 +402,7 @@ final class StoryRingLayer: LoomLayer {
         if previous?.showsProgress != next.showsProgress {
             fade(next.showsProgress, animated: animated)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func layoutRing(_ m: LoomStoryRingModel, animated: Bool) {
@@ -457,21 +457,21 @@ final class StoryRingLayer: LoomLayer {
         }
     }
 
-    private func animateOpacity(_ layer: CALayer, to value: Float, animated: Bool, completion: (() -> Void)? = nil) {
+    private func animateOpacity(_ layer: LoomCALayer, to value: Float, animated: Bool, completion: (() -> Void)? = nil) {
         let from = LoomPresented.opacity(layer)
         layer.opacity = value
         guard animated, from != value else {
             completion?()
             return
         }
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(completion)
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock(completion)
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = value
         a.duration = 0.2
         a.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(a, forKey: "storyRingOpacity")
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

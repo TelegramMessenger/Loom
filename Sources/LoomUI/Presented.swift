@@ -3,68 +3,68 @@ import LoomGeometry
 import LoomUICore
 
 extension LoomPresented {
-    package static func opacity(_ layer: CALayer, at time: CFTimeInterval? = nil) -> Float {
+    package static func opacity(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> Float {
         let value = evaluate(layer, layer.animationKeys(), time, Double(layer.opacity), "opacity", decode: number, component: noComponent)
         return Float(value ?? Double(layer.presentation()?.opacity ?? layer.opacity))
     }
 
-    package static func position(_ layer: CALayer, at time: CFTimeInterval? = nil) -> CGPoint {
+    package static func position(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> CGPoint {
         position(layer, layer.animationKeys(), time)
     }
 
-    private static func position(_ layer: CALayer, _ keys: [String]?, _ time: CFTimeInterval?) -> CGPoint {
+    private static func position(_ layer: LoomCALayer, _ keys: [String]?, _ time: CFTimeInterval?) -> CGPoint {
         let value = evaluate(layer, keys, time, layer.position, "position", decode: point, component: pointComponent)
         return value ?? layer.presentation()?.position ?? layer.position
     }
 
-    package static func bounds(_ layer: CALayer, at time: CFTimeInterval? = nil) -> CGRect {
+    package static func bounds(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> CGRect {
         bounds(layer, layer.animationKeys(), time)
     }
 
-    private static func bounds(_ layer: CALayer, _ keys: [String]?, _ time: CFTimeInterval?) -> CGRect {
+    private static func bounds(_ layer: LoomCALayer, _ keys: [String]?, _ time: CFTimeInterval?) -> CGRect {
         let value = evaluate(layer, keys, time, layer.bounds, "bounds", decode: rect, component: rectComponent)
         return value ?? layer.presentation()?.bounds ?? layer.bounds
     }
 
-    package static func transform(_ layer: CALayer, at time: CFTimeInterval? = nil) -> CATransform3D {
+    package static func transform(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> CATransform3D {
         matrix(layer, layer.animationKeys(), "transform", \.transform, time)
     }
 
-    package static func sublayerTransform(_ layer: CALayer, at time: CFTimeInterval? = nil) -> CATransform3D {
+    package static func sublayerTransform(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> CATransform3D {
         matrix(layer, layer.animationKeys(), "sublayerTransform", \.sublayerTransform, time)
     }
 
-    private static func matrix(_ layer: CALayer, _ keys: [String]?, _ keyPath: String, _ property: KeyPath<CALayer, CATransform3D>, _ time: CFTimeInterval?) -> CATransform3D {
+    private static func matrix(_ layer: LoomCALayer, _ keys: [String]?, _ keyPath: String, _ property: KeyPath<LoomCALayer, CATransform3D>, _ time: CFTimeInterval?) -> CATransform3D {
         let model = layer[keyPath: property]
         guard let keys, !keys.isEmpty else { return model }
         let value = componentsOverAFlip(layer, keys, keyPath, model) ? nil : evaluate(layer, keys, time, LoomTransform3D(model), keyPath, decode: matrix, component: matrixComponent)
         return value?.caTransform ?? layer.presentation()?[keyPath: property] ?? model
     }
 
-    package static func frame(_ layer: CALayer, at time: CFTimeInterval? = nil) -> CGRect {
+    package static func frame(_ layer: LoomCALayer, at time: CFTimeInterval? = nil) -> CGRect {
         guard let keys = layer.animationKeys(), !keys.isEmpty else { return layer.frame }
-        let at = time ?? CACurrentMediaTime()
+        let at = time ?? LoomCACurrentMediaTime()
         let anchored = !keys.contains("anchorPoint") && !keys.contains("anchorPointZ")
         let value = anchored ? LoomLayerGeometry.frame(position: position(layer, keys, at), size: bounds(layer, keys, at).size, anchor: layer.anchorPoint, anchorZ: layer.anchorPointZ,
                                                        transform: LoomTransform3D(matrix(layer, keys, "transform", \.transform, at))) : nil
         return value ?? layer.presentation()?.frame ?? layer.frame
     }
 
-    package static func convert(_ rect: CGRect, from layer: CALayer, to target: CALayer, at time: CFTimeInterval? = nil) -> CGRect {
-        let value = walk(rect, layer, target, time ?? CACurrentMediaTime())
+    package static func convert(_ rect: CGRect, from layer: LoomCALayer, to target: LoomCALayer, at time: CFTimeInterval? = nil) -> CGRect {
+        let value = walk(rect, layer, target, time ?? LoomCACurrentMediaTime())
         return value ?? throughPresentation(rect, layer, target) ?? target.convert(rect, from: layer)
     }
 
-    package static func convert(_ point: CGPoint, from layer: CALayer, to target: CALayer, at time: CFTimeInterval? = nil) -> CGPoint {
+    package static func convert(_ point: CGPoint, from layer: LoomCALayer, to target: LoomCALayer, at time: CFTimeInterval? = nil) -> CGPoint {
         convert(CGRect(origin: point, size: .zero), from: layer, to: target, at: time).origin
     }
 
-    private static func throughPresentation(_ rect: CGRect, _ layer: CALayer, _ ancestor: CALayer) -> CGRect? {
+    private static func throughPresentation(_ rect: CGRect, _ layer: LoomCALayer, _ ancestor: LoomCALayer) -> CGRect? {
         guard let source = layer.presentation(), let target = ancestor.presentation() else { return nil }
         return target.convert(rect, from: source)
     }
 
-    private static func animates(_ layer: CALayer, _ keyPath: String) -> Bool {
+    private static func animates(_ layer: LoomCALayer, _ keyPath: String) -> Bool {
         guard let keys = layer.animationKeys() else { return false }
         for key in keys {
             guard let a = layer.animation(forKey: key) else { continue }
@@ -73,9 +73,9 @@ extension LoomPresented {
         return false
     }
 
-    private static func animates(_ a: CAAnimation, _ keyPath: String) -> Bool {
-        if let group = a as? CAAnimationGroup { return group.animations?.contains { animates($0, keyPath) } ?? false }
-        if a is CATransition { return true }
+    private static func animates(_ a: LoomCAAnimation, _ keyPath: String) -> Bool {
+        if let group = a as? LoomCAAnimationGroup { return group.animations?.contains { animates($0, keyPath) } ?? false }
+        if a is LoomCATransition { return true }
         return path(a)?.hasPrefix(keyPath) ?? false
     }
 
@@ -87,7 +87,7 @@ extension LoomPresented {
         let z: CGFloat
         let flipped: Bool
 
-        init?(_ l: CALayer, _ time: CFTimeInterval) {
+        init?(_ l: LoomCALayer, _ time: CFTimeInterval) {
             guard let parent = l.superlayer, CATransform3DIsIdentity(parent.sublayerTransform), !animates(parent, "sublayerTransform"), !animates(l, "anchorPoint") else { return nil }
             bounds = LoomPresented.bounds(l, at: time)
             position = LoomPresented.position(l, at: time)
@@ -113,8 +113,8 @@ extension LoomPresented {
         }
     }
 
-    private static func encloses(_ outer: CALayer, _ inner: CALayer) -> Bool {
-        var l: CALayer? = inner
+    private static func encloses(_ outer: LoomCALayer, _ inner: LoomCALayer) -> Bool {
+        var l: LoomCALayer? = inner
         while let x = l {
             if x === outer { return true }
             l = x.superlayer
@@ -122,7 +122,7 @@ extension LoomPresented {
         return false
     }
 
-    private static func walk(_ rect: CGRect, _ layer: CALayer, _ target: CALayer, _ time: CFTimeInterval) -> CGRect? {
+    private static func walk(_ rect: CGRect, _ layer: LoomCALayer, _ target: LoomCALayer, _ time: CFTimeInterval) -> CGRect? {
         var corners = (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY))
         var l = layer
         while !encloses(l, target) {
@@ -131,7 +131,7 @@ extension LoomPresented {
             corners = (a, b, c, d)
             l = parent
         }
-        var below: [CALayer] = []
+        var below: [LoomCALayer] = []
         var t = target
         while t !== l {
             below.append(t)
@@ -147,7 +147,7 @@ extension LoomPresented {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    package static func value(_ layer: CALayer, _ key: String) -> Any? {
+    package static func value(_ layer: LoomCALayer, _ key: String) -> Any? {
         switch key {
         case "position": return NSValue(point: position(layer))
         case "bounds": return NSValue(rect: bounds(layer))
@@ -157,42 +157,42 @@ extension LoomPresented {
         }
         let model = layer.value(forKeyPath: key)
         if model is NSNumber { return NSNumber(value: Double(number(layer, key))) }
-        if let model, CFGetTypeID(model as CFTypeRef) == CGColor.typeID { return color(layer, key) }
+        if let model, CFGetTypeID(model as CFTypeRef) == LoomCGColor.typeID { return color(layer, key) }
         if model == nil, animatesColor(layer, key) { return nil }
         return (layer.presentation() ?? layer).value(forKeyPath: key)
     }
 
-    package static func number(_ layer: CALayer, _ keyPath: String, at time: CFTimeInterval? = nil) -> CGFloat {
+    package static func number(_ layer: LoomCALayer, _ keyPath: String, at time: CFTimeInterval? = nil) -> CGFloat {
         let model = (layer.value(forKeyPath: keyPath) as? NSNumber)?.doubleValue ?? 0
         let value = evaluate(layer, layer.animationKeys(), time, model, keyPath, decode: number, component: noComponent)
         return CGFloat(value ?? ((layer.presentation() ?? layer).value(forKeyPath: keyPath) as? NSNumber)?.doubleValue ?? model)
     }
 
-    package static func color(_ layer: CALayer, _ keyPath: String, at time: CFTimeInterval? = nil) -> CGColor? {
+    package static func color(_ layer: LoomCALayer, _ keyPath: String, at time: CFTimeInterval? = nil) -> LoomCGColor? {
         guard let raw = layer.value(forKeyPath: keyPath) else { return nil }
         guard let keys = layer.animationKeys(), !keys.isEmpty else { return cgColor(raw: raw) }
         guard let value = shownColor(layer, keys, keyPath, time) else { return cgColor(raw: (layer.presentation() ?? layer).value(forKeyPath: keyPath)) }
         return platformColor(value)
     }
 
-    private static func shownColor(_ layer: CALayer, _ keys: [String], _ keyPath: String, _ time: CFTimeInterval?) -> LoomColorValue? {
+    private static func shownColor(_ layer: LoomCALayer, _ keys: [String], _ keyPath: String, _ time: CFTimeInterval?) -> LoomColorValue? {
         guard let model = color(layer.value(forKeyPath: keyPath)) else { return nil }
         return evaluate(layer, keys, time, model, keyPath, decode: color, component: noComponent)
     }
 
-    private static func animatesColor(_ layer: CALayer, _ key: String) -> Bool {
+    private static func animatesColor(_ layer: LoomCALayer, _ key: String) -> Bool {
         layer.animationKeys()?.contains { name in
-            guard let a = layer.animation(forKey: name) as? CABasicAnimation, path(a) == key, let v = a.fromValue ?? a.toValue else { return false }
-            return CFGetTypeID(v as CFTypeRef) == CGColor.typeID
+            guard let a = layer.animation(forKey: name) as? LoomCABasicAnimation, path(a) == key, let v = a.fromValue ?? a.toValue else { return false }
+            return CFGetTypeID(v as CFTypeRef) == LoomCGColor.typeID
         } ?? false
     }
 
-    private static func cgColor(raw: Any?) -> CGColor? {
-        guard let raw, CFGetTypeID(raw as CFTypeRef) == CGColor.typeID else { return nil }
-        return (raw as! CGColor)
+    private static func cgColor(raw: Any?) -> LoomCGColor? {
+        guard let raw, CFGetTypeID(raw as CFTypeRef) == LoomCGColor.typeID else { return nil }
+        return (raw as! LoomCGColor)
     }
 
-    private static func componentsOverAFlip(_ layer: CALayer, _ keys: [String], _ keyPath: String, _ transform: CATransform3D) -> Bool {
+    private static func componentsOverAFlip(_ layer: LoomCALayer, _ keys: [String], _ keyPath: String, _ transform: CATransform3D) -> Bool {
         guard keys.contains(where: { layer.animation(forKey: $0).map { animatesComponent($0, keyPath) } ?? false }) else { return false }
         let model = LoomTransform3D(transform)
         var flips = false
@@ -203,21 +203,21 @@ extension LoomPresented {
         return flips
     }
 
-    private static func animatesComponent(_ a: CAAnimation, _ keyPath: String) -> Bool {
-        if let group = a as? CAAnimationGroup { return group.animations?.contains { animatesComponent($0, keyPath) } ?? false }
+    private static func animatesComponent(_ a: LoomCAAnimation, _ keyPath: String) -> Bool {
+        if let group = a as? LoomCAAnimationGroup { return group.animations?.contains { animatesComponent($0, keyPath) } ?? false }
         guard let path = path(a) else { return false }
         return path.hasPrefix(keyPath) && path.dropFirst(keyPath.count).first == "."
     }
 
-    private static func scan(_ a: CAAnimation, _ keyPath: String, _ model: LoomTransform3D, _ flips: inout Bool) {
-        if let group = a as? CAAnimationGroup {
+    private static func scan(_ a: LoomCAAnimation, _ keyPath: String, _ model: LoomTransform3D, _ flips: inout Bool) {
+        if let group = a as? LoomCAAnimationGroup {
             for child in group.animations ?? [] { scan(child, keyPath, model, &flips) }
             return
         }
-        guard let property = a as? CAPropertyAnimation, path(a) == keyPath else { return }
+        guard let property = a as? LoomCAPropertyAnimation, path(a) == keyPath else { return }
         let ends: [Any?]
-        if let k = property as? CAKeyframeAnimation { ends = k.values ?? [] }
-        else if let b = property as? CABasicAnimation { ends = [b.fromValue, b.toValue] }
+        if let k = property as? LoomCAKeyframeAnimation { ends = k.values ?? [] }
+        else if let b = property as? LoomCABasicAnimation { ends = [b.fromValue, b.toValue] }
         else { return }
         var first: Int?
         for end in ends {

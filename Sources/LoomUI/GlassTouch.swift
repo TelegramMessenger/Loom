@@ -92,8 +92,8 @@ final class LoomGlassTouch {
         l.pressTransform = press
         let style = l.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
         let target = press.map { CATransform3DConcat(style, $0) } ?? style
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let from = LoomPresented.transform(l)
         l.removeAnimation(forKey: key)
         l.transform = target
@@ -103,7 +103,7 @@ final class LoomGlassTouch {
             a.fillMode = .both
             l.add(a, forKey: key)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if let tier = l.surface?.hostedGlass?.group {
             Renderer.pressGlassMembers(of: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
         }

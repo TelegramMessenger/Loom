@@ -69,7 +69,7 @@ extension LoomView {
         return CGPoint(x: -position.x, y: -position.y)
     }
 
-    public func scrollContentLayers(of e: Element) -> [CALayer] {
+    public func scrollContentLayers(of e: Element) -> [LoomCALayer] {
         guard let s = e.renderObject as? ScrollLayer else { return [] }
         return [s.content] + (s.mirror.map { [$0] } ?? [])
     }

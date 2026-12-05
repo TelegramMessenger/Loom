@@ -126,15 +126,15 @@ final class VoiceBlobAnimationProxy: NSObject, CAAnimationDelegate {
 }
 
 final class VoiceBlobShape {
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "transform": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "sublayers": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "transform": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "sublayers": NSNull()]
     static let morphKey = "blobMorph"
     static let levelKey = "blobLevel"
     static let morphSegments = 4
     static let easeOut = CAMediaTimingFunction(name: .easeOut)
     static let linear = CAMediaTimingFunction(name: .linear)
 
-    let container = CALayer()
-    let shape = CAShapeLayer()
+    let container = LoomCALayer()
+    let shape = LoomCAShapeLayer()
     var config: VoiceBlobConfig
     var size: CGSize = .zero
     var speedLevel: CGFloat = 0
@@ -258,7 +258,7 @@ final class VoiceBlobLayer: LoomLayer {
     var level: (value: CGFloat, target: CGFloat, at: CFTimeInterval) = (0, 0, 0)
     var lastLevel: Double = .nan
     var springCenter: CGPoint = .zero
-    let waves = CALayer()
+    let waves = LoomCALayer()
     var pending = false
 
     override func commonInit() {
@@ -422,7 +422,7 @@ final class VoiceBlobLayer: LoomLayer {
         return CATransform3DTranslate(t, -springCenter.x, -springCenter.y, 0)
     }
 
-    private func spring(_ layer: CALayer, from: CGFloat, to: CGFloat, bounce: Bool) {
+    private func spring(_ layer: LoomCALayer, from: CGFloat, to: CGFloat, bounce: Bool) {
         let a = CASpringAnimation(keyPath: "transform")
         if bounce {
             a.mass = 5
@@ -446,8 +446,8 @@ final class VoiceBlobLayer: LoomLayer {
     }
 
     override func layoutContent() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let scale = max(1, contentsScale)
         springCenter = CGPoint(x: floor(bounds.width / 2 * scale) / scale, y: floor(bounds.height / 2 * scale) / scale)
         let now = CACurrentMediaTime()
@@ -459,7 +459,7 @@ final class VoiceBlobLayer: LoomLayer {
             b.layout(bounds)
             if changed && active && !pending { b.start(now) }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func setShapes(_ points: [[CGPoint]?]) {

@@ -7,8 +7,8 @@ public final class LoomLetters {
     public var count: Int { frames.count }
     public var isActive: Bool { !ended }
 
-    let container: CALayer
-    let layers: [CALayer]
+    let container: LoomCALayer
+    let layers: [LoomCALayer]
     weak var host: TextLayer?
     var ended = false
 
@@ -73,7 +73,7 @@ public final class LoomLetters {
         }
         if hosted { addFills(box.backgroundFills) }
         var frames: [CGRect] = []
-        var layers: [CALayer] = []
+        var layers: [LoomCALayer] = []
         frames.reserveCapacity(atlas.glyphs.count)
         layers.reserveCapacity(atlas.glyphs.count)
         for g in atlas.glyphs {
@@ -102,8 +102,8 @@ public final class LoomLetters {
     }
 }
 
-final class LetterLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LetterLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 extension LoomView {

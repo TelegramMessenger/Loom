@@ -93,7 +93,7 @@ final class LoomTimePickerControl: LoomNativeTextInput {
     }
 }
 
-final class LoomTimeTextLayer: CALayer {
+final class LoomTimeTextLayer: LoomCALayer {
     private(set) var string = ""
     private(set) var color: CGColor = .black
     private(set) var fill: CGColor?
@@ -115,7 +115,7 @@ final class LoomTimeTextLayer: CALayer {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func action(forKey event: String) -> CAAction? { nil }
+    override func action(forKey event: String) -> LoomCAAction? { nil }
 
     func configure(string: String, color: CGColor, fill: CGColor?, scale: CGFloat) {
         guard string != self.string || color != self.color || fill != self.fill || scale != contentsScale else { return }

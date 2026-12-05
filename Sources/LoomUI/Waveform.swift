@@ -35,7 +35,7 @@ final class WaveformLayer: LoomLayer {
     private(set) var drawing = Drawing()
     private var peaksSource: Value = .null
     private(set) var draws = 0
-    private let playedClip = CALayer()
+    private let playedClip = LoomCALayer()
     private let playedContent = WaveformPlayedLayer()
     private var playedDirty = true
     private var paths: (outside: CGPath, inside: CGPath)?
@@ -103,8 +103,8 @@ final class WaveformLayer: LoomLayer {
     }
 
     private func layoutPlayed() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let width = playedWidth
         playedClip.isHidden = width <= 0
         if width > 0, playedDirty {
@@ -117,7 +117,7 @@ final class WaveformLayer: LoomLayer {
         let lo = drawing.trim.lowerBound.isFinite ? drawing.trim.lowerBound : 0
         playedClip.frame = CGRect(x: lo, y: 0, width: width, height: bounds.height)
         playedContent.frame = CGRect(x: -lo, y: 0, width: bounds.width, height: bounds.height)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     override func layoutSublayers() {
@@ -171,7 +171,7 @@ final class WaveformLayer: LoomLayer {
     }
 }
 
-final class WaveformPlayedLayer: CALayer {
+final class WaveformPlayedLayer: LoomCALayer {
     var drawing = WaveformLayer.Drawing()
     var inside: CGPath?
 
@@ -188,7 +188,7 @@ final class WaveformPlayedLayer: CALayer {
         fatalError()
     }
 
-    override func action(forKey event: String) -> CAAction? {
+    override func action(forKey event: String) -> LoomCAAction? {
         NSNull()
     }
 

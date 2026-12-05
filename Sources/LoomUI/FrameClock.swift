@@ -22,7 +22,7 @@ final class LoomFrameClock: NSObject {
     private var timer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
     private weak var observedWindow: NSWindow?
-    private weak var animationLayer: CALayer?
+    private weak var animationLayer: LoomCALayer?
     private var animationsPaused = false
     private var batchesFrames = false
     private(set) var frames = 0
@@ -70,7 +70,7 @@ final class LoomFrameClock: NSObject {
         return LoomFrameClock.shows(window) && !view.isHiddenOrHasHiddenAncestor && !view.bounds.isEmpty
     }
 
-    func pauseAnimationsWhenHidden(in layer: CALayer?) {
+    func pauseAnimationsWhenHidden(in layer: LoomCALayer?) {
         guard layer !== animationLayer else { return }
         if animationsPaused, let old = animationLayer { LoomView.resume(old) }
         animationsPaused = false
@@ -292,7 +292,7 @@ final class LoomFrameClock: NSObject {
         let traced = LoomGlideTrace.enabled
         let began = traced ? CACurrentMediaTime() : 0
         var spent: [String] = []
-        if shared { CATransaction.begin() }
+        if shared { LoomCATransaction.begin() }
         for (id, s) in snapshot {
             if s.last > 0, s.interval > 0, now - s.last < s.interval * 0.9 { continue }
             let dt = s.last > 0 ? now - s.last : 0
@@ -301,7 +301,7 @@ final class LoomFrameClock: NSObject {
             s.tick(dt)
             if traced { spent.append("\(id)\(s.fast ? "f" : ""):\(String(format: "%.2f", (CACurrentMediaTime() - start) * 1000))") }
         }
-        if shared { CATransaction.commit() }
+        if shared { LoomCATransaction.commit() }
         if traced, CACurrentMediaTime() - began > 0.005 {
             LoomGlideTrace.log("frame.work total=\(String(format: "%.2f", (CACurrentMediaTime() - began) * 1000))ms subscribers=\(spent.joined(separator: ","))")
         }
@@ -319,7 +319,7 @@ extension LoomView: LoomFrameDriver {
         return clock.add(maxFps: fps, tick)
     }
 
-    public func loomPauseAnimationsWhenHidden(in layer: CALayer?) {
+    public func loomPauseAnimationsWhenHidden(in layer: LoomCALayer?) {
         if frameClock == nil, layer != nil { frameClock = LoomFrameClock(view: self) }
         frameClock?.pauseAnimationsWhenHidden(in: layer)
     }

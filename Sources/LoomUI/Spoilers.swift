@@ -25,8 +25,8 @@ enum SpoilerDust {
         return unsafeBitCast(method, to: Make.self)(cls, selector, type as NSString)
     }
 
-    static func make() -> CAEmitterLayer {
-        let cell = CAEmitterCell()
+    static func make() -> LoomCAEmitterLayer {
+        let cell = LoomCAEmitterCell()
         cell.contents = speckle
         cell.contentsScale = 1.8
         cell.emissionRange = .pi * 2
@@ -38,7 +38,7 @@ enum SpoilerDust {
         cell.setValue("point", forKey: "particleType")
         cell.setValue(3.0, forKey: "mass")
         cell.setValue(2.0, forKey: "massRange")
-        let layer = CAEmitterLayer()
+        let layer = LoomCAEmitterLayer()
         layer.anchorPoint = .zero
         layer.masksToBounds = true
         layer.allowsGroupOpacity = true
@@ -67,7 +67,7 @@ enum SpoilerDust {
         return layer
     }
 
-    static func update(_ layer: CAEmitterLayer, rect: CGRect, color: CGColor) {
+    static func update(_ layer: LoomCAEmitterLayer, rect: CGRect, color: CGColor) {
         if layer.frame != rect { layer.frame = rect }
         let word = CGRect(origin: .zero, size: rect.size).insetBy(dx: 2, dy: 2)
         let area = word.isNull ? 0 : Float(word.width * word.height)
@@ -84,7 +84,7 @@ enum SpoilerDust {
         }
     }
 
-    static func freeze(_ layer: CALayer, _ frozen: Bool) {
+    static func freeze(_ layer: LoomCALayer, _ frozen: Bool) {
         guard frozen != (layer.speed == 0) else { return }
         if frozen {
             let paused = layer.convertTime(CACurrentMediaTime(), from: nil)
@@ -99,7 +99,7 @@ enum SpoilerDust {
         }
     }
 
-    static func fade(_ layer: CALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
+    static func fade(_ layer: LoomCALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
@@ -112,7 +112,7 @@ enum SpoilerDust {
     }
 }
 
-final class LoomShimmerMask: CAGradientLayer {
+final class LoomShimmerMask: LoomCAGradientLayer {
     static let animationKey = "textShimmer"
 
     override init() {
@@ -129,7 +129,7 @@ final class LoomShimmerMask: CAGradientLayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     func startIfNeeded() {
         guard animation(forKey: LoomShimmerMask.animationKey) == nil else { return }
@@ -158,8 +158,8 @@ public extension LoomView {
     }
 }
 
-final class LoomMediaDustMask: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomMediaDustMask: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 final class LoomMediaDustLayer: LoomEmitterLayer {
@@ -172,7 +172,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
     static let revealDuration: Double = 0.3
     static let hideDuration: Double = 0.4
 
-    private let cell = CAEmitterCell()
+    private let cell = LoomCAEmitterCell()
     private let holes = LoomMediaDustMask()
     private(set) var revealed = false
     private var fadedOut = false
@@ -358,7 +358,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
     }
 }
 
-final class LoomPendingMask: CAGradientLayer {
+final class LoomPendingMask: LoomCAGradientLayer {
     static let animationKey = "pendingShimmer"
     static let band: CGFloat = 80
 
@@ -375,7 +375,7 @@ final class LoomPendingMask: CAGradientLayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     struct Sweep: Equatable {
         var band: CGFloat = LoomPendingMask.band

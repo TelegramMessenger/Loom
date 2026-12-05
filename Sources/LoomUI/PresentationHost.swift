@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 public final class LoomPresentationHost: NSView {
-    let foreground = CALayer()
+    let foreground = LoomCALayer()
 
     public override init(frame: NSRect) {
         super.init(frame: frame)
@@ -18,7 +18,7 @@ public final class LoomPresentationHost: NSView {
 final class LoomHostedPresentation {
     weak var element: Element?
     weak var host: LoomPresentationHost?
-    weak var originalLayer: CALayer?
+    weak var originalLayer: LoomCALayer?
     var originalOffset: CGPoint = .zero
 
     init(element: Element, host: LoomPresentationHost) {
@@ -26,18 +26,18 @@ final class LoomHostedPresentation {
         self.host = host
     }
 
-    func originalFrame(in root: CALayer) -> CGRect? {
+    func originalFrame(in root: LoomCALayer) -> CGRect? {
         guard let element, let originalLayer, Renderer.reaches(originalLayer, root) else { return nil }
         return originalLayer.convert(element.frame.offsetBy(dx: originalOffset.x, dy: originalOffset.y), to: root)
     }
 }
 
 extension LoomView {
-    public func attachImagePlaceholder(_ layer: CALayer, to element: Element, clip options: LoomImageOptions) -> Bool {
+    public func attachImagePlaceholder(_ layer: LoomCALayer, to element: Element, clip options: LoomImageOptions) -> Bool {
         guard let image = element.renderObject as? ImageLayer, image.owner === element else { return false }
         image.sublayers?.first(where: { $0.name == ImageLayer.placeholderName })?.removeFromSuperlayer()
         if options.hasCorners {
-            let mask = CAShapeLayer()
+            let mask = LoomCAShapeLayer()
             mask.frame = layer.bounds
             mask.path = LoomCornerRadii(options).path(mask.bounds)
             layer.mask = mask

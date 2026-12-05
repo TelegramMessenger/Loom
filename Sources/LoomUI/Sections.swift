@@ -116,13 +116,13 @@ public final class LoomSectionView: NSView {
             finishSettle()
             return
         }
-        CATransaction.begin()
+        LoomCATransaction.begin()
         for i in attached where i != target { move(pages[i], to: pageFrame(i).origin) }
         move(pages[target], to: pageFrame(target).origin) { [weak self] _ in
             guard let self, self.generation == current else { return }
             self.finishSettle()
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func finishSettle() {
@@ -162,10 +162,10 @@ public final class LoomSectionView: NSView {
             return
         }
         parkedIndex = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layoutPages()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         onPosition?(CGFloat(selectedIndex) - offset / width, false)
     }
 }

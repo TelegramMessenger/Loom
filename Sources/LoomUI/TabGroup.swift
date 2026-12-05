@@ -121,7 +121,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private(set) var lens: LoomLensLayers?
     private var requestedLensMode: Bool?
     private var pickupLens: LoomLensLayers?
-    private var pickupPlate: CALayer?
+    private var pickupPlate: LoomCALayer?
     private weak var pickupItem: Element?
     private var pickupCleanup: DispatchWorkItem?
     var escapeMonitor: Any?
@@ -294,9 +294,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     }
 
     private func attachHost(_ view: LoomView, container: Element) {
-        guard let containerLayer = container.renderObject as? CALayer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        guard let containerLayer = container.renderObject as? LoomCALayer else { return }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if container === group {
             if host.superlayer !== containerLayer || containerLayer.sublayers?.first !== host {
                 containerLayer.insertSublayer(host, at: 0)
@@ -310,7 +310,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             host.bounds = CGRect(origin: .zero, size: containerLayer.bounds.size)
         }
         lens?.layoutHost(host.bounds)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func updateTheme(_ view: LoomView) {
@@ -320,17 +320,17 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         let next = text.copy(alpha: isDark ? 0.12 : 0.08) ?? text
         guard tint != next else { return }
         tint = next
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         pill.backgroundColor = next
         liftedPlate.backgroundColor = theme.color(.token("card"), default: "card").copy(alpha: 0.85)
         liftedPlate.borderColor = text.copy(alpha: 0.1)
         pickupPlate?.backgroundColor = liftedPlate.backgroundColor
         pickupPlate?.borderColor = liftedPlate.borderColor
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
-    private func layer(_ e: Element) -> CALayer? { e.renderObject as? CALayer }
+    private func layer(_ e: Element) -> LoomCALayer? { e.renderObject as? LoomCALayer }
 
     private func restFrame(_ e: Element) -> CGRect {
         guard let view, let group else { return e.frame }
@@ -375,10 +375,10 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         }
         offsets[id] = nextOffset == 0 ? nil : nextOffset
         scales[id] = nextScale == 1 ? nil : nextScale
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         view.refreshTransform(e)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         guard let l else { return }
         var from = previous ?? l.transform
         if let fromCenter {
@@ -588,9 +588,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         }
         updateSelection(at: point, timestamp: LoomTabGroup.now(), updatesFrames: false)
         guard let drag = reorderGesture else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
         let source = drag.sourceIndex
         let destination = drag.destination
         let draggedId = items[source].style.id
@@ -720,24 +720,24 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             liftedPlate.opacity = 0
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         pill.cornerRadius = frame.height / 2
         move(pill, to: frame, transition: transition)
         liftedPlate.cornerRadius = frame.height / 2
         move(liftedPlate, to: frame, transition: transition)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         fade(pill, to: hidesResting ? 0 : 1, transition: transition)
         fade(liftedPlate, to: lifted ? 1 : 0, transition: transition)
     }
 
-    private func fade(_ l: CALayer, to opacity: Float, transition: LoomTabGroupTransition) {
+    private func fade(_ l: LoomCALayer, to opacity: Float, transition: LoomTabGroupTransition) {
         guard l.opacity != opacity else { return }
         let from = l.animation(forKey: "opacity") != nil ? LoomPresented.opacity(l) : l.opacity
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         l.opacity = opacity
-        CATransaction.commit()
+        LoomCATransaction.commit()
         l.removeAnimation(forKey: "opacity")
         guard transition.duration > 0 else { return }
         let a = CABasicAnimation(keyPath: "opacity")
@@ -748,7 +748,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         l.add(a, forKey: "opacity")
     }
 
-    private func move(_ l: CALayer, to frame: CGRect, transition: LoomTabGroupTransition) {
+    private func move(_ l: LoomCALayer, to frame: CGRect, transition: LoomTabGroupTransition) {
         guard l.position != frame.origin || l.bounds.size != frame.size else { return }
         let fromPosition = l.animation(forKey: "position") != nil ? LoomPresented.position(l) : l.position
         let fromBounds = l.animation(forKey: "bounds") != nil ? LoomPresented.bounds(l) : l.bounds
@@ -782,8 +782,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         requestedLensMode = enabled
         finishGesture()
         clearPickup()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if let lens {
             lens.reset()
             lens.root.removeFromSuperlayer()
@@ -795,7 +795,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             host.addSublayer(lens.root)
             lens.layoutHost(host.bounds)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         for e in items { set(e, offset: nil, scale: 1, transition: .immediate) }
         return true
     }
@@ -841,10 +841,10 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             pickupLens.update(lensFrame: frame, progress: 1, backingScale: scale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
         }
         if let pickupPlate {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             pickupPlate.frame = frame
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
     }
 

@@ -117,20 +117,20 @@ final class LoomTransformComposer {
 
     func frame() {
         let now = LoomTransformComposer.now()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         var done: [ObjectIdentifier] = []
         for (id, t) in tweens {
             guard let e = t.element else { done.append(id); continue }
             let finished = now >= t.start + t.curve.delay + t.curve.duration
             if finished { done.append(id) }
-            guard let l = e.renderObject as? CALayer, let (c, _) = contributions(e, replacing: nil, with: nil) else { continue }
+            guard let l = e.renderObject as? LoomCALayer, let (c, _) = contributions(e, replacing: nil, with: nil) else { continue }
             let shown = finished ? t.to : value(t, at: now)
             let full = CATransform3DIsIdentity(shown) ? c : CATransform3DConcat(shown, c)
             if !CATransform3DEqualToTransform(l.transform, full) { l.transform = full }
         }
         for id in done { tweens[id] = nil }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if tweens.isEmpty {
             stopFrames?()
             stopFrames = nil

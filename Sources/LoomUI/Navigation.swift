@@ -245,9 +245,9 @@ public final class LoomNavigationView: NSView {
         }
         let fromPosition = LoomPresented.position(layer)
         let fromBounds = LoomPresented.bounds(layer)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let completion { CATransaction.setCompletionBlock(completion) }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        if let completion { LoomCATransaction.setCompletionBlock(completion) }
         view.frame = frame
         if !sizeAnimated, fromBounds.size != layer.bounds.size {
             let anchor = layer.anchorPoint
@@ -256,10 +256,10 @@ public final class LoomNavigationView: NSView {
         } else {
             animate(layer, fromPosition: fromPosition, fromBounds: fromBounds)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
-    static func animate(_ layer: CALayer, fromPosition: CGPoint, fromBounds: CGRect) {
+    static func animate(_ layer: LoomCALayer, fromPosition: CGPoint, fromBounds: CGRect) {
         let timing = CAMediaTimingFunction(name: .easeOut)
         if fromPosition != layer.position {
             let a = CABasicAnimation(keyPath: "position")
@@ -283,11 +283,11 @@ public final class LoomNavigationView: NSView {
         guard page.frame != frame else { return }
         let layers = [page.layer, page.backdrop.layer, page.clip.layer].compactMap { $0 }
         let from = layers.map { (LoomPresented.position($0), LoomPresented.bounds($0)) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         page.frame = frame
         for (l, f) in zip(layers, from) { animate(l, fromPosition: f.0, fromBounds: f.1) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private var slideWidth: CGFloat { bounds.width - style.leadingInset - style.trailingInset }
@@ -354,8 +354,8 @@ public final class LoomNavigationView: NSView {
         page.backdrop.layer?.opacity = 0
         previous.backdrop.layer?.opacity = 1
         let attached = attach(page, below: nil, above: previous)
-        if attached { CATransaction.flush() }
-        CATransaction.begin()
+        if attached { LoomCATransaction.flush() }
+        LoomCATransaction.begin()
         if attached { page.layer?.opacity = 1 }
         fade(page.backdrop, to: 1, duration: d / 3)
         move(previous, to: pto, duration: d) { [weak self, weak previous] _ in
@@ -363,7 +363,7 @@ public final class LoomNavigationView: NSView {
             previous.removeFromSuperview()
         }
         move(page, to: 0, duration: d) { _ in }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         onTopChange?(content)
     }
 
@@ -408,8 +408,8 @@ public final class LoomNavigationView: NSView {
             revealed.frame = pageRect(x: nfrom)
         }
         let attached = attach(revealed, below: leaving, above: nil)
-        if attached { CATransaction.flush() }
-        CATransaction.begin()
+        if attached { LoomCATransaction.flush() }
+        LoomCATransaction.begin()
         if attached { revealed.layer?.opacity = 1 }
         move(leaving, to: bounds.width, duration: d) { [weak self, weak leaving] _ in
             guard let leaving else { return }
@@ -418,7 +418,7 @@ public final class LoomNavigationView: NSView {
         }
         move(revealed, to: 0, duration: d) { _ in }
         fade(leaving.backdrop, to: 0, duration: d / 3)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         onTopChange?(revealed.content)
         return leaving.content
     }
@@ -439,8 +439,8 @@ public final class LoomNavigationView: NSView {
         guard swipe != nil, pageViews.count > 1, let top = pageViews.last else { return 0 }
         let previous = pageViews[pageViews.count - 2]
         let x = min(max(0, delta), bounds.width)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         top.layer?.removeAnimation(forKey: LoomNavigationView.positionKey)
         top.setFrameOrigin(NSPoint(x: x, y: top.frame.minY))
         let divisor: CGFloat = top.fullSlide ? 1 : 3
@@ -448,7 +448,7 @@ public final class LoomNavigationView: NSView {
         previous.setFrameOrigin(NSPoint(x: min(parkedX(top.fullSlide) + max(delta, 0) / divisor, 0), y: previous.frame.minY))
         let progress = min(1, max(0, delta / max(1, bounds.width)))
         top.layer?.opacity = Float(1 - min(1, progress * (top.fullSlide ? 1 : 2)))
-        CATransaction.commit()
+        LoomCATransaction.commit()
         swipe?.delta = x
         return x
     }
@@ -472,14 +472,14 @@ public final class LoomNavigationView: NSView {
             previous.removeFromSuperview()
             return
         }
-        CATransaction.begin()
+        LoomCATransaction.begin()
         move(top, to: 0, duration: d) { _ in }
         fade(top, to: 1, duration: d / 2)
         move(previous, to: parkedX(top.fullSlide), duration: d) { [weak self, weak previous] finished in
             guard finished, let self, let previous, self.pageViews.last !== previous, self.swipe == nil else { return }
             previous.removeFromSuperview()
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     public static var scrollInverted: () -> Bool = { true }

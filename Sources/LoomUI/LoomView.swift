@@ -46,7 +46,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     public let textSystem: TextSystem
     public let layoutEngine: LayoutEngine
     let renderer: Renderer
-    let content = CALayer()
+    let content = LoomCALayer()
     var interactionProxies: [String: LoomInteractionView] = [:]
     var interactionHidden: Set<String> = []
     var raisedView: LoomRaisedView?
@@ -342,8 +342,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     var multilineFields: Set<ObjectIdentifier> = []
     var pressed: Element?
     public internal(set) var focused: Element?
-    let focusRing: CALayer = {
-        let l = CALayer()
+    let focusRing: LoomCALayer = {
+        let l = LoomCALayer()
         l.borderWidth = 2
         l.isHidden = true
         return l
@@ -538,12 +538,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             refresh()
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         applyPendingTheme()
         if scheduled, committed, !updating { update(force: false) }
         refresh()
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func applyTheme(_ next: LoomTheme, force: Bool = false) {
@@ -592,8 +592,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         themeStats.recolored += 1
         textSystem.theme = appliedTheme
         renderer.theme = appliedTheme
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         let result = renderer.recolor()
         let press = renderer.pressTarget
@@ -604,7 +604,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             applyStateBackground(press, pressed: true, animated: false)
         }
         recolorNatives()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         themeStats.boundLayers += result.layers
         themeStats.boundProperties += result.properties
         themeStats.reshaped += result.reshaped
@@ -666,7 +666,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     var secretFields: [String: LoomSecretField] = [:]
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
     let followedOpacity = NSMapTable<NSView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    let followedTargets = NSHashTable<CALayer>.weakObjects()
+    let followedTargets = NSHashTable<LoomCALayer>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     private(set) var nativeStamps: [ObjectIdentifier: NativeStamp] = [:]
     private(set) var followFast: [ObjectIdentifier: ObjectIdentifier] = [:]
@@ -1552,7 +1552,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         let crossfades = animation > 0 && tracksListMoveRows && reorder == nil ? listMoveCrossfades(listMoves) : []
         retireListMoveNatives(crossfades)
         let liftsMoves = animation > 0 && !crossfadesListMoves && listMoveBackdrop != nil && !result.lazyRowMoves.isEmpty
-        if liftsMoves { CATransaction.begin() }
+        if liftsMoves { LoomCATransaction.begin() }
         renderer.slideCurve = curve
         for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), resumeTarget(r)) }
         if force || contentResized || result.needsLayout || insetsChanged || !removed.isEmpty || structural || grew || animation > 0 || curve != nil || !renderer.renderMotion(result.changed, root: runtime.root) {
@@ -1590,7 +1590,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                 if liftsMoves { liftListMoves(result.lazyRowMoves) }
             }
         }
-        if liftsMoves { CATransaction.commit() }
+        if liftsMoves { LoomCATransaction.commit() }
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
@@ -1940,7 +1940,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     func textField(for e: Element) -> LoomFieldView? { fields[ObjectIdentifier(e)] }
 
-    private func clipToRoundedAncestor(_ view: NSView, _ e: Element, _ frame: CGRect, in content: CALayer? = nil, followsScroll: Bool = false) {
+    private func clipToRoundedAncestor(_ view: NSView, _ e: Element, _ frame: CGRect, in content: LoomCALayer? = nil, followsScroll: Bool = false) {
         var paths: [CGPath] = []
         var owners: [ObjectIdentifier] = []
         var ancestor = e.parent
@@ -1977,11 +1977,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
         view.wantsLayer = true
         guard let layer = view.layer, layer.mask == nil || layer.mask?.name == maskName else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         var parent = layer
         for path in paths {
-            let mask = (parent.mask as? CAShapeLayer) ?? CAShapeLayer()
+            let mask = (parent.mask as? LoomCAShapeLayer) ?? LoomCAShapeLayer()
             if parent.mask !== mask {
                 mask.name = maskName
                 parent.mask = mask
@@ -1991,7 +1991,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             parent = mask
         }
         if parent.mask?.name == maskName { parent.mask = nil }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func retire(_ control: AnyObject?) {
@@ -2107,17 +2107,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         if layer.previewKey == key { return true }
         guard let p = preview(e, layer.bounds.size, renderer.scale) else {
             if layer.previewKey != nil {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 layer.clearPreview()
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
             return false
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.show(p, key: key)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         return true
     }
 
@@ -2134,10 +2134,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         } else {
             n.view.frame = n.frame(for: rect)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         (e.renderObject as? FieldLayer)?.clearPreview()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         return n
     }
 
@@ -2297,7 +2297,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             return
         }
         if let input = materializedInput(e) {
-            if e.kind == .timePicker, let layer = e.renderObject as? CALayer { LoomView.addShake(to: layer) }
+            if e.kind == .timePicker, let layer = e.renderObject as? LoomCALayer { LoomView.addShake(to: layer) }
             if silent { input.shake(silent: true) } else { input.shake() }
         } else if !silent {
             LoomView.beep()
@@ -2305,7 +2305,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     private func shakeElement(id: String, silent: Bool) {
-        if let layer = element(id: id)?.renderObject as? CALayer {
+        if let layer = element(id: id)?.renderObject as? LoomCALayer {
             LoomView.addShake(to: layer)
         }
         if !silent {
@@ -2320,7 +2320,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             return
         }
         func shakeLayers(_ e: Element) {
-            if let layer = e.renderObject as? CALayer {
+            if let layer = e.renderObject as? LoomCALayer {
                 LoomView.addShake(to: layer)
             } else {
                 e.children.forEach(shakeLayers)
@@ -2338,7 +2338,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         NSSound.beep()
     }
 
-    static func addShake(to layer: CALayer) {
+    static func addShake(to layer: LoomCALayer) {
         let a: CGFloat = 3
         let animation = CABasicAnimation(keyPath: "position")
         animation.duration = 0.04
@@ -2369,7 +2369,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return false
     }
 
-    public static func renderLayerWithoutMask(_ layer: CALayer, in context: CGContext) {
+    public static func renderLayerWithoutMask(_ layer: LoomCALayer, in context: CGContext) {
         guard let mask = layer.mask else {
             layer.render(in: context)
             return
@@ -2513,8 +2513,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         LoomHitTester.lazyWindow(e, p)
     }
 
-    private func pressTarget(_ e: Element) -> (CALayer, Float)? {
-        if let l = e.renderObject as? CALayer { return (l, Float(e.style.opacity)) }
+    private func pressTarget(_ e: Element) -> (LoomCALayer, Float)? {
+        if let l = e.renderObject as? LoomCALayer { return (l, Float(e.style.opacity)) }
         return nil
     }
 
@@ -2577,11 +2577,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     private func applyStateBackground(_ e: Element, pressed on: Bool, animated: Bool = true) {
-        guard let l = e.renderObject as? CALayer else { return }
+        guard let l = e.renderObject as? LoomCALayer else { return }
         let color = renderer.stateBackground(e, pressed: on, hovered: hovered === e)
         guard l.backgroundColor != color else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         l.backgroundColor = color
         if animated, e.style.animation > 0 {
             let a = CABasicAnimation(keyPath: "backgroundColor")
@@ -2589,7 +2589,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             a.timingFunction = CAMediaTimingFunction(name: .easeOut)
             l.add(a, forKey: "backgroundColor")
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func setHovered(_ e: Element?) {
@@ -2646,7 +2646,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                 LoomView.pressScale(layer, e.style.pressScale, on, hostBackingScale: renderer.scale)
                 return
             }
-            if let l = e.renderObject as? CALayer {
+            if let l = e.renderObject as? LoomCALayer {
                 if LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
                 if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
                 return
@@ -2658,10 +2658,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             for c in e.children { setPressedChildren(c, on) }
             return
         }
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(on ? 0.05 : 0.2)
+        LoomCATransaction.begin()
+        LoomCATransaction.setAnimationDuration(on ? 0.05 : 0.2)
         l.opacity = on ? base * dim : base
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func beginGlassPress(_ e: Element, _ p: CGPoint) {
@@ -2733,7 +2733,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     static let pressScaleKey = "loom.pressScale"
 
     @discardableResult
-    static func pressScale(_ l: CALayer, _ scale: CGFloat, _ on: Bool, hostBackingScale: CGFloat? = nil) -> Bool {
+    static func pressScale(_ l: LoomCALayer, _ scale: CGFloat, _ on: Bool, hostBackingScale: CGFloat? = nil) -> Bool {
         let current = l.animation(forKey: pressScaleKey)
         let down = current.map { !$0.isRemovedOnCompletion } ?? false
         if on == down || (!on && current == nil) { return false }
@@ -2770,11 +2770,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     private func setPressedChildren(_ e: Element, _ on: Bool) {
-        if let l = e.renderObject as? CALayer {
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(on ? 0.05 : 0.2)
+        if let l = e.renderObject as? LoomCALayer {
+            LoomCATransaction.begin()
+            LoomCATransaction.setAnimationDuration(on ? 0.05 : 0.2)
             l.opacity = on ? Float(e.style.opacity) * 0.6 : Float(e.style.opacity)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             return
         }
         for c in e.children { setPressedChildren(c, on) }
@@ -3277,7 +3277,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
     var inactivePaused = false
     var pressedGlass: [ObjectIdentifier: LoomPressedGlass] = [:]
-    var inactivePausedLayers: NSHashTable<CALayer> { renderer.pausedLayers }
+    var inactivePausedLayers: NSHashTable<LoomCALayer> { renderer.pausedLayers }
     public var mediaScrollOverlay: NSView? {
         didSet {
             guard oldValue !== mediaScrollOverlay else { return }
@@ -3776,8 +3776,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     private func retireListMoveNatives(_ moves: [LoomListRowCrossfade]) {
         guard !moves.isEmpty, !natives.isEmpty else { return }
-        func projectedLayer(_ element: Element) -> CALayer? {
-            if let layer = element.renderObject as? CALayer, layer.superlayer != nil { return layer }
+        func projectedLayer(_ element: Element) -> LoomCALayer? {
+            if let layer = element.renderObject as? LoomCALayer, layer.superlayer != nil { return layer }
             for child in element.children {
                 if let layer = projectedLayer(child) { return layer }
             }
@@ -3797,14 +3797,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             if move.visibleOrigin, let row = move.outgoing, let target = projectedLayer(row),
                let layer = native.view.layer, let host = layer.superlayer,
                let pixels = LoomCardFlip.snapshot(layer) {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                let snapshot = CALayer()
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
+                let snapshot = LoomCALayer()
                 snapshot.frame = host.convert(LoomPresented.frame(layer), to: target)
                 snapshot.contents = pixels
                 snapshot.contentsScale = layer.contentsScale
                 target.addSublayer(snapshot)
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
             native.view.removeFromSuperview()
         }
@@ -3813,9 +3813,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private func fadeInListMoves(_ moves: [LoomListRowCrossfade], duration: Double) {
         guard !moves.isEmpty else { return }
         let curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
-        var layers: [CALayer] = []
+        var layers: [LoomCALayer] = []
         func collect(_ element: Element, insideLayer: Bool = false) {
-            let layer = element.renderObject as? CALayer
+            let layer = element.renderObject as? LoomCALayer
             let attached = layer?.superlayer != nil
             if !insideLayer, let layer, attached { layers.append(layer) }
             if let native = natives[ObjectIdentifier(element)]?.view, native.superview != nil,
@@ -3839,7 +3839,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private func liftListMoves(_ moves: [LoomLazyRowMove]) {
         guard !moves.isEmpty, let token = listMoveBackdrop, let color = appliedTheme.colorOrNil(.token(token)) else { return }
         var seen: [ObjectIdentifier: Set<Value>] = [:]
-        func slide(of layer: CALayer) -> CAAnimation? {
+        func slide(of layer: LoomCALayer) -> CAAnimation? {
             var longest: CAAnimation?
             for key in layer.animationKeys() ?? [] {
                 guard let motion = layer.animation(forKey: key) as? CAPropertyAnimation, motion.keyPath == "position" else { continue }
@@ -3847,7 +3847,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             }
             return longest
         }
-        func lift(_ layer: CALayer) {
+        func lift(_ layer: LoomCALayer) {
             guard let motion = slide(of: layer) else { return }
             let own = layer.backgroundColor?.alpha ?? 0
             if own < 1 {
@@ -3866,7 +3866,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             layer.add(raise, forKey: Self.listMoveRaiseKey)
         }
         func liftTop(_ element: Element) {
-            if let layer = element.renderObject as? CALayer, layer.superlayer != nil {
+            if let layer = element.renderObject as? LoomCALayer, layer.superlayer != nil {
                 lift(layer)
                 return
             }
@@ -3893,13 +3893,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             let height = move.list.rowHeightList[index]
             guard y < scroll.frame.height, y + height > 0 else { continue }
             let displacement = min(max(-height, move.oldY), scroll.frame.height) - y
-            func animateLayer(_ layer: CALayer, by displacement: CGFloat) {
+            func animateLayer(_ layer: LoomCALayer, by displacement: CGFloat) {
                 let position = layer.position
                 renderer.addResidual(layer, from: CGPoint(x: position.x, y: position.y + displacement), to: position,
                                      oldSize: layer.bounds.size, newSize: layer.bounds.size, curve: curve)
             }
             func animate(_ element: Element, hasMovingAncestor: Bool = false) {
-                let layer = element.renderObject as? CALayer
+                let layer = element.renderObject as? LoomCALayer
                 let movesWithLayer = layer?.superlayer != nil
                 if let layer, movesWithLayer {
                     if !hasMovingAncestor { animateLayer(layer, by: displacement) }
@@ -3987,10 +3987,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             l.dropResiduals()
             s.scrollOffset.y = presented
             s.sticksToBottom = presented >= s.maxScrollOffset - 0.5
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             l.apply(offset: s.scrollOffset, contentSize: s.contentSize)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             if abs(exact - presented) > 0.01 {
                 l.addResidual(y: presented - exact, curve: Renderer.compensationCurve, offset: presented)
             }
@@ -4552,10 +4552,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
               listWindowEligible,
               let layer = scroll.renderObject as? ScrollLayer, layer.revealFrom == nil,
               layer.trail == nil, !layer.hasResiduals, layer.glideReach == 0 else { return false }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         return true
     }
 
@@ -4766,7 +4766,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return (scroll, path)
     }
 
-    private func renderGlideScroll(_ e: Element, _ layer: ScrollLayer, host: CALayer, path: [(Element, CGRect)], removed: [Element] = [], asyncText: Bool) {
+    private func renderGlideScroll(_ e: Element, _ layer: ScrollLayer, host: LoomCALayer, path: [(Element, CGRect)], removed: [Element] = [], asyncText: Bool) {
         let controls = renderer.controls.count
         let raised = renderer.scrollRaised.count
         e.touched = true

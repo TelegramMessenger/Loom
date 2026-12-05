@@ -52,10 +52,10 @@ public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
     func redraw(curve: LoomCurve? = nil) {
         guard let theme else { return }
         let scale = max(1, window?.backingScaleFactor ?? layer?.contentsScale ?? 1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer?.cornerRadius = bounds.height / 2
         bar.configure(style, theme: theme, fraction: progress, lineWidth: bounds.height, bounds: bounds, scale: scale, curve: curve, images: nil)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

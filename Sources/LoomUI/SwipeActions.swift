@@ -2,12 +2,12 @@ import LoomPlatform
 import LoomCore
 
 public struct LoomRevealIcon {
-    let layer: CALayer
+    let layer: LoomCALayer
     let size: CGSize
     let verticalOffset: CGFloat
     let setPlaying: (Bool) -> Void
 
-    public init(layer: CALayer, size: CGSize, verticalOffset: CGFloat, setPlaying: @escaping (Bool) -> Void) {
+    public init(layer: LoomCALayer, size: CGSize, verticalOffset: CGFloat, setPlaying: @escaping (Bool) -> Void) {
         self.layer = layer
         self.size = size
         self.verticalOffset = verticalOffset
@@ -408,12 +408,12 @@ struct LoomSwipeOptionLists: Equatable {
 
 final class LoomSwipeButton {
     let option: LoomSwipeOption
-    let slot = CALayer()
-    let background = CALayer()
-    let highlight = CALayer()
-    let iconClip = CALayer()
-    let icon = CALayer()
-    let title = CALayer()
+    let slot = LoomCALayer()
+    let background = LoomCALayer()
+    let highlight = LoomCALayer()
+    let iconClip = LoomCALayer()
+    let icon = LoomCALayer()
+    let title = LoomCALayer()
     let image: CGImage?
     let animatedIcon: LoomRevealIcon?
     let titleSize: CGSize
@@ -520,22 +520,22 @@ struct LoomSwipeFrame {
 }
 
 final class LoomSwipeSession {
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "sublayerTransform": NSNull(), "transform": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "sublayerTransform": NSNull(), "transform": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
     static let frameRate = 120.0
     static let continuationLead = 0.04
 
     weak var element: Element?
-    weak var row: CALayer?
+    weak var row: LoomCALayer?
     let direction: CGFloat
     var optionLists: LoomSwipeOptionLists
     private(set) var options: [LoomSwipeOption]
     private(set) var buttons: [LoomSwipeButton]
     private(set) var metrics: LoomSwipeMetrics
     private let pills: Bool
-    let container = CALayer()
+    let container = LoomCALayer()
     let containerFollowsRow: Bool
     let surfaceFollowsRow: Bool
-    var surface: CALayer?
+    var surface: LoomCALayer?
     var surfaceInset: CGFloat = 0
     let rowSize: CGSize
     let size: CGSize
@@ -552,7 +552,7 @@ final class LoomSwipeSession {
     var closingAfterOptionsUpdate = false
     var completion: (() -> Void)?
     var appliedOrigin: CGPoint = .zero
-    weak var probeLayer: CALayer?
+    weak var probeLayer: LoomCALayer?
     var probeKey = ""
     var applied: [Comp?] = []
     var animated: [Bool] = []
@@ -570,7 +570,7 @@ final class LoomSwipeSession {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: CALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: LoomCALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds
@@ -590,7 +590,7 @@ final class LoomSwipeSession {
         container.actions = LoomSwipeSession.noActions
         container.zPosition = 2
         if let (color, radius, inset) = surface {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.actions = LoomSwipeSession.noActions
             l.anchorPoint = .zero
             l.zPosition = surfaceFollowsRow ? -2 : 0
@@ -761,16 +761,16 @@ final class LoomSwipeSession {
         }
     }
 
-    func emit(_ f: LoomSwipeFrame, rowOrigin: CGPoint, _ put: (CALayer, String, Comp) -> Void) {
+    func emit(_ f: LoomSwipeFrame, rowOrigin: CGPoint, _ put: (LoomCALayer, String, Comp) -> Void) {
         emit(offset: f.offset, strip: f.strip, surfaceOpacity: f.surfaceOpacity, rowOrigin: rowOrigin, button: { f.buttons[$0] }, put)
     }
 
-    func emit(_ m: LoomSwipeMotion, rowOrigin: CGPoint, _ put: (CALayer, String, Comp) -> Void) {
+    func emit(_ m: LoomSwipeMotion, rowOrigin: CGPoint, _ put: (LoomCALayer, String, Comp) -> Void) {
         let h = header(m)
         emit(offset: h.offset, strip: h.strip, surfaceOpacity: h.surfaceOpacity, rowOrigin: rowOrigin, button: { buttonFrame(m, $0, distance: h.distance) }, put)
     }
 
-    func emit(offset: CGFloat, strip: CGRect, surfaceOpacity: CGFloat, rowOrigin: CGPoint, button: (Int) -> LoomSwipeButtonFrame, _ put: (CALayer, String, Comp) -> Void) {
+    func emit(offset: CGFloat, strip: CGRect, surfaceOpacity: CGFloat, rowOrigin: CGPoint, button: (Int) -> LoomSwipeButtonFrame, _ put: (LoomCALayer, String, Comp) -> Void) {
         if let row = row { put(row, "transform", Comp(kind: .translation, a: offset)) }
         let stripOrigin = containerFollowsRow
             ? CGPoint(x: strip.minX - offset, y: strip.minY)
@@ -964,8 +964,8 @@ final class LoomSwipeSession {
     }
 
     struct Target {
-        let layer: CALayer
-        let aliases: [CALayer]
+        let layer: LoomCALayer
+        let aliases: [LoomCALayer]
         let key: String
         let animationKey: String
 
@@ -974,7 +974,7 @@ final class LoomSwipeSession {
             for l in aliases { Target.set(l, key, c) }
         }
 
-        static func set(_ l: CALayer, _ key: String, _ c: Comp) {
+        static func set(_ l: LoomCALayer, _ key: String, _ c: Comp) {
             switch c.kind {
             case .point: l.position = CGPoint(x: c.a, y: c.b)
             case .size: l.bounds = CGRect(x: 0, y: 0, width: c.a, height: c.b)
@@ -1167,8 +1167,8 @@ final class LoomSwipeSession {
         appliedOrigin = origin
         prepareTargets(origin)
         var i = 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         emit(motion, rowOrigin: origin) { _, _, value in
             if i < targets.count {
                 if animated[i] {
@@ -1184,7 +1184,7 @@ final class LoomSwipeSession {
             i += 1
         }
         placeNativeViews(offset: header(motion).offset)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         probeLayer = nil
     }
 
@@ -1200,14 +1200,14 @@ final class LoomSwipeSession {
 
     func dropAnimations() {
         guard animated.contains(true) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for i in animated.indices where animated[i] {
             targets[i].remove()
             animated[i] = false
         }
         placeNativeViews(offset: header(motion).offset)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         probeLayer = nil
     }
 
@@ -1235,8 +1235,8 @@ final class LoomSwipeSession {
         probeLayer = nil
         let start = sim.steps > 0 ? container.convertTime(now, from: nil) : 0
         var timesCache: [[Int]: NSArray] = [:]
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for i in 0..<min(sim.tracks.count, targets.count) {
             let t = targets[i]
             let track = sim.tracks[i]
@@ -1285,7 +1285,7 @@ final class LoomSwipeSession {
             }
             placeNativeViews(offset: offset, animation: animation)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if sim.steps == 0 {
             settled(0)
             return
@@ -1389,7 +1389,7 @@ extension LoomView {
     @discardableResult func beginReveal(_ e: Element, direction: CGFloat) -> Bool {
         if LoomView.isSwipeDrag(e) { return beginSwipeDrag(e, direction: direction) }
         let now = CACurrentMediaTime()
-        let row = e.renderObject as? CALayer
+        let row = e.renderObject as? LoomCALayer
         if let s = revealSession, s.element !== e || s.row !== row {
             revealSession = nil
             closeOther(s, now)
@@ -1406,7 +1406,7 @@ extension LoomView {
             }
         }
         if revealSession == nil {
-            guard let row = e.renderObject as? CALayer, row.superlayer != nil else { return false }
+            guard let row = e.renderObject as? LoomCALayer, row.superlayer != nil else { return false }
             guard case let .record(rec) = e.style.reveal else { return false }
             let lists = LoomSwipeOptionLists(rec)
             let r = lists.options(direction: direction, theme: theme)
@@ -1545,10 +1545,10 @@ extension LoomView {
     }
 
     func finishReveal(_ s: LoomSwipeSession) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         s.detach()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         s.generation += 1
         s.invalidateTimer()
         if revealSession === s { revealSession = nil }
@@ -1594,8 +1594,8 @@ extension LoomView {
         guard b.highlighted != on else { return }
         b.highlighted = on
         let from = LoomPresented.opacity(b.highlight)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         b.highlight.removeAnimation(forKey: "opacity")
         b.highlight.opacity = on ? 1 : 0
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -1606,7 +1606,7 @@ extension LoomView {
             a.timingFunction = CAMediaTimingFunction(name: .easeOut)
             b.highlight.add(a, forKey: "opacity")
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func revealMouseDown(_ p: CGPoint) -> Bool {
@@ -1718,7 +1718,7 @@ extension LoomView {
     }
 
     func syncReveal(_ s: LoomSwipeSession) {
-        guard let e = s.element, let row = s.row, e.renderObject as? CALayer === row, row.superlayer != nil else {
+        guard let e = s.element, let row = s.row, e.renderObject as? LoomCALayer === row, row.superlayer != nil else {
             finishReveal(s)
             return
         }

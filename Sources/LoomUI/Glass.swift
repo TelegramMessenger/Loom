@@ -1,8 +1,8 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomGlassLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct LoomGlassKey: Hashable {
@@ -25,9 +25,9 @@ enum LoomGlassTemplates {
 final class LoomGlass {
     let root = LoomGlassLayer()
     private(set) var key: LoomGlassKey?
-    var sized: [CALayer] = []
-    var rounded: [CALayer] = []
-    var backdrop: CALayer?
+    var sized: [LoomCALayer] = []
+    var rounded: [LoomCALayer] = []
+    var backdrop: LoomCALayer?
     private var size: CGSize = .zero
     private var radius: CGFloat = -1
     var fallback = false
@@ -53,7 +53,7 @@ final class LoomGlass {
             root.borderWidth = 0
             root.backgroundFilters = nil
             let template = CGRect(x: 0, y: 0, width: LoomGlassTemplates.side, height: LoomGlassTemplates.side)
-            func walk(_ l: CALayer) {
+            func walk(_ l: LoomCALayer) {
                 l.delegate = LoomActionlessDelegate.shared
                 if l.frame == template { sized.append(l) }
                 if l.cornerRadius == LoomGlassTemplates.side / 2 { rounded.append(l) }
@@ -134,39 +134,39 @@ final class LoomGlass {
     }
 }
 
-final class LoomRootLayer: CALayer {
+final class LoomRootLayer: LoomCALayer {
     var pinned = Set<ObjectIdentifier>()
 
-    private func isPinned(_ layer: CALayer) -> Bool {
+    private func isPinned(_ layer: LoomCALayer) -> Bool {
         !pinned.isEmpty && pinned.contains(ObjectIdentifier(layer))
     }
 
-    override var sublayers: [CALayer]? {
+    override var sublayers: [LoomCALayer]? {
         get { super.sublayers }
         set { super.sublayers = pinned.isEmpty ? newValue : newValue?.filter { !isPinned($0) } }
     }
 
-    override func addSublayer(_ layer: CALayer) {
+    override func addSublayer(_ layer: LoomCALayer) {
         if isPinned(layer) { return }
         super.addSublayer(layer)
     }
 
-    override func insertSublayer(_ layer: CALayer, at idx: UInt32) {
+    override func insertSublayer(_ layer: LoomCALayer, at idx: UInt32) {
         if isPinned(layer) { return }
         super.insertSublayer(layer, at: idx)
     }
 
-    override func insertSublayer(_ layer: CALayer, above sibling: CALayer?) {
+    override func insertSublayer(_ layer: LoomCALayer, above sibling: LoomCALayer?) {
         if isPinned(layer) { return }
         super.insertSublayer(layer, above: sibling)
     }
 
-    override func insertSublayer(_ layer: CALayer, below sibling: CALayer?) {
+    override func insertSublayer(_ layer: LoomCALayer, below sibling: LoomCALayer?) {
         if isPinned(layer) { return }
         super.insertSublayer(layer, below: sibling)
     }
 
-    override func replaceSublayer(_ old: CALayer, with new: CALayer) {
+    override func replaceSublayer(_ old: LoomCALayer, with new: LoomCALayer) {
         if isPinned(new) {
             old.removeFromSuperlayer()
             return
@@ -175,7 +175,7 @@ final class LoomRootLayer: CALayer {
     }
 }
 
-final class LoomGlassHostLayer: CALayer {}
+final class LoomGlassHostLayer: LoomCALayer {}
 
 final class LoomGlassHostView: NSView {
 }
@@ -190,9 +190,9 @@ final class LoomHostedGlassSlot {
     var size: CGSize = .zero
     var generation = -1
     weak var group: LoomGlassTier?
-    weak var owner: CALayer?
+    weak var owner: LoomCALayer?
     var placed: CGRect = .null
-    var placedLayers: [CALayer] = []
+    var placedLayers: [LoomCALayer] = []
     var pendingPlacement: (work: DispatchWorkItem, heldFrame: CGRect, pressAnchors: [ObjectIdentifier: CGPoint])?
     var refreshPlacement = false
     var pressTransform: CATransform3D?
@@ -211,7 +211,7 @@ final class LoomHostedGlassSlot {
         return host
     }
 
-    var layer: CALayer? { standaloneHost?.layer }
+    var layer: LoomCALayer? { standaloneHost?.layer }
 }
 
 extension Renderer {
@@ -315,8 +315,8 @@ extension Renderer {
         guard let view = hostView, let root = view.layer as? LoomRootLayer else { return }
         let size = l.bounds.size
         let v = slot.backdrop
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if let old = replaced, let tier = old.group { replaceBlendingGlass(old, with: slot, in: tier) }
         let tier = slot.group?.owner?.blends == true ? slot.group : enclosingPooledGlassGroup(e, l, v).flatMap { joinGlassGroup(slot, $0, owner: l) }
         if let tier {
@@ -330,14 +330,14 @@ extension Renderer {
             }
             slot.size = size
             if !blends { placeGlassMember(slot, in: tier) }
-            CATransaction.commit()
+            LoomCATransaction.commit()
             return
         }
         if let g = slot.group { leaveGlassGroup(slot, from: g) }
         slot.owner = l
         let host = slot.host
         guard let hl = slot.layer else {
-            CATransaction.commit()
+            LoomCATransaction.commit()
             return
         }
         if slot.glass.view.superview !== host { host.addSubview(slot.glass.view) }
@@ -361,14 +361,14 @@ extension Renderer {
             slot.generation = themeGeneration
         }
         if case let .record(r) = e.style.mask, let name = r["image"]?.text, let image = theme.images?(name) {
-            let mask = hl.mask ?? CALayer()
+            let mask = hl.mask ?? LoomCALayer()
             mask.frame = CGRect(origin: .zero, size: size)
             mask.contents = image
             if hl.mask !== mask { hl.mask = mask }
         } else if hl.mask != nil {
             hl.mask = nil
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func recycleHostedGlass(_ slot: LoomHostedGlassSlot) {
@@ -540,10 +540,10 @@ extension Renderer {
                     continue
                 }
                 guard e.rendered, !hostedGlassNear(l, e, visible, margin: Renderer.hostedGlassKeep) else { continue }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 parkHostedGlass(l, e)
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
         }
         guard parkedHostedGlass.count > 0, let layers = parkedHostedGlass.keyEnumerator().allObjects as? [LoomLayer] else { return }
@@ -554,10 +554,10 @@ extension Renderer {
             }
             guard e.rendered, hostedGlassNear(l, e, visible, margin: Renderer.hostedGlassAttach) else { continue }
             parkedHostedGlass.removeObject(forKey: l)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             applyGlass(l, e)
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
     }
 

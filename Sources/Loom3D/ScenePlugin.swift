@@ -131,7 +131,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var config = Config()
     var configValue: Value = .null
     var renderer: SceneRenderer?
-    var fallback: CATextLayer?
+    var fallback: LoomCATextLayer?
     var triedMetal = false
     var stopFrames: (() -> Void)?
     var handlers: Set<String> = []
@@ -184,7 +184,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var placements: [ObjectIdentifier: PanelPlacement] = [:]
     var panelTextures: [ObjectIdentifier: PanelTexture] = [:]
     var panelRastersDeferred = false
-    var backdrop: CALayer?
+    var backdrop: LoomCALayer?
     var panelsBehind = false
     public var needs: LoomPluginNeeds { usesPanels ? [.transforms, .hitMapping] : [] }
     public var transformOrder: Int { 200 }
@@ -497,14 +497,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func attachLayer(_ c: Element) {
-        guard let host = c.renderObject as? CALayer else { return }
+        guard let host = c.renderObject as? LoomCALayer else { return }
         if !triedMetal {
             triedMetal = true
             renderer = Loom3D.headless ? nil : SceneRenderer()
             stats.metal = renderer != nil
             if renderer != nil { enterLive() }
             if renderer == nil && !Loom3D.headless {
-                let t = CATextLayer()
+                let t = LoomCATextLayer()
                 t.string = "3D needs Metal"
                 t.fontSize = 13
                 t.alignmentMode = .center
@@ -513,21 +513,21 @@ public final class LoomScenePlugin: LoomViewPlugin {
                 fallback = t
             }
         }
-        let layer: CALayer? = renderer?.layer ?? fallback
+        let layer: LoomCALayer? = renderer?.layer ?? fallback
         guard let l = layer else { return }
         if l.superlayer !== host {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             host.addSublayer(l)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             needsDraw = true
         }
         let frame = l === fallback ? CGRect(x: 0, y: max(0, host.bounds.height / 2 - 9), width: host.bounds.width, height: 18) : host.bounds
         if l.frame != frame {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             l.frame = frame
-            CATransaction.commit()
+            LoomCATransaction.commit()
             needsDraw = true
         }
     }
@@ -1107,7 +1107,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard stats.draws > draws, let source = CIImage(mtlTexture: texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()]) else { return nil }
         let upright = source.transformed(by: CGAffineTransform(scaleX: 1, y: -1))
         guard let image = CIContext(mtlDevice: renderer.metal.device).createCGImage(upright, from: upright.extent) else { return nil }
-        let still = CALayer()
+        let still = LoomCALayer()
         still.frame = renderer.layer.frame
         still.contents = image
         parent.insertSublayer(still, above: renderer.layer)
@@ -1286,7 +1286,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     public func waitForGPU() { renderer?.waitIdle(); stats.gpuMs = renderer?.lastGPUMs ?? 0 }
 
     func local(_ p: CGPoint, _ view: LoomView) -> CGPoint? {
-        guard let c = container, let l = c.renderObject as? CALayer else { return nil }
+        guard let c = container, let l = c.renderObject as? LoomCALayer else { return nil }
         let q = l.convert(p, from: view.contentLayer)
         guard l.bounds.contains(q) else { return nil }
         return CGPoint(x: q.x - l.bounds.minX, y: q.y - l.bounds.minY)

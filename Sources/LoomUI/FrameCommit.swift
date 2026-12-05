@@ -36,10 +36,10 @@ enum LoomFrameCommit {
             if refreshingShaders { refreshesShaders = true }
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         action()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if refreshingShaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
     }
 
@@ -72,10 +72,10 @@ enum LoomFrameCommit {
             step()
             return
         }
-        CATransaction.begin()
+        LoomCATransaction.begin()
         drain()
         step()
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     static func tick(active: Bool, _ step: () -> Void) {
@@ -89,9 +89,9 @@ enum LoomFrameCommit {
 
     private static func drainOwnTransaction() {
         guard hasPending else { return }
-        CATransaction.begin()
+        LoomCATransaction.begin()
         drain()
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private static func drain() {
@@ -110,10 +110,10 @@ enum LoomFrameCommit {
         swap(&taken, &deliveries)
         let shaders = refreshesShaders
         refreshesShaders = false
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for a in taken { a() }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if shaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
     }
 }
@@ -123,7 +123,7 @@ enum LoomRetiredContents {
     private static var hopScheduled = false
     private static let queue = DispatchQueue(label: "loom.retired-contents", qos: .userInteractive)
 
-    static func retire(_ layer: CALayer) {
+    static func retire(_ layer: LoomCALayer) {
         guard LoomFrameCommit.defers, let old = layer.contents else { return }
         retired.append(old)
     }

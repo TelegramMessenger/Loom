@@ -49,11 +49,11 @@ extension Renderer {
         guard let t = t else { return }
         func visit(_ e: Element) {
             if e.style.hasStateContent, Renderer.stateTarget(e) === t, let l = e.renderObject as? LoomLayer {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 prepareState(l, e)
                 l.configure(e, theme: theme)
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
             e.children.forEach(visit)
         }

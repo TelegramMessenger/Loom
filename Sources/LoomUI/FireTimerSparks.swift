@@ -14,7 +14,7 @@ final class FireTimerSparks {
         }
     }
 
-    let layer = CALayer()
+    let layer = LoomCALayer()
     private(set) var particles: [Particle] = []
     private var previousTime: CFTimeInterval?
     private var birthRemainder: Double = 0

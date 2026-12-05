@@ -16,17 +16,17 @@ final class LoomLensRuntime {
         return type
     }()
 
-    private let layerTypes: [String: CALayer.Type]
+    private let layerTypes: [String: LoomCALayer.Type]
     private let effectTypes: [String: NSObject.Type]
     private let filterClass: NSObjectProtocol
     private let filterSelector = NSSelectorFromString("filterWithName:")
 
     private init?() {
         guard let portalType = Self.portalType else { return nil }
-        var layerTypes: [String: CALayer.Type] = ["CAPortalLayer": portalType]
+        var layerTypes: [String: LoomCALayer.Type] = ["CAPortalLayer": portalType]
         var effectTypes: [String: NSObject.Type] = [:]
         for name in ["CABackdropLayer", "CASDFLayer", "CASDFElementLayer"] {
-            guard let type = NSClassFromString(name) as? CALayer.Type else { return nil }
+            guard let type = NSClassFromString(name) as? LoomCALayer.Type else { return nil }
             layerTypes[name] = type
         }
         for name in ["CASDFOutputEffect", "CASDFGlassDisplacementEffect", "CASDFKeyFillHighlightEffect"] {
@@ -89,7 +89,7 @@ final class LoomLensRuntime {
         return true
     }
 
-    func layer(_ name: String) -> CALayer {
+    func layer(_ name: String) -> LoomCALayer {
         let layer = layerTypes[name]!.init()
         layer.anchorPoint = .zero
         layer.masksToBounds = false
@@ -109,7 +109,7 @@ final class LoomLensRuntime {
         return filter
     }
 
-    func shape(effect: NSObject, name: String) -> CALayer {
+    func shape(effect: NSObject, name: String) -> LoomCALayer {
         let field = layer("CASDFLayer")
         field.name = name
         field.frame = .zero
@@ -137,7 +137,7 @@ enum LoomLensAnimation {
         }
     }
 
-    func update(_ layer: CALayer, key: String, value: Any) {
+    func update(_ layer: LoomCALayer, key: String, value: Any) {
         if let current = layer.value(forKeyPath: key) as? NSObject, let next = value as? NSObject, current.isEqual(next) {
             if case .immediate = self { layer.removeAnimation(forKey: key) }
             return
@@ -170,23 +170,23 @@ enum LoomLensAnimation {
         layer.add(animation, forKey: key)
     }
 
-    func frame(_ layer: CALayer, _ frame: CGRect, boundsOrigin: CGPoint = .zero) {
+    func frame(_ layer: LoomCALayer, _ frame: CGRect, boundsOrigin: CGPoint = .zero) {
         update(layer, key: "position", value: NSValue(point: frame.origin))
         update(layer, key: "bounds", value: NSValue(rect: CGRect(origin: boundsOrigin, size: frame.size)))
     }
 }
 
 struct LoomLensSource {
-    let layer: CALayer
+    let layer: LoomCALayer
     let frame: CGRect
     let bounds: CGRect
     let magnificationCenter: CGPoint
 }
 
 final class LoomLensPortal {
-    let layer: CALayer
+    let layer: LoomCALayer
 
-    init(source: CALayer, runtime: LoomLensRuntime) {
+    init(source: LoomCALayer, runtime: LoomLensRuntime) {
         layer = runtime.layer("CAPortalLayer")
         layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         layer.setValue(source, forKey: "sourceLayer")
@@ -202,9 +202,9 @@ final class LoomLensPortal {
 }
 
 final class LoomLensRestingBackdrop {
-    let layer = CALayer()
-    private let backdrop: CALayer
-    private let tint = CALayer()
+    let layer = LoomCALayer()
+    private let backdrop: LoomCALayer
+    private let tint = LoomCALayer()
 
     init?(runtime: LoomLensRuntime) {
         guard let blur = runtime.makeFilter("gaussianBlur", inputs: ["inputRadius", "inputNormalizeEdges"]) else { return nil }
@@ -272,18 +272,18 @@ final class LoomLensSurface {
         "inputEdgeStart", "inputEdgeEnd", "inputEdgeOpacityStart", "inputEdgeOpacityEnd",
     ]
 
-    let backdrop: CALayer
-    let surface = CALayer()
-    let unlensedContent = CALayer()
-    private let background: CALayer
-    private let content = CALayer()
-    private let foreground: CALayer
-    private let highlight: CALayer
-    private let contentMask = CAShapeLayer()
-    private let backdropField: CALayer
-    private let backgroundField: CALayer
-    private let contentField: CALayer
-    private let foregroundField: CALayer
+    let backdrop: LoomCALayer
+    let surface = LoomCALayer()
+    let unlensedContent = LoomCALayer()
+    private let background: LoomCALayer
+    private let content = LoomCALayer()
+    private let foreground: LoomCALayer
+    private let highlight: LoomCALayer
+    private let contentMask = LoomCAShapeLayer()
+    private let backdropField: LoomCALayer
+    private let backgroundField: LoomCALayer
+    private let contentField: LoomCALayer
+    private let foregroundField: LoomCALayer
     private let runtime: LoomLensRuntime
     private var portals: [ObjectIdentifier: LoomLensPortal] = [:]
     private var unlensedPortals: [ObjectIdentifier: LoomLensPortal] = [:]
@@ -504,7 +504,7 @@ final class LoomLensLayers {
     private let contentClip = LoomLensLayers.plain()
     private let unlensed = LoomLensLayers.plain()
     private let surfaceHost = LoomLensLayers.plain()
-    private let contentMask = CAShapeLayer()
+    private let contentMask = LoomCAShapeLayer()
     private let runtime: LoomLensRuntime
     private var state: State?
     private(set) var surface: LoomLensSurface?
@@ -512,8 +512,8 @@ final class LoomLensLayers {
     private var cleanup: DispatchWorkItem?
     private var generation = 0
 
-    static func plain() -> CALayer {
-        let l = CALayer()
+    static func plain() -> LoomCALayer {
+        let l = LoomCALayer()
         l.anchorPoint = .zero
         l.masksToBounds = false
         l.delegate = LoomActionlessDelegate.shared
@@ -539,12 +539,12 @@ final class LoomLensLayers {
     var currentProgress: CGFloat? { state?.progress }
 
     func layoutHost(_ bounds: CGRect) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         root.frame = bounds
         content.frame = bounds
         contentClip.frame = bounds
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: CGColor?, sources: [LoomLensSource]) {
@@ -560,8 +560,8 @@ final class LoomLensLayers {
         generation += 1
         cleanup?.cancel()
         cleanup = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for l in [contentClip, unlensed] { l.frame = bounds }
         let renderBounds = bounds.union(next.frame).insetBy(dx: -LoomLensSurface.renderOutset, dy: -LoomLensSurface.renderOutset)
         for l in [backdropHost, surfaceHost] {
@@ -597,7 +597,7 @@ final class LoomLensLayers {
             surface.update(frame: next.frame, progress: next.progress, canvasSize: next.size, sources: sources, scale: next.scale, animation: animation)
             animation.update(contentMask, key: "path", value: maskPath(frame: next.frame))
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if next.progress == 0 {
             if animation.duration > 0, surface != nil {
                 let generation = self.generation
@@ -631,12 +631,12 @@ final class LoomLensLayers {
     }
 
     private func removeSurface() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         contentMask.removeAllAnimations()
         surface?.remove()
         surface = nil
         cleanup = nil
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

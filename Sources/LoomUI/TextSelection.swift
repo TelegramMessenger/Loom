@@ -267,9 +267,9 @@ extension LoomView {
         textSelection.element = range.location == NSNotFound ? nil : e
         textSelection.range = textSelection.element == nil ? NSRange(location: NSNotFound, length: 0) : range
         renderer.selectionHolder = textSelection.element
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
         if let previous = previous, previous !== textSelection.element {
             (previous.renderObject as? TextLayer)?.selection = nil
         }

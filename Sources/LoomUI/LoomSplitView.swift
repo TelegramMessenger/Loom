@@ -578,7 +578,7 @@ public final class LoomSplitView: NSView {
         }
     }
 
-    private func animateSidebarPosition(_ layer: CALayer, from previous: CGPoint) {
+    private func animateSidebarPosition(_ layer: LoomCALayer, from previous: CGPoint) {
         guard layer.position != previous else {
             layer.removeAnimation(forKey: "loomSidebarSide")
             return

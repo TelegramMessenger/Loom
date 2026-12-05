@@ -2,14 +2,14 @@ import LoomPlatform
 import LoomCore
 
 final class ChartLegendLayer: LoomLayer {
-    private final class ChipLayer: CALayer {
-        let sheen = CAGradientLayer()
-        let label = CALayer()
+    private final class ChipLayer: LoomCALayer {
+        let sheen = LoomCAGradientLayer()
+        let label = LoomCALayer()
 
         override init() {
             super.init()
             delegate = LoomActionlessDelegate.shared
-            for l in [sheen, label] as [CALayer] { l.delegate = LoomActionlessDelegate.shared }
+            for l in [sheen, label] as [LoomCALayer] { l.delegate = LoomActionlessDelegate.shared }
             masksToBounds = true
             sheen.startPoint = CGPoint(x: 0.5, y: 0)
             sheen.endPoint = CGPoint(x: 0.5, y: 1)
@@ -101,9 +101,9 @@ final class ChartLegendLayer: LoomLayer {
     }
 
     private func renderNow() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
 
         guard series.count > 1, bounds.width > 1 else {
             chipFrames = []

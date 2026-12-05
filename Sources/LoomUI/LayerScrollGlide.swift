@@ -16,7 +16,7 @@ extension LoomLayerScrolling {
 public struct LoomGlidePath {
     public let times: [CFTimeInterval]
     public let offsets: [CGFloat]
-    public let content: CALayer
+    public let content: LoomCALayer
 }
 
 extension ScrollLayer {
@@ -454,7 +454,7 @@ extension LoomView {
 
     func glideRowStats(_ scroll: Element, shown: CGFloat) -> String {
         var rows = 0, unrealized = 0, noLayer = 0, unpaintedFlatRows = 0
-        func hasRowContent(_ layer: CALayer) -> Bool {
+        func hasRowContent(_ layer: LoomCALayer) -> Bool {
             guard !layer.isHidden, layer.opacity > 0 else { return false }
             guard layer is FlatLayer, layer.contents == nil, (layer.backgroundColor?.alpha ?? 0) == 0 else { return true }
             return layer.sublayers?.contains(where: hasRowContent) == true

@@ -163,14 +163,14 @@ final class LoomSelectionLens {
 
     private struct Request {
         let selection: CGRect?
-        let sources: [CALayer]
+        let sources: [LoomCALayer]
     }
 
     private(set) var layers: LoomLensLayers?
     var now: () -> CFTimeInterval = { CACurrentMediaTime() }
     var schedule: (TimeInterval, DispatchWorkItem) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
-    private unowned let host: CALayer
-    private unowned let selection: CALayer
+    private unowned let host: LoomCALayer
+    private unowned let selection: LoomCALayer
     private var requestedMode: Bool?
     private var request: Request?
     private var liftStartedAt: CFTimeInterval?
@@ -179,7 +179,7 @@ final class LoomSelectionLens {
     private var drop: DispatchWorkItem?
     var scale: CGFloat = 2
 
-    init(host: CALayer, selection: CALayer) {
+    init(host: LoomCALayer, selection: LoomCALayer) {
         self.host = host
         self.selection = selection
     }
@@ -189,19 +189,19 @@ final class LoomSelectionLens {
         drop?.cancel()
     }
 
-    var contentLayer: CALayer? { layers?.content }
+    var contentLayer: LoomCALayer? { layers?.content }
     var liftsOnPress: Bool { layers != nil && !Self.reduceMotion() }
     var isLifted: Bool { liftStartedAt != nil }
     var hasPending: Bool { travel != nil || drop != nil }
 
     @discardableResult
-    func updateMode(content: [CALayer]) -> Bool {
+    func updateMode(content: [LoomCALayer]) -> Bool {
         let enabled = LoomLensRuntime.shared != nil && LoomSegmentsLens.enabled()
         guard requestedMode != enabled else { return false }
         requestedMode = enabled
         settle()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if let layers {
             layers.reset()
             for l in content { host.insertSublayer(l, below: layers.root) }
@@ -217,11 +217,11 @@ final class LoomSelectionLens {
         }
         selection.removeAnimation(forKey: "opacity")
         selection.opacity = layers == nil ? 1 : 0
-        CATransaction.commit()
+        LoomCATransaction.commit()
         return true
     }
 
-    func update(selection frame: CGRect?, lifted: Bool, sources: [CALayer], transition: LoomSegmentsTransition) {
+    func update(selection frame: CGRect?, lifted: Bool, sources: [LoomCALayer], transition: LoomSegmentsTransition) {
         request = Request(selection: frame, sources: sources)
         let opacity: Float = layers == nil ? 1 : 0
         if selection.opacity != opacity {
@@ -327,7 +327,7 @@ final class SegmentsLayer: LoomLayer {
             icon.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         }
 
-        static func pop(_ layer: CALayer, from: Float, to: Float, duration: CFTimeInterval) {
+        static func pop(_ layer: LoomCALayer, from: Float, to: Float, duration: CFTimeInterval) {
             let alpha = CABasicAnimation(keyPath: "opacity")
             alpha.fromValue = from
             alpha.toValue = to
@@ -358,14 +358,14 @@ final class SegmentsLayer: LoomLayer {
                 icon.removeFromSuperlayer()
                 return
             }
-            CATransaction.begin()
-            CATransaction.setCompletionBlock {
+            LoomCATransaction.begin()
+            LoomCATransaction.setCompletionBlock {
                 icon.contents = nil
                 icon.removeFromSuperlayer()
             }
             Accessory.pop(icon, from: 1, to: 0, duration: 0.25)
             icon.opacity = 0
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
 
         deinit {
@@ -379,7 +379,7 @@ final class SegmentsLayer: LoomLayer {
     private var textSizes: [CGSize] = []
     private let viewport = LoomLensLayers.plain()
     private let selection = LoomLensLayers.plain()
-    private var labels: [CALayer] = []
+    private var labels: [LoomCALayer] = []
     private var labelSizes: [CGSize] = []
     private var titles: [String] = []
     private var rendered: [(UInt64, CGColor, CGFloat)?] = []
@@ -424,8 +424,8 @@ final class SegmentsLayer: LoomLayer {
         let natural = compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
         return bounds.height > 0 ? min(natural, bounds.height) : natural
     }
-    var labelLayers: [CALayer] { labels }
-    var selectionLayer: CALayer { selection }
+    var labelLayers: [LoomCALayer] { labels }
+    var selectionLayer: LoomCALayer { selection }
     var isTracking: Bool { tracking != nil }
 
     func reset() {
@@ -487,8 +487,8 @@ final class SegmentsLayer: LoomLayer {
         compact = s.compact
         overlapping = s.overlapping
         lens.scale = contentsScale
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         selection.cornerRadius = (controlHeight - LoomSegmentsGeometry.lensInset * 2) / 2
         if selection.backgroundColor != tint { selection.backgroundColor = tint }
         if titlesChanged || iconsChanged || compactChanged || textColor != color || labels.count != (box?.boxes.count ?? labels.count) {
@@ -520,7 +520,7 @@ final class SegmentsLayer: LoomLayer {
                 target.contents = TextRasterizer.draw(b, color: color, size: b.size, scale: contentsScale, inset: Insets(), align: .start, space: rasterSpace)
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if !iconNames.isEmpty {
             for (i, accessory) in accessories.enumerated() {
                 if let accessory, accessory.scale != contentsScale, i < iconNames.count { loadIcon(iconNames[i], into: accessory) }
@@ -592,10 +592,10 @@ final class SegmentsLayer: LoomLayer {
             LoomFrameCommit.perform { [weak accessory] in
                 guard let accessory, accessory.generation == generation else { return }
                 let appears = accessory.icon.contents == nil && image != nil && accessory.animatesIn
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 accessory.icon.contents = image
-                CATransaction.commit()
+                LoomCATransaction.commit()
                 if appears { Accessory.pop(accessory.icon, from: 0, to: 1, duration: 0.2) }
             }
         }
@@ -658,8 +658,8 @@ final class SegmentsLayer: LoomLayer {
         let size = bounds.size
         if lens.updateMode(content: labels) { lifted = false }
         let maximumOffset = maximumScrollOffset
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if viewportWidth != size.width, let selectedIndex { revealSegment(at: selectedIndex) }
         viewportWidth = size.width
         scrollOffset = min(max(0, scrollOffset), maximumOffset)
@@ -688,11 +688,11 @@ final class SegmentsLayer: LoomLayer {
         } else {
             selection.isHidden = true
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         lens.update(selection: frame, lifted: lifted, sources: labels, transition: transition)
     }
 
-    private func move(_ l: CALayer, to frame: CGRect, transition: LoomSegmentsTransition) {
+    private func move(_ l: LoomCALayer, to frame: CGRect, transition: LoomSegmentsTransition) {
         let fromOrigin = l.animation(forKey: "position") != nil ? LoomPresented.position(l) : l.position
         let fromBounds = l.animation(forKey: "bounds") != nil || l.animation(forKey: "bounds.size.height") != nil ? LoomPresented.bounds(l) : l.bounds
         let toBounds = CGRect(origin: .zero, size: frame.size)

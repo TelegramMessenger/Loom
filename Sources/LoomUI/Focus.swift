@@ -73,8 +73,8 @@ extension LoomView {
             let s = absoluteFrame(scroll)
             if f.minY < s.minY { self.scroll(scroll, by: f.minY - s.minY - 8) } else if f.maxY > s.maxY { self.scroll(scroll, by: f.maxY - s.maxY + 8) }
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let f = absoluteFrame(e).insetBy(dx: -3, dy: -3)
         focusRing.frame = f
         focusRing.cornerRadius = max(4, min(e.style.cornerRadius + 3, f.height / 2))
@@ -82,7 +82,7 @@ extension LoomView {
         focusRing.isHidden = false
         if focusRing.superlayer == nil { content.addSublayer(focusRing) }
         focusRing.zPosition = 1000
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     public func routeGameKey(_ event: NSEvent, down: Bool) {

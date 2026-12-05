@@ -79,7 +79,7 @@ struct LoomNativeMotion {
         return nil
     }
 
-    static func scaled(_ scale: CGFloat, in layer: CALayer, pivot: CGPoint? = nil) -> CATransform3D {
+    static func scaled(_ scale: CGFloat, in layer: LoomCALayer, pivot: CGPoint? = nil) -> CATransform3D {
         let size = layer.bounds.size
         let cx = pivot.map { $0.x - size.width * layer.anchorPoint.x } ?? size.width * (0.5 - layer.anchorPoint.x)
         let cy = pivot.map { $0.y - size.height * layer.anchorPoint.y } ?? size.height * (0.5 - layer.anchorPoint.y)
@@ -195,10 +195,10 @@ struct LoomNativeMotion {
             }
             let position = LoomPresented.position(layer)
             let bounds = LoomPresented.bounds(layer)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             view.frame = frame
-            CATransaction.commit()
+            LoomCATransaction.commit()
             layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
             layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         case let .timing(name):
@@ -225,8 +225,8 @@ struct LoomNativeMotion {
         let (kind, duration, timing) = Renderer.motion(exit, owner: owner)
         let (name, scale) = Renderer.scaled(kind)
         let slide = LoomSlide(name)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak view] in
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock { [weak view] in
             guard let view else { return }
             if !live(view) { view.removeFromSuperview() }
             view.layer?.removeAnimation(forKey: "loom.retire")
@@ -262,6 +262,6 @@ struct LoomNativeMotion {
             shrink.isRemovedOnCompletion = false
             layer.add(shrink, forKey: "loom.retireScale")
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }

@@ -9,8 +9,8 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         init(element: Element) { self.element = element }
     }
 
-    final class Placeholder: CALayer {
-        override func action(forKey event: String) -> CAAction? {
+    final class Placeholder: LoomCALayer {
+        override func action(forKey event: String) -> LoomCAAction? {
             NSNull()
         }
     }
@@ -32,13 +32,13 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
     static func make(_ done: @escaping (LoomCaptureMask) -> Void) {
         queue.addOperation {
             guard #available(macOS 10.15, *), let sample = opaqueSample else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             let mask = LoomCaptureMask()
             mask.preventsCapture = true
             mask.videoGravity = .resize
             if let timebase = stoppedTimebase { mask.controlTimebase = timebase }
-            CATransaction.commit()
+            LoomCATransaction.commit()
             if #available(macOS 14.0, *) {
                 mask.sampleBufferRenderer.enqueue(sample)
             } else {
@@ -52,16 +52,16 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         queue.waitUntilAllOperationsAreFinished()
     }
 
-    static func request(on layer: CALayer) -> Request? {
+    static func request(on layer: LoomCALayer) -> Request? {
         objc_getAssociatedObject(layer, &requestKey) as? Request
     }
 
-    static func setRequest(_ request: Request?, on layer: CALayer) {
+    static func setRequest(_ request: Request?, on layer: LoomCALayer) {
         if request == nil, objc_getAssociatedObject(layer, &requestKey) == nil { return }
         objc_setAssociatedObject(layer, &requestKey, request, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    override func action(forKey event: String) -> CAAction? {
+    override func action(forKey event: String) -> LoomCAAction? {
         NSNull()
     }
 

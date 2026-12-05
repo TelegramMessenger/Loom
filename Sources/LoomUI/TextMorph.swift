@@ -311,7 +311,7 @@ final class TextMorph {
     static let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
     static let easeOut = CAMediaTimingFunction(name: .easeOut)
 
-    let container: CALayer
+    let container: LoomCALayer
     let target: UInt64
     let size: CGSize
     let total: Double
@@ -338,7 +338,7 @@ final class TextMorph {
         var lines = 0
     }
 
-    private init(container: CALayer, target: UInt64, size: CGSize, total: Double, counts: Counts) {
+    private init(container: LoomCALayer, target: UInt64, size: CGSize, total: Double, counts: Counts) {
         self.container = container
         self.target = target
         self.size = size
@@ -397,7 +397,7 @@ final class TextMorph {
         return max(0, min(pixels, Int((((bottom + top) / 2) * scale).rounded())))
     }
 
-    private static func moveLayer(_ l: CALayer, from: CGPoint, duration: Double, curve: LoomCurve?) {
+    private static func moveLayer(_ l: LoomCALayer, from: CGPoint, duration: Double, curve: LoomCurve?) {
         guard from != l.position else { return }
         let anim: CAAnimation
         if let curve {
@@ -413,7 +413,7 @@ final class TextMorph {
         l.add(anim, forKey: "morph.position")
     }
 
-    private static func layers(_ bounds: CGRect, scale: CGFloat) -> (container: CALayer, outgoing: CALayer, moving: CALayer, incoming: CALayer) {
+    private static func layers(_ bounds: CGRect, scale: CGFloat) -> (container: LoomCALayer, outgoing: LoomCALayer, moving: LoomCALayer, incoming: LoomCALayer) {
         let container = LetterLayer()
         container.frame = bounds
         container.contentsScale = scale
@@ -435,7 +435,7 @@ final class TextMorph {
         return group
     }
 
-    private static func fade(_ l: CALayer, from: Float, to: Float, duration d: Double, delay: Double = 0) {
+    private static func fade(_ l: LoomCALayer, from: Float, to: Float, duration d: Double, delay: Double = 0) {
         l.opacity = to
         let o = CABasicAnimation(keyPath: "opacity")
         o.fromValue = from
@@ -445,7 +445,7 @@ final class TextMorph {
         l.add(delayed(o, delay), forKey: "morph.opacity")
     }
 
-    private static func transform(_ l: CALayer, from: CATransform3D, to: CATransform3D, duration d: Double, delay: Double = 0) {
+    private static func transform(_ l: LoomCALayer, from: CATransform3D, to: CATransform3D, duration d: Double, delay: Double = 0) {
         l.transform = to
         let t = CABasicAnimation(keyPath: "transform")
         t.fromValue = NSValue(caTransform3D: from)
@@ -455,7 +455,7 @@ final class TextMorph {
         l.add(delayed(t, delay), forKey: "morph.transform")
     }
 
-    private static func blur(_ l: CALayer, from: CGFloat, to: CGFloat, duration: Double) {
+    private static func blur(_ l: LoomCALayer, from: CGFloat, to: CGFloat, duration: Double) {
         l.filters = [LoomBlur.filter(to)]
         l.add(LoomBlur.basic(from: from, to: to, duration: duration, timing: easeOut), forKey: LoomBlur.animationKey)
     }
@@ -485,7 +485,7 @@ final class TextMorph {
         let step = lines > 1 ? min(0.025, fades * 0.4 / Double(lines - 1)) : 0
         let (container, outgoing, moving, incoming) = layers(new.bounds, scale: scale)
 
-        func glyph(_ atlas: LoomGlyphAtlas, _ g: LoomGlyphAtlas.Glyph, _ into: CALayer) -> CALayer {
+        func glyph(_ atlas: LoomGlyphAtlas, _ g: LoomGlyphAtlas.Glyph, _ into: LoomCALayer) -> LoomCALayer {
             let l = LetterLayer()
             l.contents = atlas.image
             l.contentsScale = scale
@@ -494,7 +494,7 @@ final class TextMorph {
             into.addSublayer(l)
             return l
         }
-        func fills(_ side: Side, _ atlas: LoomGlyphAtlas, _ list: [(rect: CGRect, color: CGColor)], _ into: CALayer, shift: CGPoint = .zero, leaving: Bool) {
+        func fills(_ side: Side, _ atlas: LoomGlyphAtlas, _ list: [(rect: CGRect, color: CGColor)], _ into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
             guard side.box.key.host != nil else { return }
             for fill in list {
                 let l = LetterLayer()
@@ -508,7 +508,7 @@ final class TextMorph {
                 }
             }
         }
-        func move(_ l: CALayer, from: CGPoint) {
+        func move(_ l: LoomCALayer, from: CGPoint) {
             moveLayer(l, from: from, duration: duration, curve: curve)
         }
 
@@ -938,7 +938,7 @@ final class TextMorph {
         let baseLine = editMinLine <= editMaxLine ? editMinLine : 0
         let step = editLines > 1 ? min(0.025, fades * 0.4 / Double(editLines - 1)) : 0
 
-        func glyph(_ atlas: LoomGlyphAtlas, _ g: LoomGlyphAtlas.Glyph, _ into: CALayer) -> CALayer {
+        func glyph(_ atlas: LoomGlyphAtlas, _ g: LoomGlyphAtlas.Glyph, _ into: LoomCALayer) -> LoomCALayer {
             let l = LetterLayer()
             l.contents = atlas.image
             l.contentsScale = scale
@@ -948,7 +948,7 @@ final class TextMorph {
             return l
         }
 
-        func clippedFills(_ list: [(rect: CGRect, color: CGColor)], at: CGPoint, clips: [CGRect], into: CALayer, shift: CGPoint = .zero, leaving: Bool) {
+        func clippedFills(_ list: [(rect: CGRect, color: CGColor)], at: CGPoint, clips: [CGRect], into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
             guard !list.isEmpty, !clips.isEmpty else { return }
             for fill in list {
                 let shifted = fill.rect.offsetBy(dx: at.x + shift.x, dy: at.y + shift.y)
@@ -1075,7 +1075,7 @@ final class TextMorph {
 
         let (container, outgoing, moving, incoming) = layers(new.bounds, scale: scale)
 
-        func band(_ image: CGImage, _ r: (top: Int, bottom: Int), _ into: CALayer, _ offset: CGPoint) -> CALayer {
+        func band(_ image: CGImage, _ r: (top: Int, bottom: Int), _ into: LoomCALayer, _ offset: CGPoint) -> LoomCALayer {
             let l = LetterLayer()
             l.contents = image
             l.contentsScale = scale

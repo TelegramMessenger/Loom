@@ -90,7 +90,7 @@ public final class LoomCodeFieldView: NSView {
     private(set) var digits: [Int?] = []
     var focusedCell: Int?
     private(set) var locked = false
-    var cells: [CALayer] = []
+    var cells: [LoomCALayer] = []
     private var texts: [LoomTimeTextLayer?] = []
     var axCells: [LoomCodeCellElement] = []
 
@@ -113,8 +113,8 @@ public final class LoomCodeFieldView: NSView {
     private var scale: CGFloat { window?.backingScaleFactor ?? layer?.contentsScale ?? 2 }
 
     func configure(count: Int, locked: Bool, code: String, animated: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if count != digits.count {
             rebuild(count)
             layoutCells()
@@ -124,7 +124,7 @@ public final class LoomCodeFieldView: NSView {
             restyle()
         }
         if code != self.code { apply(code: code, animated: animated) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func rebuild(_ count: Int) {
@@ -133,7 +133,7 @@ public final class LoomCodeFieldView: NSView {
             texts.removeLast()
         }
         while cells.count < count {
-            let cell = CALayer()
+            let cell = LoomCALayer()
             cell.anchorPoint = .zero
             cell.cornerRadius = 10
             if #available(macOS 10.15, *) { cell.cornerCurve = .continuous }
@@ -161,8 +161,8 @@ public final class LoomCodeFieldView: NSView {
     }
 
     func restyle() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let focused = isFocused && !locked ? focusedCell : nil
         for (i, cell) in cells.enumerated() {
             cell.backgroundColor = style.fill
@@ -171,7 +171,7 @@ public final class LoomCodeFieldView: NSView {
                 t.configure(string: "\(d)", color: locked ? style.locked : style.text, fill: nil, scale: scale)
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private var origin: CGPoint {
@@ -191,8 +191,8 @@ public final class LoomCodeFieldView: NSView {
     }
 
     func layoutCells() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for (i, cell) in cells.enumerated() {
             let f = cellFrame(i)
             cell.bounds = CGRect(origin: .zero, size: f.size)
@@ -203,7 +203,7 @@ public final class LoomCodeFieldView: NSView {
                 t.position = tf.origin
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func set(_ i: Int, _ digit: Int?, animated: Bool) {
@@ -374,9 +374,9 @@ public final class LoomCodeFieldView: NSView {
 }
 
 final class LoomCodeFieldRemoval: NSObject, CAAnimationDelegate {
-    private weak var layer: CALayer?
+    private weak var layer: LoomCALayer?
 
-    init(_ layer: CALayer) {
+    init(_ layer: LoomCALayer) {
         self.layer = layer
     }
 

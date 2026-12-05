@@ -75,7 +75,7 @@ extension LoomLayer {
 
     static var actionShift: CGFloat = 0
 
-    func curvedAction(forKey event: String, curve: LoomCurve) -> CAAction? {
+    func curvedAction(forKey event: String, curve: LoomCurve) -> LoomCAAction? {
         guard LoomLayer.animatableKeys.contains(event) else { return NSNull() }
         var from = animatesFromModel ? value(forKey: event) : LoomPresented.value(self, event)
         if event == "position", LoomLayer.actionShift != 0, let p = (from as? NSValue)?.pointValue {
@@ -104,7 +104,7 @@ extension LoomLayer {
     }
 }
 
-private final class LoomBoundsAction: NSObject, CAAction {
+private final class LoomBoundsAction: NSObject, LoomCAAction {
     let animation: CAAnimation
 
     init(_ animation: CAAnimation) { self.animation = animation }
@@ -114,7 +114,7 @@ private final class LoomBoundsAction: NSObject, CAAction {
     }
 }
 
-final class LoomTransformAction: NSObject, CAAction {
+final class LoomTransformAction: NSObject, LoomCAAction {
     let curve: LoomCurve
     let from: CATransform3D
 
@@ -124,7 +124,7 @@ final class LoomTransformAction: NSObject, CAAction {
     }
 
     func run(forKey event: String, object anObject: Any, arguments dict: [AnyHashable: Any]?) {
-        guard let layer = anObject as? CALayer else { return }
+        guard let layer = anObject as? LoomCALayer else { return }
         if let axis = LoomLayer.scaleAxis(from, layer.transform) {
             layer.add(curve.animation(keyPath: axis.path, from: NSNumber(value: Double(axis.from))), forKey: event)
         } else {
@@ -200,7 +200,7 @@ extension Renderer {
             return delay > 0 ? LoomCurve.afterCommit(a, delay: delay) : a
         }
         let anchored = e.style.anchor != .null
-        var shapes: [CAShapeLayer]?
+        var shapes: [LoomCAShapeLayer]?
         for (track, values) in k.values {
             if track == "reveal" {
                 if let text = l as? TextLayer, let box = text.box, l.mask == nil || l.mask is LoomRevealMask {
@@ -280,7 +280,7 @@ extension Renderer {
             case "path":
                 var paths = values.compactMap { $0.asString.flatMap(LoomEffects.path) }
                 guard paths.count == values.count else { continue }
-                let target: CAShapeLayer
+                let target: LoomCAShapeLayer
                 if let mask = Renderer.pathMask(l) {
                     target = mask
                 } else if let shape = Renderer.pathLayers(l).first, let own = LoomEffects.path(e.style.pathData) {
@@ -299,31 +299,31 @@ extension Renderer {
         }
     }
 
-    static func isConic(_ g: CAGradientLayer) -> Bool {
+    static func isConic(_ g: LoomCAGradientLayer) -> Bool {
         if #available(macOS 10.14, *) { return g.type == .conic }
         return false
     }
 
     static let listKeys = ["loom.kf.path", "loom.kf.gradientColors", "loom.kf.gradientStops", "loom.kf.startAngle"]
 
-    static func pathMask(_ l: CALayer) -> LoomPathMask? {
+    static func pathMask(_ l: LoomCALayer) -> LoomPathMask? {
         (l.mask as? LoomPathMask) ?? (l.mask?.mask as? LoomPathMask)
     }
 
     static func gradientLayers(_ l: LoomLayer) -> [LoomGradientLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
+        let hosts: [LoomCALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
         return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomGradientLayer } }
     }
 
-    static func listTargets(_ l: LoomLayer) -> [CALayer] {
-        var out: [CALayer] = gradientLayers(l) as [CALayer]
+    static func listTargets(_ l: LoomLayer) -> [LoomCALayer] {
+        var out: [LoomCALayer] = gradientLayers(l) as [LoomCALayer]
         if let mask = pathMask(l) { out.append(mask) }
-        out += pathLayers(l) as [CALayer]
+        out += pathLayers(l) as [LoomCALayer]
         return out
     }
 
     static func pathLayers(_ l: LoomLayer) -> [LoomPathLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
+        let hosts: [LoomCALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
         return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
     }
 
@@ -351,9 +351,9 @@ extension Renderer {
         return (points, out)
     }
 
-    static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {
-        var out: [CAShapeLayer] = []
-        var hosts: [CALayer] = [l]
+    static func strokeShapes(_ l: LoomLayer) -> [LoomCAShapeLayer] {
+        var out: [LoomCAShapeLayer] = []
+        var hosts: [LoomCALayer] = [l]
         if l.paintHost !== l { hosts.append(l.paintHost) }
         for host in hosts {
             for sub in host.sublayers ?? [] {
@@ -387,7 +387,7 @@ extension Renderer {
         swap(&found, &matched)
     }
 
-    func moveMatched(_ e: Element, _ l: LoomLayer, host: CALayer) -> Bool {
+    func moveMatched(_ e: Element, _ l: LoomLayer, host: LoomCALayer) -> Bool {
         let id = e.style.matchedGeometry
         guard !id.isEmpty, !matched.isEmpty else { return false }
         var all: [String: (CGRect, LoomLayer?)] = [:]
@@ -396,11 +396,11 @@ extension Renderer {
         swap(&all, &matched)
         guard let (from, old) = taken else { return false }
         if let old = old {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             old.removeAllAnimations()
             old.isHidden = true
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         let start = host.convert(from, from: root)
         let curve = e.style.animationCurve ?? (animation > 0 && e.style.animation == 0 ? LoomCurve(kind: .timing("default"), duration: animation, delay: 0) : LoomCurve.standard)
@@ -459,13 +459,13 @@ extension Renderer {
 }
 
 extension LoomLayer {
-    func pixelStepAction(forKey event: String, curve: LoomCurve) -> CAAction? {
+    func pixelStepAction(forKey event: String, curve: LoomCurve) -> LoomCAAction? {
         if case .spring = curve.kind { return nil }
         return LoomPixelStepAction(curve: curve, from: LoomPresented.value(self, event))
     }
 }
 
-final class LoomPixelStepAction: NSObject, CAAction {
+final class LoomPixelStepAction: NSObject, LoomCAAction {
     let curve: LoomCurve
     let from: Any?
 
@@ -544,7 +544,7 @@ final class LoomPixelStepAction: NSObject, CAAction {
     }
 
     func run(forKey event: String, object anObject: Any, arguments dict: [AnyHashable: Any]?) {
-        guard let layer = anObject as? CALayer else { return }
+        guard let layer = anObject as? LoomCALayer else { return }
         let scale = layer.contentsScale
         if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
             let b = layer.transform

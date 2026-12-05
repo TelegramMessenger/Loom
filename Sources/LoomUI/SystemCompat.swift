@@ -1,7 +1,7 @@
 import LoomPlatform
 import Metal
 
-public extension CALayer {
+public extension LoomCALayer {
     var loomContinuousCorners: Bool {
         get {
             if #available(macOS 10.15, *) { return cornerCurve == .continuous }
@@ -12,7 +12,7 @@ public extension CALayer {
         }
     }
 
-    func loomCopyCornerCurve(from other: CALayer) {
+    func loomCopyCornerCurve(from other: LoomCALayer) {
         if #available(macOS 10.15, *) { cornerCurve = other.cornerCurve }
     }
 }

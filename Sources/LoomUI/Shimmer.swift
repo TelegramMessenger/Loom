@@ -1,7 +1,7 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomShimmerLayer: CALayer {
+final class LoomShimmerLayer: LoomCALayer {
     let band = LoomShimmerBandLayer()
 
     override init() {
@@ -16,10 +16,10 @@ final class LoomShimmerLayer: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomShimmerBandLayer: CALayer {
+final class LoomShimmerBandLayer: LoomCALayer {
     var sweep: LoomShimmerSweep?
     var image: LoomShimmerImageKey?
     var corner: LoomShimmerCornerKey?
@@ -27,10 +27,10 @@ final class LoomShimmerBandLayer: CALayer {
     var outsideKey: LoomShimmerOutsideKey?
     var drawnRadius: CGFloat = 0
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomShimmerCornerMask: CALayer {
+final class LoomShimmerCornerMask: LoomCALayer {
     override init() {
         super.init()
         magnificationFilter = .nearest
@@ -43,10 +43,10 @@ final class LoomShimmerCornerMask: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomShimmerOutsideLayer: CALayer {
+final class LoomShimmerOutsideLayer: LoomCALayer {
     override init() {
         super.init()
         magnificationFilter = .nearest
@@ -59,7 +59,7 @@ final class LoomShimmerOutsideLayer: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct LoomShimmerSweep: Equatable {
@@ -226,7 +226,7 @@ enum LoomShimmer {
         return image
     }
 
-    private static func stretch(_ layer: CALayer, _ image: CGImage, scale: CGFloat) {
+    private static func stretch(_ layer: LoomCALayer, _ image: CGImage, scale: CGFloat) {
         let n = CGFloat(image.width)
         let c = (n - 1) / 2
         layer.contents = image
@@ -234,7 +234,7 @@ enum LoomShimmer {
         layer.contentsCenter = CGRect(x: c / n, y: c / n, width: 1 / n, height: 1 / n)
     }
 
-    static func applyCorner(_ host: CALayer, _ band: LoomShimmerBandLayer, radius: CGFloat, scale: CGFloat) {
+    static func applyCorner(_ host: LoomCALayer, _ band: LoomShimmerBandLayer, radius: CGFloat, scale: CGFloat) {
         let key = LoomShimmerCornerKey(radius: radius, scale: max(1, scale))
         guard radius > 0, let image = cornerImage(key) else {
             if host.mask is LoomShimmerCornerMask { host.mask = nil }
@@ -250,7 +250,7 @@ enum LoomShimmer {
         if host.mask !== mask { host.mask = mask }
     }
 
-    static func applyOutside(_ host: CALayer, _ band: LoomShimmerBandLayer, color: CGColor?, radius: CGFloat, scale: CGFloat, space: CGColorSpace) {
+    static func applyOutside(_ host: LoomCALayer, _ band: LoomShimmerBandLayer, color: CGColor?, radius: CGFloat, scale: CGFloat, space: CGColorSpace) {
         let key = color.map { LoomShimmerOutsideKey(corner: LoomShimmerCornerKey(radius: radius, scale: max(1, scale)), color: $0, space: space) }
         guard radius > 0, let key, let image = outsideImage(key) else {
             band.outside?.removeFromSuperlayer()
@@ -273,7 +273,7 @@ enum LoomShimmer {
         if outside.frame != host.bounds { outside.frame = host.bounds }
     }
 
-    static func remove(_ band: LoomShimmerBandLayer, from host: CALayer) {
+    static func remove(_ band: LoomShimmerBandLayer, from host: LoomCALayer) {
         band.outside?.removeFromSuperlayer()
         band.outside = nil
         band.removeFromSuperlayer()

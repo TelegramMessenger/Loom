@@ -1,7 +1,7 @@
 import LoomPlatform
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
-    var morphLandingLayer: CALayer? { get }
+    var morphLandingLayer: LoomCALayer? { get }
 }
 
 public protocol LoomMorphHoldObserving: AnyObject {
@@ -68,7 +68,7 @@ public final class LoomModalView: NSView {
 
     final class Container: NSView {
         let clip: FlippedView
-        let border: CALayer?
+        let border: LoomCALayer?
         let borderBackingView: NSView?
 
         init(frame: NSRect, style: Style, scale: CGFloat, controllerSurface: Bool) {
@@ -88,7 +88,7 @@ public final class LoomModalView: NSView {
             }
             borderBackingView = backingView
             border = style.border.map { color in
-                let layer = backingView?.layer ?? CALayer()
+                let layer = backingView?.layer ?? LoomCALayer()
                 if backingView == nil { layer.anchorPoint = .zero }
                 layer.borderWidth = 1 / scale
                 layer.borderColor = color
@@ -338,7 +338,7 @@ public final class LoomModalView: NSView {
         } else {
             parent.addSubview(root)
         }
-        CATransaction.flush()
+        LoomCATransaction.flush()
         let source = morphCandidate()
         if let source {
             startOpenMorph(from: source)
@@ -393,7 +393,7 @@ public final class LoomModalView: NSView {
     static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: CGImage)? {
         guard animated, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen, let window = parent.window else { return nil }
         guard let view = source(), view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
-        CATransaction.flush()
+        LoomCATransaction.flush()
         guard let image = LoomModalMorph.controlImage(view) else { return nil }
         return (view, image)
     }
@@ -444,7 +444,7 @@ public final class LoomModalView: NSView {
         let circle = min(view.bounds.width, view.bounds.height) / 2
         guard circle > 0 else { return (0, LoomModalMorph.allCorners) }
         let threshold = min(view.bounds.width, view.bounds.height) * 0.7
-        func scan(_ layer: CALayer) -> CGFloat {
+        func scan(_ layer: LoomCALayer) -> CGFloat {
             var radius = layer.cornerRadius
             for sub in layer.sublayers ?? [] where min(sub.bounds.width, sub.bounds.height) >= threshold {
                 radius = max(radius, scan(sub))
@@ -624,7 +624,7 @@ public final class LoomModalView: NSView {
         var target: NSRect?
         var corner: CGFloat = 0
         var corners = LoomModalMorph.allCorners
-        var live: (layer: CALayer, host: NSView)?
+        var live: (layer: LoomCALayer, host: NSView)?
         if morphSource != nil {
             if let source = morphCandidate() {
                 if let landing = source as? LoomMorphLiveLandingSource, source === heldSource, container.clip.frame.width >= 1, container.clip.frame.height >= 1, let layer = landing.morphLandingLayer, let host = source.superview {
@@ -686,13 +686,13 @@ public final class LoomModalView: NSView {
         let opacities = layers.map(\.opacity)
         layers.forEach { $0.opacity = 0 }
         attach()
-        if !layers.isEmpty { CATransaction.flush() }
+        if !layers.isEmpty { LoomCATransaction.flush() }
         return {
             for (layer, opacity) in zip(layers, opacities) { layer.opacity = opacity }
         }
     }
 
-    static func add(_ layer: CALayer?, _ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, spring: Bool = false, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+    static func add(_ layer: LoomCALayer?, _ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, spring: Bool = false, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
         guard let layer else { return }
         let animation: CABasicAnimation
         if spring {
@@ -718,7 +718,7 @@ public final class LoomModalView: NSView {
         layer.add(animation, forKey: keyPath)
     }
 
-    static func scaleSpring(_ layer: CALayer, from: CGFloat, size: NSSize, scale: CGFloat, duration: CFTimeInterval) {
+    static func scaleSpring(_ layer: LoomCALayer, from: CGFloat, size: NSSize, scale: CGFloat, duration: CFTimeInterval) {
         let a = CASpringAnimation(keyPath: "transform")
         a.mass = 5
         a.stiffness = 900
@@ -756,17 +756,17 @@ public final class LoomModalView: NSView {
         view.frame = frame
     }
 
-    static func change(_ layer: CALayer, size: NSSize, duration: CFTimeInterval?) {
+    static func change(_ layer: LoomCALayer, size: NSSize, duration: CFTimeInterval?) {
         if let duration, layer.bounds.size != size {
             animateSize(layer, to: size, duration: duration)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.bounds = NSRect(origin: .zero, size: size)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
-    private static func animateSize(_ layer: CALayer, to size: NSSize, duration: CFTimeInterval) {
+    private static func animateSize(_ layer: LoomCALayer, to size: NSSize, duration: CFTimeInterval) {
         var present = layer.bounds
         if layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil {
             present.size = LoomPresented.bounds(layer).size

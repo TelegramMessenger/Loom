@@ -139,7 +139,7 @@ final class P2Particles {
 }
 
 protocol P2ParticleRenderer: AnyObject {
-    var layer: CALayer { get }
+    var layer: LoomCALayer { get }
     var drawableWaitMs: Double { get }
     func draw(_ particles: P2Particles, size: CGSize, scale: CGFloat)
 }
@@ -211,7 +211,7 @@ final class P2MetalParticleRenderer: P2ParticleRenderer {
 
     let shared: Shared
     let metalLayer = CAMetalLayer()
-    var layer: CALayer { metalLayer }
+    var layer: LoomCALayer { metalLayer }
     var buffers: [MTLBuffer] = []
     var bufferCapacity = 0
     var frame = 0
@@ -285,10 +285,10 @@ final class P2MetalParticleRenderer: P2ParticleRenderer {
 
 final class P2LayerParticleRenderer: P2ParticleRenderer {
     static let maxLayers = 300
-    let layer = CALayer()
+    let layer = LoomCALayer()
     let drawableWaitMs: Double = 0
     private struct LayerSlot {
-        let layer: CALayer
+        let layer: LoomCALayer
         var shownColor: UInt32?
     }
 
@@ -301,7 +301,7 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
     func draw(_ particles: P2Particles, size: CGSize, scale: CGFloat) {
         let n = min(particles.count, P2LayerParticleRenderer.maxLayers)
         while pool.count < n {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
             layer.addSublayer(l)
             pool.append(LayerSlot(layer: l))

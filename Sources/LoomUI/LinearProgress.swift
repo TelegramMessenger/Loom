@@ -68,7 +68,7 @@ struct LoomLinearOptions: Equatable {
 
 }
 
-final class LoomLinearLayer: CALayer {
+final class LoomLinearLayer: LoomCALayer {
     var appliedFrame = CGRect(x: 0, y: 0, width: -1, height: -1)
     var appliedRadius: CGFloat = 0
 
@@ -139,7 +139,7 @@ final class LoomLinearBar {
 
     var current: CGFloat { scrubbing ?? progress }
 
-    func attach(to host: CALayer) {
+    func attach(to host: LoomCALayer) {
         guard container.superlayer !== host else { return }
         host.addSublayer(container)
         host.addSublayer(scrubber)

@@ -26,12 +26,12 @@ enum LoomBlur {
         return f
     }
 
-    static func radius(_ layer: CALayer) -> CGFloat {
+    static func radius(_ layer: LoomCALayer) -> CGFloat {
         guard layer.filters?.isEmpty == false, let n = layer.value(forKeyPath: keyPath) as? NSNumber else { return 0 }
         return CGFloat(n.doubleValue)
     }
 
-    static func shownRadius(_ layer: CALayer) -> CGFloat {
+    static func shownRadius(_ layer: LoomCALayer) -> CGFloat {
         guard layer.animation(forKey: animationKey) != nil || layer.animation(forKey: keyframeKey) != nil, layer.filters?.isEmpty == false else { return radius(layer) }
         return LoomPresented.number(layer, keyPath)
     }
@@ -42,14 +42,14 @@ enum LoomBlur {
     }
 
     static func setModel(_ l: LoomLayer, _ radius: CGFloat) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         if l.hasFilters {
             l.setValue(NSNumber(value: Double(radius)), forKeyPath: keyPath)
         } else {
             install(l, radius: radius)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     static func remove(_ l: LoomLayer) {
@@ -109,7 +109,7 @@ extension Renderer {
     func applyBlur(_ l: LoomLayer, _ s: ElementStyle) {
         let target = min(limits.blur, max(0, s.blur))
         guard target > 0 || l.hasFilters else { return }
-        let curve = l.animating && l.curve != nil && !l.geometryOnly && !CATransaction.disableActions() ? l.curve : nil
+        let curve = l.animating && l.curve != nil && !l.geometryOnly && !LoomCATransaction.disableActions() ? l.curve : nil
         let current = LoomBlur.radius(l)
         if l.hasFilters, current == target {
             return

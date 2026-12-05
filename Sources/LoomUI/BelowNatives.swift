@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 final class LoomBelowView: NSView {
-    let content = CALayer()
+    let content = LoomCALayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -22,16 +22,16 @@ final class LoomBelowView: NSView {
         if frame != bounds { frame = bounds }
         let inner = CGRect(origin: .zero, size: bounds.size)
         if content.frame != inner {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             content.frame = inner
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
     }
 }
 
 extension Renderer {
-    func routeLowered(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool) -> Bool {
+    func routeLowered(_ e: Element, host: LoomCALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool) -> Bool {
         let id = ObjectIdentifier(e)
         let existing = lowered[id]
         if let a = existing, host === a.layer { return false }
@@ -59,7 +59,7 @@ extension Renderer {
         return true
     }
 
-    private func loweredTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> CALayer? {
+    private func loweredTarget(_ e: Element, _ existing: LoomRaisedAnchor?) -> LoomCALayer? {
         var p = e.parent
         while let x = p {
             if x.kind.isScroll || x.kind == .list || x.kind == .hlist || x.isLazy || x.style.aboveNatives || x.style.belowNatives { return nil }
@@ -76,21 +76,21 @@ extension Renderer {
 
     func syncLowered(animation: Double) {
         guard !lowered.isEmpty else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for (id, a) in lowered {
             if let e = a.element, e.rendered, placeRaised(a) { continue }
             lowered[id] = nil
             Renderer.dropRaised(a.layer, animation: animation, fade: a.fade)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }
 
 extension LoomView {
     static let belowPlaneZ: CGFloat = -1000
 
-    func belowLayerHost() -> CALayer? {
+    func belowLayerHost() -> LoomCALayer? {
         if let v = belowView { return v.content }
         let v = LoomBelowView(frame: bounds)
         v.fit(bounds)

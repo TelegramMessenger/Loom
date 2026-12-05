@@ -762,7 +762,7 @@ enum RadialRaster {
     }
 }
 
-final class RadialPartLayer: CALayer {
+final class RadialPartLayer: LoomCALayer {
     weak var owner: RadialProgressLayer?
     var part: RadialRaster.Part?
     var drawn = false
@@ -804,17 +804,17 @@ final class RadialTicker {
     }
 
     private func tick() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for l in layers.allObjects { l.tick() }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     deinit { cancel?() }
 }
 
 final class RadialProgressLayer: LoomLayer {
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
     static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     let body = RadialPartLayer()
@@ -918,8 +918,8 @@ final class RadialProgressLayer: LoomLayer {
         }
         reduce = animated && RadialProgressLayer.reduceMotion()
         horizon = model.horizon
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let frame = CGRect(x: 0, y: 0, width: p.diameter, height: p.diameter)
         if frame != box || relayout {
             box = frame
@@ -948,12 +948,12 @@ final class RadialProgressLayer: LoomLayer {
         applyRotation(frames, to: p.cutout ? cut : arc)
         let animating = horizon > time && !relayout
         if animating && body.part != nil {
-            CATransaction.commit()
+            LoomCATransaction.commit()
             startTicking()
             return
         }
         draw(at: time)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if horizon > time { startTicking() } else { stopTicking() }
     }
 
@@ -1032,7 +1032,7 @@ final class RadialProgressLayer: LoomLayer {
             ticker = RadialTicker.add(self, view: view)
             return
         }
-        var host: CALayer? = superlayer
+        var host: LoomCALayer? = superlayer
         while let l = host, !((l.delegate as AnyObject?) is LoomView) { host = l.superlayer }
         guard let view = (host?.delegate as AnyObject?) as? LoomView else {
             guard !retryPending else { return }
@@ -1048,8 +1048,8 @@ final class RadialProgressLayer: LoomLayer {
         ticker = RadialTicker.add(self, view: view)
     }
 
-    private func isInside(_ root: CALayer) -> Bool {
-        var l: CALayer? = superlayer
+    private func isInside(_ root: LoomCALayer) -> Bool {
+        var l: LoomCALayer? = superlayer
         while let c = l {
             if c === root { return true }
             l = c.superlayer
@@ -1063,7 +1063,7 @@ final class RadialProgressLayer: LoomLayer {
         t.remove(self)
     }
 
-    private func applyRotation(_ frames: [RadialFrame], to target: CALayer) {
+    private func applyRotation(_ frames: [RadialFrame], to target: LoomCALayer) {
         guard let last = frames.last else { return }
         var wanted: (CFTimeInterval, CGFloat, Double)?
         if last.rotating {
@@ -1093,9 +1093,9 @@ final class RadialProgressLayer: LoomLayer {
 }
 
 final class InfiniteProgressLayer: LoomLayer {
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "opacity": NSNull(), "transform": NSNull(), "strokeEnd": NSNull(), "strokeStart": NSNull(), "lineWidth": NSNull(), "strokeColor": NSNull(), "fillColor": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(), "frame": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "opacity": NSNull(), "transform": NSNull(), "strokeEnd": NSNull(), "strokeStart": NSNull(), "lineWidth": NSNull(), "strokeColor": NSNull(), "fillColor": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(), "frame": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
     static let ease = CAMediaTimingFunction(name: .easeInEaseOut)
-    let shape = CAShapeLayer()
+    let shape = LoomCAShapeLayer()
     var progress: CGFloat?
     var started = false
     var lastKey: (Double, Double, Double)?
@@ -1156,8 +1156,8 @@ final class InfiniteProgressLayer: LoomLayer {
         let geometry = (bounds.size, lineWidthValue, inset, contentsScale)
         if let l = laidOut, l.0 == geometry.0, l.1 == geometry.1, l.2 == geometry.2, l.3 == geometry.3 { return }
         laidOut = geometry
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         shape.contentsScale = max(1, contentsScale)
         shape.frame = bounds
         let size = bounds.size
@@ -1168,7 +1168,7 @@ final class InfiniteProgressLayer: LoomLayer {
         path.addArc(center: CGPoint(x: size.width / 2, y: size.height / 2), radius: max(0, diameter / 2), startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
         shape.lineWidth = lw
         shape.path = path
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func startRotation() {

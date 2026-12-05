@@ -2,25 +2,25 @@ import LoomPlatform
 import LoomCore
 import LoomUICore
 
-final class LoomGradientLayer: CAGradientLayer {
+final class LoomGradientLayer: LoomCAGradientLayer {
     var applied: Value = .null
     var appliedTheme = -1
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomPathLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomPathLayer: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomPathMask: CAShapeLayer {
+final class LoomPathMask: LoomCAShapeLayer {
     var data = ""
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomSlicedImageMask: CALayer {
+final class LoomSlicedImageMask: LoomCALayer {
     private(set) var previousOwnerFlip: Bool?
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     func setOwnerFlip(_ enabled: Bool, on owner: LoomLayer) {
         if enabled {
@@ -62,12 +62,12 @@ final class LoomSlicedImageMask: CALayer {
     }
 }
 
-final class LoomBoxFillLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomBoxFillLayer: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomBorderLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomBorderLayer: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct LoomCornerRadii: Hashable {
@@ -295,7 +295,7 @@ struct LoomEffectSublayers {
     var shimmer: LoomShimmerLayer?
     var band: LoomShimmerBandLayer?
     var path: LoomPathLayer?
-    var boxGradient: CALayer?
+    var boxGradient: LoomCALayer?
     var fill: LoomBoxFillLayer?
     var border: LoomBorderLayer?
 
@@ -645,7 +645,7 @@ extension Renderer {
             fx.gradient = nil
         }
         let leaf = e.kind == .rect && e.children.isEmpty && l.paintHost === l
-        let host: CALayer
+        let host: LoomCALayer
         let band: LoomShimmerBandLayer
         if leaf {
             fx.shimmer?.removeFromSuperlayer()
@@ -932,7 +932,7 @@ extension Renderer {
         applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)
     }
 
-    private func applyMask(_ l: CALayer, bounds: CGRect, shimmerBounds: CGRect, _ s: ElementStyle) {
+    private func applyMask(_ l: LoomCALayer, bounds: CGRect, shimmerBounds: CGRect, _ s: ElementStyle) {
         let mask = s.mask
         if mask == .null {
             if l.mask != nil { l.mask = nil }
@@ -1058,7 +1058,7 @@ extension Renderer {
         return (scale, center)
     }
 
-    func recycleCaptureMask(_ l: CALayer) {
+    func recycleCaptureMask(_ l: LoomCALayer) {
         if let mask = l.mask as? LoomCaptureMask, captureMasks.count < 32 {
             let nested = mask.mask as? LoomSlicedImageMask
             mask.mask = nil

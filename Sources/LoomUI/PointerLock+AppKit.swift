@@ -75,8 +75,8 @@ final class LoomPointerLock {
 
 final class LoomCaptureHintPill {
     static var visibleDuration: TimeInterval = 2.5
-    let layer = CALayer()
-    private let label = CALayer()
+    let layer = LoomCALayer()
+    private let label = LoomCALayer()
     private var hideWork: DispatchWorkItem?
     private var rendered: (text: String, scale: CGFloat, color: CGColor)?
 
@@ -90,18 +90,18 @@ final class LoomCaptureHintPill {
 
     var isShown: Bool { layer.superlayer != nil }
 
-    func show(_ text: String, in host: CALayer, placedIn reference: CALayer, width: CGFloat, top: CGFloat, scale: CGFloat, fill: CGColor, ink: CGColor) {
+    func show(_ text: String, in host: LoomCALayer, placedIn reference: LoomCALayer, width: CGFloat, top: CGFloat, scale: CGFloat, fill: CGColor, ink: CGColor) {
         let size = render(text, scale: scale, ink: ink)
         let height = ceil(size.height) + 10
         let pillWidth = min(width - 16, ceil(size.width) + 24)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         layer.backgroundColor = fill
         layer.cornerRadius = height / 2
         layer.frame = host.convert(CGRect(x: floor((width - pillWidth) / 2), y: top + 10, width: pillWidth, height: height), from: reference)
         label.frame = CGRect(x: floor((pillWidth - size.width) / 2), y: floor((height - size.height) / 2), width: size.width, height: size.height)
         if layer.superlayer !== host { host.addSublayer(layer) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = layer.presentation()?.opacity ?? 0
         fade.toValue = 1
@@ -123,8 +123,8 @@ final class LoomCaptureHintPill {
 
     private func fadeOut() {
         hideWork = nil
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock { [weak self] in
             guard let self, self.hideWork == nil, self.layer.opacity == 0 else { return }
             self.layer.removeFromSuperlayer()
         }
@@ -134,7 +134,7 @@ final class LoomCaptureHintPill {
         fade.duration = 0.3
         layer.opacity = 0
         layer.add(fade, forKey: "fade")
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func render(_ text: String, scale: CGFloat, ink: CGColor) -> CGSize {

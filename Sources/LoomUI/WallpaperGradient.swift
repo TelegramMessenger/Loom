@@ -9,7 +9,7 @@ struct LoomWallpaperPatternArgs {
     var fromBottom: Bool
 }
 
-final class LoomWallpaperLayer: CALayer {
+final class LoomWallpaperLayer: LoomCALayer {
     var colors: [[Float]] = []
     var phase: Int?
     var pixelSize: CGSize = .zero
@@ -34,7 +34,7 @@ final class LoomWallpaperLayer: CALayer {
         patternRequest?.cancel()
     }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     func sourcePattern(_ name: String, source: LoomImageSource, size: CGSize, scale: CGFloat) -> CGImage? {
         if name == patternName { return patternImage }
@@ -64,10 +64,10 @@ final class LoomWallpaperLayer: CALayer {
 
     private func redrawPattern() {
         guard let args = patternArgs else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         LoomWallpaperBackground.applyPattern(self, image: patternImage, size: args.size ?? LoomWallpaperBackground.pointSize(patternImage, scale: contentsScale), tiled: args.tiled, blend: args.blend, opacity: args.opacity, fromBottom: args.fromBottom)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }
 
@@ -266,13 +266,13 @@ enum LoomWallpaperGradient {
     }
 }
 
-final class LoomWallpaperPart: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomWallpaperPart: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomWallpaperLinear: CAGradientLayer {
+final class LoomWallpaperLinear: LoomCAGradientLayer {
     var key: [CGFloat] = []
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 extension LoomWallpaperLayer {
@@ -289,7 +289,7 @@ enum LoomWallpaperBackground {
         return CGSize(width: CGFloat(image.width) / s, height: CGFloat(image.height) / s)
     }
 
-    static func setFrame(_ layer: CALayer, _ frame: CGRect, curve: LoomCurve?) {
+    static func setFrame(_ layer: LoomCALayer, _ frame: CGRect, curve: LoomCurve?) {
         guard layer.frame != frame else { return }
         guard let curve, layer.bounds.width > 0, layer.bounds.height > 0 else {
             layer.frame = frame

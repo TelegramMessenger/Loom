@@ -22,11 +22,11 @@ final class PieChartLayer: LoomLayer {
         var particleScale: CGFloat = 2
     }
 
-    final class Section: CALayer {
-        let shape = CAShapeLayer()
-        let gradient = CAGradientLayer()
-        let stroke = CAShapeLayer()
-        let label = CALayer()
+    final class Section: LoomCALayer {
+        let shape = LoomCAShapeLayer()
+        let gradient = LoomCAGradientLayer()
+        let stroke = LoomCAShapeLayer()
+        let label = LoomCALayer()
         struct Key: Equatable {
             var start: CGFloat
             var end: CGFloat
@@ -39,7 +39,7 @@ final class PieChartLayer: LoomLayer {
         }
 
         var key: Key?
-        var particleBox: CALayer?
+        var particleBox: LoomCALayer?
         var particleImage: CGImage?
         var particleScale: CGFloat = 2
         var color: CGColor?
@@ -58,7 +58,7 @@ final class PieChartLayer: LoomLayer {
 
         private func setup() {
             delegate = LoomActionlessDelegate.shared
-            for l in [shape, gradient, stroke, label] as [CALayer] { l.delegate = LoomActionlessDelegate.shared }
+            for l in [shape, gradient, stroke, label] as [LoomCALayer] { l.delegate = LoomActionlessDelegate.shared }
             shape.fillColor = CGColor(gray: 1, alpha: 1)
             gradient.type = .radial
             gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
@@ -79,7 +79,7 @@ final class PieChartLayer: LoomLayer {
                 gradient.frame = bounds
                 stroke.frame = bounds
             }
-            for l in [shape, gradient, stroke] as [CALayer] where l.contentsScale != scale { l.contentsScale = scale }
+            for l in [shape, gradient, stroke] as [LoomCALayer] where l.contentsScale != scale { l.contentsScale = scale }
             stroke.path = strokePath
             if stroke.strokeColor != strokeColor { stroke.strokeColor = strokeColor }
             if stroke.lineWidth != strokeWidth { stroke.lineWidth = strokeWidth }
@@ -125,11 +125,11 @@ final class PieChartLayer: LoomLayer {
                 particleBox = nil
                 return
             }
-            let box: CALayer
+            let box: LoomCALayer
             if let existing = particleBox {
                 box = existing
             } else {
-                let r = CAReplicatorLayer()
+                let r = LoomCAReplicatorLayer()
                 r.delegate = LoomActionlessDelegate.shared
                 r.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
                 r.instanceCount = PieChartParticles.instances
@@ -140,7 +140,7 @@ final class PieChartLayer: LoomLayer {
                 box = r
                 let begin = r.convertTime(CACurrentMediaTime(), from: nil) - PieChartParticles.lead
                 for track in PieChartParticles.tracks {
-                    let p = CALayer()
+                    let p = LoomCALayer()
                     p.delegate = LoomActionlessDelegate.shared
                     r.addSublayer(p)
                     PieChartParticles.animate(p, track, begin: begin)
@@ -155,10 +155,10 @@ final class PieChartLayer: LoomLayer {
         }
     }
 
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "fillColor": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "fillColor": NSNull()]
     static let initialAngle: CGFloat = .pi / 3
 
-    private let chart = CALayer()
+    private let chart = LoomCALayer()
     let total = CounterLayer()
     private var sections: [String: Section] = [:]
     private(set) var model = Model()
@@ -321,7 +321,7 @@ final class PieChartLayer: LoomLayer {
     }
 
     var isOnScreen: Bool {
-        var root: CALayer = self
+        var root: LoomCALayer = self
         while let s = root.superlayer {
             if s.masksToBounds, !s.bounds.intersects(convert(bounds, to: s)) { return false }
             root = s
@@ -331,7 +331,7 @@ final class PieChartLayer: LoomLayer {
 
     private func startTicking() {
         guard stopFrames == nil else { return }
-        var host: CALayer? = superlayer
+        var host: LoomCALayer? = superlayer
         while let l = host, !((l.delegate as AnyObject?) is LoomView) { host = l.superlayer }
         guard let view = (host?.delegate as AnyObject?) as? LoomView else {
             countGeneration += 1
@@ -385,12 +385,12 @@ final class PieChartLayer: LoomLayer {
         started = true
         if let d = drawn, d.0 == model, d.1 == size, d.2 == scale, d.3 == countSteps { return }
         drawn = (model, size, scale, countSteps)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         chart.frame = CGRect(origin: .zero, size: size)
         layoutSections(size: size, scale: scale, force: true)
         layoutTotal(size: size, scale: scale)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     struct HoverState: Equatable {
@@ -526,9 +526,9 @@ final class PieChartLayer: LoomLayer {
         updateTooltip(animated: true)
     }
 
-    final class Tooltip: CALayer {
+    final class Tooltip: LoomCALayer {
         let material = LoomMaterial()
-        let text = CALayer()
+        let text = LoomCALayer()
         var key: ([LoomTextRun], CGFloat, CGColor?, Bool)?
         var badge: [LoomTextRun]?
         var line: PieChartText.Line?
@@ -793,7 +793,7 @@ enum PieChartParticles {
         NSValue(point: CGPoint(x: 100 + track.direction.x * offset, y: 100 + track.direction.y * offset))
     }
 
-    static func animate(_ layer: CALayer, _ track: Track, begin: CFTimeInterval) {
+    static func animate(_ layer: LoomCALayer, _ track: Track, begin: CFTimeInterval) {
         guard let first = track.cycle.first else { return }
         layer.position = point(track, first.start).pointValue
         layer.opacity = first.alpha

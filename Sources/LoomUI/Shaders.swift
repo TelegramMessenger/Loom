@@ -204,11 +204,11 @@ public final class LoomShaders {
             autoreleasepool {
                 let states = s.states.all
                 for state in states { state.prepareCapture() }
-                CATransaction.flush()
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.flush()
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 for state in states { state.captureIfNeeded() }
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
         }
     }
@@ -218,10 +218,10 @@ public final class LoomShaders {
         refreshScheduled = true
         DispatchQueue.main.async {
             refreshScheduled = false
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             refresh()
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
     }
 
@@ -284,12 +284,12 @@ final class LoomShaderSet {
 }
 
 final class LoomShaderMetalLayer: CAMetalLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class LoomShaderSource: CALayer {
+final class LoomShaderSource: LoomCALayer {
     weak var owner: LoomLayer?
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 final class LoomShaderState {
@@ -491,7 +491,7 @@ final class LoomShaderState {
         }
     }
 
-    private static func hash(_ l: CALayer, into h: inout Hasher) {
+    private static func hash(_ l: LoomCALayer, into h: inout Hasher) {
         guard let subs = l.sublayers else { h.combine(0); return }
         h.combine(subs.count)
         for s in subs {
@@ -504,14 +504,14 @@ final class LoomShaderState {
             h.combine(s.contents.map { ObjectIdentifier($0 as AnyObject) })
             h.combine(s.backgroundColor.map { $0.components ?? [] } ?? [])
             if !CATransform3DIsIdentity(s.transform) { h.combine(s.transform.m11); h.combine(s.transform.m12); h.combine(s.transform.m21); h.combine(s.transform.m22); h.combine(s.transform.m41); h.combine(s.transform.m42) }
-            if let shape = s as? CAShapeLayer { h.combine(shape.path.map { ObjectIdentifier($0) }) }
+            if let shape = s as? LoomCAShapeLayer { h.combine(shape.path.map { ObjectIdentifier($0) }) }
             if let live = s as? LiveTextLayer { h.combine(live.version) }
-            if let g = s as? CAGradientLayer { h.combine((g.colors ?? []).count) }
+            if let g = s as? LoomCAGradientLayer { h.combine((g.colors ?? []).count) }
             hash(s, into: &h)
         }
     }
 
-    private func pending(_ l: CALayer) -> Bool {
+    private func pending(_ l: LoomCALayer) -> Bool {
         for s in l.sublayers ?? [] {
             if let t = s as? TextLayer, t.box != nil, !t.hasGlyphs, t.bounds.width > 0 { return true }
             if pending(s) { return true }
@@ -644,7 +644,7 @@ final class LoomShaderState {
     private var rendererSpace: CGColorSpace?
 
     var window: NSWindow? {
-        var l: CALayer? = owner
+        var l: LoomCALayer? = owner
         while let x = l {
             if let v = x.delegate as? NSView { return v.window }
             l = x.superlayer
@@ -658,7 +658,7 @@ enum LoomLayerRedirects {
     private static var bases: [ObjectIdentifier: AnyClass] = [:]
 
     @inline(__always)
-    static func isClass(_ l: CALayer, _ cls: AnyClass) -> Bool {
+    static func isClass(_ l: LoomCALayer, _ cls: AnyClass) -> Bool {
         let t = ObjectIdentifier(type(of: l))
         return t == ObjectIdentifier(cls) || (shadedAny && baseIs(t, cls))
     }
@@ -685,9 +685,9 @@ enum LoomLayerRedirects {
         typealias SetObject = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
         typealias SetColor = @convention(c) (AnyObject, Selector, CGColor?) -> Void
         typealias SetFloat = @convention(c) (AnyObject, Selector, CGFloat) -> Void
-        let contents = #selector(setter: CALayer.contents)
-        let background = #selector(setter: CALayer.backgroundColor)
-        let border = #selector(setter: CALayer.borderWidth)
+        let contents = #selector(setter: LoomCALayer.contents)
+        let background = #selector(setter: LoomCALayer.backgroundColor)
+        let border = #selector(setter: LoomCALayer.borderWidth)
         let classSelector = NSSelectorFromString("class")
         guard let c = class_getMethodImplementation(cls, contents), let b = class_getMethodImplementation(cls, background), let w = class_getMethodImplementation(cls, border),
               let sub = objc_allocateClassPair(cls, "LoomShaded_\(NSStringFromClass(cls))", 0) else { return nil }
@@ -730,7 +730,7 @@ enum LoomLayerRedirects {
 }
 
 extension LoomLayer {
-    var paintHost: CALayer { shader?.source ?? self }
+    var paintHost: LoomCALayer { shader?.source ?? self }
 
     var paintedContents: Any? { shader.map { $0.contents } ?? super.contents }
 
@@ -766,8 +766,8 @@ extension LoomLayer {
 }
 
 extension Renderer {
-    func shadedFrameInRoot(_ l: CALayer, frame: CGRect) -> CGRect? {
-        var x: CALayer? = l
+    func shadedFrameInRoot(_ l: LoomCALayer, frame: CGRect) -> CGRect? {
+        var x: LoomCALayer? = l
         while let c = x, !(c is LoomShaderSource) { x = c.superlayer }
         guard let source = x as? LoomShaderSource, let owner = source.owner, owner.superlayer != nil else { return nil }
         let r = source === l ? frame : l.convert(frame, to: source)
@@ -846,8 +846,8 @@ final class LoomShaderTicker: NSObject {
     @objc func step() {
         var any = false
         autoreleasepool {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             for s in states.all {
                 if eligible(s) {
                     s.resume()
@@ -857,7 +857,7 @@ final class LoomShaderTicker: NSObject {
                     s.pause()
                 }
             }
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         if !any { stop() }
     }

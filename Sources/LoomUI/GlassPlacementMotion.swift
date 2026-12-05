@@ -29,8 +29,8 @@ struct LoomGlassPlacementMotion {
         return basic
     }
 
-    static func hasUnitLayerSpeed(from layer: CALayer) -> Bool {
-        var current: CALayer? = layer
+    static func hasUnitLayerSpeed(from layer: LoomCALayer) -> Bool {
+        var current: LoomCALayer? = layer
         while let layer = current {
             guard layer.speed == 1 else { return false }
             current = layer.superlayer
@@ -51,7 +51,7 @@ struct LoomGlassPlacementMotion {
         return animation.beginTime == beginTime
     }
 
-    init?(_ outer: CAAnimation, geometry: CABasicAnimation, on layer: CALayer, now: CFTimeInterval, justInstalled: Bool) {
+    init?(_ outer: CAAnimation, geometry: CABasicAnimation, on layer: LoomCALayer, now: CFTimeInterval, justInstalled: Bool) {
         guard !geometry.isAdditive, outer.speed == 1, geometry.speed == 1, !outer.autoreverses, !geometry.autoreverses,
               outer.repeatCount == 0, geometry.repeatCount == 0,
               outer.repeatDuration == 0, geometry.repeatDuration == 0 else { return nil }
@@ -114,7 +114,7 @@ struct LoomGlassPlacementGeometry {
     var bounds: CGRect
     let anchor: CGPoint
 
-    init(_ layer: CALayer) {
+    init(_ layer: LoomCALayer) {
         position = layer.position
         bounds = layer.bounds
         anchor = layer.anchorPoint
@@ -124,18 +124,18 @@ struct LoomGlassPlacementGeometry {
         CGPoint(x: position.x - anchor.x * bounds.width, y: position.y - anchor.y * bounds.height)
     }
 
-    static func frame(_ layer: CALayer) -> CGRect {
+    static func frame(_ layer: LoomCALayer) -> CGRect {
         guard !CATransform3DIsIdentity(layer.transform) else { return layer.frame }
         let geometry = Self(layer)
         return CGRect(origin: geometry.origin, size: geometry.bounds.size)
     }
 
-    static func presentedFrame(_ layer: CALayer) -> CGRect {
+    static func presentedFrame(_ layer: LoomCALayer) -> CGRect {
         let position = LoomPresented.position(layer), size = LoomPresented.bounds(layer).size, anchor = layer.anchorPoint
         return CGRect(x: position.x - anchor.x * size.width, y: position.y - anchor.y * size.height, width: size.width, height: size.height)
     }
 
-    mutating func sample(_ geometry: CABasicAnimation, on layer: CALayer, startsLater: Bool) {
+    mutating func sample(_ geometry: CABasicAnimation, on layer: LoomCALayer, startsLater: Bool) {
         let from = startsLater ? geometry.fromValue as? NSValue : nil
         let presentation = from == nil ? (position: LoomPresented.position(layer), bounds: LoomPresented.bounds(layer)) : nil
         let scalar = (from as? NSNumber).map { CGFloat($0.doubleValue) }
@@ -156,12 +156,12 @@ struct LoomGlassPlacementGeometry {
 }
 
 extension Renderer {
-    func blendingGlassMotion(from member: CALayer, to group: CALayer, joining: Bool, now: CFTimeInterval)
-        -> (motion: LoomGlassPlacementMotion, initialFrame: CGRect, layer: CALayer, key: String)? {
+    func blendingGlassMotion(from member: LoomCALayer, to group: LoomCALayer, joining: Bool, now: CFTimeInterval)
+        -> (motion: LoomGlassPlacementMotion, initialFrame: CGRect, layer: LoomCALayer, key: String)? {
         guard LoomGlassPlacementMotion.hasUnitLayerSpeed(from: member) else { return nil }
         var initialFrame = joining ? Self.unpressedGlassFrame(member, in: group) : .zero
-        var best: (motion: LoomGlassPlacementMotion, layer: CALayer, key: String)?
-        var current: CALayer? = member
+        var best: (motion: LoomGlassPlacementMotion, layer: LoomCALayer, key: String)?
+        var current: LoomCALayer? = member
         while let layer = current, layer !== group {
             var sampled: LoomGlassPlacementGeometry?
             for key in layer.animationKeys() ?? [] {

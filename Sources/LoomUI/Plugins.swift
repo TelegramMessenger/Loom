@@ -86,7 +86,7 @@ extension LoomView {
         return found
     }
 
-    public var contentLayer: CALayer { content }
+    public var contentLayer: LoomCALayer { content }
 
     public func interactiveElement(at p: CGPoint) -> Element? {
         hit(runtime.root, p) { self.isInteractive($0) }?.0
@@ -160,7 +160,7 @@ extension LoomView {
     }
 
     public func refreshTransform(_ e: Element) {
-        guard let l = e.renderObject as? CALayer else { return }
+        guard let l = e.renderObject as? LoomCALayer else { return }
         let t = composer?.transform(e, e.style, curve: nil) ?? localTransform(e)
         LoomView.notePose(e, !CATransform3DIsIdentity(t))
         if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }

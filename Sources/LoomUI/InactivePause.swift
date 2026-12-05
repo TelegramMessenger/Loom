@@ -41,7 +41,7 @@ extension LoomView {
     }
 
     private func pauseRepeatingLayers() {
-        var roots: [CALayer] = [content]
+        var roots: [LoomCALayer] = [content]
         if let raised = raisedView?.content { roots.append(raised) }
         if let below = belowView?.content { roots.append(below) }
         for container in mediaContainers.values {
@@ -51,14 +51,14 @@ extension LoomView {
     }
 
     private func pauseRepeating(in element: Element) {
-        if let layer = element.renderObject as? CALayer {
+        if let layer = element.renderObject as? LoomCALayer {
             pauseRepeating(in: layer)
         } else {
             for child in element.children { pauseRepeating(in: child) }
         }
     }
 
-    private func pauseRepeating(in layer: CALayer) {
+    private func pauseRepeating(in layer: LoomCALayer) {
         if layer.speed == 0, inactivePausedLayers.contains(layer) { return }
         if layer.speed != 0, LoomView.repeatsForever(layer) {
             LoomView.pause(layer)
@@ -69,7 +69,7 @@ extension LoomView {
         if let mask = layer.mask { pauseRepeating(in: mask) }
     }
 
-    static func repeatsForever(_ layer: CALayer) -> Bool {
+    static func repeatsForever(_ layer: LoomCALayer) -> Bool {
         guard let keys = layer.animationKeys(), !keys.isEmpty else { return false }
         for key in keys {
             guard let a = layer.animation(forKey: key) else { continue }
@@ -80,14 +80,14 @@ extension LoomView {
 
     private static let pausedSpeedKey = "loomPausedSpeed"
 
-    static func pause(_ layer: CALayer) {
+    static func pause(_ layer: LoomCALayer) {
         let now = layer.convertTime(CACurrentMediaTime(), from: nil)
         layer.setValue(NSNumber(value: layer.speed), forKey: pausedSpeedKey)
         layer.speed = 0
         layer.timeOffset = now
     }
 
-    static func resume(_ layer: CALayer) {
+    static func resume(_ layer: LoomCALayer) {
         guard layer.speed == 0 else { return }
         let paused = layer.timeOffset
         let speed = restoredSpeed(layer)
@@ -99,14 +99,14 @@ extension LoomView {
         layer.beginTime = now - paused / Double(speed)
     }
 
-    static func reset(_ layer: CALayer) {
+    static func reset(_ layer: LoomCALayer) {
         guard layer.speed == 0 else { return }
         layer.speed = restoredSpeed(layer)
         layer.timeOffset = 0
         layer.beginTime = 0
     }
 
-    private static func restoredSpeed(_ layer: CALayer) -> Float {
+    private static func restoredSpeed(_ layer: LoomCALayer) -> Float {
         let speed = (layer.value(forKey: pausedSpeedKey) as? NSNumber)?.floatValue ?? 1
         layer.setValue(nil, forKey: pausedSpeedKey)
         return speed == 0 ? 1 : speed

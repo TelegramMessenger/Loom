@@ -372,14 +372,14 @@ enum LoomVectorRender {
     }
 }
 
-final class LoomVectorLayer: CALayer {
+final class LoomVectorLayer: LoomCALayer {
     var builtKey: VectorRasterKey?
     var builtStyle = ""
     var builtLayers = false
-    var strokeLayers: [CAShapeLayer] = []
+    var strokeLayers: [LoomCAShapeLayer] = []
     var layerCount = 0
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
     func clear() {
         sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -389,16 +389,16 @@ final class LoomVectorLayer: CALayer {
     }
 }
 
-final class VectorShapeLayer: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class VectorShapeLayer: LoomCAShapeLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class VectorPlainLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class VectorPlainLayer: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
-final class VectorGradientLayer: CAGradientLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class VectorGradientLayer: LoomCAGradientLayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 struct VectorLayerBuilder {
@@ -410,7 +410,7 @@ struct VectorLayerBuilder {
     let lineCap: String
     let lineJoin: String
     let dash: Value
-    var strokes: [CAShapeLayer] = []
+    var strokes: [LoomCAShapeLayer] = []
     var count = 0
     var failed = false
 
@@ -420,7 +420,7 @@ struct VectorLayerBuilder {
         return sx
     }
 
-    func plain() -> CALayer {
+    func plain() -> LoomCALayer {
         let l = VectorPlainLayer()
         l.frame = bounds
         l.allowsGroupOpacity = true
@@ -436,7 +436,7 @@ struct VectorLayerBuilder {
         }
     }
 
-    func clipMask(_ index: Int32, _ t: CGAffineTransform) -> CALayer? {
+    func clipMask(_ index: Int32, _ t: CGAffineTransform) -> LoomCALayer? {
         var m = c.transform(c.clips[Int(index)].transform).concatenating(t)
         let mask = VectorShapeLayer()
         mask.frame = bounds
@@ -446,12 +446,12 @@ struct VectorLayerBuilder {
         return mask
     }
 
-    mutating func build(into root: CALayer, fit: CGAffineTransform) -> Bool {
+    mutating func build(into root: LoomCALayer, fit: CGAffineTransform) -> Bool {
         walk(0, c.nodes.count, parent: root, m: fit)
         return !failed
     }
 
-    mutating func walk(_ from: Int, _ to: Int, parent: CALayer, m: CGAffineTransform) {
+    mutating func walk(_ from: Int, _ to: Int, parent: LoomCALayer, m: CGAffineTransform) {
         var i = from
         while i < to, !failed {
             let n = c.nodes[i]
@@ -475,7 +475,7 @@ struct VectorLayerBuilder {
         }
     }
 
-    mutating func shape(_ n: VectorNode, _ userPath: CGPath, _ t: CGAffineTransform, _ parent: CALayer) {
+    mutating func shape(_ n: VectorNode, _ userPath: CGPath, _ t: CGAffineTransform, _ parent: LoomCALayer) {
         var tt = t
         guard let path = userPath.copy(using: &tt) else { return }
         var target = parent
@@ -540,7 +540,7 @@ struct VectorLayerBuilder {
         }
     }
 
-    mutating func gradient(_ index: Int, user box: CGRect, t: CGAffineTransform, extent: CGRect, mask: CAShapeLayer, alpha: CGFloat, into target: CALayer) {
+    mutating func gradient(_ index: Int, user box: CGRect, t: CGAffineTransform, extent: CGRect, mask: LoomCAShapeLayer, alpha: CGFloat, into target: LoomCALayer) {
         let g = c.gradients[index]
         var units = CGAffineTransform.identity
         if !g.userSpace {

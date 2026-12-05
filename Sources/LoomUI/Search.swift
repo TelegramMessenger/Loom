@@ -46,7 +46,7 @@ extension LoomSearchView {
 
     public var isEmpty: Bool { query.isEmpty }
 
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
 
     func applyStyle() {
         layer?.backgroundColor = style.background

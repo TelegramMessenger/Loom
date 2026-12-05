@@ -92,10 +92,10 @@ extension Renderer {
         }
         slot.layer = l
         if slot.blends { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for (i, tier) in slot.tiers.enumerated() { mountGlassTier(tier, at: i, in: l) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func mountGlassTier(_ tier: LoomGlassTier, at index: Int, in l: LoomLayer) {
@@ -155,10 +155,10 @@ extension Renderer {
         }
         tier.owner = g
         g.tiers.append(tier)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         mountGlassTier(tier, at: g.tiers.count - 1, in: l)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         return tier
     }
 
@@ -213,10 +213,10 @@ extension Renderer {
         }
         m.placementPressScale = 1
         if m.pressTransform != nil {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             tier.group.press(m.glass, transform: CATransform3DIdentity, spring: nil)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             m.pressTransform = nil
         }
         tier.members.removeAll { $0 === m }
@@ -233,8 +233,8 @@ extension Renderer {
         guard let view = hostView, let root = view.layer as? LoomRootLayer, let spec = slot.spec else { return }
         let host = slot.host
         guard let hl = slot.layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         root.pinned.insert(ObjectIdentifier(hl))
         if slot.glass.view.superview !== host { host.addSubview(slot.glass.view) }
         if host.superview !== view { view.addSubview(host) }
@@ -244,7 +244,7 @@ extension Renderer {
         slot.glass.update(spec, size: size, transition: nil)
         slot.size = size
         slot.generation = themeGeneration
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     static func translationOnly(_ t: CATransform3D) -> Bool {
@@ -260,7 +260,7 @@ extension Renderer {
         while let x = p, depth < 64 {
             if x.style.glassGroup > 0 { return nil }
             if x.style.glassGroup >= 0, let gl = x.renderObject as? LoomLayer, let g = gl.surface?.glassGroup {
-                var c: CALayer? = l
+                var c: LoomCALayer? = l
                 while let cl = c, cl !== gl {
                     if cl.isHidden || cl.opacity < 1 || cl.mask != nil || (cl !== l && cl.masksToBounds) || !Renderer.translationOnly(cl.transform) || !CATransform3DIsIdentity(cl.sublayerTransform) || cl.animationKeys()?.isEmpty == false { return nil }
                     c = cl.superlayer
@@ -286,10 +286,10 @@ extension Renderer {
                       width: frame.width * scale, height: frame.height * scale)
     }
 
-    static func unpressedGlassFrame(_ layer: CALayer, in group: CALayer) -> CGRect {
+    static func unpressedGlassFrame(_ layer: LoomCALayer, in group: LoomCALayer) -> CGRect {
         var frame = layer.bounds
         var source = layer
-        var current: CALayer? = layer
+        var current: LoomCALayer? = layer
         while let candidate = current, candidate !== group {
             guard let parent = candidate.superlayer else { break }
             if let pressed = candidate as? LoomLayer, pressed.pressTransform != nil {
@@ -305,21 +305,21 @@ extension Renderer {
         return source === group ? frame : source.convert(frame, to: group)
     }
 
-    private static func draws(_ x: CALayer) -> Bool {
+    private static func draws(_ x: LoomCALayer) -> Bool {
         guard x is LoomLayer else { return true }
         if x.contents != nil || x.borderWidth > 0 || x.shadowOpacity > 0 { return true }
         if let bg = x.backgroundColor, bg.alpha > 0 { return true }
         return false
     }
 
-    func glassOccluded(_ target: CALayer, frame f: CGRect, in gl: CALayer, tiers: [LoomGlassTier]) -> Bool {
+    func glassOccluded(_ target: LoomCALayer, frame f: CGRect, in gl: LoomCALayer, tiers: [LoomGlassTier]) -> Bool {
         var hosts = Set<ObjectIdentifier>(), members = Set<ObjectIdentifier>()
         for t in tiers {
             if let hl = t.host.layer { hosts.insert(ObjectIdentifier(hl)) }
             for m in t.members { if let o = m.owner { members.insert(ObjectIdentifier(o)) } }
         }
         var done = false, hit = false
-        func visit(_ x: CALayer) {
+        func visit(_ x: LoomCALayer) {
             if done || hit { return }
             if x === target { done = true; return }
             if x.isHidden || hosts.contains(ObjectIdentifier(x)) { return }
@@ -440,10 +440,10 @@ extension Renderer {
             } else {
                 transition = nil
             }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             member.placedLayers = tier.group.place(member.glass, frame: frame, transition: transition)
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         member.pendingPlacement = (work, heldFrame, heldGlassPressAnchors(from: layer, to: group, now: now))
         scheduleGlassPlacement(max(0, motion.start - clock()), work)
@@ -611,8 +611,8 @@ extension Renderer {
         tier.retiring.append(member)
         tier.owner?.membershipDirty = true
         member.owner = nil
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self, weak member, weak tier] in
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock { [weak self, weak member, weak tier] in
             guard let self, let member, let tier else { return }
             self.finishGlassRetirement(member, in: tier)
         }
@@ -622,7 +622,7 @@ extension Renderer {
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: LoomGlassTier.retireKey)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func finishGlassRetirement(_ member: LoomHostedGlassSlot, in tier: LoomGlassTier) {
@@ -660,8 +660,8 @@ extension Renderer {
     }
 
     func placeGlassGroups(blendingOnly: Bool = false) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for group in liveGlassGroups.values where group.blends && group.membershipDirty {
             reconcileBlendingGlass(group)
             mountBlendingGlassTier(group.layer)
@@ -678,18 +678,18 @@ extension Renderer {
                 if tier.pendingSize != nil { settleGlassTierSize(tier) }
             }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func mountBlendingGlassTier(_ layer: LoomLayer?) {
         guard let layer, let group = layer.surface?.glassGroup, group.blends, let tier = group.tiers.first else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         mountGlassTier(tier, at: 0, in: layer)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
-    func pressGlassGroups(_ layer: CALayer, scale: CGFloat, on: Bool) {
+    func pressGlassGroups(_ layer: LoomCALayer, scale: CGFloat, on: Bool) {
         let transform = on ? CATransform3DMakeScale(scale, scale, 1) : CATransform3DIdentity
         for group in liveGlassGroups.values {
             guard let groupLayer = group.layer, layer.isDescendant(of: groupLayer) else { continue }
@@ -703,17 +703,17 @@ extension Renderer {
         }
     }
 
-    private func pressPlacedGlassMembers(of layer: CALayer, in tier: LoomGlassTier, group: CALayer, scale: CGFloat) {
+    private func pressPlacedGlassMembers(of layer: LoomCALayer, in tier: LoomGlassTier, group: LoomCALayer, scale: CGFloat) {
         for member in tier.members {
             guard let owner = member.owner, owner === layer || owner.isDescendant(of: layer),
                   member.placementPressScale != scale else { continue }
             let previous = member.placedLayers.map { ($0, LoomPresented.bounds($0), LoomPresented.position($0)) }
             member.placementPressAnchor = layer.convert(CGPoint(x: layer.bounds.midX, y: layer.bounds.midY), to: group)
             member.placementPressScale = scale
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             placeGlassMember(member, in: tier)
-            CATransaction.commit()
+            LoomCATransaction.commit()
             for (ghost, bounds, position) in previous where member.placedLayers.contains(where: { $0 === ghost }) {
                 Self.springGlassPlacement(ghost, "bounds", from: NSValue(rect: bounds), to: NSValue(rect: ghost.bounds))
                 Self.springGlassPlacement(ghost, "position", from: NSValue(point: position), to: NSValue(point: ghost.position))
@@ -721,7 +721,7 @@ extension Renderer {
         }
     }
 
-    private static func springGlassPlacement(_ layer: CALayer, _ keyPath: String, from: NSValue, to: NSValue) {
+    private static func springGlassPlacement(_ layer: LoomCALayer, _ keyPath: String, from: NSValue, to: NSValue) {
         let animation = CASpringAnimation(keyPath: keyPath)
         animation.mass = 5
         animation.stiffness = 900
@@ -734,7 +734,7 @@ extension Renderer {
         layer.add(animation, forKey: glassPressKey + "." + keyPath)
     }
 
-    private static func glassPressAnchor(of layer: CALayer, in group: CALayer) -> CGPoint? {
+    private static func glassPressAnchor(of layer: LoomCALayer, in group: LoomCALayer) -> CGPoint? {
         guard let parent = layer.superlayer else { return nil }
         var position = layer.position
         if let owner = (layer as? LoomLayer)?.owner, !LoomGlassTouch.isInteractive(owner),
@@ -745,9 +745,9 @@ extension Renderer {
         return parent.convert(position, to: group)
     }
 
-    private func heldGlassPressAnchors(from member: CALayer, to group: CALayer, now: CFTimeInterval) -> [ObjectIdentifier: CGPoint] {
-        var path: [(layer: CALayer, anchorDelta: CGPoint, originDelta: CGPoint)] = []
-        var current: CALayer? = member
+    private func heldGlassPressAnchors(from member: LoomCALayer, to group: LoomCALayer, now: CFTimeInterval) -> [ObjectIdentifier: CGPoint] {
+        var path: [(layer: LoomCALayer, anchorDelta: CGPoint, originDelta: CGPoint)] = []
+        var current: LoomCALayer? = member
         while let layer = current, layer !== group {
             let model = LoomGlassPlacementGeometry(layer)
             var held = model
@@ -778,7 +778,7 @@ extension Renderer {
         return anchors
     }
 
-    static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
+    static func pressGlassMembers(of layer: LoomCALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
         guard let group = tier.owner?.layer, let modelAnchor = glassPressAnchor(of: layer, in: group) else { return }
         let id = ObjectIdentifier(layer)
         let released = CATransform3DIsIdentity(transform)
@@ -806,8 +806,8 @@ extension Renderer {
     }
 }
 
-extension CALayer {
-    func isDescendant(of ancestor: CALayer) -> Bool {
+extension LoomCALayer {
+    func isDescendant(of ancestor: LoomCALayer) -> Bool {
         var c = superlayer
         while let x = c {
             if x === ancestor { return true }

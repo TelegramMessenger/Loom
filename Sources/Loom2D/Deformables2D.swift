@@ -2,14 +2,15 @@ import LoomPlatform
 import LoomCore
 import LoomDeformables
 import LoomSIMD
+import LoomUI
 
 final class P2Deformable {
     weak var element: Element?
-    weak var maskedLayer: CALayer?
-    var priorMask: CALayer?
-    weak var hiddenLayer: CALayer?
-    let clipping = CAShapeLayer()
-    let drawing = CAShapeLayer()
+    weak var maskedLayer: LoomCALayer?
+    var priorMask: LoomCALayer?
+    weak var hiddenLayer: LoomCALayer?
+    let clipping = LoomCAShapeLayer()
+    let drawing = LoomCAShapeLayer()
     let spec: Value
     let size: CGSize
     let drag: Bool
@@ -172,9 +173,9 @@ extension LoomPhysicsPlugin {
     }
 
     func renderDeformables(alpha: Float) {
-        guard let host = container?.renderObject as? CALayer else { return }
+        guard let host = container?.renderObject as? LoomCALayer else { return }
         for model in deformables where model.dirty {
-            guard let element = model.element, let layer = element.renderObject as? CALayer else { continue }
+            guard let element = model.element, let layer = element.renderObject as? LoomCALayer else { continue }
             let state = model.body
             let fraction: Float = state.sleeping ? 1 : alpha
             let positions = state.positions.indices.map { state.sample($0, alpha: fraction) }

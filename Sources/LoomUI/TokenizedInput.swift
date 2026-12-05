@@ -43,10 +43,10 @@ public final class LoomTokenizedView: NSView {
         }
     }
 
-    final class TokenLayer: CALayer {
+    final class TokenLayer: LoomCALayer {
         let token: LoomInputToken
-        let title = CALayer()
-        let clear = CALayer()
+        let title = LoomCALayer()
+        let clear = LoomCALayer()
         var fresh = true
         var removing = false
         var isSelected = false
@@ -103,12 +103,12 @@ public final class LoomTokenizedView: NSView {
     static let poppedScale: CGFloat = 0.6
     static let minInputWidth: CGFloat = 80
     static let maxHeight: CGFloat = 108
-    static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+    static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
 
-    let container = CALayer()
-    let placeholder = CALayer()
-    let placeholderText = CALayer()
-    var knob: CALayer?
+    let container = LoomCALayer()
+    let placeholder = LoomCALayer()
+    let placeholderText = LoomCALayer()
+    var knob: LoomCALayer?
     let input: LoomSearchInput
     var tokenLayers: [TokenLayer] = []
     var failed: Set<Int64> = []
@@ -165,8 +165,8 @@ public final class LoomTokenizedView: NSView {
     var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     func applyStyle() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         titleCache.removeAll()
         layer?.backgroundColor = style.background.cgColor
         container.backgroundColor = style.grayBackground.cgColor
@@ -181,7 +181,7 @@ public final class LoomTokenizedView: NSView {
         clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         for t in tokenLayers { renderToken(t) }
         paintTokens()
-        CATransaction.commit()
+        LoomCATransaction.commit()
         layoutContainer(animated: false)
     }
 
@@ -275,15 +275,15 @@ public final class LoomTokenizedView: NSView {
     }
 
     func paintTokens() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let selected = selectedIndex.flatMap { $0 < tokens.count ? tokens[$0].id : nil }
         for t in tokenLayers {
             t.isSelected = selected == t.token.id && !t.removing
             t.isFailed = failed.contains(t.token.id)
             t.backgroundColor = tokenColor(t)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     public func addTokens(_ added: [LoomInputToken], animated: Bool) {
@@ -293,8 +293,8 @@ public final class LoomTokenizedView: NSView {
     private func addTokens(_ added: [LoomInputToken], animated: Bool, scrollLimit: CGFloat?) {
         guard !added.isEmpty else { return }
         tokens.append(contentsOf: added)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for token in added {
             let t = TokenLayer(token)
             renderToken(t)
@@ -303,7 +303,7 @@ public final class LoomTokenizedView: NSView {
             container.addSublayer(t)
             tokenLayers.append(t)
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if !input.string.isEmpty { input.string = "" }
         textChanged()
         layoutContainer(animated: animated)
@@ -346,9 +346,9 @@ public final class LoomTokenizedView: NSView {
             return
         }
         let from = LoomPresented.opacity(t)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock(finish)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        LoomCATransaction.setCompletionBlock(finish)
         t.opacity = 0
         let a = LoomTokenizedView.basic("opacity", from: from, to: Float(0))
         t.add(a, forKey: "opacity")
@@ -360,7 +360,7 @@ public final class LoomTokenizedView: NSView {
             shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
             t.add(shrink, forKey: "transform")
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -452,8 +452,8 @@ public final class LoomTokenizedView: NSView {
     var appliedHeight: CGFloat?
 
     func layoutContainer(animated: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         let mainw = bounds.width
         let visible = tokenLayers.filter { !$0.removing }
         let laid = LoomTokenizedView.layout(widths: visible.map(\.bounds.width), width: mainw)
@@ -485,7 +485,7 @@ public final class LoomTokenizedView: NSView {
         contentHeight = laid.contentHeight
         resize(container, to: NSSize(width: mainw, height: contentHeight), animated: animated)
         let height = min(contentHeight, LoomTokenizedView.maxHeight)
-        CATransaction.commit()
+        LoomCATransaction.commit()
         if height != appliedHeight {
             let first = appliedHeight == nil
             appliedHeight = height
@@ -496,21 +496,21 @@ public final class LoomTokenizedView: NSView {
         if !tokenLayers.allSatisfy({ $0.toolTip == nil }) { updateToolTips() }
     }
 
-    private func move(_ l: CALayer, to p: NSPoint, animated: Bool) {
+    private func move(_ l: LoomCALayer, to p: NSPoint, animated: Bool) {
         guard l.position != p else { return }
         let from = LoomPresented.position(l)
         l.position = p
         if animated { l.add(LoomTokenizedView.basic("position", from: NSValue(point: from), to: NSValue(point: p)), forKey: "position") }
     }
 
-    private func fade(_ l: CALayer, to opacity: Float, animated: Bool) {
+    private func fade(_ l: LoomCALayer, to opacity: Float, animated: Bool) {
         guard l.opacity != opacity else { return }
         let from = LoomPresented.opacity(l)
         l.opacity = opacity
         if animated { l.add(LoomTokenizedView.basic("opacity", from: from, to: opacity), forKey: "opacity") }
     }
 
-    private func resize(_ l: CALayer, to size: NSSize, animated: Bool) {
+    private func resize(_ l: LoomCALayer, to size: NSSize, animated: Bool) {
         guard l.bounds.size != size else { return }
         let from = LoomPresented.bounds(l)
         l.bounds = NSRect(origin: .zero, size: size)
@@ -543,7 +543,7 @@ public final class LoomTokenizedView: NSView {
             return
         }
         let knob = self.knob ?? {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.actions = LoomTokenizedView.noActions
             l.anchorPoint = .zero
             l.cornerRadius = 3
@@ -558,8 +558,8 @@ public final class LoomTokenizedView: NSView {
         let track = h - 6
         let length = (track * h / contentHeight).rounded()
         let progress = bounds.minY / (contentHeight - h)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         knob.frame = NSRect(x: bounds.width - 9, y: bounds.minY + 3 + ((track - length) * progress).rounded(), width: 6, height: length)
         knob.opacity = 0
         let a = CAKeyframeAnimation(keyPath: "opacity")
@@ -568,16 +568,16 @@ public final class LoomTokenizedView: NSView {
         a.duration = 0.7
         a.isRemovedOnCompletion = true
         knob.add(a, forKey: "opacity")
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func textChanged() {
         let hidden = !input.string.isEmpty
         if placeholder.isHidden != hidden {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             placeholder.isHidden = hidden
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         if window?.firstResponder === input { setFocused(true) }
         onText?(input.string)

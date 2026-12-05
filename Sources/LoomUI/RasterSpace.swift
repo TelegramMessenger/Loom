@@ -51,7 +51,7 @@ enum LoomRasterSpace {
     }
 }
 
-final class LoomGroupMask: CALayer {
+final class LoomGroupMask: LoomCALayer {
     override init() {
         super.init()
         backgroundColor = CGColor(gray: 0, alpha: 1)
@@ -63,7 +63,7 @@ final class LoomGroupMask: CALayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }
 
 extension LoomRasterSpace {
@@ -88,7 +88,7 @@ extension LoomRasterSpace {
         return (c as! CGImage).bitsPerComponent > 8
     }
 
-    static func holdsDeepRaster(_ layer: CALayer, depth: Int = 0) -> Bool {
+    static func holdsDeepRaster(_ layer: LoomCALayer, depth: Int = 0) -> Bool {
         if layer is ImageLayer, isDeep(layer.contents) { return true }
         guard depth < 6 else { return false }
         for s in layer.sublayers ?? [] where holdsDeepRaster(s, depth: depth + 1) { return true }
@@ -96,6 +96,6 @@ extension LoomRasterSpace {
     }
 }
 
-final class LoomGroupBand: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
+final class LoomGroupBand: LoomCALayer {
+    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 }

@@ -2,15 +2,15 @@ import LoomPlatform
 import LoomCore
 
 final class LoomLiftView: NSView {
-    let plate = CALayer()
-    let content = CALayer()
-    let shape = CAShapeLayer()
+    let plate = LoomCALayer()
+    let content = LoomCALayer()
+    let shape = LoomCAShapeLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        let still: [String: CAAction] = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull(), "path": NSNull(), "mask": NSNull()]
+        let still: [String: LoomCAAction] = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull(), "path": NSNull(), "mask": NSNull()]
         plate.anchorPoint = .zero
         plate.actions = still
         content.anchorPoint = .zero
@@ -57,8 +57,8 @@ final class LoomReorder {
     var landing = false
     var sliding = false
     var lift: LoomLiftView?
-    var gap: CALayer?
-    weak var cardHost: CALayer?
+    var gap: LoomCALayer?
+    weak var cardHost: LoomCALayer?
     weak var clip: Element?
     var liftColor: CGColor?
     var gapColor: CGColor?
@@ -261,7 +261,7 @@ extension LoomView {
     private func placeLiftedNatives(_ r: LoomReorder) {
         guard let lift = r.lift, let group = r.group else { return }
         group.forEachDescendant { d in
-            guard let control = nativeControl(for: d), let l = d.renderObject as? CALayer, l.superlayer != nil else { return }
+            guard let control = nativeControl(for: d), let l = d.renderObject as? LoomCALayer, l.superlayer != nil else { return }
             let v = control.view
             if v.superview !== lift { lift.addSubview(v) }
             let frame = control.frame(for: l.convert(l.bounds, to: lift.layer))
@@ -400,8 +400,8 @@ extension LoomView {
         }
         r.landing = true
         let from = lift.plate.position
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self, weak r] in
+        LoomCATransaction.begin()
+        LoomCATransaction.setCompletionBlock { [weak self, weak r] in
             guard let self = self, let r = r, self.reorder === r else { return }
             self.landReorder(r, emit: true)
         }
@@ -414,15 +414,15 @@ extension LoomView {
             lift.plate.add(a, forKey: "loom.reorder.drop")
             if !lift.subviews.isEmpty { slideLiftedNatives(lift, from: from, to: dest, duration: a.duration) }
         }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     func landReorder(_ r: LoomReorder, emit: Bool) {
         reorder = nil
         renderer.lifted = nil
         renderer.liftHost = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         r.gap?.removeFromSuperlayer()
         r.gap = nil
         if let lift = r.lift {
@@ -433,7 +433,7 @@ extension LoomView {
             }
         }
         if let group = r.group { touch(group) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
         updateForReorder(animation: 0, curve: nil)
         r.lift?.removeFromSuperview()
         r.lift = nil
@@ -495,7 +495,7 @@ extension LoomView {
             return
         }
         r.liftColor = background(of: r.container)?.1 ?? theme.color(nil, default: "background")
-        if let (card, _) = background(of: r.container), let host = card.renderObject as? CALayer {
+        if let (card, _) = background(of: r.container), let host = card.renderObject as? LoomCALayer {
             r.cardHost = host
             r.gapColor = background(of: card.parent)?.1 ?? theme.color(nil, default: "background")
         } else {
@@ -539,12 +539,12 @@ extension LoomView {
             r.gap = nil
             return
         }
-        let gap: CALayer
+        let gap: LoomCALayer
         if let g = r.gap, g.superlayer === host {
             gap = g
         } else {
             r.gap?.removeFromSuperlayer()
-            gap = CALayer()
+            gap = LoomCALayer()
             gap.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
             gap.anchorPoint = .zero
             host.insertSublayer(gap, at: 0)

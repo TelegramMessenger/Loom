@@ -33,7 +33,7 @@ extension LoomLayerScrollMotion {
     }
 
     func beginTrackpad(_ e: Element, _ sample: ScrollGestureVelocityModel.Event) {
-        let scale = max(1, (e.renderObject as? CALayer)?.contentsScale ?? 2)
+        let scale = max(1, (e.renderObject as? LoomCALayer)?.contentsScale ?? 2)
         trackpad = ScrollTrackpadGestureModel(
             origin: Double(e.scrollOffset.y),
             geometry: trackpadGeometry(e),

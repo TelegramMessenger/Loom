@@ -203,7 +203,7 @@ final class CounterSweeper {
 }
 
 final class CounterLayer: LoomLayer {
-    final class Glyph: CALayer {
+    final class Glyph: LoomCALayer {
         var segment: CounterBox.Segment
         var rendered: (UInt64, CGColor, CGFloat)?
         var rollEnd: CFTimeInterval = 0
@@ -224,7 +224,7 @@ final class CounterLayer: LoomLayer {
 
         required init?(coder: NSCoder) { fatalError() }
 
-        override func action(forKey event: String) -> CAAction? { NSNull() }
+        override func action(forKey event: String) -> LoomCAAction? { NSNull() }
     }
 
     static let duration: Double = 0.42
@@ -237,8 +237,8 @@ final class CounterLayer: LoomLayer {
     @inline(__always) static func clock() -> CFTimeInterval { CACurrentMediaTime() }
     #endif
 
-    let clip: CALayer = {
-        let l = CALayer()
+    let clip: LoomCALayer = {
+        let l = LoomCALayer()
         l.anchorPoint = .zero
         l.actions = ["position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull()]
         return l
@@ -251,7 +251,7 @@ final class CounterLayer: LoomLayer {
     private var inset = Insets()
     private var align: Align = .start
     private var placed: CGPoint?
-    private weak var placedHost: CALayer?
+    private weak var placedHost: LoomCALayer?
     private var slides = 0
     private var sweepAt: CFTimeInterval = 0
 

@@ -3,7 +3,7 @@ import CoreText
 import LoomCore
 
 final class ChartLayer: LoomLayer {
-    private final class HeaderLayer: CALayer {
+    private final class HeaderLayer: LoomCALayer {
         var layoutTitle: (() -> Void)?
 
         override func layoutSublayers() {
@@ -66,31 +66,31 @@ final class ChartLayer: LoomLayer {
     private var stopFrames: (() -> Void)?
 
     private let headerLayer = HeaderLayer()
-    private var titleLayer: CALayer?
+    private var titleLayer: LoomCALayer?
     private var titleLaidOut = false
-    private var zoomOutLayers: (button: CALayer, label: CALayer)?
-    private let axesLayer = CALayer()
-    private let baselineLayer = CALayer()
-    private var gridLayers: [CALayer] = []
-    private var leftTickLayers: [CALayer] = []
-    private var rightTickLayers: [CALayer] = []
-    private var xTickLayers: [CALayer] = []
+    private var zoomOutLayers: (button: LoomCALayer, label: LoomCALayer)?
+    private let axesLayer = LoomCALayer()
+    private let baselineLayer = LoomCALayer()
+    private var gridLayers: [LoomCALayer] = []
+    private var leftTickLayers: [LoomCALayer] = []
+    private var rightTickLayers: [LoomCALayer] = []
+    private var xTickLayers: [LoomCALayer] = []
     private var xTickIndices: [Int] = []
     private var xTickImages: [Int: (image: CGImage, size: CGSize)] = [:]
     private var xTickStyle: XTickStyle?
     private var lastYAxisKey: YAxisKey?
-    private let plotLayer = CALayer()
-    private var seriesShapes: [CAShapeLayer] = []
-    private var areaGradients: [CAGradientLayer] = []
-    private var areaMasks: [CAShapeLayer] = []
-    private var highlights: [CAShapeLayer] = []
-    private var pieLabelLayers: [CALayer] = []
-    private var overlayLayer: CALayer?
-    private var hoverLineLayer: CALayer?
-    private var bulletLayers: [CAShapeLayer] = []
-    private var tooltipLayer: CALayer?
+    private let plotLayer = LoomCALayer()
+    private var seriesShapes: [LoomCAShapeLayer] = []
+    private var areaGradients: [LoomCAGradientLayer] = []
+    private var areaMasks: [LoomCAShapeLayer] = []
+    private var highlights: [LoomCAShapeLayer] = []
+    private var pieLabelLayers: [LoomCALayer] = []
+    private var overlayLayer: LoomCALayer?
+    private var hoverLineLayer: LoomCALayer?
+    private var bulletLayers: [LoomCAShapeLayer] = []
+    private var tooltipLayer: LoomCALayer?
     private var skeletonLayer: ChartSkeletonLayer?
-    private var errorLayer: CALayer?
+    private var errorLayer: LoomCALayer?
 
     private var plotGeometry = ChartPlotGeometry()
     private var pendingPlot: PlotRequest?
@@ -436,13 +436,13 @@ final class ChartLayer: LoomLayer {
         hoveredIndex = nil
         hoveredPieSlice = nil
         guard hadHover else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         hoverLineLayer?.isHidden = true
         for b in bulletLayers { b.isHidden = true }
         tooltipLayer?.isHidden = true
         lastTooltipKey = nil
-        CATransaction.commit()
+        LoomCATransaction.commit()
         let pr = plotRect()
         if effectiveType == .bars || effectiveType == .stackedBars || effectiveType == .pie {
             if effectiveType == .pie && options.animated && !ChartLayer.reduceMotion() {
@@ -683,9 +683,9 @@ final class ChartLayer: LoomLayer {
 
     private func renderNow() {
         guard bounds.width > 1 && bounds.height > 1 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
 
         if !options.error.isEmpty {
             showErrorState()
@@ -733,7 +733,7 @@ final class ChartLayer: LoomLayer {
         skeletonLayer?.isHidden = true
 
         let layer = errorLayer ?? {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.delegate = LoomActionlessDelegate.shared
             addSublayer(l)
             errorLayer = l
@@ -790,7 +790,7 @@ final class ChartLayer: LoomLayer {
         }
 
         if let rendered = ChartTextCache.label(titleText, size: 14, weight: .bold, color: palette.text, scale: scale, space: rasterSpace) {
-            let titleLayer = self.titleLayer ?? CALayer()
+            let titleLayer = self.titleLayer ?? LoomCALayer()
             if self.titleLayer == nil {
                 titleLayer.delegate = LoomActionlessDelegate.shared
                 headerLayer.insertSublayer(titleLayer, at: 0)
@@ -819,10 +819,10 @@ final class ChartLayer: LoomLayer {
         } else {
             headerLayer.layoutTitle = { [weak self] in
                 guard let self, self.options.error.isEmpty, !self.options.loading else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 self.renderHeaderTitle(range: range, scale: scale)
-                CATransaction.commit()
+                LoomCATransaction.commit()
             }
             headerLayer.setNeedsLayout()
         }
@@ -851,11 +851,11 @@ final class ChartLayer: LoomLayer {
         }
     }
 
-    private func makeZoomOutLayers() -> (button: CALayer, label: CALayer) {
-        let button = CALayer()
+    private func makeZoomOutLayers() -> (button: LoomCALayer, label: LoomCALayer) {
+        let button = LoomCALayer()
         button.delegate = LoomActionlessDelegate.shared
         button.cornerRadius = 13
-        let label = CALayer()
+        let label = LoomCALayer()
         label.delegate = LoomActionlessDelegate.shared
         button.addSublayer(label)
         headerLayer.addSublayer(button)
@@ -938,7 +938,7 @@ final class ChartLayer: LoomLayer {
         let range = useRightGrid ? axis.right ?? axis.left : axis.left
         let span = max(1e-9, range.upperBound - range.lowerBound)
         while gridLayers.count < ticks.count {
-            let layer = CALayer()
+            let layer = LoomCALayer()
             layer.delegate = LoomActionlessDelegate.shared
             axesLayer.insertSublayer(layer, below: baselineLayer)
             gridLayers.append(layer)
@@ -965,7 +965,7 @@ final class ChartLayer: LoomLayer {
     }
 
     private func updateVerticalTickLayers(
-        _ layers: inout [CALayer],
+        _ layers: inout [LoomCALayer],
         ticks: [ChartYTick],
         range: ClosedRange<Double>,
         color: CGColor,
@@ -1074,13 +1074,13 @@ final class ChartLayer: LoomLayer {
             let paths = autoreleasepool { geometry.makePaths(request.drawing) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomCATransaction.begin()
+                LoomCATransaction.setDisableActions(true)
                 if epoch == self.plotEpoch {
                     self.presentPlot(paths, request: request)
                     self.renderChrome(plotRect: request.rect, viewport: request.viewport)
                 }
-                CATransaction.commit()
+                LoomCATransaction.commit()
                 self.renderingPlotEpoch = nil
                 self.drawPendingPlot()
             }
@@ -1278,14 +1278,14 @@ final class ChartLayer: LoomLayer {
         renderTooltip(index: idx, pieSliceIndex: -1, anchorX: pr.minX + px, plotRect: pr)
     }
 
-    private func makeHoverLine(plotRect: CGRect) -> CALayer {
-        let overlay = CALayer()
+    private func makeHoverLine(plotRect: CGRect) -> LoomCALayer {
+        let overlay = LoomCALayer()
         overlay.delegate = LoomActionlessDelegate.shared
         overlay.frame = plotRect
         insertSublayer(overlay, below: headerLayer)
         overlayLayer = overlay
 
-        let line = CALayer()
+        let line = LoomCALayer()
         line.delegate = LoomActionlessDelegate.shared
         overlay.addSublayer(line)
         hoverLineLayer = line
@@ -1307,7 +1307,7 @@ final class ChartLayer: LoomLayer {
             scale: scale
         )
         let tip = tooltipLayer ?? {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.delegate = LoomActionlessDelegate.shared
             l.zPosition = 20
             l.shadowColor = LoomTheme.rgb(0x000000)
@@ -1497,11 +1497,11 @@ final class ChartLayer: LoomLayer {
 
     private func ensureAreaPool(count: Int) {
         while areaGradients.count < count {
-            let gradient = CAGradientLayer()
+            let gradient = LoomCAGradientLayer()
             gradient.delegate = LoomActionlessDelegate.shared
             gradient.startPoint = CGPoint(x: 0.5, y: 0)
             gradient.endPoint = CGPoint(x: 0.5, y: 1)
-            let mask = CAShapeLayer()
+            let mask = LoomCAShapeLayer()
             mask.delegate = LoomActionlessDelegate.shared
             mask.fillColor = LoomTheme.rgb(0xFFFFFF)
             gradient.mask = mask
@@ -1511,9 +1511,9 @@ final class ChartLayer: LoomLayer {
         }
     }
 
-    private func ensureShapePool(_ pool: inout [CAShapeLayer], count: Int, parent: CALayer) {
+    private func ensureShapePool(_ pool: inout [LoomCAShapeLayer], count: Int, parent: LoomCALayer) {
         while pool.count < count {
-            let s = CAShapeLayer()
+            let s = LoomCAShapeLayer()
             s.delegate = LoomActionlessDelegate.shared
             parent.addSublayer(s)
             pool.append(s)
@@ -1522,9 +1522,9 @@ final class ChartLayer: LoomLayer {
     }
 
 
-    private func ensurePool(_ pool: inout [CALayer], count: Int, parent: CALayer) {
+    private func ensurePool(_ pool: inout [LoomCALayer], count: Int, parent: LoomCALayer) {
         while pool.count < count {
-            let l = CALayer()
+            let l = LoomCALayer()
             l.delegate = LoomActionlessDelegate.shared
             parent.addSublayer(l)
             pool.append(l)
@@ -1536,9 +1536,9 @@ final class ChartLayer: LoomLayer {
     }
 }
 
-final class ChartSkeletonLayer: CALayer {
-    private let shimmer = CAGradientLayer()
-    private let maskShape = CAShapeLayer()
+final class ChartSkeletonLayer: LoomCALayer {
+    private let shimmer = LoomCAGradientLayer()
+    private let maskShape = LoomCAShapeLayer()
     private var lastKey: (Int, Int, Int, Bool, Bool)?
 
     override init() {

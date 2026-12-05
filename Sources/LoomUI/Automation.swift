@@ -91,15 +91,15 @@ extension LoomView {
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
         }
-        CATransaction.flush()
+        LoomCATransaction.flush()
         belowView?.content.render(in: ctx)
         let reordered = LoomView.orderSublayersByZPosition(content)
         content.render(in: ctx)
         if !reordered.isEmpty {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             for (layer, sublayers) in reordered { layer.sublayers = sublayers }
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         var raisedViews: [NSView] = []
         if let raisedView { raisedViews.append(raisedView) }
@@ -137,9 +137,9 @@ extension LoomView {
         return ctx.makeImage()
     }
 
-    static func orderSublayersByZPosition(_ root: CALayer) -> [(CALayer, [CALayer])] {
-        var changed: [(CALayer, [CALayer])] = []
-        func visit(_ layer: CALayer) {
+    static func orderSublayersByZPosition(_ root: LoomCALayer) -> [(LoomCALayer, [LoomCALayer])] {
+        var changed: [(LoomCALayer, [LoomCALayer])] = []
+        func visit(_ layer: LoomCALayer) {
             guard let sublayers = layer.sublayers else { return }
             sublayers.forEach(visit)
             guard sublayers.contains(where: { $0.zPosition != 0 }) else { return }
@@ -148,10 +148,10 @@ extension LoomView {
             }.map(\.element)
             guard ordered != sublayers else { return }
             changed.append((layer, sublayers))
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
             layer.sublayers = ordered
-            CATransaction.commit()
+            LoomCATransaction.commit()
         }
         visit(root)
         return changed
@@ -311,7 +311,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationLayerCounts() -> (layers: Int, flat: Int) {
-        func count(_ layer: CALayer) -> (Int, Int) {
+        func count(_ layer: LoomCALayer) -> (Int, Int) {
             (layer.sublayers ?? []).reduce((1, layer is FlatLayer ? 1 : 0)) { sum, layer in
                 let child = count(layer)
                 return (sum.0 + child.0, sum.1 + child.1)

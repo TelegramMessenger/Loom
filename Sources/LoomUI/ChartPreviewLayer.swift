@@ -13,7 +13,7 @@ final class ChartPreviewLayer: LoomLayer {
         case pan(initialRange: ClosedRange<Double>, anchorFraction: Double)
     }
 
-    private final class MiniPlotLayer: CALayer {
+    private final class MiniPlotLayer: LoomCALayer {
         private struct Drawing {
             let input: ChartPlotInput
             let colors: [CGColor]
@@ -57,13 +57,13 @@ final class ChartPreviewLayer: LoomLayer {
     var isPaged: Bool { isPieZoomed || options.paged }
     private var dragMode: DragMode?
 
-    private let clipLayer = CALayer()
+    private let clipLayer = LoomCALayer()
     private let miniPlotLayer = MiniPlotLayer()
-    private let leftTintLayer = CALayer()
-    private let rightTintLayer = CALayer()
-    private let frameLayer = CALayer()
-    private let leftHandleLayer = CALayer()
-    private let rightHandleLayer = CALayer()
+    private let leftTintLayer = LoomCALayer()
+    private let rightTintLayer = LoomCALayer()
+    private let frameLayer = LoomCALayer()
+    private let leftHandleLayer = LoomCALayer()
+    private let rightHandleLayer = LoomCALayer()
 
     private var lastMiniKey: MiniKey?
     private var lastHandleKey: HandleKey?
@@ -92,7 +92,7 @@ final class ChartPreviewLayer: LoomLayer {
     override func commonInit() {
         super.commonInit()
         delegate = LoomActionlessDelegate.shared
-        for l in [clipLayer, miniPlotLayer, leftTintLayer, rightTintLayer, frameLayer, leftHandleLayer, rightHandleLayer] as [CALayer] {
+        for l in [clipLayer, miniPlotLayer, leftTintLayer, rightTintLayer, frameLayer, leftHandleLayer, rightHandleLayer] as [LoomCALayer] {
             l.delegate = LoomActionlessDelegate.shared
         }
         clipLayer.masksToBounds = true
@@ -231,9 +231,9 @@ final class ChartPreviewLayer: LoomLayer {
 
     private func renderNow() {
         guard bounds.width > 1 && bounds.height > 1 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
 
         let pr = previewRect()
         clipLayer.frame = pr
@@ -295,9 +295,9 @@ final class ChartPreviewLayer: LoomLayer {
         context.scaleBy(x: scale, y: -scale)
 
         let isGlass = options.style.isGlass
-        let canvas = CALayer()
+        let canvas = LoomCALayer()
         canvas.frame = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)
-        let shape = CALayer()
+        let shape = LoomCALayer()
         shape.frame = CGRect(origin: CGPoint(x: padding, y: padding), size: size)
         shape.contentsScale = scale
         shape.cornerRadius = isGlass ? 4 : 1
@@ -319,9 +319,9 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func layoutSelectionChrome() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
 
         let pr = previewRect()
         let selMin = CGFloat(range.lowerBound) * pr.width
