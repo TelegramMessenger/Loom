@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 extension LoomLayerScrollMotion {
     func absorbSystemMomentum(_ event: LoomInputEvent) -> Bool {

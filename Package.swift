@@ -40,7 +40,8 @@ let package = Package(
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
         .target(name: "LoomCore", dependencies: ["LoomGeometry", "LoomSIMD", "LoomAtomic", "LoomGame", "LoomWireBytes"]),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport"], resources: [.copy("Docs")]),
-        .target(name: "LoomUI", dependencies: ["LoomSIMD", "LoomCore", "LoomAtomic", "LoomPlatform"]),
+        .target(name: "LoomUICore", dependencies: ["LoomSIMD", "LoomGeometry", "LoomCore", "LoomAtomic"]),
+        .target(name: "LoomUI", dependencies: ["LoomSIMD", "LoomCore", "LoomAtomic", "LoomPlatform", "LoomUICore"]),
         .target(name: "LoomNavigation", dependencies: ["LoomPlatform"]),
         .target(name: "Loom2DAtomics"),
         .target(name: "LoomDeformables", dependencies: ["LoomSIMD"]),
@@ -76,12 +77,13 @@ let package = Package(
         .testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetServer", "LoomAssetClient", "LoomAssetWire", "LoomPayloadTransport", "LoomCMSVerifierServer"]),
         .testTarget(name: "LoomGameTests", dependencies: ["LoomGame", "LoomBenchSupport", "LoomTiledImport"]),
         .testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools"]),
+        .testTarget(name: "LoomUICoreTests", dependencies: ["LoomUICore", "LoomGeometry", "LoomCompiler"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomTools", "LoomFuzz"]),
     ]
 )
 
 #if !os(macOS)
-let portableTargets: Set<String> = ["LoomSIMD", "LoomGeometry", "LoomAtomic", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler"]
+let portableTargets: Set<String> = ["LoomSIMD", "LoomGeometry", "LoomAtomic", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomUICore", "LoomUICoreTests"]
 package.targets = package.targets.filter { portableTargets.contains($0.name) }
 package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"]))
 package.products = package.products.filter { portableTargets.contains($0.name) }

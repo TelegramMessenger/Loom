@@ -1,41 +1,41 @@
 import Foundation
 
-struct ScrollRubberBandModel {
-    struct Geometry: Equatable {
-        var documentOriginY: Double
-        var documentHeight: Double
-        var clipHeight: Double
-        var constrainedClipOriginY: Double
+package struct ScrollRubberBandModel {
+    package struct Geometry: Equatable {
+        package var documentOriginY: Double
+        package var documentHeight: Double
+        package var clipHeight: Double
+        package var constrainedClipOriginY: Double
 
-        init(documentOriginY: Double = 0, documentHeight: Double, clipHeight: Double, constrainedClipOriginY: Double = 0) {
+        package init(documentOriginY: Double = 0, documentHeight: Double, clipHeight: Double, constrainedClipOriginY: Double = 0) {
             self.documentOriginY = documentOriginY
             self.documentHeight = documentHeight
             self.clipHeight = clipHeight
             self.constrainedClipOriginY = constrainedClipOriginY
         }
 
-        init(minimumOffset: Double, maximumOffset: Double, clipHeight: Double) {
+        package init(minimumOffset: Double, maximumOffset: Double, clipHeight: Double) {
             self.documentOriginY = minimumOffset
             self.documentHeight = max(maximumOffset - minimumOffset, 0) + clipHeight
             self.clipHeight = clipHeight
             self.constrainedClipOriginY = minimumOffset
         }
 
-        static let documentHeightTolerance = 0.0001
+        package static let documentHeightTolerance = 0.0001
 
-        var hasScrollableDocument: Bool {
+        package var hasScrollableDocument: Bool {
             return documentHeight > clipHeight + Geometry.documentHeightTolerance
         }
 
-        var expandedTop: Double {
+        package var expandedTop: Double {
             return hasScrollableDocument ? documentOriginY : constrainedClipOriginY
         }
 
-        var expandedHeight: Double {
+        package var expandedHeight: Double {
             return hasScrollableDocument ? documentHeight : clipHeight
         }
 
-        func stretch(atScrollPosition position: Double) -> Double {
+        package func stretch(atScrollPosition position: Double) -> Double {
             let top = expandedTop
             let height = expandedHeight
             let intersectionTop = max(position, top)
@@ -62,21 +62,21 @@ struct ScrollRubberBandModel {
         }
     }
 
-    static let trackpadHyperbolicCoefficient = 0.075
-    static let defaultPointsPerPixel = 0.5
-    static let unboundedStretchGrowth = 998.9999999999991
-    static let linearStretchFactor = 20.0
+    package static let trackpadHyperbolicCoefficient = 0.075
+    package static let defaultPointsPerPixel = 0.5
+    package static let unboundedStretchGrowth = 998.9999999999991
+    package static let linearStretchFactor = 20.0
 
-    var geometry: Geometry
-    var hyperbolicCoefficient: Double
-    var pointsPerPixel: Double
-    private(set) var scrollPosition: Double
-    private(set) var overflow: Double
-    private(set) var filteredDelta: Double
-    private(set) var filteredVelocity: Double
-    private(set) var isStretched: Bool
+    package var geometry: Geometry
+    package var hyperbolicCoefficient: Double
+    package var pointsPerPixel: Double
+    package private(set) var scrollPosition: Double
+    package private(set) var overflow: Double
+    package private(set) var filteredDelta: Double
+    package private(set) var filteredVelocity: Double
+    package private(set) var isStretched: Bool
 
-    init(
+    package init(
         geometry: Geometry,
         scrollPosition: Double = 0,
         hyperbolicCoefficient: Double = ScrollRubberBandModel.trackpadHyperbolicCoefficient,
@@ -92,24 +92,24 @@ struct ScrollRubberBandModel {
         self.isStretched = false
     }
 
-    var stretch: Double {
+    package var stretch: Double {
         return geometry.stretch(atScrollPosition: scrollPosition)
     }
 
-    mutating func setScrollPosition(_ position: Double) {
+    package mutating func setScrollPosition(_ position: Double) {
         scrollPosition = position
         filteredDelta = 0
         filteredVelocity = 0
     }
 
-    mutating func reset() {
+    package mutating func reset() {
         filteredDelta = 0
         filteredVelocity = 0
         overflow = 0
     }
 
     @discardableResult
-    mutating func synchronize(canonicalOrigin: Double, geometry newGeometry: Geometry, consumedDeltaX: Double, consumedDeltaY: Double, velocityY: Double) -> Bool {
+    package mutating func synchronize(canonicalOrigin: Double, geometry newGeometry: Geometry, consumedDeltaX: Double, consumedDeltaY: Double, velocityY: Double) -> Bool {
         setScrollPosition(canonicalOrigin)
         geometry = newGeometry
         if consumedDeltaX == 0 && consumedDeltaY == 0 {
@@ -119,7 +119,7 @@ struct ScrollRubberBandModel {
         return true
     }
 
-    mutating func addDelta(_ delta: Double, velocity: Double) {
+    package mutating func addDelta(_ delta: Double, velocity: Double) {
         var transformedDelta = ScrollRubberBandModel.normalizingNegativeZero(delta) + overflow
         overflow = 0
 

@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 extension LoomView {
     static let hitPosed: UInt8 = 1

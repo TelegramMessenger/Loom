@@ -151,8 +151,8 @@ public final class LoomUserPrelude {
     public var maxConcurrent = 2
     public var retryDelay: TimeInterval = 10
     public var onWarm: ((Summary) -> Void)?
-    var deliver: ((Set<String>) -> Void)?
-    var subscribedIDs: (() -> Set<String>)?
+    package var deliver: ((Set<String>) -> Void)?
+    package var subscribedIDs: (() -> Set<String>)?
 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "loom.user-prelude", qos: .utility)
@@ -194,7 +194,7 @@ public final class LoomUserPrelude {
 
     public var isInstalled: Bool { locked { host != nil } }
 
-    var retainedScreens: Int {
+    package var retainedScreens: Int {
         locked { entries.count + ineligible.count + rewarming.count }
     }
 
@@ -289,7 +289,7 @@ public final class LoomUserPrelude {
         return (document, .userPrelude(url))
     }
 
-    func componentsChanged() {
+    package func componentsChanged() {
         lock.lock()
         guard let host else {
             lock.unlock()
@@ -364,10 +364,11 @@ public final class LoomUserPrelude {
         }
         let started = Date()
         let prelude = user.prelude
+        let wanted = ids
         host.screens { [weak self] list in
             guard let self else { return }
             self.queue.async {
-                self.warm(list, ids: ids, prelude: prelude, preludeKey: key, generation: generation, host: host, started: started)
+                self.warm(list, ids: wanted, prelude: prelude, preludeKey: key, generation: generation, host: host, started: started)
                 self.finish()
             }
         }
@@ -394,7 +395,7 @@ public final class LoomUserPrelude {
     }
 
     private func relieveAllocator() {
-        DispatchQueue.main.async { LoomCaches.relieveAllocatorSoon(after: 1) }
+        DispatchQueue.main.async { LoomAllocatorRelief.soon(after: 1) }
     }
 
     private func warm(_ list: [Screen]?, ids: Set<String>?, prelude: String, preludeKey: String, generation: Int, host: Host, started: Date) {
@@ -417,14 +418,20 @@ public final class LoomUserPrelude {
                 defer { workers.leave() }
                 while let screen = work.next() {
                     guard let self else { return }
+                    #if canImport(ObjectiveC)
                     autoreleasepool {
                         tally.add(self.process(screen, prelude: prelude, preludeKey: preludeKey, generation: generation, host: host))
                     }
+                    #else
+                    tally.add(self.process(screen, prelude: prelude, preludeKey: preludeKey, generation: generation, host: host))
+                    #endif
                 }
             }
             worker.name = "loom.user-prelude.compile"
             worker.stackSize = Self.workerStackSize
+            #if canImport(Darwin)
             worker.qualityOfService = .utility
+            #endif
             worker.start()
         }
         workers.wait()

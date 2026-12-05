@@ -84,7 +84,7 @@ Untrusted values reach these loops only through admission points that check or c
 
 ## LoomUI
 
-`LoomUI` talks to AppKit, Core Animation, Core Text, Core Graphics, vImage, CommonCrypto and Metal. Its unsafe sites fall into these classes:
+`LoomUI` talks to AppKit, Core Animation, Core Text, Core Graphics, vImage and Metal. Its unsafe sites fall into these classes:
 
 | Class | Sites | Invariant |
 |---|---|---|

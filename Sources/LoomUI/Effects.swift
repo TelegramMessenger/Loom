@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 final class LoomGradientLayer: CAGradientLayer {
     var applied: Value = .null

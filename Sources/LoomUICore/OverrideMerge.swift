@@ -23,7 +23,7 @@ public enum LoomTextMerge {
 
     final class Table {
         private var ids: [String: Int] = [:]
-        private(set) var strings: [String] = []
+        package private(set) var strings: [String] = []
 
         func encode(_ lines: [String]) -> [Int] {
             lines.map { line in

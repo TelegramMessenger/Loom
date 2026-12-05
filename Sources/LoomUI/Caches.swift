@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomUICore
 
 final class LoomImageCache<Key: Hashable> {
     private struct Entry {
@@ -114,17 +115,8 @@ public enum LoomCaches {
         FireTimerPainter.masks.removeAll()
     }
 
-    private static var reliefGeneration = 0
-
     public static func relieveAllocatorSoon(after delay: Double = 2) {
-        reliefGeneration += 1
-        let generation = reliefGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard generation == reliefGeneration else { return }
-            DispatchQueue.global(qos: .utility).async {
-                _ = malloc_zone_pressure_relief(nil, 0)
-            }
-        }
+        LoomAllocatorRelief.soon(after: delay)
     }
 
     static func watchMemoryPressure() {

@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 enum DrawOp {
     case fill(CGRect, CGColor, CGFloat, ellipse: Bool)

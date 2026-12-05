@@ -343,7 +343,7 @@ public struct LoomScreenResolver {
         _ = try? compileOverride(id: id, data: data)
     }
 
-    func readSource(_ url: URL) throws -> Data {
+    package func readSource(_ url: URL) throws -> Data {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard info.isRegularFile == true, let size = info.fileSize, size <= LoomRuntimeLimits.sourceBytes else {
             throw LoomOverrideError("expected a regular Loom source file of at most 1 MiB")

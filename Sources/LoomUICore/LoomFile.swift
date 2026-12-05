@@ -1,4 +1,4 @@
-import LoomPlatform
+import Foundation
 import LoomCore
 
 public enum LoomFile {

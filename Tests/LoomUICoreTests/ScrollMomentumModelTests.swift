@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import LoomUI
+@testable import LoomUICore
 
 private struct MomentumFixtureCase {
     let id: String
@@ -79,6 +79,16 @@ private func relativeError(_ value: Double, _ expected: Double) -> Double {
     value == expected ? 0 : abs(value - expected) / max(abs(expected), Double.leastNormalMagnitude)
 }
 
+#if canImport(Darwin)
+private let libmTolerance = 0.0
+#else
+private let libmTolerance = 1e-12
+#endif
+
+private func matchesAppKit(_ value: Double, _ expected: Double) -> Bool {
+    relativeError(value, expected) <= libmTolerance
+}
+
 final class ScrollMomentumModelTests: XCTestCase {
     func testFixtureCoversEveryFamily() throws {
         let cases = try loadMomentumFixture()
@@ -148,7 +158,7 @@ final class ScrollMomentumModelTests: XCTestCase {
                 XCTAssertEqual(model.calculatedPosition(at: time), fixture.edge[index * 3 + 1], fixture.id)
                 let speed = model.speed(at: time)
                 worstSpeed = max(worstSpeed, relativeError(speed, fixture.edge[index * 3 + 2]))
-                XCTAssertEqual(speed, fixture.edge[index * 3 + 2], fixture.id)
+                XCTAssertTrue(matchesAppKit(speed, fixture.edge[index * 3 + 2]), "\(fixture.id): \(speed) vs \(fixture.edge[index * 3 + 2])")
             }
         }
         print("ScrollMomentumModel max relative edge speed error", worstSpeed)
@@ -165,7 +175,7 @@ final class ScrollMomentumModelTests: XCTestCase {
                 let vector = model.velocity(at: time)
                 worstSpeed = max(worstSpeed, relativeError(speed, fixture.speeds[index]))
                 worstVector = max(worstVector, relativeError(vector, fixture.vectors[index]))
-                if speed != fixture.speeds[index] || vector != fixture.vectors[index] {
+                if !matchesAppKit(speed, fixture.speeds[index]) || !matchesAppKit(vector, fixture.vectors[index]) {
                     XCTFail("\(fixture.id) at \(millisecond) ms: \(speed) \(vector) vs \(fixture.speeds[index]) \(fixture.vectors[index])")
                     break
                 }

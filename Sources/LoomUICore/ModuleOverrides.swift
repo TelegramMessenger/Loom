@@ -246,7 +246,7 @@ extension LoomScreenResolver {
             return cached.ids
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideWatcher.isTemplate($0) && $0 != "components.loom" }
+        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideFiles.isTemplate($0) && $0 != "components.loom" }
             .map { String($0.dropLast(".loom".count)) }
             .filter { catalog.isModule($0) }
             .sorted()
@@ -271,9 +271,9 @@ extension LoomScreenResolver {
 
     public func moduleResolver(folder: URL?, active: [String: (url: URL, data: Data)], substitute: (id: String, text: String)? = nil) -> LoomModuleResolver? {
         let overrideFiles = directory.map { dir in
-            LoomModules.fileResolver(root: dir) { url, data in
+            LoomModules.fileResolver(root: dir, validate: { url, data in
                 if let problem = rejection(of: url, data: data) { throw LoomOverrideError(problem) }
-            }
+            })
         }
         let bundledFiles = folder.map { LoomModules.fileResolver(root: $0, validate: LoomScreenResolver.sources?.validate) }
         guard overrideFiles != nil || bundledFiles != nil else { return nil }

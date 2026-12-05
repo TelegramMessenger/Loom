@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 struct LoomDragGesture {
     weak var element: Element?

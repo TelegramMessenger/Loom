@@ -1,6 +1,7 @@
 #if os(macOS)
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 public final class LoomPreviewWindow {
     private static var open: [NSWindow] = []

@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomUICore
 
 public enum LoomLayerScrolling {
     static let unboundedEdge: CGFloat = 1e8

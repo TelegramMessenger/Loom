@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomUICore
 
 struct LoomPaging {
     enum Step {

@@ -1,5 +1,5 @@
 import XCTest
-@testable import LoomUI
+@testable import LoomUICore
 
 private struct RubberBandFixtureFile: Decodable {
     struct Setup: Decodable {

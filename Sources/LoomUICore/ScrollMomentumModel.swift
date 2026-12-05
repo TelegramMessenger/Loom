@@ -1,41 +1,41 @@
 import Foundation
 
-struct LoomScrollMomentum {
-    static let elasticAmplitude = 0.31
-    static let elasticPeriod = 1.6
-    static let elasticStiffness = 20.0
-    static let elasticVelocityLimit = 20000.0
-    static let defaultMomentumConstant = 1000.0
-    static let boundsEpsilon = 0.0001
-    static let settledMagnitude = 0.5
-    static let settleSearchLimit = 1.5
-    static let settleSearchStep = 0.01
-    static let elasticVelocityProbe = 0.001
-    static let freeFlightCap = 2.0
-    static let velocityVectorFloor = 1.0 / 8388608.0
-    static let snapDistance = 0.125
+package struct LoomScrollMomentum {
+    package static let elasticAmplitude = 0.31
+    package static let elasticPeriod = 1.6
+    package static let elasticStiffness = 20.0
+    package static let elasticVelocityLimit = 20000.0
+    package static let defaultMomentumConstant = 1000.0
+    package static let boundsEpsilon = 0.0001
+    package static let settledMagnitude = 0.5
+    package static let settleSearchLimit = 1.5
+    package static let settleSearchStep = 0.01
+    package static let elasticVelocityProbe = 0.001
+    package static let freeFlightCap = 2.0
+    package static let velocityVectorFloor = 1.0 / 8388608.0
+    package static let snapDistance = 0.125
 
-    let initialOrigin: Double
-    let documentOrigin: Double
-    let documentHeight: Double
-    let clipHeight: Double
-    let constrainedMinOrigin: Double
-    let tolerance: Double
-    let roundsToPoints: Bool
+    package let initialOrigin: Double
+    package let documentOrigin: Double
+    package let documentHeight: Double
+    package let clipHeight: Double
+    package let constrainedMinOrigin: Double
+    package let tolerance: Double
+    package let roundsToPoints: Bool
 
-    private(set) var initialVelocity: Double
-    private(set) var decelerationRate: Double
-    private(set) var destinationOrigin: Double = 0
-    private(set) var durationUntilStop: Double = 0
-    private(set) var freeFlightDuration: Double = 0
-    private(set) var freeFlightDestination: Double = 0
-    private(set) var freeFlightDisplacement: Double = 0
-    private(set) var durationUntilRubberBand: Double = -1
-    private(set) var rubberBandsAtEdge = false
-    private(set) var elasticOffset: Double = 0
-    private(set) var elasticVelocity: Double = 0
+    package private(set) var initialVelocity: Double
+    package private(set) var decelerationRate: Double
+    package private(set) var destinationOrigin: Double = 0
+    package private(set) var durationUntilStop: Double = 0
+    package private(set) var freeFlightDuration: Double = 0
+    package private(set) var freeFlightDestination: Double = 0
+    package private(set) var freeFlightDisplacement: Double = 0
+    package private(set) var durationUntilRubberBand: Double = -1
+    package private(set) var rubberBandsAtEdge = false
+    package private(set) var elasticOffset: Double = 0
+    package private(set) var elasticVelocity: Double = 0
 
-    init(
+    package init(
         initialOrigin: Double,
         velocity: Double,
         documentHeight: Double,
@@ -58,19 +58,19 @@ struct LoomScrollMomentum {
         calculateDestination()
     }
 
-    var momentumConstant: Double {
+    package var momentumConstant: Double {
         decelerationRate > 0 ? decelerationRate : Self.defaultMomentumConstant
     }
 
-    func position(at time: Double) -> Double {
+    package func position(at time: Double) -> Double {
         time < durationUntilStop ? calculatedPosition(at: time) : destinationOrigin
     }
 
-    func isRubberBanding(at time: Double) -> Bool {
+    package func isRubberBanding(at time: Double) -> Bool {
         durationUntilRubberBand >= 0 && !(time < durationUntilRubberBand)
     }
 
-    func speed(at time: Double) -> Double {
+    package func speed(at time: Double) -> Double {
         if durationUntilRubberBand >= 0 && !(time < durationUntilRubberBand) {
             let elapsed = time - durationUntilRubberBand
             let start = Self.elastic(elasticOffset, elasticVelocity, elapsed)
@@ -81,7 +81,7 @@ struct LoomScrollMomentum {
         return fourK * pow(freeFlightDuration - time, 3.0)
     }
 
-    func velocity(at time: Double) -> Double {
+    package func velocity(at time: Double) -> Double {
         let current = speed(at: time)
         let magnitude = sqrt(initialVelocity * initialVelocity)
         if magnitude > Self.velocityVectorFloor && abs(current) > Self.velocityVectorFloor {
@@ -90,7 +90,7 @@ struct LoomScrollMomentum {
         return 0
     }
 
-    func calculatedPosition(at time: Double) -> Double {
+    package func calculatedPosition(at time: Double) -> Double {
         let constant = momentumConstant
         let bouncing = durationUntilRubberBand >= 0 && !(time < durationUntilRubberBand)
         let elasticActive = bouncing && rubberBandsAtEdge
@@ -110,7 +110,7 @@ struct LoomScrollMomentum {
         return initialOrigin + travel
     }
 
-    static func snappedToPoint(_ value: Double) -> Double {
+    package static func snappedToPoint(_ value: Double) -> Double {
         let nearest = value.rounded(.toNearestOrAwayFromZero)
         let snapped = abs(value - nearest) < snapDistance ? nearest : value
         if snapped > 0 {
@@ -119,7 +119,7 @@ struct LoomScrollMomentum {
         return (snapped + 0.5).rounded(.down)
     }
 
-    static func elastic(_ offset: Double, _ velocity: Double, _ time: Double) -> Double {
+    package static func elastic(_ offset: Double, _ velocity: Double, _ time: Double) -> Double {
         let decay = exp(-(time * elasticStiffness) / elasticPeriod)
         let limited = velocity < elasticVelocityLimit ? velocity : elasticVelocityLimit
         let negated = limited < -elasticVelocityLimit ? elasticVelocityLimit : -limited

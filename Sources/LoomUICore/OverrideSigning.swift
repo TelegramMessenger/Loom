@@ -1,5 +1,8 @@
 import Foundation
-import CommonCrypto
+import LoomCore
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 public enum LoomOverrideSignature: Equatable {
     case signed
@@ -45,15 +48,16 @@ public final class LoomOverrideSigner {
     }
 
     public static func mac(key: Data, fileName: String, data: Data) -> Data {
-        var context = CCHmacContext()
-        key.withUnsafeBytes { CCHmacInit(&context, CCHmacAlgorithm(kCCHmacAlgSHA256), $0.baseAddress, key.count) }
         let name = Data(fileName.utf8)
         let header = Data("\(tag)\n\(name.count)\n".utf8) + name + Data([10])
-        header.withUnsafeBytes { CCHmacUpdate(&context, $0.baseAddress, header.count) }
-        data.withUnsafeBytes { CCHmacUpdate(&context, $0.baseAddress, data.count) }
-        var out = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        CCHmacFinal(&context, &out)
-        return Data(out)
+        #if canImport(CryptoKit)
+        var hmac = HMAC<SHA256>(key: SymmetricKey(data: key))
+        hmac.update(data: header)
+        hmac.update(data: data)
+        return Data(hmac.finalize())
+        #else
+        return Data(LoomSHA256.hmac(key: Array(key), message: Array(header + data)))
+        #endif
     }
 
     public static func encode(_ signature: Data) -> Data {
@@ -62,9 +66,9 @@ public final class LoomOverrideSigner {
 
     public static func decode(_ sidecar: Data) -> Data? {
         let text = String(decoding: sidecar.prefix(256), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.utf8.count == Int(CC_SHA256_DIGEST_LENGTH) * 2 else { return nil }
+        guard text.utf8.count == LoomSHA256.digestLength * 2 else { return nil }
         var out = [UInt8]()
-        out.reserveCapacity(Int(CC_SHA256_DIGEST_LENGTH))
+        out.reserveCapacity(LoomSHA256.digestLength)
         var index = text.startIndex
         while index < text.endIndex {
             let next = text.index(index, offsetBy: 2)
@@ -75,7 +79,7 @@ public final class LoomOverrideSigner {
         return Data(out)
     }
 
-    static func equal(_ a: Data, _ b: Data) -> Bool {
+    package static func equal(_ a: Data, _ b: Data) -> Bool {
         guard a.count == b.count else { return false }
         var diff: UInt8 = 0
         for (x, y) in zip(a, b) { diff |= x ^ y }

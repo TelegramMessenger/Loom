@@ -1,4 +1,6 @@
-import CommonCrypto
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 import Foundation
 import LoomCore
 
@@ -110,7 +112,7 @@ public struct LoomOverrideRecord: Equatable {
         self.attempts = attempts
     }
 
-    static func bounded(_ text: String, _ limit: Int) -> String {
+    package static func bounded(_ text: String, _ limit: Int) -> String {
         text.count <= limit ? text : String(text.suffix(limit))
     }
 
@@ -123,10 +125,11 @@ public struct LoomOverrideRecord: Equatable {
     }
 
     public static func sha256(_ data: Data) -> String {
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        data.withUnsafeBytes { bytes in
-            _ = CC_SHA256(bytes.baseAddress, CC_LONG(bytes.count), &digest)
-        }
+        #if canImport(CryptoKit)
+        let digest = Array(SHA256.hash(data: data))
+        #else
+        let digest = LoomSHA256.digest(Array(data))
+        #endif
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 

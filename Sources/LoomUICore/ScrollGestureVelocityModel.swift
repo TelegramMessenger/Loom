@@ -1,18 +1,22 @@
 import Foundation
 
-struct ScrollGestureVelocityModel {
-    struct Phase: OptionSet, Equatable {
-        let rawValue: UInt
+package struct ScrollGestureVelocityModel {
+    package struct Phase: OptionSet, Equatable {
+        package let rawValue: UInt
 
-        static let began = Phase(rawValue: 0x1)
-        static let stationary = Phase(rawValue: 0x2)
-        static let changed = Phase(rawValue: 0x4)
-        static let ended = Phase(rawValue: 0x8)
-        static let cancelled = Phase(rawValue: 0x10)
-        static let mayBegin = Phase(rawValue: 0x20)
+        package init(rawValue: UInt) {
+            self.rawValue = rawValue
+        }
+
+        package static let began = Phase(rawValue: 0x1)
+        package static let stationary = Phase(rawValue: 0x2)
+        package static let changed = Phase(rawValue: 0x4)
+        package static let ended = Phase(rawValue: 0x8)
+        package static let cancelled = Phase(rawValue: 0x10)
+        package static let mayBegin = Phase(rawValue: 0x20)
     }
 
-    enum PredominantAxisMode: Int {
+    package enum PredominantAxisMode: Int {
         case passthrough = 0
         case horizontalOnly = 1
         case verticalOnly = 2
@@ -20,17 +24,17 @@ struct ScrollGestureVelocityModel {
         case perEvent = 4
     }
 
-    struct Event {
-        var acceleratedDeltaX: Double
-        var acceleratedDeltaY: Double
-        var unacceleratedDeltaX: Double
-        var unacceleratedDeltaY: Double
-        var timestamp: Double
-        var phase: Phase
-        var momentumPhase: Phase
-        var scrollCount: Int
+    package struct Event {
+        package var acceleratedDeltaX: Double
+        package var acceleratedDeltaY: Double
+        package var unacceleratedDeltaX: Double
+        package var unacceleratedDeltaY: Double
+        package var timestamp: Double
+        package var phase: Phase
+        package var momentumPhase: Phase
+        package var scrollCount: Int
 
-        init(
+        package init(
             acceleratedDeltaX: Double,
             acceleratedDeltaY: Double,
             unacceleratedDeltaX: Double? = nil,
@@ -51,36 +55,38 @@ struct ScrollGestureVelocityModel {
         }
     }
 
-    struct Consumed: Equatable {
-        var deltaX: Double
-        var deltaY: Double
-        var velocityX: Double
-        var velocityY: Double
+    package struct Consumed: Equatable {
+        package var deltaX: Double
+        package var deltaY: Double
+        package var velocityX: Double
+        package var velocityY: Double
     }
 
-    struct VelocityFilter {
-        static let emaWeight = 0.8
-        static let staleInterval = 0.2
-        static let minimumInterval = 0.002
+    package struct VelocityFilter {
+        package static let emaWeight = 0.8
+        package static let staleInterval = 0.2
+        package static let minimumInterval = 0.002
 
-        private(set) var lastTimestamp = Double.greatestFiniteMagnitude
-        private(set) var rawVelocity = Double.nan
+        package private(set) var lastTimestamp = Double.greatestFiniteMagnitude
+        package private(set) var rawVelocity = Double.nan
 
-        var filteredVelocity: Double {
+        package init() {}
+
+        package var filteredVelocity: Double {
             return rawVelocity.isNaN ? 0 : rawVelocity
         }
 
-        mutating func reset() {
+        package mutating func reset() {
             lastTimestamp = Double.greatestFiniteMagnitude
             rawVelocity = Double.nan
         }
 
-        func isOutOfDate(at timestamp: Double) -> Bool {
+        package func isOutOfDate(at timestamp: Double) -> Bool {
             return timestamp - lastTimestamp > VelocityFilter.staleInterval
         }
 
         @discardableResult
-        mutating func resetIfOutOfDate(at timestamp: Double) -> Bool {
+        package mutating func resetIfOutOfDate(at timestamp: Double) -> Bool {
             let outOfDate = isOutOfDate(at: timestamp)
             if outOfDate {
                 reset()
@@ -88,7 +94,7 @@ struct ScrollGestureVelocityModel {
             return outOfDate
         }
 
-        mutating func addDelta(_ delta: Double, at timestamp: Double) {
+        package mutating func addDelta(_ delta: Double, at timestamp: Double) {
             let interval = timestamp - lastTimestamp
             if interval > VelocityFilter.staleInterval {
                 reset()
@@ -116,36 +122,36 @@ struct ScrollGestureVelocityModel {
         }
     }
 
-    struct PredominantAxisFilter {
-        var mode: PredominantAxisMode
-        private(set) var horizontal = VelocityFilter()
-        private(set) var vertical = VelocityFilter()
+    package struct PredominantAxisFilter {
+        package var mode: PredominantAxisMode
+        package private(set) var horizontal = VelocityFilter()
+        package private(set) var vertical = VelocityFilter()
 
-        init(mode: PredominantAxisMode) {
+        package init(mode: PredominantAxisMode) {
             self.mode = mode
         }
 
-        var velocityX: Double {
+        package var velocityX: Double {
             return horizontal.filteredVelocity
         }
 
-        var velocityY: Double {
+        package var velocityY: Double {
             return vertical.filteredVelocity
         }
 
-        mutating func reset() {
+        package mutating func reset() {
             horizontal.reset()
             vertical.reset()
         }
 
         @discardableResult
-        mutating func resetIfOutOfDate(at timestamp: Double) -> Bool {
+        package mutating func resetIfOutOfDate(at timestamp: Double) -> Bool {
             let horizontalReset = horizontal.resetIfOutOfDate(at: timestamp)
             let verticalReset = vertical.resetIfOutOfDate(at: timestamp)
             return horizontalReset || verticalReset
         }
 
-        mutating func filter(deltaX: Double, deltaY: Double, at timestamp: Double) -> (deltaX: Double, deltaY: Double) {
+        package mutating func filter(deltaX: Double, deltaY: Double, at timestamp: Double) -> (deltaX: Double, deltaY: Double) {
             var outputX = deltaX
             var outputY = deltaY
             switch mode {
@@ -168,19 +174,19 @@ struct ScrollGestureVelocityModel {
         }
     }
 
-    static let unacceleratedScrollCountLimit = 2
-    static let acceleratedMomentumEndMinimumSpeed = 70.0
+    package static let unacceleratedScrollCountLimit = 2
+    package static let acceleratedMomentumEndMinimumSpeed = 70.0
 
-    private(set) var axisFilter: PredominantAxisFilter
-    private(set) var pendingDeltaX: Double
-    private(set) var pendingDeltaY: Double
-    private(set) var velocityX: Double
-    private(set) var velocityY: Double
-    private(set) var deltaIsAccelerated = false
-    var shouldUseUnacceleratedDelta = false
-    var shouldCoalesceDeltas = true
+    package private(set) var axisFilter: PredominantAxisFilter
+    package private(set) var pendingDeltaX: Double
+    package private(set) var pendingDeltaY: Double
+    package private(set) var velocityX: Double
+    package private(set) var velocityY: Double
+    package private(set) var deltaIsAccelerated = false
+    package var shouldUseUnacceleratedDelta = false
+    package var shouldCoalesceDeltas = true
 
-    init(initialDeltaX: Double, initialDeltaY: Double, timestamp: Double, predominantAxisMode: PredominantAxisMode = .perEvent) {
+    package init(initialDeltaX: Double, initialDeltaY: Double, timestamp: Double, predominantAxisMode: PredominantAxisMode = .perEvent) {
         axisFilter = PredominantAxisFilter(mode: predominantAxisMode)
         let output = axisFilter.filter(deltaX: initialDeltaX, deltaY: initialDeltaY, at: timestamp)
         pendingDeltaX = output.deltaX
@@ -189,7 +195,7 @@ struct ScrollGestureVelocityModel {
         velocityY = axisFilter.velocityY
     }
 
-    mutating func monitor(_ event: Event) {
+    package mutating func monitor(_ event: Event) {
         let phase = event.phase
         let momentumPhase = event.momentumPhase
         if phase.isEmpty && momentumPhase.isEmpty {
@@ -232,7 +238,7 @@ struct ScrollGestureVelocityModel {
         }
     }
 
-    func systemMomentumEndFreezesGlide(isStretched: Bool) -> Bool {
+    package func systemMomentumEndFreezesGlide(isStretched: Bool) -> Bool {
         if isStretched {
             return false
         }
@@ -240,7 +246,7 @@ struct ScrollGestureVelocityModel {
         return abs(velocityX) >= minimumSpeed || abs(velocityY) >= minimumSpeed
     }
 
-    mutating func consume() -> Consumed {
+    package mutating func consume() -> Consumed {
         let consumed = Consumed(deltaX: pendingDeltaX, deltaY: pendingDeltaY, velocityX: velocityX, velocityY: velocityY)
         pendingDeltaX = 0
         pendingDeltaY = 0
@@ -248,25 +254,25 @@ struct ScrollGestureVelocityModel {
     }
 }
 
-struct ScrollTrackpadGestureModel {
-    struct Tick: Equatable {
-        var consumed: ScrollGestureVelocityModel.Consumed
-        var filteredDeltaY: Double
-        var filteredVelocityY: Double
-        var canonicalOrigin: Double
-        var releaseVelocity: Double
-        var isStretched: Bool
-        var appliedDelta: Bool
+package struct ScrollTrackpadGestureModel {
+    package struct Tick: Equatable {
+        package var consumed: ScrollGestureVelocityModel.Consumed
+        package var filteredDeltaY: Double
+        package var filteredVelocityY: Double
+        package var canonicalOrigin: Double
+        package var releaseVelocity: Double
+        package var isStretched: Bool
+        package var appliedDelta: Bool
     }
 
-    private(set) var monitor: ScrollGestureVelocityModel
-    private(set) var rubberBand: ScrollRubberBandModel
-    var geometry: ScrollRubberBandModel.Geometry
-    private(set) var canonicalOrigin: Double
-    private(set) var releaseVelocity: Double
-    private(set) var isStretched: Bool
+    package private(set) var monitor: ScrollGestureVelocityModel
+    package private(set) var rubberBand: ScrollRubberBandModel
+    package var geometry: ScrollRubberBandModel.Geometry
+    package private(set) var canonicalOrigin: Double
+    package private(set) var releaseVelocity: Double
+    package private(set) var isStretched: Bool
 
-    init(
+    package init(
         origin: Double,
         geometry: ScrollRubberBandModel.Geometry,
         initialDeltaX: Double,
@@ -284,21 +290,21 @@ struct ScrollTrackpadGestureModel {
         isStretched = false
     }
 
-    mutating func receive(_ event: ScrollGestureVelocityModel.Event) {
+    package mutating func receive(_ event: ScrollGestureVelocityModel.Event) {
         monitor.monitor(event)
     }
 
-    func systemMomentumEndFreezesGlide(atShownOrigin shownOrigin: Double) -> Bool {
+    package func systemMomentumEndFreezesGlide(atShownOrigin shownOrigin: Double) -> Bool {
         let shownStretch = geometry.stretch(atScrollPosition: shownOrigin)
         return monitor.systemMomentumEndFreezesGlide(isStretched: abs(shownStretch) >= rubberBand.pointsPerPixel)
     }
 
-    mutating func moveCanonicalOrigin(to origin: Double) {
+    package mutating func moveCanonicalOrigin(to origin: Double) {
         canonicalOrigin = origin
     }
 
     @discardableResult
-    mutating func synchronize() -> Tick {
+    package mutating func synchronize() -> Tick {
         let consumed = monitor.consume()
         let applied = rubberBand.synchronize(
             canonicalOrigin: canonicalOrigin,
@@ -326,7 +332,7 @@ struct ScrollTrackpadGestureModel {
         )
     }
 
-    mutating func lift() -> (origin: Double, velocity: Double) {
+    package mutating func lift() -> (origin: Double, velocity: Double) {
         synchronize()
         return (canonicalOrigin, releaseVelocity)
     }

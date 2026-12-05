@@ -1,4 +1,5 @@
 import QuartzCore
+import LoomUICore
 
 enum LoomResidualCurve {
     static func progress(_ a: CAAnimation, elapsed: Double) -> Double {
