@@ -78,6 +78,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     public var nativeMovesFollowCurve = false
     public var nativeAppearanceSpringPivot: ((Element, NSView) -> CGPoint?)?
     public var dragThreshold: CGFloat = 3
+    public var imageReleaseDelay: TimeInterval? = LoomView.defaultImageReleaseDelay {
+        didSet { noteImageVisibility() }
+    }
+    var imageReleaseTimer: Timer?
+    var imageReleaseGeneration = 0
+    var pendingImageRelease: [(layer: ImageLayer, image: CGImage)] = []
     public var passesThroughUnpainted = false
     private var hitTestDepthContainerID: String?
     private var textInteractionOccluderID: String?
@@ -423,7 +429,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     private var pendingTheme: LoomTheme?
     private var pendingThemeForced = false
     private var themeUpdateScheduled = false
-    private var joinedWindow = false
+    private(set) var joinedWindow = false
 
     public func replaceTheme(_ next: LoomTheme) {
         setTheme(next, force: true)
@@ -1082,6 +1088,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
+        imageReleaseTimer?.invalidate()
         DispatchQueue.main.async { TextRasterizer.shared.removeOrphans() }
         if let placed = pendingReveal?.takePlacementCompletion() {
             if Thread.isMainThread { placed() } else { DispatchQueue.main.async(execute: placed) }
@@ -5373,6 +5380,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        noteImageVisibility()
         if window == nil {
             runtime.cancelScheduledActions()
             if runtime.trust < .app { runtime.cancelPendingAwaits() }
@@ -5403,6 +5411,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func viewDidHide() {
         super.viewDidHide()
+        noteImageVisibility()
         plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
         releasePointerLock()
         frameClock?.refresh()
@@ -5412,6 +5421,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
+        noteImageVisibility()
         refreshAfterReveal {
             frameClock?.refresh()
             refreshInlinePlayback()

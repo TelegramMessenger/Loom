@@ -98,6 +98,7 @@ public protocol LoomImageSource: AnyObject {
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool
     func imageSize(_ name: String, scale: CGFloat) -> CGSize?
     func contentIdentity(_ name: String) -> String
+    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage?
 }
 
 public extension LoomImageSource {
@@ -108,6 +109,8 @@ public extension LoomImageSource {
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool { false }
 
     func contentIdentity(_ name: String) -> String { name }
+
+    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? { nil }
 
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest? {
         loadImage(name, size: size, scale: scale, update: update)

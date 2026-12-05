@@ -68,6 +68,7 @@ final class Renderer {
     private(set) var detaches = 0
     private(set) var renders = 0
     private(set) var walkedRows = 0
+    var imagesReleased = false
     private(set) var scopedRenders = 0
     let root: CALayer
     var scale: CGFloat = 2

@@ -1433,6 +1433,9 @@ final class ImageLayer: LoomLayer {
     private var generation = 0
     private var deliveredNow = false
     private var sourceResizes: Bool?
+    private(set) var released = false
+    private var releasedThumbnail: CGImage?
+    private var fadesFromThumbnail = false
 
     var isSourceBacked: Bool { sourceKey != nil }
 
@@ -1464,6 +1467,42 @@ final class ImageLayer: LoomLayer {
         stateImage = nil
         stateTint = nil
         shownTint = nil
+        released = false
+        releasedThumbnail = nil
+        fadesFromThumbnail = false
+    }
+
+    var releasableImage: CGImage? {
+        guard isSourceBacked, !released, source != nil, let shown = contents else { return nil }
+        let object = shown as AnyObject
+        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
+        return (object as! CGImage)
+    }
+
+    func releaseContents(showing image: CGImage, thumbnail: CGImage?) -> Bool {
+        guard isSourceBacked, !released, let shown = contents, (shown as AnyObject) === image else { return false }
+        endRequest()
+        removeAnimation(forKey: "contents")
+        contents = nil
+        released = true
+        releasedThumbnail = thumbnail
+        return true
+    }
+
+    func restoreContents() {
+        guard released else { return }
+        let fallback = releasedThumbnail
+        released = false
+        releasedThumbnail = nil
+        guard let e = owner, let source, source.handles(e.style.image) else {
+            contents = fallback
+            return
+        }
+        key = ""
+        load(e, from: source)
+        guard contents == nil, let thumbnail = source.thumbnailImage(e.style.image, size: bounds.size, scale: contentsScale) ?? fallback else { return }
+        contents = thumbnail
+        fadesFromThumbnail = true
     }
 
     func reloadThemed(_ e: Element, theme: LoomTheme) {
@@ -1573,7 +1612,10 @@ final class ImageLayer: LoomLayer {
     }
 
     private func applyLoaded(_ image: CGImage?, animated: Bool) {
-        if animated, image != nil {
+        let fromThumbnail = fadesFromThumbnail && image != nil
+        if image != nil { fadesFromThumbnail = false }
+        if image != nil, let renderer = imageRenderer, renderer.imagesReleased { (renderer.hostView as? LoomView)?.rearmImageRelease() }
+        if animated || fromThumbnail, image != nil {
             let fade = CABasicAnimation(keyPath: "contents")
             fade.duration = 0.2
             add(fade, forKey: "contents")
