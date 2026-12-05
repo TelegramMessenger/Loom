@@ -37,7 +37,8 @@ public final class LoomMenuShadowLayer: CALayer {
         path.addPath(shape, transform: CGAffineTransform(translationX: inset - bounds.minX, y: inset - bounds.minY))
         cutout.path = path
         shadow.frame = NSRect(x: inset, y: inset, width: bounds.width, height: bounds.height)
-        shadow.shadowPath = shape.copy(using: [CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)])
+        var origin = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+        shadow.shadowPath = shape.copy(using: &origin)
         CATransaction.commit()
     }
 }
