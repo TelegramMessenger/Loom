@@ -324,6 +324,10 @@ extension LoomView: LoomFrameDriver {
         frameClock?.pauseAnimationsWhenHidden(in: layer)
     }
 
+    var screenFramesPerSecond: Int {
+        window?.screen?.loomMaximumFramesPerSecond ?? NSScreen.main?.loomMaximumFramesPerSecond ?? 60
+    }
+
     func loomScrollFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {
         let clock = frameClock ?? LoomFrameClock(view: self)
         frameClock = clock
