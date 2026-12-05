@@ -8,19 +8,22 @@ final class ThemeImagesTests: XCTestCase {
     private final class Provider {
         private let lock = NSLock()
         private var images: [String: CGImage] = [:]
-        private(set) var calls: [String] = []
-        private(set) var mainCalls: [String] = []
+        private var recordedCalls: [String] = []
+        private var recordedMainCalls: [String] = []
         private var running = 0
-        private(set) var overlapped = false
+        private var sawOverlap = false
+        var calls: [String] { locked { recordedCalls } }
+        var mainCalls: [String] { locked { recordedMainCalls } }
+        var overlapped: Bool { locked { sawOverlap } }
         var delay: TimeInterval = 0
         var beforeGenerate: ((String) -> Void)?
 
         func make(_ name: String) -> CGImage? {
             lock.lock()
-            calls.append(name)
-            if Thread.isMainThread { mainCalls.append(name) }
+            recordedCalls.append(name)
+            if Thread.isMainThread { recordedMainCalls.append(name) }
             running += 1
-            if running > 1 { overlapped = true }
+            if running > 1 { sawOverlap = true }
             let hook = beforeGenerate
             let wait = delay
             lock.unlock()
@@ -36,6 +39,12 @@ final class ThemeImagesTests: XCTestCase {
             let image = ThemeImagesTests.image(side: name.hasPrefix("icon.") ? 80 : 36)
             images[name] = image
             return image
+        }
+
+        private func locked<T>(_ read: () -> T) -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return read()
         }
     }
 
