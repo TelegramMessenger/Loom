@@ -240,10 +240,10 @@ private final class StoryRingProgressLayer: LoomCALayer {
         super.init()
         anchorPoint = .zero
         upload.fillColor = nil
-        upload.strokeColor = LoomColor.white.cgColor
+        upload.strokeColor = LoomCGColor.white
         upload.lineCap = .round
         dash.fillColor = nil
-        dash.strokeColor = LoomColor.white.cgColor
+        dash.strokeColor = LoomCGColor.white
         dash.lineCap = .round
         dash.lineJoin = .round
         dash.strokeEnd = 0.0333

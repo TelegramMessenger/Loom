@@ -86,12 +86,10 @@ final class PieChartLayer: LoomLayer {
             if stroke.lineWidth != strokeWidth { stroke.lineWidth = strokeWidth }
             if color != c {
                 color = c
-                let normal = NSColor(cgColor: c) ?? .white
-                let device = normal.usingColorSpace(.deviceRGB) ?? normal
-                var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-                device.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-                let darker = LoomColor(hue: hue, saturation: saturation, brightness: max(0, min(1, brightness * 0.96)), alpha: alpha).cgColor
-                let n = device.cgColor
+                let n = LoomHSBColor.inDeviceRGB(c) ?? c
+                var hsb = LoomHSBColor(c) ?? LoomHSBColor(hue: 0, saturation: 0, brightness: 1, alpha: 1)
+                hsb.brightness = max(0, min(1, hsb.brightness * 0.96))
+                let darker = hsb.color
                 gradient.colors = [darker, n, n, n, darker]
             }
             shape.path = path

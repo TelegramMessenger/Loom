@@ -476,10 +476,9 @@ final class LoomSwipeButton {
     }
 
     static func dimmed(_ c: LoomCGColor) -> LoomCGColor {
-        let color = (NSColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
+        var hsb = LoomHSBColor(c) ?? LoomHSBColor(hue: 0, saturation: 0, brightness: 0, alpha: 1)
+        hsb.brightness = max(0, min(1, hsb.brightness * 0.9))
+        return hsb.color
     }
 
     static func titleImage(_ text: String, font: LoomFont, color: LoomCGColor, scale: CGFloat) -> (LoomCGImage?, CGSize) {
