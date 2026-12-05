@@ -425,20 +425,20 @@ final class LoomLayerScrollMotion {
         return true
     }
 
-    func keyDown(_ event: NSEvent) -> Bool {
+    func keyDown(_ event: LoomKeyEvent) -> Bool {
         guard let view, let e = view.layerScrollTarget(at: nil), e.maxScrollOffset > 0 else { return false }
         let page = max(1, e.frame.height - 24)
         let y = e.scrollOffset.y
         let target: CGFloat
-        switch event.keyCode {
-        case 116: target = y - page
-        case 121: target = y + page
-        case 115: target = 0
-        case 119: target = e.maxScrollOffset
-        case 49: target = event.modifierFlags.contains(.shift) ? y - page : y + page
+        switch event.key {
+        case .pageUp?: target = y - page
+        case .pageDown?: target = y + page
+        case .home?: target = 0
+        case .end?: target = e.maxScrollOffset
+        case .space?: target = event.modifiers.contains(.shift) ? y - page : y + page
         default: return false
         }
-        view.scroll(e, toOffset: target, animated: !event.isARepeat)
+        view.scroll(e, toOffset: target, animated: !event.isRepeat)
         (e.renderObject as? ScrollLayer)?.flashIndicator()
         return true
     }

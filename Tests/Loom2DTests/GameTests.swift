@@ -308,8 +308,8 @@ final class GameTests: XCTestCase {
         }.frame(width: 400, height: 600)
         """)
         let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
-        func key(_ type: NSEvent.EventType, _ code: UInt16, _ chars: String) -> NSEvent {
-            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+        func key(_ type: NSEvent.EventType, _ code: UInt16, _ chars: String) -> LoomKeyEvent {
+            LoomKeyEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!)
         }
         XCTAssertTrue(p.keyDown(v, event: key(.keyDown, 123, "\u{F702}")))
         XCTAssertTrue(p.keyUp(v, event: key(.keyUp, 123, "\u{F702}")))

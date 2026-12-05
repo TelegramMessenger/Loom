@@ -1456,16 +1456,16 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func r3(_ v: Float) -> Value { .double((Double(v) * 1000).rounded() / 1000) }
 
-    static func keyName(_ event: LoomInputEvent) -> String {
+    static func keyName(_ event: LoomKeyEvent) -> String {
         LoomPlugins.keyName(event)
     }
 
-    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
+    public func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool {
         noteInteraction()
         guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
-        if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
+        if !event.isRepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
         guard handlers.contains("key") else { return false }
-        if event.isARepeat { return keysDown.contains(event.keyCode) }
+        if event.isRepeat { return keysDown.contains(event.keyCode) }
         guard view.handleTaking("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys) else { return false }
         keysDown.insert(event.keyCode)
         schedule()
@@ -1478,7 +1478,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return p != nil
     }
 
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
+    public func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         if keyParameters >= 2 { _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(false)]) }

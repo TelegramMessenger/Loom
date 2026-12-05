@@ -1915,7 +1915,7 @@ extension LoomPhysicsPlugin {
 
     // MARK: keys
 
-    static func keyName(_ event: LoomInputEvent) -> String {
+    static func keyName(_ event: LoomKeyEvent) -> String {
         LoomPlugins.keyName(event)
     }
 
@@ -1929,14 +1929,14 @@ extension LoomPhysicsPlugin {
         return isAttached(c, root)
     }
 
-    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
+    public func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool {
         let shown = worlds.filter { $0.containerOnScreen }
         guard !shown.isEmpty else { return false }
-        if !event.isARepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
+        if !event.isRepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
         let drivers = shown.filter { $0.drivesKeys }
         let driving = !drivers.isEmpty
         guard handlers.contains("key") || handlers.contains("keyUp") || driving else { return false }
-        if event.isARepeat { return keysDown.contains(event.keyCode) }
+        if event.isRepeat { return keysDown.contains(event.keyCode) }
         if driving {
             keysDown.insert(event.keyCode)
             for w in drivers {
@@ -1954,7 +1954,7 @@ extension LoomPhysicsPlugin {
         return taken || driving
     }
 
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
+    public func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         let name = LoomPhysicsPlugin.keyName(event)

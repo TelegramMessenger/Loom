@@ -304,8 +304,8 @@ final class Loom3DTests: XCTestCase {
             if f % 20 == 0 {
                 let (code, _) = v.runtime.value(of: "dead") == .bool(true) ? (49, "space") : keys[(f / 20) % keys.count]
                 if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: code == 49 ? " " : "", charactersIgnoringModifiers: code == 49 ? " " : "", isARepeat: false, keyCode: code) {
-                    _ = p.keyDown(v, event: e)
-                    _ = p.keyUp(v, event: e)
+                    _ = p.keyDown(v, event: LoomKeyEvent(e))
+                    _ = p.keyUp(v, event: LoomKeyEvent(e))
                 }
             }
             p.tick(1 / 120)

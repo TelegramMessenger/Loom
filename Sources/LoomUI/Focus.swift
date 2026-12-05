@@ -86,42 +86,64 @@ extension LoomView {
     }
 
     public func routeGameKey(_ event: NSEvent, down: Bool) {
-        if down, event.keyCode == 53 { releasePointerLock() }
+        routeGameKey(LoomKeyEvent(event), down: down)
+    }
+
+    public func routeGameKey(_ event: LoomKeyEvent, down: Bool) {
+        if down, event.key == .escape { releasePointerLock() }
         if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
         if down {
-            if focusTakesKey(name) { keyDown(with: event) }
-            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) }
+            if focusTakesKey(name) { keyDown(event) }
+            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifiers)]) }
         } else {
             _ = handle("keyUp", [.string(name)])
         }
     }
 
     public override func keyUp(with event: NSEvent) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyUp(self, event: event) }) { return }
+        if !plugins.isEmpty {
+            let key = LoomKeyEvent(event)
+            if plugins.contains(where: { $0.keyUp(self, event: key) }) { return }
+        }
         super.keyUp(with: event)
     }
 
     public override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { releasePointerLock() }
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
+        if !handleKeyDown(LoomKeyEvent(event)) { super.keyDown(with: event) }
+    }
+
+    func keyDown(_ event: LoomKeyEvent) {
+        if handleKeyDown(event) { return }
+        #if canImport(AppKit)
+        if let native = event.nativeEvent { super.keyDown(with: native) }
+        #endif
+    }
+
+    func handleKeyDown(_ event: LoomKeyEvent) -> Bool {
+        if event.key == .escape { releasePointerLock() }
+        if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return true }
         if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
-           handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)], directInput: routesShortcutKeys && !event.isARepeat) { return }
-        if focused == nil, layerScrollMotion.keyDown(event) { return }
-        switch event.keyCode {
-        case 48:
-            moveFocus(forward: !event.modifierFlags.contains(.shift))
-        case 49, 36, 76:
-            if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
-        case 123, 124:
-            if let e = focused, e.kind == .slider {
-                let step = sliderStep(e)
-                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (event.keyCode == 124 ? step : -step))))
-            } else { super.keyDown(with: event) }
-        case 53:
+           handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifiers)], directInput: routesShortcutKeys && !event.isRepeat) { return true }
+        if focused == nil, layerScrollMotion.keyDown(event) { return true }
+        switch event.key {
+        case .tab?:
+            moveFocus(forward: !event.modifiers.contains(.shift))
+            return true
+        case .space?, .return?:
+            guard let e = focused else { return false }
+            activate(e, directInput: !event.isRepeat)
+            return true
+        case .left?, .right?:
+            guard let e = focused, e.kind == .slider else { return false }
+            let step = sliderStep(e)
+            setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (event.key == .right ? step : -step))))
+            return true
+        case .escape?:
             focus(nil)
+            return true
         default:
-            super.keyDown(with: event)
+            return false
         }
     }
 }

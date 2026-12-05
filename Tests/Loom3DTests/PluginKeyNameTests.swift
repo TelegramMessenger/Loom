@@ -39,8 +39,8 @@ final class PluginKeyNameTests: XCTestCase {
         for (code, characters, expected) in cases {
             let event = try keyEvent(code: code, characters: characters)
             XCTAssertEqual(LoomPlugins.keyName(event), expected)
-            XCTAssertEqual(LoomPhysicsPlugin.keyName(event), expected)
-            XCTAssertEqual(LoomScenePlugin.keyName(event), expected)
+            XCTAssertEqual(LoomPhysicsPlugin.keyName(LoomKeyEvent(event)), expected)
+            XCTAssertEqual(LoomScenePlugin.keyName(LoomKeyEvent(event)), expected)
         }
     }
 }

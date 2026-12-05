@@ -14,9 +14,9 @@ final class PhysicsKeyRoutingTests: XCTestCase {
         LoomFunction("pass", [], kind: .action, summary: "Leave the key to the app.")
     ])
 
-    func key(_ code: UInt16, _ characters: String) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    func key(_ code: UInt16, _ characters: String) -> LoomKeyEvent {
+        LoomKeyEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
     }
 
     func testKeysPassThroughWithoutAPhysicsContainerOnScreen() throws {

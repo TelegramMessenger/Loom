@@ -13,8 +13,8 @@ public protocol LoomViewPlugin: AnyObject {
     func mouseMoved(_ view: LoomView, at point: CGPoint?)
     func detach(_ view: LoomView)
     func windowChanged(_ view: LoomView)
-    func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool
-    func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool
+    func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool
+    func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool
     func didScroll(_ view: LoomView, _ scroll: Element)
     func hitTransform(for element: Element) -> CATransform3D?
     func contentTransform(for element: Element) -> CGAffineTransform?
@@ -35,8 +35,8 @@ public struct LoomPluginNeeds: OptionSet {
 extension LoomViewPlugin {
     public func scrollWheel(_ view: LoomView, at point: CGPoint, event: PlatformScrollEvent) -> Bool { false }
     public func mouseMoved(_ view: LoomView, at point: CGPoint?) {}
-    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
+    public func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
+    public func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
     public func didScroll(_ view: LoomView, _ scroll: Element) {}
     public func windowChanged(_ view: LoomView) {}
     public func hitTransform(for element: Element) -> CATransform3D? { nil }
@@ -58,18 +58,17 @@ public enum LoomPlugins {
     }
 
     public static func keyName(_ event: LoomInputEvent) -> String {
-        switch event.keyCode {
-        case 123: return "left"
-        case 124: return "right"
-        case 125: return "down"
-        case 126: return "up"
-        case 49: return "space"
-        case 36, 76: return "return"
-        case 53: return "escape"
-        case 48: return "tab"
-        case 51: return "delete"
-        default: return (event.charactersIgnoringModifiers ?? "").lowercased()
+        keyName(LoomKeyEvent(event))
+    }
+
+    public static func keyName(_ event: LoomKeyEvent) -> String {
+        if let key = event.key {
+            switch key {
+            case .left, .right, .down, .up, .space, .return, .escape, .tab, .delete: return key.rawValue
+            case .forwardDelete, .pageUp, .pageDown, .home, .end: break
+            }
         }
+        return event.charactersIgnoringModifiers.lowercased()
     }
 }
 

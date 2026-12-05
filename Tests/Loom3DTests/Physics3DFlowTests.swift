@@ -241,8 +241,8 @@ final class Physics3DFlowTests: XCTestCase {
         let keys: [(UInt16, String)] = [(49, " "), (123, ""), (49, " "), (124, ""), (124, ""), (49, " "), (126, ""), (49, " ")]
         for f in 0..<frames {
             if f % 40 == 0, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: keys[(f / 40) % keys.count].1, charactersIgnoringModifiers: keys[(f / 40) % keys.count].1, isARepeat: false, keyCode: keys[(f / 40) % keys.count].0) {
-                _ = p.keyDown(v, event: e)
-                _ = p.keyUp(v, event: e)
+                _ = p.keyDown(v, event: LoomKeyEvent(e))
+                _ = p.keyUp(v, event: LoomKeyEvent(e))
             }
             p.tick(1 / 120)
         }

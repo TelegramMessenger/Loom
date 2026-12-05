@@ -30,9 +30,9 @@ final class SceneKeyRoutingTests: XCTestCase {
         return v
     }
 
-    func key(_ code: UInt16, _ characters: String, repeat isARepeat: Bool = false) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code)!
+    func key(_ code: UInt16, _ characters: String, repeat isARepeat: Bool = false) -> LoomKeyEvent {
+        LoomKeyEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code)!)
     }
 
     let source = """

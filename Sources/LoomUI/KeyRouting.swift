@@ -3,22 +3,12 @@ import LoomCore
 
 extension LoomView {
     public static func keyName(_ event: LoomInputEvent) -> String? {
-        switch event.keyCode {
-        case 123: return "left"
-        case 124: return "right"
-        case 125: return "down"
-        case 126: return "up"
-        case 53: return "escape"
-        case 116: return "pageUp"
-        case 121: return "pageDown"
-        case 115: return "home"
-        case 119: return "end"
-        case 36, 76: return "return"
-        case 51: return "delete"
-        case 117: return "forwardDelete"
-        case 49: return "space"
-        default: return nil
-        }
+        keyName(LoomKeyEvent(event))
+    }
+
+    public static func keyName(_ event: LoomKeyEvent) -> String? {
+        guard let key = event.key, key != .tab else { return nil }
+        return key.rawValue
     }
 
     public static func keyModifiers(_ flags: LoomInputEvent.ModifierFlags) -> Value {
@@ -35,10 +25,13 @@ extension LoomView {
     }
 
     public static func shortcutKeyName(_ event: LoomInputEvent) -> String? {
-        if event.keyCode == 48 { return "tab" }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard !flags.isDisjoint(with: [.control, .command]), let characters = event.charactersIgnoringModifiers?.lowercased(),
-              characters.count == 1, let scalar = characters.unicodeScalars.first,
+        shortcutKeyName(LoomKeyEvent(event))
+    }
+
+    public static func shortcutKeyName(_ event: LoomKeyEvent) -> String? {
+        if event.key == .tab { return "tab" }
+        let characters = event.charactersIgnoringModifiers.lowercased()
+        guard !event.modifiers.isDisjoint(with: [.control, .command]), characters.count == 1, let scalar = characters.unicodeScalars.first,
               ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) else { return nil }
         return characters
     }
