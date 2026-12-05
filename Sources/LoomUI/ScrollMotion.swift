@@ -2,9 +2,9 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    public static let scrollTimingFunction = CAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
+    public static let scrollTimingFunction = LoomCAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
 
-    public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction explicitTiming: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
+    public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction explicitTiming: LoomCAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
         let timingFunction = explicitTiming ?? LoomView.scrollTimingFunction
         let maxY = max(0, e.contentSize.height - e.frame.height)
         let target = min(max(0, y), maxY)
@@ -52,12 +52,12 @@ extension LoomView {
         let scale = max(1, layer.contentsScale)
         let p1 = (-target * scale).rounded() / scale
         guard p0 != p1 else { return }
-        let a = explicitTiming == nil ? LoomLayerScrolling.scrollAnimation(duration: duration) : CABasicAnimation(keyPath: "position")
+        let a = explicitTiming == nil ? LoomLayerScrolling.scrollAnimation(duration: duration) : LoomCABasicAnimation(keyPath: "position")
         a.fromValue = NSValue(point: CGPoint(x: 0, y: p0 - p1))
         a.toValue = NSValue(point: .zero)
         a.isAdditive = true
         a.duration = duration
-        if !(a is CASpringAnimation) { a.timingFunction = timingFunction }
+        if !(a is LoomCASpringAnimation) { a.timingFunction = timingFunction }
         if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(window?.screen?.maximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
         layer.addResidual(a, from: from, to: target)
         layer.navigate(bottom: target >= maxY - 0.5, target: e.scrollOffset.y, duration: duration, timing: timingFunction)

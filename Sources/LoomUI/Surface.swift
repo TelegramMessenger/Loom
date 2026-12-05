@@ -183,7 +183,7 @@ extension Renderer {
         let begin = s.beginTime
         if begin != (l.surface?.beginTime ?? 0) {
             l.surfaceIfNeeded().beginTime = begin
-            l.beginTime = begin > 0 ? CACurrentMediaTime() + CFTimeInterval(min(Double(begin), limits.duration)) : 0
+            l.beginTime = begin > 0 ? LoomCACurrentMediaTime() + CFTimeInterval(min(Double(begin), limits.duration)) : 0
         }
     }
 
@@ -302,7 +302,7 @@ extension Renderer {
             for c in cells { c.birthRate *= k }
         }
         emitter.emitterCells = cells
-        emitter.beginTime = CACurrentMediaTime()
+        emitter.beginTime = LoomCACurrentMediaTime()
         burst(emitter, seconds: seconds)
     }
 

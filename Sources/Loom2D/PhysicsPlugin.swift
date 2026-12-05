@@ -1282,7 +1282,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         let wp = V2(Float(q.x), Float(q.y)) / config.scale
         pointerActions &+= 1
-        dragSamples = (q, CACurrentMediaTime(), q, CACurrentMediaTime())
+        dragSamples = (q, LoomCACurrentMediaTime(), q, LoomCACurrentMediaTime())
         let point = SIMD3(Float(q.x), Float(q.y), 0)
         if let model = hitDeformable(point), model.drag, let e = model.element {
             let wasSleeping = model.body.sleeping
@@ -1331,7 +1331,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let q = contentPoint(l.convert(p, from: view.contentLayer))
         if hypot(q.x - press.start.x, q.y - press.start.y) > 4 { pressed?.moved = true }
         pointerActions &+= 1
-        if let s = dragSamples { dragSamples = (s.2, s.3, q, CACurrentMediaTime()) }
+        if let s = dragSamples { dragSamples = (s.2, s.3, q, LoomCACurrentMediaTime()) }
         if let grab = grabbedDeformable { grab.model.body.updateGrab(SIMD3(Float(q.x), Float(q.y), 0) + grab.offset) }
         if mouseJoint >= 0 {
             world.setJointTarget(mouseJoint, V2(Float(q.x), Float(q.y)) / config.scale)

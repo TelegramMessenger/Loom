@@ -86,7 +86,7 @@ public struct LoomGlassSpec: Equatable {
 
 public struct LoomGlassTransition {
     public var duration: Double
-    public var timingFunction: CAMediaTimingFunction
+    public var timingFunction: LoomCAMediaTimingFunction
 }
 
 public enum LoomHostedGlassLayout {

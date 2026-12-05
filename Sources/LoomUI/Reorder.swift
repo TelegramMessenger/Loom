@@ -308,13 +308,13 @@ extension LoomView {
             lift.plate.position.x = x
             for v in lift.subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX + x - old, y: v.frame.minY)) }
             if !r.followed && !r.hold {
-                let a = CASpringAnimation(keyPath: "position")
+                let a = LoomCASpringAnimation(keyPath: "position")
                 a.mass = 3
                 a.stiffness = 1000
                 a.damping = 500
                 a.duration = 0.5
                 a.speed = Float(0.5 / 0.2)
-                a.timingFunction = CAMediaTimingFunction(name: .linear)
+                a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
                 a.fromValue = NSValue(point: NSPoint(x: old - x, y: 0))
                 a.toValue = NSValue(point: .zero)
                 a.isAdditive = true
@@ -332,13 +332,13 @@ extension LoomView {
         for v in lift.subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: v.frame.minY + y - old)) }
         if !r.followed {
             let layer = lift.plate
-            let a = CASpringAnimation(keyPath: "position")
+            let a = LoomCASpringAnimation(keyPath: "position")
             a.mass = 3
             a.stiffness = 1000
             a.damping = 500
             a.duration = 0.5
             a.speed = Float(0.5 / 0.2)
-            a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
             a.fromValue = NSValue(point: NSPoint(x: 0, y: old - y))
             a.toValue = NSValue(point: .zero)
             a.isAdditive = true
@@ -407,10 +407,10 @@ extension LoomView {
         }
         lift.plate.position = dest.origin
         if from != dest.origin {
-            let a = CABasicAnimation(keyPath: "position")
+            let a = LoomCABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: from)
             a.duration = r.hold ? LoomView.stripSlide.duration : LoomView.reorderDrop
-            a.timingFunction = CAMediaTimingFunction(name: r.hold ? .easeOut : .default)
+            a.timingFunction = LoomCAMediaTimingFunction(name: r.hold ? .easeOut : .default)
             lift.plate.add(a, forKey: "loom.reorder.drop")
             if !lift.subviews.isEmpty { slideLiftedNatives(lift, from: from, to: dest, duration: a.duration) }
         }
@@ -523,11 +523,11 @@ extension LoomView {
         r.shapeKey = shape
         let path = key == .zero ? CGPath(rect: plate.bounds, transform: nil) : CGPath(roundedRect: key, cornerWidth: radius, cornerHeight: radius, transform: nil)
         if animated, let old = lift.shape.presentation()?.path ?? lift.shape.path, old != path {
-            let a = CABasicAnimation(keyPath: "path")
+            let a = LoomCABasicAnimation(keyPath: "path")
             a.fromValue = old
             a.toValue = path
             a.duration = LoomView.reorderCorners
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             lift.shape.add(a, forKey: "loom.reorder.corners")
         }
         lift.shape.path = path

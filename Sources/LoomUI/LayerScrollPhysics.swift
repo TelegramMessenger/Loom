@@ -14,7 +14,7 @@ extension LoomLayerScrollMotion {
         guard momentum.contains(.ended) || momentum.contains(.cancelled), let e = glide.element, let model = trackpad else { return true }
         var shown = e.scrollOffset.y
         if let layer = e.renderObject as? ScrollLayer, let track = layer.glideTrack {
-            shown = track.offset(at: layer.content.convertTime(glide.now?() ?? CACurrentMediaTime(), from: nil))
+            shown = track.offset(at: layer.content.convertTime(glide.now?() ?? LoomCACurrentMediaTime(), from: nil))
         }
         if model.systemMomentumEndFreezesGlide(atShownOrigin: Double(shown)) {
             stopGlide(touching: true, reason: "system-momentum-end")
@@ -109,7 +109,7 @@ extension LoomLayerScrollMotion {
     func startPhysicsGlide(_ e: Element, velocity v: CGFloat) -> Bool {
         guard let view, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
         if glide.owned { stopGlide(touching: true, reason: "release") }
-        let t = glide.now?() ?? CACurrentMediaTime()
+        let t = glide.now?() ?? LoomCACurrentMediaTime()
         let model = e.scrollOffset.y
         let plan = glidePlan(e, layer, at: t, from: model, velocity: v)
         guard plan.finish > t else { return false }
@@ -126,7 +126,7 @@ extension LoomLayerScrollMotion {
         glide.reason = "release"
         LoomTraceClock.glideActive = true
         gliding = true
-        lastInput = CACurrentMediaTime()
+        lastInput = LoomCACurrentMediaTime()
         if LoomGlideTrace.enabled {
             LoomGlideTrace.log("physics v=\(String(format: "%.1f", Double(v))) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
         }

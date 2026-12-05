@@ -227,24 +227,24 @@ public final class LoomCodeFieldView: NSView {
     }
 
     private func appear(_ t: LoomTimeTextLayer, frame f: CGRect) {
-        let alpha = CABasicAnimation(keyPath: "opacity")
+        let alpha = LoomCABasicAnimation(keyPath: "opacity")
         alpha.fromValue = 0
         alpha.toValue = 1
         alpha.duration = 0.2
-        alpha.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        alpha.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         t.add(alpha, forKey: "opacity")
-        let move = CABasicAnimation(keyPath: "position")
+        let move = LoomCABasicAnimation(keyPath: "position")
         move.fromValue = NSValue(point: CGPoint(x: f.minX, y: f.minY + 5))
         move.toValue = NSValue(point: f.origin)
         move.duration = 0.2
-        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        move.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         t.add(move, forKey: "position")
-        let spring = CASpringAnimation(keyPath: "transform")
+        let spring = LoomCASpringAnimation(keyPath: "transform")
         spring.mass = 5
         spring.stiffness = 900
         spring.damping = 88
         spring.duration = spring.settlingDuration
-        spring.timingFunction = CAMediaTimingFunction(name: .linear)
+        spring.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         spring.fromValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(0.1, f.size, scale))
         spring.toValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(1, f.size, scale))
         spring.isRemovedOnCompletion = true
@@ -259,20 +259,20 @@ public final class LoomCodeFieldView: NSView {
             return
         }
         let from = LoomPresented.opacity(t)
-        let alpha = CABasicAnimation(keyPath: "opacity")
+        let alpha = LoomCABasicAnimation(keyPath: "opacity")
         alpha.fromValue = from
         alpha.toValue = 0
         alpha.duration = 0.2
-        alpha.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        alpha.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         alpha.isRemovedOnCompletion = false
         alpha.fillMode = .forwards
         alpha.delegate = LoomCodeFieldRemoval(t)
         t.add(alpha, forKey: "opacity")
-        let shrink = CABasicAnimation(keyPath: "transform")
+        let shrink = LoomCABasicAnimation(keyPath: "transform")
         shrink.fromValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(1, t.bounds.size, scale))
         shrink.toValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(0.01, t.bounds.size, scale))
         shrink.duration = 0.2
-        shrink.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        shrink.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         shrink.isRemovedOnCompletion = false
         shrink.fillMode = .forwards
         t.add(shrink, forKey: "transform")
@@ -373,14 +373,14 @@ public final class LoomCodeFieldView: NSView {
     }
 }
 
-final class LoomCodeFieldRemoval: NSObject, CAAnimationDelegate {
+final class LoomCodeFieldRemoval: NSObject, LoomCAAnimationDelegate {
     private weak var layer: LoomCALayer?
 
     init(_ layer: LoomCALayer) {
         self.layer = layer
     }
 
-    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) {
         layer?.removeFromSuperlayer()
     }
 }

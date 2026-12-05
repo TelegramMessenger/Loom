@@ -194,7 +194,7 @@ extension LoomScenePlugin {
     func markTouchedPanels(_ view: LoomView) {
         let touched = view.takeTouchedPanels3D()
         guard !touched.isEmpty, !panelTextures.isEmpty else { return }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         for e in touched {
             guard let t = panelTextures[ObjectIdentifier(e)] else { continue }
             t.dirty = true
@@ -205,7 +205,7 @@ extension LoomScenePlugin {
     var panelAnimating: Bool {
         guard !panelTextures.isEmpty else { return false }
         if panelRastersDeferred { return true }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         return panelTextures.values.contains { $0.animateUntil > now }
     }
 
@@ -221,7 +221,7 @@ extension LoomScenePlugin {
         let cap = CGFloat(LoomScenePlugin.panelTextureCap[view.trust] ?? (8 << 20))
         var s = backing.isFinite ? min(max(0.25, backing), 8) : 1
         if area * s * s * 8 > cap { s = max(0.25, (cap / max(1, area * 8)).squareRoot()) }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         var out: [PanelDraw] = []
         var live = Set<ObjectIdentifier>()
         var ready: [(node: Node3D, element: Element, layer: CALayer, texture: PanelTexture)] = []

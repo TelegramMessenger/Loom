@@ -308,8 +308,8 @@ final class TextMorph {
     static let maxGlyphs = 600
     static let maxBands = 160
     static let duration = 0.32
-    static let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-    static let easeOut = CAMediaTimingFunction(name: .easeOut)
+    static let timing = LoomCAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+    static let easeOut = LoomCAMediaTimingFunction(name: .easeOut)
 
     let container: LoomCALayer
     let target: UInt64
@@ -399,11 +399,11 @@ final class TextMorph {
 
     private static func moveLayer(_ l: LoomCALayer, from: CGPoint, duration: Double, curve: LoomCurve?) {
         guard from != l.position else { return }
-        let anim: CAAnimation
+        let anim: LoomCAAnimation
         if let curve {
             anim = curve.animation(keyPath: "position", from: NSValue(point: from), to: NSValue(point: l.position))
         } else {
-            let basic = CABasicAnimation(keyPath: "position")
+            let basic = LoomCABasicAnimation(keyPath: "position")
             basic.fromValue = NSValue(point: from)
             basic.toValue = NSValue(point: l.position)
             basic.duration = duration
@@ -425,11 +425,11 @@ final class TextMorph {
         return (container, outgoing, moving, incoming)
     }
 
-    private static func delayed(_ a: CABasicAnimation, _ delay: Double) -> CAAnimation {
+    private static func delayed(_ a: LoomCABasicAnimation, _ delay: Double) -> LoomCAAnimation {
         guard delay > 0 else { return a }
         a.beginTime = delay
         a.fillMode = .backwards
-        let group = CAAnimationGroup()
+        let group = LoomCAAnimationGroup()
         group.animations = [a]
         group.duration = delay + a.duration
         return group
@@ -437,7 +437,7 @@ final class TextMorph {
 
     private static func fade(_ l: LoomCALayer, from: Float, to: Float, duration d: Double, delay: Double = 0) {
         l.opacity = to
-        let o = CABasicAnimation(keyPath: "opacity")
+        let o = LoomCABasicAnimation(keyPath: "opacity")
         o.fromValue = from
         o.toValue = to
         o.duration = d
@@ -447,7 +447,7 @@ final class TextMorph {
 
     private static func transform(_ l: LoomCALayer, from: CATransform3D, to: CATransform3D, duration d: Double, delay: Double = 0) {
         l.transform = to
-        let t = CABasicAnimation(keyPath: "transform")
+        let t = LoomCABasicAnimation(keyPath: "transform")
         t.fromValue = NSValue(caTransform3D: from)
         t.toValue = NSValue(caTransform3D: to)
         t.duration = d
@@ -1177,7 +1177,7 @@ final class TextMorph {
     }
 
     func run() {
-        let clock = CABasicAnimation(keyPath: "opacity")
+        let clock = LoomCABasicAnimation(keyPath: "opacity")
         clock.fromValue = 1
         clock.toValue = 1
         clock.duration = total
@@ -1204,14 +1204,14 @@ final class TextMorph {
     }
 }
 
-final class TextMorphEnd: NSObject, CAAnimationDelegate {
+final class TextMorphEnd: NSObject, LoomCAAnimationDelegate {
     private weak var morph: TextMorph?
 
     init(_ morph: TextMorph) {
         self.morph = morph
     }
 
-    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) {
         morph?.end()
     }
 }

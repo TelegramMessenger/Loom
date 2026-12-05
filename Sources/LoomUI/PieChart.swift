@@ -138,7 +138,7 @@ final class PieChartLayer: LoomLayer {
                 insertSublayer(r, above: gradient)
                 particleBox = r
                 box = r
-                let begin = r.convertTime(CACurrentMediaTime(), from: nil) - PieChartParticles.lead
+                let begin = r.convertTime(LoomCACurrentMediaTime(), from: nil) - PieChartParticles.lead
                 for track in PieChartParticles.tracks {
                     let p = LoomCALayer()
                     p.delegate = LoomActionlessDelegate.shared
@@ -277,7 +277,7 @@ final class PieChartLayer: LoomLayer {
         let valid = Set(model.items.map { $0.id })
         counting = updated.filter { valid.contains($0.key) }
         guard !counting.isEmpty else { return }
-        countStart = convertTime(CACurrentMediaTime(), from: nil)
+        countStart = convertTime(LoomCACurrentMediaTime(), from: nil)
         countSteps = 1
         stepCount()
         if !counting.isEmpty { startTicking() }
@@ -344,7 +344,7 @@ final class PieChartLayer: LoomLayer {
         }
         stopFrames = view.loomFrames(maxFps: 0) { [weak self] _ in
             guard let self = self else { return }
-            self.tick(at: self.convertTime(CACurrentMediaTime(), from: nil))
+            self.tick(at: self.convertTime(LoomCACurrentMediaTime(), from: nil))
         }
     }
 
@@ -409,7 +409,7 @@ final class PieChartLayer: LoomLayer {
     private var hoverStart: CFTimeInterval = 0
 
     var isHoverAnimating: Bool {
-        hoverCount > 1 && convertTime(CACurrentMediaTime(), from: nil) < hoverStart + CFTimeInterval(hoverCount - 1) / CFTimeInterval(PieChartLayer.hoverRate)
+        hoverCount > 1 && convertTime(LoomCACurrentMediaTime(), from: nil) < hoverStart + CFTimeInterval(hoverCount - 1) / CFTimeInterval(PieChartLayer.hoverRate)
     }
 
     private func hoverFrame(at t: CFTimeInterval) -> Int {
@@ -520,7 +520,7 @@ final class PieChartLayer: LoomLayer {
         let id = point.flatMap { item(at: $0)?.id }
         if id != hovered {
             hovered = id
-            resimulateHover(at: convertTime(CACurrentMediaTime(), from: nil))
+            resimulateHover(at: convertTime(LoomCACurrentMediaTime(), from: nil))
             if !isTicking { layoutSections(size: bounds.size, scale: max(1, contentsScale)) }
         }
         updateTooltip(animated: true)
@@ -630,12 +630,12 @@ final class PieChartLayer: LoomLayer {
         t.add(PieChartLayer.fade(from: from, to: 0), forKey: "opacity")
     }
 
-    static func fade(from: Float, to: Float) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: "opacity")
+    static func fade(from: Float, to: Float) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
         a.duration = 0.2
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         return a
     }
 
@@ -658,7 +658,7 @@ final class PieChartLayer: LoomLayer {
         var start = PieChartLayer.initialAngle
         let stroke = model.stroke ?? CGColor(gray: 1, alpha: 1)
         let labelColor = model.labelColor ?? CGColor(gray: 1, alpha: 1)
-        let now = time ?? convertTime(CACurrentMediaTime(), from: nil)
+        let now = time ?? convertTime(LoomCACurrentMediaTime(), from: nil)
         if hoverIds.count != model.items.count || !zip(hoverIds, model.items).allSatisfy({ $0.0 == $0.1.id }) { resimulateHover(at: now) }
         let frame = hoverFrame(at: now)
         shownHoverFrame = frame
@@ -811,18 +811,18 @@ enum PieChartParticles {
             t += life.duration
         }
         times.append(1)
-        let path = CAKeyframeAnimation(keyPath: "position")
+        let path = LoomCAKeyframeAnimation(keyPath: "position")
         path.values = positions
         path.keyTimes = positionTimes
-        let alpha = CAKeyframeAnimation(keyPath: "opacity")
+        let alpha = LoomCAKeyframeAnimation(keyPath: "opacity")
         alpha.values = alphas
         alpha.keyTimes = times
         alpha.calculationMode = .discrete
-        let scale = CAKeyframeAnimation(keyPath: "transform")
+        let scale = LoomCAKeyframeAnimation(keyPath: "transform")
         scale.values = scales
         scale.keyTimes = times
         scale.calculationMode = .discrete
-        for (key, a) in [("cycle", path), ("alpha", alpha), ("scale", scale)] as [(String, CAKeyframeAnimation)] {
+        for (key, a) in [("cycle", path), ("alpha", alpha), ("scale", scale)] as [(String, LoomCAKeyframeAnimation)] {
             a.duration = total
             a.beginTime = begin
             a.repeatCount = .infinity

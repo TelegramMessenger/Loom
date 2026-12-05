@@ -3,6 +3,7 @@ import LoomCore
 import Metal
 import QuartzCore
 import LoomSIMD
+import LoomUI
 
 struct TerrainBaseVertices {
     let buffer: MTLBuffer
@@ -2239,9 +2240,9 @@ final class SceneRenderer {
                 terrainShadows.invalidate()
             }
         }
-        let fetchStart = CACurrentMediaTime()
+        let fetchStart = LoomCACurrentMediaTime()
         let drawable = snapshot == nil ? relayed ?? layer.nextDrawable() : nil
-        stats.drawableWaitMs = (relayWait + CACurrentMediaTime() - fetchStart) * 1000
+        stats.drawableWaitMs = (relayWait + LoomCACurrentMediaTime() - fetchStart) * 1000
         if drawable != nil, relaysDrawables { drawables.prefetch(layer) }
         guard let target = snapshot ?? drawable?.texture else {
             let s = inFlight

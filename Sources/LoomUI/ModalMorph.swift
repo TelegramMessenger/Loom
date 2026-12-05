@@ -320,7 +320,7 @@ public final class LoomModalMorph {
         guard let bubble = self.bubbleView.layer, let move = bubble.animation(forKey: "modalMorph.position"), move.beginTime > 0 else {
             return 0
         }
-        let now = bubble.convertTime(CACurrentMediaTime(), from: nil)
+        let now = bubble.convertTime(LoomCACurrentMediaTime(), from: nil)
         return max(0, (now - move.beginTime) / max(0.0001, LoomModalMorph.durationScale()))
     }
 
@@ -568,8 +568,8 @@ public final class LoomModalMorph {
         return path
     }
 
-    private static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
+    private static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> LoomCAKeyframeAnimation {
+        let animation = LoomCAKeyframeAnimation(keyPath: keyPath)
         animation.values = values
         animation.keyTimes = keyTimes
         animation.duration = duration

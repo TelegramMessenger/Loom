@@ -803,7 +803,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     public var requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((LoomInputEvent) -> Void)?
     public var revealScrollInverted: (() -> Bool)?
-    var revealSampleClock: () -> CFTimeInterval = { CACurrentMediaTime() }
+    var revealSampleClock: () -> CFTimeInterval = { LoomCACurrentMediaTime() }
     public var makeRevealIcon: LoomRevealIconFactory?
 
     private func flushingNow(_ body: () -> Void) {
@@ -1441,7 +1441,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             if renderer.tracksHostedGlass { renderer.hostedGlassChecked = nil }
             if renderer.hasPlayableMedia || renderer.parkedHostedGlass.count > 0 { scheduleInlinePlayback() }
         }
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomCACurrentMediaTime()
         let preservedOffsets = scrollOffsetsToPreserve
         scrollOffsetsToPreserve.removeAll(keepingCapacity: true)
         traceGlideUpdate("begin")
@@ -1492,7 +1492,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             return
         }
         let insetsChanged = applyScrollInsets()
-        let t1 = CACurrentMediaTime()
+        let t1 = LoomCACurrentMediaTime()
         let size = bounds.size
         let contentFrame = CGRect(origin: .zero, size: size)
         let contentResized = content.frame != contentFrame
@@ -1544,7 +1544,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             renderer.clearRowShifts()
             renderer.contentResiduals.removeAll(keepingCapacity: true)
         }
-        let t2 = CACurrentMediaTime()
+        let t2 = LoomCACurrentMediaTime()
         let recounted = counts.contains { $0.0.rowCount != $0.1 }
         let structural = !force && (!result.removed.isEmpty || layoutEngine.rowsResized || recounted || result.changed.contains { $0.dirty.contains(.children) })
         let grew = fieldHeightsChanged() && !force
@@ -1595,7 +1595,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
         if structural && !accessibilityElements.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
-        let t3 = CACurrentMediaTime()
+        let t3 = LoomCACurrentMediaTime()
         metrics.lastFlush = (t1 - t0) * 1000
         metrics.lastLayout = (t2 - t1) * 1000
         metrics.lastRender = (t3 - t2) * 1000
@@ -1798,7 +1798,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                     suppressFollow(id, for: animation)
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = animation
-                        ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        ctx.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
                         ctx.allowsImplicitAnimation = true
                         control.view.animator().frame = frame
                     }
@@ -2340,7 +2340,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     static func addShake(to layer: LoomCALayer) {
         let a: CGFloat = 3
-        let animation = CABasicAnimation(keyPath: "position")
+        let animation = LoomCABasicAnimation(keyPath: "position")
         animation.duration = 0.04
         animation.repeatCount = 4
         animation.autoreverses = true
@@ -2584,9 +2584,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         LoomCATransaction.setDisableActions(true)
         l.backgroundColor = color
         if animated, e.style.animation > 0 {
-            let a = CABasicAnimation(keyPath: "backgroundColor")
+            let a = LoomCABasicAnimation(keyPath: "backgroundColor")
             a.duration = e.style.animation
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             l.add(a, forKey: "backgroundColor")
         }
         LoomCATransaction.commit()
@@ -2738,12 +2738,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         let down = current.map { !$0.isRemovedOnCompletion } ?? false
         if on == down || (!on && current == nil) { return false }
         if l.edgeAntialiasingMask != [] { l.edgeAntialiasingMask = [] }
-        let a = CASpringAnimation(keyPath: hostBackingScale == nil ? "transform.scale" : "transform")
+        let a = LoomCASpringAnimation(keyPath: hostBackingScale == nil ? "transform.scale" : "transform")
         a.mass = 5
         a.stiffness = 900
         a.damping = 88
         a.duration = a.settlingDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.speed = Float(a.duration / 0.3)
         let from = on ? 1 : scale
         let to = on ? scale : 1
@@ -3350,9 +3350,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private func prefetchPass() {
         prefetchScheduled = false
         completeHeldUpdate()
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomCACurrentMediaTime()
         defer {
-            let ms = (CACurrentMediaTime() - t0) * 1000
+            let ms = (LoomCACurrentMediaTime() - t0) * 1000
             metrics.idleWork += ms
             if ms > 2 { metrics.idlePassesOver2ms += 1 }
             if ms > 4 { metrics.idlePassesOver4ms += 1 }
@@ -3371,9 +3371,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             listScrollWindow = nil
             layersPending = false
             metrics.idleRenders += 1
-            let r0 = CACurrentMediaTime()
+            let r0 = LoomCACurrentMediaTime()
             renderGlideScroll(glide.scroll, layer, host: host, path: glide.path, removed: removed, asyncText: true)
-            metrics.idleRender += (CACurrentMediaTime() - r0) * 1000
+            metrics.idleRender += (LoomCACurrentMediaTime() - r0) * 1000
             if coalescesListScrollUpdates, listWindowEligible, let offsets = listScrollOffsets(glide.scroll) {
                 listScrollWindow = (ObjectIdentifier(glide.scroll), offsets)
             }
@@ -3384,9 +3384,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             listScrollWindow = nil
             layersPending = false
             metrics.idleRenders += 1
-            let r0 = CACurrentMediaTime()
+            let r0 = LoomCACurrentMediaTime()
             renderGlideScroll(plain.scroll, layer, host: host, path: plain.path, removed: removed, asyncText: true)
-            metrics.idleRender += (CACurrentMediaTime() - r0) * 1000
+            metrics.idleRender += (LoomCACurrentMediaTime() - r0) * 1000
             if coalescesListScrollUpdates, listWindowEligible, let offsets = listScrollOffsets(plain.scroll) {
                 listScrollWindow = (ObjectIdentifier(plain.scroll), offsets)
             }
@@ -3396,11 +3396,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             metrics.idleRenders += 1
             let scroll = firstScroll()
             if let scroll { var p: Element? = scroll; while let x = p { x.touched = true; p = x.parent } }
-            let r0 = CACurrentMediaTime()
+            let r0 = LoomCACurrentMediaTime()
             renderer.render(runtime.root, removed: removed, animation: 0, asyncText: true)
             if !interactionHidden.isEmpty { applyInteractionHidden() }
             if inactivePaused { syncInactivePause() }
-            metrics.idleRender += (CACurrentMediaTime() - r0) * 1000
+            metrics.idleRender += (LoomCACurrentMediaTime() - r0) * 1000
             syncFields(resizeOnly: !updatesNativeContentOnScroll, allowFollowedMediaSkip: true)
             if coalescesListScrollUpdates, listWindowEligible, let scroll, let offsets = listScrollOffsets(scroll) {
                 listScrollWindow = (ObjectIdentifier(scroll), offsets)
@@ -3839,10 +3839,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private func liftListMoves(_ moves: [LoomLazyRowMove]) {
         guard !moves.isEmpty, let token = listMoveBackdrop, let color = appliedTheme.colorOrNil(.token(token)) else { return }
         var seen: [ObjectIdentifier: Set<Value>] = [:]
-        func slide(of layer: LoomCALayer) -> CAAnimation? {
-            var longest: CAAnimation?
+        func slide(of layer: LoomCALayer) -> LoomCAAnimation? {
+            var longest: LoomCAAnimation?
             for key in layer.animationKeys() ?? [] {
-                guard let motion = layer.animation(forKey: key) as? CAPropertyAnimation, motion.keyPath == "position" else { continue }
+                guard let motion = layer.animation(forKey: key) as? LoomCAPropertyAnimation, motion.keyPath == "position" else { continue }
                 if longest.map({ $0.duration < motion.duration }) ?? true { longest = motion }
             }
             return longest
@@ -3851,14 +3851,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             guard let motion = slide(of: layer) else { return }
             let own = layer.backgroundColor?.alpha ?? 0
             if own < 1 {
-                let backdrop = CABasicAnimation(keyPath: "backgroundColor")
+                let backdrop = LoomCABasicAnimation(keyPath: "backgroundColor")
                 backdrop.fromValue = color
                 backdrop.toValue = color
                 backdrop.beginTime = motion.beginTime
                 backdrop.duration = motion.duration
                 layer.add(backdrop, forKey: Self.listMoveBackdropKey)
             }
-            let raise = CABasicAnimation(keyPath: "zPosition")
+            let raise = LoomCABasicAnimation(keyPath: "zPosition")
             raise.fromValue = layer.zPosition + 1
             raise.toValue = layer.zPosition + 1
             raise.beginTime = motion.beginTime
@@ -3903,7 +3903,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                 let movesWithLayer = layer?.superlayer != nil
                 if let layer, movesWithLayer {
                     if !hasMovingAncestor { animateLayer(layer, by: displacement) }
-                    if element.style.transition.isEmpty, (layer.animation(forKey: "appear") as? CABasicAnimation)?.keyPath == "opacity" {
+                    if element.style.transition.isEmpty, (layer.animation(forKey: "appear") as? LoomCABasicAnimation)?.keyPath == "opacity" {
                         layer.removeAnimation(forKey: "appear")
                     }
                 }
@@ -4025,12 +4025,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             resumingNavigation = false
             let p1 = (-target * scale).rounded() / scale
             guard animates, p0 != p1 else { continue }
-            let a = CABasicAnimation(keyPath: "position")
+            let a = LoomCABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: CGPoint(x: 0, y: p0 - p1))
             a.toValue = NSValue(point: .zero)
             a.isAdditive = true
             a.duration = remaining
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             l.addResidual(a, from: old, to: target)
             l.navigation = ScrollLayer.Navigation(bottom: r.navigation.bottom, target: s.scrollOffset.y, end: r.navigation.end, timing: r.navigation.timing)
         }
@@ -4131,19 +4131,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         let alignment = minimalRevealAlignment.flatMap { $0.scroll === only ? $0 : nil }
         prefetchNear = false
         prefetchPending = false
-        let start = CACurrentMediaTime()
+        let start = LoomCACurrentMediaTime()
         let deadline = prefetch ? start + prefetchSlice : nil
         var speculative = 0
         for round in 0..<6 {
-            if let deadline, round > 0, CACurrentMediaTime() > deadline {
+            if let deadline, round > 0, LoomCACurrentMediaTime() > deadline {
                 prefetchPending = true
                 break
             }
-            let t0 = CACurrentMediaTime()
+            let t0 = LoomCACurrentMediaTime()
             guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative) else { break }
             let r = runtime.flush()
             removed += r.removed
-            let t1 = CACurrentMediaTime()
+            let t1 = LoomCACurrentMediaTime()
             let anchors = lazyAnchors()
             let pins = alignment == nil ? capturePins(limit: 1, only: only, excluding: excludingAnchors) : []
             layoutEngine.layout(runtime.root, in: bounds.size)
@@ -4159,7 +4159,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             if applyHeldPosition() { prefetchNear = true }
             if prefetch {
                 metrics.idleRealize += (t1 - t0) * 1000
-                metrics.idleLayout += (CACurrentMediaTime() - t1) * 1000
+                metrics.idleLayout += (LoomCACurrentMediaTime() - t1) * 1000
             }
         }
         return removed
@@ -4274,7 +4274,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             }
             let nearLo = top - renderer.keepMargin - viewport * 0.25, nearHi = top + viewport + renderer.keepMargin
             func overBudget() -> Bool {
-                guard let deadline, speculative > 0, CACurrentMediaTime() > deadline else { return false }
+                guard let deadline, speculative > 0, LoomCACurrentMediaTime() > deadline else { return false }
                 prefetchPending = true
                 return true
             }
@@ -4570,7 +4570,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     private func applyScrollStep(_ e: Element) {
         invalidateRenderedText()
-        let entry = LoomGlideTrace.enabled ? CACurrentMediaTime() : 0
+        let entry = LoomGlideTrace.enabled ? LoomCACurrentMediaTime() : 0
         applyingScrollDepth += 1
         defer { applyingScrollDepth -= 1 }
         scrollAppliedWithinListWindow = false
@@ -4623,7 +4623,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         e.touched = true
         completeHeldUpdate()
         if let scrollRuntime, self.runtime !== scrollRuntime { return }
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomCACurrentMediaTime()
         var removed: [Element] = []
         var compensated = false
         let t1: CFTimeInterval
@@ -4643,7 +4643,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         } else if glidesRows, !runtime.hasPendingChanges, removed.isEmpty,
                   path.allSatisfy({ $0.0.frame == $0.1 && $0.0.dirty.isEmpty }),
                   realizeGlideRows(e, path: path, removed: &removed) {
-            t1 = CACurrentMediaTime()
+            t1 = LoomCACurrentMediaTime()
         } else {
             let offsets = e.kind == .scroll ? [(e, e.scrollOffset.y)] : []
             removed = settleLazyRows(only: e.kind == .scroll ? e : nil)
@@ -4662,7 +4662,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                     layer.dropResiduals()
                 }
             }
-            t1 = CACurrentMediaTime()
+            t1 = LoomCACurrentMediaTime()
             renderer.scrollPath = path.compactMap { $0.0.frame == $0.1 && $0.0.dirty.isEmpty ? $0.0 : nil }
             #if DEBUG || LOOM_DIAGNOSTICS
             runtime.diagnostics?.onRender?("scroll viewport")
@@ -4680,9 +4680,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             prefetchPending = true
         }
         schedulePrefetch()
-        metrics.lastRender = (CACurrentMediaTime() - t1) * 1000
-        if entry > 0, CACurrentMediaTime() - entry > 0.003 {
-            LoomGlideTrace.log("scroll.apply total=\(String(format: "%.2f", (CACurrentMediaTime() - entry) * 1000)) before=\(String(format: "%.2f", (t0 - entry) * 1000)) layout=\(String(format: "%.2f", (t1 - t0) * 1000)) render=\(String(format: "%.2f", (CACurrentMediaTime() - t1) * 1000)) moved=\(t1 == t0) removed=\(removed.count)")
+        metrics.lastRender = (LoomCACurrentMediaTime() - t1) * 1000
+        if entry > 0, LoomCACurrentMediaTime() - entry > 0.003 {
+            LoomGlideTrace.log("scroll.apply total=\(String(format: "%.2f", (LoomCACurrentMediaTime() - entry) * 1000)) before=\(String(format: "%.2f", (t0 - entry) * 1000)) layout=\(String(format: "%.2f", (t1 - t0) * 1000)) render=\(String(format: "%.2f", (LoomCACurrentMediaTime() - t1) * 1000)) moved=\(t1 == t0) removed=\(removed.count)")
         }
         metrics.lastFlush = 0
         metrics.lastLayout = (t1 - t0) * 1000
@@ -4816,7 +4816,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     @discardableResult
-    public func scroll(id: String, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
+    public func scroll(id: String, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction: LoomCAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard let scroll = scrollElement(id: id) else { return false }
         self.scroll(scroll, toOffset: y, animated: animated, duration: duration, timingFunction: timingFunction, completion: completion)
         return true

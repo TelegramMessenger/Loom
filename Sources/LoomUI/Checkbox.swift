@@ -9,19 +9,19 @@ enum LoomCheckboxMotion {
     static let damping: CGFloat = 88
     static let hiddenScale: CGFloat = 0.2
     static let settlingDuration: CFTimeInterval = {
-        let s = CASpringAnimation()
+        let s = LoomCASpringAnimation()
         s.mass = mass
         s.stiffness = stiffness
         s.damping = damping
         return s.settlingDuration
     }()
-    static let easeOut = CAMediaTimingFunction(name: .easeOut)
-    static let linear = CAMediaTimingFunction(name: .linear)
+    static let easeOut = LoomCAMediaTimingFunction(name: .easeOut)
+    static let linear = LoomCAMediaTimingFunction(name: .linear)
 
     static let fadeIn = fade(from: 0, to: 1)
     static let fadeOut = fade(from: 1, to: 0)
     private struct Pivot: Hashable { let x: CGFloat, y: CGFloat }
-    private static var bounces: [Pivot: (in: CASpringAnimation, out: CASpringAnimation)] = [:]
+    private static var bounces: [Pivot: (in: LoomCASpringAnimation, out: LoomCASpringAnimation)] = [:]
 
     static func hidden(pivot: CGPoint) -> CATransform3D {
         var t = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
@@ -29,7 +29,7 @@ enum LoomCheckboxMotion {
         return CATransform3DTranslate(t, -pivot.x, -pivot.y, 0)
     }
 
-    static func bounces(pivot: CGPoint) -> (in: CASpringAnimation, out: CASpringAnimation) {
+    static func bounces(pivot: CGPoint) -> (in: LoomCASpringAnimation, out: LoomCASpringAnimation) {
         let key = Pivot(x: pivot.x, y: pivot.y)
         if let b = bounces[key] { return b }
         let h = hidden(pivot: pivot)
@@ -39,8 +39,8 @@ enum LoomCheckboxMotion {
         return b
     }
 
-    static func fade(from: Float, to: Float) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: "opacity")
+    static func fade(from: Float, to: Float) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
         a.duration = fadeDuration
@@ -48,8 +48,8 @@ enum LoomCheckboxMotion {
         return a
     }
 
-    static func bounce(from: CATransform3D, to: CATransform3D) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: "transform")
+    static func bounce(from: CATransform3D, to: CATransform3D) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: "transform")
         a.mass = mass
         a.stiffness = stiffness
         a.damping = damping

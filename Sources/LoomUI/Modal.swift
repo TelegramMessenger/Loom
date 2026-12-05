@@ -512,7 +512,7 @@ public final class LoomModalView: NSView {
         layer.backgroundColor = visible ? color : CGColor(gray: 0, alpha: 0)
         guard duration > 0, let otherAlpha = other.dimColor?.alpha else { return }
         let steps = (0...10).map { CGFloat($0) / 10 }
-        let animation = CAKeyframeAnimation(keyPath: "backgroundColor")
+        let animation = LoomCAKeyframeAnimation(keyPath: "backgroundColor")
         animation.values = steps.map { value -> CGColor in
             let otherOpacity = visible ? 1 - value : value
             let alpha = max(0, 1 - (1 - color.alpha) / (1 - otherAlpha * otherOpacity))
@@ -520,7 +520,7 @@ public final class LoomModalView: NSView {
         }
         animation.keyTimes = steps.map { NSNumber(value: Double($0)) }
         animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         layer.add(animation, forKey: "backgroundColor")
     }
 
@@ -646,11 +646,11 @@ public final class LoomModalView: NSView {
         if live == nil {
             let from = layer.backgroundColor
             layer.backgroundColor = CGColor(gray: 0, alpha: 0)
-            let dim = CABasicAnimation(keyPath: "backgroundColor")
+            let dim = LoomCABasicAnimation(keyPath: "backgroundColor")
             dim.fromValue = from
             dim.toValue = CGColor(gray: 0, alpha: 0)
             dim.duration = 0.4
-            dim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            dim.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             dim.isRemovedOnCompletion = false
             dim.fillMode = .forwards
             layer.add(dim, forKey: "modalMorph.dim")
@@ -694,21 +694,21 @@ public final class LoomModalView: NSView {
 
     static func add(_ layer: LoomCALayer?, _ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, spring: Bool = false, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
         guard let layer else { return }
-        let animation: CABasicAnimation
+        let animation: LoomCABasicAnimation
         if spring {
-            let s = CASpringAnimation(keyPath: keyPath)
+            let s = LoomCASpringAnimation(keyPath: keyPath)
             s.mass = 3
             s.stiffness = 1000
             s.damping = 500
             s.initialVelocity = 0
             s.duration = 0.5
-            s.timingFunction = CAMediaTimingFunction(name: .linear)
+            s.timingFunction = LoomCAMediaTimingFunction(name: .linear)
             s.speed = Float(s.duration / duration)
             animation = s
         } else {
-            animation = CABasicAnimation(keyPath: keyPath)
+            animation = LoomCABasicAnimation(keyPath: keyPath)
             animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         }
         animation.fromValue = from
         animation.toValue = to
@@ -719,13 +719,13 @@ public final class LoomModalView: NSView {
     }
 
     static func scaleSpring(_ layer: LoomCALayer, from: CGFloat, size: NSSize, scale: CGFloat, duration: CFTimeInterval) {
-        let a = CASpringAnimation(keyPath: "transform")
+        let a = LoomCASpringAnimation(keyPath: "transform")
         a.mass = 5
         a.stiffness = 900
         a.damping = 88
         a.initialVelocity = 0
         a.duration = a.settlingDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         let cx = floor(size.width / 2 * scale) / scale, cy = floor(size.height / 2 * scale) / scale
         func transform(_ s: CGFloat) -> CATransform3D {
             CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), s, s, 1), -cx, -cy, 0)

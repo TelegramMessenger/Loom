@@ -5,11 +5,11 @@ struct LoomGlassPlacementMotion {
 
     let start: CFTimeInterval
     let duration: CFTimeInterval
-    let timing: CAMediaTimingFunction
+    let timing: LoomCAMediaTimingFunction
     private let installed: CFTimeInterval?
     private let beginTime: CFTimeInterval
 
-    static func recordInstallation(of animation: CAAnimation, at time: CFTimeInterval) {
+    static func recordInstallation(of animation: LoomCAAnimation, at time: CFTimeInterval) {
         animation.setValue(time, forKey: installationKey)
     }
 
@@ -17,15 +17,15 @@ struct LoomGlassPlacementMotion {
         path == "position" || path.hasPrefix("position.") || path == "bounds" || path.hasPrefix("bounds.")
     }
 
-    static func geometry(_ animation: CAAnimation) -> CABasicAnimation? {
-        let child: CAAnimation
-        if let group = animation as? CAAnimationGroup {
+    static func geometry(_ animation: LoomCAAnimation) -> LoomCABasicAnimation? {
+        let child: LoomCAAnimation
+        if let group = animation as? LoomCAAnimationGroup {
             guard let animations = group.animations, animations.count == 1 else { return nil }
             child = animations[0]
         } else {
             child = animation
         }
-        guard let basic = child as? CABasicAnimation, let path = basic.keyPath, isGeometryPath(path) else { return nil }
+        guard let basic = child as? LoomCABasicAnimation, let path = basic.keyPath, isGeometryPath(path) else { return nil }
         return basic
     }
 
@@ -38,11 +38,11 @@ struct LoomGlassPlacementMotion {
         return true
     }
 
-    static func installationTime(of animation: CAAnimation) -> CFTimeInterval? {
+    static func installationTime(of animation: LoomCAAnimation) -> CFTimeInterval? {
         animation.value(forKey: installationKey) as? Double
     }
 
-    func matches(_ animation: CAAnimation) -> Bool {
+    func matches(_ animation: LoomCAAnimation) -> Bool {
         guard let geometry = Self.geometry(animation), !geometry.isAdditive,
               animation.speed == 1, geometry.speed == 1 else { return false }
         if let installed {
@@ -51,7 +51,7 @@ struct LoomGlassPlacementMotion {
         return animation.beginTime == beginTime
     }
 
-    init?(_ outer: CAAnimation, geometry: CABasicAnimation, on layer: LoomCALayer, now: CFTimeInterval, justInstalled: Bool) {
+    init?(_ outer: LoomCAAnimation, geometry: LoomCABasicAnimation, on layer: LoomCALayer, now: CFTimeInterval, justInstalled: Bool) {
         guard !geometry.isAdditive, outer.speed == 1, geometry.speed == 1, !outer.autoreverses, !geometry.autoreverses,
               outer.repeatCount == 0, geometry.repeatCount == 0,
               outer.repeatDuration == 0, geometry.repeatDuration == 0 else { return nil }
@@ -60,14 +60,14 @@ struct LoomGlassPlacementMotion {
         let localNow = layer.convertTime(now, from: nil)
         let attachedAt = justInstalled ? nil : installed
         let outerStart = beginTime != 0 ? beginTime : attachedAt.map { layer.convertTime($0, from: nil) } ?? localNow
-        let innerStart = outer is CAAnimationGroup ? geometry.beginTime - geometry.timeOffset : 0
+        let innerStart = outer is LoomCAAnimationGroup ? geometry.beginTime - geometry.timeOffset : 0
         start = now + (outerStart - outer.timeOffset + innerStart - localNow)
-        if let spring = geometry as? CASpringAnimation {
+        if let spring = geometry as? LoomCASpringAnimation {
             duration = 2 * .pi * sqrt(Double(spring.mass / spring.stiffness))
-            timing = CAMediaTimingFunction(controlPoints: 0.5, 1.133, 1, 1)
+            timing = LoomCAMediaTimingFunction(controlPoints: 0.5, 1.133, 1, 1)
         } else {
             duration = geometry.duration
-            timing = geometry.timingFunction ?? CAMediaTimingFunction(name: .linear)
+            timing = geometry.timingFunction ?? LoomCAMediaTimingFunction(name: .linear)
         }
         guard start.isFinite, duration.isFinite, duration > 0, start + duration > now else { return nil }
     }
@@ -78,7 +78,7 @@ struct LoomGlassPlacementMotion {
         return LoomGlassTransition(duration: duration - elapsed, timingFunction: remainingTiming(at: elapsed / duration))
     }
 
-    private func remainingTiming(at time: Double) -> CAMediaTimingFunction {
+    private func remainingTiming(at time: Double) -> LoomCAMediaTimingFunction {
         guard time > 0 else { return timing }
         var a: [Float] = [0, 0], b: [Float] = [0, 0]
         timing.getControlPoint(at: 1, values: &a)
@@ -104,7 +104,7 @@ struct LoomGlassPlacementMotion {
         let (offset, c1, c2) = rightCurve(at: (low + high) / 2)
         let x = 1 - offset.x, y = 1 - offset.y
         guard x > 0, abs(y) > 0.000001 else { return timing }
-        return CAMediaTimingFunction(controlPoints: Float((c1.x - offset.x) / x), Float((c1.y - offset.y) / y),
+        return LoomCAMediaTimingFunction(controlPoints: Float((c1.x - offset.x) / x), Float((c1.y - offset.y) / y),
                                      Float((c2.x - offset.x) / x), Float((c2.y - offset.y) / y))
     }
 }
@@ -135,7 +135,7 @@ struct LoomGlassPlacementGeometry {
         return CGRect(x: position.x - anchor.x * size.width, y: position.y - anchor.y * size.height, width: size.width, height: size.height)
     }
 
-    mutating func sample(_ geometry: CABasicAnimation, on layer: LoomCALayer, startsLater: Bool) {
+    mutating func sample(_ geometry: LoomCABasicAnimation, on layer: LoomCALayer, startsLater: Bool) {
         let from = startsLater ? geometry.fromValue as? NSValue : nil
         let presentation = from == nil ? (position: LoomPresented.position(layer), bounds: LoomPresented.bounds(layer)) : nil
         let scalar = (from as? NSNumber).map { CGFloat($0.doubleValue) }

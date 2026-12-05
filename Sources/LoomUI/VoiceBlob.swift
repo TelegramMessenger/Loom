@@ -110,7 +110,7 @@ enum VoiceBlobGeometry {
     }
 }
 
-final class VoiceBlobAnimationProxy: NSObject, CAAnimationDelegate {
+final class VoiceBlobAnimationProxy: NSObject, LoomCAAnimationDelegate {
     weak var blob: VoiceBlobShape?
     let generation: Int
 
@@ -119,7 +119,7 @@ final class VoiceBlobAnimationProxy: NSObject, CAAnimationDelegate {
         self.generation = generation
     }
 
-    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) {
         guard flag else { return }
         blob?.cycleEnded(generation)
     }
@@ -130,8 +130,8 @@ final class VoiceBlobShape {
     static let morphKey = "blobMorph"
     static let levelKey = "blobLevel"
     static let morphSegments = 4
-    static let easeOut = CAMediaTimingFunction(name: .easeOut)
-    static let linear = CAMediaTimingFunction(name: .linear)
+    static let easeOut = LoomCAMediaTimingFunction(name: .easeOut)
+    static let linear = LoomCAMediaTimingFunction(name: .linear)
 
     let container = LoomCALayer()
     let shape = LoomCAShapeLayer()
@@ -226,7 +226,7 @@ final class VoiceBlobShape {
         for i in 0 ... steps {
             values.append(VoiceBlobGeometry.path(VoiceBlobGeometry.lerp(from, to, CGFloat(i) / CGFloat(steps))))
         }
-        let a = CAKeyframeAnimation(keyPath: "path")
+        let a = LoomCAKeyframeAnimation(keyPath: "path")
         a.values = values
         a.calculationMode = .linear
         a.timingFunction = VoiceBlobShape.easeOut
@@ -244,7 +244,7 @@ final class VoiceBlobLayer: LoomLayer {
     static let decay: CGFloat = 0.9
     static let segmentError: [(Int, CGFloat)] = [(2, 0.082), (3, 0.026), (4, 0.0104), (6, 0.0027), (8, 0.001)]
     static let bounceSettling: CFTimeInterval = {
-        let a = CASpringAnimation()
+        let a = LoomCASpringAnimation()
         a.mass = 5
         a.stiffness = 900
         a.damping = 88
@@ -271,7 +271,7 @@ final class VoiceBlobLayer: LoomLayer {
 
     func reset() {
         for b in blobs {
-            b.stop(CACurrentMediaTime())
+            b.stop(LoomCACurrentMediaTime())
             b.container.removeFromSuperlayer()
         }
         waves.removeAllAnimations()
@@ -316,7 +316,7 @@ final class VoiceBlobLayer: LoomLayer {
         let color = theme.color(s.foreground ?? s.tint, default: "accent")
         let fills = [color.copy(alpha: color.alpha * 0.15), color.copy(alpha: color.alpha * 0.3), color]
         for (b, f) in zip(blobs, fills) where b.shape.fillColor != f { b.shape.fillColor = f }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         let raw = s.value
         if raw != lastLevel {
             lastLevel = raw
@@ -355,8 +355,8 @@ final class VoiceBlobLayer: LoomLayer {
         let lambda = 60 * log(1 / Double(VoiceBlobLayer.decay))
         let a = lambda * settle / Double(segments)
         let e = exp(-a)
-        let timing = CAMediaTimingFunction(controlPoints: 1.0 / 3, Float(a / (1 - e) / 3), 2.0 / 3, Float(1 - a * e / (1 - e) / 3))
-        let timings = [CAMediaTimingFunction](repeating: timing, count: segments)
+        let timing = LoomCAMediaTimingFunction(controlPoints: 1.0 / 3, Float(a / (1 - e) / 3), 2.0 / 3, Float(1 - a * e / (1 - e) / 3))
+        let timings = [LoomCAMediaTimingFunction](repeating: timing, count: segments)
         var levels: [CGFloat] = []
         levels.reserveCapacity(segments + 1)
         var k: CGFloat = 1
@@ -365,7 +365,7 @@ final class VoiceBlobLayer: LoomLayer {
             k *= CGFloat(e)
         }
         for b in visible {
-            let anim = CAKeyframeAnimation(keyPath: "transform.scale")
+            let anim = LoomCAKeyframeAnimation(keyPath: "transform.scale")
             anim.values = levels.map { NSNumber(value: Double(b.scale($0))) }
             anim.timingFunctions = timings
             anim.calculationMode = .linear
@@ -398,7 +398,7 @@ final class VoiceBlobLayer: LoomLayer {
     private func flushStart() {
         guard pending, active else { return }
         pending = false
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         for b in blobs { b.start(now) }
         level = (level.value, audioLevel, now)
         applyLevel(now)
@@ -423,7 +423,7 @@ final class VoiceBlobLayer: LoomLayer {
     }
 
     private func spring(_ layer: LoomCALayer, from: CGFloat, to: CGFloat, bounce: Bool) {
-        let a = CASpringAnimation(keyPath: "transform")
+        let a = LoomCASpringAnimation(keyPath: "transform")
         if bounce {
             a.mass = 5
             a.stiffness = 900
@@ -450,7 +450,7 @@ final class VoiceBlobLayer: LoomLayer {
         LoomCATransaction.setDisableActions(true)
         let scale = max(1, contentsScale)
         springCenter = CGPoint(x: floor(bounds.width / 2 * scale) / scale, y: floor(bounds.height / 2 * scale) / scale)
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         waves.frame = bounds
         for b in blobs {
             b.container.contentsScale = scale
@@ -465,7 +465,7 @@ final class VoiceBlobLayer: LoomLayer {
     func setShapes(_ points: [[CGPoint]?]) {
         for (b, p) in zip(blobs, points) {
             guard let p, !b.config.isCircle else { continue }
-            b.stop(CACurrentMediaTime())
+            b.stop(LoomCACurrentMediaTime())
             b.fromPoints = p
             b.shape.path = VoiceBlobGeometry.path(p)
         }

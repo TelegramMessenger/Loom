@@ -8,9 +8,9 @@ public enum LoomLayerScrolling {
     static let liveEndDelay: Double = 0.05
     static let scrollSettle: Double = 9.23
 
-    static func scrollAnimation(duration: Double) -> CASpringAnimation {
+    static func scrollAnimation(duration: Double) -> LoomCASpringAnimation {
         let w = scrollSettle / max(0.05, duration)
-        let a = CASpringAnimation(keyPath: "position")
+        let a = LoomCASpringAnimation(keyPath: "position")
         a.mass = 1
         a.stiffness = CGFloat(w * w)
         a.damping = CGFloat(2 * w)
@@ -115,9 +115,9 @@ final class LoomLayerScrollMotion {
         if deferredToFrames(event) { return step() }
         var handled = false
         let clock = view?.frameClock
-        let started = clock?.paces == true ? CACurrentMediaTime() : 0
+        let started = clock?.paces == true ? LoomCACurrentMediaTime() : 0
         LoomFrameCommit.frame(bracket: event.scrollingDeltaY != 0) { handled = step() }
-        if started > 0 { clock?.noteWork(CACurrentMediaTime() - started) }
+        if started > 0 { clock?.noteWork(LoomCACurrentMediaTime() - started) }
         return handled
     }
 
@@ -136,7 +136,7 @@ final class LoomLayerScrollMotion {
         latched = target ?? view.layerScrollTarget(at: p)
         guard let e = latched, e.rendered else { return false }
         let dy = -(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * LoomLayerScrolling.lineScroll)
-        lastInput = CACurrentMediaTime()
+        lastInput = LoomCACurrentMediaTime()
         if view.canDeferToFrames {
             if let p = pending, p.element === e {
                 var queued = p.dy
@@ -173,7 +173,7 @@ final class LoomLayerScrollMotion {
         if touchDown, !lifted { holdGestureRate(e) }
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
-        lastInput = CACurrentMediaTime()
+        lastInput = LoomCACurrentMediaTime()
         let sample = event.loomTrackpadSample
         if phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
@@ -190,7 +190,7 @@ final class LoomLayerScrollMotion {
         }
         if phase.contains(.began) {
             tracking = true
-            lastDirectStep = CACurrentMediaTime()
+            lastDirectStep = LoomCACurrentMediaTime()
             beginLive(s, e)
         }
         if deferredStart || (phase == .changed && view.canDeferToFrames && !stepsDirectly(gesture: true)) {
@@ -211,7 +211,7 @@ final class LoomLayerScrollMotion {
     private func stepsDirectly(gesture: Bool) -> Bool {
         guard gesture, !framesPrimed, pending == nil, !trackpadDirty, let clock = view?.frameClock else { return false }
         let native = clock.framePeriod > 0 ? clock.framePeriod / Double(max(1, clock.rateDivisor)) : 1.0 / 120
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         guard now - lastDirectStep >= native * 0.75 else { return false }
         lastDirectStep = now
         return true
@@ -272,9 +272,9 @@ final class LoomLayerScrollMotion {
     private func tickStep(_ dt: Double) {
         let paced = pendingStep
         let traced = LoomGlideTrace.enabled
-        let began = traced ? CACurrentMediaTime() : 0
+        let began = traced ? LoomCACurrentMediaTime() : 0
         flush()
-        let flushed = traced ? CACurrentMediaTime() : 0
+        let flushed = traced ? LoomCACurrentMediaTime() : 0
         var active = false
         for (id, s) in states {
             if s.element == nil {
@@ -282,15 +282,15 @@ final class LoomLayerScrollMotion {
                 states[id] = nil
             }
         }
-        let reaped = traced ? CACurrentMediaTime() : 0
+        let reaped = traced ? LoomCACurrentMediaTime() : 0
         if tickGlide() { active = true }
-        let glided = traced ? CACurrentMediaTime() : 0
+        let glided = traced ? LoomCACurrentMediaTime() : 0
         if let paced { blendPacedStep(paced.element, from: paced.offset, by: paced.dy) }
-        if traced, CACurrentMediaTime() - began > 0.004 {
-            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (CACurrentMediaTime() - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000)) blend=\(String(format: "%.2f", (CACurrentMediaTime() - glided) * 1000))")
+        if traced, LoomCACurrentMediaTime() - began > 0.004 {
+            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (LoomCACurrentMediaTime() - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000)) blend=\(String(format: "%.2f", (LoomCACurrentMediaTime() - glided) * 1000))")
         }
         let hold = tracking || gliding ? LoomLayerScrollMotion.gestureHold : LoomLayerScrollMotion.idleHold
-        if !active, pending == nil, !trackpadDirty, CACurrentMediaTime() - lastInput > hold {
+        if !active, pending == nil, !trackpadDirty, LoomCACurrentMediaTime() - lastInput > hold {
             tracking = false
             gliding = false
             releaseGestureRate()

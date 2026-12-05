@@ -16,7 +16,7 @@ public struct LoomSpring: Equatable {
     static let liftOff = LoomSpring(mass: 2, stiffness: 460, damping: 21.8)
 
     static let pressScale: LoomSpring = {
-        let spring = CASpringAnimation(keyPath: "transform")
+        let spring = LoomCASpringAnimation(keyPath: "transform")
         spring.mass = 5
         spring.stiffness = 900
         spring.damping = 88

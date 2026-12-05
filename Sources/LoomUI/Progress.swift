@@ -904,7 +904,7 @@ final class RadialProgressLayer: LoomLayer {
         update(model.state, animated: false, relayout: true)
     }
 
-    func now() -> CFTimeInterval { convertTime(CACurrentMediaTime(), from: nil) }
+    func now() -> CFTimeInterval { convertTime(LoomCACurrentMediaTime(), from: nil) }
 
     func update(_ state: RadialState, animated: Bool, relayout: Bool = false) {
         guard let p = paint else { return }
@@ -1080,13 +1080,13 @@ final class RadialProgressLayer: LoomLayer {
         target.removeAnimation(forKey: "rotation")
         appliedRotation = wanted
         guard let w = wanted else { return }
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
+        let a = LoomCABasicAnimation(keyPath: "transform.rotation.z")
         a.fromValue = w.1
         a.toValue = w.1 + 2 * .pi
         a.duration = Double(2 * CGFloat.pi / RadialProgressModel.rotationSpeed)
         a.beginTime = w.0
         if w.2.isFinite { a.repeatDuration = max(0, w.2) } else { a.repeatCount = .infinity }
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.isRemovedOnCompletion = true
         target.add(a, forKey: "rotation")
     }
@@ -1094,7 +1094,7 @@ final class RadialProgressLayer: LoomLayer {
 
 final class InfiniteProgressLayer: LoomLayer {
     static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "opacity": NSNull(), "transform": NSNull(), "strokeEnd": NSNull(), "strokeStart": NSNull(), "lineWidth": NSNull(), "strokeColor": NSNull(), "fillColor": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(), "frame": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
-    static let ease = CAMediaTimingFunction(name: .easeInEaseOut)
+    static let ease = LoomCAMediaTimingFunction(name: .easeInEaseOut)
     let shape = LoomCAShapeLayer()
     var progress: CGFloat?
     var started = false
@@ -1172,13 +1172,13 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     private func startRotation() {
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
+        let a = LoomCABasicAnimation(keyPath: "transform.rotation.z")
         a.duration = 1.5
         a.fromValue = Float.pi + 0.58
         a.toValue = Float.pi + 0.58 + Float.pi * 2
         a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.beginTime = convertTime(CACurrentMediaTime(), from: nil)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
+        a.beginTime = convertTime(LoomCACurrentMediaTime(), from: nil)
         shape.add(a, forKey: "progressRotation")
     }
 
@@ -1191,37 +1191,37 @@ final class InfiniteProgressLayer: LoomLayer {
             if delta > 0.25 { duration += Double(min(0.45, 0.45 * ((delta - 0.25) * 5))) }
             shape.strokeStart = 0
             shape.strokeEnd = progress
-            let a = CABasicAnimation(keyPath: "strokeEnd")
+            let a = LoomCABasicAnimation(keyPath: "strokeEnd")
             a.fromValue = current
             a.toValue = progress
             a.duration = duration
             a.timingFunction = InfiniteProgressLayer.ease
             shape.add(a, forKey: "progressDeterminate")
-            determinate = (current, progress, convertTime(CACurrentMediaTime(), from: nil), duration)
+            determinate = (current, progress, convertTime(LoomCACurrentMediaTime(), from: nil), duration)
         } else {
             determinate = nil
             shape.removeAnimation(forKey: "progressDeterminate")
             guard shape.animation(forKey: "progressIndefinite") == nil else { return }
             shape.strokeStart = 0
             shape.strokeEnd = 0
-            let grow = CABasicAnimation(keyPath: "strokeEnd")
+            let grow = LoomCABasicAnimation(keyPath: "strokeEnd")
             grow.fromValue = 0
             grow.toValue = 1
             grow.beginTime = 0
             grow.duration = 1.25
             grow.fillMode = .forwards
-            let shrink = CABasicAnimation(keyPath: "strokeStart")
+            let shrink = LoomCABasicAnimation(keyPath: "strokeStart")
             shrink.fromValue = 0
             shrink.toValue = 1
             shrink.beginTime = 1.25
             shrink.duration = 1.25
             shrink.fillMode = .backwards
-            let group = CAAnimationGroup()
+            let group = LoomCAAnimationGroup()
             group.animations = [grow, shrink]
             group.duration = 2.5
             group.repeatCount = .infinity
-            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            group.beginTime = convertTime(CACurrentMediaTime(), from: nil)
+            group.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
+            group.beginTime = convertTime(LoomCACurrentMediaTime(), from: nil)
             shape.add(group, forKey: "progressIndefinite")
         }
     }
@@ -1229,7 +1229,7 @@ final class InfiniteProgressLayer: LoomLayer {
     private func currentStrokeEnd() -> CGFloat {
         guard shape.animation(forKey: "progressIndefinite") == nil else { return LoomPresented.number(shape, "strokeEnd") }
         guard let d = determinate, shape.animation(forKey: "progressDeterminate") != nil else { return shape.strokeEnd }
-        let t = d.duration > 0 ? min(1, max(0, (convertTime(CACurrentMediaTime(), from: nil) - d.begin) / d.duration)) : 1
+        let t = d.duration > 0 ? min(1, max(0, (convertTime(LoomCACurrentMediaTime(), from: nil) - d.begin) / d.duration)) : 1
         return d.from + (d.to - d.from) * InfiniteProgressLayer.easeInEaseOut(CGFloat(t))
     }
 

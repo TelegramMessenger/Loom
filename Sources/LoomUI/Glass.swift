@@ -258,8 +258,8 @@ extension Renderer {
     static func glassTransition(_ curve: LoomCurve) -> LoomGlassTransition {
         switch curve.kind {
         case let .timing(name): return LoomGlassTransition(duration: curve.duration, timingFunction: curve.timingFunction(name))
-        case let .bezier(a, b, c, d): return LoomGlassTransition(duration: curve.duration, timingFunction: CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
-        case .spring: return LoomGlassTransition(duration: curve.duration, timingFunction: CAMediaTimingFunction(name: .easeOut))
+        case let .bezier(a, b, c, d): return LoomGlassTransition(duration: curve.duration, timingFunction: LoomCAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
+        case .spring: return LoomGlassTransition(duration: curve.duration, timingFunction: LoomCAMediaTimingFunction(name: .easeOut))
         }
     }
 

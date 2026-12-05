@@ -102,7 +102,7 @@ final class LoomCaptureHintPill {
         label.frame = CGRect(x: floor((pillWidth - size.width) / 2), y: floor((height - size.height) / 2), width: size.width, height: size.height)
         if layer.superlayer !== host { host.addSublayer(layer) }
         LoomCATransaction.commit()
-        let fade = CABasicAnimation(keyPath: "opacity")
+        let fade = LoomCABasicAnimation(keyPath: "opacity")
         fade.fromValue = layer.presentation()?.opacity ?? 0
         fade.toValue = 1
         fade.duration = 0.15
@@ -128,7 +128,7 @@ final class LoomCaptureHintPill {
             guard let self, self.hideWork == nil, self.layer.opacity == 0 else { return }
             self.layer.removeFromSuperlayer()
         }
-        let fade = CABasicAnimation(keyPath: "opacity")
+        let fade = LoomCABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
         fade.duration = 0.3

@@ -82,14 +82,14 @@ public final class LoomNavigationView: NSView {
 
     static let positionKey = "position"
 
-    static func spring(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, delegate: CAAnimationDelegate? = nil) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
+    static func spring(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, delegate: LoomCAAnimationDelegate? = nil) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: keyPath)
         a.mass = 3
         a.stiffness = 1000
         a.damping = 500
         a.initialVelocity = 0
         a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.fromValue = from
         a.toValue = to
         a.isRemovedOnCompletion = true
@@ -260,9 +260,9 @@ public final class LoomNavigationView: NSView {
     }
 
     static func animate(_ layer: LoomCALayer, fromPosition: CGPoint, fromBounds: CGRect) {
-        let timing = CAMediaTimingFunction(name: .easeOut)
+        let timing = LoomCAMediaTimingFunction(name: .easeOut)
         if fromPosition != layer.position {
-            let a = CABasicAnimation(keyPath: "position")
+            let a = LoomCABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: fromPosition)
             a.toValue = NSValue(point: layer.position)
             a.duration = headerDuration
@@ -270,7 +270,7 @@ public final class LoomNavigationView: NSView {
             layer.add(a, forKey: "loom.header.position")
         }
         if fromBounds.size != layer.bounds.size {
-            let a = CABasicAnimation(keyPath: "bounds")
+            let a = LoomCABasicAnimation(keyPath: "bounds")
             a.fromValue = NSValue(rect: fromBounds)
             a.toValue = NSValue(rect: layer.bounds)
             a.duration = headerDuration

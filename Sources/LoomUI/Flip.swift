@@ -122,16 +122,16 @@ final class LoomCardFlip {
         let steps = 60
         let shades = (0 ... steps).map { NSNumber(value: Double(sin(CGFloat($0) / CGFloat(steps) * .pi) * LoomCardFlip.maximumShade)) }
         let scales = (0 ... steps).map { NSNumber(value: Double(1 - sin(CGFloat($0) / CGFloat(steps) * .pi) * (1 - LoomCardFlip.minimumScale))) }
-        let timing = CAMediaTimingFunction(name: .easeOut)
+        let timing = LoomCAMediaTimingFunction(name: .easeOut)
         LoomCATransaction.begin()
         LoomCATransaction.setCompletionBlock { [weak self] in self?.finish() }
-        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+        let scale = LoomCAKeyframeAnimation(keyPath: "transform.scale")
         scale.values = scales
         scale.duration = LoomCardFlip.duration
         scale.timingFunction = timing
         container.add(scale, forKey: "flipScale")
         for (index, entry) in [(outgoing, outgoingShade), (incoming, incomingShade)].enumerated() {
-            let shade = CAKeyframeAnimation(keyPath: "opacity")
+            let shade = LoomCAKeyframeAnimation(keyPath: "opacity")
             shade.values = shades
             shade.duration = LoomCardFlip.duration
             shade.timingFunction = timing
@@ -139,7 +139,7 @@ final class LoomCardFlip {
             let from: CGFloat = index == 0 ? 0 : -.pi
             let to: CGFloat = index == 0 ? .pi : 0
             entry.0.transform = CATransform3DMakeRotation(to, 0, 1, 0)
-            let rotation = CABasicAnimation(keyPath: "transform.rotation.y")
+            let rotation = LoomCABasicAnimation(keyPath: "transform.rotation.y")
             rotation.fromValue = NSNumber(value: Double(from))
             rotation.toValue = NSNumber(value: Double(to))
             rotation.duration = LoomCardFlip.duration

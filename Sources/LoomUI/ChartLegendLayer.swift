@@ -192,7 +192,7 @@ final class ChartLegendLayer: LoomLayer {
 
     private func shakeChip(at index: Int) {
         guard index >= 0 && index < chips.count else { return }
-        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        let anim = LoomCAKeyframeAnimation(keyPath: "transform.translation.x")
         anim.values = [0, -5, 5, -3.5, 3.5, -1.5, 0]
         anim.duration = 0.28
         chips[index].add(anim, forKey: "chartLegendShake")

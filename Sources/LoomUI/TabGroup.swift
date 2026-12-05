@@ -392,11 +392,11 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         case let .spring(d):
             l.add(SegmentsLayer.spring("transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: l.transform), duration: d), forKey: "loom.tabGroup.transform")
         case let .easeOut(d):
-            let a = CABasicAnimation(keyPath: "transform")
+            let a = LoomCABasicAnimation(keyPath: "transform")
             a.fromValue = NSValue(caTransform3D: from)
             a.toValue = NSValue(caTransform3D: l.transform)
             a.duration = d
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             a.isRemovedOnCompletion = true
             l.add(a, forKey: "loom.tabGroup.transform")
         }
@@ -740,11 +740,11 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         LoomCATransaction.commit()
         l.removeAnimation(forKey: "opacity")
         guard transition.duration > 0 else { return }
-        let a = CABasicAnimation(keyPath: "opacity")
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = opacity
         a.duration = transition.duration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         l.add(a, forKey: "opacity")
     }
 
@@ -765,13 +765,13 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         }
     }
 
-    private func animation(_ key: String, from: Any, to: Any, _ transition: LoomTabGroupTransition) -> CAAnimation {
+    private func animation(_ key: String, from: Any, to: Any, _ transition: LoomTabGroupTransition) -> LoomCAAnimation {
         if case let .spring(d) = transition { return SegmentsLayer.spring(key, from: from, to: to, duration: d) }
-        let a = CABasicAnimation(keyPath: key)
+        let a = LoomCABasicAnimation(keyPath: key)
         a.fromValue = from
         a.toValue = to
         a.duration = transition.duration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         return a
     }
 

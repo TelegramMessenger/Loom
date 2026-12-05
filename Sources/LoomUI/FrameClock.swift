@@ -152,26 +152,26 @@ final class LoomFrameClock: NSObject {
     }
 
     @available(macOS 12.0, *)
-    static func steadyRange(_ rate: Float) -> CAFrameRateRange {
-        CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+    static func steadyRange(_ rate: Float) -> LoomCAFrameRateRange {
+        LoomCAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     }
 
     @available(macOS 12.0, *)
-    static func fastRange(screenRate: Float, lowPower: Bool) -> CAFrameRateRange? {
+    static func fastRange(screenRate: Float, lowPower: Bool) -> LoomCAFrameRateRange? {
         guard !lowPower, screenRate >= 80 else { return nil }
         let top = min(120, screenRate)
-        return CAFrameRateRange(minimum: 80, maximum: top, preferred: top)
+        return LoomCAFrameRateRange(minimum: 80, maximum: top, preferred: top)
     }
 
     @available(macOS 12.0, *)
-    var frameRateRange: CAFrameRateRange {
+    var frameRateRange: LoomCAFrameRateRange {
         let paced = pacedRate
         if wantsFast {
             if let paced { return LoomFrameClock.steadyRange(paced) }
             return LoomFrameClock.fastRange(screenRate: screenRate, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ?? .default
         }
         let rate = paced ?? maxRate
-        return rate > 0 ? CAFrameRateRange(minimum: min(rate, 10), maximum: rate, preferred: rate) : .default
+        return rate > 0 ? LoomCAFrameRateRange(minimum: min(rate, 10), maximum: rate, preferred: rate) : .default
     }
 
     private var desiredTimerRate: Double {
@@ -200,7 +200,7 @@ final class LoomFrameClock: NSObject {
     private func start() {
         for s in subscribers.values { s.last = 0 }
         LoomFramePacing.observeSystem()
-        pacer.resume(at: CACurrentMediaTime())
+        pacer.resume(at: LoomCACurrentMediaTime())
         extraWork = 0
         if #available(macOS 14.0, *), let view = view {
             let link = displayLink(for: view)
@@ -234,14 +234,14 @@ final class LoomFrameClock: NSObject {
             deliver(link.targetTimestamp)
             return
         }
-        let start = CACurrentMediaTime()
+        let start = LoomCACurrentMediaTime()
         deliver(link.targetTimestamp)
         paced(timestamp: link.timestamp, target: link.targetTimestamp, start: start)
     }
 
     private func timerStep() {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
-        let start = CACurrentMediaTime()
+        let start = LoomCACurrentMediaTime()
         framePeriod = timerRate > 0 ? 1 / timerRate : 0
         deliver(start)
         guard paces || LoomFramePacing.probe != nil, timerRate > 0 else { return }
@@ -249,7 +249,7 @@ final class LoomFrameClock: NSObject {
     }
 
     private func paced(timestamp: CFTimeInterval, target: CFTimeInterval, start: CFTimeInterval) {
-        let end = CACurrentMediaTime()
+        let end = LoomCACurrentMediaTime()
         let native = Double(max(1, nativeRate))
         if let probe = LoomFramePacing.probe {
             var sample = LoomFrameSample(timestamp: timestamp, target: target, start: start, end: end, nativeRate: native, divisor: rateDivisor)
@@ -290,20 +290,20 @@ final class LoomFrameClock: NSObject {
         let snapshot = subscribers
         let shared = snapshot.count > 1
         let traced = LoomGlideTrace.enabled
-        let began = traced ? CACurrentMediaTime() : 0
+        let began = traced ? LoomCACurrentMediaTime() : 0
         var spent: [String] = []
         if shared { LoomCATransaction.begin() }
         for (id, s) in snapshot {
             if s.last > 0, s.interval > 0, now - s.last < s.interval * 0.9 { continue }
             let dt = s.last > 0 ? now - s.last : 0
             s.last = now
-            let start = traced ? CACurrentMediaTime() : 0
+            let start = traced ? LoomCACurrentMediaTime() : 0
             s.tick(dt)
-            if traced { spent.append("\(id)\(s.fast ? "f" : ""):\(String(format: "%.2f", (CACurrentMediaTime() - start) * 1000))") }
+            if traced { spent.append("\(id)\(s.fast ? "f" : ""):\(String(format: "%.2f", (LoomCACurrentMediaTime() - start) * 1000))") }
         }
         if shared { LoomCATransaction.commit() }
-        if traced, CACurrentMediaTime() - began > 0.005 {
-            LoomGlideTrace.log("frame.work total=\(String(format: "%.2f", (CACurrentMediaTime() - began) * 1000))ms subscribers=\(spent.joined(separator: ","))")
+        if traced, LoomCACurrentMediaTime() - began > 0.005 {
+            LoomGlideTrace.log("frame.work total=\(String(format: "%.2f", (LoomCACurrentMediaTime() - began) * 1000))ms subscribers=\(spent.joined(separator: ","))")
         }
     }
 }

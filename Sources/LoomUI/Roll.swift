@@ -20,14 +20,14 @@ struct TextRollSpec: Equatable {
         if let c = LoomTiming.parse(r["curve"]) { curve = c }
     }
 
-    var timing: CAMediaTimingFunction { LoomCurve.timingFunction(curve) }
+    var timing: LoomCAMediaTimingFunction { LoomCurve.timingFunction(curve) }
 }
 
 final class TextRoll {
-    private final class Done: NSObject, CAAnimationDelegate {
+    private final class Done: NSObject, LoomCAAnimationDelegate {
         let completion: () -> Void
         init(_ completion: @escaping () -> Void) { self.completion = completion }
-        func animationDidStop(_ anim: CAAnimation, finished flag: Bool) { completion() }
+        func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) { completion() }
     }
 
     private struct Column {
@@ -218,7 +218,7 @@ final class TextRoll {
         return (CATransform3DScale(CATransform3DMakeTranslation(0, offset, 0), scale, scale, 1), Float(1 - amount))
     }
 
-    static func progress(_ x: Double, _ timing: CAMediaTimingFunction) -> Double {
+    static func progress(_ x: Double, _ timing: LoomCAMediaTimingFunction) -> Double {
         var p1: [Float] = [0, 0]
         var p2: [Float] = [0, 0]
         timing.getControlPoint(at: 1, values: &p1)
@@ -239,7 +239,7 @@ final class TextRoll {
         return bezier(t, y1, y2)
     }
 
-    func play(at start: CFTimeInterval, duration: Double, timing: CAMediaTimingFunction, completion: @escaping () -> Void) {
+    func play(at start: CFTimeInterval, duration: Double, timing: LoomCAMediaTimingFunction, completion: @escaping () -> Void) {
         guard duration > 0 else {
             completion()
             return
@@ -254,9 +254,9 @@ final class TextRoll {
             for (step, cell) in column.cells.enumerated() {
                 let morphs = progress.map { TextRoll.morph(CGFloat(step) - CGFloat($0) * CGFloat(column.steps), height: column.height) }
                 guard morphs.contains(where: { $0.1 > 0 }) else { continue }
-                let transform = CAKeyframeAnimation(keyPath: "transform")
+                let transform = LoomCAKeyframeAnimation(keyPath: "transform")
                 transform.values = morphs.map { NSValue(caTransform3D: $0.0) }
-                let opacity = CAKeyframeAnimation(keyPath: "opacity")
+                let opacity = LoomCAKeyframeAnimation(keyPath: "opacity")
                 opacity.values = morphs.map { NSNumber(value: $0.1) }
                 for a in [transform, opacity] {
                     a.duration = duration

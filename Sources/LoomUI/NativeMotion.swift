@@ -28,23 +28,23 @@ struct LoomSlide {
         return CGPoint(x: direction.x * length, y: direction.y * length * (flipped ? 1 : -1))
     }
 
-    static func fadeTiming(spring: Bool, timing: CAMediaTimingFunction) -> CAMediaTimingFunction {
-        spring ? CAMediaTimingFunction(name: .easeOut) : timing
+    static func fadeTiming(spring: Bool, timing: LoomCAMediaTimingFunction) -> LoomCAMediaTimingFunction {
+        spring ? LoomCAMediaTimingFunction(name: .easeOut) : timing
     }
 
-    static func position(from: CGPoint, to: CGPoint, spring: Bool, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a: CABasicAnimation
+    static func position(from: CGPoint, to: CGPoint, spring: Bool, duration: Double, timing: LoomCAMediaTimingFunction) -> LoomCABasicAnimation {
+        let a: LoomCABasicAnimation
         if spring {
-            let s = CASpringAnimation(keyPath: "position")
+            let s = LoomCASpringAnimation(keyPath: "position")
             s.mass = 3
             s.stiffness = 1000
             s.damping = 500
             s.duration = 0.5
-            s.timingFunction = CAMediaTimingFunction(name: .linear)
+            s.timingFunction = LoomCAMediaTimingFunction(name: .linear)
             s.speed = Float(0.5 / max(0.001, duration))
             a = s
         } else {
-            a = CABasicAnimation(keyPath: "position")
+            a = LoomCABasicAnimation(keyPath: "position")
             a.duration = duration
             a.timingFunction = timing
         }
@@ -59,7 +59,7 @@ struct LoomNativeMotion {
     let appearKind: Substring
     let exit: Substring?
     let duration: Double
-    let timing: CAMediaTimingFunction
+    let timing: LoomCAMediaTimingFunction
     let owner: Element
 
     init(_ owner: Element) {
@@ -86,10 +86,10 @@ struct LoomNativeMotion {
         return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), scale, scale, 1), -cx, -cy, 0)
     }
 
-    func transform(from: CATransform3D, to: CATransform3D, spring: Bool, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a: CABasicAnimation
+    func transform(from: CATransform3D, to: CATransform3D, spring: Bool, duration: Double, timing: LoomCAMediaTimingFunction) -> LoomCABasicAnimation {
+        let a: LoomCABasicAnimation
         if spring {
-            let s = CASpringAnimation(keyPath: "transform")
+            let s = LoomCASpringAnimation(keyPath: "transform")
             s.mass = 5
             s.stiffness = 900
             s.damping = 88
@@ -97,7 +97,7 @@ struct LoomNativeMotion {
             s.speed = Float(s.settlingDuration / duration)
             a = s
         } else {
-            a = CABasicAnimation(keyPath: "transform")
+            a = LoomCABasicAnimation(keyPath: "transform")
             a.duration = duration
             a.timingFunction = timing
         }
@@ -106,21 +106,21 @@ struct LoomNativeMotion {
         return a
     }
 
-    func softTransform(from: CATransform3D, to: CATransform3D, duration: Double) -> CABasicAnimation {
-        let s = CASpringAnimation(keyPath: "transform")
+    func softTransform(from: CATransform3D, to: CATransform3D, duration: Double) -> LoomCABasicAnimation {
+        let s = LoomCASpringAnimation(keyPath: "transform")
         s.mass = 3
         s.stiffness = 1000
         s.damping = 500
         s.duration = 0.5
-        s.timingFunction = CAMediaTimingFunction(name: .linear)
+        s.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         s.speed = Float(0.5 / max(0.001, duration))
         s.fromValue = NSValue(caTransform3D: from)
         s.toValue = NSValue(caTransform3D: to)
         return s
     }
 
-    private func opacity(from: Float, to: Float, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let o = CABasicAnimation(keyPath: "opacity")
+    private func opacity(from: Float, to: Float, duration: Double, timing: LoomCAMediaTimingFunction) -> LoomCABasicAnimation {
+        let o = LoomCABasicAnimation(keyPath: "opacity")
         o.fromValue = from
         o.toValue = to
         o.duration = duration
@@ -204,11 +204,11 @@ struct LoomNativeMotion {
         case let .timing(name):
             animate(view, to: frame, duration: curve.duration, timing: curve.timingFunction(name))
         case let .bezier(a, b, c, d):
-            animate(view, to: frame, duration: curve.duration, timing: CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
+            animate(view, to: frame, duration: curve.duration, timing: LoomCAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
         }
     }
 
-    private static func animate(_ view: NSView, to frame: CGRect, duration: Double, timing: CAMediaTimingFunction) {
+    private static func animate(_ view: NSView, to frame: CGRect, duration: Double, timing: LoomCAMediaTimingFunction) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             ctx.timingFunction = timing
@@ -250,7 +250,7 @@ struct LoomNativeMotion {
             shrink.isRemovedOnCompletion = false
             layer.add(shrink, forKey: "loom.retireScale")
         } else if slide == nil || slide?.fade == true {
-            let fadeTiming: CAMediaTimingFunction = slide == nil ? timing : LoomSlide.fadeTiming(spring: Renderer.sideCurve(exit) == "spring", timing: timing)
+            let fadeTiming: LoomCAMediaTimingFunction = slide == nil ? timing : LoomSlide.fadeTiming(spring: Renderer.sideCurve(exit) == "spring", timing: timing)
             let fade = opacity(from: LoomPresented.opacity(layer), to: 0, duration: duration, timing: fadeTiming)
             fade.fillMode = .forwards
             fade.isRemovedOnCompletion = false

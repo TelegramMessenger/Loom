@@ -4,12 +4,12 @@ import CoreText
 final class LoomRevealMask: LoomCAShapeLayer {
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
-    static func discrete(_ a: CAAnimation) -> CAAnimation {
-        if let k = a as? CAKeyframeAnimation {
+    static func discrete(_ a: LoomCAAnimation) -> LoomCAAnimation {
+        if let k = a as? LoomCAKeyframeAnimation {
             k.calculationMode = .discrete
             k.timingFunctions = nil
             k.keyTimes = nil
-        } else if let group = a as? CAAnimationGroup {
+        } else if let group = a as? LoomCAAnimationGroup {
             group.animations?.forEach { _ = discrete($0) }
         }
         return a

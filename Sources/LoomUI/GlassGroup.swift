@@ -200,7 +200,7 @@ extension Renderer {
             let views = [m.glass.view] + m.glass.view.subviews
             for layer in m.placedLayers + views.compactMap(\.layer) {
                 for key in layer.animationKeys() ?? [] {
-                    let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath ?? key
+                    let path = (layer.animation(forKey: key) as? LoomCAPropertyAnimation)?.keyPath ?? key
                     if LoomGlassPlacementMotion.isGeometryPath(path) {
                         layer.removeAnimation(forKey: key)
                     }
@@ -632,7 +632,7 @@ extension Renderer {
         recycleHostedGlass(member)
     }
 
-    private func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
+    private func glassExitFade(_ e: Element, root: Element) -> ((Float) -> LoomCAAnimation)? {
         var current: Element? = e
         while let x = current {
             if let kind = Renderer.exitKind(x) {
@@ -651,7 +651,7 @@ extension Renderer {
         guard animation > 0 else { return nil }
         let duration = animation
         return { from in
-            let fade = CABasicAnimation(keyPath: "opacity")
+            let fade = LoomCABasicAnimation(keyPath: "opacity")
             fade.fromValue = from
             fade.toValue = 0
             fade.duration = duration
@@ -722,12 +722,12 @@ extension Renderer {
     }
 
     private static func springGlassPlacement(_ layer: LoomCALayer, _ keyPath: String, from: NSValue, to: NSValue) {
-        let animation = CASpringAnimation(keyPath: keyPath)
+        let animation = LoomCASpringAnimation(keyPath: keyPath)
         animation.mass = 5
         animation.stiffness = 900
         animation.damping = 88
         animation.duration = animation.settlingDuration
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         animation.speed = Float(animation.duration / 0.3)
         animation.fromValue = from
         animation.toValue = to

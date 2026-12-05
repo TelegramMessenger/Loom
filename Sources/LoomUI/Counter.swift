@@ -228,13 +228,13 @@ final class CounterLayer: LoomLayer {
     }
 
     static let duration: Double = 0.42
-    static let curve = CAMediaTimingFunction(controlPoints: 0.3, 0.0, 0.2, 1.0)
+    static let curve = LoomCAMediaTimingFunction(controlPoints: 0.3, 0.0, 0.2, 1.0)
     static let pad: CGFloat = 4
     static let sweepSlack: CFTimeInterval = 1.0 / 30
     #if DEBUG
-    static var clock: () -> CFTimeInterval = CACurrentMediaTime
+    static var clock: () -> CFTimeInterval = LoomCACurrentMediaTime
     #else
-    @inline(__always) static func clock() -> CFTimeInterval { CACurrentMediaTime() }
+    @inline(__always) static func clock() -> CFTimeInterval { LoomCACurrentMediaTime() }
     #endif
 
     let clip: LoomCALayer = {
@@ -578,21 +578,21 @@ final class CounterLayer: LoomLayer {
     private static let transformTemplate = template("transform")
     private static let opacityTemplate = template("opacity")
 
-    private static func template(_ keyPath: String) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    private static func template(_ keyPath: String) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.duration = duration
         a.timingFunction = curve
         return a
     }
 
-    static func basic(_ template: CABasicAnimation, from: Any, to: Any) -> CABasicAnimation {
+    static func basic(_ template: LoomCABasicAnimation, from: Any, to: Any) -> LoomCABasicAnimation {
         template.fromValue = from
         template.toValue = to
         return template
     }
 
-    static func basic(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    static func basic(_ keyPath: String, from: Any, to: Any) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.fromValue = from
         a.toValue = to
         a.duration = duration
@@ -600,7 +600,7 @@ final class CounterLayer: LoomLayer {
         return a
     }
 
-    static func slide(_ offset: CGPoint) -> CABasicAnimation {
+    static func slide(_ offset: CGPoint) -> LoomCABasicAnimation {
         let a = basic("position", from: NSValue(point: offset), to: NSValue(point: .zero))
         a.isAdditive = true
         return a

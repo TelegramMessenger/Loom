@@ -113,7 +113,7 @@ final class FireTimerLayer: LoomLayer {
     var key: Key?
     private(set) var paused = false
     var clock: () -> Double = { Date().timeIntervalSince1970 }
-    var mediaClock: () -> CFTimeInterval = CACurrentMediaTime {
+    var mediaClock: () -> CFTimeInterval = LoomCACurrentMediaTime {
         didSet { painter.setClock(mediaClock) }
     }
     var onEvent: ((Event) -> Void)?
@@ -348,7 +348,7 @@ final class FireTimerLayer: LoomLayer {
         em.emitterPosition = g.head(from)
         if paused {
             if em.speed != 0 {
-                em.timeOffset = em.convertTime(CACurrentMediaTime(), from: nil)
+                em.timeOffset = em.convertTime(LoomCACurrentMediaTime(), from: nil)
                 em.speed = 0
             }
             return
@@ -358,23 +358,23 @@ final class FireTimerLayer: LoomLayer {
             em.speed = 1
             em.timeOffset = 0
             em.beginTime = 0
-            em.beginTime = em.convertTime(CACurrentMediaTime(), from: nil) - frozen
+            em.beginTime = em.convertTime(LoomCACurrentMediaTime(), from: nil) - frozen
         }
         guard live else { return }
-        let begin = em.convertTime(CACurrentMediaTime(), from: nil)
+        let begin = em.convertTime(LoomCACurrentMediaTime(), from: nil)
         let to = FireTimerLayer.angle(0)
         let path = CGMutablePath()
         path.addArc(center: g.center, radius: g.radius, startAngle: from, endAngle: to, clockwise: false)
-        let follow = CAKeyframeAnimation(keyPath: "emitterPosition")
+        let follow = LoomCAKeyframeAnimation(keyPath: "emitterPosition")
         follow.path = path
         follow.calculationMode = .paced
-        let turn = CABasicAnimation(keyPath: "emitterCells.spark.emissionLongitude")
+        let turn = LoomCABasicAnimation(keyPath: "emitterCells.spark.emissionLongitude")
         turn.fromValue = FireTimerLayer.longitude(from)
         turn.toValue = FireTimerLayer.longitude(to)
-        let births = CABasicAnimation(keyPath: "birthRate")
+        let births = LoomCABasicAnimation(keyPath: "birthRate")
         births.fromValue = 1
         births.toValue = 1
-        for a in [follow, turn, births] as [CAPropertyAnimation] {
+        for a in [follow, turn, births] as [LoomCAPropertyAnimation] {
             a.beginTime = begin
             a.duration = left
             a.fillMode = a === births ? .removed : .both
@@ -413,7 +413,7 @@ final class FireTimerLayer: LoomLayer {
         let share = Self.share(left, timeout: key.timeout)
         let angle = Self.angle(share)
         let geometry = Self.geometry(key.size, lineWidth: key.lineWidth)
-        legacySparks.draw(time: CACurrentMediaTime(), head: geometry.head(angle), angle: angle, lineWidth: key.lineWidth, color: Self.color(key, palette, wall: now), space: rasterSpace, atStartupClamp: share == 0.99)
+        legacySparks.draw(time: LoomCACurrentMediaTime(), head: geometry.head(angle), angle: angle, lineWidth: key.lineWidth, color: Self.color(key, palette, wall: now), space: rasterSpace, atStartupClamp: share == 0.99)
     }
 
     private func stopLegacySparks() {
@@ -568,7 +568,7 @@ final class FireTimerPainter {
     private var source: DispatchSourceTimer?
     private var armed = false
     private var armedAt: CFTimeInterval = .infinity
-    private var now: () -> CFTimeInterval = CACurrentMediaTime
+    private var now: () -> CFTimeInterval = LoomCACurrentMediaTime
     var onMove: (() -> Void)?
     private var drawn: CGFloat?
     private var tinted: CGColor?

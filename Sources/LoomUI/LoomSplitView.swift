@@ -583,11 +583,11 @@ public final class LoomSplitView: NSView {
             layer.removeAnimation(forKey: "loomSidebarSide")
             return
         }
-        let motion = CABasicAnimation(keyPath: "position")
+        let motion = LoomCABasicAnimation(keyPath: "position")
         motion.fromValue = NSValue(point: previous)
         motion.toValue = NSValue(point: layer.position)
         motion.duration = 0.2
-        motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        motion.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(motion, forKey: "loomSidebarSide")
     }
 
@@ -725,7 +725,7 @@ public final class LoomSplitView: NSView {
         return window.occlusionState.contains(.visible) && !window.isMiniaturized && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
     }
 
-    private var now: CFTimeInterval { clockNow?() ?? CACurrentMediaTime() }
+    private var now: CFTimeInterval { clockNow?() ?? LoomCACurrentMediaTime() }
 
     var isAnimating: Bool { showTween != nil || replacementTween != nil }
     var tickerRegistered = false

@@ -94,7 +94,7 @@ final class LoomLinearBar {
     private var insets = Insets()
     private var containerWidth: CGFloat = -1
     var scrubbing: CGFloat?
-    var now: () -> CFTimeInterval = { CACurrentMediaTime() }
+    var now: () -> CFTimeInterval = { LoomCACurrentMediaTime() }
 
     private struct Applied: Equatable {
         let seek: Int?
@@ -387,7 +387,7 @@ final class LoomLinearBar {
         let fromOrigin = moving ? LoomPresented.position(scrubber) : scrubber.position
         LoomLinearBar.set(scrubber, scrubberFrame)
         if let curve, animateFrom != nil, fromOrigin != scrubber.position {
-            let a = CABasicAnimation(keyPath: "position")
+            let a = LoomCABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: fromOrigin)
             a.toValue = NSValue(point: scrubber.position)
             a.duration = 0.2
@@ -445,8 +445,8 @@ final class LoomLinearBar {
         applied = next
     }
 
-    static func playback(_ keyPath: String, from: Any, to: Any, _ p: LoomLinearOptions.Playback) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    static func playback(_ keyPath: String, from: Any, to: Any, _ p: LoomLinearOptions.Playback) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.fromValue = from
         a.toValue = to
         a.duration = p.duration
@@ -473,9 +473,9 @@ final class LoomLinearBar {
 }
 
 extension LoomCurve {
-    var timingFunctionOrLinear: CAMediaTimingFunction {
+    var timingFunctionOrLinear: LoomCAMediaTimingFunction {
         if case let .timing(name) = kind { return timingFunction(name) }
-        if case let .bezier(x1, y1, x2, y2) = kind { return CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2)) }
-        return CAMediaTimingFunction(name: .linear)
+        if case let .bezier(x1, y1, x2, y2) = kind { return LoomCAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2)) }
+        return LoomCAMediaTimingFunction(name: .linear)
     }
 }

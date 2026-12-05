@@ -520,10 +520,10 @@ final class ChartLayer: LoomLayer {
 
     private func animateTransition() {
         guard options.animated && !ChartLayer.reduceMotion() else { return }
-        let fade = CATransition()
+        let fade = LoomCATransition()
         fade.type = .fade
         fade.duration = 0.22
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         add(fade, forKey: "chartTransition")
     }
 
@@ -624,9 +624,9 @@ final class ChartLayer: LoomLayer {
             snapAnimations()
             return
         }
-        lastFrameTime = CACurrentMediaTime()
+        lastFrameTime = LoomCACurrentMediaTime()
         stopFrames = frameDriver.loomFrames(maxFps: 0) { [weak self] _ in
-            self?.stepAnimation(now: CACurrentMediaTime())
+            self?.stepAnimation(now: LoomCACurrentMediaTime())
         }
     }
 
@@ -1600,7 +1600,7 @@ final class ChartSkeletonLayer: LoomCALayer {
 
         shimmer.removeAnimation(forKey: "chartShimmer")
         if animated {
-            let anim = CABasicAnimation(keyPath: "locations")
+            let anim = LoomCABasicAnimation(keyPath: "locations")
             anim.fromValue = [-1.0, -0.5, 0.0]
             anim.toValue = [1.0, 1.5, 2.0]
             anim.duration = 1.35

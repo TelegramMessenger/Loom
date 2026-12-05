@@ -315,7 +315,7 @@ final class LoomShaderState {
     private var dynamic = false
     private var needsCapture = false
     var holdsTexture: Bool { texture != nil }
-    private let start = CACurrentMediaTime()
+    private let start = LoomCACurrentMediaTime()
     private var pausedAt: Double?
     private var offset: Double = 0
 
@@ -557,7 +557,7 @@ final class LoomShaderState {
 
     private func capture() {
         guard let renderer = renderer, let texture = texture, texture.width == Int(renderer.bounds.width), texture.height == Int(renderer.bounds.height) else { return }
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.beginFrame(atTime: LoomCACurrentMediaTime(), timeStamp: nil)
         renderer.addUpdate(renderer.bounds)
         renderer.render()
         renderer.endFrame()
@@ -568,16 +568,16 @@ final class LoomShaderState {
 
     var time: Double {
         if let p = pausedAt { return p - offset }
-        return CACurrentMediaTime() - start - offset
+        return LoomCACurrentMediaTime() - start - offset
     }
 
     func pause() {
-        if pausedAt == nil { pausedAt = CACurrentMediaTime() - start }
+        if pausedAt == nil { pausedAt = LoomCACurrentMediaTime() - start }
     }
 
     func resume() {
         if let p = pausedAt {
-            offset += (CACurrentMediaTime() - start) - p
+            offset += (LoomCACurrentMediaTime() - start) - p
             pausedAt = nil
         }
     }

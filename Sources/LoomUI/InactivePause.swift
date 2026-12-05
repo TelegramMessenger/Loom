@@ -81,7 +81,7 @@ extension LoomView {
     private static let pausedSpeedKey = "loomPausedSpeed"
 
     static func pause(_ layer: LoomCALayer) {
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        let now = layer.convertTime(LoomCACurrentMediaTime(), from: nil)
         layer.setValue(NSNumber(value: layer.speed), forKey: pausedSpeedKey)
         layer.speed = 0
         layer.timeOffset = now
@@ -94,7 +94,7 @@ extension LoomView {
         layer.speed = 1
         layer.timeOffset = 0
         layer.beginTime = 0
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        let now = layer.convertTime(LoomCACurrentMediaTime(), from: nil)
         layer.speed = speed
         layer.beginTime = now - paused / Double(speed)
     }

@@ -250,7 +250,7 @@ enum LoomWallpaperGradient {
             layer.phase = phase
             guard let last = images.last else { return }
             layer.contents = last
-            let a = CAKeyframeAnimation(keyPath: "contents")
+            let a = LoomCAKeyframeAnimation(keyPath: "contents")
             a.values = images
             a.duration = duration
             a.calculationMode = .linear

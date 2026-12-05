@@ -127,7 +127,7 @@ final class LoomLensRuntime {
 
 enum LoomLensAnimation {
     case immediate
-    case animated(duration: TimeInterval, timingFunction: CAMediaTimingFunctionName)
+    case animated(duration: TimeInterval, timingFunction: LoomCAMediaTimingFunctionName)
     case spring(duration: TimeInterval)
 
     var duration: TimeInterval {
@@ -142,27 +142,27 @@ enum LoomLensAnimation {
             if case .immediate = self { layer.removeAnimation(forKey: key) }
             return
         }
-        let existing = layer.animation(forKey: key) as? CABasicAnimation
+        let existing = layer.animation(forKey: key) as? LoomCABasicAnimation
         let previous = existing.map { _ in LoomPresented.value(layer, key) } ?? layer.value(forKeyPath: key)
         layer.setValue(value, forKeyPath: key)
         layer.removeAnimation(forKey: key)
         guard duration > 0, let previous else { return }
-        let animation: CABasicAnimation
+        let animation: LoomCABasicAnimation
         switch self {
         case .immediate:
             return
         case let .animated(duration, timingFunction):
-            animation = CABasicAnimation(keyPath: key)
+            animation = LoomCABasicAnimation(keyPath: key)
             animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: timingFunction)
+            animation.timingFunction = LoomCAMediaTimingFunction(name: timingFunction)
         case let .spring(duration):
-            let spring = CASpringAnimation(keyPath: key)
+            let spring = LoomCASpringAnimation(keyPath: key)
             spring.mass = 3
             spring.stiffness = 1000
             spring.damping = 500
             spring.duration = 0.5
             spring.speed = Float(0.5 / duration)
-            spring.timingFunction = CAMediaTimingFunction(name: .linear)
+            spring.timingFunction = LoomCAMediaTimingFunction(name: .linear)
             animation = spring
         }
         animation.fromValue = previous

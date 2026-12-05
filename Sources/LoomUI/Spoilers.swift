@@ -87,7 +87,7 @@ enum SpoilerDust {
     static func freeze(_ layer: LoomCALayer, _ frozen: Bool) {
         guard frozen != (layer.speed == 0) else { return }
         if frozen {
-            let paused = layer.convertTime(CACurrentMediaTime(), from: nil)
+            let paused = layer.convertTime(LoomCACurrentMediaTime(), from: nil)
             layer.speed = 0
             layer.timeOffset = paused
         } else {
@@ -95,16 +95,16 @@ enum SpoilerDust {
             layer.speed = 1
             layer.timeOffset = 0
             layer.beginTime = 0
-            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
+            layer.beginTime = layer.convertTime(LoomCACurrentMediaTime(), from: nil) - paused
         }
     }
 
-    static func fade(_ layer: LoomCALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
-        let a = CABasicAnimation(keyPath: "opacity")
+    static func fade(_ layer: LoomCALayer, from: Float, to: Float, duration: Double, curve: LoomCAMediaTimingFunctionName) {
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
         a.duration = duration
-        a.timingFunction = CAMediaTimingFunction(name: curve)
+        a.timingFunction = LoomCAMediaTimingFunction(name: curve)
         a.isRemovedOnCompletion = false
         a.fillMode = .forwards
         layer.opacity = to
@@ -133,12 +133,12 @@ final class LoomShimmerMask: LoomCAGradientLayer {
 
     func startIfNeeded() {
         guard animation(forKey: LoomShimmerMask.animationKey) == nil else { return }
-        let a = CABasicAnimation(keyPath: "locations")
+        let a = LoomCABasicAnimation(keyPath: "locations")
         a.fromValue = [-0.6, -0.3, 0.0]
         a.toValue = [1.0, 1.3, 1.6]
         a.duration = 1.6
         a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
         add(a, forKey: LoomShimmerMask.animationKey)
     }
 }
@@ -328,7 +328,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
         animatedFor = size
         for (index, share) in [(0, 0.2), (1, 0.1)] as [(Int, CGFloat)] {
             let key = "emitterBehaviors.randomAttractor\(index)"
-            let falloff = CABasicAnimation(keyPath: "\(key).falloff")
+            let falloff = LoomCABasicAnimation(keyPath: "\(key).falloff")
             falloff.beginTime = 0
             falloff.fillMode = .both
             falloff.isRemovedOnCompletion = false
@@ -337,9 +337,9 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
             falloff.duration = 2
             falloff.fromValue = -20.0 as NSNumber
             falloff.toValue = 60.0 as NSNumber
-            falloff.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            falloff.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
             add(falloff, forKey: "\(key).falloff")
-            let position = CAKeyframeAnimation(keyPath: "\(key).position")
+            let position = LoomCAKeyframeAnimation(keyPath: "\(key).position")
             position.beginTime = 0
             position.fillMode = .both
             position.isRemovedOnCompletion = false
@@ -381,7 +381,7 @@ final class LoomPendingMask: LoomCAGradientLayer {
         var band: CGFloat = LoomPendingMask.band
         var alpha: CGFloat = 0.3
         var period: Double = 1
-        var curve: CAMediaTimingFunctionName = .easeOut
+        var curve: LoomCAMediaTimingFunctionName = .easeOut
     }
 
     private var sweep: Sweep?
@@ -400,13 +400,13 @@ final class LoomPendingMask: LoomCAGradientLayer {
         self.bounds = bounds
         self.position = position
         removeAnimation(forKey: LoomPendingMask.animationKey)
-        let a = CABasicAnimation(keyPath: "position.x")
+        let a = LoomCABasicAnimation(keyPath: "position.x")
         a.fromValue = 0.0
         a.toValue = host.width + band
         a.isAdditive = true
         a.duration = max(0.05, min(60, sweep.period))
         a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: sweep.curve)
+        a.timingFunction = LoomCAMediaTimingFunction(name: sweep.curve)
         add(a, forKey: LoomPendingMask.animationKey)
     }
 }

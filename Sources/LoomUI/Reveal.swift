@@ -55,8 +55,8 @@ struct LoomRevealCurve {
         return bezier((lo + hi) / 2, y1, y2)
     }
 
-    var timingFunction: CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+    var timingFunction: LoomCAMediaTimingFunction {
+        LoomCAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
     }
 }
 
@@ -121,10 +121,10 @@ struct LoomMinimalRevealAlignment {
     }
 }
 
-final class LoomRevealDelegate: NSObject, CAAnimationDelegate {
+final class LoomRevealDelegate: NSObject, LoomCAAnimationDelegate {
     private let completion: (Bool) -> Void
     init(_ completion: @escaping (Bool) -> Void) { self.completion = completion }
-    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) { completion(flag) }
+    func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) { completion(flag) }
 }
 
 extension ScrollLayer {
@@ -154,14 +154,14 @@ extension LoomView {
     static let revealFlashName = "loom.reveal.flash"
     static let revealDuration: Double = 0.35
 
-    static func revealSpring(_ keyPath: String) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
+    static func revealSpring(_ keyPath: String) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: keyPath)
         a.mass = 3
         a.stiffness = 1000
         a.damping = 500
         a.initialVelocity = 0
         a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         return a
     }
 
@@ -245,7 +245,7 @@ extension LoomView {
             let sc = max(1, layer.contentsScale)
             let p1 = (-target * sc).rounded() / sc
             if p0 != p1 {
-                let a = CABasicAnimation(keyPath: "position")
+                let a = LoomCABasicAnimation(keyPath: "position")
                 a.fromValue = NSValue(point: CGPoint(x: 0, y: p0 - p1))
                 a.toValue = NSValue(point: .zero)
                 a.isAdditive = true
@@ -289,12 +289,12 @@ extension LoomView {
     }
 
     private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
-        let animation: CABasicAnimation
+        let animation: LoomCABasicAnimation
         if near {
             animation = LoomView.revealSpring("position")
             animation.speed = Float(animation.duration / LoomView.revealDuration)
         } else {
-            animation = CABasicAnimation(keyPath: "position")
+            animation = LoomCABasicAnimation(keyPath: "position")
             animation.duration = LoomView.revealDuration
             animation.timingFunction = LoomRevealCurve.far.timingFunction
         }
@@ -432,7 +432,7 @@ extension LoomView {
         animation.isRemovedOnCompletion = true
         animation.fillMode = .forwards
         if delay > 0 {
-            animation.beginTime = flash.convertTime(CACurrentMediaTime(), from: nil) + delay
+            animation.beginTime = flash.convertTime(LoomCACurrentMediaTime(), from: nil) + delay
             animation.fillMode = .both
         }
         animation.delegate = LoomRevealDelegate { [weak flash] _ in flash?.removeFromSuperlayer() }

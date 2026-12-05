@@ -15,8 +15,8 @@ struct LoomCubeState {
 }
 
 extension Renderer {
-    static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
-    static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
+    static let cubeSettleCurve = LoomCAMediaTimingFunction(name: .easeInEaseOut)
+    static let cubeFadeCurve = LoomCAMediaTimingFunction(name: .easeOut)
     static let cubePerspective: CATransform3D = {
         var t = CATransform3DIdentity
         t.m34 = 1.0 / -3500
@@ -62,7 +62,7 @@ extension Renderer {
         if settling {
             let from = previous ?? 0
             let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeRotation(state.direction * (.pi / 2) * from, 0, 1, 0), CATransform3DMakeTranslation(state.direction * half * from, 0, -half * from)), Renderer.cubePerspective)
-            let settle = CABasicAnimation(keyPath: "sublayerTransform")
+            let settle = LoomCABasicAnimation(keyPath: "sublayerTransform")
             settle.fromValue = NSValue(caTransform3D: start)
             settle.toValue = NSValue(caTransform3D: sublayer)
             settle.duration = 0.25
@@ -96,7 +96,7 @@ extension Renderer {
         let from = previous.map { Float(index == 0 ? 1 - $0 : $0) } ?? opacity
         if l.modelOpacity != opacity { l.opacity = opacity }
         if animated, from != opacity {
-            let fade = CABasicAnimation(keyPath: "opacity")
+            let fade = LoomCABasicAnimation(keyPath: "opacity")
             fade.fromValue = from
             fade.toValue = opacity
             fade.duration = 0.25

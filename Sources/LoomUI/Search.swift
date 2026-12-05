@@ -91,7 +91,7 @@ extension LoomSearchView {
         spinner.contentsScale = scale
         guard let frames = SpinnerLayer.frames(key, color: color) else { return }
         spinner.contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
+        let a = LoomCAKeyframeAnimation(keyPath: "contents")
         a.values = frames
         a.calculationMode = .discrete
         a.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
@@ -99,7 +99,7 @@ extension LoomSearchView {
         a.repeatCount = .infinity
         a.isRemovedOnCompletion = false
         if #available(macOS 12.0, *) {
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
+            a.preferredFrameRateRange = LoomCAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
         }
         spinner.add(a, forKey: "spin")
     }
@@ -173,11 +173,11 @@ extension LoomSearchView {
         if animated, holder.frame.origin != h.origin {
             let from = LoomPresented.position(holder)
             holder.frame = h
-            let a = CABasicAnimation(keyPath: "position")
+            let a = LoomCABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: from)
             a.toValue = NSValue(point: h.origin)
             a.duration = 0.2
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             holder.add(a, forKey: "position")
         } else {
             holder.frame = h
@@ -217,7 +217,7 @@ extension LoomSearchView {
     }
 
     private func fadeClear(from: Float, to: Float) {
-        let a = CASpringAnimation(keyPath: "opacity")
+        let a = LoomCASpringAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = to
         a.mass = 3
@@ -225,7 +225,7 @@ extension LoomSearchView {
         a.damping = 500
         a.duration = 0.5
         a.speed = Float(0.5 / 0.3)
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.isRemovedOnCompletion = true
         clear.add(a, forKey: "opacity")
     }

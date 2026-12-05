@@ -23,7 +23,7 @@ extension ScrollLayer {
     func issueGlide(_ track: LoomGlideTrack) {
         guard let first = track.times.first, let last = track.times.last else { return }
         let span = max(last - first, 0) + LoomGlidePlan.hold
-        let a = CAKeyframeAnimation(keyPath: "position")
+        let a = LoomCAKeyframeAnimation(keyPath: "position")
         a.values = track.offsets.map { NSValue(point: CGPoint(x: 0, y: -$0 - track.position)) }
         a.keyTimes = track.times.map { NSNumber(value: ($0 - first) / span) } + [1]
         a.calculationMode = .discrete
@@ -50,7 +50,7 @@ extension ScrollLayer {
     func holdGlidePins(model: CGFloat) {
         guard !glidePins.isEmpty else { return }
         let hold = -model - content.position.y
-        let b = CABasicAnimation(keyPath: "position")
+        let b = LoomCABasicAnimation(keyPath: "position")
         b.fromValue = NSValue(point: CGPoint(x: 0, y: hold))
         b.toValue = NSValue(point: CGPoint(x: 0, y: hold))
         b.beginTime = 0
@@ -64,7 +64,7 @@ extension ScrollLayer {
     func blendTracking(by moved: CGFloat, from begin: CFTimeInterval, duration: CFTimeInterval) {
         let start = content.convertTime(begin, from: nil)
         let from = moved + (trackingBlend?.remaining(at: start) ?? 0)
-        let a = CABasicAnimation(keyPath: "position")
+        let a = LoomCABasicAnimation(keyPath: "position")
         a.fromValue = NSValue(point: CGPoint(x: 0, y: from))
         a.toValue = NSValue(point: .zero)
         a.isAdditive = true
@@ -75,7 +75,7 @@ extension ScrollLayer {
         content.add(a, forKey: key)
         mirror?.add(a, forKey: key)
         for sub in content.sublayers ?? [] where sub.zPosition == 1 { ScrollLayer.counter(a, key: key, on: sub) }
-        LoomGlideTrace.log("blend moved=\(LoomGlideTrace.f(moved)) from=\(LoomGlideTrace.f(from)) begin=\(String(format: "%.4f", start - LoomTraceClock.origin)) duration=\(String(format: "%.4f", duration)) now=\(String(format: "%.4f", CACurrentMediaTime() - LoomTraceClock.origin))")
+        LoomGlideTrace.log("blend moved=\(LoomGlideTrace.f(moved)) from=\(LoomGlideTrace.f(from)) begin=\(String(format: "%.4f", start - LoomTraceClock.origin)) duration=\(String(format: "%.4f", duration)) now=\(String(format: "%.4f", LoomCACurrentMediaTime() - LoomTraceClock.origin))")
         trackingBlend = LoomTrackingBlend(from: from, begin: start, duration: duration)
         glideChanged?()
     }
@@ -150,7 +150,7 @@ final class LoomLayerGlide {
 extension LoomLayerScrollMotion {
     var glideTime: CFTimeInterval {
         if let now = glide.now { return now() }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         guard let clock = view?.frameClock, clock.frameTarget > 0 else { return now }
         let period = clock.framePeriod > 0 ? clock.framePeriod : 1.0 / 60
         var t = clock.frameTarget
@@ -172,7 +172,7 @@ extension LoomLayerScrollMotion {
         let moved = e.scrollOffset.y - before
         guard abs(moved) > 0.5, dy.map({ abs(moved - $0) < 0.5 }) ?? true else { return }
         let native = clock.framePeriod / Double(clock.rateDivisor)
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         var target = clock.frameTarget
         if target < now { target += ceil((now - target) / clock.framePeriod) * clock.framePeriod }
         reportGlidePath(of: layer, e)
@@ -227,7 +227,7 @@ extension LoomLayerScrollMotion {
             finishGlideStream()
             return false
         }
-        lastInput = CACurrentMediaTime()
+        lastInput = LoomCACurrentMediaTime()
         if t >= plan.finish {
             glide.based = false
             LoomGlideTrace.log("finish rest=\(LoomGlideTrace.f(plan.rest)) model=\(LoomGlideTrace.f(e.scrollOffset.y))")
@@ -249,12 +249,12 @@ extension LoomLayerScrollMotion {
         glide.lastModel = e.scrollOffset.y
         guard let current = glide.plan else { return true }
         if !glide.issued || layer.glideTrack == nil {
-            issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? CACurrentMediaTime()))
+            issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? LoomCACurrentMediaTime()))
         }
         layer.holdGlidePins(model: e.scrollOffset.y)
         if LoomGlideTrace.enabled, let view {
             let o = view.glideShown(e)
-            let readAt = CACurrentMediaTime()
+            let readAt = LoomCACurrentMediaTime()
             let frameOffset = layer.glideTrack.map {
                 $0.offset(at: layer.content.convertTime(t, from: nil)) + $0.position - layer.content.position.y
             } ?? o.model
@@ -294,7 +294,7 @@ extension LoomLayerScrollMotion {
         let travel = abs(plan.offset(at: t + interval) - y)
         let reach = min(max(travel, plan.speed(at: t) * interval), abs(plan.rest - y))
         layer.glideReach = reach > 1 ? reach * (plan.rest >= y ? 1 : -1) : 0
-        let now = min(t, glide.now?() ?? CACurrentMediaTime())
+        let now = min(t, glide.now?() ?? LoomCACurrentMediaTime())
         layer.glideBehind = plan.offset(at: now) - y
     }
 
@@ -313,7 +313,7 @@ extension LoomLayerScrollMotion {
         if layer.glideTrack != nil {
             layer.glideTrack?.translation += moved
             layer.glideTrack?.position -= moved
-            let now = glide.now?() ?? CACurrentMediaTime()
+            let now = glide.now?() ?? LoomCACurrentMediaTime()
             let bounceMoved = (shifted.bounceTime == nil) != (plan.bounceTime == nil) || abs((shifted.bounceTime ?? 0) - (plan.bounceTime ?? 0)) > 1e-9
             if bounceMoved || abs(shifted.rest - (plan.rest + moved)) > 0.001 {
                 if plan.isBouncing(at: now) {
@@ -359,7 +359,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
         let s = state(e)
-        let now = glide.now?() ?? CACurrentMediaTime()
+        let now = glide.now?() ?? LoomCACurrentMediaTime()
         let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
@@ -409,7 +409,7 @@ extension LoomView {
             let base = track.position - layer.glideLead
             return LoomGlidePath(times: track.times, offsets: track.times.map { track.offset(at: $0) + base }, content: layer.content)
         }
-        guard let blend = layer.trackingBlend, layer.content.convertTime(CACurrentMediaTime(), from: nil) < blend.end else { return nil }
+        guard let blend = layer.trackingBlend, layer.content.convertTime(LoomCACurrentMediaTime(), from: nil) < blend.end else { return nil }
         return LoomGlidePath(times: [blend.begin, blend.end], offsets: [-layer.glideLead - blend.from, -layer.glideLead], content: layer.content)
     }
     public var glideIssues: Int { layerScroll?.glide.issues ?? 0 }
@@ -431,7 +431,7 @@ enum LoomGlideTrace {
 
     static func log(_ message: @autoclosure () -> String) {
         guard enabled, let file else { return }
-        let line = String(format: "%9.3f %@ glide.", CACurrentMediaTime() - LoomTraceClock.origin, Thread.isMainThread ? "M" : "q") + message() + "\n"
+        let line = String(format: "%9.3f %@ glide.", LoomCACurrentMediaTime() - LoomTraceClock.origin, Thread.isMainThread ? "M" : "q") + message() + "\n"
         file.write(Data(line.utf8))
     }
 

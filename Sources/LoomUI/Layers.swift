@@ -105,7 +105,7 @@ class LoomLayer: LoomCALayer {
         return mask
     }
 
-    override func add(_ anim: CAAnimation, forKey key: String?) {
+    override func add(_ anim: LoomCAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
         guard let key else { return }
         animatedImageMask?.follow(anim, forKey: key)
@@ -897,7 +897,7 @@ final class TextLayer: LoomLayer {
         guard spec.at != rollPlayed else { return }
         rollPlayed = spec.at
         let start = spec.at + spec.delay
-        guard start + spec.duration > CACurrentMediaTime() else {
+        guard start + spec.duration > LoomCACurrentMediaTime() else {
             endRoll()
             return
         }
@@ -956,15 +956,15 @@ final class TextLayer: LoomLayer {
             reveal.frame = CGRect(x: -bounds.width, y: -slack, width: bounds.width * 3, height: bounds.height + slack)
             let from = NSValue(rect: CGRect(x: 0, y: 0, width: bounds.width * 3, height: shown.size.height + slack))
             let to = NSValue(rect: reveal.bounds)
-            let grow: CAAnimation
+            let grow: LoomCAAnimation
             if animating, let curve {
                 grow = curve.animation(keyPath: "bounds", from: from, to: to)
             } else {
-                let basic = CABasicAnimation(keyPath: "bounds")
+                let basic = LoomCABasicAnimation(keyPath: "bounds")
                 basic.fromValue = from
                 basic.toValue = to
                 basic.duration = 0.2
-                basic.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                basic.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
                 grow = basic
             }
             reveal.add(grow, forKey: "bounds")
@@ -1004,10 +1004,10 @@ final class TextLayer: LoomLayer {
         LoomCATransaction.commit()
     }
 
-    static func contentTransition(_ name: String) -> CATransition {
-        let t = CATransition()
+    static func contentTransition(_ name: String) -> LoomCATransition {
+        let t = LoomCATransition()
         t.duration = 0.22
-        t.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        t.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         switch name {
         case "pushUp":
             t.type = .push
@@ -1616,7 +1616,7 @@ final class ImageLayer: LoomLayer {
         if image != nil { fadesFromThumbnail = false }
         if image != nil, let renderer = imageRenderer, renderer.imagesReleased { (renderer.hostView as? LoomView)?.rearmImageRelease() }
         if animated || fromThumbnail, image != nil {
-            let fade = CABasicAnimation(keyPath: "contents")
+            let fade = LoomCABasicAnimation(keyPath: "contents")
             fade.duration = 0.2
             add(fade, forKey: "contents")
         }
@@ -1714,17 +1714,17 @@ final class ImageLayer: LoomLayer {
     }
 
     private func crossfade(_ duration: Double) {
-        let a = CABasicAnimation(keyPath: "contents")
+        let a = LoomCABasicAnimation(keyPath: "contents")
         a.duration = duration
         add(a, forKey: "contents")
     }
 
     private func fadeIn(_ duration: Double) {
-        let a = CABasicAnimation(keyPath: "opacity")
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = NSNumber(value: Float(0))
         a.toValue = NSNumber(value: opacity)
         a.duration = duration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         add(a, forKey: "opacity")
     }
 
@@ -1776,29 +1776,29 @@ enum LoomSwitchMotion {
     static let settlingDuration = 0.9879858824571184
     static let interactionDuration = 0.2
 
-    static func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
+    static func spring(_ keyPath: String, from: Any, to: Any) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: keyPath)
         let frequency = 2 * Double.pi / response
         a.mass = 1
         a.stiffness = frequency * frequency
         a.damping = 2 * dampingFraction * frequency
         a.duration = settlingDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.fromValue = from
         a.toValue = to
         return a
     }
 
-    static func interaction(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    static func interaction(_ keyPath: String, from: Any, to: Any) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.duration = interactionDuration
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
         a.fromValue = from
         a.toValue = to
         return a
     }
 
-    static func sample(_ a: CASpringAnimation, elapsed: TimeInterval) -> (position: CGPoint, velocity: CGPoint)? {
+    static func sample(_ a: LoomCASpringAnimation, elapsed: TimeInterval) -> (position: CGPoint, velocity: CGPoint)? {
         guard let from = (a.fromValue as? NSValue)?.pointValue, let to = (a.toValue as? NSValue)?.pointValue else { return nil }
         let rate = a.damping / (2 * a.mass)
         let frequency = sqrt(a.stiffness / a.mass - rate * rate)
@@ -1914,7 +1914,7 @@ final class ToggleLayer: LoomLayer {
         guard let color = on ? onColor : offColor else { return }
         if on != isOn {
             let previousPosition = LoomPresented.position(slider)
-            let previousSpring = slider.animation(forKey: "switchPosition") as? CASpringAnimation
+            let previousSpring = slider.animation(forKey: "switchPosition") as? LoomCASpringAnimation
             let previousColor = LoomPresented.color(track, "backgroundColor")
             isOn = on
             slider.position = sliderPosition
@@ -1922,18 +1922,18 @@ final class ToggleLayer: LoomLayer {
             if animated && !LoomSwitchMotion.reduceMotion {
                 var position = previousPosition
                 var velocity = CGPoint.zero
-                if let previousSpring, let s = LoomSwitchMotion.sample(previousSpring, elapsed: (slider.convertTime(CACurrentMediaTime(), from: nil) - previousSpring.beginTime) * Double(previousSpring.speed)) {
+                if let previousSpring, let s = LoomSwitchMotion.sample(previousSpring, elapsed: (slider.convertTime(LoomCACurrentMediaTime(), from: nil) - previousSpring.beginTime) * Double(previousSpring.speed)) {
                     position = s.position
                     velocity = s.velocity
                 }
                 let move = LoomSwitchMotion.spring("position", from: NSValue(point: position), to: NSValue(point: slider.position))
                 let distance = slider.position.x - position.x
                 if abs(distance) > 0.0001 { move.initialVelocity = velocity.x / distance }
-                move.beginTime = slider.convertTime(CACurrentMediaTime(), from: nil)
+                move.beginTime = slider.convertTime(LoomCACurrentMediaTime(), from: nil)
                 slider.add(move, forKey: "switchPosition")
                 if let previousColor {
                     let tint = LoomSwitchMotion.spring("backgroundColor", from: previousColor, to: color)
-                    tint.beginTime = track.convertTime(CACurrentMediaTime(), from: nil)
+                    tint.beginTime = track.convertTime(LoomCACurrentMediaTime(), from: nil)
                     track.add(tint, forKey: "switchTrack")
                 }
             } else {
@@ -1973,7 +1973,7 @@ final class ToggleLayer: LoomLayer {
         knob.frame = frame
         knob.cornerRadius = frame.height / 2
         if animated && !LoomSwitchMotion.reduceMotion {
-            let group = CAAnimationGroup()
+            let group = LoomCAAnimationGroup()
             group.duration = LoomSwitchMotion.interactionDuration
             group.animations = [
                 LoomSwitchMotion.interaction("position", from: NSValue(point: CGPoint(x: previousFrame.midX, y: previousFrame.midY)), to: NSValue(point: CGPoint(x: frame.midX, y: frame.midY))),
@@ -2407,7 +2407,7 @@ final class SpinnerLayer: LoomLayer {
             phaseStart = start
         } else {
             if SpinnerLayer.phases.count > 64 { SpinnerLayer.phases.removeAll() }
-            phaseStart = convertTime(CACurrentMediaTime(), from: nil)
+            phaseStart = convertTime(LoomCACurrentMediaTime(), from: nil)
             SpinnerLayer.phases[id] = phaseStart
         }
         updateFins()
@@ -2433,7 +2433,7 @@ final class SpinnerLayer: LoomLayer {
             return
         }
         contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
+        let a = LoomCAKeyframeAnimation(keyPath: "contents")
         a.values = frames
         a.calculationMode = .discrete
         a.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
@@ -2442,7 +2442,7 @@ final class SpinnerLayer: LoomLayer {
         a.beginTime = phaseStart
         a.isRemovedOnCompletion = false
         if #available(macOS 12.0, *) {
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
+            a.preferredFrameRateRange = LoomCAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
         }
         add(a, forKey: "spin")
     }
@@ -2613,15 +2613,15 @@ final class ScrollLayer: LoomLayer {
         indicator.frame = target
         indicator.cornerRadius = target.width / 2
         if target != .zero, from != .zero, from != target {
-            let bounds = CABasicAnimation(keyPath: "bounds")
+            let bounds = LoomCABasicAnimation(keyPath: "bounds")
             bounds.fromValue = NSValue(rect: CGRect(origin: .zero, size: from.size))
-            let position = CABasicAnimation(keyPath: "position")
+            let position = LoomCABasicAnimation(keyPath: "position")
             position.fromValue = NSValue(point: CGPoint(x: from.midX, y: from.midY))
-            let radius = CABasicAnimation(keyPath: "cornerRadius")
+            let radius = LoomCABasicAnimation(keyPath: "cornerRadius")
             radius.fromValue = from.width / 2
             for a in [bounds, position, radius] {
                 a.duration = 0.15
-                a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
                 indicator.add(a, forKey: "expand." + (a.keyPath ?? ""))
             }
         }
@@ -2656,7 +2656,7 @@ final class ScrollLayer: LoomLayer {
     static let residualPrefix = "loom.scroll."
     private var residualSerial = 0
 
-    var localTime: CFTimeInterval { content.convertTime(CACurrentMediaTime(), from: nil) }
+    var localTime: CFTimeInterval { content.convertTime(LoomCACurrentMediaTime(), from: nil) }
 
     var activeTrail: ClosedRange<CGFloat>? {
         guard let t = trail else { return nil }
@@ -2690,7 +2690,7 @@ final class ScrollLayer: LoomLayer {
 
     static let pinPrefix = "loom.pin."
 
-    func addResidual(_ a: CAAnimation, from: CGFloat, to: CGFloat, counter: Bool = true) {
+    func addResidual(_ a: LoomCAAnimation, from: CGFloat, to: CGFloat, counter: Bool = true) {
         residualSerial &+= 1
         addContentAnimation(a, forKey: ScrollLayer.residualPrefix + String(residualSerial), counter: counter)
         let speed = a.speed == 0 ? 1 : Double(a.speed)
@@ -2703,12 +2703,12 @@ final class ScrollLayer: LoomLayer {
         var bottom: Bool
         var target: CGFloat
         var end: CFTimeInterval
-        var timing: CAMediaTimingFunction
+        var timing: LoomCAMediaTimingFunction
     }
 
     var navigation: Navigation?
 
-    func navigate(bottom: Bool, target: CGFloat, duration: Double, timing: CAMediaTimingFunction) {
+    func navigate(bottom: Bool, target: CGFloat, duration: Double, timing: LoomCAMediaTimingFunction) {
         navigation = Navigation(bottom: bottom, target: target, end: localTime + duration, timing: timing)
     }
 
@@ -2725,7 +2725,7 @@ final class ScrollLayer: LoomLayer {
         let key: String
         let from: CGFloat
         let begin: CFTimeInterval
-        let animation: CAAnimation
+        let animation: LoomCAAnimation
     }
 
     private var records: [Record] = []
@@ -2767,11 +2767,11 @@ final class ScrollLayer: LoomLayer {
     weak var mirrorDocument: LoomMediaScrollContainer.Document?
     var mirror: LoomCALayer? { mirrorDocument?.layer }
 
-    func addContentAnimation(_ a: CAAnimation, forKey key: String, counter: Bool = true) {
+    func addContentAnimation(_ a: LoomCAAnimation, forKey key: String, counter: Bool = true) {
         content.add(a, forKey: key)
         mirror?.add(a, forKey: key)
         if mirror == nil { noteContentMotion() }
-        if let b = a as? CABasicAnimation, let from = (b.fromValue as? NSValue)?.pointValue {
+        if let b = a as? LoomCABasicAnimation, let from = (b.fromValue as? NSValue)?.pointValue {
             let record = Record(key: key, from: from.y, begin: localTime, animation: b)
             var list: [Record] = []
             swap(&list, &records)
@@ -2784,18 +2784,18 @@ final class ScrollLayer: LoomLayer {
         for sub in content.sublayers ?? [] where sub.zPosition == 1 { ScrollLayer.counter(a, key: key, on: sub) }
     }
 
-    static func counter(_ a: CAAnimation, key: String, on layer: LoomCALayer) {
+    static func counter(_ a: LoomCAAnimation, key: String, on layer: LoomCALayer) {
         func negated(_ value: Any?) -> NSValue? {
             guard let p = (value as? NSValue)?.pointValue else { return nil }
             return NSValue(point: CGPoint(x: -p.x, y: -p.y))
         }
-        if let k = a as? CAKeyframeAnimation, k.isAdditive, let values = k.values, let c = k.copy() as? CAKeyframeAnimation {
+        if let k = a as? LoomCAKeyframeAnimation, k.isAdditive, let values = k.values, let c = k.copy() as? LoomCAKeyframeAnimation {
             c.values = values.map { negated($0) ?? NSValue(point: .zero) }
             c.delegate = nil
             layer.add(c, forKey: ScrollLayer.pinPrefix + key)
             return
         }
-        guard let b = a as? CABasicAnimation, let from = negated(b.fromValue), let c = b.copy() as? CABasicAnimation else { return }
+        guard let b = a as? LoomCABasicAnimation, let from = negated(b.fromValue), let c = b.copy() as? LoomCABasicAnimation else { return }
         c.fromValue = from
         if let to = negated(b.toValue), (b.toValue as? NSValue)?.pointValue != .zero { c.toValue = to }
         c.delegate = nil
@@ -2867,7 +2867,7 @@ final class ScrollLayer: LoomLayer {
 
     var indicatorScrollable: Bool { !horizontal && showsIndicator && lastContentSize.height > bounds.height + 1 }
 
-    static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
+    static var indicatorClock: () -> CFTimeInterval = LoomCACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
@@ -2922,7 +2922,7 @@ final class ScrollLayer: LoomLayer {
         indicatorHideAt = 0
         guard indicator.opacity != 0 else { return }
         indicator.opacity = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
+        let fade = LoomCABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
         fade.duration = ScrollLayer.indicatorFade

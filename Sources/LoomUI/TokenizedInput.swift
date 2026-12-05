@@ -357,7 +357,7 @@ public final class LoomTokenizedView: NSView {
             let current = LoomPresented.transform(t)
             t.transform = shrunk
             let shrink = LoomTokenizedView.basic("transform", from: NSValue(caTransform3D: current), to: NSValue(caTransform3D: shrunk))
-            shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            shrink.timingFunction = LoomCAMediaTimingFunction(name: .easeIn)
             t.add(shrink, forKey: "transform")
         }
         LoomCATransaction.commit()
@@ -371,8 +371,8 @@ public final class LoomTokenizedView: NSView {
         return CATransform3DConcat(CATransform3DConcat(toCenter, CATransform3DMakeScale(factor, factor, 1)), back)
     }
 
-    static func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
+    static func spring(_ keyPath: String, from: Any, to: Any) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: keyPath)
         a.fromValue = from
         a.toValue = to
         a.mass = 1
@@ -383,12 +383,12 @@ public final class LoomTokenizedView: NSView {
         return a
     }
 
-    static func basic(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    static func basic(_ keyPath: String, from: Any, to: Any) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.fromValue = from
         a.toValue = to
         a.duration = 0.2
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         a.isRemovedOnCompletion = true
         return a
     }
@@ -407,7 +407,7 @@ public final class LoomTokenizedView: NSView {
     }
 
     private func shake(_ t: TokenLayer) {
-        let a = CABasicAnimation(keyPath: "position")
+        let a = LoomCABasicAnimation(keyPath: "position")
         a.duration = 0.04
         a.repeatCount = 4
         a.autoreverses = true
@@ -562,7 +562,7 @@ public final class LoomTokenizedView: NSView {
         LoomCATransaction.setDisableActions(true)
         knob.frame = NSRect(x: bounds.width - 9, y: bounds.minY + 3 + ((track - length) * progress).rounded(), width: 6, height: length)
         knob.opacity = 0
-        let a = CAKeyframeAnimation(keyPath: "opacity")
+        let a = LoomCAKeyframeAnimation(keyPath: "opacity")
         a.values = [1, 1, 0]
         a.keyTimes = [0, 0.64, 1]
         a.duration = 0.7

@@ -303,41 +303,41 @@ private final class StoryRingProgressLayer: LoomCALayer {
             let target = CGFloat(value)
             if upload.strokeEnd != target {
                 if animated {
-                    let a = CABasicAnimation(keyPath: "strokeEnd")
+                    let a = LoomCABasicAnimation(keyPath: "strokeEnd")
                     a.fromValue = LoomPresented.number(upload, "strokeEnd")
                     a.toValue = target
                     a.duration = 0.3
-                    a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    a.timingFunction = LoomCAMediaTimingFunction(name: .easeInEaseOut)
                     upload.add(a, forKey: "strokeEnd")
                 }
                 upload.strokeEnd = target
             }
             if upload.animation(forKey: "rotation") == nil {
-                let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+                let rotation = LoomCABasicAnimation(keyPath: "transform.rotation.z")
                 rotation.duration = 2
                 rotation.fromValue = NSNumber(value: Float(0))
                 rotation.toValue = NSNumber(value: Float(Double.pi * 2))
                 rotation.repeatCount = .infinity
-                rotation.timingFunction = CAMediaTimingFunction(name: .linear)
+                rotation.timingFunction = LoomCAMediaTimingFunction(name: .linear)
                 upload.add(rotation, forKey: "rotation")
             }
         case .indefinite:
             if upload.superlayer != nil { upload.removeFromSuperlayer() }
             if replicator.superlayer == nil { addSublayer(replicator) }
             if replicator.animation(forKey: "rotation") == nil {
-                let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+                let rotation = LoomCABasicAnimation(keyPath: "transform.rotation.z")
                 rotation.duration = 4
                 rotation.fromValue = NSNumber(value: -Double.pi / 2)
                 rotation.toValue = NSNumber(value: -Double.pi / 2 + Double.pi * 2)
                 rotation.repeatCount = .infinity
-                rotation.timingFunction = CAMediaTimingFunction(name: .linear)
+                rotation.timingFunction = LoomCAMediaTimingFunction(name: .linear)
                 replicator.add(rotation, forKey: "rotation")
             }
             if dash.animation(forKey: "dash") == nil {
-                let animation = CAKeyframeAnimation(keyPath: "strokeStart")
+                let animation = LoomCAKeyframeAnimation(keyPath: "strokeStart")
                 animation.keyTimes = [0, 0.45, 0.55, 1]
                 animation.values = [dash.strokeStart, dash.strokeEnd, dash.strokeEnd, dash.strokeStart]
-                animation.timingFunction = CAMediaTimingFunction(name: .linear)
+                animation.timingFunction = LoomCAMediaTimingFunction(name: .linear)
                 animation.duration = 2.5
                 animation.repeatCount = .infinity
                 dash.add(animation, forKey: "dash")
@@ -466,11 +466,11 @@ final class StoryRingLayer: LoomLayer {
         }
         LoomCATransaction.begin()
         LoomCATransaction.setCompletionBlock(completion)
-        let a = CABasicAnimation(keyPath: "opacity")
+        let a = LoomCABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = value
         a.duration = 0.2
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         layer.add(a, forKey: "storyRingOpacity")
         LoomCATransaction.commit()
     }

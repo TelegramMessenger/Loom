@@ -16,7 +16,7 @@ final class LoomTransformComposer {
     private var tweens: [ObjectIdentifier: Tween] = [:]
     private var lastLocal: [ObjectIdentifier: CATransform3D] = [:]
     private var stopFrames: (() -> Void)?
-    static var now: () -> Double = { CACurrentMediaTime() }
+    static var now: () -> Double = { LoomCACurrentMediaTime() }
 
     init(view: LoomView, transformers: [LoomViewPlugin], hitters: [LoomViewPlugin]) {
         self.view = view

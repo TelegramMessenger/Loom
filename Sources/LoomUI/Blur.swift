@@ -59,13 +59,13 @@ enum LoomBlur {
         l.hasFilters = false
     }
 
-    static func animate(_ l: LoomLayer, _ a: CAAnimation, key: String) {
+    static func animate(_ l: LoomLayer, _ a: LoomCAAnimation, key: String) {
         a.delegate = LoomBlurCleanup(l)
         l.add(a, forKey: key)
     }
 
-    static func basic(from: CGFloat, to: CGFloat, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
+    static func basic(from: CGFloat, to: CGFloat, duration: Double, timing: LoomCAMediaTimingFunction) -> LoomCABasicAnimation {
+        let a = LoomCABasicAnimation(keyPath: keyPath)
         a.fromValue = NSNumber(value: Double(from))
         a.toValue = NSNumber(value: Double(to))
         a.duration = duration
@@ -91,14 +91,14 @@ enum LoomBlur {
     }
 }
 
-final class LoomBlurCleanup: NSObject, CAAnimationDelegate {
+final class LoomBlurCleanup: NSObject, LoomCAAnimationDelegate {
     private weak var layer: LoomLayer?
 
     init(_ layer: LoomLayer) {
         self.layer = layer
     }
 
-    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    func animationDidStop(_ anim: LoomCAAnimation, finished flag: Bool) {
         guard flag, let l = layer, l.superlayer != nil, l.hasFilters else { return }
         guard l.animation(forKey: LoomBlur.animationKey) == nil, l.animation(forKey: LoomBlur.keyframeKey) == nil else { return }
         if LoomBlur.radius(l) == 0 { LoomBlur.remove(l) }
@@ -128,21 +128,21 @@ extension Renderer {
         LoomBlur.animate(l, curve.animation(keyPath: LoomBlur.keyPath, from: NSNumber(value: Double(from)), to: NSNumber(value: Double(target))), key: LoomBlur.animationKey)
     }
 
-    func appearBlur(_ l: LoomLayer, kind: Substring, duration: Double, timing: CAMediaTimingFunction) {
+    func appearBlur(_ l: LoomLayer, kind: Substring, duration: Double, timing: LoomCAMediaTimingFunction) {
         let (_, radius, own) = LoomBlur.transition(kind)
         guard let radius, radius > 0 else { return }
         let model = l.hasFilters ? LoomBlur.radius(l) : 0
         if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        let a = own != nil ? LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: own!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: duration, timing: timing)
+        let a = own != nil ? LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: own!, timing: LoomCAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: min(limits.blur, radius), to: model, duration: duration, timing: timing)
         LoomBlur.animate(l, a, key: LoomBlur.animationKey)
     }
 
-    func exitBlur(_ l: LoomLayer, kind: Substring, duration: Double, timing: CAMediaTimingFunction) {
+    func exitBlur(_ l: LoomLayer, kind: Substring, duration: Double, timing: LoomCAMediaTimingFunction) {
         let (_, radius, own) = LoomBlur.transition(kind)
         guard let radius, radius > 0 else { return }
         let from = l.hasFilters ? LoomBlur.shownRadius(l) : 0
         if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-        let a = own != nil ? LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: own!, timing: CAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: duration, timing: timing)
+        let a = own != nil ? LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: own!, timing: LoomCAMediaTimingFunction(name: .easeOut)) : LoomBlur.basic(from: from, to: min(limits.blur, radius), duration: duration, timing: timing)
         a.fillMode = .forwards
         a.isRemovedOnCompletion = false
         l.add(a, forKey: LoomBlur.animationKey)

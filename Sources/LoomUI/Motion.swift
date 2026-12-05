@@ -4,28 +4,28 @@ import LoomCore
 extension LoomCurve {
     static let standard = LoomCurve.spring(response: 0.5, bounce: 0)
 
-    func timingFunction(_ name: String) -> CAMediaTimingFunction {
+    func timingFunction(_ name: String) -> LoomCAMediaTimingFunction {
         switch name {
-        case "linear": return CAMediaTimingFunction(name: .linear)
-        case "easeIn": return CAMediaTimingFunction(name: .easeIn)
-        case "easeOut": return CAMediaTimingFunction(name: .easeOut)
-        case "easeInOut": return CAMediaTimingFunction(name: .easeInEaseOut)
-        default: return CAMediaTimingFunction(name: .default)
+        case "linear": return LoomCAMediaTimingFunction(name: .linear)
+        case "easeIn": return LoomCAMediaTimingFunction(name: .easeIn)
+        case "easeOut": return LoomCAMediaTimingFunction(name: .easeOut)
+        case "easeInOut": return LoomCAMediaTimingFunction(name: .easeInEaseOut)
+        default: return LoomCAMediaTimingFunction(name: .default)
         }
     }
 
-    static func timingFunction(_ t: LoomTiming) -> CAMediaTimingFunction {
+    static func timingFunction(_ t: LoomTiming) -> LoomCAMediaTimingFunction {
         switch t {
         case let .named(n): return LoomCurve.standard.timingFunction(n)
-        case let .bezier(a, b, c, d): return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        case let .bezier(a, b, c, d): return LoomCAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
         }
     }
 
-    func animation(keyPath: String, from: Any?, to: Any? = nil, additive: Bool = false) -> CAAnimation {
-        let a: CABasicAnimation
+    func animation(keyPath: String, from: Any?, to: Any? = nil, additive: Bool = false) -> LoomCAAnimation {
+        let a: LoomCABasicAnimation
         switch kind {
         case let .spring(mass, stiffness, damping, springDuration):
-            let s = CASpringAnimation(keyPath: keyPath)
+            let s = LoomCASpringAnimation(keyPath: keyPath)
             s.mass = CGFloat(mass)
             s.stiffness = CGFloat(stiffness)
             s.damping = CGFloat(damping)
@@ -38,13 +38,13 @@ extension LoomCurve {
             }
             a = s
         case let .timing(name):
-            a = CABasicAnimation(keyPath: keyPath)
+            a = LoomCABasicAnimation(keyPath: keyPath)
             a.duration = duration
             a.timingFunction = timingFunction(name)
         case let .bezier(x1, y1, x2, y2):
-            a = CABasicAnimation(keyPath: keyPath)
+            a = LoomCABasicAnimation(keyPath: keyPath)
             a.duration = duration
-            a.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+            a.timingFunction = LoomCAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
         }
         a.fromValue = from
         if let to = to { a.toValue = to }
@@ -52,16 +52,16 @@ extension LoomCurve {
         return delay > 0 ? LoomCurve.afterCommit(a, delay: delay) : a
     }
 
-    static func afterCommit(_ a: CAAnimation, delay: Double) -> CAAnimation {
+    static func afterCommit(_ a: LoomCAAnimation, delay: Double) -> LoomCAAnimation {
         let total = delay + a.duration * (a.autoreverses ? 2 : 1) * Double(max(1, a.repeatCount)) / Double(a.speed)
         guard total.isFinite, total < 86_400 else {
-            a.beginTime = CACurrentMediaTime() + delay
+            a.beginTime = LoomCACurrentMediaTime() + delay
             a.fillMode = .backwards
             return a
         }
         a.beginTime = delay
         a.fillMode = .backwards
-        let group = CAAnimationGroup()
+        let group = LoomCAAnimationGroup()
         group.animations = [a]
         group.duration = total
         return group
@@ -105,9 +105,9 @@ extension LoomLayer {
 }
 
 private final class LoomBoundsAction: NSObject, LoomCAAction {
-    let animation: CAAnimation
+    let animation: LoomCAAnimation
 
-    init(_ animation: CAAnimation) { self.animation = animation }
+    init(_ animation: LoomCAAnimation) { self.animation = animation }
 
     func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
         (object as? LoomLayer)?.add(animation, forKey: event)
@@ -167,14 +167,14 @@ extension Renderer {
         let duration = min(k.duration, limits.duration)
         let main = LoomCurve.timingFunction(k.timing)
         let segments = k.curves.map { $0.map(LoomCurve.timingFunction) }
-        func make(_ path: String, _ values: [Any], additive: Bool = false, track: String? = nil, sampled: [Double]? = nil) -> CAAnimation {
-            let a = CAKeyframeAnimation(keyPath: path)
+        func make(_ path: String, _ values: [Any], additive: Bool = false, track: String? = nil, sampled: [Double]? = nil) -> LoomCAAnimation {
+            let a = LoomCAKeyframeAnimation(keyPath: path)
             a.values = values
             if let times = k.times, times.count == values.count { a.keyTimes = times.map { NSNumber(value: $0) } }
             let n = max(1, values.count - 1)
             if let sampled, sampled.count == values.count {
                 a.keyTimes = sampled.map { NSNumber(value: $0) }
-                a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .linear), count: n)
+                a.timingFunctions = Array(repeating: LoomCAMediaTimingFunction(name: .linear), count: n)
             } else if let track, let own = k.trackCurves[track] {
                 a.timingFunctions = Array(repeating: LoomCurve.timingFunction(own), count: n)
             } else if let segments = segments, !segments.isEmpty {
@@ -228,7 +228,7 @@ extension Renderer {
             }
             if track == "startAngle" {
                 for gradient in Renderer.gradientLayers(l) where Renderer.isConic(gradient) {
-                    let segment: (Int) -> CAMediaTimingFunction = { i in
+                    let segment: (Int) -> LoomCAMediaTimingFunction = { i in
                         if let own = k.trackCurves[track] { return LoomCurve.timingFunction(own) }
                         if let segments, !segments.isEmpty { return segments[min(i, segments.count - 1)] }
                         return main
@@ -327,7 +327,7 @@ extension Renderer {
         return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
     }
 
-    static func conicSamples(_ angles: [Double], times: [Double]?, center: CGPoint, curve: (Int) -> CAMediaTimingFunction) -> ([NSValue], [Double]) {
+    static func conicSamples(_ angles: [Double], times: [Double]?, center: CGPoint, curve: (Int) -> LoomCAMediaTimingFunction) -> ([NSValue], [Double]) {
         let count = angles.count
         let keys = times.flatMap { $0.count == count ? $0 : nil } ?? (0..<count).map { Double($0) / Double(max(1, count - 1)) }
         func point(_ a: Double) -> NSValue { NSValue(point: LoomEffects.conicEnd(center, angle: CGFloat(a))) }
@@ -475,11 +475,11 @@ final class LoomPixelStepAction: NSObject, LoomCAAction {
     }
 
     static func controlPoints(_ curve: LoomCurve) -> (Double, Double, Double, Double) {
-        let f: CAMediaTimingFunction
+        let f: LoomCAMediaTimingFunction
         switch curve.kind {
         case let .timing(name): f = LoomCurve.standard.timingFunction(name)
         case let .bezier(a, b, c, d): return (a, b, c, d)
-        case .spring: f = CAMediaTimingFunction(name: .linear)
+        case .spring: f = LoomCAMediaTimingFunction(name: .linear)
         }
         var p1: [Float] = [0, 0], p2: [Float] = [0, 0]
         f.getControlPoint(at: 1, values: &p1)
@@ -505,9 +505,9 @@ final class LoomPixelStepAction: NSObject, LoomCAAction {
         let curve: LoomCurve
     }
 
-    static var tracks: [TrackKey: CAAnimation] = [:]
+    static var tracks: [TrackKey: LoomCAAnimation] = [:]
 
-    static func track(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> CAAnimation? {
+    static func track(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> LoomCAAnimation? {
         let key = TrackKey(keyPath: keyPath, from: from, to: to, scale: scale, curve: curve)
         if let cached = tracks[key] { return cached }
         let made = makeTrack(keyPath: keyPath, from: from, to: to, scale: scale, curve: curve)
@@ -518,7 +518,7 @@ final class LoomPixelStepAction: NSObject, LoomCAAction {
         return made
     }
 
-    static func makeTrack(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> CAAnimation? {
+    static func makeTrack(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> LoomCAAnimation? {
         let s = Double(max(1, scale))
         let a0 = (from * s).rounded() / s, a1 = (to * s).rounded() / s
         guard a0 != a1, to != from else { return nil }
@@ -535,7 +535,7 @@ final class LoomPixelStepAction: NSObject, LoomCAAction {
             values.append(NSNumber(value: a0 + step * Double(k)))
         }
         times.append(1)
-        let k = CAKeyframeAnimation(keyPath: keyPath)
+        let k = LoomCAKeyframeAnimation(keyPath: keyPath)
         k.calculationMode = .discrete
         k.values = values
         k.keyTimes = times

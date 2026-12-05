@@ -356,11 +356,11 @@ extension Renderer {
             let from = LoomPresented.position(l)
             l.position = clip.origin
             if animation > 0 {
-                let move = CABasicAnimation(keyPath: "position")
+                let move = LoomCABasicAnimation(keyPath: "position")
                 move.fromValue = NSValue(point: from)
                 move.toValue = NSValue(point: clip.origin)
                 move.duration = animation
-                move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                move.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
                 l.add(move, forKey: "position")
             }
         }
@@ -457,7 +457,7 @@ extension Renderer {
             l.removeFromSuperlayer()
             return
         }
-        let fade = CABasicAnimation(keyPath: "opacity")
+        let fade = LoomCABasicAnimation(keyPath: "opacity")
         fade.fromValue = LoomPresented.opacity(l)
         fade.toValue = 0
         fade.duration = animation

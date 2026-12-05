@@ -167,7 +167,7 @@ final class LoomSelectionLens {
     }
 
     private(set) var layers: LoomLensLayers?
-    var now: () -> CFTimeInterval = { CACurrentMediaTime() }
+    var now: () -> CFTimeInterval = { LoomCACurrentMediaTime() }
     var schedule: (TimeInterval, DispatchWorkItem) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
     private unowned let host: LoomCALayer
     private unowned let selection: LoomCALayer
@@ -328,13 +328,13 @@ final class SegmentsLayer: LoomLayer {
         }
 
         static func pop(_ layer: LoomCALayer, from: Float, to: Float, duration: CFTimeInterval) {
-            let alpha = CABasicAnimation(keyPath: "opacity")
+            let alpha = LoomCABasicAnimation(keyPath: "opacity")
             alpha.fromValue = from
             alpha.toValue = to
-            let scale = CABasicAnimation(keyPath: "transform.scale")
+            let scale = LoomCABasicAnimation(keyPath: "transform.scale")
             scale.fromValue = from == 0 ? 0.01 : 1
             scale.toValue = to == 0 ? 0.01 : 1
-            let group = CAAnimationGroup()
+            let group = LoomCAAnimationGroup()
             group.animations = [alpha, scale]
             group.duration = duration
             group.isRemovedOnCompletion = true
@@ -718,14 +718,14 @@ final class SegmentsLayer: LoomLayer {
         }
     }
 
-    static func spring(_ keyPath: String, from: Any, to: Any, duration: TimeInterval) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
+    static func spring(_ keyPath: String, from: Any, to: Any, duration: TimeInterval) -> LoomCASpringAnimation {
+        let a = LoomCASpringAnimation(keyPath: keyPath)
         a.mass = 3
         a.stiffness = 1000
         a.damping = 500
         a.initialVelocity = 0
         a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         a.fromValue = from
         a.toValue = to
         a.isRemovedOnCompletion = true

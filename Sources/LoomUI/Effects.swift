@@ -37,7 +37,7 @@ final class LoomSlicedImageMask: LoomCALayer {
         }
     }
 
-    func follow(_ animation: CAAnimation, forKey key: String) {
+    func follow(_ animation: LoomCAAnimation, forKey key: String) {
         if let bounds = Self.boundsAnimation(animation) {
             add(bounds, forKey: key)
         } else if self.animation(forKey: key) != nil {
@@ -45,18 +45,18 @@ final class LoomSlicedImageMask: LoomCALayer {
         }
     }
 
-    private static func boundsAnimation(_ animation: CAAnimation) -> CAAnimation? {
-        if let group = animation as? CAAnimationGroup {
+    private static func boundsAnimation(_ animation: LoomCAAnimation) -> LoomCAAnimation? {
+        if let group = animation as? LoomCAAnimationGroup {
             let bounds = group.animations?.compactMap(boundsAnimation) ?? []
             guard !bounds.isEmpty else { return nil }
-            let copy = group.copy() as! CAAnimationGroup
+            let copy = group.copy() as! LoomCAAnimationGroup
             copy.animations = bounds
             copy.delegate = nil
             return copy
         }
-        guard let path = (animation as? CAPropertyAnimation)?.keyPath,
+        guard let path = (animation as? LoomCAPropertyAnimation)?.keyPath,
               path == "bounds" || path == "bounds.size" || path.hasPrefix("bounds.size.") else { return nil }
-        let copy = animation.copy() as! CAAnimation
+        let copy = animation.copy() as! LoomCAAnimation
         copy.delegate = nil
         return copy
     }

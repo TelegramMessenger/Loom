@@ -105,7 +105,7 @@ enum LoomShimmer {
     private static var order: [LoomShimmerImageKey] = []
     private static var corners: [LoomShimmerCornerKey: CGImage] = [:]
     private static var outsides: [LoomShimmerOutsideKey: CGImage] = [:]
-    private static var motions: [LoomShimmerMotion: CAAnimation] = [:]
+    private static var motions: [LoomShimmerMotion: LoomCAAnimation] = [:]
     private static let limit = 16
 
     static func image(_ key: LoomShimmerImageKey) -> CGImage? {
@@ -157,17 +157,17 @@ enum LoomShimmer {
         band.add(animation(LoomShimmerMotion(travel: travel, duration: sweep.duration, isStatic: sweep.isStatic, vertical: sweep.vertical)), forKey: animationKey)
     }
 
-    static func animation(_ m: LoomShimmerMotion) -> CAAnimation {
+    static func animation(_ m: LoomShimmerMotion) -> LoomCAAnimation {
         if let hit = motions[m] { return hit }
-        let a = CABasicAnimation(keyPath: m.vertical ? "position.y" : "position.x")
+        let a = LoomCABasicAnimation(keyPath: m.vertical ? "position.y" : "position.x")
         a.fromValue = 0
         a.toValue = m.travel
         a.duration = m.duration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         a.isAdditive = true
-        let made: CAAnimation
+        let made: LoomCAAnimation
         if m.isStatic {
-            let g = CAAnimationGroup()
+            let g = LoomCAAnimationGroup()
             g.animations = [a]
             g.duration = max(staticPeriod, m.duration)
             g.repeatCount = .infinity
