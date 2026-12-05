@@ -565,7 +565,7 @@ public final class LoomSplitView: NSView {
         update()
         layoutSubtreeIfNeeded()
         guard animated, window?.isVisible == true, !inLiveResize,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+              !PlatformAccessibilitySettings.reduceMotion else { return }
         for (view, previous) in zip(paneViews, positions) {
             if let layer = view.layer, let previous, view.superview === self {
                 animateSidebarPosition(layer, from: previous)
@@ -660,7 +660,7 @@ public final class LoomSplitView: NSView {
             trailingOwner = owner
         }
         if let current = trailingPane, current !== pane {
-            if pane != nil, animated, window != nil, !inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
+            if pane != nil, animated, window != nil, !inLiveResize, !PlatformAccessibilitySettings.reduceMotion, inTrailing(current), !current.splitPaneView.visibleRect.isEmpty {
                 trailingOutgoing = current
                 trailingReplacementIsPop = replacementIsPop
                 trailingReplacementProgress = 0

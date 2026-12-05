@@ -822,7 +822,7 @@ final class LoomShaderTicker: NSObject {
     var isRunning: Bool { timer != nil || link != nil }
 
     private var systemPaused: Bool {
-        ProcessInfo.processInfo.loomLowPowerMode || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ProcessInfo.processInfo.loomLowPowerMode || PlatformAccessibilitySettings.reduceMotion
     }
 
     private func eligible(_ s: LoomShaderState) -> Bool {
@@ -873,8 +873,8 @@ final class LoomShaderTicker: NSObject {
         if #available(macOS 12.0, *) {
             observers.append((center, center.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wakeUp)))
         }
-        let ws = NSWorkspace.shared.notificationCenter
-        observers.append((ws, ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main, using: wakeUp)))
+        let ws = PlatformAccessibilitySettings.notificationCenter
+        observers.append((ws, ws.addObserver(forName: PlatformAccessibilitySettings.displayOptionsDidChangeNotification, object: nil, queue: .main, using: wakeUp)))
     }
 
     private func unobserve() {

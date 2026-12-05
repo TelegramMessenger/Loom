@@ -1532,7 +1532,7 @@ final class ChartLayer: LoomLayer {
     }
 
     static func reduceMotion() -> Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        PlatformAccessibilitySettings.reduceMotion
     }
 }
 

@@ -29,7 +29,7 @@ enum LoomMaterialTemplates {
     static var cache: [LoomMaterialKey: Data] = [:]
     static var fills: [LoomMaterialKey: CGColor] = [:]
     static var missing: Set<LoomMaterialKey> = []
-    static var reduceTransparency: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    static var reduceTransparency: () -> Bool = { PlatformAccessibilitySettings.reduceTransparency }
 
     static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw }
 

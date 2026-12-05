@@ -399,7 +399,7 @@ final class StoryRingLayer: LoomLayer {
             ring.setNeedsDisplay()
             draws += 1
         }
-        layoutRing(next, animated: animated && previous?.upload != nil && next.upload != nil && previous?.upload != next.upload && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        layoutRing(next, animated: animated && previous?.upload != nil && next.upload != nil && previous?.upload != next.upload && !PlatformAccessibilitySettings.reduceMotion)
         if previous?.showsProgress != next.showsProgress {
             fade(next.showsProgress, animated: animated)
         }

@@ -3,8 +3,8 @@ import LoomCore
 import LoomGeometry
 
 public enum LoomTabGroup {
-    public static var lensEnabled: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
-    public static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    public static var lensEnabled: () -> Bool = { !PlatformAccessibilitySettings.reduceTransparency }
+    public static var reduceMotion: () -> Bool = { PlatformAccessibilitySettings.reduceMotion }
     public static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     static let settleDuration: TimeInterval = 0.22
     static let holdDuration: TimeInterval = 0.25
@@ -148,7 +148,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         liftedPlate.shadowColor = CGColor(gray: 0, alpha: 1)
         host.addSublayer(pill)
         host.addSublayer(liftedPlate)
-        displayObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        displayObserver = PlatformAccessibilitySettings.notificationCenter.addObserver(forName: PlatformAccessibilitySettings.displayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.cancelSelection(animated: false)
             self?.updateSelection(animated: false)
         }
@@ -157,7 +157,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     deinit {
         pickupCleanup?.cancel()
         stopTrackingGesture()
-        if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
+        if let displayObserver { PlatformAccessibilitySettings.notificationCenter.removeObserver(displayObserver) }
     }
 
     var needs: LoomPluginNeeds { [.transforms] }

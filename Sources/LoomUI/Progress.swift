@@ -815,7 +815,7 @@ final class RadialTicker {
 
 final class RadialProgressLayer: LoomLayer {
     static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
-    static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: () -> Bool = { PlatformAccessibilitySettings.reduceMotion }
 
     let body = RadialPartLayer()
     let arc = RadialPartLayer()

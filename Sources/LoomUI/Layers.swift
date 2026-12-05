@@ -660,7 +660,7 @@ final class TextLayer: LoomLayer {
     private(set) var morph: TextMorph?
     private var shown: (size: CGSize, origin: CGPoint)?
 
-    static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reducesMotion: () -> Bool = { PlatformAccessibilitySettings.reduceMotion }
 
     func beginLetters() -> LoomLetters? {
         if let l = letters { return l }
@@ -1826,7 +1826,7 @@ enum LoomSwitchMotion {
         return LoomTheme.rgb(0x8a8a8a, c.alpha)
     }
 
-    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceMotion: Bool { PlatformAccessibilitySettings.reduceMotion }
 }
 
 final class ToggleLayer: LoomLayer {

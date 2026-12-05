@@ -364,7 +364,7 @@ public final class LoomTokenizedView: NSView {
         LoomCATransaction.commit()
     }
 
-    static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reducesMotion: Bool { PlatformAccessibilitySettings.reduceMotion }
 
     static func scaled(_ factor: CGFloat, size: NSSize) -> CATransform3D {
         let toCenter = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0)

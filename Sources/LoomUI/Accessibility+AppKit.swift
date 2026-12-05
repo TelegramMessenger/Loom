@@ -254,7 +254,5 @@ extension LoomView {
     }
 
     public override func isAccessibilityElement() -> Bool { false }
-
-    static var isVoiceOverRunning: Bool { NSWorkspace.shared.isVoiceOverEnabled }
 }
 #endif

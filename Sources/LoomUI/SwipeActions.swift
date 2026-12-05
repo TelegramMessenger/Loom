@@ -1442,7 +1442,7 @@ extension LoomView {
         s.samples.removeAll { sampled - $0.time > 0.1 }
         let v = velocity ?? revealVelocity(s, sampled)
         let wasArmed = s.motion.isArmed
-        s.motion.change(translation: Double(translation * s.direction), velocity: Double(v * s.direction), distanceFromCommitEdge: .greatestFiniteMagnitude, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.motion.change(translation: Double(translation * s.direction), velocity: Double(v * s.direction), distanceFromCommitEdge: .greatestFiniteMagnitude, reduceMotion: PlatformAccessibilitySettings.reduceMotion)
         if wasArmed != s.motion.isArmed { revealArmedFeedback() }
         settleReveal(s, now)
     }
@@ -1458,7 +1458,7 @@ extension LoomView {
         let v = velocity ?? revealVelocity(s, revealSampleClock())
         s.samples = []
         s.tracking = false
-        let commit = s.motion.end(translation: Double(translation * s.direction), velocity: Double(v * s.direction), cancelled: cancelled, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let commit = s.motion.end(translation: Double(translation * s.direction), velocity: Double(v * s.direction), cancelled: cancelled, animated: !PlatformAccessibilitySettings.reduceMotion)
         if commit, let option = s.primary, deliverReveal(s, option) { return }
         settleReveal(s, now)
     }
@@ -1471,7 +1471,7 @@ extension LoomView {
         s.completion = nil
         s.closingAfterOptionsUpdate = false
         s.pressed = nil
-        s.motion.settle(to: 0, velocity: s.motion.body.velocity, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.motion.settle(to: 0, velocity: s.motion.body.velocity, animated: !PlatformAccessibilitySettings.reduceMotion)
         settleReveal(s, now)
     }
 
@@ -1495,7 +1495,7 @@ extension LoomView {
         s.tracking = false
         s.completion = nil
         s.closingAfterOptionsUpdate = false
-        s.motion.settle(to: 0, velocity: s.motion.body.velocity, animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        s.motion.settle(to: 0, velocity: s.motion.body.velocity, animated: animated && !PlatformAccessibilitySettings.reduceMotion)
         settleReveal(s, now)
     }
 
@@ -1509,11 +1509,11 @@ extension LoomView {
                 guard let self = self, let s = s, self.isLiveReveal(s), s.motion.state == .filling else { return }
                 let now = LoomCACurrentMediaTime()
                 s.catchUp(to: now)
-                s.motion.settle(to: 0, velocity: 0, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                s.motion.settle(to: 0, velocity: 0, animated: !PlatformAccessibilitySettings.reduceMotion)
                 self.settleReveal(s, now)
             }
         }
-        s.motion.settle(to: Double(s.size.width + 74), velocity: s.motion.body.velocity, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, filling: true)
+        s.motion.settle(to: Double(s.size.width + 74), velocity: s.motion.body.velocity, animated: !PlatformAccessibilitySettings.reduceMotion, filling: true)
         settleReveal(s, now)
     }
 
@@ -1599,7 +1599,7 @@ extension LoomView {
         LoomCATransaction.setDisableActions(true)
         b.highlight.removeAnimation(forKey: "opacity")
         b.highlight.opacity = on ? 1 : 0
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !PlatformAccessibilitySettings.reduceMotion {
             let a = LoomCABasicAnimation(keyPath: "opacity")
             a.fromValue = from
             a.toValue = on ? 1 : 0
@@ -1737,7 +1737,7 @@ extension LoomView {
             if updated != s.options {
                 let now = LoomCACurrentMediaTime()
                 s.catchUp(to: now)
-                s.replaceOptions(updated, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                s.replaceOptions(updated, images: { theme.images?($0) }, animatedIcon: makeRevealIcon, animated: !PlatformAccessibilitySettings.reduceMotion)
                 if s.closingAfterOptionsUpdate { closeReveal() } else { settleReveal(s, now) }
                 return
             }
