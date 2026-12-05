@@ -3898,6 +3898,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
     public var prefetchSlice: Double = 0.001
     public var budgetsLazyListPrefetch: ((Element) -> Bool)?
+    public var prefetchesBudgetedLazyListsAfterLayout: ((Element) -> Bool)?
     public var lazyRowRecyclingKind: ((Element, Value) -> String?)? {
         get { renderer.lazyRowRecyclingKind }
         set { renderer.lazyRowRecyclingKind = newValue }
@@ -3978,7 +3979,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         RunLoop.main.perform(inModes: [.common], block: pass)
     }
 
-    func resumeScrollWindowPrefetch() {
+    public func resumeScrollWindowPrefetch() {
+        precondition(Thread.isMainThread)
         requestLazyPrefetch(in: nil)
         schedulePrefetch()
     }
@@ -4899,9 +4901,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
             let budgeted = budgetsLazyListPrefetch?(list) == true
             if prefetch, budgeted != budgetedPrefetch { continue }
-            func requestPrefetch() {
-                if budgeted { budgetedPrefetchPending = true } else { prefetchPending = true }
-            }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.padding.leading : list.style.padding.top
             var node = list
@@ -4987,6 +4986,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             var down = i
             var up = first - 1
             let margin = grid ? (lazyGridMargin ?? lazyMargin) : lazyMargin
+            let prefetchAfterLayout = budgeted && !prefetch && updating && margin > 0 && prefetchesBudgetedLazyListsAfterLayout?(list) == true
+            func requestPrefetch() {
+                if budgeted { budgetedPrefetchPending = true } else { prefetchPending = true }
+                if prefetchAfterLayout { deferBudgetedPrefetchUntilWake() }
+            }
             var lo = top - viewport * margin
             var hi = top + viewport * (1 + margin)
             if prefetch, !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
@@ -4994,7 +4998,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 hi = max(hi, reach.upperBound - offsetY + viewport * 1.25)
             }
             if !prefetch {
-                let refill = min(lazyRefill, margin)
+                let refill = prefetchAfterLayout ? margin : min(lazyRefill, margin)
                 let rlo = top - viewport * refill, rhi = top + viewport * (1 + refill)
                 let nextBelow = fe.firstUnrealizedLazyRow(from: down, offsets: offsets, limit: rhi, forward: true)
                 if nextBelow < offsets.count, offsets[nextBelow] <= rhi {

@@ -109,6 +109,139 @@ final class LazyPrefetchBudgetTests: XCTestCase {
         XCTAssertEqual(frames.count, 1)
     }
 
+    func testOptedInLayoutPrefetchFillsMarginAfterWakeWithinTheExistingBudget() throws {
+        var frames: [() -> Void] = []
+        var wakes: [() -> Void] = []
+        var clockReads = 0
+        var enforceDeadline = true
+
+        func make(prefetchesAfterLayout: Bool) throws -> LoomView {
+            try makeView { view in
+                view.lazyRefill = 0
+                view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+                if prefetchesAfterLayout {
+                    view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
+                }
+                view.scheduleLazyPrefetchFrame = { frames.append($0) }
+                view.scheduleLazyPrefetchWake = { wakes.append($0) }
+                view.lazyPrefetchClock = {
+                    defer { clockReads += 1 }
+                    return enforceDeadline && clockReads > 1 ? 100.005 : 100
+                }
+            }
+        }
+
+        let baseline = try make(prefetchesAfterLayout: false)
+        let baselineLoop = try XCTUnwrap(baseline.runtime.lazyForEaches.first)
+        XCTAssertTrue(frames.isEmpty)
+        XCTAssertEqual(baseline.metrics.idlePasses, 0)
+        wakes.removeAll()
+
+        let view = try make(prefetchesAfterLayout: true)
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let filledRows = loop.children.count
+        XCTAssertEqual(filledRows, baselineLoop.children.count)
+        for index in 0..<10 {
+            XCTAssertNotNil(view.element(id: "row-\(index)")?.renderObject)
+        }
+        XCTAssertEqual(wakes.count, 1)
+        XCTAssertEqual(frames.count, 1)
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(loop.children.count, filledRows)
+        XCTAssertEqual(view.metrics.idlePasses, 0)
+        XCTAssertEqual(clockReads, 0)
+
+        try XCTUnwrap(wakes.popLast())()
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(view.metrics.idlePasses, 1)
+        XCTAssertEqual(loop.children.count, filledRows + 1)
+
+        enforceDeadline = false
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(view.metrics.idlePasses, 2)
+        XCTAssertEqual(loop.children.count, filledRows + 3)
+        for _ in 0..<20 {
+            guard let frame = frames.popLast() else { break }
+            let count = loop.children.count
+            frame()
+            XCTAssertLessThanOrEqual(loop.children.count - count, 2)
+        }
+        XCTAssertTrue(frames.isEmpty)
+        XCTAssertFalse(view.hasPendingPrefetch)
+        XCTAssertTrue(loop.isLazyRowRealized(25))
+        XCTAssertFalse(loop.isLazyRowRealized(26))
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testFullLayoutPrefetchWaitsForWakeWhenVisibleRowsWereAlreadyFilled() throws {
+        var frames: [() -> Void] = []
+        var wakes: [() -> Void] = []
+        let view = try makeView { view in
+            view.lazyRefill = 0
+            view.lazyMargin = 0
+            view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+            view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
+            view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.scheduleLazyPrefetchWake = { wakes.append($0) }
+            view.lazyPrefetchClock = { 100 }
+        }
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let filledRows = loop.children.count
+        XCTAssertTrue(frames.isEmpty)
+        try XCTUnwrap(wakes.popLast())()
+
+        view.lazyMargin = 1.5
+        view.update(force: true)
+
+        XCTAssertEqual(loop.children.count, filledRows)
+        XCTAssertEqual(wakes.count, 1)
+        XCTAssertEqual(frames.count, 1)
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(view.metrics.idlePasses, 0)
+        try XCTUnwrap(wakes.popLast())()
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(loop.children.count, filledRows + 2)
+    }
+
+    func testHostCanResumePrefetchAfterRestoringMarginsWithoutScrolling() throws {
+        var frames: [() -> Void] = []
+        var wakes: [() -> Void] = []
+        let view = try makeView { view in
+            view.lazyRefill = 0
+            view.lazyMargin = 0
+            view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+            view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.scheduleLazyPrefetchWake = { wakes.append($0) }
+            view.lazyPrefetchClock = { 100 }
+        }
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let offset = scroll.scrollOffset
+        let filledRows = loop.children.count
+        let flushes = view.runtime.stats.flushes
+        var scrollEvents = 0
+        view.onScroll = { _ in scrollEvents += 1 }
+        XCTAssertTrue(frames.isEmpty)
+
+        view.lazyMargin = 1.5
+        view.resumeScrollWindowPrefetch()
+        view.resumeScrollWindowPrefetch()
+
+        XCTAssertEqual(view.runtime.stats.flushes, flushes)
+        XCTAssertEqual(loop.children.count, filledRows)
+        XCTAssertEqual(frames.count, 1)
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(view.metrics.idlePasses, 0)
+
+        try XCTUnwrap(wakes.popLast())()
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(loop.children.count, filledRows + 2)
+        XCTAssertEqual(view.metrics.idlePasses, 1)
+        XCTAssertEqual(scroll.scrollOffset, offset)
+        XCTAssertEqual(scrollEvents, 0)
+    }
+
     func testBudgetedCoveredListMovesOnePointWithoutRendering() throws {
         for followsNative in [false, true] {
             var frames: [() -> Void] = []

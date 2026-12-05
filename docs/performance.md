@@ -86,6 +86,10 @@ Set `LoomView.allowsCoveredListInLayoutOverlay` to allow the same layer-only mov
 
 Set `LoomView.budgetsLazyListPrefetch` to select individual lists. Selected lists share one speculative prefetch pass per frame in the view. The first visible fill leaves speculative work until after the main run loop wakes. A round yields to a pending update, which the normal update or scroll path processes. The pass starts at most two row realizations or evictions and stops starting rows once 4 ms have elapsed. Each row operation runs to completion. The viewport and one neighboring row at each edge stay synchronous, including the visible range of an active motion. Covered scrolling uses the same row range. The ordinary prefetch policy applies to other lists.
 
+Set `LoomView.prefetchesBudgetedLazyListsAfterLayout` to select budgeted lists whose full layout should queue prefetch whenever their configured lazy margin is still unfilled. Work starts after the next run-loop wake and uses the same per-frame budget. The callback defaults to `nil`. A host that temporarily disables the margin during its first fill can call `LoomView.resumeScrollWindowPrefetch()` on the main thread after restoring it. Requests coalesce through the normal scheduler without an immediate update or scroll event.
+
+In the no-scroll regression fixture with `lazyRefill = 0`, the baseline queues zero rounds. With the opt-in, the fill turn still runs zero rounds. The first two post-wake rounds realize one and two rows with the fixture's controlled clock, respectively.
+
 Set `LoomView.lazyRowRecyclingKind` to return a stable kind for a list and its raw row item. When a projected row scrolls out, Loom can retain the compatible Core Animation hierarchy and rebind it to the next realization of that kind in the same loop. Layer slots match the compiled node, row position and layer class. Loom rebuilds the logical row and keeps the normal lifetimes for its key, accessibility elements, resources and native views. The renderer bounds the pool and returns unmatched layers to its general pool.
 
 ### One Core Animation commit per scroll frame
