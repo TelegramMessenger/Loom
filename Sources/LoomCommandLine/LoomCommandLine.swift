@@ -1,8 +1,15 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomCompiler
 import LoomCore
+#if canImport(AppKit)
 import LoomUI
 import LoomFuzz
+#else
+import LoomUICore
+#endif
 import LoomTools
 
 public struct LoomCommandLine {
@@ -41,6 +48,15 @@ public struct LoomCommandLine {
     private var usage: String {
         let command = host.command
         let flags = host.preludeFlags.map { "[\($0)]" }.joined(separator: " ")
+#if !canImport(AppKit)
+        return """
+        usage:
+          \(command) input.loom [-o output.loomb] \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--dump] [--skip-modules]
+          \(command) export-profile <dir>         writes the host profile (prelude, prelude docs, library manifests, profile.json) as data
+          \(command) docs [topic|Name|search text|id]  embedded documentation; the generated topics need the macOS build
+
+        """
+#else
         return """
         usage:
           \(command) input.loom [-o output.loomb] \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--dump] [--skip-modules]
@@ -53,6 +69,7 @@ public struct LoomCommandLine {
         options for docs/tool: --repo <checkout root> --overrides <dir> --out <render dir>
 
         """
+#endif
     }
 
     private func repositoryRoot() -> URL? {
@@ -60,6 +77,7 @@ public struct LoomCommandLine {
         return host.profile.tooling.repositoryRoot(from: URL(fileURLWithPath: FileManager.default.currentDirectoryPath), levels: 8)
     }
 
+#if canImport(AppKit)
     private func makeHost() -> LoomDirectoryHost {
         let root = repositoryRoot()
         lazy var bundledScreens = root.map { LoomDirectoryHost.repositoryScreens(root: $0) } ?? [:]
@@ -95,6 +113,7 @@ public struct LoomCommandLine {
         }
         return directoryHost
     }
+#endif
 
     private mutating func applyPreludeOptions() -> Bool {
         let preludeFile = option("--prelude")
@@ -141,6 +160,7 @@ public struct LoomCommandLine {
 
     private mutating func run() -> Never {
         LoomHostProfile.current = host.profile
+#if canImport(AppKit)
         LoomCompilation.useInProcessCompiler()
         let developerCLI = ProcessInfo.processInfo.environment["LOOM_DEVELOPER_CLI"] == "1"
         let developerCommand = args.count > 1 && LoomDeveloperCommand.commands.contains(args[1]) &&
@@ -156,6 +176,13 @@ public struct LoomCommandLine {
             }
             exit(result.ok ? 0 : 1)
         }
+#else
+        let unavailable: Set<String> = ["check", "test", "tools", "tool", "fuzz", "fuzz-run", "shot", "run"]
+        if args.count > 1, unavailable.contains(args[1]) {
+            FileHandle.standardError.write(Data("\(host.command) \(args[1]): needs the macOS build for now\n".utf8))
+            exit(2)
+        }
+#endif
 
         guard args.count >= 2 else {
             FileHandle.standardError.write(usage.data(using: .utf8)!)
@@ -163,6 +190,23 @@ public struct LoomCommandLine {
         }
 
         switch args[1] {
+#if !canImport(AppKit)
+        case "docs":
+            _ = applyPreludeOptions()
+            LoomDocs.repositoryRoot = repositoryRoot()
+            let words = args.dropFirst(2).prefix { !$0.hasPrefix("--") }
+            guard !words.isEmpty else {
+                print("topics: \(LoomDocs.topics.joined(separator: ", "))")
+                exit(0)
+            }
+            let topic = words.joined(separator: " ")
+            guard let text = LoomDocs.lookup(topic) else {
+                FileHandle.standardError.write(Data("nothing named \(topic) in the docs\n".utf8))
+                exit(1)
+            }
+            print(text)
+            exit(0)
+#else
         case "docs":
             _ = applyPreludeOptions()
             LoomDocs.repositoryRoot = repositoryRoot()
@@ -196,6 +240,7 @@ public struct LoomCommandLine {
             let output = LoomAgentTools(host: makeHost()).callJSON(args[2], json)
             print(output)
             exit(output.contains("\"ok\" : true") ? 0 : 1)
+#endif
         case "export-profile":
             guard args.count >= 3 else {
                 FileHandle.standardError.write(usage.data(using: .utf8)!)
@@ -209,6 +254,7 @@ public struct LoomCommandLine {
                 FileHandle.standardError.write(Data("\(args[2]): \(error)\n".utf8))
                 exit(1)
             }
+#if canImport(AppKit)
         case "fuzz":
             let targets = (option("--targets") ?? LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ",")).split(separator: ",").compactMap { LoomFuzz.Target(rawValue: String($0)) }
             let seed = option("--seed").flatMap { UInt64($0) } ?? UInt64(Date().timeIntervalSince1970)
@@ -234,6 +280,7 @@ public struct LoomCommandLine {
             }
             LoomFuzzDriver.child(target: target, seed: seed, start: start, count: count)
             exit(0)
+#endif
         default:
             break
         }
@@ -258,14 +305,28 @@ public struct LoomCommandLine {
             let input = URL(fileURLWithPath: args[1]).standardizedFileURL.resolvingSymlinksInPath()
             let base = input.deletingLastPathComponent()
             var moduleRoot = base
+#if canImport(AppKit)
             while moduleRoot.path != "/", moduleRoot.lastPathComponent != "Loom" {
                 moduleRoot.deleteLastPathComponent()
             }
             if moduleRoot.path == "/" { moduleRoot = base }
+#else
+            var found = false
+            for _ in base.pathComponents.indices {
+                if moduleRoot.lastPathComponent == "Loom" { found = true; break }
+                moduleRoot.deleteLastPathComponent()
+            }
+            if !found { moduleRoot = base }
+#endif
             let modules = LoomModules.fileResolver(root: moduleRoot)
             var doc: Document
             do {
+#if canImport(AppKit)
                 let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name ? LoomDeveloperTools.standaloneTheme : nil
+#else
+                let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name
+                    ? LoomThemeVocabulary(colors: Array(LoomThemeTokens.light.keys) + Array(LoomThemeTokens.dark.keys), fonts: Array(LoomThemeTokens.fonts.keys)) : nil
+#endif
                 doc = try LoomCompiler.compile(source, prelude: usesPrelude ? host.profile.prelude : nil, libraries: usesPrelude ? host.profile.libraries() : nil, trust: .app, resources: LoomSVG.fileResolver(base: base), modules: modules, sourceID: input.path, theme: theme, warnings: { FileHandle.standardError.write("\($0.file ?? args[1]):\($0) (warning)\n".data(using: .utf8)!) })
             } catch let error as CompileError where error.message == "no views" && args.contains("--skip-modules") && LoomCompiler.isModuleSource(source) {
                 print("\(args[1]): module")

@@ -1,4 +1,6 @@
+#if canImport(Darwin)
 import Darwin
+#endif
 import Foundation
 import LoomAssetClient
 import LoomAssetWire
@@ -15,6 +17,18 @@ enum LoomToolJSON {
     }
 
     static func readBytes(_ url: URL, limit: Int) throws -> Data {
+#if !canImport(Darwin)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        guard attributes[.type] as? FileAttributeType == .typeRegular, size > 0, size <= limit else {
+            throw LoomToolError("Invalid file size or type")
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let bytes = file.readData(ofLength: limit + 1)
+        guard bytes.count <= limit else { throw LoomToolError("File exceeds its size limit") }
+        return bytes
+#else
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -27,6 +41,7 @@ enum LoomToolJSON {
         let bytes = file.readData(ofLength: limit + 1)
         guard bytes.count <= limit else { throw LoomToolError("File exceeds its size limit") }
         return bytes
+#endif
     }
 
     static func decode<T: Decodable>(_ type: T.Type, file: URL) throws -> T {

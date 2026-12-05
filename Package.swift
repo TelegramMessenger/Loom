@@ -92,5 +92,11 @@ let package = Package(
 let portableTargets: Set<String> = ["LoomSIMD", "LoomGeometry", "LoomAtomic", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomUICore", "LoomUICoreTests"]
 package.targets = package.targets.filter { portableTargets.contains($0.name) }
 package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"]))
+package.targets.append(.target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"], sources: ["ArchivePayload.swift", "MetadataDecoder.swift", "ValuePayload.swift"]))
+package.targets.append(.target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"], sources: ["AssetValueBridge.swift"]))
+package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "Developer/LibraryManifest.swift", "ToolJSON.swift", "PortableToolError.swift"]))
+package.targets.append(.target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUICore", "LoomTools"]))
+package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomCommandLine"], linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608"])]))
 package.products = package.products.filter { portableTargets.contains($0.name) }
+package.products.append(.executable(name: "loomc", targets: ["loomc"]))
 #endif
