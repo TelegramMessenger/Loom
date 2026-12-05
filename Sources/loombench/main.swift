@@ -277,7 +277,9 @@ func hitBench() {
 }
 
 let args = CommandLine.arguments
-if args.count >= 2, args[1] == "hit" {
+if args.count >= 2, args[1] == "rows" {
+    rowsBench(count: args.count >= 3 ? Int(args[2]) ?? 400 : 400, iterations: args.count >= 4 ? Int(args[3]) ?? 10 : 10, variant: args.count >= 5 ? args[4] : "inline")
+} else if args.count >= 2, args[1] == "hit" {
     hitBench()
 } else if args.count >= 2, args[1] == "parity" {
     parity(output: args.count >= 3 ? args[2] : nil)

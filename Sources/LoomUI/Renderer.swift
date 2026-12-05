@@ -67,6 +67,7 @@ final class Renderer {
     private var deadBindings = 0
     private(set) var detaches = 0
     private(set) var renders = 0
+    private(set) var walkedRows = 0
     private(set) var scopedRenders = 0
     let root: CALayer
     var scale: CGFloat = 2
@@ -1919,6 +1920,7 @@ final class Renderer {
                     var visited = Set<Int>()
                     if e.touched {
                         for c in e.children where c.touched && c !== pin?.row {
+                            walkedRows &+= 1
                             walk(c, host: host, offset: offset, forced: false, visible: v, revisit: true)
                             if let i = c.locals.last?.asInt, leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
                         }
@@ -1927,7 +1929,10 @@ final class Renderer {
                     }
                     for r in leaving {
                         for i in r where i < rows.count && !visited.contains(i) {
-                            if let row = rows[i], row !== pin?.row { walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true) }
+                            if let row = rows[i], row !== pin?.row {
+                                walkedRows &+= 1
+                                walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true)
+                            }
                         }
                     }
                     e.renderedRange = rendered

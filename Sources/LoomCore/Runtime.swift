@@ -85,6 +85,15 @@ final class ScrollState {
         createdLo = 0
         createdHi = -1
     }
+
+    func excludeCreated(_ rows: Range<Int>) {
+        guard createdRange.overlaps(rows) else { return }
+        let before = createdRange.lowerBound..<Swift.max(createdRange.lowerBound, rows.lowerBound)
+        let after = Swift.min(createdRange.upperBound, rows.upperBound)..<createdRange.upperBound
+        createdRange = before.count >= after.count ? before : after
+        createdLo = 0
+        createdHi = -1
+    }
 }
 
 extension Element {
@@ -4894,6 +4903,10 @@ public final class LoomRuntime {
             return
         }
         let outerCount = localsChanged && rows ? Int(nodes[Int(e.node)].locals) : -1
+        if outerCount >= 0 && !refreshing && localPatchLocal < 0 {
+            updateRowsForOuterLocals(e, base: outerCount, changed: changed)
+            return
+        }
         Element.withEach(e.children) { c in
             if outerCount >= 0 && c.kind == .group { c.scope.copyPrefix(from: e.scope, count: outerCount) }
             let before = stats.evaluations
@@ -5016,6 +5029,137 @@ public final class LoomRuntime {
         localPatchWhole = savedWhole
         if stats.evaluations != before { stats.rowUpdates += 1 }
         recomputeSubtree(row)
+    }
+
+    private struct RowTemplate {
+        var reads = SlotSet()
+        var scoped = false
+    }
+
+    private var rowTemplates: [Int32: RowTemplate] = [:]
+    private static let outerLocalsPatch = Int.max
+
+    private func rowTemplate(_ id: Int32, _ node: Node) -> RowTemplate {
+        if let template = rowTemplates[id] { return template }
+        var template = RowTemplate()
+        let limit = Int32(node.locals) + 2
+        func scan(_ x: Int32, depth: Int) {
+            guard x >= 0, Int(x) < exprs.count else { return }
+            guard depth < 16 else {
+                for local in 0..<Int(limit) { template.reads.insert(local) }
+                return
+            }
+            for instruction in exprs[Int(x)].code {
+                switch instruction {
+                case let .local(local) where local >= 0 && local < limit: template.reads.insert(Int(local))
+                case let .each(_, body, _): scan(body, depth: depth + 1)
+                default: break
+                }
+            }
+        }
+        func visit(_ id: Int32) {
+            let child = nodes[Int(id)]
+            if child.kind == .bind || child.kind == .forEach { template.scoped = true }
+            for prop in child.props {
+                if case let .expr(x) = prop.value { scan(x, depth: 0) }
+            }
+            for grandchild in child.children { visit(grandchild) }
+        }
+        for child in node.children { visit(child) }
+        rowTemplates[id] = template
+        return template
+    }
+
+    private struct OuterLocalChanges {
+        private let outer: [Value]
+        private var seen: [Value]
+        private var known: [Bool]
+        private var differs: [Bool]
+
+        init<C: Collection>(_ values: C) where C.Element == Value {
+            outer = Array(values)
+            seen = [Value](repeating: .null, count: outer.count)
+            known = [Bool](repeating: false, count: outer.count)
+            differs = known
+        }
+
+        mutating func apply(to scope: LocalScope) -> SlotSet {
+            var touched = SlotSet()
+            let count = Swift.min(outer.count, scope.count)
+            var k = 0
+            while k < count {
+                let old = scope[k]
+                if !LazyEdit.identical(old, outer[k]) {
+                    let changed: Bool
+                    if known[k] && LazyEdit.identical(seen[k], old) {
+                        changed = differs[k]
+                    } else {
+                        changed = !LazyEdit.same(old, outer[k])
+                        seen[k] = old
+                        known[k] = true
+                        differs[k] = changed
+                    }
+                    scope.set(k, outer[k])
+                    if changed { touched.insert(k) }
+                }
+                k += 1
+            }
+            return touched
+        }
+    }
+
+    @discardableResult
+    private func updateRowLocals(_ row: Element, template: RowTemplate, touched: SlotSet, changed: SlotSet) -> Bool {
+        guard touched.intersects(template.reads) else {
+            if template.scoped && !touched.isEmpty { relocal(row, row.scope, slots: touched.slots) }
+            Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: false) }
+            return false
+        }
+        let savedLocal = localPatchLocal
+        let savedFields = localPatchFields
+        let savedWhole = localPatchWhole
+        localPatchLocal = LoomRuntime.outerLocalsPatch
+        localPatchFields = []
+        localPatchWhole = touched
+        Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: true) }
+        localPatchLocal = savedLocal
+        localPatchFields = savedFields
+        localPatchWhole = savedWhole
+        return true
+    }
+
+    @discardableResult
+    private func updateMatchedRow(_ row: Element, template: RowTemplate, locals: [Value], outer: inout OuterLocalChanges, changed: SlotSet) -> Bool {
+        let itemSlot = locals.count - 2
+        let scope = row.scope
+        guard itemSlot >= 0, scope.count == locals.count, LazyEdit.same(scope[itemSlot], locals[itemSlot]) else {
+            let rowChanged = scope.adopt(locals)
+            Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: rowChanged) }
+            return rowChanged
+        }
+        var touched = outer.apply(to: scope)
+        if !LazyEdit.identical(scope[itemSlot], locals[itemSlot]) { scope.set(itemSlot, locals[itemSlot]) }
+        if scope[itemSlot + 1] != locals[itemSlot + 1] {
+            scope.set(itemSlot + 1, locals[itemSlot + 1])
+            touched.insert(itemSlot + 1)
+        }
+        return updateRowLocals(row, template: template, touched: touched, changed: changed)
+    }
+
+    private func updateRowsForOuterLocals(_ e: Element, base: Int, changed: SlotSet) {
+        let node = nodes[Int(e.node)]
+        var outer = OuterLocalChanges(rowLocals(e, node: node, item: .null, index: 0).prefix(base))
+        let template = rowTemplate(e.node, node)
+        Element.withEach(e.children) { row in
+            let before = stats.evaluations
+            if row.kind == .group, row.scope !== e.scope, row.scope.count >= base + 2 {
+                updateRowLocals(row, template: template, touched: outer.apply(to: row.scope), changed: changed)
+            } else {
+                if row.kind == .group { row.scope.copyPrefix(from: e.scope, count: base) }
+                updateElement(row, changed: changed, localsChanged: true, force: false)
+            }
+            if stats.evaluations != before { stats.rowUpdates += 1 }
+        }
     }
 
     private func applyLazyOps(_ e: Element, node: Node, target: ListTarget, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
@@ -5595,6 +5739,8 @@ public final class LoomRuntime {
             var firstMatched = Int.max, lastMatched = -1
             var locals = rowLocals(e, node: node, item: .null, index: 0)
             let itemSlot = locals.count - 2
+            var outer = OuterLocalChanges(locals.prefix(itemSlot))
+            let template = rowTemplate(e.node, node)
             for (i, item) in items.enumerated() {
                 locals[itemSlot] = item
                 locals[itemSlot + 1] = .int(i)
@@ -5605,11 +5751,8 @@ public final class LoomRuntime {
                 }
                 let (row, h) = bucket.removeFirst()
                 old[key] = bucket
-                let rowChanged = row.scope.adopt(locals)
                 let before = stats.evaluations
-                Element.withEach(row.children) { c in
-                    update(c, changed: changed, localsChanged: rowChanged)
-                }
+                let rowChanged = updateMatchedRow(row, template: template, locals: locals, outer: &outer, changed: changed)
                 if stats.evaluations != before { stats.rowUpdates += 1 }
                 recomputeSubtree(row)
                 rows[i] = row
@@ -5908,7 +6051,8 @@ public final class LoomRuntime {
         let base = Int(node.locals)
         let itemSlot = base, indexSlot = base + 1
         let outer = rowLocals(e, node: node, item: .null, index: 0).prefix(base)
-        let readsIndex = rowsReadIndex(e.node, node)
+        var outerChanges = OuterLocalChanges(outer)
+        let template = rowTemplate(e.node, node)
         let keyNeedsEval = rowKeyNeedsEval(node)
         var kept: [(row: Element, from: Int, to: Int)] = []
         kept.reserveCapacity(e.children.count)
@@ -5968,9 +6112,7 @@ public final class LoomRuntime {
             let item = items[j]
             let before = stats.evaluations
             defer { if stats.evaluations != before { stats.rowUpdates += 1 } }
-            let itemChanged = !LazyEdit.same(row.locals[itemSlot], item)
-            let outerChanged = !row.locals.prefix(base).elementsEqual(outer)
-            if itemChanged || outerChanged || (i != j && readsIndex) {
+            if !LazyEdit.same(row.locals[itemSlot], item) {
                 row.scope.assign(outer)
                 row.scope.set(itemSlot, item)
                 row.scope.set(indexSlot, .int(j))
@@ -5978,11 +6120,13 @@ public final class LoomRuntime {
                     update(c, changed: changed, localsChanged: true)
                 }
             } else {
+                var touched = outerChanges.apply(to: row.scope)
+                if !LazyEdit.identical(row.locals[itemSlot], item) { row.scope.set(itemSlot, item) }
                 if i != j {
                     row.scope.set(indexSlot, .int(j))
-                    relocal(row, row.scope, count: indexSlot + 1)
+                    touched.insert(indexSlot)
                 }
-                Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: false) }
+                updateRowLocals(row, template: template, touched: touched, changed: changed)
             }
             recomputeSubtree(row)
         }
@@ -5995,9 +6139,21 @@ public final class LoomRuntime {
                 refreshSticky(e, node: node, items: items)
             }
         }
+        let placed = e.lazyState.rowsPlaced
+        var replacedLo = Int.max, replacedHi = -1
+        if delta == 0, let current = e.lazyRows {
+            for j in p..<newEnd where middleRows[j - p] !== current[j] {
+                replacedLo = min(replacedLo, j)
+                replacedHi = max(replacedHi, j)
+            }
+        }
         e.lazyRows?.replaceSubrange(p..<oldEnd, with: middleRows)
         e.rowHeights.replaceSubrange(p..<oldEnd, with: middleHeights)
-        e.rowOffsets.replaceSubrange(p..<oldEnd, with: repeatElement(CGFloat(0), count: newEnd - p))
+        if delta == 0 {
+            e.lazyState.rowsPlaced = placed
+        } else {
+            e.rowOffsets.replaceSubrange(p..<oldEnd, with: repeatElement(CGFloat(0), count: newEnd - p))
+        }
         if newEnd > p || oldEnd > p {
             e.reflowFrom = min(e.reflowFrom, p)
             e.reflowThrough = max(e.reflowThrough, newEnd - 1)
@@ -6008,7 +6164,12 @@ public final class LoomRuntime {
             let upper = min(newEnd - 1, oldLast == m - 1 ? Int.max : lastMatched)
             e.insertedSpan = lower <= upper ? lower...upper : nil
         }
-        mark(e, .children)
+        if delta == 0 {
+            if replacedLo <= replacedHi { e.lazyState.excludeCreated(replacedLo..<(replacedHi + 1)) }
+            mark(e, .children, sameRowOrder: true)
+        } else {
+            mark(e, .children)
+        }
         return true
     }
 
@@ -6016,6 +6177,15 @@ public final class LoomRuntime {
         for c in e.children {
             if c.scope !== e.scope { c.scope.copyPrefix(from: scope, count: count) }
             relocal(c, scope, count: count)
+        }
+    }
+
+    private func relocal(_ e: Element, _ scope: LocalScope, slots: [Int]) {
+        for c in e.children {
+            if c.scope !== e.scope {
+                for slot in slots where slot < scope.count { c.scope.set(slot, scope[slot]) }
+            }
+            relocal(c, scope, slots: slots)
         }
     }
 
@@ -6140,6 +6310,8 @@ public final class LoomRuntime {
         var inOrder = true
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
+        var outer = OuterLocalChanges(locals.prefix(itemSlot))
+        let template = rowTemplate(e.node, node)
         for (i, item) in items.enumerated() {
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(i)
@@ -6158,12 +6330,9 @@ public final class LoomRuntime {
                 old[key] = bucket
             }
             if let row = match {
-                let rowChanged = row.scope.adopt(locals)
                 if !structural && (i >= current.count || current[i] !== row) { structural = true }
                 let before = stats.evaluations
-                Element.withEach(row.children) { c in
-                    update(c, changed: changed, localsChanged: rowChanged)
-                }
+                updateMatchedRow(row, template: template, locals: locals, outer: &outer, changed: changed)
                 if stats.evaluations != before { stats.rowUpdates += 1 }
                 recomputeSubtree(row)
                 next.append(row)

@@ -1155,13 +1155,15 @@ public final class LayoutEngine {
             through = Swift.max(through, Swift.min(last, count - 1))
         }
         if from != Int.max && from >= 0 {
-            s.invalidateCreatedRange()
             var startY = s.listBase
             if from > 0 {
                 let h = s.rowHeights[from - 1]
                 startY = s.rowOffsets[from - 1] + (LayoutEngine.measured(h) ? h : estimate) + spacing
             }
             let last = Swift.max(through, from)
+            if let moved = firstMovedRow(s, from: from, startY: startY, through: last, spacing: spacing, estimate: estimate) {
+                s.excludeCreated(moved..<count)
+            }
             let shifted = reflow(c, from: from, startY: startY, through: last, spacing: spacing)
             s.placeFrom = Swift.min(s.placeFrom, from)
             s.placeThrough = shifted ? Int.max : Swift.max(s.placeThrough, last)
@@ -1247,6 +1249,23 @@ public final class LayoutEngine {
         if let first = c.rowHeights.firstIndex(where: { $0 == 0 && LayoutEngine.measured($0) }) {
             reflow(c, from: first, startY: offsets[first], through: n - 1, spacing: spacing)
         }
+    }
+
+    private func firstMovedRow(_ s: ScrollState, from: Int, startY: CGFloat, through: Int, spacing: CGFloat, estimate: CGFloat) -> Int? {
+        let offsets = s.rowOffsets
+        let heights = s.rowHeights
+        let count = offsets.count
+        guard count == heights.count, from >= 0, from < count, through >= from else { return nil }
+        let end = Swift.min(through, count - 1) + 1
+        var y = startY
+        var i = from
+        while i < end {
+            if offsets[i] != y { return i }
+            let h = heights[i]
+            y += (LayoutEngine.measured(h) ? h : estimate) + spacing
+            i += 1
+        }
+        return end < count && offsets[end] != y ? end : nil
     }
 
     @discardableResult
