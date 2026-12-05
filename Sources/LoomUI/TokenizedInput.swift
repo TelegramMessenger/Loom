@@ -96,7 +96,7 @@ public final class LoomTokenizedView: NSView {
     public var query: String { input.string }
     public var responder: NSResponder? { input }
 
-    static let between = NSPoint(x: 5, y: 4)
+    static let between = CGPoint(x: 5, y: 4)
     static let tokenHeight: CGFloat = 22
     static let tokenChrome: CGFloat = 34
     static let titleInset: CGFloat = 9
@@ -114,10 +114,10 @@ public final class LoomTokenizedView: NSView {
     var tokenLayers: [TokenLayer] = []
     var failed: Set<Int64> = []
     var contentHeight: CGFloat = 30
-    var clearSize = NSSize.zero
+    var clearSize = CGSize.zero
     struct TitleRaster {
         let image: LoomCGImage?
-        let size: NSSize
+        let size: CGSize
         let fittingWidth: CGFloat?
         let scale: CGFloat
     }
@@ -127,7 +127,7 @@ public final class LoomTokenizedView: NSView {
         didSet { if selectedIndex != oldValue { paintTokens() } }
     }
 
-    public init(frame: NSRect, style: Style) {
+    public init(frame: CGRect, style: Style) {
         self.style = style
         if #available(macOS 13.0, *) {
             input = LoomSearchInput(usingTextLayoutManager: false)
@@ -175,11 +175,11 @@ public final class LoomTokenizedView: NSView {
         let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: scale)
         placeholderText.contents = image.image
         placeholderText.contentsScale = scale
-        placeholderText.frame = LoomTokenizedView.padded(NSRect(origin: .zero, size: image.size))
+        placeholderText.frame = LoomTokenizedView.padded(CGRect(origin: .zero, size: image.size))
         placeholder.backgroundColor = style.grayBackground.cgColor
-        placeholder.bounds = NSRect(origin: .zero, size: image.size)
+        placeholder.bounds = CGRect(origin: .zero, size: image.size)
         let imageScale = max(1, style.imageScale)
-        clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
+        clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         for t in tokenLayers { renderToken(t) }
         paintTokens()
         LoomCATransaction.commit()
@@ -188,8 +188,8 @@ public final class LoomTokenizedView: NSView {
 
     static let pad = PlatformEdgeInsets(top: 3, left: 2, bottom: 3, right: 2)
 
-    static func padded(_ frame: NSRect) -> NSRect {
-        NSRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
+    static func padded(_ frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
     }
 
     static func line(_ string: String, font: LoomFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
@@ -218,8 +218,8 @@ public final class LoomTokenizedView: NSView {
         let (line, width, fullWidth) = LoomTokenizedView.line(string, font: font, color: color, maxWidth: maxWidth)
         let metrics = lineHeight(font)
         let baseline = metrics.baseline
-        let size = NSSize(width: width, height: metrics.height)
-        let full = padded(NSRect(origin: .zero, size: size)).size
+        let size = CGSize(width: width, height: metrics.height)
+        let full = padded(CGRect(origin: .zero, size: size)).size
         let pw = Int((full.width * scale).rounded()), ph = Int((full.height * scale).rounded())
         guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else {
             return TitleRaster(image: nil, size: size, fittingWidth: nil, scale: scale)
@@ -253,14 +253,14 @@ public final class LoomTokenizedView: NSView {
         }
         let h = LoomTokenizedView.tokenHeight
         let w = image.size.width + LoomTokenizedView.tokenChrome
-        t.bounds = NSRect(x: 0, y: 0, width: w, height: h)
+        t.bounds = CGRect(x: 0, y: 0, width: w, height: h)
         t.cornerRadius = h / 2
         t.title.contents = image.image
         t.title.contentsScale = scale
-        t.title.frame = LoomTokenizedView.padded(NSRect(x: LoomTokenizedView.titleInset, y: ((h - image.size.height) / 2).rounded() - 1, width: image.size.width, height: image.size.height))
+        t.title.frame = LoomTokenizedView.padded(CGRect(x: LoomTokenizedView.titleInset, y: ((h - image.size.height) / 2).rounded() - 1, width: image.size.width, height: image.size.height))
         t.clear.contents = style.clearImage
         t.clear.contentsScale = scale
-        t.clear.frame = NSRect(x: w - LoomTokenizedView.clearInset - clearSize.width, y: ((h - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
+        t.clear.frame = CGRect(x: w - LoomTokenizedView.clearInset - clearSize.width, y: ((h - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
     }
 
     private func tokenColor(_ t: TokenLayer) -> LoomCGColor {
@@ -366,7 +366,7 @@ public final class LoomTokenizedView: NSView {
 
     static var reducesMotion: Bool { PlatformAccessibilitySettings.reduceMotion }
 
-    static func scaled(_ factor: CGFloat, size: NSSize) -> CATransform3D {
+    static func scaled(_ factor: CGFloat, size: CGSize) -> CATransform3D {
         let toCenter = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0)
         let back = CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
         return CATransform3DConcat(CATransform3DConcat(toCenter, CATransform3DMakeScale(factor, factor, 1)), back)
@@ -413,8 +413,8 @@ public final class LoomTokenizedView: NSView {
         a.repeatCount = 4
         a.autoreverses = true
         a.isRemovedOnCompletion = true
-        a.fromValue = NSValue(point: NSPoint(x: t.position.x - 3, y: t.position.y))
-        a.toValue = NSValue(point: NSPoint(x: t.position.x + 3, y: t.position.y))
+        a.fromValue = NSValue(point: CGPoint(x: t.position.x - 3, y: t.position.y))
+        a.toValue = NSValue(point: CGPoint(x: t.position.x + 3, y: t.position.y))
         t.add(a, forKey: "position")
     }
 
@@ -424,14 +424,14 @@ public final class LoomTokenizedView: NSView {
         updateToolTips()
     }
 
-    public func rect(forToken id: Int64) -> NSRect? {
+    public func rect(forToken id: Int64) -> CGRect? {
         tokenLayers.first { $0.token.id == id && !$0.removing }?.frame
     }
 
-    public static func layout(widths: [CGFloat], width mainw: CGFloat) -> (origins: [NSPoint], end: NSPoint, contentHeight: CGFloat) {
+    public static func layout(widths: [CGFloat], width mainw: CGFloat) -> (origins: [CGPoint], end: CGPoint, contentHeight: CGFloat) {
         let between = LoomTokenizedView.between
         var point = between
-        var origins: [NSPoint] = []
+        var origins: [CGPoint] = []
         origins.reserveCapacity(widths.count)
         for (index, w) in widths.enumerated() {
             origins.append(point)
@@ -479,12 +479,12 @@ public final class LoomTokenizedView: NSView {
             t.fresh = false
         }
         let point = laid.end
-        let inputFrame = NSRect(x: point.x, y: point.y + 3, width: mainw - point.x - LoomTokenizedView.between.x, height: 16)
+        let inputFrame = CGRect(x: point.x, y: point.y + 3, width: mainw - point.x - LoomTokenizedView.between.x, height: 16)
         if input.frame != inputFrame { input.frame = inputFrame }
-        move(placeholder, to: NSPoint(x: point.x + 6, y: point.y + 3), animated: animated)
+        move(placeholder, to: CGPoint(x: point.x + 6, y: point.y + 3), animated: animated)
         fade(placeholder, to: tokens.isEmpty ? 1 : 0, animated: animated)
         contentHeight = laid.contentHeight
-        resize(container, to: NSSize(width: mainw, height: contentHeight), animated: animated)
+        resize(container, to: CGSize(width: mainw, height: contentHeight), animated: animated)
         let height = min(contentHeight, LoomTokenizedView.maxHeight)
         LoomCATransaction.commit()
         if height != appliedHeight {
@@ -497,7 +497,7 @@ public final class LoomTokenizedView: NSView {
         if !tokenLayers.allSatisfy({ $0.toolTip == nil }) { updateToolTips() }
     }
 
-    private func move(_ l: LoomCALayer, to p: NSPoint, animated: Bool) {
+    private func move(_ l: LoomCALayer, to p: CGPoint, animated: Bool) {
         guard l.position != p else { return }
         let from = LoomPresented.position(l)
         l.position = p
@@ -511,18 +511,18 @@ public final class LoomTokenizedView: NSView {
         if animated { l.add(LoomTokenizedView.basic("opacity", from: from, to: opacity), forKey: "opacity") }
     }
 
-    private func resize(_ l: LoomCALayer, to size: NSSize, animated: Bool) {
+    private func resize(_ l: LoomCALayer, to size: CGSize, animated: Bool) {
         guard l.bounds.size != size else { return }
         let from = LoomPresented.bounds(l)
-        l.bounds = NSRect(origin: .zero, size: size)
+        l.bounds = CGRect(origin: .zero, size: size)
         if animated { l.add(LoomTokenizedView.basic("bounds", from: NSValue(rect: from), to: NSValue(rect: l.bounds)), forKey: "bounds") }
     }
 
-    var shownBounds: NSRect?
+    var shownBounds: CGRect?
 
     private func resizeSelf(height: CGFloat, animated: Bool) {
         let from = layer?.presentation()?.bounds ?? shownBounds ?? bounds
-        if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
+        if frame.height != height { setFrameSize(CGSize(width: frame.width, height: height)) }
         if animated, let layer, from.height != layer.bounds.height {
             layer.add(LoomTokenizedView.basic("bounds", from: NSValue(rect: from), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         }
@@ -532,7 +532,7 @@ public final class LoomTokenizedView: NSView {
     func scroll(to y: CGFloat, animated: Bool) {
         let target = min(max(0, y), max(0, contentHeight - bounds.height))
         guard bounds.minY != target else { return }
-        setBoundsOrigin(NSPoint(x: 0, y: target))
+        setBoundsOrigin(CGPoint(x: 0, y: target))
         flashKnob()
     }
 
@@ -561,7 +561,7 @@ public final class LoomTokenizedView: NSView {
         let progress = bounds.minY / (contentHeight - h)
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
-        knob.frame = NSRect(x: bounds.width - 9, y: bounds.minY + 3 + ((track - length) * progress).rounded(), width: 6, height: length)
+        knob.frame = CGRect(x: bounds.width - 9, y: bounds.minY + 3 + ((track - length) * progress).rounded(), width: 6, height: length)
         knob.opacity = 0
         let a = LoomCAKeyframeAnimation(keyPath: "opacity")
         a.values = [1, 1, 0]
@@ -599,7 +599,7 @@ public final class LoomTokenizedView: NSView {
     func hit(_ event: NSEvent) -> (token: TokenLayer, onClear: Bool)? {
         let p = convert(event.locationInWindow, from: nil)
         for t in tokenLayers.reversed() where !t.removing && t.frame.contains(p) {
-            let local = NSPoint(x: p.x - t.frame.minX, y: p.y - t.frame.minY)
+            let local = CGPoint(x: p.x - t.frame.minX, y: p.y - t.frame.minY)
             return (t, t.clear.frame.contains(local))
         }
         return nil

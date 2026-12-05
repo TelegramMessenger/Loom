@@ -6,7 +6,7 @@ final class LoomSpriteView: SKView {
     var observer: NSObjectProtocol?
     private var signature: Value = .null
 
-    override init(frame: NSRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         allowsTransparency = true
         ignoresSiblingOrder = true

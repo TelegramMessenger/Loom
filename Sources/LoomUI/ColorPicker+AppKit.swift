@@ -14,7 +14,7 @@ extension LoomColorPickerView {
         needsDisplay = true
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed { needsDisplay = true }

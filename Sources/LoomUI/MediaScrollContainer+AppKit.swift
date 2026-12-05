@@ -3,7 +3,7 @@ import LoomPlatform
 
 extension LoomMediaScrollContainer {
     override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: CGPoint) -> NSView? {
         let view = super.hitTest(point)
         return view === self ? nil : view
     }

@@ -21,7 +21,7 @@ extension LoomAccessibilityElement {
         isCurrentRowProxyModel && (element?.style.accessibilitySelected ?? super.isAccessibilitySelected())
     }
 
-    override func accessibilityFrame() -> NSRect {
+    override func accessibilityFrame() -> CGRect {
         let rowProxy = mountedRowProxy
         guard rowProxy != false, let view = view, let element = element, isCurrentLink(element) else { return .zero }
         let parent = accessibilityParent() as? LoomAccessibilityElement
@@ -32,7 +32,7 @@ extension LoomAccessibilityElement {
                                 includesOffscreen: rowProxy == true, relativeRect: linkRect(in: view, element: element))
     }
 
-    func hitTestFrame() -> NSRect {
+    func hitTestFrame() -> CGRect {
         guard mountedRowProxy != false, let view = view, let element = element, isCurrentLink(element) else { return .zero }
         return view.screenFrame(element, clipped: true, relativeRect: linkRect(in: view, element: element))
     }
@@ -184,7 +184,7 @@ extension LoomView {
         accessibilityChildren(registeringNative: nil)
     }
 
-    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    public override func accessibilityHitTest(_ point: CGPoint) -> Any? {
         guard let window else { return self }
         var nativeElements: [ObjectIdentifier: Element] = [:]
         let children = accessibilityChildren { native, element in
@@ -233,7 +233,7 @@ extension LoomView {
         return hit(children) ?? self
     }
 
-    private func accessibilityViewportContains(_ point: NSPoint, element: Element) -> Bool {
+    private func accessibilityViewportContains(_ point: CGPoint, element: Element) -> Bool {
         var ancestor = element.layoutParent
         while let parent = ancestor {
             if parent.kind.isScroll && !rect(of: parent).contains(point) { return false }

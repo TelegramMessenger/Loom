@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         let view = super.hitTest(point)
         guard passesThroughUnpainted, view === self else { return view }
         return takesClick(at: convert(point, from: superview)) ? self : nil

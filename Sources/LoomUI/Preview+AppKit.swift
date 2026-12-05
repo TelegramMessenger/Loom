@@ -17,7 +17,7 @@ public final class LoomPreviewWindow {
         let title: String
         do {
             let doc = try LoomFile.load(bytes, fileName: fileName, prelude: prelude)
-            let view = LoomView(document: doc, theme: context.theme, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
+            let view = LoomView(document: doc, theme: context.theme, frame: CGRect(x: 0, y: 0, width: 440, height: 720))
             view.onEmit = { name, args in onEmit?(name, args) }
             view.onUpdate = { [weak view] _ in
                 guard let view = view, let limit = view.runtime.exceeded else { return }
@@ -34,7 +34,7 @@ public final class LoomPreviewWindow {
             title = doc.title.isEmpty ? fileName : doc.title
         } catch {
             let label = NSTextField(wrappingLabelWithString: "\(fileName)\n\n\(error)")
-            label.frame = NSRect(x: 0, y: 0, width: 440, height: 200)
+            label.frame = CGRect(x: 0, y: 0, width: 440, height: 200)
             content = label
             title = fileName
         }

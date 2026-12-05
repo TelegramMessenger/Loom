@@ -31,7 +31,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
         let key = LoomTokenFieldControl.key(element, theme)
-        field = LoomTokenizedView(frame: NSRect(x: 0, y: 0, width: 200, height: 30), style: LoomTokenFieldControl.style(key, theme))
+        field = LoomTokenizedView(frame: CGRect(x: 0, y: 0, width: 200, height: 30), style: LoomTokenFieldControl.style(key, theme))
         self.key = key
         field.onText = { [weak self] text in self?.report(text) }
         field.onTokens = { [weak self] list in self?.removed(list) }

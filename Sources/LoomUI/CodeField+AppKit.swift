@@ -11,7 +11,7 @@ extension LoomCodeFieldView {
         layoutCells()
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         layoutCells()
     }
@@ -26,7 +26,7 @@ extension LoomCodeFieldView {
         if window != nil { restyle() }
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         guard super.hitTest(point) != nil else { return nil }
         return cell(at: convert(point, from: superview)) != nil ? self : nil
     }
@@ -115,7 +115,7 @@ final class LoomCodeCellElement: NSAccessibilityElement {
         return String(format: field.digitName, index + 1, field.digits.count)
     }
     override func accessibilityValue() -> Any? { field?.cellValue(index) }
-    override func accessibilityFrame() -> NSRect { field?.screenFrame(index) ?? .zero }
+    override func accessibilityFrame() -> CGRect { field?.screenFrame(index) ?? .zero }
     override func isAccessibilityFocused() -> Bool { field?.isCellFocused(index) ?? false }
     override func setAccessibilityFocused(_ focused: Bool) {
         if focused { field?.focus(index) }

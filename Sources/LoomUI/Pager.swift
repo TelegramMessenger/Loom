@@ -25,7 +25,7 @@ extension LoomView {
         max(0, e.frame.width - e.style.padding.horizontal)
     }
 
-    public func ownsHorizontalSwipe(atWindowPoint windowPoint: NSPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
+    public func ownsHorizontalSwipe(atWindowPoint windowPoint: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let p = convert(windowPoint, from: nil)
         if revealSession != nil { return true }
         if hit(runtime.root, p, { $0.kind == .hscroll && !$0.style.pager && $0.contentSize.width > $0.frame.width }) != nil { return true }

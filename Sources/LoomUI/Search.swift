@@ -61,7 +61,7 @@ extension LoomSearchView {
         clear.contents = style.clearImage
         clear.contentsScale = scale
         let imageScale = max(1, style.imageScale)
-        clearSize = NSSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
+        clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
         input?.textColor = style.textColor
         input?.insertionPointColor = style.textColor
         spinnerKey = nil
@@ -69,8 +69,8 @@ extension LoomSearchView {
         layoutParts(animated: false)
     }
 
-    var spinnerFrame: NSRect {
-        NSRect(x: bounds.width - inset - spinnerSize.width + 2, y: ((bounds.height - spinnerSize.height) / 2).rounded(), width: spinnerSize.width, height: spinnerSize.height)
+    var spinnerFrame: CGRect {
+        CGRect(x: bounds.width - inset - spinnerSize.width + 2, y: ((bounds.height - spinnerSize.height) / 2).rounded(), width: spinnerSize.width, height: spinnerSize.height)
     }
 
     var showsSpinner: Bool { isLoading && state == .focus }
@@ -113,15 +113,15 @@ extension LoomSearchView {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: LoomCGImage?, size: NSSize) {
+    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: LoomCGImage?, size: CGSize) {
         let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(attr)
         let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
         let originY = floor(lineHeight - spacing * 2)
         let width = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
-        let text = NSSize(width: width, height: ceil(lineHeight))
-        let size = NSSize(width: text.width + 4, height: text.height)
+        let text = CGSize(width: width, height: ceil(lineHeight))
+        let size = CGSize(width: text.width + 4, height: text.height)
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
         guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return (nil, size) }
         ctx.translateBy(x: 0, y: CGFloat(ph))
@@ -140,37 +140,37 @@ extension LoomSearchView {
         return (ctx.makeImage(), size)
     }
 
-    var holderSize: NSSize {
-        NSSize(width: placeholderSize.width + textInset, height: max(21, iconSize.height))
+    var holderSize: CGSize {
+        CGSize(width: placeholderSize.width + textInset, height: max(21, iconSize.height))
     }
 
     var textInset: CGFloat { iconSize.width + inset / 2 }
 
-    func holderFrame(_ state: State) -> NSRect {
+    func holderFrame(_ state: State) -> CGRect {
         let size = holderSize
         let y = ((bounds.height - size.height) / 2).rounded()
         if isLeftOriented || state == .focus || !isEmpty {
-            return NSRect(origin: NSPoint(x: leftInset, y: y), size: size)
+            return CGRect(origin: CGPoint(x: leftInset, y: y), size: size)
         }
-        return NSRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
+        return CGRect(origin: CGPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
     }
 
-    var clearFrame: NSRect {
-        NSRect(x: bounds.width - inset - clearSize.width, y: ((bounds.height - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
+    var clearFrame: CGRect {
+        CGRect(x: bounds.width - inset - clearSize.width, y: ((bounds.height - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
     }
 
-    var inputFrame: NSRect {
+    var inputFrame: CGRect {
         let h = holderFrame(state)
-        return NSRect(x: textInset + 8, y: h.minY + 2, width: bounds.width - inset * 3 - clearSize.width * 2 - 5, height: h.height)
+        return CGRect(x: textInset + 8, y: h.minY + 2, width: bounds.width - inset * 3 - clearSize.width * 2 - 5, height: h.height)
     }
 
     func layoutParts(animated: Bool) {
         let h = holderFrame(state)
-        let iconFrame = NSRect(x: 0, y: ((h.height - iconSize.height) / 2).rounded() - 1, width: iconSize.width, height: iconSize.height)
+        let iconFrame = CGRect(x: 0, y: ((h.height - iconSize.height) / 2).rounded() - 1, width: iconSize.width, height: iconSize.height)
         let imageScale = max(1, style.imageScale)
-        let imageSize = NSSize(width: CGFloat(style.searchImage.width) / imageScale, height: CGFloat(style.searchImage.height) / imageScale)
-        icon.frame = NSRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
-        placeholder.frame = NSRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
+        let imageSize = CGSize(width: CGFloat(style.searchImage.width) / imageScale, height: CGFloat(style.searchImage.height) / imageScale)
+        icon.frame = CGRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
+        placeholder.frame = CGRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
         if animated, holder.frame.origin != h.origin {
             let from = LoomPresented.position(holder)
             holder.frame = h

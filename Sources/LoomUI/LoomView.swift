@@ -634,7 +634,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         if !spriteViews.isEmpty { syncSprites() }
     }
 
-    public convenience init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: NSRect = .zero, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+    public convenience init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         self.init(document: document, theme: context.theme, environment: ContextEnvironment(context), initialState: initialState, frame: frame, native: context, images: images, models: models, media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
@@ -1074,7 +1074,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
     }
 
-    public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: NSRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
+    public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, native: LoomUIContext? = nil, images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         #if DEBUG
         _ = LoomMainStall.installed
         if let appearance = native?.liveAppearance {
@@ -2346,8 +2346,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         animation.repeatCount = 4
         animation.autoreverses = true
         animation.isRemovedOnCompletion = true
-        animation.fromValue = NSValue(point: NSPoint(x: layer.position.x - a, y: layer.position.y))
-        animation.toValue = NSValue(point: NSPoint(x: layer.position.x + a, y: layer.position.y))
+        animation.fromValue = NSValue(point: CGPoint(x: layer.position.x - a, y: layer.position.y))
+        animation.toValue = NSValue(point: CGPoint(x: layer.position.x + a, y: layer.position.y))
         layer.add(animation, forKey: "position")
     }
 
@@ -2834,7 +2834,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             target = initialTarget
         }
         let rect = rect(of: target)
-        let point = convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let point = convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
         guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
         return openMenu(target, event: event)
     }
@@ -3051,7 +3051,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         cancelReorder(revert: true)
     }
 
-    func openingPressDidFinish(at screenPoint: NSPoint?) {
+    func openingPressDidFinish(at screenPoint: CGPoint?) {
         let point = screenPoint.flatMap { point in
             window.map { convert($0.convertPoint(fromScreen: point), from: nil) }
         }

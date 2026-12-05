@@ -7,7 +7,7 @@ extension LoomGlassTemplates {
     static func data(_ key: LoomGlassKey) -> Data? {
         if let d = cache[key] { return d }
         guard available, let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
-        let rect = NSRect(x: 0, y: 0, width: side, height: side)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let origin = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.frame.origin ?? .zero
         let window = NSWindow(contentRect: rect.offsetBy(dx: origin.x, dy: origin.y), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -63,7 +63,7 @@ extension LoomGlassHostView {
     override func makeBackingLayer() -> CALayer { LoomGlassHostLayer() }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: CGPoint) -> NSView? { nil }
     override func menu(for event: NSEvent) -> NSMenu? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { nil }

@@ -7,7 +7,7 @@ extension LoomScrollRaisedView {
     override func updateLayer() {}
     override func isAccessibilityElement() -> Bool { false }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: CGPoint) -> NSView? {
         guard let owner, let scroll, !isHidden else { return nil }
         let p = convert(point, from: superview)
         return owner.renderer.scrollRaisedHit(p, scroll: scroll) ? owner : nil
@@ -20,7 +20,7 @@ extension LoomRaisedView {
     override func updateLayer() {}
     override func isAccessibilityElement() -> Bool { false }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: CGPoint) -> NSView? {
         guard let owner = owner, !isHidden else { return nil }
         if let v = super.hitTest(point), v !== self { return v }
         let p = convert(point, from: superview)

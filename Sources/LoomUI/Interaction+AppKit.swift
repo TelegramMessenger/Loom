@@ -10,7 +10,7 @@ extension LoomInteractionView {
         return layer
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
 
     public override func accessibilityIsIgnored() -> Bool { true }
 

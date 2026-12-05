@@ -27,8 +27,8 @@ extension LoomSplitView {
 
     public override var isFlipped: Bool { true }
 
-    public override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(NSSize(width: Swift.max(0, newSize.width), height: Swift.max(0, newSize.height)))
+    public override func setFrameSize(_ newSize: CGSize) {
+        super.setFrameSize(CGSize(width: Swift.max(0, newSize.width), height: Swift.max(0, newSize.height)))
     }
 
     public override func viewDidMoveToWindow() {

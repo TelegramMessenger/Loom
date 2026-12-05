@@ -40,7 +40,7 @@ final class LoomScrollRaisedView: NSView {
     weak var scroll: Element?
     let content = LoomCALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -69,7 +69,7 @@ final class LoomRaisedView: NSView {
     weak var space: LoomCALayer?
     let content = LoomCALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never

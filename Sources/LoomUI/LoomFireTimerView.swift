@@ -21,7 +21,7 @@ public final class LoomFireTimerView: NSView {
     let timer = FireTimerLayer()
     private var valueTimer: Timer?
 
-    public override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         timer.frame = bounds

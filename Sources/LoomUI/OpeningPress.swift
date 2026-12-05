@@ -7,12 +7,12 @@ final class LoomOpeningPress {
     let event: LoomInputEvent
     private weak var source: LoomView?
     private weak var window: NSWindow?
-    private let start: NSPoint
+    private let start: CGPoint
     private var dragged = false
     private var isProtected = false
     var monitor: Any?
     var deactivation: NSObjectProtocol?
-    var onRelease: ((NSPoint, Bool) -> Void)?
+    var onRelease: ((CGPoint, Bool) -> Void)?
 
     private init(event: NSEvent, source: LoomView, window: NSWindow) {
         self.event = event
@@ -79,11 +79,11 @@ final class LoomOpeningPress {
         }
     }
 
-    private func screenPoint(of event: NSEvent) -> NSPoint {
+    private func screenPoint(of event: NSEvent) -> CGPoint {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
-    func finish(at point: NSPoint?) {
+    func finish(at point: CGPoint?) {
         if Self.tracking === self { Self.tracking = nil }
         uninstall()
         let release = onRelease

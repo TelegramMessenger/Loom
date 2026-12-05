@@ -44,7 +44,7 @@ public final class LoomTimePickerView: NSView {
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         guard super.hitTest(point) != nil else { return nil }
         return field(at: convert(point, from: superview)) != nil ? self : pad
     }
@@ -108,7 +108,7 @@ public final class LoomTimePickerView: NSView {
         CATransaction.commit()
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         needsLayout = true
     }
@@ -263,7 +263,7 @@ final class LoomTimeFieldElement: NSAccessibilityElement {
         guard let p = picker, index < p.time.fields.count else { return nil }
         return "\(p.time.fields[index])"
     }
-    override func accessibilityFrame() -> NSRect { picker?.fieldFrame(index) ?? .zero }
+    override func accessibilityFrame() -> CGRect { picker?.fieldFrame(index) ?? .zero }
     override func isAccessibilityFocused() -> Bool { picker?.isFieldFocused(index) ?? false }
     override func setAccessibilityFocused(_ focused: Bool) {
         if focused { picker?.focus(index) }

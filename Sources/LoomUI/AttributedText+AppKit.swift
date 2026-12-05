@@ -12,7 +12,7 @@ extension LoomAttributedText {
         refreshFontSmoothing()
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         nil
     }
 

@@ -22,7 +22,7 @@ extension LoomSectionView {
         }
     }
 
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
         layoutPages()
     }
 

@@ -61,7 +61,7 @@ extension LoomView: NSTextFieldDelegate {
         }
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         let changed = newSize != frame.size
         if isLiveResizing {
             layoutEngine.visibleResizeOnly = true

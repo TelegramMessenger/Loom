@@ -47,7 +47,7 @@ enum LoomMaterialTemplates {
     static func fill(_ key: LoomMaterialKey) -> LoomCGColor? {
         if let color = fills[key] { return color }
         guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
-        let rect = NSRect(x: 0, y: 0, width: side, height: side)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance.loom(dark: key.dark)
@@ -78,7 +78,7 @@ enum LoomMaterialTemplates {
 
     private static func capture(_ key: LoomMaterialKey) -> Data? {
         guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
-        let rect = NSRect(x: 0, y: 0, width: side, height: side)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance.loom(dark: key.dark)

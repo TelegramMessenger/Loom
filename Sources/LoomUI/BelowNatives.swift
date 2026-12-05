@@ -4,7 +4,7 @@ import LoomCore
 final class LoomBelowView: NSView {
     let content = LoomCALayer()
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never

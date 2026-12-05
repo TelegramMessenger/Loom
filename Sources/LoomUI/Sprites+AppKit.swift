@@ -20,7 +20,7 @@ extension LoomSpriteView {
         refreshPause()
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         scene?.size = newSize
         refreshPause()

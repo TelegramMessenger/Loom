@@ -1023,7 +1023,7 @@ final class Renderer {
         if let dx = Renderer.drift(side), dx != 0 {
             let drift = LoomCABasicAnimation(keyPath: "position")
             drift.fromValue = NSValue(point: .zero)
-            drift.toValue = NSValue(point: NSPoint(x: dx, y: 0))
+            drift.toValue = NSValue(point: CGPoint(x: dx, y: 0))
             drift.isAdditive = true
             drift.duration = duration
             drift.timingFunction = timing

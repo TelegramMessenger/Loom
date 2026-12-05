@@ -23,7 +23,7 @@ extension LoomModalView {
 
     public override func isAccessibilityElement() -> Bool { false }
 
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
         center()
         if bounds.size != oldSize { onParentResize?(bounds.size) }
     }
@@ -127,7 +127,7 @@ extension LoomModalView {
         }
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: CGPoint) -> NSView? {
         let hit = super.hitTest(point)
         guard options.contains(.redirectMouseAfterClosing) else { return hit }
         return hit === self || hit === container || hit === container.clip ? nil : hit

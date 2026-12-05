@@ -45,7 +45,7 @@ extension LoomMagnifyView {
         let size = magnifiedSize
         if moveStart.x == 0 || moveStart.y == 0 || (frame.width > size.width && frame.height > size.height) { return }
         let current = convert(event.locationInWindow, from: nil)
-        let moved = clamp(NSPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
+        let moved = clamp(CGPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
         var point = contentView.frame.origin
         if size.width > frame.width { point.x = moved.x }
         if size.height > frame.height { point.y = moved.y }
@@ -57,7 +57,7 @@ extension LoomMagnifyView {
         if event.type == .smartMagnify || event.type == .magnify { return }
         let start = contentView.frame.origin
         let size = magnifiedSize
-        let moved = clamp(NSPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
+        let moved = clamp(CGPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
         var point = start
         if event.scrollingDeltaX != 0 && size.width > frame.width { point.x = moved.x }
         if event.scrollingDeltaY != 0 && size.height > frame.height { point.y = moved.y }

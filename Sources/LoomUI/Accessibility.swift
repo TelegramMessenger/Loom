@@ -327,7 +327,7 @@ extension LoomView {
         return true
     }
 
-    func screenFrame(_ e: Element, clipped: Bool, includesOffscreen: Bool = false, relativeRect: CGRect? = nil) -> NSRect {
+    func screenFrame(_ e: Element, clipped: Bool, includesOffscreen: Bool = false, relativeRect: CGRect? = nil) -> CGRect {
         guard let window = window else { return .zero }
         let elementFrame = rect(of: e)
         guard !elementFrame.isEmpty else { return .zero }

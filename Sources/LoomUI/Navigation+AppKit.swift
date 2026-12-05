@@ -41,7 +41,7 @@ extension LoomNavigationView {
         LoomNavigationView.isScrollInverted ? event.scrollingDeltaX : -event.scrollingDeltaX
     }
 
-    private func pointerInside(_ window: NSWindow) -> NSPoint? {
+    private func pointerInside(_ window: NSWindow) -> CGPoint? {
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return bounds.contains(p) ? p : nil
     }

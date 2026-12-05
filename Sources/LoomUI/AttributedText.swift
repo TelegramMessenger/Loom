@@ -21,11 +21,11 @@ public final class LoomAttributedText: NSView {
     private let usesNativeFontSmoothing: Bool
     private var source: (text: NSAttributedString, width: CGFloat, lineLimit: Int, alignment: TextSystem.AttributedTextAlignment)?
 
-    public override convenience init(frame frameRect: NSRect) {
+    public override convenience init(frame frameRect: CGRect) {
         self.init(frame: frameRect, alignment: .natural, usesNativeFontSmoothing: false)
     }
 
-    public init(frame frameRect: NSRect, alignment: TextSystem.AttributedTextAlignment, usesNativeFontSmoothing: Bool) {
+    public init(frame frameRect: CGRect, alignment: TextSystem.AttributedTextAlignment, usesNativeFontSmoothing: Bool) {
         self.alignment = alignment
         self.usesNativeFontSmoothing = usesNativeFontSmoothing
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true)

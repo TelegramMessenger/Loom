@@ -4,7 +4,7 @@ import LoomCore
 final class LoomMediaScrollContainer: NSView {
     final class Document: NSView {
         override var isFlipped: Bool { true }
-        override func hitTest(_ point: NSPoint) -> NSView? {
+        override func hitTest(_ point: CGPoint) -> NSView? {
             let view = super.hitTest(point)
             return view === self ? nil : view
         }
@@ -89,7 +89,7 @@ final class LoomMediaScrollContainer: NSView {
     let document = Document()
     var followedOpacity: Float?
 
-    override init(frame frameRect: NSRect) {
+    override init(frame frameRect: CGRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = true

@@ -52,11 +52,11 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
         }
     }
 
-    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: CGPoint, userData data: UnsafeMutableRawPointer?) -> String {
         tokenLayers.first { !$0.removing && $0.frame.contains(point) }?.toolTip ?? ""
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         if widthChanged {
@@ -163,7 +163,7 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
 
     public override func isAccessibilityElement() -> Bool { false }
 
-    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    public override func accessibilityHitTest(_ point: CGPoint) -> Any? {
         for child in accessibilityChildren()?.reversed() ?? [] {
             if let view = child as? NSView, view.accessibilityFrame().contains(point) { return view }
             if let token = child as? NSAccessibilityElement, token.accessibilityFrame().contains(point) { return token }

@@ -2,7 +2,7 @@
 import LoomPlatform
 
 extension LoomLayerBackedProgressView {
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: CGPoint) -> NSView? { nil }
 
     public override func layout() {
         super.layout()

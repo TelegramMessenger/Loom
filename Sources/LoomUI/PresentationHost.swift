@@ -4,7 +4,7 @@ import LoomCore
 public final class LoomPresentationHost: NSView {
     let foreground = LoomCALayer()
 
-    public override init(frame: NSRect) {
+    public override init(frame: CGRect) {
         super.init(frame: frame)
         wantsLayer = true
         foreground.frame = bounds

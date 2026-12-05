@@ -44,7 +44,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
     var becoming = false
     var pressedClear = false
 
-    public init(frame: NSRect, style: Style) {
+    public init(frame: CGRect, style: Style) {
         self.style = style
         super.init(frame: frame)
         wantsLayer = true
@@ -88,7 +88,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         layoutParts(animated: false)
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         layoutParts(animated: false)
     }
