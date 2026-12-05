@@ -90,41 +90,11 @@ enum LoomSurfaceValues {
     }
 
     static func matrix(_ v: Value) -> CATransform3D? {
-        let list: [Value]
-        switch v {
-        case let .list(l): list = l
-        case let .record(r):
-            guard case let .list(l)? = r["matrix"] ?? r["value"] else { return nil }
-            list = l
-        default: return nil
-        }
-        let n = list.map { CGFloat($0.asDouble ?? 0) }
-        if n.count == 6 {
-            return CATransform3DMakeAffineTransform(CGAffineTransform(a: n[0], b: n[1], c: n[2], d: n[3], tx: n[4], ty: n[5]))
-        }
-        guard n.count == 16 else { return nil }
-        return CATransform3D(m11: n[0], m12: n[1], m13: n[2], m14: n[3], m21: n[4], m22: n[5], m23: n[6], m24: n[7], m31: n[8], m32: n[9], m33: n[10], m34: n[11], m41: n[12], m42: n[13], m43: n[14], m44: n[15])
+        LoomElementTransform.matrix(v)
     }
 
     static func anchor(_ v: Value) -> CGPoint {
-        switch v {
-        case let .record(r):
-            return CGPoint(x: CGFloat(r["x"]?.asDouble ?? 0.5), y: CGFloat(r["y"]?.asDouble ?? 0.5))
-        case let .string(s):
-            switch s {
-            case "leading": return CGPoint(x: 0, y: 0.5)
-            case "trailing": return CGPoint(x: 1, y: 0.5)
-            case "top": return CGPoint(x: 0.5, y: 0)
-            case "bottom": return CGPoint(x: 0.5, y: 1)
-            case "topLeading": return CGPoint(x: 0, y: 0)
-            case "topTrailing": return CGPoint(x: 1, y: 0)
-            case "bottomLeading": return CGPoint(x: 0, y: 1)
-            case "bottomTrailing": return CGPoint(x: 1, y: 1)
-            default: return CGPoint(x: 0.5, y: 0.5)
-            }
-        default:
-            return CGPoint(x: 0.5, y: 0.5)
-        }
+        LoomElementTransform.anchor(v)
     }
 
     static let blendModes: Set<String> = ["multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "sourceAtop", "sourceIn", "sourceOut", "sourceOver", "linearBurn", "linearDodge", "subtract", "divide"]
@@ -163,7 +133,7 @@ extension Renderer {
     var limits: LoomLimits { LoomLimits.of(trust) }
 
     static func anchorPoint(_ e: Element) -> CGPoint {
-        e.style.anchor == .null || e.kind.isScroll ? CGPoint(x: 0.5, y: 0.5) : LoomSurfaceValues.anchor(e.style.anchor)
+        LoomElementTransform.anchorPoint(e)
     }
 
     func applySurface(_ l: LoomLayer, _ e: Element) {

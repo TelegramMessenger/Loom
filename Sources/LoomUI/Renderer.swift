@@ -1,11 +1,6 @@
 import LoomPlatform
 import LoomCore
-
-extension CGRect {
-    func inset(by p: Insets) -> CGRect {
-        CGRect(x: minX + p.leading, y: minY + p.top, width: max(0, width - p.horizontal), height: max(0, height - p.vertical))
-    }
-}
+import LoomUICore
 
 struct ThemeBits: OptionSet {
     let rawValue: UInt16
@@ -3214,21 +3209,7 @@ final class Renderer {
     }
 
     static func localTransform(_ e: Element, _ s: ElementStyle, pose: Bool) -> CATransform3D? {
-        let r3 = s.rotation3D, tm = s.transform
-        var rotation3D: CATransform3D?
-        if case .null = r3 {} else { rotation3D = LoomEffects.rotation3D(r3) }
-        var matrix: CATransform3D?
-        if case .null = tm {} else if e.kind != .scene3D { matrix = LoomSurfaceValues.matrix(tm) }
-        let offsetX = pose ? s.offsetX : 0, offsetY = pose ? s.offsetY : 0, rotation = pose ? s.rotation : 0
-        let sx = s.scale * s.scaleX, sy = s.scale * s.scaleY
-        guard offsetX != 0 || offsetY != 0 || sx != 1 || sy != 1 || rotation != 0 || rotation3D != nil || matrix != nil else { return nil }
-        var t = CATransform3DIdentity
-        if offsetX != 0 || offsetY != 0 { t = CATransform3DTranslate(t, offsetX, offsetY, 0) }
-        if sx != 1 || sy != 1 { t = CATransform3DScale(t, sx, sy, 1) }
-        if rotation != 0 { t = CATransform3DRotate(t, rotation * .pi / 180, 0, 0, 1) }
-        if let r = rotation3D { t = CATransform3DConcat(r, t) }
-        if let m = matrix { t = CATransform3DConcat(m, t) }
-        return t
+        LoomElementTransform.local(e, s, pose: pose)
     }
 
     @inline(__always) private func skipsPage(_ c: Element) -> Bool {

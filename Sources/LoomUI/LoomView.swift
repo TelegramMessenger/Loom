@@ -324,17 +324,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     var pointerLockState: LoomPointerLock?
     public var inputCaptureHint: String?
     var captureHintPill: LoomCaptureHintPill?
-    weak var magnifyTarget: Element?
-    var magnifyResolved = false
-    var rotateResolved = false
-    weak var pressElement: Element?
-    weak var scrollTarget: Element?
-    weak var scrollMomentumTarget: Element?
-    var scrollMomentumClaimed = false
-    var scrollPoint: CGPoint = .zero
-    var scrollResolved = false
-    var pressedPoint: CGPoint = .zero
-    weak var rotateTarget: Element?
+    var gestures = LoomGestureState()
+    var magnifyTarget: Element? { get { gestures.magnifyTarget } set { gestures.magnifyTarget = newValue } }
+    var magnifyResolved: Bool { get { gestures.magnifyResolved } set { gestures.magnifyResolved = newValue } }
+    var rotateResolved: Bool { get { gestures.rotateResolved } set { gestures.rotateResolved = newValue } }
+    var pressElement: Element? { get { gestures.pressElement } set { gestures.pressElement = newValue } }
+    var scrollTarget: Element? { get { gestures.scrollTarget } set { gestures.scrollTarget = newValue } }
+    var scrollMomentumTarget: Element? { get { gestures.scrollMomentumTarget } set { gestures.scrollMomentumTarget = newValue } }
+    var scrollMomentumClaimed: Bool { get { gestures.scrollMomentumClaimed } set { gestures.scrollMomentumClaimed = newValue } }
+    var scrollPoint: CGPoint { get { gestures.scrollPoint } set { gestures.scrollPoint = newValue } }
+    var scrollResolved: Bool { get { gestures.scrollResolved } set { gestures.scrollResolved = newValue } }
+    var pressedPoint: CGPoint { get { gestures.pressedPoint } set { gestures.pressedPoint = newValue } }
+    var rotateTarget: Element? { get { gestures.rotateTarget } set { gestures.rotateTarget = newValue } }
     var swipeDeltaX: CGFloat = 0
     var frameClock: LoomFrameClock?
     var fields: [ObjectIdentifier: LoomFieldView] = [:]
@@ -777,7 +778,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?
     weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:]
-    var dragGesture: LoomDragGesture?
+    var dragGesture: LoomDragGesture? { get { gestures.drag } set { gestures.drag = newValue } }
     var reorder: LoomReorder?
     var revealSession: LoomSwipeSession? {
         didSet { noteRevealChange() }
@@ -2386,7 +2387,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     func nativeControl(for e: Element) -> LoomNativeControl? { natives[ObjectIdentifier(e)] }
 
-    func isInteractive(_ e: Element) -> Bool {
+    package func isInteractive(_ e: Element) -> Bool {
         if e.style.disabled && e.style.onTap == nil { return false }
         switch e.kind {
         case .toggle: return e.style.binding != nil || e.style.onTap != nil || (e.style.onChange != nil && !renderer.nativeKinds.contains(.toggle))
@@ -2399,7 +2400,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
     }
 
-    func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
+    package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
         if let pointer = pointerHits, e === runtime.root, pointer.point == p {
             for h in pointer.hits where match(h.0) { return h }
             return nil
@@ -2438,71 +2439,27 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return inside && match(e, own) ? (e, own) : nil
     }
 
+    private var hitTester: LoomHitTester {
+        LoomHitTester(pagers: renderer.pagers, depthContainerID: trust == .app ? hitTestDepthContainerID : nil)
+    }
+
     @inline(__always) func ordersHitsByDepth(_ element: Element) -> Bool {
-        guard let hitTestDepthContainerID, trust == .app else { return false }
-        return element.style.id == hitTestDepthContainerID
+        hitTester.ordersByDepth(element)
     }
 
     @inline(__always) func hitChildren(_ e: Element) -> [Element] {
-        let children = renderer.pagers && e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
-        guard ordersHitsByDepth(e),
-              !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else { return children }
-        return children.enumerated().sorted { lhs, rhs in
-            let left = lhs.element.style.zIndex
-            let right = rhs.element.style.zIndex
-            return left == right ? lhs.offset < rhs.offset : left < right
-        }.map(\.element)
+        hitTester.children(e)
     }
 
     private func walkHit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
-        if e.kind.isTransparent {
-            let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r }
-            if e.isLazy, let window = LoomView.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkHit(c, p, match) { return r } }
-                return nil
-            }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkHit(c, p, match) { return r } }
-            return nil
-        }
-        guard e.frame.contains(p) else { return nil }
-        let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
-        var local = own
-        if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
-        for c in hitChildren(e).reversed() { if let r = walkHit(c, local, match) { return r } }
-        return match(e, own) ? (e, own) : nil
+        hitTester.walk(e, p, match)
     }
 
     private func walkPosingHit(_ e: Element, _ p: CGPoint, _ careful: Bool, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
-        if e.kind.isTransparent {
-            let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkPosingHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), careful, match) { return r }
-            if e.isLazy, let window = LoomView.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkPosingHit(c, p, careful, match) { return r } }
-                return nil
-            }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkPosingHit(c, p, careful, match) { return r } }
-            return nil
-        }
-        var p = p
-        let flags = careful ? e.hitFlags : 0
-        if flags & LoomView.hitPosed != 0 {
-            guard let q = LoomView.unpose(e, p) else { return nil }
-            p = q
-        }
-        let inside = e.frame.contains(p)
-        guard inside || (flags & LoomView.hitEscapes != 0 && LoomView.escapesFrame(e)) else { return nil }
-        let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
-        var local = own
-        if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
-        let kids = (careful ? flags : e.hitFlags) & LoomView.hitMovedChild != 0
-        for c in hitChildren(e).reversed() { if let r = walkPosingHit(c, local, kids, match) { return r } }
-        return inside && match(e, own) ? (e, own) : nil
+        hitTester.walkPosing(e, p, careful, match)
     }
 
-    private var hitPosing: Bool { runtime.root.hitFlags & LoomView.hitPosedBelow != 0 }
+    private var hitPosing: Bool { LoomHitTester.isPosing(runtime.root) }
 
     private func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
@@ -2553,21 +2510,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? {
-        let offsets = e.rowOffsets
-        guard e.children.count > 8, offsets.count == e.rowCount, !offsets.isEmpty else { return nil }
-        let horizontal = e.layoutParentKind == .hlist
-        let pad = (horizontal ? e.layoutParent?.style.padding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let y = (horizontal ? p.x : p.y) - pad
-        var a = 0, b = offsets.count
-        while a < b {
-            let m = (a + b) / 2
-            if offsets[m] <= y { a = m + 1 } else { b = m }
-        }
-        if e.isLazyGrid {
-            let row = e.gridRowStart(max(0, a - 1))
-            return (row > 0 ? e.gridRowStart(row - 1) : 0)..<min(offsets.count, a + 1)
-        }
-        return max(0, a - 2)..<min(offsets.count, a + 1)
+        LoomHitTester.lazyWindow(e, p)
     }
 
     private func pressTarget(_ e: Element) -> (CALayer, Float)? {

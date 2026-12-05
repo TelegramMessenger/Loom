@@ -167,22 +167,6 @@ extension LoomView {
     }
 
     static func untransform(_ p: CGPoint, _ t: CATransform3D, _ frame: CGRect) -> CGPoint {
-        if t.m14 == 0 && t.m24 == 0 && t.m44 == 1 {
-            let det = t.m11 * t.m22 - t.m12 * t.m21
-            guard det != 0, det.isFinite else { return p }
-            let vx = p.x - frame.midX - t.m41, vy = p.y - frame.midY - t.m42
-            let ux = (vx * t.m22 - vy * t.m21) / det
-            let uy = (vy * t.m11 - vx * t.m12) / det
-            return CGPoint(x: frame.midX + ux, y: frame.midY + uy)
-        }
-        let sx = p.x - frame.midX, sy = p.y - frame.midY
-        let a = t.m11 - sx * t.m14, b = t.m21 - sx * t.m24, c = sx * t.m44 - t.m41
-        let d = t.m12 - sy * t.m14, e = t.m22 - sy * t.m24, f = sy * t.m44 - t.m42
-        let det = a * e - b * d
-        let outside = CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
-        guard det != 0, det.isFinite else { return outside }
-        let x = (c * e - b * f) / det, y = (a * f - c * d) / det
-        guard x * t.m14 + y * t.m24 + t.m44 > 0, x.isFinite, y.isFinite else { return outside }
-        return CGPoint(x: frame.midX + x, y: frame.midY + y)
+        LoomHitPose.untransform(p, t, frame)
     }
 }
