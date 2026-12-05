@@ -373,6 +373,7 @@ func presentedBench() {
 
 let args = CommandLine.arguments
 if args.count >= 2, args[1] == "wheel" { wheelBench() }
+if args.count >= 2, args[1] == "press" { pressBench() }
 if args.count >= 2, args[1] == "presented" {
     presentedBench()
 } else if args.count >= 2, args[1] == "rows" {
