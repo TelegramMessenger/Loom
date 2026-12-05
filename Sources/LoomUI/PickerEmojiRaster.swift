@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomGeometry
 
 enum PickerEmojiRaster {
     static let size = CGSize(width: 30, height: 33)

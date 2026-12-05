@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 public struct LoomTimeValue: Equatable {
     public var hours: Int

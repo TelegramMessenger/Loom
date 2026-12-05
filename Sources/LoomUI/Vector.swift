@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 final class VectorPrepared {
     let paths: [LoomCGPath?]

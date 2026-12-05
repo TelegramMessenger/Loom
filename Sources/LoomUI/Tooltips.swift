@@ -1,6 +1,7 @@
 import LoomPlatform
 import QuartzCore
 import LoomCore
+import LoomGeometry
 
 extension LoomView {
     public var tooltipRegions: [(rect: CGRect, text: String)] {

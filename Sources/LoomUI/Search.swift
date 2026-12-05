@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 extension LoomSearchView {
     public enum State: Equatable {

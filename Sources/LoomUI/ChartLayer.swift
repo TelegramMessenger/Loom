@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomGeometry
 
 final class ChartLayer: LoomLayer {
     private final class HeaderLayer: LoomCALayer {
