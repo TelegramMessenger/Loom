@@ -1,5 +1,7 @@
 import LoomPlatform
+import Foundation
 import LoomCore
+import LoomGeometry
 
 enum LoomRasterSpace {
     static let sRGB = LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB()

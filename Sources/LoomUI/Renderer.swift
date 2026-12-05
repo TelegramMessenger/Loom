@@ -76,7 +76,7 @@ final class Renderer {
     var fractionalLayerFrameIDs: Set<String> = []
     var segmentsCount = 0
     var hasVerticalSlider = false
-    var space = LoomRasterSpace.of(nil)
+    var space = LoomRasterSpace.sRGB
     var createMargin: CGFloat = 200
     var keepMargin: CGFloat = 520
     static let defaultPrefetchSlack: CGFloat = 200
