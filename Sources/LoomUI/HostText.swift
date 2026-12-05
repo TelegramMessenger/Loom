@@ -109,7 +109,7 @@ public struct LoomHostTextLayout {
         guard range.location >= 0, range.location < string.length,
               range.length > 0, range.length <= string.length - range.location,
               lines.count == origins.count else { return nil }
-        return TextBox.embeddedRects([range], lines: lines, origins: origins)[0]
+        return TextBox.embeddedRects([range], lines: LoomTextLines(base: lines), origins: origins)[0]
     }
 
     public func measuredGlyphInk() -> LoomHostGlyphInk {

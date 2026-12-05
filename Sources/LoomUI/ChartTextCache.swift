@@ -103,9 +103,7 @@ enum ChartTextCache {
         let wk = WidthKey(text: text, sizeTenths: Int((size * 10).rounded()), weightRaw: weightCode(weight))
         if let hit = widths[wk] { return hit }
         let f = font(size: size, weight: weight)
-        let attr = NSAttributedString(string: text, attributes: [.font: f])
-        let line = CTLineCreateWithAttributedString(attr)
-        let w = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
+        let w = ceil(LoomTextLine(text, style: LoomTextStyle(font: f)).trimmedWidth)
         if widths.count > 1024 { widths.removeAll(keepingCapacity: true) }
         widths[wk] = w
         return w
@@ -135,15 +133,10 @@ enum ChartTextCache {
         if let hit = images[key] { return hit }
 
         let f = font(size: size, weight: weight, rounded: rounded)
-        let attr = NSAttributedString(string: text, attributes: [
-            .font: f,
-            .foregroundColor: NSColor(cgColor: color) ?? NSColor.labelColor,
-        ])
-        let line = CTLineCreateWithAttributedString(attr)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let rawW = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let line = LoomTextLine(text, style: LoomTextStyle(font: f, ink: .color(color)))
+        let m = line.metrics
+        let ascent = m.ascent, descent = m.descent
+        let rawW = m.width
         let iconLead: CGFloat = currencyIcon.isEmpty ? 0 : 11
         let ptW = ceil(rawW + iconLead + 2)
         let ptH = ceil(ascent + descent + 2)
@@ -162,7 +155,7 @@ enum ChartTextCache {
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = CGPoint(x: iconLead + 0.5, y: ceil(ascent) + 0.5)
-        CTLineDraw(line, ctx)
+        CTLineDraw(line.ct, ctx)
         ctx.restoreGState()
 
         guard let img = bitmap.makeImage() else { return nil }

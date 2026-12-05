@@ -32,7 +32,7 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | Module | Lines | What they are |
 |---|---:|---|
 | `Loom3DPhysics` | 81 | Solver, collision and broad-phase loops over engine buffers ([below](#physics-2d-game-and-3d)) |
-| `LoomUI` | 85 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
+| `LoomUI` | 80 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
 | `Loom2D` | 64 | Solver, collision and particle loops over engine buffers |
 | `LoomCore` | 46 | The field-access cache word, identity tests, layout scratch and `vDSP`, chart min/max, SHA-256 ([below](#document-execution)) |
 | `LoomGame` | 43 | Tile collider, blocked-grid and A* loops |
@@ -89,7 +89,7 @@ Untrusted values reach these loops only through admission points that check or c
 | Class | Sites | Invariant |
 |---|---|---|
 | Pixel loops on engine bitmaps | Rounded image corners (`ImagePipeline`), the wallpaper gradient, the modal blank test (`ModalMorph`), colour-picker `vImage` buffers, `RasterSpace` readback | The bitmap is allocated by the engine (`LoomBitmap`, `CGContext`); loops run over the context's own width, height and bytes per row, and document values (corner radii, sizes) only shrink those ranges through `min`/`max` against the bitmap |
-| Glyph buffers | `TextSystem` glyph ink, `PickerEmojiRaster` | Temporary buffers are sized by `CTRunGetGlyphCount` of the same run; the ink cache is 256 slots per font indexed by `glyph & 255`, created, read and purged under one lock |
+| Glyph buffers | `LoomGlyphInk`, `PickerEmojiRaster` | Temporary buffers are sized by `CTRunGetGlyphCount` of the same run; the ink cache is 256 slots per font indexed by `glyph & 255`, created, read and purged under one lock |
 | Text comparison | `TextMorph` prefix and suffix | 256-unit scratch filled by `getCharacters` with ranges inside both strings |
 | Parallel rasterisation | `Flatten`, `Layers` | A buffer of exactly the job count, initialised before `concurrentPerform` writes each index once, then copied out and freed |
 | Colour formatting | `ColorHex` | `withUnsafeBytes(of:)` reads a local nine-byte tuple (`#` and eight hex digits) as UTF-8; each digit comes from a checked array lookup of a value in 0…15 |

@@ -369,18 +369,10 @@ final class TextMorph {
     }
 
     private static func glyphCount(_ box: TextBox) -> Int {
-        box.lines.reduce(0) { $0 + CTLineGetGlyphCount($1) }
+        box.textLines.reduce(0) { $0 + $1.glyphCount }
     }
 
-    private static func isLTR(_ line: CTLine) -> Bool {
-        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-            let status = CTRunGetStatus(run)
-            if status.contains(.rightToLeft) || status.contains(.nonMonotonic) { return false }
-        }
-        return true
-    }
-
-    private static func matchingEdgeLines(_ rangesA: [CFRange], _ rangesB: [CFRange], head: Int, tailA: Int, delta: Int) -> (prefix: Int, suffix: Int) {
+    private static func matchingEdgeLines(_ rangesA: [NSRange], _ rangesB: [NSRange], head: Int, tailA: Int, delta: Int) -> (prefix: Int, suffix: Int) {
         var prefix = 0
         while prefix < rangesA.count, prefix < rangesB.count {
             let ra = rangesA[prefix], rb = rangesB[prefix]
@@ -399,12 +391,9 @@ final class TextMorph {
 
     private static func lineCut(_ box: TextBox, after i: Int, at: CGPoint, pixels: Int, scale: CGFloat) -> Int {
         let o = TextLayer.outset
-        var a0: CGFloat = 0, d0: CGFloat = 0, l0: CGFloat = 0
-        CTLineGetTypographicBounds(box.lines[i], &a0, &d0, &l0)
-        let bottom = at.y + box.origins[i].y + o.height + d0
-        var a1: CGFloat = 0, d1: CGFloat = 0, l1: CGFloat = 0
-        CTLineGetTypographicBounds(box.lines[i + 1], &a1, &d1, &l1)
-        let top = at.y + box.origins[i + 1].y + o.height - a1
+        let lines = box.textLines
+        let bottom = at.y + box.origins[i].y + o.height + lines[i].metrics.descent
+        let top = at.y + box.origins[i + 1].y + o.height - lines[i + 1].metrics.ascent
         return max(0, min(pixels, Int((((bottom + top) / 2) * scale).rounded())))
     }
 
@@ -580,15 +569,14 @@ final class TextMorph {
         let o = TextLayer.outset
         var edges: [Int] = [0]
         var previousBottom: CGFloat?
-        for (i, line) in box.lines.enumerated() where i < box.origins.count {
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        for (i, line) in box.textLines.enumerated() where i < box.origins.count {
+            let m = line.metrics
             let baseline = at.y + box.origins[i].y + o.height
             if let bottom = previousBottom {
-                let cut = Int((((bottom + baseline - ascent) / 2) * scale).rounded())
+                let cut = Int((((bottom + baseline - m.ascent) / 2) * scale).rounded())
                 if cut > edges[edges.count - 1], cut < pixels { edges.append(cut) }
             }
-            previousBottom = baseline + descent
+            previousBottom = baseline + m.descent
         }
         edges.append(pixels)
         let group = max(1, (edges.count - 1 + maxBands - 1) / maxBands)
@@ -647,8 +635,8 @@ final class TextMorph {
               new.box.origins.count >= new.box.lines.count,
               window.a.length + window.b.length <= maxGlyphs * 3 else { return nil }
         let oldCount = old.box.lines.count, newCount = new.box.lines.count
-        let rangesA = old.box.lines.map { CTLineGetStringRange($0) }
-        let rangesB = new.box.lines.map { CTLineGetStringRange($0) }
+        let rangesA = old.box.textLines.map(\.range)
+        let rangesB = new.box.textLines.map(\.range)
         let head = window.a.location
         let tailA = NSMaxRange(window.a), tailB = NSMaxRange(window.b)
         let delta = window.delta
@@ -661,12 +649,12 @@ final class TextMorph {
         let midAEnd = oldCount - suffixLines
 
         var useWholeMidAtlas = false
-        for j in midBStart..<midBEnd where !isLTR(new.box.lines[j]) {
+        for j in midBStart..<midBEnd where !new.box.textLines[j].isLeftToRight {
             useWholeMidAtlas = true
             break
         }
         if !useWholeMidAtlas {
-            for i in midAStart..<midAEnd where !isLTR(old.box.lines[i]) {
+            for i in midAStart..<midAEnd where !old.box.textLines[i].isLeftToRight {
                 useWholeMidAtlas = true
                 break
             }
@@ -785,7 +773,7 @@ final class TextMorph {
                 let bottom = j + 1 == newCount ? imgH : max(top, lineCut(new.box, after: j, at: newAt, pixels: imgH, scale: scale))
                 prevCut = bottom
                 guard bottom > top else { continue }
-                let lineB = new.box.lines[j]
+                let lineB = new.box.textLines[j]
                 let originB = new.box.origins[j]
                 let lineStartB = rangesB[j].location
                 let lineEndB = lineStartB + rangesB[j].length
@@ -801,9 +789,9 @@ final class TextMorph {
                         let r = newStr.rangeOfComposedCharacterSequence(at: ws - 1)
                         ws = max(lineStartB, min(ws - 1, r.location))
                     }
-                    let x1 = CTLineGetOffsetForStringIndex(lineB, pStartB, nil)
+                    let x1 = lineB.offset(at: pStartB)
                     if ws < pStartB {
-                        let x0 = CTLineGetOffsetForStringIndex(lineB, ws, nil)
+                        let x0 = lineB.offset(at: ws)
                         return pixelX((x0 + x1) * 0.5)
                     }
                     return pixelX(x1)
@@ -816,9 +804,9 @@ final class TextMorph {
                         let r = newStr.rangeOfComposedCharacterSequence(at: ws)
                         ws = min(lineEndB, max(ws + 1, NSMaxRange(r)))
                     }
-                    let x0 = CTLineGetOffsetForStringIndex(lineB, pEndB, nil)
+                    let x0 = lineB.offset(at: pEndB)
                     if ws > pEndB {
-                        let x1 = CTLineGetOffsetForStringIndex(lineB, ws, nil)
+                        let x1 = lineB.offset(at: ws)
                         return pixelX((x0 + x1) * 0.5)
                     }
                     return pixelX(x0)
@@ -851,8 +839,8 @@ final class TextMorph {
                             if rp > lp {
                                 if slices.count >= maxSlices { return false }
                                 let pStartA = pStartB - sliceOffset
-                                let x0B = CTLineGetOffsetForStringIndex(lineB, pStartB, nil)
-                                let x0A = CTLineGetOffsetForStringIndex(old.box.lines[i], pStartA, nil)
+                                let x0B = lineB.offset(at: pStartB)
+                                let x0A = old.box.textLines[i].offset(at: pStartA)
                                 let dx = (newAt.x + originB.x + x0B) - (oldAt.x + old.box.origins[i].x + x0A + shift.x)
                                 let dy = (newAt.y + originB.y) - (oldAt.y + old.box.origins[i].y + shift.y)
                                 slices.append(SliceSpec(left: lp, right: rp, top: top, bottom: bottom, dx: dx, dy: dy))
@@ -1065,8 +1053,8 @@ final class TextMorph {
         var suffixLines = 0
         if let window, !old.box.truncated, !new.box.truncated, CFEqual(old.color, new.color), old.box.key.font == new.box.key.font,
            old.box.origins.count >= old.box.lines.count, new.box.origins.count >= new.box.lines.count {
-            let rangesA = old.box.lines.map { CTLineGetStringRange($0) }
-            let rangesB = new.box.lines.map { CTLineGetStringRange($0) }
+            let rangesA = old.box.textLines.map(\.range)
+            let rangesB = new.box.textLines.map(\.range)
             let matched = matchingEdgeLines(rangesA, rangesB, head: window.a.location, tailA: NSMaxRange(window.a), delta: window.delta)
             prefixLines = matched.prefix
             suffixLines = matched.suffix

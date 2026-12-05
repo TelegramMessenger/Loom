@@ -6,7 +6,7 @@ final class PieChartLayer: LoomLayer {
         var id: String
         var count: Int
         var color: CGColor
-        var badge: NSAttributedString?
+        var badge: [LoomTextRun]?
         var particle: CGImage?
     }
 
@@ -529,7 +529,9 @@ final class PieChartLayer: LoomLayer {
     final class Tooltip: CALayer {
         let material = LoomMaterial()
         let text = CALayer()
-        var key: (NSAttributedString, CGFloat, CGColor?, Bool)?
+        var key: ([LoomTextRun], CGFloat, CGColor?, Bool)?
+        var badge: [LoomTextRun]?
+        var line: PieChartText.Line?
 
         override init() {
             super.init()
@@ -593,7 +595,14 @@ final class PieChartLayer: LoomLayer {
             }
         }
         let tint = model.tooltipTint ?? CGColor(gray: 1, alpha: 0.8)
-        let line = PieChartText.badgeLine(badge)
+        let line: PieChartText.Line
+        if let cached = current.line, current.badge == badge {
+            line = cached
+        } else {
+            line = PieChartText.badgeLine(badge)
+            current.badge = badge
+            current.line = line
+        }
         let size = CGSize(width: line.labelSize.width + 16, height: line.labelSize.height + 10)
         if let k = current.key, k.0 == badge, k.1 == scale, k.2 == tint, k.3 == model.dark {
         } else {
@@ -616,7 +625,7 @@ final class PieChartLayer: LoomLayer {
         tooltip = nil
         leaving?.removeFromSuperlayer()
         leaving = t
-        let from = t.presentation()?.opacity ?? t.opacity
+        let from = LoomPresented.opacity(t)
         t.opacity = 0
         t.add(PieChartLayer.fade(from: from, to: 0), forKey: "opacity")
     }
@@ -851,21 +860,20 @@ enum PieChartText {
     }
 
     static func metrics(_ font: LoomFont) -> (lineHeight: CGFloat, spacing: CGFloat) {
-        let lh = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
-        return (lh, floor(lh * 0.12))
+        let metrics = LoomTextFont(font)
+        return (metrics.lineHeight, metrics.spacing)
     }
 
     static func box(_ text: String, size: CGFloat, align: Align, width: CGFloat = .greatestFiniteMagnitude) -> TextBox {
         let font = font(size)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true]
+        let style = LoomTextStyle(font: font, ink: .context)
         let (lh, spacing) = metrics(font)
-        var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
-        var w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+        var line = LoomTextLine(text, style: style)
+        var w = line.trimmedWidth
         var truncated = false
         if w > width {
-            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attrs))
-            line = CTLineCreateTruncatedLine(line, Double(max(0, width)), .end, token) ?? token
-            w = min(width, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
+            line = line.truncated(to: max(0, width), token: style)
+            w = min(width, line.trimmedWidth)
             truncated = true
         }
         let free = ceil(w) - w
@@ -873,28 +881,28 @@ enum PieChartText {
         var spec = baseFont
         spec.size = size
         let key = TextKey(text: text, font: spec, lineLimit: 1, align: align, strike: false, underline: false)
-        let b = TextBox(key: key, width: width, lines: [line], origins: [CGPoint(x: x, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
+        let b = TextBox(key: key, width: width, lines: [line.ct], origins: [CGPoint(x: x, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
         b.string = text as NSString
         b.lineHeight = lh
         b.truncated = truncated
         return b
     }
 
-    static func badge(_ v: Value, theme: LoomTheme) -> NSAttributedString? {
+    static func badge(_ v: Value, theme: LoomTheme) -> [LoomTextRun]? {
         if case let .spans(parsed) = v {
             let rich = parsed.rich
             guard !rich.runs.isEmpty else { return nil }
             let ns = rich.string as NSString
-            let out = NSMutableAttributedString()
+            var out: [LoomTextRun] = []
             for run in rich.runs where NSMaxRange(run.range) <= ns.length {
                 let text = ns.substring(with: run.range)
                 guard !text.isEmpty else { continue }
                 let size = CGFloat(run.size ?? 13)
                 let weight = LoomTheme.weight(run.weight ?? "regular")
                 let color = theme.color(run.color, default: "text")
-                out.append(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: color) ?? NSColor.textColor]))
+                out.append(LoomTextRun(text: text, style: LoomTextStyle(font: .systemFont(ofSize: size, weight: weight), ink: .color(color))))
             }
-            return out.length > 0 ? out : nil
+            return out.isEmpty ? nil : out
         }
         let spans: [Value]
         switch v {
@@ -903,28 +911,29 @@ enum PieChartText {
         default: spans = []
         }
         guard !spans.isEmpty else { return nil }
-        let out = NSMutableAttributedString()
+        var out: [LoomTextRun] = []
         for span in spans {
             guard case let .record(r) = span, let text = r["text"]?.text, !text.isEmpty else { continue }
             let size = CGFloat(r["size"]?.asDouble ?? 13)
             let weight = LoomTheme.weight(r["weight"]?.asString ?? "regular")
             let color = theme.color(r["color"].flatMap { ColorRef($0) }, default: "text")
-            out.append(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: color) ?? NSColor.textColor]))
+            out.append(LoomTextRun(text: text, style: LoomTextStyle(font: .systemFont(ofSize: size, weight: weight), ink: .color(color))))
         }
-        return out.length > 0 ? out : nil
+        return out.isEmpty ? nil : out
     }
 
-    static func badgeLine(_ string: NSAttributedString) -> Line {
-        let font = (string.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont) ?? LoomFont.systemFont(ofSize: 13)
-        let lh = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+    static func badgeLine(_ runs: [LoomTextRun]) -> Line {
+        let font = runs.first?.style.font ?? LoomFont.systemFont(ofSize: 13)
+        let lh = LoomTextFont(font).lineHeight
         let spacing = floor(lh * 0.12)
-        let line = CTLineCreateWithAttributedString(string)
-        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+        let line = LoomTextLine(runs: runs)
+        let w = line.trimmedWidth
+        let text = runs.map(\.text).joined()
         var spec = baseFont
         spec.size = font.pointSize
-        let key = TextKey(text: string.string, font: spec, lineLimit: 0, align: .start, strike: false, underline: false)
-        let b = TextBox(key: key, width: .greatestFiniteMagnitude, lines: [line], origins: [CGPoint(x: 0, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
-        b.string = string.string as NSString
+        let key = TextKey(text: text, font: spec, lineLimit: 0, align: .start, strike: false, underline: false)
+        let b = TextBox(key: key, width: .greatestFiniteMagnitude, lines: [line.ct], origins: [CGPoint(x: 0, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
+        b.string = text as NSString
         b.lineHeight = lh
         return Line(box: b, labelSize: CGSize(width: ceil(w), height: lh + spacing))
     }
@@ -940,8 +949,7 @@ enum PieChartText {
         let font = font(size)
         var width: CGFloat = 0
         for digit in 0...9 {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(digit)", attributes: [.font: font]))
-            width = max(width, ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))))
+            width = max(width, ceil(LoomTextLine("\(digit)", style: LoomTextStyle(font: font)).trimmedWidth))
         }
         if digitWidths.count > 64 { digitWidths.removeAll() }
         digitWidths[size] = width
@@ -985,7 +993,7 @@ enum PieChartText {
         var spec = baseFont
         spec.size = size
         let key = CounterBox.Key(text: text, font: spec, count: text)
-        return CounterBox(key: key, segments: segments, boxes: c.cells.map { $0.box }, offsets: c.cells.map { $0.x }, advances: advances, size: c.size, baseline: baseline, mid: baseline - font.capHeight / 2, morphHeight: font.ascender - font.descender)
+        return CounterBox(key: key, segments: segments, boxes: c.cells.map { $0.box }, offsets: c.cells.map { $0.x }, advances: advances, size: c.size, baseline: baseline, mid: baseline - LoomTextFont(font).capHeight / 2, morphHeight: LoomTextFont(font).ascent + LoomTextFont(font).descent)
     }
 
     static func counter(_ text: String, limit: CGFloat) -> Counter {

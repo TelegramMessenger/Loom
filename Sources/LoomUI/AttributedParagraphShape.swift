@@ -51,7 +51,7 @@ extension TextSystem {
             return AttributedParagraphShape(lines: [], blocks: [], size: .zero, lineHeight: 0, truncated: false)
         }
         let typesetter = CTTypesetterCreateWithAttributedString(text)
-        let height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        let height = LoomTextFont(font).lineHeight
         let spacing = floor(height * 0.12)
         var cursor = 0
         var breakInset: CGFloat = 0

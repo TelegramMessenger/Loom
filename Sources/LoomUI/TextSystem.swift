@@ -83,93 +83,6 @@ public struct TextKey: Hashable {
     }
 }
 
-final class LoomGlyphInk {
-    private struct Slot {
-        var glyph: UInt32 = .max
-        var minX: Float = 0
-        var minY: Float = 0
-        var maxX: Float = 0
-        var maxY: Float = 0
-    }
-
-    static let shared = LoomGlyphInk()
-    private static let slots = 256
-    private static let fontLimit = 64
-    private let lock: UnsafeMutablePointer<os_unfair_lock> = {
-        let p = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
-        p.initialize(to: os_unfair_lock())
-        return p
-    }()
-    private var tables: [ObjectIdentifier: (font: CTFont, slots: UnsafeMutablePointer<Slot>)] = [:]
-
-    func purge() {
-        os_unfair_lock_lock(lock)
-        for t in tables.values { t.slots.deallocate() }
-        tables.removeAll()
-        os_unfair_lock_unlock(lock)
-    }
-
-    private func table(_ font: CTFont) -> UnsafeMutablePointer<Slot> {
-        let id = ObjectIdentifier(font)
-        if let t = tables[id] { return t.slots }
-        if tables.count >= LoomGlyphInk.fontLimit {
-            for t in tables.values { t.slots.deallocate() }
-            tables.removeAll()
-        }
-        let p = UnsafeMutablePointer<Slot>.allocate(capacity: LoomGlyphInk.slots)
-        p.initialize(repeating: Slot(), count: LoomGlyphInk.slots)
-        tables[id] = (font, p)
-        return p
-    }
-
-    func bounds(_ line: CTLine, into b: inout (minX: CGFloat, minY: CGFloat, maxX: CGFloat, maxY: CGFloat)) -> Bool {
-        let runs = CTLineGetGlyphRuns(line)
-        let fontKey = Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
-        for r in 0..<CFArrayGetCount(runs) {
-            let run = unsafeBitCast(CFArrayGetValueAtIndex(runs, r), to: CTRun.self)
-            let n = CTRunGetGlyphCount(run)
-            guard n > 0 else { continue }
-            guard let value = CFDictionaryGetValue(CTRunGetAttributes(run), fontKey) else { return false }
-            let font = unsafeBitCast(value, to: CTFont.self)
-            if CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) { return false }
-            withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: n) { gbuf in
-                withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: n) { pbuf in
-                    let glyphs: UnsafePointer<CGGlyph>
-                    if let p = CTRunGetGlyphsPtr(run) { glyphs = p } else {
-                        CTRunGetGlyphs(run, CFRange(location: 0, length: n), gbuf.baseAddress!)
-                        glyphs = UnsafePointer(gbuf.baseAddress!)
-                    }
-                    let positions: UnsafePointer<CGPoint>
-                    if let p = CTRunGetPositionsPtr(run) { positions = p } else {
-                        CTRunGetPositions(run, CFRange(location: 0, length: n), pbuf.baseAddress!)
-                        positions = UnsafePointer(pbuf.baseAddress!)
-                    }
-                    os_unfair_lock_lock(lock)
-                    let t = table(font)
-                    for k in 0..<n {
-                        var g = glyphs[k]
-                        let i = Int(g) & (LoomGlyphInk.slots - 1)
-                        if t[i].glyph != UInt32(g) {
-                            var rect = CGRect.zero
-                            CTFontGetBoundingRectsForGlyphs(font, .default, &g, &rect, 1)
-                            t[i] = rect.isEmpty ? Slot(glyph: UInt32(g), minX: 1, minY: 1, maxX: 0, maxY: 0) : Slot(glyph: UInt32(g), minX: Float(rect.minX), minY: Float(rect.minY), maxX: Float(rect.maxX), maxY: Float(rect.maxY))
-                        }
-                        let s = t[i]
-                        guard s.maxX >= s.minX else { continue }
-                        let x = positions[k].x, y = positions[k].y
-                        b.minX = min(b.minX, x + CGFloat(s.minX))
-                        b.maxX = max(b.maxX, x + CGFloat(s.maxX))
-                        b.minY = min(b.minY, y + CGFloat(s.minY))
-                        b.maxY = max(b.maxY, y + CGFloat(s.maxY))
-                    }
-                    os_unfair_lock_unlock(lock)
-                }
-            }
-        }
-        return true
-    }
-}
-
 struct TextInk: Equatable {
     let ref: ColorRef?
     let fallback: String
@@ -187,7 +100,7 @@ final class TextBox {
     let key: TextKey
     let checksHostRegistration: Bool
     let width: CGFloat
-    let lines: [CTLine]
+    let lines: [LoomNativeTextLine]
     let origins: [CGPoint]
     let size: CGSize
     var links: [(range: NSRange, target: String)] = []
@@ -247,14 +160,6 @@ final class TextBox {
         inkResolved = false
     }
 
-    func runInk(_ attributes: NSDictionary) -> CGColor? {
-        if let colors = inkColors, let i = attributes[TextBox.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
-        guard let value = attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString] else { return nil }
-        if let value = value as? LoomColor { return value.cgColor }
-        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
-        return nil
-    }
-
     enum SpoilerMode {
         case hidden
         case shown
@@ -266,23 +171,10 @@ final class TextBox {
     var rasterized = false
     weak var liveLayer: TextLayer?
 
-    private var glyphInk: CGColor?? = .none
-    private var inkResolved = false
+    var resolvedSingleInk: CGColor?? = .none
+    var inkResolved = false
 
     static let inkPad = 3
-
-    static func inkBounds(lines: [CTLine], origins: [CGPoint]) -> CGRect {
-        var out = CGRect.null
-        for (line, origin) in zip(lines, origins) {
-            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-                let bounds = CTRunGetImageBounds(run, nil, CFRange(location: 0, length: 0))
-                if !bounds.isEmpty {
-                    out = out.union(CGRect(x: origin.x + bounds.minX, y: origin.y - bounds.maxY, width: bounds.width, height: bounds.height))
-                }
-            }
-        }
-        return out
-    }
 
     var hostGlyphInk: CGRect?
     private var hostInk: CGRect?
@@ -303,51 +195,12 @@ final class TextBox {
         }
         guard backgrounds.isEmpty, images.isEmpty, spoilers.isEmpty, quotes.isEmpty else { return nil }
         let decorated = key.underline || key.strike || !key.spans.isNull || key.markdown == LoomRichMarkdown.mode
-        var out = CGRect.null
-        for (line, o) in zip(lines, origins) {
-            var b = (minX: CGFloat.infinity, minY: CGFloat.infinity, maxX: -CGFloat.infinity, maxY: -CGFloat.infinity)
-            guard LoomGlyphInk.shared.bounds(line, into: &b) else { return nil }
-            if decorated {
-                let t = CTLineGetBoundsWithOptions(line, [])
-                b = (min(b.minX, t.minX), min(b.minY, t.minY), max(b.maxX, t.maxX), max(b.maxY, t.maxY))
-            }
-            guard b.maxX > b.minX, b.maxY > b.minY else { continue }
-            out = out.union(CGRect(x: o.x + b.minX, y: o.y - b.maxY, width: b.maxX - b.minX, height: b.maxY - b.minY))
-        }
-        return out.isNull ? .zero : out
+        return glyphInk(decorated: decorated)
     }
 
-    var singleInk: CGColor?? {
-        if inkResolved { return glyphInk }
-        inkResolved = true
-        glyphInk = singleInk(lines)
-        return glyphInk
-    }
+    let usesNativeFont: Bool
 
-    private func singleInk(_ lines: [CTLine]) -> CGColor?? {
-        let fontKey = kCTFontAttributeName as NSString
-        var first: CGColor?
-        var seen = false
-        for line in lines {
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                let color = runInk(attributes)
-                if let color, color.alpha == 0 { continue }
-                if let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID(), CTFontGetSymbolicTraits(font as! CTFont).contains(.traitColorGlyphs) { return .none }
-                if !seen {
-                    first = color
-                    seen = true
-                } else if first != color {
-                    return .none
-                }
-            }
-        }
-        return .some(first)
-    }
-
-    private let usesNativeFont: Bool
-
-    init(key: TextKey, width: CGFloat, lines: [CTLine], origins: [CGPoint], size: CGSize, usesNativeFont: Bool = false) {
+    init(key: TextKey, width: CGFloat, lines: [LoomNativeTextLine], origins: [CGPoint], size: CGSize, usesNativeFont: Bool = false) {
         self.usesNativeFont = usesNativeFont
         self.key = key
         self.checksHostRegistration = key.host != nil || key.hostFallback
@@ -372,12 +225,13 @@ final class TextBox {
     }
 
     private func maxServingWidth() -> CGFloat {
+        let lines = textLines
         guard lines.count > 1 else { return .greatestFiniteMagnitude }
         var limit = CGFloat.greatestFiniteMagnitude
         let totalLength = string.length
         for i in 0 ..< lines.count - 1 {
-            let r0 = CTLineGetStringRange(lines[i])
-            let r1 = CTLineGetStringRange(lines[i + 1])
+            let r0 = lines[i].range
+            let r1 = lines[i + 1].range
             let end0 = r0.location + r0.length
             guard end0 > r0.location, end0 <= totalLength, r1.location == end0, r1.length > 0, r1.location + r1.length <= totalLength else {
                 return width
@@ -398,10 +252,10 @@ final class TextBox {
                 }
             }
             guard p > r1.location else { return width }
-            let x0 = CTLineGetOffsetForStringIndex(lines[i + 1], r1.location, nil)
-            let x1 = CTLineGetOffsetForStringIndex(lines[i + 1], p, nil)
+            let x0 = lines[i + 1].offset(at: r1.location)
+            let x1 = lines[i + 1].offset(at: p)
             guard abs(x0) < 0.5, x1 > x0 else { return width }
-            let lineFull = CGFloat(CTLineGetTypographicBounds(lines[i], nil, nil, nil))
+            let lineFull = lines[i].width
             let needed = floor(lineFull + (x1 - x0) - 2)
             if needed < limit { limit = needed }
         }
@@ -415,231 +269,6 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden) {
-        if key.host != nil {
-            drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
-            return
-        }
-        drawSelection(selection, in: ctx)
-        if !quotes.isEmpty { drawQuotes(in: ctx) }
-        if !backgrounds.isEmpty { drawBackgrounds(in: ctx) }
-        ctx.saveGState()
-        if !spoilers.isEmpty, spoiler != .shown {
-            let rects = spoilerRects()
-            if spoiler == .only {
-                ctx.clip(to: rects)
-            } else {
-                ctx.addRects(rects)
-                ctx.addRect(ctx.boundingBoxOfClipPath)
-                ctx.clip(using: .evenOdd)
-            }
-        }
-        configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
-        ctx.setFillColor(color)
-        ctx.setStrokeColor(color)
-        let recolored = inkColors != nil
-        for (line, o) in zip(lines, origins) {
-            ctx.textPosition = o
-            if recolored {
-                drawRuns(line, at: o, color: color, in: ctx)
-            } else if usesNativeFont, !inks.isEmpty {
-                for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-                    ctx.textPosition = o
-                    CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
-                }
-            } else {
-                CTLineDraw(line, ctx)
-            }
-        }
-        if !legacyStrikes.isEmpty { drawLegacyStrikes(color: color, in: ctx) }
-        if underlined {
-            ctx.translateBy(x: 0, y: height)
-            ctx.scaleBy(x: 1, y: -1)
-            for (line, o) in zip(lines, origins) { drawUnderlines(line, at: o, height: height, color: color, in: ctx) }
-        }
-        ctx.restoreGState()
-        if !images.isEmpty { drawImages(in: ctx) }
-    }
-
-    private func drawHost(in ctx: CGContext, color: CGColor, backingScale: CGFloat, selection: (range: NSRange, color: CGColor)?, spoiler: SpoilerMode) {
-        ctx.saveGState()
-        configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
-        drawSelection(selection, in: ctx)
-        if let decoration = hostDecoration {
-            decoration.draw(ctx, spoiler == .only ? .glyphsOnly : .full) {
-                if decoration.clipsGlyphsToSelection {
-                    guard let selection else { return }
-                    let clip = self.selectionRects(selection.range)
-                    guard !clip.isEmpty else { return }
-                    ctx.saveGState()
-                    ctx.clip(to: clip)
-                }
-                self.drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
-                if decoration.clipsGlyphsToSelection { ctx.restoreGState() }
-            }
-        } else {
-            drawHostGlyphs(in: ctx, color: color, spoiler: spoiler)
-        }
-        ctx.restoreGState()
-    }
-
-    private func drawHostGlyphs(in ctx: CGContext, color: CGColor, spoiler: SpoilerMode) {
-        ctx.saveGState()
-        if !spoilers.isEmpty, spoiler != .shown {
-            let rects = spoilerRects()
-            if spoiler == .only {
-                ctx.clip(to: rects)
-            } else {
-                ctx.addRects(rects)
-                ctx.addRect(hostSpoilerMaskBounds ?? ctx.boundingBoxOfClipPath)
-                ctx.clip(using: .evenOdd)
-            }
-        }
-        drawFills(backgroundFills, in: ctx)
-        ctx.setFillColor(color)
-        ctx.setStrokeColor(color)
-        for (index, (line, origin)) in zip(lines, origins).enumerated() {
-            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-                drawHostRun(run, at: origin, range: CFRange(location: 0, length: CTRunGetGlyphCount(run)), in: ctx)
-            }
-            if hostLineFills.indices.contains(index), !hostLineFills[index].isEmpty {
-                drawFills(hostLineFills[index], in: ctx)
-                ctx.setFillColor(color)
-            }
-        }
-        drawFills(fills, in: ctx)
-        ctx.restoreGState()
-    }
-
-    private func configureGlyphDrawing(in ctx: CGContext, smooth: Bool) {
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(smooth)
-        ctx.setShouldSmoothFonts(smooth)
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-    }
-
-    private func drawSelection(_ selection: (range: NSRange, color: CGColor)?, in ctx: CGContext) {
-        guard let selection else { return }
-        let rects = selectionRects(selection.range)
-        guard let height = rects.map(\.height).min() else { return }
-        ctx.setFillColor(selection.color)
-        ctx.addPath(LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)))
-        ctx.fillPath()
-    }
-
-    func drawHostRun(_ run: CTRun, at origin: CGPoint, range: CFRange, in ctx: CGContext) {
-        ctx.textPosition = origin
-        if let filter = hostContentFilter {
-            filter.draw(run, in: ctx, range: range)
-        } else {
-            CTRunDraw(run, ctx, range)
-        }
-    }
-
-    private func drawFills(_ fills: [(rect: CGRect, color: CGColor)], in ctx: CGContext) {
-        for fill in fills {
-            ctx.setFillColor(fill.color)
-            ctx.fill(fill.rect)
-        }
-    }
-
-    static let underlineKey = NSAttributedString.Key("LoomUnderline")
-
-    func attributed(_ range: NSRange) -> NSAttributedString? {
-        guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= string.length else { return nil }
-        let out = NSMutableAttributedString(string: string.substring(with: range))
-        let fontKey = kCTFontAttributeName as NSString
-        let strikeKey = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
-        for line in lines {
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let r = CTRunGetStringRange(run)
-                let lo = max(r.location, range.location), hi = min(r.location + r.length, NSMaxRange(range))
-                guard lo < hi else { continue }
-                let target = NSRange(location: lo - range.location, length: hi - lo)
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                if let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() {
-                    out.addAttribute(.font, value: font as! LoomFont, range: target)
-                }
-                if let strike = attributes[strikeKey] { out.addAttribute(.strikethroughStyle, value: strike, range: target) }
-                if attributes[LoomLegacyStrike.key.rawValue as NSString] != nil { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: target) }
-                if attributes[TextBox.underlineKey.rawValue as NSString] != nil { out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: target) }
-            }
-        }
-        for link in links {
-            let lo = max(link.range.location, range.location), hi = min(NSMaxRange(link.range), NSMaxRange(range))
-            guard lo < hi else { continue }
-            out.addAttribute(.link, value: link.target, range: NSRange(location: lo - range.location, length: hi - lo))
-        }
-        return out
-    }
-
-    private func drawRuns(_ line: CTLine, at origin: CGPoint, color: CGColor, in ctx: CGContext) {
-        let fontKey = kCTFontAttributeName as NSString
-        var glyphs: [CGGlyph] = []
-        var positions: [CGPoint] = []
-        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0 else { continue }
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard let font = attributes[fontKey], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else {
-                CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
-                continue
-            }
-            let fill = runInk(attributes) ?? color
-            if fill.alpha == 0 { continue }
-            if glyphs.count < count {
-                glyphs = [CGGlyph](repeating: 0, count: count)
-                positions = [CGPoint](repeating: .zero, count: count)
-            }
-            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-            ctx.textPosition = origin
-            ctx.setFillColor(fill)
-            CTFontDrawGlyphs(font as! CTFont, glyphs, positions, count, ctx)
-        }
-        ctx.setFillColor(color)
-    }
-
-    var underlined: Bool {
-        if key.underline { return true }
-        return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
-    }
-
-    private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: CGColor, in ctx: CGContext) {
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        for run in runs {
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard attributes[TextBox.underlineKey.rawValue as NSString] != nil else { continue }
-            let range = CTRunGetStringRange(run)
-            let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
-            let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
-            let fill = runInk(attributes) ?? color
-            ctx.setFillColor(fill)
-            ctx.fill(CGRect(x: o.x + min(lower, upper), y: height - o.y - 2, width: abs(upper - lower), height: 1))
-        }
-        ctx.setFillColor(color)
-    }
-
-    func drawImages(in ctx: CGContext) {
-        let scale = max(1, abs(ctx.ctm.a))
-        let rects = embeddedRects(images.map { $0.range })
-        for (image, rect) in zip(images.map { $0.image }, rects) {
-            guard let rect = rect else { continue }
-            let w = CGFloat(image.width) / imageScale, h = CGFloat(image.height) / imageScale
-            let x = floor((rect.midX - w / 2) * scale) / scale
-            let y = floor((rect.midY - h / 2 + 1) * scale) / scale
-            ctx.saveGState()
-            ctx.translateBy(x: x, y: y + h)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.interpolationQuality = .high
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            ctx.restoreGState()
-        }
-    }
-
     static let codePad: CGFloat = 4
     static let badgeTrail: CGFloat = 3
     static let badgeGrow: CGFloat = 2
@@ -651,19 +280,18 @@ final class TextBox {
 
     func rects(for ranges: [NSRange]) -> [CGRect] {
         var out: [CGRect] = []
+        let lines = textLines
         for i in 0..<lines.count {
             let line = lines[i]
-            let r = CTLineGetStringRange(line)
-            let lineRange = NSRange(location: r.location, length: r.length)
-            var descent: CGFloat = 0, leading: CGFloat = 0
-            _ = CTLineGetTypographicBounds(line, nil, &descent, &leading)
+            let lineRange = line.range
+            let m = line.metrics
             let y = origins[i].y - lineHeight + 2
-            let h = lineHeight + ceil(descent - leading)
+            let h = lineHeight + ceil(m.descent - m.leading)
             for sourceRange in ranges {
                 let range = NSIntersectionRange(sourceRange, lineRange)
                 guard range.length > 0 else { continue }
-                let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
-                let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
+                let start = line.offset(at: range.location)
+                let end = line.offset(at: NSMaxRange(range))
                 out.append(CGRect(x: min(start, end) + origins[i].x, y: y, width: abs(end - start), height: h))
             }
         }
@@ -676,44 +304,26 @@ final class TextBox {
     }
 
     func embeddedRects(_ ranges: [NSRange]) -> [CGRect?] {
-        Self.embeddedRects(ranges, lines: lines, origins: origins)
+        Self.embeddedRects(ranges, lines: textLines, origins: origins)
     }
 
-    static func embeddedRects(_ ranges: [NSRange], lines: [CTLine], origins: [CGPoint]) -> [CGRect?] {
+    static func embeddedRects(_ ranges: [NSRange], lines: LoomTextLines, origins: [CGPoint]) -> [CGRect?] {
         var out = [CGRect?](repeating: nil, count: ranges.count)
         for i in 0..<lines.count {
             let line = lines[i]
-            let r = CTLineGetStringRange(line)
-            let lineRange = NSRange(location: r.location, length: r.length)
-            var ascent: CGFloat = 0, descent: CGFloat = 0
-            _ = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            let lineRange = line.range
+            let m = line.metrics
+            let ascent = m.ascent, descent = m.descent
             for (n, range) in ranges.enumerated() where out[n] == nil {
                 let start = range.location, end = NSMaxRange(range)
                 guard NSIntersectionRange(lineRange, range) == range else { continue }
-                var secondary: CGFloat = 0
-                let rawLeft = CTLineGetOffsetForStringIndex(line, start, &secondary)
-                var left = floor(rawLeft == secondary ? rawLeft : secondary)
-                let rawRight = CTLineGetOffsetForStringIndex(line, end, &secondary)
-                var right = ceil(rawRight == secondary ? rawRight : secondary)
-                var extent: (CGFloat, CGFloat)?
-                for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-                    let runRange = CTRunGetStringRange(run)
-                    let count = CTRunGetGlyphCount(run)
-                    guard count > 0, runRange.location < end, runRange.location + runRange.length > start else { continue }
-                    var indices = [CFIndex](repeating: 0, count: count)
-                    var positions = [CGPoint](repeating: .zero, count: count)
-                    var advances = [CGSize](repeating: .zero, count: count)
-                    CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
-                    CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-                    CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
-                    for g in 0..<count where indices[g] >= start && indices[g] < end {
-                        let lo = positions[g].x, hi = positions[g].x + advances[g].width
-                        extent = extent.map { (min($0.0, lo), max($0.1, hi)) } ?? (lo, hi)
-                    }
-                }
-                if let extent = extent {
-                    left = floor(extent.0)
-                    right = ceil(extent.1)
+                let leftCaret = line.carets(at: start)
+                let rawLeft = leftCaret.primary
+                var left = floor(leftCaret.secondary)
+                var right = ceil(line.carets(at: end).secondary)
+                if let extent = line.glyphExtent(from: start, to: end) {
+                    left = floor(extent.lower)
+                    right = ceil(extent.upper)
                 }
                 if lineRange.location != start, rawLeft == 0 { continue }
                 guard abs(right - left) < 200 else { continue }
@@ -730,50 +340,6 @@ final class TextBox {
         spoilerRects().contains { $0.contains(p) }
     }
 
-    func drawBackgrounds(in ctx: CGContext) {
-        var blocks: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat)] = []
-        for bg in backgrounds {
-            if bg.block {
-                if let i = blocks.firstIndex(where: { $0.color == bg.color && NSMaxRange($0.range) == bg.range.location }) {
-                    blocks[i].range.length += bg.range.length
-                    blocks[i].ascent = max(blocks[i].ascent, bg.ascent)
-                    blocks[i].descent = max(blocks[i].descent, bg.descent)
-                } else {
-                    blocks.append((bg.range, bg.color, bg.ascent, bg.descent))
-                }
-                continue
-            }
-            ctx.setFillColor(bg.color)
-            for (i, line) in lines.enumerated() {
-                let r = CTLineGetStringRange(line)
-                let lo = max(bg.range.location, r.location), hi = min(bg.range.location + bg.range.length, r.location + r.length)
-                guard lo < hi else { continue }
-                let o = origins[i]
-                if bg.badge {
-                    var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-                    CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-                    let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                    let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil) + (hi == NSMaxRange(bg.range) ? TextBox.badgeTrail : 0)
-                    let lineHeight = ascent + descent + leading + TextBox.badgeGrow
-                    let glyphCenter = o.y - (bg.ascent - bg.descent) / 2
-                    let rect = CGRect(x: x0, y: glyphCenter - lineHeight / 2, width: x1 - x0, height: lineHeight)
-                    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
-                    ctx.fillPath()
-                    continue
-                }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil) - (lo == bg.range.location ? bg.pad : 0)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
-                let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(4, rect.height / 2), cornerHeight: min(4, rect.height / 2), transform: nil))
-                ctx.fillPath()
-            }
-        }
-        for block in blocks {
-            let rects = blockRects(block.range, ascent: block.ascent, descent: block.descent)
-            TextBox.fillBlock(rects, color: block.color, in: ctx)
-        }
-    }
-
     static let blockPad: CGFloat = 5
     static let blockMerge: CGFloat = 40
     static let blockInnerRadius: CGFloat = 5
@@ -782,14 +348,14 @@ final class TextBox {
         let height = floor(ascent + descent)
         let top = floor(ascent) - 2
         var rects: [CGRect] = []
-        for (i, line) in lines.enumerated() {
-            let r = CTLineGetStringRange(line)
+        for (i, line) in textLines.enumerated() {
+            let r = line.range
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-            let x1 = min(o.x + CTLineGetOffsetForStringIndex(line, hi, nil), o.x + width)
+            let width = line.trimmedWidth
+            let x0 = o.x + line.offset(at: lo)
+            let x1 = min(o.x + line.offset(at: hi), o.x + width)
             rects.append(CGRect(x: x0, y: o.y - top, width: max(0, x1 - x0), height: height))
         }
         return TextBox.blockShape(rects)
@@ -811,84 +377,17 @@ final class TextBox {
         }
     }
 
-    static func fillBlock(_ rects: [CGRect], color: CGColor, in ctx: CGContext) {
-        guard !rects.isEmpty else { return }
-        let outer = rects.count == 1 ? rects[0].height / 2 : 10
-        let clear = CGColor(gray: 0, alpha: 0)
-        func full(_ p: CGPoint, _ corner: Int, _ r: CGFloat) {
-            let dx: CGFloat = corner % 2 == 0 ? 0 : -r, dy: CGFloat = corner < 2 ? 0 : -r
-            ctx.clear(CGRect(x: p.x + dx, y: p.y + dy, width: r, height: r))
-            ctx.setFillColor(color)
-            ctx.fillEllipse(in: CGRect(x: p.x + dx * 2, y: p.y + dy * 2, width: r * 2, height: r * 2))
-        }
-        func joint(_ p: CGPoint, _ corner: Int, _ r: CGFloat) {
-            let left = corner % 2 == 0, upper = corner < 2
-            ctx.setFillColor(color)
-            ctx.fill(CGRect(x: left ? p.x - r : p.x, y: upper ? p.y : p.y - r, width: r, height: r))
-            ctx.setFillColor(clear)
-            ctx.fillEllipse(in: CGRect(x: left ? p.x - r * 2 : p.x, y: upper ? p.y : p.y - r * 2, width: r * 2, height: r * 2))
-        }
-        ctx.saveGState()
-        ctx.clip(to: rects.dropFirst().reduce(rects[0]) { $0.union($1) })
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        ctx.setBlendMode(.copy)
-        ctx.setFillColor(color)
-        for rect in rects { ctx.fill(rect) }
-        for i in rects.indices {
-            let rect = rects[i]
-            let previous: CGRect? = i > 0 ? rects[i - 1] : nil
-            let next: CGRect? = i + 1 < rects.count ? rects[i + 1] : nil
-            func gap(_ a: CGRect?, _ b: CGRect?) -> CGFloat {
-                guard let a, let b else { return blockInnerRadius }
-                return min(blockInnerRadius, floor((b.minY - a.maxY) / 2))
-            }
-            if let previous {
-                if previous.contains(CGPoint(x: rect.minX, y: rect.minY)) {
-                    if abs(rect.minX - previous.minX) >= blockInnerRadius { joint(CGPoint(x: rect.minX, y: previous.maxY), 0, next.map { _ in gap(previous, next) } ?? blockInnerRadius) }
-                } else {
-                    full(CGPoint(x: rect.minX, y: rect.minY), 0, outer)
-                }
-                if previous.contains(CGPoint(x: rect.maxX - 1, y: rect.minY)) {
-                    if abs(rect.maxX - previous.maxX) >= blockInnerRadius { joint(CGPoint(x: rect.maxX, y: previous.maxY), 1, next.map { _ in gap(previous, next) } ?? blockInnerRadius) }
-                } else {
-                    full(CGPoint(x: rect.maxX, y: rect.minY), 1, outer)
-                }
-            } else {
-                full(CGPoint(x: rect.minX, y: rect.minY), 0, outer)
-                full(CGPoint(x: rect.maxX, y: rect.minY), 1, outer)
-            }
-            if let next {
-                if next.contains(CGPoint(x: rect.minX, y: rect.maxY)) {
-                    if abs(rect.maxX - next.maxX) >= blockInnerRadius { joint(CGPoint(x: rect.minX, y: next.minY), 2, previous.map { _ in gap(previous, next) } ?? blockInnerRadius) }
-                } else {
-                    full(CGPoint(x: rect.minX, y: rect.maxY), 2, outer)
-                }
-                if next.contains(CGPoint(x: rect.maxX - 1, y: rect.maxY)) {
-                    if abs(rect.maxX - next.maxX) >= blockInnerRadius { joint(CGPoint(x: rect.maxX, y: next.minY), 3, previous.map { _ in gap(previous, next) } ?? blockInnerRadius) }
-                } else {
-                    full(CGPoint(x: rect.maxX, y: rect.maxY), 3, outer)
-                }
-            } else {
-                full(CGPoint(x: rect.minX, y: rect.maxY), 2, outer)
-                full(CGPoint(x: rect.maxX, y: rect.maxY), 3, outer)
-            }
-        }
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
-    }
-
     func link(at p: CGPoint) -> String? {
         guard !links.isEmpty else { return nil }
-        for (line, o) in zip(lines, origins) {
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            let w = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            guard p.y >= o.y - ascent, p.y <= o.y + descent, p.x >= o.x, p.x <= o.x + w else { continue }
-            let r = CTLineGetStringRange(line)
+        for (line, o) in zip(textLines, origins) {
+            let m = line.metrics
+            guard p.y >= o.y - m.ascent, p.y <= o.y + m.descent, p.x >= o.x, p.x <= o.x + m.width else { continue }
+            let r = line.range
             for link in links {
                 let lo = max(link.range.location, r.location), hi = min(link.range.location + link.range.length, r.location + r.length)
                 guard lo < hi else { continue }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
+                let x0 = o.x + line.offset(at: lo)
+                let x1 = o.x + line.offset(at: hi)
                 if p.x >= min(x0, x1), p.x <= max(x0, x1) { return link.target }
             }
         }
@@ -1101,7 +600,7 @@ public final class TextSystem: TextMeasurer {
     private var boxCache = BoxCache()
     private let lock = NSLock()
     private var warmedCount = 0
-    private var fonts: [FontSpec: (LoomFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
+    private var fonts: [FontSpec: (LoomFont, LoomTextAttributes, CGFloat, CGFloat)] = [:]
     private var cacheCount = 0
     var cacheLimit = 4000
     private var cacheUnits = 0
@@ -1152,24 +651,20 @@ public final class TextSystem: TextMeasurer {
     public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool) -> LoomHostTextLayout? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
               let font = text.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont else { return nil }
-        let typesetter = CTTypesetterCreateWithAttributedString(text)
-        let untruncated = CTTypesetterCreateLineWithOffset(typesetter, CFRange(location: 0, length: text.length), 0)
-        func width(of line: CTLine) -> CGFloat {
-            CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-        }
-        let line: CTLine
-        if width(of: untruncated) > maxWidth {
-            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: text.attributes(at: 0, effectiveRange: nil)))
-            line = CTLineCreateTruncatedLine(untruncated, Double(maxWidth), .end, token) ?? token
+        let untruncated = LoomTextShaper(text).line(from: 0, count: text.length, offset: 0)
+        let line: LoomTextLine
+        if untruncated.trimmedWidth > maxWidth {
+            let token = LoomTextShaper.line(NSAttributedString(string: "…", attributes: text.attributes(at: 0, effectiveRange: nil)))
+            line = untruncated.truncated(to: maxWidth, .end, token: token) ?? token
         } else {
             line = untruncated
         }
-        let lineHeight = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
-        let size = CGSize(width: ceil(width(of: line)), height: lineHeight + spacing)
-        let x = centered ? CGFloat(CTLineGetPenOffsetForFlush(line, 0.5, Double(size.width))) : 0
+        let size = CGSize(width: ceil(line.trimmedWidth), height: lineHeight + spacing)
+        let x = centered ? line.penOffset(flush: 0.5, width: size.width) : 0
         let origin = CGPoint(x: x, y: lineHeight - spacing * 2)
-        return LoomHostTextLayout(lines: [line], origins: [origin], size: size, lineHeight: lineHeight,
+        return LoomHostTextLayout(lines: [line.ct], origins: [origin], size: size, lineHeight: lineHeight,
                                   string: text, paletteIdentity: 0, supported: true)
     }
 
@@ -1186,22 +681,17 @@ public final class TextSystem: TextMeasurer {
     }
 
     public static func singleLineHeight(for font: LoomFont) -> CGFloat {
-        let height = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        let height = LoomTextFont(font).lineHeight
         return height + floor(height * 0.12)
     }
 
-    private static func attributedLineWidth(_ line: CTLine) -> CGFloat {
-        CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-    }
-
-    private static func lastAttributedLine(_ text: NSAttributedString, typesetter: CTTypesetter,
+    private static func lastAttributedLine(_ text: NSAttributedString, shaper: LoomTextShaper,
                                            font: LoomFont, start: Int, maxWidth: CGFloat,
-                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool, source: CTLine?) {
-        let remaining = CFRange(location: start, length: text.length - start)
-        let original = CTTypesetterCreateLineWithOffset(typesetter, remaining, 0)
-        guard attributedLineWidth(original) >= maxWidth else { return (original, false, nil) }
+                                           truncation: LoomTextTruncation, useContextColor: Bool = false) -> (line: LoomTextLine, truncated: Bool, source: LoomTextLine?) {
+        let original = shaper.line(from: start, count: text.length - start, offset: 0)
+        guard original.trimmedWidth >= maxWidth else { return (original, false, nil) }
 
-        let colorIndex = min(text.length - 1, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(maxWidth))) - 1)
+        let colorIndex = min(text.length - 1, start + max(1, shaper.clusterCount(from: start, width: maxWidth)) - 1)
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
         let contextColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
         if let color = text.attribute(.foregroundColor, at: colorIndex, effectiveRange: nil) {
@@ -1212,60 +702,39 @@ public final class TextSystem: TextMeasurer {
             attributes[.foregroundColor] = LoomColor.black
         }
         attributes[TextBox.truncationTokenKey] = true
-        let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
-        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true, original)
-    }
-
-    private static func attributedTruncationInk(_ text: NSAttributedString, near index: Int) -> Int {
-        var ink: Int?
-        text.enumerateAttribute(TextBox.inkKey, in: NSRange(location: 0, length: index + 1), options: .reverse) { value, _, stop in
-            if let index = value as? Int {
-                ink = index
-                stop.pointee = true
-            }
-        }
-        if let ink { return ink }
-        let tail = NSRange(location: index + 1, length: text.length - index - 1)
-        text.enumerateAttribute(TextBox.inkKey, in: tail) { value, _, stop in
-            if let index = value as? Int {
-                ink = index
-                stop.pointee = true
-            }
-        }
-        return ink ?? 0
-    }
-
-    private static func attributedLineContainsRightToLeftRuns(_ line: CTLine) -> Bool {
-        (CTLineGetGlyphRuns(line) as! [CTRun]).contains { CTRunGetStatus($0).contains(.rightToLeft) }
+        let token = LoomTextShaper.line(NSAttributedString(string: "…", attributes: attributes))
+        return (original.truncated(to: maxWidth, truncation, token: token) ?? token, true, original)
     }
 
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
               let font = text.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont else { return nil }
 
-        let typesetter = CTTypesetterCreateWithAttributedString(text)
-        let lineHeight = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
+        let shaper = LoomTextShaper(text)
+        let mode: LoomTextTruncation = truncation == .start ? .start : (truncation == .middle ? .middle : .end)
+        let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
         var lines: [CTLine] = []
         var width: CGFloat = 0
         let string = text.string as NSString
         var index = 0
         while index < text.length {
-            let line: CTLine
+            let line: LoomTextLine
             if lines.count + 1 == lineLimit {
-                line = lastAttributedLine(text, typesetter: typesetter, font: font, start: index, maxWidth: maxWidth, truncation: truncation).line
+                line = lastAttributedLine(text, shaper: shaper, font: font, start: index, maxWidth: maxWidth, truncation: mode).line
                 index = text.length
             } else {
-                let suggested = CTTypesetterSuggestLineBreak(typesetter, index, Double(maxWidth))
+                let suggested = shaper.breakCount(from: index, width: maxWidth)
                 let count = suggested > 0 ? suggested : string.rangeOfComposedCharacterSequence(at: index).length
-                line = CTTypesetterCreateLineWithOffset(typesetter, CFRange(location: index, length: count), 100)
+                line = shaper.line(from: index, count: count, offset: 100)
                 index += count
             }
-            width = max(width, ceil(attributedLineWidth(line)))
-            lines.append(line)
+            width = max(width, ceil(line.trimmedWidth))
+            lines.append(line.ct)
         }
 
-        let origins = lines.enumerated().map { index, line in
+        let origins = lines.enumerated().map { index, ct in
+            let line = LoomTextLine(ct)
             let flush: Double
             switch alignment {
             case .leading:
@@ -1275,12 +744,10 @@ public final class TextSystem: TextMeasurer {
             case .trailing:
                 flush = 1
             case .natural, .naturalTrailing:
-                let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-                let isRTL: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
-                let rightAligned = index + 1 == lineLimit ? attributedLineContainsRightToLeftRuns(line) : runs.first.map(isRTL) ?? false
+                let rightAligned = index + 1 == lineLimit ? line.containsRightToLeft : line.firstRunIsRightToLeft
                 flush = (rightAligned == (alignment == .natural)) ? 1 : 0
             }
-            let x = flush == 0 && alignment != .naturalTrailing ? 0 : CGFloat(CTLineGetPenOffsetForFlush(line, flush, Double(width)))
+            let x = flush == 0 && alignment != .naturalTrailing ? 0 : line.penOffset(flush: CGFloat(flush), width: width)
             return CGPoint(x: x, y: CGFloat(index) * (lineHeight + spacing) + lineHeight - spacing * 2)
         }
         let size = CGSize(width: width, height: CGFloat(lines.count) * (lineHeight + spacing))
@@ -1990,14 +1457,13 @@ public final class TextSystem: TextMeasurer {
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
-        let base: (LoomFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)
+        let base: (LoomFont, LoomTextAttributes, CGFloat, CGFloat)
         if let f = known {
             base = f
         } else {
             let font = theme.font(k.font)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true]
-            let lh = floor(CTFontGetAscent(font) + CTFontGetDescent(font))
-            base = (font, attrs, lh, floor(lh * 0.12))
+            let metrics = LoomTextFont(font)
+            base = (font, LoomTextAttributes(font: font), metrics.lineHeight, metrics.spacing)
             lock.lock()
             if g == nil || g == generation { fonts[k.font] = base }
             lock.unlock()
@@ -2005,29 +1471,27 @@ public final class TextSystem: TextMeasurer {
         var attrs = base.1
         if usesNativeFont, k.lineLimit == 1, k.align == .start, !k.text.isEmpty,
            k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline {
-            let attributed = NSAttributedString(string: k.text, attributes: attrs)
-            let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            let truncation: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
-            let (line, truncated, truncationSource) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
-                                                                truncation: truncation, useContextColor: true)
-            let size = CGSize(width: ceil(TextSystem.attributedLineWidth(line)), height: base.2 + base.3)
-            let x = TextSystem.attributedLineContainsRightToLeftRuns(line) ? CGFloat(CTLineGetPenOffsetForFlush(line, 1, Double(size.width))) : 0
+            let attributed = LoomStyledText(k.text, attrs).ns
+            let (line, truncated, truncationSource) = TextSystem.lastAttributedLine(attributed, shaper: LoomTextShaper(attributed), font: base.0, start: 0, maxWidth: width,
+                                                                truncation: LoomTextTruncation(code: Int(k.truncation)), useContextColor: true)
+            let size = CGSize(width: ceil(line.trimmedWidth), height: base.2 + base.3)
+            let x = line.containsRightToLeft ? line.penOffset(flush: 1, width: size.width) : 0
             let baseline = CGPoint(x: x, y: base.2 - base.3 * 2)
-            let box = TextBox(key: k, width: truncated ? width : .greatestFiniteMagnitude, lines: [line],
+            let box = TextBox(key: k, width: truncated ? width : .greatestFiniteMagnitude, lines: [line.ct],
                               origins: [baseline], size: size, usesNativeFont: true)
             box.lineHeight = base.2
             box.string = k.text as NSString
             box.paletteIdentity = theme.identity
             box.truncated = truncated
-            box.truncationSource = truncationSource
+            box.truncationSource = truncationSource?.ct
             return box
         }
         if k.strike, k.legacyStrike {
-            attrs[LoomLegacyStrike.key] = LoomLegacyStrike.cap(base.0)
+            attrs.legacyStrike(base.0)
         } else if k.strike {
-            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            attrs.strike()
         }
-        if k.underline { attrs[TextBox.underlineKey] = true }
+        if k.underline { attrs.underline() }
         var parsedLinks: [(range: NSRange, target: String)] = []
         var parsedSpoilers: [NSRange] = []
         var parsedEmojis: [(range: NSRange, id: String)] = []
@@ -2038,9 +1502,9 @@ public final class TextSystem: TextMeasurer {
         var imageNames: [String] = []
         var hiddenBackground = false
         var quoteRanges: [(range: NSRange, quote: LoomQuote)] = []
-        var string: NSAttributedString
+        var string: LoomStyledText
         if case let .spans(parsed) = k.spans, parsed.isPlain, k.markdown.isEmpty {
-            string = NSAttributedString(string: parsed.string, attributes: attrs)
+            string = LoomStyledText(parsed.string, attrs)
         } else if !k.spans.isNull || k.markdown == LoomRichMarkdown.mode {
             let rich = !k.spans.isNull ? TextSystem.spanText(k.spans, markdown: k.markdown, boldInk: k.boldInk, linkWeight: k.linkWeight) : LoomRichMarkdown.parse(k.text)
             let built = richString(rich, k, attrs, base.0, theme: theme)
@@ -2061,53 +1525,50 @@ public final class TextSystem: TextMeasurer {
             quoteRanges = rich.quotes
         } else if !k.markdown.isEmpty, LoomMarkdown.needsParsing(k.text, bold: k.markdown != LoomMarkdown.linksOnly) {
             let md = LoomMarkdown.parse(k.text, bold: k.markdown != LoomMarkdown.linksOnly)
-            let rich = NSMutableAttributedString(string: md.string, attributes: attrs)
+            let rich = LoomStyledTextBuilder(md.string, attrs)
             if !md.bold.isEmpty {
                 var spec = k.font
                 spec.weight = k.markdown
                 let bold = theme.font(spec)
-                for r in md.bold { rich.addAttribute(.font, value: bold, range: r) }
+                for r in md.bold { rich.setFont(bold, in: r) }
             }
             if !k.linkWeight.isEmpty, !md.links.isEmpty {
                 var spec = k.font
                 spec.weight = k.linkWeight
                 let font = theme.font(spec)
-                for l in md.links { rich.addAttribute(.font, value: font, range: l.range) }
+                for l in md.links { rich.setFont(font, in: l.range) }
             }
             if !md.links.isEmpty || (k.boldInk != nil && !md.bold.isEmpty) {
-                let all = NSRange(location: 0, length: rich.length)
-                rich.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-                rich.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(k.ink, default: "text")) ?? NSColor.textColor, range: all)
-                rich.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
-                let link = NSColor(cgColor: theme.color(.token("link"), default: "accent")) ?? NSColor.linkColor
-                if let boldInk = k.boldInk, let color = NSColor(cgColor: theme.color(boldInk, default: "text")) {
+                rich.setBaseInk(TextSystem.ink(k.ink, "text", &inks), theme.color(k.ink, default: "text"))
+                if let boldInk = k.boldInk {
+                    let color = theme.color(boldInk, default: "text")
                     let index = TextSystem.ink(boldInk, "text", &inks)
-                    for r in md.bold {
-                        rich.addAttribute(.foregroundColor, value: color, range: r)
-                        rich.addAttribute(TextBox.inkKey, value: index, range: r)
-                    }
+                    for r in md.bold { rich.setInk(index, color, in: r) }
                 }
                 if !md.links.isEmpty {
+                    let color = theme.color(.token("link"), default: "accent")
                     let index = TextSystem.ink(.token("link"), "accent", &inks)
-                    for l in md.links {
-                        rich.addAttribute(.foregroundColor, value: link, range: l.range)
-                        rich.addAttribute(TextBox.inkKey, value: index, range: l.range)
-                    }
+                    for l in md.links { rich.setInk(index, color, in: l.range) }
                 }
             }
             parsedLinks = md.links
-            string = rich
+            string = rich.text
         } else {
-            string = NSAttributedString(string: k.text, attributes: attrs)
+            string = LoomStyledText(k.text, attrs)
         }
-        let strikes = !inks.isEmpty && (k.strike || string.length > 0 && TextSystem.hasStrike(string))
+        let strikes = !inks.isEmpty && (k.strike || string.length > 0 && string.hasStrike)
         var legacyStrikes: [LoomLegacyStrike] = []
-        if k.legacyStrike, string.length > 0 { (string, legacyStrikes) = LoomLegacyStrike.extract(string, base: base.0) }
+        if k.legacyStrike, string.length > 0 {
+            let extracted = LoomLegacyStrike.extract(string.ns, base: base.0)
+            string = LoomStyledText(extracted.0)
+            legacyStrikes = extracted.1
+        }
         let css = k.font.lineHeightBits != 0 ? k.font.lineHeight(pointSize: base.0.pointSize) : nil
         let lineHeight = css ?? base.2
         let spacing = css == nil ? base.3 : 0
         let cssBaseline: CGFloat = css.map { l in
-            let a = CTFontGetAscent(base.0), d = CTFontGetDescent(base.0)
+            let metrics = LoomTextFont(base.0)
+            let a = metrics.ascent, d = metrics.descent
             return (l - (a + d)) / 2 + a
         } ?? 0
         func baseline(_ k: Int) -> CGFloat {
@@ -2117,15 +1578,14 @@ public final class TextSystem: TextMeasurer {
         }
         let firstLineIndent = min(k.firstLineIndent, max(0, width - 1))
         if quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
-            let line = CTLineCreateWithAttributedString(string)
-            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let occupied = w + firstLineIndent
+            let line = LoomTextShaper.line(string)
+            let occupied = line.trimmedWidth + firstLineIndent
             if occupied <= width {
                 let free = ceil(occupied) - occupied
-                let trailing = k.align == .end || (k.naturalAlignment && TextSystem.attributedLineContainsRightToLeftRuns(line))
+                let trailing = k.align == .end || (k.naturalAlignment && line.containsRightToLeft)
                 let x = firstLineIndent + (k.align == .center ? free / 2 : (trailing ? free : 0))
                 let cacheWidth = firstLineIndent == k.firstLineIndent ? CGFloat.greatestFiniteMagnitude : width
-                let box = TextBox(key: k, width: cacheWidth, lines: [line], origins: [CGPoint(x: x, y: baseline(0))], size: CGSize(width: ceil(occupied), height: lineHeight + spacing), usesNativeFont: usesNativeFont)
+                let box = TextBox(key: k, width: cacheWidth, lines: [line.ct], origins: [CGPoint(x: x, y: baseline(0))], size: CGSize(width: ceil(occupied), height: lineHeight + spacing), usesNativeFont: usesNativeFont)
                 box.links = parsedLinks
                 box.spoilers = parsedSpoilers
                 box.emojis = parsedEmojis
@@ -2144,9 +1604,9 @@ public final class TextSystem: TextMeasurer {
                 return box
             }
         }
-        let typesetter = CTTypesetterCreateWithAttributedString(string)
+        let shaper = LoomTextShaper(string)
         let length = string.length
-        var lines: [CTLine] = []
+        var lines: [LoomNativeTextLine] = []
         var origins: [CGPoint] = []
         var truncated = false
         var truncationSource: CTLine?
@@ -2154,10 +1614,10 @@ public final class TextSystem: TextMeasurer {
         var maxW: CGFloat = 0
         var y: CGFloat = 0
         let limit = k.lineLimit > 0 ? k.lineLimit : (k.truncates ? 1 : Int.max)
-        let breakWidth = k.truncation == TextKey.balance && limit == Int.max ? TextSystem.balancedWidth(typesetter, length: length, width: width) : width
+        let breakWidth = k.truncation == TextKey.balance && limit == Int.max ? TextSystem.balancedWidth(shaper, length: length, width: width) : width
         var quoteBoxes: [TextQuote] = []
         if !quoteRanges.isEmpty {
-            let q = TextSystem.quotedLines(typesetter, length: length, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), attrs: attrs)
+            let q = TextSystem.quotedLines(shaper, length: length, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), ellipsis: attrs)
             lines = q.lines
             origins = q.origins
             maxW = q.width
@@ -2172,35 +1632,33 @@ public final class TextSystem: TextMeasurer {
             while start < length {
                 let indent = lines.isEmpty ? firstLineIndent : 0
                 let lineWidth = breakWidth - indent
-                var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(lineWidth))
+                var count = shaper.breakCount(from: start, width: lineWidth)
                 if count <= 0 { count = 1 }
-                var line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+                var line = shaper.line(from: start, count: count)
                 let isLast = lines.count + 1 == limit && start + count < length
                 if isLast {
-                    let rest = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: length - start))
+                    let rest = shaper.line(from: start, count: length - start)
                     var tokenAttributes = attrs
                     if usesNativeFont && (!inks.isEmpty || nativeTruncationInk != nil) {
                         let ink: Int
                         if let nativeTruncationInk {
                             ink = TextSystem.ink(nativeTruncationInk, "text", &inks)
                         } else {
-                            let cluster = max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(lineWidth)))
+                            let cluster = max(1, shaper.clusterCount(from: start, width: lineWidth))
                             let index = min(length - 1, start + cluster - 1)
-                            ink = TextSystem.attributedTruncationInk(string, near: index)
+                            ink = string.ink(near: index)
                         }
-                        tokenAttributes.removeValue(forKey: NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String))
-                        tokenAttributes[.foregroundColor] = NSColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
-                        tokenAttributes[TextBox.inkKey] = ink
+                        tokenAttributes.ink(ink, theme.color(inks[ink].ref, default: inks[ink].fallback))
                     }
-                    tokenAttributes[TextBox.truncationTokenKey] = true
-                    truncationSource = rest
-                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
-                    line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? line
+                    tokenAttributes.truncationToken()
+                    truncationSource = rest.ct
+                    let token = LoomTextShaper.line(LoomStyledText("\u{2026}", tokenAttributes))
+                    line = rest.truncated(to: lineWidth, LoomTextTruncation(code: Int(k.truncation)), token: token) ?? line
                     truncated = true
                 }
-                let w = min(width, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
+                let w = min(width, line.trimmedWidth)
                 maxW = max(maxW, min(width, w + indent))
-                lines.append(line)
+                lines.append(line.ct)
                 origins.append(CGPoint(x: indent, y: baseline(lines.count - 1)))
                 y += lineHeight + spacing
                 start += count
@@ -2211,8 +1669,9 @@ public final class TextSystem: TextMeasurer {
         let size = CGSize(width: ceil(maxW), height: y)
         if (k.align != .start || k.naturalAlignment), quoteBoxes.isEmpty {
             for i in 0..<lines.count {
-                if k.naturalAlignment && !TextSystem.attributedLineContainsRightToLeftRuns(lines[i]) { continue }
-                let w = CGFloat(CTLineGetTypographicBounds(lines[i], nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(lines[i]))
+                let line = LoomTextLine(lines[i])
+                if k.naturalAlignment && !line.containsRightToLeft { continue }
+                let w = line.trimmedWidth
                 let free = size.width - w - origins[i].x
                 origins[i].x += k.align == .center ? free / 2 : free
             }
@@ -2240,11 +1699,11 @@ public final class TextSystem: TextMeasurer {
         return box
     }
 
-    static func balancedWidth(_ typesetter: CTTypesetter, length: Int, width: CGFloat) -> CGFloat {
+    static func balancedWidth(_ shaper: LoomTextShaper, length: Int, width: CGFloat) -> CGFloat {
         func lines(_ w: CGFloat, stopAfter limit: Int) -> Int {
             var start = 0, n = 0
             while start < length && n <= limit {
-                start += max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(w)))
+                start += max(1, shaper.breakCount(from: start, width: w))
                 n += 1
             }
             return n
@@ -2306,29 +1765,15 @@ public final class TextSystem: TextMeasurer {
         return inks.count - 1
     }
 
-    static func hasStrike(_ string: NSAttributedString) -> Bool {
-        var found = false
-        string.enumerateAttribute(.strikethroughStyle, in: NSRange(location: 0, length: string.length), options: []) { value, _, stop in
-            if value != nil {
-                found = true
-                stop.pointee = true
-            }
-        }
-        return found
-    }
-
-    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: [NSAttributedString.Key: Any], _ baseFont: LoomFont, theme: LoomTheme) -> (string: NSAttributedString, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
-        let out = NSMutableAttributedString(string: rich.string, attributes: attrs)
-        let all = NSRange(location: 0, length: out.length)
+    private func richString(_ rich: LoomRichText, _ k: TextKey, _ attrs: LoomTextAttributes, _ baseFont: LoomFont, theme: LoomTheme) -> (string: LoomStyledText, backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)], backgroundInks: [ColorRef], inks: [TextInk], hiddenBackground: Bool) {
+        let out = LoomStyledTextBuilder(rich.string, attrs)
         var backgrounds: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat)] = []
         var backgroundInks: [ColorRef] = []
         var inks: [TextInk] = []
         var hiddenBackground = false
         let colored = rich.runs.contains { $0.color != nil || $0.link != nil || $0.emoji != nil || $0.image != nil }
         if colored {
-            out.removeAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), range: all)
-            out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(k.ink, default: "text")) ?? NSColor.textColor, range: all)
-            out.addAttribute(TextBox.inkKey, value: TextSystem.ink(k.ink, "text", &inks), range: all)
+            out.setBaseInk(TextSystem.ink(k.ink, "text", &inks), theme.color(k.ink, default: "text"))
         }
         for run in rich.runs where NSMaxRange(run.range) <= out.length {
             var font = baseFont
@@ -2346,42 +1791,36 @@ public final class TextSystem: TextMeasurer {
                 let d = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.italic))
                 font = NSFont(descriptor: d, size: font.pointSize) ?? font
             }
-            if font !== baseFont { out.addAttribute(.font, value: font, range: run.range) }
+            if font !== baseFont { out.setFont(font, in: run.range) }
             if let name = run.image {
-                out.addAttribute(.foregroundColor, value: LoomColor.clear, range: run.range)
-                out.removeAttribute(TextBox.inkKey, range: run.range)
+                out.hide(run.range)
                 if let image = theme.images?(name) {
-                    let placeholder = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(out.attributedSubstring(from: run.range)), nil, nil, nil)
-                    out.addAttribute(.kern, value: CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - CGFloat(placeholder), range: run.range)
+                    out.setKern(CGFloat(image.width) / theme.resolvedImageScale(fallback: scale) - out.width(of: run.range), in: run.range)
                 }
             } else if run.emoji != nil {
-                out.addAttribute(.foregroundColor, value: LoomColor.clear, range: run.range)
-                out.removeAttribute(TextBox.inkKey, range: run.range)
+                out.hide(run.range)
             } else if let c = run.color {
-                out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(c, default: "text")) ?? NSColor.textColor, range: run.range)
-                out.addAttribute(TextBox.inkKey, value: TextSystem.ink(c, "text", &inks), range: run.range)
+                out.setInk(TextSystem.ink(c, "text", &inks), theme.color(c, default: "text"), in: run.range)
             } else if run.link != nil {
-                out.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(.token("link"), default: "accent")) ?? NSColor.linkColor, range: run.range)
-                out.addAttribute(TextBox.inkKey, value: TextSystem.ink(.token("link"), "accent", &inks), range: run.range)
+                out.setInk(TextSystem.ink(.token("link"), "accent", &inks), theme.color(.token("link"), default: "accent"), in: run.range)
             }
-            if run.strike { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: run.range) }
-            if run.underline { out.addAttribute(TextBox.underlineKey, value: true, range: run.range) }
+            if run.strike { out.strike(run.range) }
+            if run.underline { out.underline(run.range) }
             if let bg = run.background, !bg.isLiteral, (theme.colorOrNil(bg)?.alpha ?? 0) == 0 { hiddenBackground = true }
             if let bg = run.background, let color = theme.colorOrNil(bg), color.alpha > 0 {
                 let pad = run.backgroundPadding.map { CGFloat($0) } ?? TextBox.codePad
-                backgrounds.append((run.range, color, CTFontGetAscent(font), CTFontGetDescent(font), run.badge, run.block, pad))
+                backgrounds.append((run.range, color, LoomTextFont(font).ascent, LoomTextFont(font).descent, run.badge, run.block, pad))
                 backgroundInks.append(bg)
                 if run.badge || run.block || pad == 0 { continue }
                 let last = NSRange(location: NSMaxRange(run.range) - 1, length: 1)
-                out.addAttribute(.kern, value: pad, range: last)
+                out.setKern(pad, in: last)
                 if run.location > 0 {
                     let before = NSRange(location: run.location - 1, length: 1)
-                    let k0 = (out.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat) ?? 0
-                    out.addAttribute(.kern, value: k0 + pad, range: before)
+                    out.setKern(out.kern(at: before.location) + pad, in: before)
                 }
             }
         }
-        return (out, backgrounds, backgroundInks, inks, hiddenBackground)
+        return (out.text, backgrounds, backgroundInks, inks, hiddenBackground)
     }
 
     public func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {

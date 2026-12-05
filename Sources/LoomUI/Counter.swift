@@ -140,13 +140,13 @@ extension TextSystem {
         let whole = box(for: textKey(s.text))
         var offsets: [CGFloat] = []
         var advances: [CGFloat] = []
-        if let line = whole.lines.first {
+        if let line = whole.textLines.first {
             var u = 0
             for seg in segments {
-                let a = CGFloat(CTLineGetOffsetForStringIndex(line, u, nil))
+                let a = line.offset(at: u)
                 u += seg.text.utf16.count
                 offsets.append(a + whole.origins[0].x)
-                advances.append(CGFloat(CTLineGetOffsetForStringIndex(line, u, nil)) - a)
+                advances.append(line.offset(at: u) - a)
             }
         } else {
             var x: CGFloat = 0
@@ -155,7 +155,7 @@ extension TextSystem {
         let height = boxes.reduce(whole.size.height) { max($0, $1.size.height) }
         let baseline = whole.origins.first?.y ?? boxes.first?.origins.first?.y ?? 0
         let nsFont = cachedFont(font)
-        let c = CounterBox(key: key, segments: segments, boxes: boxes, offsets: offsets, advances: advances, size: CGSize(width: whole.size.width, height: height), baseline: baseline, mid: baseline - nsFont.capHeight / 2, morphHeight: nsFont.ascender - nsFont.descender)
+        let c = CounterBox(key: key, segments: segments, boxes: boxes, offsets: offsets, advances: advances, size: CGSize(width: whole.size.width, height: height), baseline: baseline, mid: baseline - LoomTextFont(nsFont).capHeight / 2, morphHeight: LoomTextFont(nsFont).ascent + LoomTextFont(nsFont).descent)
         e.textLayout = c
         return c
     }

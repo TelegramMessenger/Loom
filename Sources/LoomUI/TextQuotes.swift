@@ -15,7 +15,7 @@ extension TextSystem {
     static let quoteBar: CGFloat = 3
     static let quoteGap: CGFloat = 20
 
-    static func quotedLines(_ typesetter: CTTypesetter, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: [NSAttributedString.Key: Any]) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, rects: [(frame: CGRect, quote: Int)], source: CTLine?) {
+    static func quotedLines(_ shaper: LoomTextShaper, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, ellipsis: LoomTextAttributes) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, rects: [(frame: CGRect, quote: Int)], source: CTLine?) {
         func quote(at index: Int) -> Int? {
             guard length > 0 else { return nil }
             let p = min(index, length - 1)
@@ -58,26 +58,26 @@ extension TextSystem {
             if isLastAllowed && start < length && breakWidth > 0 && breakWidth.isFinite {
                 count = 1
             } else {
-                count = CTTypesetterSuggestLineBreak(typesetter, start, Double(breakWidth))
+                count = shaper.breakCount(from: start, width: breakWidth)
             }
             if isLastAllowed && count > 0 {
                 if first { first = false } else { height += spacing }
-                let original = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: length - start))
-                var measured = CGFloat(CTLineGetTypographicBounds(original, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(original))
+                let original = shaper.line(from: start, count: length - start)
+                var measured = original.trimmedWidth
                 var line = original
                 if measured >= width {
-                    var tokenAttributes = attrs
-                    tokenAttributes[TextBox.truncationTokenKey] = true
-                    source = original
-                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
-                    line = CTLineCreateTruncatedLine(original, Double(width), truncation == 1 ? .middle : (truncation == 2 ? .start : .end), token) ?? token
-                    measured = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+                    var tokenAttributes = ellipsis
+                    tokenAttributes.truncationToken()
+                    source = original.ct
+                    let token = LoomTextShaper.line(LoomStyledText("\u{2026}", tokenAttributes))
+                    line = original.truncated(to: width, LoomTextTruncation(code: truncation), token: token) ?? token
+                    measured = line.trimmedWidth
                     truncated = true
                 }
                 let lineWidth = ceil(measured)
                 height += lineHeight + spacing
                 maxW = max(maxW, lineWidth + additional)
-                lines.append(line)
+                lines.append(line.ct)
                 origins.append(CGPoint(x: offset, y: originY))
                 break
             }
@@ -86,15 +86,15 @@ extension TextSystem {
                 break
             }
             if first { first = false } else { height += spacing }
-            let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
-            let lineWidth = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
+            let line = shaper.line(from: start, count: count)
+            let lineWidth = ceil(line.trimmedWidth)
             height += lineHeight
             maxW = max(maxW, lineWidth + additional)
             if let qi = quote(in: NSRange(location: start, length: count)) {
                 let space = CGFloat(quotes[qi].quote.space) * 2
                 rects.append((CGRect(x: 0, y: originY - lineHeight, width: lineWidth + max(space + quoteGap, additional), height: lineHeight + space), qi))
             }
-            lines.append(line)
+            lines.append(line.ct)
             origins.append(CGPoint(x: offset, y: originY))
             start += count
             if let space = quotedSpace, start >= length || quote(at: start) == nil {

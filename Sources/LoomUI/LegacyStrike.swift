@@ -9,7 +9,7 @@ struct LoomLegacyStrike: Equatable {
     let color: CGColor?
 
     static func cap(_ font: LoomFont) -> NSNumber {
-        NSNumber(value: Double(CTFontGetCapHeight(font as CTFont)))
+        NSNumber(value: Double(LoomTextFont(font).capHeight))
     }
 
     static func extract(_ string: NSAttributedString, base: LoomFont) -> (NSAttributedString, [LoomLegacyStrike]) {
@@ -47,18 +47,17 @@ struct LoomLegacyStrike: Equatable {
 extension TextBox {
     func drawLegacyStrikes(color: CGColor, in ctx: CGContext) {
         let colors = inkColors
-        for (line, o) in zip(lines, origins) {
-            let r = CTLineGetStringRange(line)
-            let lineRange = NSRange(location: r.location, length: r.length)
+        for (line, o) in zip(textLines, origins) {
+            let lineRange = line.range
             for strike in legacyStrikes {
                 let range = NSIntersectionRange(strike.range, lineRange)
                 guard range.length > 0 else { continue }
-                let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
-                var upper = ceil(CTLineGetOffsetForStringIndex(line, min(NSMaxRange(range), NSMaxRange(lineRange)), nil))
+                let lower = floor(line.offset(at: range.location))
+                var upper = ceil(line.offset(at: min(NSMaxRange(range), NSMaxRange(lineRange))))
                 if lower > 0, upper == 0 {
-                    upper = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
+                    upper = ceil(line.width - line.trailingWhitespaceWidth)
                 }
-                if lower == 0, !NSLocationInRange(CTLineGetStringIndexForPosition(line, CGPoint(x: lower, y: 0)), range) { continue }
+                if lower == 0, !NSLocationInRange(line.index(at: CGPoint(x: lower, y: 0)), range) { continue }
                 let fill = strike.ink.flatMap { i in colors.flatMap { i < $0.count ? $0[i] : nil } } ?? strike.color ?? color
                 ctx.setFillColor(fill)
                 ctx.fill(CGRect(x: o.x + min(lower, upper), y: o.y - strike.cap / 2, width: abs(upper - lower), height: 1))

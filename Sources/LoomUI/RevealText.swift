@@ -18,6 +18,7 @@ final class LoomRevealMask: CAShapeLayer {
 
 extension TextBox {
     func revealPaths(_ counts: [Int], origin: CGPoint, bounds: CGRect) -> [CGPath] {
+        let lines = textLines
         var bands: [(range: NSRange, rect: CGRect)] = []
         var top: CGFloat = 0
         return counts.map { count in
@@ -25,9 +26,8 @@ extension TextBox {
             guard count > 0 else { return path }
             for i in lines.indices {
                 if i == bands.count {
-                    var descent: CGFloat = 0, leading: CGFloat = 0
-                    CTLineGetTypographicBounds(lines[i], nil, &descent, &leading)
-                    let bottom = i == lines.count - 1 ? max(bounds.height, top) : origin.y + origins[i].y + descent + max(2, leading)
+                    let m = lines[i].metrics
+                    let bottom = i == lines.count - 1 ? max(bounds.height, top) : origin.y + origins[i].y + m.descent + max(2, m.leading)
                     let rect = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
                     bands.append((lineRange(i), rect))
                     top = bottom
@@ -37,7 +37,7 @@ extension TextBox {
                     path.addRect(rect)
                 } else {
                     if count > range.location {
-                        let width = origin.x + origins[i].x + CTLineGetOffsetForStringIndex(lines[i], count, nil)
+                        let width = origin.x + origins[i].x + lines[i].offset(at: count)
                         path.addRect(CGRect(x: rect.origin.x, y: rect.origin.y, width: max(0, width), height: rect.height))
                     }
                     break

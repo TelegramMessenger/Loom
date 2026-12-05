@@ -1462,15 +1462,11 @@ final class ChartLayer: LoomLayer {
         ctx.strokePath()
 
         func drawText(_ s: String, font: LoomFont, color: CGColor, x: CGFloat, y: CGFloat) {
-            let attr = NSAttributedString(string: s, attributes: [
-                .font: font,
-                .foregroundColor: NSColor(cgColor: color) ?? NSColor.labelColor,
-            ])
-            let line = CTLineCreateWithAttributedString(attr)
+            let line = LoomTextLine(s, style: LoomTextStyle(font: font, ink: .color(color)))
             ctx.saveGState()
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(line, ctx)
+            CTLineDraw(line.ct, ctx)
             ctx.restoreGState()
         }
 

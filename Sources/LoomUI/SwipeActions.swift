@@ -339,7 +339,8 @@ struct LoomSwipeMetrics {
 
     static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: NSFont) -> LoomSwipeMetrics {
         let side = 50 * scale
-        let titleLineHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+        let title = LoomTextFont(titleFont)
+        let titleLineHeight = ceil(title.ascent + title.descent + title.leading)
         if height < side + 4 * scale + titleLineHeight || !hasVisualIcons {
             return LoomSwipeMetrics(scale: scale, shapeSize: CGSize(width: 60 * scale, height: 32 * scale), slotWidth: 70 * scale, titleWidth: 70 * scale, iconMaxSide: 24 * scale, cornerRadius: 16 * scale, expandedIconInset: 16 * scale, spacing: 10 * scale, edgeInset: 10 * scale)
         }
@@ -482,10 +483,10 @@ final class LoomSwipeButton {
 
     static func titleImage(_ text: String, font: NSFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
         let scale = max(1, scale)
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: color) ?? .black])
-        let line = CTLineCreateWithAttributedString(string)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let line = LoomTextLine(text, style: LoomTextStyle(font: font, ink: .color(color)))
+        let m = line.metrics
+        let ascent = m.ascent, descent = m.descent
+        let width = m.width
         let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
         let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
         guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
@@ -495,7 +496,7 @@ final class LoomSwipeButton {
         ctx.setShouldSmoothFonts(false)
         ctx.scaleBy(x: scale, y: scale)
         ctx.textPosition = CGPoint(x: 0, y: descent)
-        CTLineDraw(line, ctx)
+        CTLineDraw(line.ct, ctx)
         return (ctx.makeImage(), size)
     }
 }

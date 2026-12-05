@@ -208,8 +208,7 @@ public final class LoomTokenizedView: NSView {
     }
 
     static func lineHeight(_ font: NSFont) -> (height: CGFloat, baseline: CGFloat) {
-        let ctFont = font as CTFont
-        let lineHeight = floor(CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont))
+        let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
         return (lineHeight + spacing, floor(lineHeight - spacing * 2))
     }

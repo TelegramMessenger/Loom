@@ -4,14 +4,13 @@ import LoomCore
 
 extension TextBox {
     func lineFrame(_ i: Int) -> CGRect {
-        let line = lines[i]
-        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+        let line = textLines[i]
+        let w = line.width - line.trailingWhitespaceWidth
         return CGRect(x: origins[i].x, y: origins[i].y, width: ceil(w), height: lineHeight)
     }
 
     func lineRange(_ i: Int) -> NSRange {
-        let r = CTLineGetStringRange(lines[i])
-        return NSRange(location: r.location, length: r.length)
+        textLines[i].range
     }
 
     func findIndex(_ location: CGPoint) -> Int {
@@ -45,11 +44,10 @@ extension TextBox {
     func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false) -> Int {
         let i = findIndex(point)
         guard i != -1 else { return -1 }
-        let line = lines[i]
+        let line = textLines[i]
         let x = point.x - origins[i].x
-        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        guard width > x, !isBeforeNativeParagraphLeadingEdge(point, line: i, enabled: nativeParagraph) else { return -1 }
-        let index = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
+        guard line.width > x, !isBeforeNativeParagraphLeadingEdge(point, line: i, enabled: nativeParagraph) else { return -1 }
+        let index = line.index(at: CGPoint(x: x, y: 0))
         return index == string.length ? index - 1 : index
     }
 
@@ -57,17 +55,16 @@ extension TextBox {
         guard !links.isEmpty else { return nil }
         let i = findIndex(point)
         guard i >= 0, string.length > 0 else { return nil }
-        let line = lines[i]
+        let line = textLines[i]
         let origin = origins[i]
         let x = point.x - origin.x
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        guard x >= 0, x < width else { return nil }
-        let index = min(max(0, CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: point.y))), string.length - 1)
+        let m = line.metrics
+        guard x >= 0, x < m.width else { return nil }
+        let index = min(max(0, line.index(at: CGPoint(x: x, y: point.y))), string.length - 1)
         guard let link = links.first(where: { NSLocationInRange(index, $0.range) }) else { return nil }
-        let start = CTLineGetOffsetForStringIndex(line, link.range.location, nil)
-        let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(link.range), nil)
-        return (link.target, CGRect(x: start + origin.x, y: origin.y, width: end - start, height: ceil(ascent + ceil(descent) + leading)))
+        let start = line.offset(at: link.range.location)
+        let end = line.offset(at: NSMaxRange(link.range))
+        return (link.target, CGRect(x: start + origin.x, y: origin.y, width: end - start, height: ceil(m.ascent + ceil(m.descent) + m.leading)))
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
@@ -79,11 +76,11 @@ extension TextBox {
         let reversed = currentLine < startLine
         var i = startLine
         while reversed ? i >= currentLine : i <= currentLine {
-            let line = lines[i]
-            let r = lineRange(i)
+            let line = textLines[i]
+            let r = line.range
             let dx = hostDecoration?.selectionGeometry?.dragX(i) ?? origins[i].x
-            var startIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: start.x - dx, y: start.y))
-            var endIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: current.x - dx, y: current.y))
+            var startIndex = line.index(at: CGPoint(x: start.x - dx, y: start.y))
+            var endIndex = line.index(at: CGPoint(x: current.x - dx, y: current.y))
             if dif > 0 {
                 if i != currentLine { endIndex = r.location + r.length }
                 if i != startLine { startIndex = r.location }
@@ -175,22 +172,21 @@ extension TextBox {
         var rest = selection
         var rects: [CGRect] = []
         for i in 0..<lines.count {
-            let line = lines[i]
-            let r = lineRange(i)
+            let line = textLines[i]
+            let r = line.range
             guard NSIntersectionRange(r, rest).length > 0 else { continue }
             let begin = rest.location
             let length = min(r.location + r.length - begin, rest.length)
             rest.length -= length
             rest.location += length
             let end = min(begin + length, r.location + r.length)
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-            let startOffset = CTLineGetOffsetForStringIndex(line, begin, nil)
-            var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
+            let m = line.metrics
+            let startOffset = line.offset(at: begin)
+            var endOffset = line.offset(at: end)
             if begin < end {
                 var index = end - 1
                 while endOffset == 0 && index > 0 {
-                    endOffset = CTLineGetOffsetForStringIndex(line, index, nil)
+                    endOffset = line.offset(at: index)
                     index -= 1
                 }
             }
@@ -198,7 +194,7 @@ extension TextBox {
             rect.size.width = endOffset - startOffset
             rect.origin.x = origins[i].x + startOffset
             rect.origin.y = rect.minY - rect.height + rect.height * 0.12
-            rect.size.height += ceil(descent - leading)
+            rect.size.height += ceil(m.descent - m.leading)
             if let selectionX = hostDecoration?.selectionGeometry?.paintX {
                 rect.origin.x = selectionX(i, rect.origin)
             }
