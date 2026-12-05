@@ -24,10 +24,11 @@ extension LoomLayerScrollMotion {
 
     func trackpadGeometry(_ e: Element) -> ScrollRubberBandModel.Geometry {
         let far = Double(LoomLayerScrolling.unboundedEdge)
-        let maxY = Double(e.maxScrollOffset)
+        let minY = Double(e.extendedEdgeOffset(top: true))
+        let maxY = Double(e.extendedEdgeOffset(top: false))
         return ScrollRubberBandModel.Geometry(
-            minimumOffset: bounces(e, top: true) ? 0 : -far,
-            maximumOffset: bounces(e, top: false) ? maxY : maxY + far,
+            minimumOffset: e.edgeOpen(top: true) ? Double(e.scrollOffset.y - LoomTouchFlight.openEdgeDistance) : bounces(e, top: true) ? minY : minY - far,
+            maximumOffset: e.edgeOpen(top: false) ? Double(e.scrollOffset.y + LoomTouchFlight.openEdgeDistance) : bounces(e, top: false) ? maxY : maxY + far,
             clipHeight: Double(e.frame.height)
         )
     }
@@ -49,7 +50,7 @@ extension LoomLayerScrollMotion {
         guard trackpadDirty else { return }
         trackpadDirty = false
         guard let e = trackpadElement, e.rendered else { return }
-        synchronizeTrackpad(e)
+        synchronizeTrackpad(e, at: trackpadTimestamp)
     }
 
     private func alignTrackpad(with e: Element) {
@@ -61,12 +62,12 @@ extension LoomLayerScrollMotion {
     }
 
     private func clampedToStiffEdges(_ e: Element, _ y: CGFloat) -> CGFloat {
-        let lower: CGFloat = bounces(e, top: true) ? -.infinity : 0
-        let upper: CGFloat = bounces(e, top: false) ? .infinity : e.maxScrollOffset
+        let lower: CGFloat = e.edgeOpen(top: true) || bounces(e, top: true) ? -.infinity : e.extendedEdgeOffset(top: true)
+        let upper: CGFloat = e.edgeOpen(top: false) || bounces(e, top: false) ? .infinity : e.extendedEdgeOffset(top: false)
         return min(max(y, lower), upper)
     }
 
-    func synchronizeTrackpad(_ e: Element) {
+    func synchronizeTrackpad(_ e: Element, at time: CFTimeInterval = 0) {
         trackpadDirty = false
         guard trackpad != nil else { return }
         alignTrackpad(with: e)
@@ -74,34 +75,42 @@ extension LoomLayerScrollMotion {
         let origin = CGFloat(tick.canonicalOrigin)
         let clamped = clampedToStiffEdges(e, origin)
         if clamped != origin { trackpad?.moveCanonicalOrigin(to: Double(clamped)) }
-        move(e, to: clamped)
+        move(e, to: clamped, timestamp: time)
     }
 
-    func move(_ e: Element, to y: CGFloat) {
+    func move(_ e: Element, to y: CGFloat, timestamp: CFTimeInterval? = nil) {
         guard let view else { return }
         let before = e.scrollOffset.y
         guard y != before else { return }
         let maxY = e.maxScrollOffset
-        if before >= 0, before <= maxY, y >= 0, y <= maxY {
+        if e.hasOpenEdges || e.hasEdgeExtensions {
+            view.cancelPendingMinimalReveal()
+            if (e.renderObject as? ScrollLayer)?.programmaticScroll != nil, view.programmaticScrollYieldsToTouch(e) {
+                view.cancelScrollAnimation(in: e)
+            }
+            place(e, y)
+            e.retireEdgeSlack()
+        } else if before >= 0, before <= maxY, y >= 0, y <= maxY {
             view.scrollByUser(e, by: y - before)
         } else {
             place(e, y)
         }
+        if let timestamp, onUserScrollStep != nil { reportUserStep(e, delta: y - before, at: timestamp) }
         (e.renderObject as? ScrollLayer)?.flashIndicator()
     }
 
-    func releaseTrackpad(_ e: Element, _ s: State, ended: Bool) {
+    func releaseTrackpad(_ e: Element, _ s: State, ended: Bool, at time: CFTimeInterval) {
         guard trackpad != nil else {
             scheduleLiveEnd(s, e)
             return
         }
         alignTrackpad(with: e)
         guard let lift = trackpad?.lift() else { return }
-        move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)))
+        move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)), timestamp: time)
         let seed = CGFloat(lift.velocity)
         let outOfBounds = e.overscrollY != 0
         if seed != 0 || outOfBounds || ended, startPhysicsGlide(e, velocity: seed, completedRelease: ended) { return }
-        if outOfBounds { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
+        if outOfBounds { place(e, e.clampToDeclaredEdges(e.scrollOffset.y), force: true) }
         scheduleLiveEnd(s, e)
     }
 
@@ -142,6 +151,7 @@ extension LoomLayerScrollMotion {
         reportGlidePath(of: layer, e)
         glide.lastModel = model
         glide.lastMaxY = e.maxScrollOffset
+        glide.lastEdgeBounds = e.hasEdgeExtensions ? (e.extendedEdgeOffset(top: true), e.extendedEdgeOffset(top: false)) : nil
         glide.issued = false
         glide.plan = plan
         glide.pendingPlanKind = .release

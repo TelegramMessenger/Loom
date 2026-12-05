@@ -131,6 +131,7 @@ Chat-like scroll views open at the bottom, place short content at the bottom, an
 | streaming chat | a reply growing every few frames, typing rows, widgets that appear, resize and disappear, scroll-to-bottom overlapping updates, user pans, load-more at the top |
 | open at anchor | measurements and page loads around a held row |
 | anchored | keyed row witnesses with simultaneous data and inset changes, with and without inset compensation |
+| viewport motion | overlapping row targets, inset updates and pans |
 | elastic | drags past either edge with updates landing mid-gesture, also with hosted views that follow scrolling |
 | trace replay | recorded `loom-list-trace/1` traces in `Tests/Fixtures/` |
 
@@ -158,7 +159,7 @@ Nearby seeds share long stretches of operations, so when a run fails, count dist
 
 ## Host-anchored transactions
 
-Use `applyAnchored(in:anchor:insets:compensatesInsets:transition:update:)` to publish data and optional
+Use `applyAnchored(in:anchor:insets:compensatesInsets:transition:motion:insertedBlock:update:)` to publish data and optional
 content insets in one synchronous update. Styled content insets take precedence. The default
 `.automatic` anchor uses the normal witness and hold rules. A row anchor specifies a key and a
 distance inward from either inset edge. The selected row is realized and measured before render.
@@ -172,3 +173,40 @@ row animations. The animated transition uses the supplied duration and curve.
 
 The anchored harness stream changes row data and bottom insets together. Its invariant checks the
 chosen row's distance from the old or new inset edge to within 0.5 pt.
+
+### Viewport motion
+
+Pass a `LoomRowTarget` when placement depends on the row's measured height, the new viewport,
+or the row's native controls. The callback runs after measurement in each layout round. It can
+return a distance inward from the selected inset edge or land at a scroll edge. Landings and clamps
+use the declared edges including any slack or held displacement. A target that needs more room
+can add persistent or retiring slack to the existing allowance. Retiring slack shrinks once the
+model offset settles. The returned outcome reports a clamp, the kind of motion that started,
+and the generation of an installed track.
+
+Both anchored update overloads accept `motion:`. The destination is settled during layout and
+one additive position track carries the scroll content, its native mirror and the sticky-header
+counters. A host may supply a `LoomCurve` or build the corresponding Core Animation position
+track. A compensated inset update that changes the screen destination replaces a running track
+from its current position. A compensating data update that leaves the destination in place keeps
+the existing track when requested. `continuesUnderTouch` lets a drag move the settled content
+under that track. An animated anchor transition also uses a content track for displacement shared
+by the rows. Attachments whose solved position shifts with the insets carry their own correction
+on the same curve.
+
+A carousel policy compares the old presented and new settled windows, including its preload
+margin. Windows that share a row identity use the real travel distance. Disjoint windows start
+adjacent, with the outgoing strip parked in viewport space. Its layers, hosted controls and
+row-resource leases survive until the track ends. A surviving key can determine the entry edge.
+The policy's entry edge is the fallback. Eligible new rows can fade in on a mixed destination.
+
+### Inserted blocks
+
+Pass `LoomInsertedBlock` for a contiguous insertion at an edge. On an animated pass, each
+realized block row and its native controls begin one block height beyond their settled positions
+and slide in on the pass curve. The height includes each row's reserved space. The block can also
+fade in. Other rows follow the selected anchor, and attachment runs animate their own changes.
+A second block keeps the earlier block's remaining position and opacity tracks.
+
+The viewport-motion harness overlaps new row targets, data and inset passes, and user scrolling.
+It checks landing distance, position continuity at submission, and presentation at rest.

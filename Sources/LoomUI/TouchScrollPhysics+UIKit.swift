@@ -135,27 +135,48 @@ struct LoomTouchScrollDrag {
     private var rawStart: Double
     private var lastTranslation: Double = 0
     private var lastOffset: Double
+    private var openAnchor: CGFloat
+    private var minOpen: Bool
+    private var maxOpen: Bool
 
-    init(offset: CGFloat, maxY: CGFloat, height: CGFloat) {
-        let geometry = ScrollRubberBandModel.Geometry(minimumOffset: 0, maximumOffset: Double(maxY), clipHeight: Double(height))
-        band = ScrollRubberBandModel(geometry: geometry, hyperbolicCoefficient: ScrollRubberBandModel.touchHyperbolicCoefficient)
+    init(offset: CGFloat, maxY: CGFloat, height: CGFloat, minY: CGFloat = 0, minOpen: Bool = false, maxOpen: Bool = false,
+         bandCoefficient: Double = ScrollRubberBandModel.touchHyperbolicCoefficient) {
+        self.minOpen = minOpen
+        self.maxOpen = maxOpen
+        openAnchor = offset
+        let geometry = Self.geometry(minY: minY, maxY: maxY, height: height, anchor: offset, minOpen: minOpen, maxOpen: maxOpen)
+        band = ScrollRubberBandModel(geometry: geometry, hyperbolicCoefficient: bandCoefficient)
         lastOffset = Double(offset)
         rawStart = band.touchOffset(Double(offset), inverse: true)
     }
 
     mutating func move(translation: CGFloat, displayed: CGFloat, maxY: CGFloat, height: CGFloat,
-                       bounceTop: Bool, bounceBottom: Bool) -> CGFloat {
-        let geometry = ScrollRubberBandModel.Geometry(minimumOffset: 0, maximumOffset: Double(maxY), clipHeight: Double(height))
+                       bounceTop: Bool, bounceBottom: Bool, minY: CGFloat = 0, minOpen: Bool = false, maxOpen: Bool = false) -> CGFloat {
+        if self.minOpen != minOpen || self.maxOpen != maxOpen {
+            openAnchor = displayed
+            self.minOpen = minOpen
+            self.maxOpen = maxOpen
+        }
+        let geometry = Self.geometry(minY: minY, maxY: maxY, height: height, anchor: openAnchor, minOpen: minOpen, maxOpen: maxOpen)
         if band.geometry != geometry || Double(displayed) != lastOffset {
             band.geometry = geometry
             rawStart = band.touchOffset(Double(displayed), inverse: true) + lastTranslation
         }
         lastTranslation = Double(translation)
         let raw = rawStart - lastTranslation
-        let constrained = min(max(raw, bounceTop ? -.infinity : 0), bounceBottom ? .infinity : Double(maxY))
+        let lower = minOpen ? Double(openAnchor - LoomTouchFlight.openEdgeDistance) : bounceTop ? -.infinity : Double(minY)
+        let upper = maxOpen ? Double(openAnchor + LoomTouchFlight.openEdgeDistance) : bounceBottom ? .infinity : Double(maxY)
+        let constrained = min(max(raw, lower), upper)
         rawStart += constrained - raw
         lastOffset = band.touchOffset(constrained)
         return CGFloat(lastOffset)
+    }
+
+    private static func geometry(minY: CGFloat, maxY: CGFloat, height: CGFloat, anchor: CGFloat,
+                                 minOpen: Bool, maxOpen: Bool) -> ScrollRubberBandModel.Geometry {
+        ScrollRubberBandModel.Geometry(minimumOffset: Double(minOpen ? anchor - LoomTouchFlight.openEdgeDistance : minY),
+                                       maximumOffset: Double(maxOpen ? anchor + LoomTouchFlight.openEdgeDistance : maxY),
+                                       clipHeight: Double(height))
     }
 }
 

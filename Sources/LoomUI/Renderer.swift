@@ -276,8 +276,12 @@ final class Renderer {
     weak var selectionHolder: Element?
     private var cullBudget = 0
     var scrolls: [ObjectIdentifier: Element] = [:]
+    #if os(iOS)
+    private var scrollsChanged = false
+    #endif
     var attachmentsActive = false
     var attachmentScrolls: Set<ObjectIdentifier> = []
+    var activeAttachmentPassTracks = 0
     private var attachmentRoot: Element?
     var prefersSharedTextRasters = false
     weak var images: LoomImageSource?
@@ -535,9 +539,24 @@ final class Renderer {
     func setScroll(_ id: ObjectIdentifier, _ e: Element?) {
         var all: [ObjectIdentifier: Element] = [:]
         swap(&all, &scrolls)
+        #if os(iOS)
+        let previous: Element?
+        if let e { previous = all.updateValue(e, forKey: id) }
+        else { previous = all.removeValue(forKey: id) }
+        if previous !== e { scrollsChanged = true }
+        #else
         all[id] = e
+        #endif
         swap(&all, &scrolls)
     }
+
+    #if os(iOS)
+    private func refreshIndirectScrollTypesIfNeeded() {
+        guard scrollsChanged else { return }
+        scrollsChanged = false
+        (hostView as? LoomView)?.refreshIndirectScrollTypes()
+    }
+    #endif
 
     private func takePooled(_ id: ObjectIdentifier) -> LoomLayer? {
         var all: [ObjectIdentifier: [LoomLayer]] = [:]
@@ -913,12 +932,25 @@ final class Renderer {
         }
     }
 
-    func parkScrollWindowRows(_ rows: [Element], source: CALayer, in band: CALayer) {
+    func parkScrollWindowRows(_ rows: [Element], source: CALayer, in band: CALayer, viewport: CALayer? = nil, shown: CGFloat = 0) {
         func park(_ element: Element, underParkedLayer: Bool) {
+            if viewport != nil, attachmentsActive, element.attachmentSpec != nil { return }
             var parked = underParkedLayer
             if let layer = element.renderObject as? LoomLayer {
-                if !parked, let parent = layer.superlayer, Renderer.reaches(layer, source) {
-                    let position = source.convert(layer.presentation()?.position ?? layer.position, from: parent)
+                if !parked, source === band, Renderer.reaches(layer, source) {
+                    parked = true
+                } else if !parked, let parent = layer.superlayer, Renderer.reaches(layer, source) {
+                    let position: CGPoint
+                    if let viewport {
+                        if let presented = layer.presentation(), let from = presented.superlayer, let to = viewport.presentation() {
+                            position = from.convert(presented.position, to: to)
+                        } else {
+                            let local = source.convert(layer.position, from: parent)
+                            position = CGPoint(x: local.x + source.position.x, y: local.y - shown)
+                        }
+                    } else {
+                        position = source.convert(layer.presentation()?.position ?? layer.position, from: parent)
+                    }
                     for key in layer.animationKeys() ?? [] where (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath == "position" {
                         layer.removeAnimation(forKey: key)
                     }
@@ -1612,6 +1644,9 @@ final class Renderer {
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
         if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
+        #if os(iOS)
+        refreshIndirectScrollTypesIfNeeded()
+        #endif
     }
 
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
@@ -1777,6 +1812,9 @@ final class Renderer {
         if !revealShifts.isEmpty { revealShifts.removeAll() }
         if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
         initial = false
+        #if os(iOS)
+        refreshIndirectScrollTypesIfNeeded()
+        #endif
     }
 
     func renderMotion(_ changed: [Element], root element: Element) -> Bool {

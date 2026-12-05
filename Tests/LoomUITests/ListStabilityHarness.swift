@@ -247,16 +247,18 @@ final class ListStabilityHarness {
         }
     }
 
-    func snapshot() -> [Int: Shot] {
+    func snapshot(presentedOnly: Bool = false) -> [Int: Shot] {
         var out: [Int: Shot] = [:]
         guard let fe = list else { return out }
         let vp = viewport
         for row in fe.children {
             guard let id = id(of: row), let l = topLayer(row) else { continue }
+            let presented = l.presentation()
+            if presentedOnly, presented == nil { continue }
             let f = screenFrame(l)
             guard f.maxY > vp.minY + 0.5, f.minY < vp.maxY - 0.5 else { continue }
             guard f.height >= 0.5 else { continue }
-            let o = (l.presentation() ?? l).opacity
+            let o = (presented ?? l).opacity
             out[id] = Shot(y: f.minY, maxY: f.maxY, opacity: o, z: l.zPosition)
         }
         return out
@@ -546,6 +548,74 @@ final class ListStabilityHarness {
                 fail("anchored stream step \(step): witness moved to \(after.maxY), expected \(expected)")
             }
             checks += 1
+        }
+    }
+
+    func viewportMotion(steps: Int) {
+        let curve = LoomCurve(kind: .timing("linear"), duration: 0.3, delay: 0)
+        let motion = LoomViewportMotion(curve: .curve(curve), duration: 0.3, keepsPlayingThroughUpdates: true,
+                                        continuesUnderTouch: true)
+        func shownRows() -> [Int: Shot] {
+            guard scrollLayer?.content.presentation() != nil else {
+                fail("viewport motion has no content presentation layer")
+                return [:]
+            }
+            return snapshot(presentedOnly: true)
+        }
+        for step in 0..<steps {
+            let indices = visibleIndexRange()
+            guard let index = indices.dropFirst(3 + step % 4).first else {
+                fail("viewport motion step \(step) lost its target")
+                return
+            }
+            let key = items[index].id
+            let target = LoomRowTarget(key: .int(key), edge: .top) { _ in .distance(24) }
+            func checkLanding() {
+                guard let frame = modelFrame(key), abs(frame.minY - viewport.minY - 24) <= Self.tolerance else {
+                    fail("viewport motion step \(step) misplaced target \(key)")
+                    return
+                }
+                checks += 1
+            }
+            func checkContinuous(_ before: [Int: Shot], during phase: String) {
+                let after = shownRows()
+                let shared = before.keys.filter { after[$0] != nil }
+                if shared.isEmpty { fail("viewport motion step \(step) has no surviving visible rows during \(phase)") }
+                for id in shared {
+                    guard let old = before[id], let new = after[id], abs(new.y - old.y) > Self.tolerance else { continue }
+                    fail("viewport motion step \(step) jumped row \(id) by \(new.y - old.y) during \(phase)")
+                }
+            }
+            let before = shownRows()
+            view.applyAnchored(in: scroll, target: target, motion: motion) {}
+            flushLayers()
+            checkContinuous(before, during: "target placement")
+            checkLanding()
+
+            t += 0.08
+            view.content.timeOffset = t
+            flushLayers()
+            view.scrollByUser(scroll, by: 8)
+            flushLayers()
+            let overlap = shownRows()
+            view.applyAnchored(in: scroll, target: target, insets: .init(top: 0, bottom: CGFloat(12 + step * 2)),
+                               motion: motion) {
+                items.append(FuzzItem(id: nextID, h: 40))
+                nextID += 1
+                view.runtime.set("items", value())
+            }
+            flushLayers()
+            checkContinuous(overlap, during: "target replacement")
+            checkLanding()
+            t += 0.4
+            view.content.timeOffset = t
+            prune(view.content)
+            flushLayers()
+            for (id, actual) in shownRows() {
+                if let model = modelFrame(id), abs(model.minY - actual.y) > Self.tolerance {
+                    fail("viewport motion step \(step) presented row \(id) missed its model at rest")
+                }
+            }
         }
     }
 

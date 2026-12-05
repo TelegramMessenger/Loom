@@ -2,6 +2,7 @@
 import LoomPlatform
 
 extension LoomMediaScrollContainer {
+    func hideCarouselFromAccessibility() { setAccessibilityChildren([]) }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: CGPoint) -> NSView? {
         let view = super.hitTest(point)

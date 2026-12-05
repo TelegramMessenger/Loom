@@ -87,17 +87,85 @@ final class HostAnchoredTouchTests: XCTestCase {
     func testUndeclaredNewestEdgeDoesNotStopFlight() throws {
         let (host, scroll, _) = try fixture()
         let view = host.view
-        view.scroll(scroll, toOffset: scroll.maxScrollOffset - 35, animated: false)
+        let edge = scroll.maxScrollOffset
+        view.scroll(scroll, toOffset: edge, animated: false)
         view.setDeclaredEdges(top: true, bottom: false, in: scroll)
         let time = CACurrentMediaTime()
         view.setGlideReplayClock { time }
         defer { view.setGlideReplayClock(nil) }
         let velocity = CGPoint(x: 0, y: -1400)
+        var projected: CGFloat?
+        view.targetForScrollRelease = { _, _, target in
+            projected = target
+            return edge + 75
+        }
         XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: .zero, timestamp: time, velocity: velocity))
         XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .ended, translation: .zero, timestamp: time, velocity: velocity))
         let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
-        XCTAssertGreaterThan(plan.rest, scroll.maxScrollOffset)
+        XCTAssertTrue(plan.maxOpen)
+        XCTAssertGreaterThan(try XCTUnwrap(projected), edge)
+        XCTAssertEqual(plan.rest, edge + 75, accuracy: 0.5)
         XCTAssertNil(plan.bounceTime)
+    }
+
+    @MainActor
+    func testDragCrossesBothOpenEdgesWithoutStretch() throws {
+        for top in [true, false] {
+            let (host, scroll, _) = try fixture()
+            let view = host.view
+            let edge = top ? 0 : scroll.maxScrollOffset
+            view.scroll(scroll, toOffset: edge, animated: false)
+            view.setDeclaredEdges(top: !top, bottom: top, in: scroll)
+            let time = CACurrentMediaTime()
+            XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: .zero, timestamp: time, velocity: .zero))
+            let translation: CGFloat = top ? 40 : -40
+            XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .changed, translation: CGPoint(x: 0, y: translation),
+                                                 timestamp: time + 0.01, velocity: .zero))
+            XCTAssertEqual(scroll.scrollOffset.y, edge - translation, accuracy: 0.5)
+            XCTAssertEqual(view.overscroll(of: scroll), 0)
+        }
+    }
+
+    @MainActor
+    func testDefaultTouchCatchesMotion() throws {
+        let (host, scroll, _) = try fixture()
+        let view = host.view
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(catchesMotionOnTouchDown: true) }
+        view.scroll(scroll, toOffset: 900, positionAnimation: { correction in
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.fromValue = NSValue(point: CGPoint(x: 0, y: correction))
+            animation.toValue = NSValue(point: .zero)
+            animation.duration = 0.5
+            return animation
+        })
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        XCTAssertNil(try XCTUnwrap(layer.programmaticScroll).viewport)
+        let point = CGPoint(x: 100, y: 100)
+        XCTAssertTrue(view.scrollForTouchDownCatch(at: point) === scroll)
+        let touch = LoomReplayedTouchContact(scroll: scroll, pointInWindow: view.convert(point, to: nil), timestamp: CACurrentMediaTime())
+        view.scrollPan.noteTouchDown(touch)
+        XCTAssertTrue(view.lastTouchCaughtMovingContent)
+        XCTAssertNil((scroll.renderObject as? ScrollLayer)?.programmaticScroll)
+        view.scrollPan.noteTouchUp(touch, scrolled: false)
+    }
+
+    @MainActor
+    func testMotionCanContinueUnderTouch() throws {
+        let (host, scroll, _) = try fixture()
+        let view = host.view
+        view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(catchesMotionOnTouchDown: true) }
+        let curve = LoomCurve(kind: .timing("linear"), duration: 0.5, delay: 0)
+        view.applyAnchored(in: scroll, anchor: .edge(.bottom),
+                           motion: LoomViewportMotion(curve: .curve(curve), duration: 0.5, continuesUnderTouch: true)) {}
+        XCTAssertTrue(view.viewportMotionInFlight(in: scroll))
+        let point = CGPoint(x: 100, y: 100)
+        XCTAssertNil(view.scrollForTouchDownCatch(at: point))
+        let touch = LoomReplayedTouchContact(scroll: scroll, pointInWindow: view.convert(point, to: nil), timestamp: CACurrentMediaTime())
+        view.scrollPan.noteTouchDown(touch)
+        XCTAssertFalse(view.lastTouchCaughtMovingContent)
+        XCTAssertTrue(view.replayTouchScroll(in: scroll, phase: .began, translation: .zero,
+                                             timestamp: touch.timestamp, velocity: .zero))
+        XCTAssertTrue(view.viewportMotionInFlight(in: scroll))
     }
 }
 #endif

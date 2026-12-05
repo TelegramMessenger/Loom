@@ -33,7 +33,8 @@ extension LoomView {
         let presented = old + layer.residualOffsetY()
         let distance = abs(presented - target)
         var far = !interruptsProgrammatic && distance > viewport
-        let settleMayNear = far && target >= maxY - 0.5 && distance <= 2 * viewport
+        let targetsBottom = target >= e.extendedEdgeOffset(top: false) - 0.5
+        let settleMayNear = far && targetsBottom && distance <= 2 * viewport
         if far && !settleMayNear {
             layer.cancelReveal()
             layer.dropResiduals()
@@ -63,11 +64,19 @@ extension LoomView {
         if !(a is CASpringAnimation) { a.timingFunction = timingFunction }
         if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.screenRate(of: window) ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
         layer.addResidual(a, from: from, to: target)
-        layer.navigate(bottom: target >= maxY - 0.5, target: e.scrollOffset.y, duration: duration, timing: timingFunction)
+        layer.navigate(bottom: targetsBottom, target: e.scrollOffset.y, duration: duration, timing: timingFunction)
     }
 
     public func visualScrollOffset(of e: Element) -> CGPoint {
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollOffset }
+        if let motion = layer.programmaticScroll, motion.viewport != nil {
+            let position = layer.content.position
+            guard layer.content.animation(forKey: LoomProgrammaticScroll.key) != nil else {
+                let shown = layer.content.presentation()?.position ?? position
+                return CGPoint(x: -shown.x, y: -shown.y)
+            }
+            return CGPoint(x: -position.x, y: -position.y - motion.correction(on: layer.content) + layer.residualOffsetY())
+        }
         if let position = layer.content.presentation()?.position {
             return CGPoint(x: -position.x, y: -position.y)
         }

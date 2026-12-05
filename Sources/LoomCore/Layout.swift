@@ -244,6 +244,25 @@ public final class LayoutEngine {
         !e.needsLayout && !e.subtreeNeedsLayout && e.frame == frame && e.storedStyle.layoutBox == nil
     }
 
+    private func finishExtendedScrollLayout(_ e: Element, size: CGSize, finiteViewport: Bool, anchorsBottom: Bool) {
+        let offset = e.scrollOffset.y
+        let oldBottom = e.extendedEdgeOffset(top: false)
+        let over = e.elasticOffsets ? offset - e.clampToDeclaredEdges(offset) : 0
+        e.contentSize = size
+        let bottom = e.extendedEdgeOffset(top: false)
+        if over < 0 {
+            e.scrollOffset.y = offset
+        } else if over > 0 {
+            e.scrollOffset.y = bottom + (offset - oldBottom)
+        } else if e.sticksToBottom && finiteViewport {
+            e.scrollOffset.y = bottom
+        } else {
+            e.scrollOffset.y = e.clampToDeclaredEdges(offset)
+            if anchorsBottom && e.scrollOffset.y >= bottom - 0.5 { e.sticksToBottom = true }
+        }
+        e.retireEdgeSlack()
+    }
+
     public func place(_ e: Element, _ frame: CGRect) {
         let frame = e.storedStyle.margin.map { m in CGRect(x: frame.minX + m.leading, y: frame.minY + m.top, width: max(0, frame.width - m.horizontal), height: max(0, frame.height - m.vertical)) } ?? frame
         if e.frame != frame {
@@ -434,7 +453,10 @@ public final class LayoutEngine {
                 y += h
                 w = max(w, cs.width)
             }
-            if place {
+            if place, e.hasEdgeExtensions {
+                finishExtendedScrollLayout(e, size: CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical),
+                                           finiteViewport: inner.height.isFinite, anchorsBottom: bottom)
+            } else if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
                 let over: CGFloat
                 if e.elasticOffsets {

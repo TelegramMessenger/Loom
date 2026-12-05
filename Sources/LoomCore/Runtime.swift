@@ -17,6 +17,27 @@ public struct Dirty: OptionSet {
     public static let unpainted: Dirty = [.opacity, .transform, .moved]
 }
 
+public struct LoomEdgeSlack: Equatable {
+    public var persistent: CGFloat
+    public var retiring: CGFloat
+
+    public init(persistent: CGFloat = 0, retiring: CGFloat = 0) {
+        self.persistent = persistent
+        self.retiring = retiring
+    }
+}
+
+struct ScrollEdgeExtensions {
+    var top = LoomEdgeSlack()
+    var bottom = LoomEdgeSlack()
+    var topDisplacement: CGFloat = 0
+    var bottomDisplacement: CGFloat = 0
+
+    var isEmpty: Bool {
+        top == LoomEdgeSlack() && bottom == LoomEdgeSlack() && topDisplacement == 0 && bottomDisplacement == 0
+    }
+}
+
 final class ScrollState {
     func setRowHeight(_ i: Int, _ h: CGFloat) {
         var list: [CGFloat] = []
@@ -82,6 +103,8 @@ final class ScrollState {
     var openEdges = false
     var openTop = false
     var openBottom = false
+    var edgeExtensions: ScrollEdgeExtensions?
+    var keepsRetiringEdgeSlack = false
     var contentLead: CGFloat = 0
     var elastic = false
     var resizeDeferred = false
@@ -189,6 +212,62 @@ public final class Element {
     }
 
     package var hasOpenEdges: Bool { scroll?.openEdges == true }
+    package var hasEdgeExtensions: Bool { scroll?.edgeExtensions != nil }
+
+    package var edgeSlack: (top: LoomEdgeSlack, bottom: LoomEdgeSlack) {
+        guard let edges = scroll?.edgeExtensions else { return (LoomEdgeSlack(), LoomEdgeSlack()) }
+        return (edges.top, edges.bottom)
+    }
+
+    package func setEdgeSlack(_ top: LoomEdgeSlack, _ bottom: LoomEdgeSlack) {
+        func length(_ value: CGFloat) -> CGFloat { value.isFinite ? max(0, value) : 0 }
+        var edges = scroll?.edgeExtensions ?? ScrollEdgeExtensions()
+        edges.top = LoomEdgeSlack(persistent: length(top.persistent), retiring: length(top.retiring))
+        edges.bottom = LoomEdgeSlack(persistent: length(bottom.persistent), retiring: length(bottom.retiring))
+        setEdgeExtensions(edges)
+    }
+
+    private func setEdgeExtensions(_ edges: ScrollEdgeExtensions) {
+        if edges.isEmpty { scroll?.edgeExtensions = nil }
+        else { scrollState.edgeExtensions = edges }
+    }
+
+    package func edgeDisplacement(top: Bool) -> CGFloat {
+        guard !edgeOpen(top: top), let edges = scroll?.edgeExtensions else { return 0 }
+        return top ? edges.topDisplacement : edges.bottomDisplacement
+    }
+
+    package func setEdgeDisplacement(_ displacement: CGFloat, top: Bool) {
+        var edges = scroll?.edgeExtensions ?? ScrollEdgeExtensions()
+        if top { edges.topDisplacement = displacement }
+        else { edges.bottomDisplacement = displacement }
+        setEdgeExtensions(edges)
+    }
+
+    package func extendedEdgeOffset(top: Bool) -> CGFloat {
+        let natural = top ? 0 : maxScrollOffset
+        guard let edges = scroll?.edgeExtensions, !edgeOpen(top: top) else { return natural }
+        let slack = top ? edges.top : edges.bottom
+        let displacement = top ? edges.topDisplacement : edges.bottomDisplacement
+        let extensionLength = displacement + slack.persistent + slack.retiring
+        return top ? max(-extensionLength, -.greatestFiniteMagnitude) : min(natural + extensionLength, .greatestFiniteMagnitude)
+    }
+
+    package func keepRetiringEdgeSlack(_ keep: Bool) {
+        scroll?.keepsRetiringEdgeSlack = keep
+    }
+
+    package func retireEdgeSlack() {
+        guard let state = scroll, !state.keepsRetiringEdgeSlack, var edges = state.edgeExtensions,
+              edges.top.retiring != 0 || edges.bottom.retiring != 0 else { return }
+        if !edgeOpen(top: true) {
+            edges.top.retiring = min(edges.top.retiring, max(0, -state.scrollOffset.y - edges.topDisplacement - edges.top.persistent))
+        }
+        if !edgeOpen(top: false) {
+            edges.bottom.retiring = min(edges.bottom.retiring, max(0, state.scrollOffset.y - maxScrollOffset - edges.bottomDisplacement - edges.bottom.persistent))
+        }
+        setEdgeExtensions(edges)
+    }
 
     package func edgeOpen(top: Bool) -> Bool {
         guard let scroll, scroll.openEdges else { return false }
@@ -209,9 +288,9 @@ public final class Element {
     }
 
     package func clampToDeclaredEdges(_ offset: CGFloat) -> CGFloat {
-        guard hasOpenEdges else { return min(max(0, offset), maxScrollOffset) }
-        let lower: CGFloat = edgeOpen(top: true) ? -.infinity : 0
-        let upper: CGFloat = edgeOpen(top: false) ? .infinity : maxScrollOffset
+        guard hasOpenEdges || hasEdgeExtensions else { return min(max(0, offset), maxScrollOffset) }
+        let lower: CGFloat = edgeOpen(top: true) ? -.infinity : extendedEdgeOffset(top: true)
+        let upper: CGFloat = edgeOpen(top: false) ? .infinity : extendedEdgeOffset(top: false)
         return min(max(lower, offset), upper)
     }
 
@@ -4155,6 +4234,22 @@ public final class LoomRuntime {
     public func rowKey(of row: Element) -> Value? {
         guard let fe = row.parent, fe.isLazy, row.scope.count >= 2 else { return nil }
         return rowKey(nodes[Int(fe.node)], scope: row.scope, item: row.scope[row.scope.count - 2])
+    }
+
+    package func committedLazyRowKeys(of list: Element) -> [Value]? {
+        guard let rows = list.lazyRows, lazyLists.contains(where: { $0 === list }) else { return nil }
+        let node = nodes[Int(list.node)]
+        if case let .expr(key) = node.prop(.key), exprs[Int(key)].deps.intersects(changedSlots) { return nil }
+        let items = forEachItems(list, node: node)
+        guard rows.count == items.count else { return nil }
+        var locals = rowLocals(list, node: node, item: .null, index: 0)
+        let itemSlot = Int(node.locals)
+        return items.enumerated().map { index, item in
+            if let row = rows[index] { return row.key }
+            locals[itemSlot] = item
+            locals[itemSlot + 1] = .int(index)
+            return rowKey(node, locals: locals, item: item)
+        }
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {

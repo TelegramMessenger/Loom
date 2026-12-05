@@ -19,12 +19,13 @@ struct LoomTouchFlight {
 
     init(at time: TimeInterval, from offset: CGFloat, velocity: CGFloat, rate: CGFloat, vScale: CGFloat,
          maxY: CGFloat, bounceTop: Bool, bounceBottom: Bool, frames: LoomGlideFrames, target: CGFloat? = nil,
-         scrollStart: TimeInterval? = nil, minOpen: Bool = false, maxOpen: Bool = false) {
+         scrollStart: TimeInterval? = nil, minOpen: Bool = false, maxOpen: Bool = false, minY: CGFloat = 0,
+         scale: CGFloat = 1) {
         self.rate = rate
         self.vScale = vScale
         self.target = target
         self.scrollStart = scrollStart
-        let low = minOpen ? offset - Self.openEdgeDistance : 0
+        let low = minOpen ? offset - Self.openEdgeDistance : minY
         let high = maxOpen ? offset + Self.openEdgeDistance : maxY
         let origin = offset < low && !bounceTop ? low : offset > high && !bounceBottom ? high : offset
         let distance = target.map { $0 - origin }
@@ -55,10 +56,15 @@ struct LoomTouchFlight {
             if origin < low || origin > high { edge = time }
             while true {
                 let next = frames.frame(nextIndex)
-                let result = decay.step(dtMs: (next - tick) * 1000)
-                if result.endedDeceleration && !result.settled && edge == nil { edge = tick }
+                let result = decay.step(dtMs: (frames.releaseRelative ? frames.period : next - tick) * 1000)
+                if result.endedDeceleration && !result.settled {
+                    if edge == nil { edge = frames.releaseRelative ? next : tick }
+                    if frames.releaseRelative { decay.vScale = 1 }
+                }
                 let arrival = decay.stopArrival.map { tick + $0.timeMs / 1000 } ?? next
-                points.append(Sample(time: arrival, offset: decay.offset, velocity: result.settled ? 0 : decay.velocity))
+                let rounded = frames.releaseRelative && decay.offset != low && decay.offset != high
+                let offset = rounded ? (decay.offset * scale).rounded(.toNearestOrEven) / scale : decay.offset
+                points.append(Sample(time: arrival, offset: offset, velocity: result.settled ? 0 : decay.velocity))
                 if result.settled { break }
                 tick = next
                 nextIndex += 1
@@ -108,14 +114,14 @@ struct LoomTouchFlight {
     }
 
     func translatedRemaining(by shift: CGFloat, at time: TimeInterval, maxY: CGFloat,
-                             minOpen: Bool = false, maxOpen: Bool = false) -> LoomTouchFlight? {
+                             minOpen: Bool = false, maxOpen: Bool = false, minY: CGFloat = 0) -> LoomTouchFlight? {
         guard bounceTime == nil, time >= first.time, time < last.time else { return nil }
         func translated(_ point: Sample) -> Sample {
             Sample(time: point.time, offset: point.offset + shift, velocity: point.velocity)
         }
         var remaining = [translated(sample(at: time))]
         remaining.append(contentsOf: samples.lazy.drop(while: { $0.time <= time }).map(translated))
-        guard remaining.allSatisfy({ (minOpen || $0.offset >= 0) && (maxOpen || $0.offset <= maxY) }) else { return nil }
+        guard remaining.allSatisfy({ (minOpen || $0.offset >= minY) && (maxOpen || $0.offset <= maxY) }) else { return nil }
         return LoomTouchFlight(continuing: self, samples: remaining, translatedBy: shift)
     }
 
@@ -145,7 +151,7 @@ struct LoomTouchDeceleration {
     let min: CGFloat
     let max: CGFloat
     let rate: CGFloat
-    let vScale: CGFloat
+    var vScale: CGFloat
     var bounceTop = true
     var bounceBottom = true
     var stopArrival: (timeMs: CGFloat, velocity: CGFloat)? = nil

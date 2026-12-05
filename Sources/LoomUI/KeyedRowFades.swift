@@ -44,11 +44,11 @@ final class LoomKeyedRowGhost {
         return space
     }
 
-    func adopt(_ child: CALayer, keepsRevealGeometry: Bool = false) {
+    func adopt(_ child: CALayer, keepsRevealGeometry: Bool = false, samplePresentation: Bool = true) {
         guard let parent = child.superlayer else { return }
         let space = space(for: parent)
         let presented = child.presentation()
-        let opacity = Self.sampleOpacity(child, at: clock)
+        let opacity = samplePresentation ? Self.sampleOpacity(child, at: clock) : child.opacity
         if !keepsRevealGeometry {
             let position = presented?.position ?? child.position
             let bounds = presented?.bounds ?? child.bounds
@@ -66,10 +66,10 @@ final class LoomKeyedRowGhost {
         space.addSublayer(child)
     }
 
-    func adopt(_ control: LoomNativeControl, in document: LoomMediaScrollContainer.Document?) -> Bool {
+    func adopt(_ control: LoomNativeControl, in document: LoomMediaScrollContainer.Document?, opacity: Float? = nil) -> Bool {
         let view = control.view
         guard let backing = view.backingLayer, let parent = backing.superlayer, !view.isHidden else { return false }
-        let opacity = Self.sampleOpacity(backing, at: clock)
+        let opacity = opacity ?? Self.sampleOpacity(backing, at: clock)
         let frame = backing.presentation()?.frame ?? backing.frame
         if let document, view.superview === document {
             let host: LoomPresentationHost
@@ -118,7 +118,7 @@ final class LoomKeyedRowGhost {
         host.setFrameOrigin(layer.position)
     }
 
-    func fade(completion: @escaping () -> Void) {
+    func fade(using projection: ((CALayer) -> Void)? = nil, completion: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [self] in
@@ -129,10 +129,14 @@ final class LoomKeyedRowGhost {
             nativeControls.removeAll()
         }
         for target in [layer, nativeHost?.backingLayer].compactMap({ $0 }) {
-            let fade = curve.animation(keyPath: "opacity", from: 1, to: 0)
-            fade.beginTime = target.convertTime(clock, from: nil)
             target.opacity = 0
-            target.add(fade, forKey: "retire")
+            if let projection {
+                projection(target)
+            } else {
+                let fade = curve.animation(keyPath: "opacity", from: 1, to: 0)
+                fade.beginTime = target.convertTime(clock, from: nil)
+                target.add(fade, forKey: "retire")
+            }
         }
         CATransaction.commit()
     }
@@ -143,8 +147,8 @@ final class LoomKeyedRowGhost {
         layer.add(fade, forKey: entranceKey)
     }
 
-    private static func sampleOpacity(_ layer: CALayer, at now: CFTimeInterval) -> Float {
-        if let entrance = layer.animation(forKey: entranceKey) {
+    static func sampleOpacity(_ layer: CALayer, at now: CFTimeInterval, key: String = entranceKey) -> Float {
+        if let entrance = layer.animation(forKey: key) {
             var elapsed = layer.convertTime(now, from: nil) - entrance.beginTime
             let animation: CAAnimation
             if let group = entrance as? CAAnimationGroup, let child = group.animations?.first {

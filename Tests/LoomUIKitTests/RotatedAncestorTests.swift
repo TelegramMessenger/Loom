@@ -10,19 +10,21 @@ final class RotatedAncestorTests: XCTestCase {
     private static let document = """
     state tapped = ""
     state leafHeight = 48
-    ScrollView {
-        VStack(spacing: 0) {
-            Rect().frame(width: 84, height: 48).fill("#ff0000").id("earlier")
-                .accessibilityLabel("Earlier").onTap { tapped = "earlier" }
-                .onMenu { emit("open") }
-            Rect().frame(width: 108, height: 62).fill("#0000ff").id("later")
-                .accessibilityLabel("Later").onTap { tapped = "later" }
+    ZStack(alignment: .topLeading) {
+        ScrollView {
             VStack(spacing: 0) {
-                Media("leaf").frame(width: 96, height: leafHeight).id("leaf")
-            }.background("#dddddd").pressScale(0.9).onTap {}.id("surface")
-            Rect().frame(width: 210, height: 1500)
-        }
-    }.frame(width: 260, height: 300).id("scroll")
+                Rect().frame(width: 84, height: 48).fill("#ff0000").id("earlier")
+                    .accessibilityLabel("Earlier").onTap { tapped = "earlier" }
+                    .onMenu { emit("open") }
+                Rect().frame(width: 108, height: 62).fill("#0000ff").id("later")
+                    .accessibilityLabel("Later").onTap { tapped = "later" }
+                VStack(spacing: 0) {
+                    Media("leaf").frame(width: 96, height: leafHeight).id("leaf")
+                }.background("#dddddd").pressScale(0.9).onTap {}.id("surface")
+                Rect().frame(width: 210, height: 1500)
+            }
+        }.frame(width: 260, height: 300).id("scroll")
+    }
     """
 
     @MainActor
@@ -40,7 +42,8 @@ final class RotatedAncestorTests: XCTestCase {
         }
     }
 
-    func testPanDownRevealsEarlierContent() throws {
+    @MainActor
+    func testPanDownRevealsEarlierContent() async throws {
         let fixture = try Fixture()
         let view = fixture.view
         let scroll = fixture.scroll
@@ -73,7 +76,8 @@ final class RotatedAncestorTests: XCTestCase {
         view.panned(pan)
     }
 
-    func testGlideKeyframesSignAndPresentedOffset() throws {
+    @MainActor
+    func testGlideKeyframesSignAndPresentedOffset() async throws {
         let fixture = try Fixture()
         let layer = try fixture.scrollLayer()
         let content = layer.content
@@ -140,7 +144,8 @@ final class RotatedAncestorTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "tapped")?.asString, "")
     }
 
-    func testHostedLeafWindowFrameEqualsElementFrame() throws {
+    @MainActor
+    func testHostedLeafWindowFrameEqualsElementFrame() async throws {
         let fixture = try Fixture()
         let view = fixture.view
         let scroll = fixture.scroll
@@ -215,7 +220,8 @@ final class RotatedAncestorTests: XCTestCase {
         XCTAssertTrue(leaf.view.transform.isIdentity)
     }
 
-    func testAttachmentWindowFrameParksAtScreenEdge() throws {
+    @MainActor
+    func testAttachmentWindowFrameParksAtScreenEdge() async throws {
         let fixture = try Fixture("""
         state rows = [0, 1, 2, 3, 4, 5, 6, 7]
         ZStack(alignment: .topLeading) {
@@ -252,7 +258,8 @@ final class RotatedAncestorTests: XCTestCase {
         }
     }
 
-    func testMenuSourceRectInWindowSpace() throws {
+    @MainActor
+    func testMenuSourceRectInWindowSpace() async throws {
         let fixture = try Fixture()
         let root = UIViewController()
         let ancestor = try XCTUnwrap(fixture.view.superview)
@@ -285,7 +292,8 @@ final class RotatedAncestorTests: XCTestCase {
         }
     }
 
-    func testAccessibilityFramesInViewSpace() throws {
+    @MainActor
+    func testAccessibilityFramesInViewSpace() async throws {
         let fixture = try Fixture()
         fixture.view.scroll(fixture.scroll, toOffset: 12, animated: false)
         let window = fixture.window
@@ -301,7 +309,8 @@ final class RotatedAncestorTests: XCTestCase {
         }
     }
 
-    func testDefaultRenderingMatchesUnrotatedHost() throws {
+    @MainActor
+    func testDefaultRenderingMatchesUnrotatedHost() async throws {
         let plain = try Fixture(rotated: false)
         let rotated = try Fixture()
         XCTAssertNil(plain.view.touchScrollConfiguration)
@@ -316,6 +325,261 @@ final class RotatedAncestorTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(plainImage.pngData()), try XCTUnwrap(rotatedImage.pngData()))
     }
 
+    @MainActor
+    func testCarouselExitStripCarriesHostedRowAndAttachmentDuringUserScroll() async throws {
+        let fixture = try motionFixture(bandEdge: .top)
+        let view = fixture.view
+        let scroll = fixture.scroll
+        view.applyAnchored(in: scroll, anchor: .edge(.top)) {}
+        let row = try fixture.hostedFrame("row2")
+        let band = try fixture.hostedFrame("band")
+        let before = [row, band].map { $0.frame(in: fixture.window) }
+        let viewport = fixture.windowFrame(of: scroll)
+        XCTAssertEqual(viewport.height, 300, accuracy: 0.5)
+        XCTAssertTrue(before.allSatisfy { viewport.intersects($0) })
+        try assertSample(in: fixture, [(row, before[0]), (band, before[1])])
+
+        let target = LoomRowTarget(key: .int(21), edge: .top) { _ in .distance(0) }
+        var correction: CGFloat = 0
+        let curve = LoomViewportCurve.animation { delta in
+            correction = delta
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.fromValue = NSValue(cgPoint: CGPoint(x: 0, y: delta))
+            animation.toValue = NSValue(cgPoint: .zero)
+            animation.timingFunction = CAMediaTimingFunction(name: .linear)
+            animation.duration = 1
+            return animation
+        }
+        let carousel = LoomCarouselPolicy(margin: 0, entry: .fromTop, fadesEnteringRows: true)
+        let motion = LoomViewportMotion(curve: curve, duration: 1, continuesUnderTouch: true, carousel: carousel)
+        let outcome = view.applyAnchored(in: scroll, target: target, motion: motion) {
+            fixture.setRows(20..<28)
+        }
+        XCTAssertEqual(outcome.motion, .carousel(fullReplace: true))
+        XCTAssertLessThan(correction, -viewport.height / 2)
+        let incoming = try fixture.hostedFrame("row21")
+        let destination = incoming.frame(in: fixture.window)
+        XCTAssertEqual(destination.minY, viewport.minY, accuracy: 0.5)
+        try withFrozenViewport(in: fixture) { start in
+            try assertSample(in: fixture, at: start, [
+                (row, before[0]), (band, before[1]), (incoming, destination.offsetBy(dx: 0, dy: correction)),
+            ])
+
+            for progress in [CGFloat(0.25), 0.5, 0.75] {
+                let travel = -correction * progress
+                let sample = start + Double(progress)
+                let exiting = [
+                    (row, before[0].offsetBy(dx: 0, dy: travel)),
+                    (band, before[1].offsetBy(dx: 0, dy: travel)),
+                ]
+                try assertSample(in: fixture, at: sample, exiting)
+                if progress == 0.5 {
+                    let offset = scroll.scrollOffset.y
+                    view.scrollByUser(scroll, by: 14)
+                    XCTAssertEqual(scroll.scrollOffset.y, offset + 14, accuracy: 0.5)
+                    XCTAssertTrue(view.viewportMotionInFlight(in: scroll))
+                    try assertSample(in: fixture, at: sample, exiting + [
+                        (incoming, destination.offsetBy(dx: 0, dy: correction * (1 - progress) - 14)),
+                    ])
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testInsertedBlockMovesHostedLeavesAndSurvivingAttachment() async throws {
+        let fixture = try motionFixture()
+        let view = fixture.view
+        let scroll = fixture.scroll
+        view.applyAnchored(in: scroll, anchor: .edge(.bottom), insets: LoomAnchoredInsets(top: 8, bottom: 12)) {}
+        let survivor = try fixture.hostedFrame("row7")
+        let band = try fixture.hostedFrame("band")
+        let survivorBefore = survivor.frame(in: fixture.window)
+        let bandBefore = band.frame(in: fixture.window)
+        let insetEdge = fixture.windowFrame(of: scroll).maxY - 12
+        XCTAssertEqual(survivorBefore.maxY, insetEdge, accuracy: 0.5)
+        XCTAssertEqual(bandBefore.maxY, insetEdge, accuracy: 0.5)
+        try assertSample(in: fixture, [(survivor, survivorBefore), (band, bandBefore)])
+
+        let block = LoomInsertedBlock(keys: [.int(8), .int(9)], edge: .bottom, fades: true)
+        view.applyAnchored(in: scroll, anchor: .edge(.bottom),
+                           transition: .animated(duration: 1, curve: Self.linearCurve), insertedBlock: block) {
+            fixture.setRows(0..<10)
+        }
+        let first = try fixture.hostedFrame("row8")
+        let last = try fixture.hostedFrame("row9")
+        let firstEnd = first.frame(in: fixture.window)
+        let lastEnd = last.frame(in: fixture.window)
+        let blockHeight = firstEnd.height + lastEnd.height
+        XCTAssertEqual(blockHeight, 112, accuracy: 0.5)
+        XCTAssertEqual(lastEnd.maxY, insetEdge, accuracy: 0.5)
+        XCTAssertEqual(firstEnd.maxY, lastEnd.minY, accuracy: 0.5)
+        try withFrozenViewport(in: fixture) { start in
+            for progress in [CGFloat(0), 0.25, 0.5, 0.75, 1] {
+                let remaining = blockHeight * (1 - progress)
+                try assertSample(in: fixture, at: start + Double(progress), [
+                    (first, firstEnd.offsetBy(dx: 0, dy: remaining)),
+                    (last, lastEnd.offsetBy(dx: 0, dy: remaining)),
+                    (survivor, survivorBefore.offsetBy(dx: 0, dy: -blockHeight * progress)),
+                    (band, bandBefore.offsetBy(dx: 0, dy: -blockHeight * progress)),
+                ])
+            }
+        }
+    }
+
+    @MainActor
+    func testHeldBottomEdgeMovesHostedRowAndAttachmentWithoutChangingInsets() async throws {
+        let fixture = try motionFixture()
+        let view = fixture.view
+        let scroll = fixture.scroll
+        let insets = LoomAnchoredInsets(top: 8, bottom: 12)
+        view.applyAnchored(in: scroll, anchor: .edge(.bottom), insets: insets) {}
+        let row = try fixture.hostedFrame("row7")
+        let band = try fixture.hostedFrame("band")
+        let rowBefore = row.frame(in: fixture.window)
+        let bandBefore = band.frame(in: fixture.window)
+        let offset = scroll.scrollOffset.y
+        let start = CACurrentMediaTime()
+        try withFrozenLayers([fixture.window.layer], at: start) {
+            view.holdEdge(.bottom, displacement: 36, movesContent: false, in: scroll)
+            XCTAssertEqual(view.edgeDisplacement(of: scroll, at: .bottom), 36, accuracy: 0.5)
+            XCTAssertEqual(scroll.scrollOffset.y, offset, accuracy: 0.5)
+            try assertSample(in: fixture, at: start, [(row, rowBefore), (band, bandBefore)])
+
+            view.holdEdge(.bottom, displacement: 0, movesContent: false, in: scroll)
+            view.holdEdge(.bottom, displacement: 36, movesContent: true, in: scroll)
+            XCTAssertEqual(scroll.scrollOffset.y, offset + 36, accuracy: 0.5)
+            XCTAssertEqual(scroll.contentInsetTop, insets.top, accuracy: 0.5)
+            XCTAssertEqual(scroll.contentInsetBottom, insets.bottom, accuracy: 0.5)
+            try assertSample(in: fixture, at: start, [
+                (row, rowBefore.offsetBy(dx: 0, dy: -36)),
+                (band, bandBefore.offsetBy(dx: 0, dy: -36)),
+            ])
+
+            view.holdEdge(.bottom, displacement: 0, movesContent: true, in: scroll)
+            XCTAssertEqual(scroll.scrollOffset.y, offset, accuracy: 0.5)
+            try assertSample(in: fixture, at: start, [(row, rowBefore), (band, bandBefore)])
+        }
+    }
+
+    @MainActor
+    func testInsetMotionMovesHostedWitnessAndParkedAttachmentOnTheirEdges() async throws {
+        let fixture = try motionFixture(floatingBand: true)
+        let view = fixture.view
+        let scroll = fixture.scroll
+        let anchor = LoomTransactionAnchor.row(key: .int(5), offsetFromInsetEdge: 20, edge: .bottom)
+        view.applyAnchored(in: scroll, anchor: anchor, insets: LoomAnchoredInsets(top: 8, bottom: 12)) {}
+        let viewport = fixture.windowFrame(of: scroll)
+        let row = try fixture.hostedFrame("row5")
+        let band = try fixture.hostedFrame("band")
+        let rowBefore = row.frame(in: fixture.window)
+        let bandBefore = band.frame(in: fixture.window)
+        XCTAssertEqual(rowBefore.maxY, viewport.maxY - 32, accuracy: 0.5)
+        XCTAssertEqual(bandBefore.maxY, viewport.maxY - 12, accuracy: 0.5)
+        XCTAssertEqual(view.attachmentState(id: .string("band"), in: scroll)?.parked, true)
+        try assertSample(in: fixture, [(row, rowBefore), (band, bandBefore)])
+
+        let motion = LoomViewportMotion(curve: .curve(Self.linearCurve), duration: 1)
+        view.applyAnchored(in: scroll, anchor: anchor, insets: LoomAnchoredInsets(top: 8, bottom: 84), motion: motion) {}
+        XCTAssertEqual(row.frame(in: fixture.window).maxY, viewport.maxY - 104, accuracy: 0.5)
+        XCTAssertEqual(band.frame(in: fixture.window).maxY, viewport.maxY - 84, accuracy: 0.5)
+        XCTAssertTrue(view.viewportMotionInFlight(in: scroll))
+        try withFrozenViewport(in: fixture) { start in
+            for progress in [CGFloat(0), 0.25, 0.5, 0.75, 1] {
+                try assertSample(in: fixture, at: start + Double(progress), [
+                    (row, rowBefore.offsetBy(dx: 0, dy: -72 * progress)),
+                    (band, bandBefore.offsetBy(dx: 0, dy: -72 * progress)),
+                ])
+            }
+        }
+    }
+
+    @MainActor
+    func testOmittedMotionAndBlockMatchPlainUpdateUnderRotation() async throws {
+        let plain = try motionFixture()
+        let anchored = try motionFixture()
+        plain.setRows(0..<10)
+        plain.view.updateNow()
+        anchored.view.applyAnchored(in: anchored.scroll, anchor: .automatic) {
+            anchored.setRows(0..<10)
+        }
+
+        XCTAssertEqual(anchored.scroll.scrollOffset.y, plain.scroll.scrollOffset.y, accuracy: 0.5)
+        XCTAssertFalse(anchored.view.viewportMotionInFlight(in: anchored.scroll))
+        assertFrame(try anchored.hostedFrame("row9").frame(in: anchored.window),
+                    try plain.hostedFrame("row9").frame(in: plain.window))
+        assertFrame(try anchored.hostedFrame("band").frame(in: anchored.window),
+                    try plain.hostedFrame("band").frame(in: plain.window))
+        XCTAssertEqual(try XCTUnwrap(anchored.snapshot().pngData()), try XCTUnwrap(plain.snapshot().pngData()))
+    }
+
+    private static let linearCurve = LoomCurve.timed(.named("linear"), duration: 1, delay: 0)
+
+    @MainActor
+    private func motionFixture(bandEdge: LoomScrollEdge = .bottom, floatingBand: Bool = false) throws -> Fixture {
+        let edge = bandEdge == .top ? "top" : "bottom"
+        let fixture = try Fixture("""
+        meta structuralAnimation = 0
+        state rows = [0, 1, 2, 3, 4, 5, 6, 7]
+        ZStack(alignment: .topLeading) {
+            ScrollView(anchor: .bottom) {
+                List(spacing: 0) {
+                    for row in rows key row {
+                        ZStack(alignment: .topLeading) {
+                            Media("row\\(row)").frame(width: 260, height: 56).id("row\\(row)")
+                            if row == 0 {
+                                Media("band").frame(width: 84, height: 24).id("band")
+                                    .attach(id: "band", through: 7, edge: .\(edge), floating: \(floatingBand))
+                            }
+                        }.frame(width: 260, height: 56).background("#dddddd")
+                    }
+                }
+            }.frame(width: 260, height: 300).id("scroll")
+        }
+        """)
+        fixture.view.mediaFollowsScroll = true
+        fixture.view.media = { _, _ in Leaf() }
+        fixture.view.updateNow()
+        return fixture
+    }
+
+    @MainActor
+    private func withFrozenViewport(in fixture: Fixture, _ sample: (CFTimeInterval) throws -> Void) throws {
+        let content = try fixture.scrollLayer().content
+        let track = try XCTUnwrap(content.animation(forKey: LoomProgrammaticScroll.key))
+        let start = content.convertTime(track.beginTime, to: nil)
+        let windowLayer = fixture.window.layer
+        let localStart = windowLayer.convertTime(start, from: nil)
+        try withFrozenLayers([windowLayer], at: start) { try sample(localStart) }
+    }
+
+    @MainActor
+    private func assertSample(in fixture: Fixture, at time: CFTimeInterval? = nil, _ frames: [(HostedFrame, CGRect)],
+                              file: StaticString = #filePath, line: UInt = #line) throws {
+        if let time {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fixture.window.layer.timeOffset = time
+            CATransaction.commit()
+        }
+        CATransaction.flush()
+        waitUntil({
+            frames.allSatisfy { frame, expected in
+                guard let row = presentedFrame(frame.layer, in: fixture.window),
+                      let native = presentedFrame(frame.native.layer, in: fixture.window) else { return false }
+                return abs(row.minY - expected.minY) <= 0.5 && abs(native.minY - expected.minY) <= 0.5
+            }
+        }, file: file, line: line)
+        for (frame, expected) in frames {
+            XCTAssertTrue(frame.native.window === fixture.window, file: file, line: line)
+            assertFrame(try XCTUnwrap(presentedFrame(frame.layer, in: fixture.window), file: file, line: line),
+                        expected, file: file, line: line)
+            assertFrame(try XCTUnwrap(presentedFrame(frame.native.layer, in: fixture.window), file: file, line: line),
+                        expected, file: file, line: line)
+        }
+    }
+
+    @MainActor
     private func startGlide(_ fixture: Fixture) -> CFTimeInterval {
         let view = fixture.view
         view.touchScrollConfiguration = { _ in LoomTouchScrollConfiguration(catchesMotionOnTouchDown: true) }
@@ -352,6 +616,7 @@ final class RotatedAncestorTests: XCTestCase {
         try body()
     }
 
+    @MainActor
     private func presentedFrame(_ layer: CALayer, in window: UIWindow) -> CGRect? {
         guard let shown = layer.presentation(), let target = window.layer.presentation() else { return nil }
         return shown.convert(shown.bounds, to: target)
@@ -364,6 +629,15 @@ final class RotatedAncestorTests: XCTestCase {
         XCTAssertEqual(actual.height, expected.height, accuracy: 0.5, file: file, line: line)
     }
 
+    private struct HostedFrame {
+        let layer: CALayer
+        let native: UIView
+
+        @MainActor
+        func frame(in window: UIWindow) -> CGRect { layer.convert(layer.bounds, to: window.layer) }
+    }
+
+    @MainActor
     private struct Fixture {
         static let origin = CGPoint(x: 19, y: 27)
         static let halfTurn = CGAffineTransform(scaleX: -1, y: -1)
@@ -395,6 +669,14 @@ final class RotatedAncestorTests: XCTestCase {
 
         func scrollLayer() throws -> ScrollLayer { try XCTUnwrap(scroll.renderObject as? ScrollLayer) }
 
+        func setRows(_ rows: Range<Int>) { view.runtime.set("rows", .list(rows.map(Value.int))) }
+
+        func hostedFrame(_ id: String) throws -> HostedFrame {
+            let element = try element(id)
+            return HostedFrame(layer: try XCTUnwrap(element.renderObject as? CALayer),
+                               native: try XCTUnwrap(view.nativeView(for: element)))
+        }
+
         func windowFrame(of element: Element) -> CGRect {
             view.rect(of: element).offsetBy(dx: Self.origin.x, dy: Self.origin.y)
         }
@@ -425,11 +707,14 @@ final class RotatedAncestorTests: XCTestCase {
     }
 
     private final class Leaf: LoomNativeControl {
-        let view = UIView()
-        let inner = UIView()
+        let view: UIView
+        let inner: UIView
         var followsAncestorMotion: Bool { true }
 
+        @MainActor
         init() {
+            view = UIView()
+            inner = UIView()
             inner.bounds = CGRect(x: 0, y: 0, width: 20, height: 18)
             inner.center = CGPoint(x: 14, y: 12)
             inner.transform = Fixture.halfTurn

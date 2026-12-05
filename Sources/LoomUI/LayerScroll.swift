@@ -23,6 +23,7 @@ public enum LoomLayerScrolling {
 extension Element {
     var overscrollY: CGFloat {
         let y = scrollOffset.y
+        if hasEdgeExtensions { return y - clampToDeclaredEdges(y) }
         if y < 0, !edgeOpen(top: true) { return y }
         let maxY = maxScrollOffset
         return y > maxY && !edgeOpen(top: false) ? y - maxY : 0
@@ -59,6 +60,12 @@ final class LoomLayerScrollMotion {
     private(set) var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
     private weak var hovered: ScrollLayer?
     var pending: Pending?
+    var pendingWheelTimestamp: CFTimeInterval = 0
+    var onGlidePlanChanged: ((Element, LoomGlidePlanPath?) -> Void)?
+    var onUserScrollStep: ((Element, CGFloat, CFTimeInterval) -> Void)?
+    #if os(iOS)
+    var onTouchRelease: ((Element, LoomTouchReleaseReport) -> Void)?
+    #endif
     private(set) var tracking = false
     var gliding = false
     var lastInput: CFTimeInterval = 0
@@ -66,6 +73,7 @@ final class LoomLayerScrollMotion {
     var trackpad: ScrollTrackpadGestureModel?
     weak var trackpadElement: Element?
     var trackpadDirty = false
+    var trackpadTimestamp: CFTimeInterval = 0
     var scheduleLiveEndWork: (Double, DispatchWorkItem) -> Void = {
         DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
     }
@@ -103,7 +111,10 @@ final class LoomLayerScrollMotion {
         if absorbSystemMomentum(event) { return true }
         view?.stopBudgetedLayoutPrefetch(on: event)
         let gesture = event.hasPreciseScrollingDeltas && !event.phase.isEmpty
-        if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
+        if !gesture, glide.owned {
+            let usesExtendedBounds = glide.element.map { $0.hasOpenEdges || $0.hasEdgeExtensions } ?? false
+            stopGlide(touching: usesExtendedBounds, reason: "wheel")
+        }
         func step() -> Bool {
             gesture ? gestureStep(event, at: p, scrolling: target) : wheelStep(event, at: p, scrolling: target)
         }
@@ -132,21 +143,27 @@ final class LoomLayerScrollMotion {
             if let p = pending, p.element === e {
                 var queued = p.dy
                 if (queued < 0 && dy > 0) || (queued > 0 && dy < 0) {
-                    let maximum = e.maxScrollOffset
                     let residual = (e.renderObject as? ScrollLayer)?.residualOffsetY() ?? 0
-                    let offset = min(max(0, e.scrollOffset.y + residual), maximum)
-                    queued = min(max(queued, -offset), maximum - offset)
+                    if e.hasOpenEdges || e.hasEdgeExtensions {
+                        let offset = e.clampToDeclaredEdges(e.scrollOffset.y + residual)
+                        queued = e.clampToDeclaredEdges(offset + queued) - offset
+                    } else {
+                        let maximum = e.maxScrollOffset
+                        let offset = min(max(0, e.scrollOffset.y + residual), maximum)
+                        queued = min(max(queued, -offset), maximum - offset)
+                    }
                 }
                 pending?.dy = queued + dy
             } else {
                 flush()
                 pending = Pending(element: e, dy: dy)
             }
+            if onUserScrollStep != nil { pendingWheelTimestamp = event.timestamp }
             startFrames()
             return true
         }
         flushBlended()
-        if dy != 0 { scrollByWheel(dy, on: e) }
+        if dy != 0 { scrollByWheel(dy, on: e, at: event.timestamp) }
         return true
     }
 
@@ -158,8 +175,21 @@ final class LoomLayerScrollMotion {
             latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
         }
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
-        if (e.renderObject as? ScrollLayer)?.programmaticScroll != nil { view.cancelScrollAnimation(in: e) }
-        if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
+        if (e.renderObject as? ScrollLayer)?.programmaticScroll != nil, view.programmaticScrollYieldsToTouch(e) {
+            view.cancelScrollAnimation(in: e)
+        }
+        if glide.owned {
+            #if os(iOS)
+            if let contact = view.touchScrollPanSample, glide.element === e,
+               view.touchScrollConfiguration?(e)?.catchStop == .nextFrame {
+                catchTouchGlide(reason: "gesture phase=\(phase.rawValue)", at: contact.time)
+            } else {
+                stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)")
+            }
+            #else
+            stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)")
+            #endif
+        }
         let s = state(e)
         lastInput = CACurrentMediaTime()
         if touchGestureStep(e, s, phase: phase) { return true }
@@ -180,13 +210,14 @@ final class LoomLayerScrollMotion {
         let lifted = phase.contains(.ended) || phase.contains(.cancelled)
         if phase == .changed, view.canDeferToFrames, !stepsDirectly(gesture: true) {
             trackpadDirty = true
+            if onUserScrollStep != nil { trackpadTimestamp = event.timestamp }
             startFrames()
             return true
         }
-        synchronizeTrackpad(e)
+        synchronizeTrackpad(e, at: event.timestamp)
         if lifted {
             setTracking(false, e, s)
-            releaseTrackpad(e, s, ended: !phase.contains(.cancelled))
+            releaseTrackpad(e, s, ended: !phase.contains(.cancelled), at: event.timestamp)
         }
         if tracking || gliding, view.canDeferToFrames { startFrames() }
         return true
@@ -218,20 +249,38 @@ final class LoomLayerScrollMotion {
         guard let p = pending else { return }
         pending = nil
         guard let e = p.element, e.rendered, p.dy != 0 else { return }
-        scrollByWheel(p.dy, on: e)
+        scrollByWheel(p.dy, on: e, at: pendingWheelTimestamp)
     }
 
-    private func scrollByWheel(_ dy: CGFloat, on e: Element) {
+    private func scrollByWheel(_ dy: CGFloat, on e: Element, at time: CFTimeInterval) {
         guard let view else { return }
-        if e.overscrollY != 0 { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
-        view.scrollByUser(e, by: dy)
+        if e.overscrollY != 0 { place(e, e.clampToDeclaredEdges(e.scrollOffset.y), force: true) }
+        if e.hasOpenEdges || e.hasEdgeExtensions {
+            let before = e.scrollOffset.y
+            move(e, to: e.clampToDeclaredEdges(before + dy), timestamp: time)
+            if e.scrollOffset.y != before { return }
+        } else if onUserScrollStep != nil {
+            var origin = e.scrollOffset.y
+            if let layer = e.renderObject as? ScrollLayer, layer.hasResiduals || layer.revealFrom != nil || layer.glideTrack != nil {
+                origin = min(max(0, origin + layer.residualOffsetY()), e.maxScrollOffset)
+            }
+            let delta = min(max(0, origin + dy), e.maxScrollOffset) - origin
+            view.scrollByUser(e, by: dy)
+            reportUserStep(e, delta: delta, at: time)
+        } else {
+            view.scrollByUser(e, by: dy)
+        }
         (e.renderObject as? ScrollLayer)?.flashIndicator()
+    }
+
+    func reportUserStep(_ e: Element, delta: CGFloat, at time: CFTimeInterval) {
+        if delta != 0 { onUserScrollStep?(e, delta, time) }
     }
 
     func place(_ e: Element, _ y: CGFloat, force: Bool = false) {
         guard let view else { return }
-        let maxY = e.maxScrollOffset
-        if (y < 0 && !e.edgeOpen(top: true) || y > maxY && !e.edgeOpen(top: false)), !e.elasticOffsets { e.elasticOffsets = true }
+        let maxY = e.extendedEdgeOffset(top: false)
+        if (y < e.extendedEdgeOffset(top: true) && !e.edgeOpen(top: true) || y > maxY && !e.edgeOpen(top: false)), !e.elasticOffsets { e.elasticOffsets = true }
         guard y != e.scrollOffset.y || force else { return }
         view.releaseHeldPositionForNavigation(e)
         e.scrollOffset.y = y
@@ -400,7 +449,8 @@ final class LoomLayerScrollMotion {
     }
 
     func keyDown(_ event: LoomInputEvent) -> Bool {
-        guard let view, let e = view.layerScrollTarget(at: nil), e.maxScrollOffset > 0 else { return false }
+        guard let view, let e = view.layerScrollTarget(at: nil),
+              e.maxScrollOffset > 0 || e.hasOpenEdges || e.hasEdgeExtensions else { return false }
         let page = max(1, e.frame.height - 24)
         let y = e.scrollOffset.y
         let target: CGFloat
@@ -411,6 +461,14 @@ final class LoomLayerScrollMotion {
         case 119: target = e.maxScrollOffset
         case 49: target = event.modifierFlags.contains(.shift) ? y - page : y + page
         default: return false
+        }
+        if e.hasOpenEdges || e.hasEdgeExtensions {
+            let extendedTarget = e.clampToDeclaredEdges(target)
+            if extendedTarget < 0 || extendedTarget > e.maxScrollOffset {
+                if glide.owned { stopGlide(touching: true, reason: "key-scroll") }
+                move(e, to: extendedTarget)
+                return true
+            }
         }
         view.scroll(e, toOffset: target, animated: !event.isARepeat)
         (e.renderObject as? ScrollLayer)?.flashIndicator()
@@ -428,7 +486,10 @@ extension LoomView {
 
     func layerScrollTarget(at p: CGPoint?, bouncing: Bool = false) -> Element? {
         if let p {
-            if let e = hit(runtime.root, p, { $0.kind == .scroll && $0.contentSize.height > $0.frame.height })?.0 { return e }
+            if let e = hit(runtime.root, p, {
+                $0.kind == .scroll && ($0.contentSize.height > $0.frame.height || $0.hasOpenEdges ||
+                    $0.hasEdgeExtensions && $0.extendedEdgeOffset(top: false) > $0.extendedEdgeOffset(top: true))
+            })?.0 { return e }
             guard bouncing else { return nil }
             return hit(runtime.root, p, { $0.kind == .scroll && $0.style.elastic != .none })?.0
         }

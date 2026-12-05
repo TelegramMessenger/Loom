@@ -80,16 +80,17 @@ final class LoomAttachmentLayer: CALayer {
         for member in members.values { report(to: member, scale: scale) }
     }
 
-    func copyPositionTrack(to layer: CALayer) {
+    func copyPositionTrack(to layer: CALayer, sharesClock: Bool = false) {
         guard let animation = animation(forKey: Self.positionKey)?.copy() as? CAAnimation else {
             layer.removeAnimation(forKey: Self.positionKey)
             return
         }
-        animation.beginTime = layer.convertTime(convertTime(animation.beginTime, to: nil), from: nil)
+        animation.beginTime = sharesClock ? layer.convertTime(animation.beginTime, from: self)
+            : layer.convertTime(convertTime(animation.beginTime, to: nil), from: nil)
         layer.add(animation, forKey: Self.positionKey)
     }
 
-    func setPositionTrack(_ animation: CAKeyframeAnimation?, reference: CGFloat) {
+    func setPositionTrack(_ animation: CAKeyframeAnimation?, reference: CGFloat, sharesClock: Bool = false) {
         guard let solve else { return }
         place(at: solve.y(atOffset: reference))
         if let animation {
@@ -98,7 +99,9 @@ final class LoomAttachmentLayer: CALayer {
             removeAnimation(forKey: Self.positionKey)
         }
         for member in members.values {
-            if member.element != nil, let layer = member.control?.view.backingLayer { copyPositionTrack(to: layer) }
+            if member.element != nil, let layer = member.control?.view.backingLayer {
+                copyPositionTrack(to: layer, sharesClock: sharesClock)
+            }
         }
     }
 }
@@ -184,17 +187,7 @@ extension LoomView {
                 guard list.attachmentRows != nil, let (owner, top) = verticalListTop(list), owner === scroll,
                       let listElement = list.layoutParent else { continue }
                 let height = scroll.frame.height
-                var lo = scroll.scrollOffset.y - renderer.keepMargin
-                var hi = scroll.scrollOffset.y + height + renderer.keepMargin
-                if let reach = layer.glideAhead(at: scroll.scrollOffset.y) {
-                    lo = min(lo, reach.lowerBound)
-                    hi = max(hi, reach.upperBound + height)
-                }
-                if let trail = layer.activeTrail {
-                    lo = min(lo, trail.lowerBound)
-                    hi = max(hi, trail.upperBound + height)
-                }
-                let bands = attachmentBands(in: list, intersecting: (lo - top)...(hi - top))
+                let bands = attachmentBands(in: list, intersecting: attachmentRenderWindow(scroll, layer: layer, top: top))
                 let x = listElement.style.padding.leading + attachmentListX(listElement, in: scroll)
                 let width = max(0, listElement.frame.width - listElement.style.padding.horizontal)
                 for band in bands where !represented.contains(band.spec.id) {
@@ -230,6 +223,21 @@ extension LoomView {
             }
             layer.stepAttachments(at: scroll.scrollOffset.y)
         }
+    }
+
+    private func attachmentRenderWindow(_ scroll: Element, layer: ScrollLayer, top: CGFloat) -> ClosedRange<CGFloat> {
+        let height = scroll.frame.height
+        var lo = scroll.scrollOffset.y - renderer.keepMargin
+        var hi = scroll.scrollOffset.y + height + renderer.keepMargin
+        if let reach = layer.glideAhead(at: scroll.scrollOffset.y) {
+            lo = min(lo, reach.lowerBound)
+            hi = max(hi, reach.upperBound + height)
+        }
+        if let trail = layer.activeTrail {
+            lo = min(lo, trail.lowerBound)
+            hi = max(hi, trail.upperBound + height)
+        }
+        return (lo - top)...(hi - top)
     }
 
     private func attachmentListX(_ list: Element, in scroll: Element) -> CGFloat {
@@ -300,6 +308,9 @@ extension ScrollLayer {
 
     func stepAttachments(at offset: CGFloat) {
         guard !attachments.isEmpty else { return }
+        if let motion = programmaticScroll, motion.viewport != nil, motion.attachmentReference != -content.position.y {
+            refreshAttachmentTracks()
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for placement in attachments.values where placement.element != nil {
@@ -313,6 +324,7 @@ extension ScrollLayer {
 
     func refreshAttachmentTracks() {
         guard !attachments.isEmpty else { return }
+        if let motion = programmaticScroll, motion.viewport != nil { motion.attachmentReference = -content.position.y }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for layer in attachments.values where layer.element != nil { installAttachmentTrack(on: layer) }
@@ -333,11 +345,139 @@ extension ScrollLayer {
         animation.values = values.map { NSValue(point: CGPoint(x: 0, y: $0)) }
         animation.keyTimes = track.times.map { NSNumber(value: ($0 - first) / (last - first)) }
         animation.calculationMode = track.interpolates ? .linear : .discrete
-        animation.beginTime = placement.convertTime(content.convertTime(first, to: nil), from: nil)
+        let sharesClock = programmaticScroll?.viewport != nil
+        animation.beginTime = sharesClock ? placement.convertTime(first, from: content)
+            : placement.convertTime(content.convertTime(first, to: nil), from: nil)
         animation.duration = last - first
         animation.isAdditive = true
         animation.fillMode = track.glides ? .both : .backwards
         animation.isRemovedOnCompletion = !track.glides
-        placement.setPositionTrack(animation, reference: reference)
+        placement.setPositionTrack(animation, reference: reference, sharesClock: sharesClock)
+    }
+}
+
+struct LoomAttachmentPassSample {
+    let layer: LoomAttachmentLayer
+    let screenY: CGFloat
+    let opacity: Float
+    let solve: LoomAttachmentSolve?
+}
+
+extension LoomView {
+    func committedAttachmentIDs(in scroll: Element) -> Set<Value> {
+        var ids: Set<Value> = []
+        for list in lazyLists(in: scroll) {
+            guard let rows = list.attachmentRows else { continue }
+            for row in rows.values {
+                ids.formUnion(row.attachments.lazy.map(\.id))
+            }
+        }
+        return ids
+    }
+
+    func captureAnchoredAttachments(_ pass: LoomAnchoredPass) {
+        guard pass.viewport != nil, let layer = pass.oldLayer, pass.fullReplace == nil else { return }
+        for (id, placement) in layer.attachments {
+            let time = CACurrentMediaTime()
+            var absolute = placement.presentation()?.position.y ?? placement.solve?.y(atOffset: pass.shown) ?? placement.position.y
+            if placement.presentation() == nil,
+               let residual = placement.animation(forKey: LoomAttachmentLayer.passPositionKey) as? CABasicAnimation,
+               let y = (residual.fromValue as? NSValue)?.pointValue.y {
+                let elapsed = placement.convertTime(time, from: nil) - residual.beginTime
+                absolute += y * CGFloat(1 - LoomResidualCurve.progress(residual, elapsed: elapsed))
+            }
+            pass.attachments[id] = LoomAttachmentPassSample(layer: placement, screenY: absolute - pass.shown,
+                                                           opacity: LoomKeyedRowGhost.sampleOpacity(placement, at: time, key: LoomAttachmentLayer.passOpacityKey),
+                                                           solve: placement.solve)
+        }
+    }
+
+    func animateAnchoredAttachments(_ pass: LoomAnchoredPass, previousIDs: Set<Value>) {
+        guard pass.fullReplace == nil, pass.viewport != nil,
+              let layer = pass.scroll.renderObject as? ScrollLayer,
+              !layer.attachments.isEmpty || !pass.attachmentDepartures.isEmpty else { return }
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        var installedPassTracks = false
+        CATransaction.setCompletionBlock { [weak renderer] in
+            if installedPassTracks, let renderer { renderer.activeAttachmentPassTracks -= 1 }
+        }
+        let origin = pass.hasViewportTrack ? pass.origin ?? pass.shown : pass.scroll.scrollOffset.y
+        for (id, placement) in layer.attachments {
+            if let before = pass.attachments[id], let solve = placement.solve, before.solve != solve || pass.hasViewportTrack {
+                let shift = before.screenY + origin - solve.y(atOffset: origin)
+                if abs(shift) > 0.01 {
+                    if pass.animate(placement, key: LoomAttachmentLayer.passPositionKey, path: "position", from: shift, to: 0) {
+                        installedPassTracks = true
+                    }
+                } else {
+                    placement.removeAnimation(forKey: LoomAttachmentLayer.passPositionKey)
+                }
+            } else if pass.attachments[id] == nil, !previousIDs.contains(id), placement.opacity > 0 {
+                if pass.animate(placement, key: LoomAttachmentLayer.passOpacityKey, path: "opacity", from: 0, to: CGFloat(placement.opacity)) {
+                    installedPassTracks = true
+                }
+            }
+            for member in placement.members.values {
+                if let backing = member.control?.view.backingLayer { placement.copyPassTracks(to: backing) }
+            }
+        }
+        if installedPassTracks { renderer.activeAttachmentPassTracks += 1 }
+        for (ghost, opacity) in pass.attachmentDepartures {
+            ghost.fade(using: { pass.animate($0, key: "retire", path: "opacity", from: CGFloat(opacity), to: 0) }) {}
+        }
+        pass.attachmentDepartures.removeAll()
+    }
+
+    func parkDepartingAttachments(_ pass: LoomAnchoredPass) {
+        guard pass.viewport != nil, pass.fullReplace == nil, let layer = pass.oldLayer,
+              !pass.attachments.isEmpty else { return }
+        let curve = pass.transitionCurve ?? .init(kind: .timing("easeOut"), duration: pass.motion?.duration ?? 0, delay: 0)
+        var destination: Set<Value> = []
+        for list in lazyLists(in: pass.scroll) {
+            guard list.attachmentRows != nil, let (_, top) = verticalListTop(list) else { continue }
+            let window = attachmentRenderWindow(pass.scroll, layer: layer, top: top)
+            destination.formUnion(attachmentBands(in: list, intersecting: window).map { $0.spec.id })
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let clock = CACurrentMediaTime()
+        for (id, before) in pass.attachments where !destination.contains(id) {
+            let placement = before.layer
+            guard let element = placement.element, let overlay = layer.attachmentOverlay else { continue }
+            let ghost = LoomKeyedRowGhost(content: layer.content, curve: curve, at: clock)
+            ghost.mount()
+            let document = mediaContainers[ObjectIdentifier(pass.scroll)]?.document
+            let nativeOpacity: Float? = placement.drivesVisibility || placement.animation(forKey: LoomAttachmentLayer.passOpacityKey) != nil ? 1 : nil
+            for member in placement.members.values {
+                if let element = member.element, let control = member.control, !(control is LoomHostFramedControl),
+                   ghost.adopt(control, in: document, opacity: nativeOpacity) { releaseKeyedRowNative(element) }
+            }
+            renderer.parkScrollWindowRows([element], source: placement, in: placement)
+            placement.position.y = before.screenY + (pass.origin ?? pass.scroll.scrollOffset.y)
+            placement.opacity = 1
+            placement.removeAllAnimations()
+            overlay.addSublayer(placement)
+            ghost.adopt(placement, keepsRevealGeometry: true, samplePresentation: false)
+            layer.attachments[id] = nil
+            pass.attachmentDepartures.append((ghost, before.opacity))
+        }
+    }
+}
+
+extension LoomAttachmentLayer {
+    static let passPositionKey = "loom.attach.pass.position"
+    static let passOpacityKey = "loom.attach.pass.opacity"
+
+    func copyPassTracks(to layer: CALayer) {
+        for key in [Self.passPositionKey, Self.passOpacityKey] {
+            guard let animation = animation(forKey: key)?.copy() as? CAAnimation else {
+                layer.removeAnimation(forKey: key)
+                continue
+            }
+            animation.beginTime = layer.convertTime(animation.beginTime, from: self)
+            layer.add(animation, forKey: key)
+        }
     }
 }

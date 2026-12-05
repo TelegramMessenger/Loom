@@ -140,6 +140,34 @@ final class HostAnchoredTransactionTests: XCTestCase {
         XCTAssertEqual(try fixture.position(101), fixture.scroll.frame.height - 56, accuracy: 0.5)
     }
 
+    func testEdgeAnchorsUseHeldDisplacementAndSlack() throws {
+        let f = try AnchoredListFixture()
+        f.view.holdEdge(.top, displacement: 8, movesContent: false, in: f.scroll)
+        f.view.holdEdge(.bottom, displacement: 9, movesContent: false, in: f.scroll)
+        f.view.applyAnchored(in: f.scroll, anchor: .edge(.top)) {
+            f.view.setEdgeSlack(top: .init(persistent: 12, retiring: 20), bottom: .init(persistent: 25, retiring: 30), in: f.scroll)
+        }
+        XCTAssertEqual(f.scroll.scrollOffset.y, -40, accuracy: 0.5)
+        XCTAssertEqual(f.view.edgeSlack(of: f.scroll).top.retiring, 20)
+        XCTAssertEqual(f.view.edgeSlack(of: f.scroll).bottom.retiring, 0)
+        f.apply(.edge(.bottom), bottom: 54, ids: Array(0..<104))
+        XCTAssertEqual(f.scroll.scrollOffset.y, f.scroll.maxScrollOffset + 34, accuracy: 0.5)
+        XCTAssertTrue(f.scroll.sticksToBottom)
+        XCTAssertEqual(f.view.edgeSlack(of: f.scroll).top.retiring, 0)
+    }
+
+    func testRowAnchorInsideBottomSlackDoesNotStick() throws {
+        let f = try AnchoredListFixture()
+        f.view.setEdgeSlack(top: .init(), bottom: .init(persistent: 80), in: f.scroll)
+        f.apply(.row(key: .int(99), offsetFromInsetEdge: 25, edge: .bottom))
+        XCTAssertEqual(f.scroll.scrollOffset.y, f.scroll.maxScrollOffset + 25, accuracy: 0.5)
+        XCTAssertFalse(f.scroll.sticksToBottom)
+        let settled = f.scroll.scrollOffset.y
+        f.view.runtime.set("items", AnchoredListFixture.rows(Array(0..<105)))
+        f.view.updateNow()
+        XCTAssertEqual(f.scroll.scrollOffset.y, settled, accuracy: 0.5)
+    }
+
     func testBottomEdgeAnchorOnOrdinaryScrollDoesNotStickOnPlainAppend() throws {
         let fixture = try AnchoredListFixture(bottom: false)
         fixture.apply(.edge(.bottom))
@@ -254,10 +282,20 @@ final class HostAnchoredTransactionTests: XCTestCase {
         let fixture = try AnchoredListFixture()
         let layer = try XCTUnwrap(fixture.scroll.renderObject as? ScrollLayer)
         fixture.apply(.edge(.bottom), bottom: 32, transition: .animated(duration: 0.24, curve: nil), ids: Array(0..<103))
-        let frames = (layer.content.animationKeys() ?? []).compactMap { layer.content.animation(forKey: $0) as? CABasicAnimation }
-        let motion = try XCTUnwrap(frames.first { $0.keyPath == "position" })
+        XCTAssertEqual(layer.content.animationKeys(), [LoomProgrammaticScroll.key])
+        let motion = try XCTUnwrap(layer.content.animation(forKey: LoomProgrammaticScroll.key) as? CABasicAnimation)
+        let survivor = try XCTUnwrap(fixture.view.element(id: "row99")?.renderObject as? CALayer)
+        XCTAssertTrue(survivor.animationKeys()?.isEmpty ?? true)
         XCTAssertEqual(motion.duration, 0.24, accuracy: 0.001)
         XCTAssertGreaterThan(abs((motion.fromValue as? NSValue)?.pointValue.y ?? 0), 1)
+    }
+
+    func testViewportMotionStream() throws {
+        let items = (1...200).map { FuzzItem(id: $0, h: 40) }
+        let harness = try ListStabilityHarness(mode: .top, spacing: 0, seed: 7, initial: items)
+        harness.userScroll(1_300)
+        harness.viewportMotion(steps: 12)
+        XCTAssertTrue(harness.failures.isEmpty, harness.failures.joined(separator: "\n"))
     }
 
     func testRandomAnchoredStream() throws {

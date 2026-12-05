@@ -5,8 +5,13 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
     static let key = "loom.viewport-scroll"
 
     private weak var layer: ScrollLayer?
+    weak var viewportOwner: LoomView?
     let initialOffset: CGFloat
     let initialCorrection: CGFloat
+    let viewport: LoomViewportMotion?
+    var strips: [LoomCarouselStrip]
+    let incomingWindow: LoomCarouselWindow?
+    var attachmentReference: CGFloat?
     private let animation: CAPropertyAnimation
     private let start: CFTimeInterval
     private var cleanup: (() -> Void)?
@@ -14,20 +19,41 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
     private var active = true
 
     init(layer: ScrollLayer, animation: CAPropertyAnimation, initialOffset: CGFloat, initialCorrection: CGFloat, start: CFTimeInterval,
-         cleanup: @escaping () -> Void, completion: ((Bool) -> Void)?) {
+         cleanup: @escaping () -> Void, completion: ((Bool) -> Void)?,
+         viewport: LoomViewportMotion? = nil, strips: [LoomCarouselStrip] = [], incomingWindow: LoomCarouselWindow? = nil) {
         self.layer = layer
         self.animation = animation
         self.initialOffset = initialOffset
         self.initialCorrection = initialCorrection
+        self.viewport = viewport
+        self.strips = strips
+        self.incomingWindow = incomingWindow
         self.start = start
         self.cleanup = cleanup
         self.completion = completion
+    }
+
+    func endTime(on layer: CALayer) -> CFTimeInterval {
+        let begin = layer.animation(forKey: Self.key)?.beginTime ?? layer.convertTime(start, from: nil)
+        return begin + animation.duration / Double(animation.speed)
+    }
+
+    func attachmentAnimation(keyPath: String, from: CGFloat, to: CGFloat) -> CAPropertyAnimation? {
+        guard initialCorrection != 0 else { return nil }
+        return LoomViewportCurve.project(animation, keyPath: keyPath, correction: initialCorrection, from: from, to: to)
+    }
+
+    func correction(on layer: CALayer) -> CGFloat {
+        guard let sample = attachmentSampler(on: layer) else { return initialCorrection }
+        return sample.value(layer.convertTime(CACurrentMediaTime(), from: nil))
     }
 
     func install() {
         guard let layer else { return }
         add(to: layer.content, reportsCompletion: true)
         if let mirror = layer.mirror { add(to: mirror, reportsCompletion: false) }
+        incomingWindow?.install(on: layer)
+        for strip in strips { strip.install(animation, at: start, correction: initialCorrection) }
         layer.counterKeys.insert(Self.key)
         if let installed = layer.content.animation(forKey: Self.key) {
             for pin in layer.content.sublayers ?? [] where pin.zPosition == 1 {
@@ -40,34 +66,41 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
     }
 
     func attachmentSampler(on layer: CALayer) -> (begin: CFTimeInterval, end: CFTimeInterval, value: (CFTimeInterval) -> CGFloat)? {
-        let begin = layer.convertTime(start, from: nil)
+        let begin = (viewport != nil ? layer.animation(forKey: Self.key)?.beginTime : nil) ?? layer.convertTime(start, from: nil)
         let speed = animation.speed == 0 ? 1 : Double(animation.speed)
         let duration = animation.duration / speed
         guard duration > 0 else { return nil }
         func position(_ value: Any?) -> CGFloat { (value as? NSValue)?.pointValue.y ?? 0 }
         if let basic = animation as? CABasicAnimation {
             let from = position(basic.fromValue), to = position(basic.toValue)
+            let anchored = viewport != nil
             return (begin, begin + duration, { time in
-                from + (to - from) * CGFloat(LoomResidualCurve.progress(basic, elapsed: time - begin))
+                from + (to - from) * CGFloat(LoomResidualCurve.progress(basic, elapsed: time - begin, allowsOverdamping: anchored))
             })
         }
         if let keyframes = animation as? CAKeyframeAnimation, let values = keyframes.values, values.count > 1 {
             let offsets = values.map(position)
             let times = keyframes.keyTimes?.map(\.doubleValue) ?? offsets.indices.map { Double($0) / Double(offsets.count - 1) }
             guard times.count >= offsets.count else { return nil }
+            let anchored = viewport != nil
             return (begin, begin + duration, { time in
-                let fraction = min(1, max(0, (time - begin) / duration))
+                var fraction = min(1, max(0, (time - begin) / duration))
+                if anchored, let timing = keyframes.timingFunction { fraction = LoomResidualCurve.timed(fraction, using: timing) }
                 let index = times.prefix(offsets.count).lastIndex { $0 <= fraction } ?? 0
                 guard index + 1 < offsets.count, keyframes.calculationMode != .discrete,
                       times[index + 1] > times[index] else { return offsets[index] }
-                let progress = CGFloat((fraction - times[index]) / (times[index + 1] - times[index]))
-                return offsets[index] + (offsets[index + 1] - offsets[index]) * progress
+                var progress = (fraction - times[index]) / (times[index + 1] - times[index])
+                if anchored, let timings = keyframes.timingFunctions, timings.indices.contains(index) {
+                    progress = LoomResidualCurve.timed(progress, using: timings[index])
+                }
+                return offsets[index] + (offsets[index + 1] - offsets[index]) * CGFloat(progress)
             })
         }
         return nil
     }
 
     func replaceMirror(_ previous: CALayer?, with mirror: CALayer?) {
+        incomingWindow?.replaceMirror(previous, with: mirror)
         previous?.removeAnimation(forKey: Self.key)
         if active, let mirror { add(to: mirror, reportsCompletion: false) }
     }
@@ -111,6 +144,7 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
         self.completion = nil
         if let layer, layer.programmaticScroll === self {
             layer.programmaticScroll = nil
+            incomingWindow?.remove(from: layer)
             layer.content.removeAnimation(forKey: Self.key)
             layer.mirror?.removeAnimation(forKey: Self.key)
             layer.indicator.removeAnimation(forKey: Self.key)
@@ -120,6 +154,12 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
                 pin.removeAnimation(forKey: ScrollLayer.pinPrefix + Self.key)
             }
             layer.noteContentMotion()
+        }
+        if !strips.isEmpty {
+            let strips = self.strips
+            self.strips = []
+            for strip in strips { strip.remove() }
+            viewportOwner?.releaseCarouselRows(strips.flatMap(\.rows))
         }
         cleanup?()
         afterRemoving()
@@ -136,6 +176,10 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
 }
 
 extension LoomView {
+    func programmaticScrollYieldsToTouch(_ scroll: Element) -> Bool {
+        (scroll.renderObject as? ScrollLayer)?.programmaticScroll?.viewport?.continuesUnderTouch != true
+    }
+
     public func scroll(_ scroll: Element, toOffset offset: CGFloat, positionAnimation: (CGFloat) -> CAAnimation,
                        completion: ((Bool) -> Void)? = nil) {
         guard offset.isFinite, scroll.kind == .scroll, scroll.rendered, let layer = scroll.renderObject as? ScrollLayer else {
@@ -164,7 +208,7 @@ extension LoomView {
 
     func catchProgrammaticScroll(at point: CGPoint) -> Element? {
         guard activeProgrammaticScrolls > 0, let scroll = layerScrollTarget(at: point, bouncing: true),
-              (scroll.renderObject as? ScrollLayer)?.programmaticScroll != nil else { return nil }
+              (scroll.renderObject as? ScrollLayer)?.programmaticScroll != nil, programmaticScrollYieldsToTouch(scroll) else { return nil }
         cancelScrollAnimation(in: scroll)
         return scroll
     }
@@ -199,7 +243,9 @@ extension LoomView {
 
     func playProgrammaticScroll(_ scroll: Element, on layer: ScrollLayer, from offset: CGFloat,
                                 positionAnimation: (CGFloat) -> CAAnimation,
-                                cleanup: @escaping () -> Void = {}, completion: ((Bool) -> Void)?) {
+                                cleanup: @escaping () -> Void = {}, completion: ((Bool) -> Void)?,
+                                viewport: LoomViewportMotion? = nil, strips: [LoomCarouselStrip] = [],
+                                start: CFTimeInterval? = nil, incomingWindow: LoomCarouselWindow? = nil) {
         let correction = -layer.content.position.y - offset
         func removeTrail() {
             layer.trail = nil
@@ -230,11 +276,16 @@ extension LoomView {
         animation.repeatDuration = 0
         animation.autoreverses = false
         animation.timeOffset = 0
+        let installsViewportTrack = viewport != nil
         activeProgrammaticScrolls += 1
+        if installsViewportTrack { renderer.activeAttachmentPassTracks += 1 }
         let motion = LoomProgrammaticScroll(layer: layer, animation: animation, initialOffset: offset,
-                                           initialCorrection: correction, start: CACurrentMediaTime(),
+                                           initialCorrection: correction, start: start ?? CACurrentMediaTime(),
                                            cleanup: { [weak self, weak layer] in
-            if let self { self.activeProgrammaticScrolls -= 1 }
+            if let self {
+                self.activeProgrammaticScrolls -= 1
+                if installsViewportTrack { self.renderer.activeAttachmentPassTracks -= 1 }
+            }
             layer?.trail = nil
             layer?.trailEnd = 0
             cleanup()
@@ -243,7 +294,8 @@ extension LoomView {
                 if let self { self.performAfterScrollUpdate { complete(finished) } }
                 else { complete(finished) }
             }
-        })
+        }, viewport: viewport, strips: strips, incomingWindow: incomingWindow)
+        if installsViewportTrack { motion.viewportOwner = self }
         layer.programmaticScroll = motion
         motion.install()
     }

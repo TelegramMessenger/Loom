@@ -199,6 +199,71 @@ final class RunAttachmentTests: XCTestCase {
         XCTAssertNotNil(native.layer?.animation(forKey: LoomAttachmentLayer.positionKey))
     }
 
+    func testNativeMountedDuringPassCopiesActiveFade() throws {
+        let document = try LoomCompiler.compile("""
+            state items = []
+            state mountsLeaf = false
+            ScrollView {
+                List(spacing: 0) {
+                    for item in items key item.id {
+                        ZStack {
+                            Rect().frame(height: 40).fillWidth()
+                            if item.host {
+                                ZStack {
+                                    Rect().frame(height: 24).fillWidth()
+                                    if mountsLeaf { Media("leaf").frame(height: 24) }
+                                }.attach(id: 1, through: item.last, edge: .top)
+                            }
+                        }.fillWidth()
+                    }
+                }
+            }.fillHeight().id("scroll")
+            """)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 280, height: 240))
+        var leaf: AttachmentFixture.Leaf?
+        view.media = { _, _ in
+            let control = AttachmentFixture.Leaf()
+            leaf = control
+            return control
+        }
+        view.content.speed = 0
+        view.content.timeOffset = 1_000
+        view.runtime.set("items", AttachmentFixture.rows(host: -1, last: 5))
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+
+        let motion = LoomViewportMotion(curve: .animation { correction in
+            XCTAssertNotNil(CATransaction.completionBlock())
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.fromValue = NSValue(point: CGPoint(x: 0, y: correction))
+            animation.toValue = NSValue(point: .zero)
+            animation.duration = 5
+            return animation
+        }, duration: 5)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.applyAnchored(in: scroll, anchor: .none, motion: motion) {
+            view.runtime.set("items", AttachmentFixture.rows(host: 0, last: 5))
+        }
+        let placement = try XCTUnwrap(layer.attachments[.int(1)])
+        let key = LoomAttachmentLayer.passOpacityKey
+        let fade = try XCTUnwrap(placement.animation(forKey: key) as? CABasicAnimation)
+        XCTAssertNil(leaf)
+        view.content.timeOffset += 2
+        XCTAssertEqual(placement.convertTime(CACurrentMediaTime(), from: nil) - fade.beginTime, 2, accuracy: 0.001)
+
+        view.runtime.set("mountsLeaf", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(layer.attachments[.int(1)] === placement)
+        let backing = try XCTUnwrap(leaf?.view.layer)
+        let copy = try XCTUnwrap(backing.animation(forKey: key) as? CABasicAnimation)
+        XCTAssertEqual(copy.fromValue as? NSNumber, fade.fromValue as? NSNumber)
+        XCTAssertEqual(copy.toValue as? NSNumber, fade.toValue as? NSNumber)
+        XCTAssertEqual(copy.duration, fade.duration)
+        XCTAssertEqual(backing.convertTime(copy.beginTime, to: nil), placement.convertTime(fade.beginTime, to: nil), accuracy: 0.001)
+    }
+
     func testIncrementalMovesPatchTheRunAndKeepTheLeaf() throws {
         let fixture = try AttachmentFixture(host: 4, last: 20, trim: true, native: true, initial: 250)
         let leaf = try fixture.native()

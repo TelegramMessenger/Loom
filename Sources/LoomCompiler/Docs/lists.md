@@ -245,6 +245,11 @@ Before an update, every vertical scroll view picks an anchor and keeps it where 
 | any other scroll view at offset 0 | the top edge | rows inserted at the top push the content down |
 | anything else | the topmost visible row that kept its key | nothing on screen moves; rows above it absorb the change |
 
+Hosts can combine an update and new insets with `LoomView.applyAnchored`. Use a
+`LoomRowTarget` to choose placement from the measured row. An optional viewport motion
+moves the content and hosted controls together. An optional inserted block lets contiguous
+edge rows slide in together during an animated update.
+
 ## Paging and swipe actions
 
 ### loadMore
