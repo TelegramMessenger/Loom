@@ -256,7 +256,7 @@ extension LoomView: NSTextFieldDelegate {
 
     private func resolvedCursor(at p: CGPoint) -> NSCursor? {
         if let pointerCursor { return pointerCursor(p) }
-        return textCursor(at: p) ?? elementCursor(at: p)
+        return (textCursor(at: p) ?? elementCursor(at: p))?.nsCursor
     }
 
     private func updateLinkCursor(_ p: CGPoint?) {

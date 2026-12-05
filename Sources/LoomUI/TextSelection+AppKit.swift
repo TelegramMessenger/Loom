@@ -30,7 +30,7 @@ extension LoomView {
         syncWindowMaterials()
     }
 
-    func textCursor(at p: CGPoint) -> NSCursor? {
+    func textCursor(at p: CGPoint) -> LoomCursor? {
         if spoiler(at: p) != nil { return .pointingHand }
         if link(at: p) != nil { return .pointingHand }
         if lazyField(at: p) != nil { return .iBeam }
