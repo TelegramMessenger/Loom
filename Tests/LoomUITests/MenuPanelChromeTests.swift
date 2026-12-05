@@ -149,4 +149,14 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertTrue(sibling.content.superview === sibling)
         XCTAssertEqual(sibling.content.layer?.masksToBounds, true)
     }
+
+    func testTopPanelFrameAccountsForSurfaceInset() {
+        let menuFrame = NSRect(x: 100, y: 200, width: 240, height: 300)
+        let visibleMenuMaxX = menuFrame.maxX - LoomMenuSurface.inset
+        let topSize = NSSize(width: 260, height: 70)
+        let frame = LoomMenuPresenter.topPanelFrame(menu: menuFrame, size: topSize, extra: 40)
+        XCTAssertEqual(frame.maxX, visibleMenuMaxX + LoomMenuPresenter.topPanelOverlap)
+        XCTAssertEqual(frame.minY, menuFrame.maxY - LoomMenuPresenter.topPanelDrop - 40)
+        XCTAssertEqual(frame.size, NSSize(width: 260, height: 110))
+    }
 }

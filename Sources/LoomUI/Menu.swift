@@ -813,7 +813,7 @@ public final class LoomMenuPresenter {
     }
 
     public static func topPanelFrame(menu rect: NSRect, size: NSSize, extra: CGFloat) -> NSRect {
-        NSRect(x: rect.maxX - size.width + topPanelOverlap, y: rect.maxY - topPanelDrop - extra, width: size.width, height: size.height + extra)
+        NSRect(x: rect.maxX - size.width + topPanelOverlap - LoomMenuSurface.inset, y: rect.maxY - topPanelDrop - extra, width: size.width, height: size.height + extra)
     }
 
     public func show(event: NSEvent, from view: NSView) {
