@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 public enum LoomGlassPressMotion: Equatable {
     case immediate

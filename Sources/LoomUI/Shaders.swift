@@ -2,6 +2,7 @@ import LoomPlatform
 import Metal
 import QuartzCore
 import LoomCore
+import LoomGeometry
 
 public final class LoomShaders {
     static var live = 0

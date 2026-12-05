@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 struct LoomFollowStamp {
     let serial: UInt64

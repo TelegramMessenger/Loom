@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 enum LoomCheckboxMotion {
     static let fadeDuration: CFTimeInterval = 0.2

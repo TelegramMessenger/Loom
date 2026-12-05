@@ -3,6 +3,7 @@ import LoomCore
 import LoomDeformables
 import LoomSIMD
 import LoomUI
+import LoomGeometry
 
 public enum Loom2D {
     private static var installed = false

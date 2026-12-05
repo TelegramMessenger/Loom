@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: LoomCALayer? { get }

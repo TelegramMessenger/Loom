@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 public struct LoomRevealIcon {
     let layer: LoomCALayer

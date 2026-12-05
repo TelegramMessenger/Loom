@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 public struct LoomInputToken: Equatable {
     public var id: Int64

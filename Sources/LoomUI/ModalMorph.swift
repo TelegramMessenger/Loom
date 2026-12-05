@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 public final class LoomModalMorph {
     public static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]

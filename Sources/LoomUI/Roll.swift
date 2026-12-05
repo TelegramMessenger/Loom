@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomGeometry
 
 struct TextRollSpec: Equatable {
     var pending = false

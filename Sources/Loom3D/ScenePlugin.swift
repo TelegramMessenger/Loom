@@ -7,6 +7,7 @@ import LoomUI
 import Loom3DPhysics
 import LoomModelPayload
 import LoomGame
+import LoomGeometry
 
 public enum Loom3D {
     private static var installed = false

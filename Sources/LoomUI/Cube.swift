@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 struct LoomCubeState {
     var progress: CGFloat

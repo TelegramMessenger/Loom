@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomGeometry
 
 enum TextMorphDiff {
     static let tokenCells = 40_000

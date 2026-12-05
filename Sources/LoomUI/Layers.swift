@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 final class LoomActionlessDelegate: NSObject, LoomCALayerDelegate {
     static let shared = LoomActionlessDelegate()

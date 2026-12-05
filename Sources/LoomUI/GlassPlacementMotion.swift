@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 struct LoomGlassPlacementMotion {
     private static let installationKey = "loomGlassMotionInstallation"

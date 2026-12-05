@@ -2,6 +2,7 @@ import LoomPlatform
 import CoreText
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 public struct LoomMetrics {
     public var lastFlush: Double = 0

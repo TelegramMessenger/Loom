@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 public struct LoomSpring: Equatable {
     public let mass: CGFloat

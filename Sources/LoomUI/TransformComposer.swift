@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 final class LoomTransformComposer {
     struct Tween {

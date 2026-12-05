@@ -3,6 +3,7 @@ import LoomCore
 import LoomDeformables
 import LoomSIMD
 import LoomUI
+import LoomGeometry
 
 final class P2Deformable {
     weak var element: Element?

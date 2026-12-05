@@ -1,6 +1,7 @@
 import LoomPlatform
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)

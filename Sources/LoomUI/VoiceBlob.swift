@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 struct VoiceBlobConfig: Equatable {
     var minScale: CGFloat

@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 extension LoomView {
     public var focusesCodeField: Bool {

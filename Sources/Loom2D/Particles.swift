@@ -2,6 +2,7 @@ import LoomPlatform
 import Metal
 import QuartzCore
 import LoomUI
+import LoomGeometry
 
 struct P2ParticleInstance {
     var px: Float, py: Float

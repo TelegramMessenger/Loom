@@ -1,6 +1,7 @@
 import LoomPlatform
 import LoomCore
 import LoomUI
+import LoomGeometry
 
 extension LoomPhysicsPlugin {
     static func isLetters(_ body: Value) -> Bool {

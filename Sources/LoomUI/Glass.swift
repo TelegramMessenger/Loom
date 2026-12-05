@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 final class LoomGlassLayer: LoomCALayer {
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }

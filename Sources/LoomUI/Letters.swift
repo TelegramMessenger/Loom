@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomGeometry
 
 public final class LoomLetters {
     public let frames: [CGRect]

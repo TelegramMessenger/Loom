@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 public protocol LoomNativeControl: AnyObject {
     var view: NSView { get }

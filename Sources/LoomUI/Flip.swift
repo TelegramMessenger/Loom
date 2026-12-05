@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomGeometry
 
 final class LoomCardFlip {
     static let duration: Double = 0.4

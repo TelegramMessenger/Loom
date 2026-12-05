@@ -2,6 +2,7 @@ import LoomPlatform
 import CoreText
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 final class CounterBox {
     struct Key: Equatable {

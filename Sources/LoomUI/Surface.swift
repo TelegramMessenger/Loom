@@ -1,6 +1,7 @@
 import LoomPlatform
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 final class LoomReplicatorLayer: LoomCAReplicatorLayer {
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }

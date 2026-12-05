@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 import LoomCore
+import LoomGeometry
 
 public struct LoomMenuEntry {
     public var title: String

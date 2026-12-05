@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 extension LoomCurve {
     static let standard = LoomCurve.spring(response: 0.5, bounce: 0)

@@ -4,6 +4,7 @@ import Metal
 import LoomSIMD
 import LoomCore
 import LoomUI
+import LoomGeometry
 
 struct PanelPlacement {
     var transform: CATransform3D

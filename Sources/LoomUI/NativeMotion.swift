@@ -1,5 +1,6 @@
 import LoomPlatform
 import LoomCore
+import LoomGeometry
 
 struct LoomSlide {
     let direction: CGPoint

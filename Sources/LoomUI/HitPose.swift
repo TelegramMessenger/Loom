@@ -1,6 +1,7 @@
 import LoomPlatform
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 extension LoomView {
     static let hitPosed = LoomHitPose.hitPosed

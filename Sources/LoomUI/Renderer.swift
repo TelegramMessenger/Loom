@@ -1,6 +1,7 @@
 import LoomPlatform
 import LoomCore
 import LoomUICore
+import LoomGeometry
 
 struct ThemeBits: OptionSet {
     let rawValue: UInt16
