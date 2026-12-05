@@ -151,7 +151,6 @@ extension ScrollLayer {
 extension LoomView {
     static let revealKey = "reveal"
     static var revealSerial = 0
-    static let revealFlashName = "loom.reveal.flash"
     static let revealDuration: Double = 0.35
 
     static func revealSpring(_ keyPath: String) -> LoomCASpringAnimation {
@@ -173,7 +172,7 @@ extension LoomView {
         animation.toValue = 0.5
         animation.autoreverses = true
         animation.beginTime = layer.convertTime(since, from: nil)
-        layer.add(animation, forKey: LoomView.revealFlashName)
+        layer.add(animation, forKey: Renderer.revealFlashName)
     }
 
     private func scrollAncestor(_ e: Element) -> Element? {
@@ -422,7 +421,7 @@ extension LoomView {
         flash.backgroundColor = theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: 0.4)
         flash.opacity = 0
         flash.zPosition = 999
-        flash.name = LoomView.revealFlashName
+        flash.name = Renderer.revealFlashName
         (host as? LoomLayer)?.revealFlash = flash
         host.addSublayer(flash)
         let animation = LoomView.revealSpring("opacity")

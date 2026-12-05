@@ -72,7 +72,7 @@ final class LoomFrameClock: NSObject {
 
     func pauseAnimationsWhenHidden(in layer: LoomCALayer?) {
         guard layer !== animationLayer else { return }
-        if animationsPaused, let old = animationLayer { LoomView.resume(old) }
+        if animationsPaused, let old = animationLayer { LoomLayerPause.resume(old) }
         animationsPaused = false
         animationLayer = layer
         refresh()
@@ -86,7 +86,7 @@ final class LoomFrameClock: NSObject {
         }
         let visible = isVisible
         if let layer = animationLayer, animationsPaused == visible {
-            if visible { LoomView.resume(layer) } else { LoomView.pause(layer) }
+            if visible { LoomLayerPause.resume(layer) } else { LoomLayerPause.pause(layer) }
             animationsPaused = !visible
         }
         let run = !subscribers.isEmpty && visible

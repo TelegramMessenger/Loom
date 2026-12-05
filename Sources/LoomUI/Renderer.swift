@@ -80,6 +80,7 @@ final class Renderer {
     var createMargin: CGFloat = 200
     var keepMargin: CGFloat = 520
     static let defaultPrefetchSlack: CGFloat = 200
+    static let revealFlashName = "loom.reveal.flash"
     var prefetchSlack: CGFloat = Renderer.defaultPrefetchSlack
     var deferredDetach = 4
     private(set) var prefetchWanted = false
@@ -586,7 +587,7 @@ final class Renderer {
 
     private func unpause(within l: LoomCALayer) {
         for p in pausedLayers.allObjects where Renderer.reaches(p, l) {
-            LoomView.reset(p)
+            LoomLayerPause.reset(p)
             pausedLayers.remove(p)
         }
     }
@@ -606,7 +607,7 @@ final class Renderer {
             if let sliced { spareSlicedMask(sliced) }
         }
         if l.revealFlash != nil {
-            l.sublayers?.filter { $0.name == LoomView.revealFlashName }.forEach { $0.removeFromSuperlayer() }
+            l.sublayers?.filter { $0.name == Renderer.revealFlashName }.forEach { $0.removeFromSuperlayer() }
             l.revealFlash = nil
         }
         l.owner = nil
@@ -2290,7 +2291,7 @@ final class Renderer {
                 LoomLayer.geometryGeneration &+= 1
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
                 l.position = center
-                if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
+                if e.hitFlags & LoomHitPose.hitPosed != 0 { LoomHitPose.noteEscape(e) }
             }
             if recordsGlassMotion { Renderer.glassMotionRecording = previousGlassMotionRecording }
             LoomLayer.actionShift = 0
@@ -2658,7 +2659,7 @@ final class Renderer {
         }
         if l.position != center {
             l.position = center
-            if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
+            if e.hitFlags & LoomHitPose.hitPosed != 0 { LoomHitPose.noteEscape(e) }
         }
         l.animating = false
         l.geometryOnly = false
@@ -3165,7 +3166,7 @@ final class Renderer {
 
     private func applyTransform(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
         if let c = composer, let t = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
-            LoomView.notePose(e, !CATransform3DIsIdentity(t))
+            LoomHitPose.notePose(e, !CATransform3DIsIdentity(t))
             if !CATransform3DEqualToTransform(l.transform, t) {
                 let animating = l.animating
                 l.animating = false
@@ -3175,7 +3176,7 @@ final class Renderer {
             return
         }
         let local = Renderer.localTransform(e, s, pose: true)
-        LoomView.notePose(e, local != nil)
+        LoomHitPose.notePose(e, local != nil)
         if let press = l.pressTransform {
             let t = CATransform3DConcat(local ?? CATransform3DIdentity, press)
             if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }

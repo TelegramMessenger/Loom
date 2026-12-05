@@ -5210,10 +5210,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         playbackActive = active
         if !active { releasePointerLock() }
         if active {
-            LoomView.resume(content)
+            LoomLayerPause.resume(content)
             runtime.activateSources()
         } else {
-            LoomView.pause(content)
+            LoomLayerPause.pause(content)
             runtime.suspendSources()
         }
         frameClock?.refresh()
