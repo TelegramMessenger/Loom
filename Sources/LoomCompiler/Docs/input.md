@@ -180,7 +180,9 @@ A swipe that starts farther in pages the `Pager`; while a row with `edge` is ope
 
 ### cursor
 
-`cursor("pointingHand")`: the pointer shape over the view: `arrow`, `pointingHand`, `iBeam`, `crosshair`, `openHand`, `closedHand`, `resizeLeftRight`, `resizeUpDown`, `operationNotAllowed`, `dragCopy`, `contextualMenu` and the other `NSCursor` names. The deepest view with a cursor wins.
+`cursor("pointingHand")`: the pointer shape over the view. The deepest view with a cursor wins, and other names show no cursor.
+
+The names: `arrow`, `pointingHand` (or `pointer`), `iBeam` (or `text`), `iBeamVertical`, `crosshair`, `openHand`, `closedHand`, `resizeLeftRight`, `resizeUpDown`, `resizeLeft`, `resizeRight`, `resizeUp`, `resizeDown`, `resizeNorthWestSouthEast`, `resizeNorthEastSouthWest`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu` and `disappearingItem`.
 
 ### tooltip
 
