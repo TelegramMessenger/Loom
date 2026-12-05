@@ -1,5 +1,8 @@
 import Foundation
-import CoreGraphics
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+import LoomGeometry
 import LoomCore
 
 public struct SVGError: Error, CustomStringConvertible {

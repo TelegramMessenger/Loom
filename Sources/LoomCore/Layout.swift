@@ -1,5 +1,7 @@
+#if canImport(Accelerate)
 import Accelerate
-import CoreGraphics
+#endif
+import LoomGeometry
 
 public protocol TextMeasurer: AnyObject {
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize
@@ -1235,6 +1237,7 @@ public final class LayoutEngine {
         let estimate = Double(c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44)
         var ext = [Double](repeating: 0, count: n + 1)
         var offsets = [CGFloat](repeating: 0, count: n)
+        #if canImport(Accelerate)
         c.rowHeights.withUnsafeBufferPointer { hs in
             hs.baseAddress!.withMemoryRebound(to: Double.self, capacity: n) { h in
                 ext.withUnsafeMutableBufferPointer { e in
@@ -1259,6 +1262,23 @@ public final class LayoutEngine {
                 o.baseAddress!.withMemoryRebound(to: Double.self, capacity: n) { p in vDSP_vsaddD(p, 1, &b, p, 1, vDSP_Length(n)) }
             }
         }
+        #else
+        let scale = -0.5 * estimate
+        let bias = 0.5 * estimate + Double(spacing)
+        let heights = c.rowHeights
+        var running = 0.0
+        for index in 0..<n {
+            let height = Double(heights[index])
+            let extent = (height >= 0.25 ? 1.0 : -1.0) * scale + bias + height
+            ext[index + 1] = extent
+            offsets[index] = CGFloat(running)
+            running += extent
+        }
+        let base = c.lazyState.listBase
+        if base != 0 {
+            for index in 0..<n { offsets[index] += base }
+        }
+        #endif
         c.rowOffsets = offsets
         c.totalHeight = offsets[n - 1] + CGFloat(ext[n]) - spacing
         if let first = c.rowHeights.firstIndex(where: { $0 == 0 && LayoutEngine.measured($0) }) {
@@ -1313,9 +1333,13 @@ public final class LayoutEngine {
                 guard shift != 0 else { return }
                 shifted = true
                 total += CGFloat(shift)
+                #if canImport(Accelerate)
                 os.baseAddress!.withMemoryRebound(to: Double.self, capacity: count) { p in
                     vDSP_vsaddD(p + end, 1, &shift, p + end, 1, vDSP_Length(count - end))
                 }
+                #else
+                for index in end..<count { os[index] += CGFloat(shift) }
+                #endif
             }
         }
         swap(&offsets, &st.rowOffsets)

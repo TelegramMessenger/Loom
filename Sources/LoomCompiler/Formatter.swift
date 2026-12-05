@@ -13,7 +13,7 @@ public enum LoomFormatter {
 
         var out: [String] = []
         var location = 0
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var blank = 0
         for raw in lines {
             let length = (raw as NSString).length
