@@ -43,6 +43,36 @@ public struct LoomTouchPressProfile {
     }
 }
 
+final class LoomLayoutPrefetchContacts: UIGestureRecognizer {
+    private var contacts: Set<UITouch> = []
+    var isDown: Bool { !contacts.isEmpty }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        contacts.formUnion(touches)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+
+    private func finish(_ touches: Set<UITouch>) {
+        contacts.subtract(touches)
+        if contacts.isEmpty {
+            state = .failed
+            (view as? LoomView)?.layoutPrefetchContactEnded()
+        }
+    }
+
+    override func reset() {
+        let wasDown = isDown
+        contacts.removeAll()
+        super.reset()
+        if wasDown { (view as? LoomView)?.layoutPrefetchContactEnded() }
+    }
+}
+
 class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     private var recordedOrigin: CGPoint?
     private weak var sampledTouch: UITouch?
@@ -254,6 +284,25 @@ struct LoomKeyRepeat {
 
 extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizerDelegate {
     public override class var layerClass: AnyClass { LoomRootLayer.self }
+
+    var layoutPrefetchContactIsDown: Bool {
+        activeTouch != nil || motionStopTouch != nil || layoutPrefetchContacts?.isDown == true
+    }
+
+    func configureLayoutPrefetchContacts() {
+        if prefetchesBudgetedLazyListsAfterLayout != nil {
+            guard layoutPrefetchContacts == nil else { return }
+            let tracker = LoomLayoutPrefetchContacts()
+            tracker.cancelsTouchesInView = false
+            tracker.delaysTouchesBegan = false
+            tracker.delaysTouchesEnded = false
+            layoutPrefetchContacts = tracker
+            addGestureRecognizer(tracker)
+        } else if let tracker = layoutPrefetchContacts {
+            layoutPrefetchContacts = nil
+            removeGestureRecognizer(tracker)
+        }
+    }
 
     func prepareHost() {
         layer.addSublayer(content)
@@ -469,6 +518,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func endRecognizerCatch(_ touch: LoomTouchContact, scrolled: Bool) {
         _ = liftMotionStop(touch, scrolled: scrolled)
+        layoutPrefetchContactEnded()
     }
 
     static let longPressSlop: CGFloat = 10
@@ -660,6 +710,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func endTouchContact(_ touch: LoomTouchContact, modifiers: LoomInputEvent.ModifierFlags = []) {
         guard !scrollPan.swallowed(touch) else { return }
+        defer { layoutPrefetchContactEnded() }
         if liftMotionStop(touch, scrolled: false) { return }
         guard activeTouch === touch else { return }
         touchPressEnded(pointerEvent(.leftMouseUp, touch, modifiers: modifiers))
@@ -677,6 +728,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func cancelTouchContact(_ touch: LoomTouchContact) {
         guard !scrollPan.swallowed(touch), activeTouch === touch || motionStopTouch === touch else { return }
+        defer { layoutPrefetchContactEnded() }
         if liftMotionStop(touch, scrolled: scrollPan.isTrackingPan) { return }
         touchPressCancelled(at: touch.location(in: self))
         if !scrollPan.isTrackingPan { finishPhysicalTouchTracking() }

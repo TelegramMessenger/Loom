@@ -245,6 +245,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var resizedWidthDuringLiveResize = false
     var trackingArea: NSTrackingArea?
     var linkCursor = false
+    var layoutPrefetchContactIsDown = false
     #else
     public var scrollBounces = true
     public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
@@ -275,6 +276,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var pendingTouchRevealPan: LoomPendingTouchRevealPan?
     var touchRevealYieldsPan = false
     let scrollPan = LoomScrollPanGestureRecognizer()
+    var layoutPrefetchContacts: LoomLayoutPrefetchContacts?
     var activeTouch: LoomTouchContact?
     var motionStopTouch: LoomTouchContact?
     #if DEBUG || LOOM_BENCH
@@ -3651,6 +3653,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func scrollWheel(with event: LoomInputEvent, at p: CGPoint, allowsReveal: Bool, revealOrigin: CGPoint? = nil, pagerOrigin: CGPoint? = nil) {
+        stopBudgetedLayoutPrefetch(on: event)
         pendingReveal = nil
         if runtime.hasSwallowsScroll, !paging.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
         if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.modifierFlags) { return }
@@ -3801,7 +3804,18 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var storedLazyMargin: CGFloat = 1.5
     public var lazyMargin: CGFloat {
         get { storedLazyMargin }
-        set { storedLazyMargin = newValue }
+        set {
+            let grew = newValue > storedLazyMargin
+            storedLazyMargin = newValue
+            if grew, committed, prefetchesBudgetedLazyListsAfterLayout != nil,
+               runtime.lazyForEaches.contains(where: { loop in
+                   guard loop.rowCount > 0, let list = loop.layoutParent, !list.isInactiveAlternative else { return false }
+                   return budgetsLazyListPrefetch?(list) == true && prefetchesBudgetedLazyListsAfterLayout?(list) == true
+               }) {
+                requestBudgetedLayoutPrefetch()
+                schedulePrefetch()
+            }
+        }
     }
     var storedPrewarmsListText: Bool = true
     public var prewarmsListText: Bool {
@@ -3898,7 +3912,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
     public var prefetchSlice: Double = 0.001
     public var budgetsLazyListPrefetch: ((Element) -> Bool)?
-    public var prefetchesBudgetedLazyListsAfterLayout: ((Element) -> Bool)?
+    public var prefetchesBudgetedLazyListsAfterLayout: ((Element) -> Bool)? {
+        didSet { configureLayoutPrefetchContacts() }
+    }
     public var lazyRowRecyclingKind: ((Element, Value) -> String?)? {
         get { renderer.lazyRowRecyclingKind }
         set { renderer.lazyRowRecyclingKind = newValue }
@@ -3925,6 +3941,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private var prefetchScheduled = false
     private var prefetchPending = false
     private var budgetedPrefetchPending = false
+    private var budgetedLayoutPrefetchPending = false
+    private var prefetchingAfterLayout = false
     private var budgetedPrefetchScheduled = false
     private var budgetedPrefetchWaitingForWake = false
     private var budgetedPrefetchTurn: LoomLazyPrefetchTurn?
@@ -3933,7 +3951,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var scheduleLazyPrefetchFrame: ((@escaping () -> Void) -> Void)?
     var scheduleLazyPrefetchWake: ((@escaping () -> Void) -> Void)?
     var hasPendingPrefetch: Bool {
-        prefetchPending || prefetchScheduled || budgetedPrefetchPending || budgetedPrefetchScheduled
+        prefetchPending || prefetchScheduled || budgetedPrefetchPending || budgetedLayoutPrefetchPending || budgetedPrefetchScheduled
     }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
@@ -3944,16 +3962,50 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         schedule { [weak self] in self?.budgetedPrefetchWaitingForWake = false }
     }
 
+    private func requestBudgetedLayoutPrefetch() {
+        budgetedLayoutPrefetchPending = true
+        deferBudgetedPrefetchUntilWake()
+    }
+
+    func stopBudgetedLayoutPrefetch() {
+        if budgetedLayoutPrefetchPending { budgetedLayoutPrefetchPending = false }
+    }
+
+    func stopBudgetedLayoutPrefetch(on event: LoomInputEvent) {
+        guard budgetedLayoutPrefetchPending, event.momentumPhase.isEmpty,
+              event.phase.intersection([.ended, .cancelled]).isEmpty else { return }
+        stopBudgetedLayoutPrefetch()
+    }
+
+    func layoutPrefetchContactEnded() {
+        if budgetedLayoutPrefetchPending { schedulePrefetch() }
+    }
+
     func schedulePrefetch() {
-        if budgetedPrefetchPending, !budgetedPrefetchScheduled, !isLiveResizing {
+        let layoutReady = budgetedLayoutPrefetchPending && !layoutPrefetchContactIsDown
+        if layoutReady, let stop = stopBudgetedPrefetchFrame {
+            stopBudgetedPrefetchFrame = nil
+            budgetedPrefetchScheduled = false
+            stop()
+        }
+        if budgetedPrefetchPending || layoutReady, !budgetedPrefetchScheduled, !isLiveResizing {
             budgetedPrefetchScheduled = true
             let pass: () -> Void = { [weak self] in
                 guard let self else { return }
-                if !self.isLiveResizing && !self.budgetedPrefetchWaitingForWake && !self.hasPendingUpdate {
-                    self.budgetedPrefetchPending = false
+                let afterLayout = self.budgetedLayoutPrefetchPending && !self.layoutPrefetchContactIsDown
+                if (afterLayout || self.budgetedPrefetchPending), !self.isLiveResizing,
+                   !(afterLayout && (self.updating || self.isApplyingScroll)),
+                   !self.budgetedPrefetchWaitingForWake, !self.hasPendingUpdate {
+                    if afterLayout {
+                        self.budgetedLayoutPrefetchPending = false
+                    } else {
+                        self.budgetedPrefetchPending = false
+                    }
+                    self.prefetchingAfterLayout = afterLayout
                     self.budgetedPrefetchTurn = LoomLazyPrefetchTurn(clock: self.lazyPrefetchClock)
                     self.prefetchPass(budgeted: true)
                     self.budgetedPrefetchTurn = nil
+                    self.prefetchingAfterLayout = false
                 }
                 if !self.isLiveResizing, self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
                     self.schedulePrefetch()
@@ -3966,7 +4018,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             if let scheduleLazyPrefetchFrame {
                 scheduleLazyPrefetchFrame(pass)
-            } else if canDeferToFrames {
+            } else if !layoutReady, canDeferToFrames {
                 stopBudgetedPrefetchFrame = loomFrames(maxFps: 0) { _ in pass() }
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60, execute: pass)
@@ -3981,17 +4033,21 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     public func resumeScrollWindowPrefetch() {
         precondition(Thread.isMainThread)
-        requestLazyPrefetch(in: nil)
+        requestLazyPrefetch(in: nil, afterLayout: true)
         schedulePrefetch()
     }
 
-    private func requestLazyPrefetch(in scroll: Element?) {
+    private func requestLazyPrefetch(in scroll: Element?, afterLayout: Bool = false) {
         guard let budgetsLazyListPrefetch else { prefetchPending = true; return }
         let lists = scroll.map { lazyLists(in: $0) } ?? runtime.lazyForEaches
         if lists.isEmpty { prefetchPending = true }
         for loop in lists {
             if let list = loop.layoutParent, budgetsLazyListPrefetch(list) {
-                budgetedPrefetchPending = true
+                if afterLayout, prefetchesBudgetedLazyListsAfterLayout?(list) == true {
+                    requestBudgetedLayoutPrefetch()
+                } else {
+                    budgetedPrefetchPending = true
+                }
             } else {
                 prefetchPending = true
             }
@@ -4886,6 +4942,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let retained = retainedAccessibilityRow()
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
+        let layoutPrefetchPass = prefetch && budgetedPrefetch && prefetchingAfterLayout
         if warm.widths.count > lists.count || warm.inputs.count > lists.count {
             let live = Set(lists.map { ObjectIdentifier($0) })
             var w = WarmState()
@@ -4901,6 +4958,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
             let budgeted = budgetsLazyListPrefetch?(list) == true
             if prefetch, budgeted != budgetedPrefetch { continue }
+            if layoutPrefetchPass, prefetchesBudgetedLazyListsAfterLayout?(list) != true { continue }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.padding.leading : list.style.padding.top
             var node = list
@@ -4985,11 +5043,21 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             var budget = prefetch ? prefetchBudget : 0
             var down = i
             var up = first - 1
-            let margin = grid ? (lazyGridMargin ?? lazyMargin) : lazyMargin
-            let prefetchAfterLayout = budgeted && !prefetch && updating && margin > 0 && prefetchesBudgetedLazyListsAfterLayout?(list) == true
+            let keep = grid ? min(lazyKeep, lazyGridKeep) : lazyKeep
+            let configuredMargin = grid ? (lazyGridMargin ?? lazyMargin) : lazyMargin
+            let prefetchAfterLayout = budgeted && !prefetch && updating && !isApplyingScroll && layerScroll?.tracking != true &&
+                configuredMargin > 0 && prefetchesBudgetedLazyListsAfterLayout?(list) == true
+            let margin = prefetchAfterLayout || layoutPrefetchPass ? min(configuredMargin, max(0.25, keep)) : configuredMargin
             func requestPrefetch() {
-                if budgeted { budgetedPrefetchPending = true } else { prefetchPending = true }
-                if prefetchAfterLayout { deferBudgetedPrefetchUntilWake() }
+                if prefetchAfterLayout {
+                    requestBudgetedLayoutPrefetch()
+                } else if layoutPrefetchPass {
+                    budgetedLayoutPrefetchPending = true
+                } else if budgeted {
+                    budgetedPrefetchPending = true
+                } else {
+                    prefetchPending = true
+                }
             }
             var lo = top - viewport * margin
             var hi = top + viewport * (1 + margin)
@@ -5044,7 +5112,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 }
             }
             let slack = prefetch ? 0 : 0.5
-            let keep = fe.isLazyGrid ? min(lazyKeep, lazyGridKeep) : lazyKeep
             let keepLo = min(needLo, top - viewport * max(0.25, keep + slack))
             let keepHi = max(needHi, top + viewport * max(1.25, 1 + keep + slack))
             let retainedIndex = retained.flatMap { $0.list === fe ? $0.index : nil } ?? -1
@@ -5226,6 +5293,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
+        stopBudgetedLayoutPrefetch()
         let glide = layerScroll?.glide
         scrollByUser(e, by: dy, maximumRate: glide?.element === e ? glide?.maximumRefreshRate : nil)
     }
@@ -5699,6 +5767,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     func windowChanged() {
         invalidateAccessibilityCollection()
         if window == nil {
+            stopBudgetedLayoutPrefetch()
             runtime.cancelScheduledActions()
             if runtime.trust < .app { runtime.cancelPendingAwaits() }
         }

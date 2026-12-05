@@ -98,6 +98,7 @@ extension LoomView: NSTextFieldDelegate {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            layoutPrefetchContactIsDown = false
             endLiveResizeState(relayout: false)
             updateLinkCursor(nil)
         } else if !inLiveResize, liveResizing || resizedWidthDuringLiveResize || layoutEngine.visibleResizeOnly {
@@ -137,7 +138,10 @@ extension LoomView: NSTextFieldDelegate {
         return super.responds(to: aSelector)
     }
 
+    func configureLayoutPrefetchContacts() {}
+
     public override func mouseDown(with event: NSEvent) {
+        if prefetchesBudgetedLazyListsAfterLayout != nil { layoutPrefetchContactIsDown = true }
         pointerDown(with: event)
     }
 
@@ -151,6 +155,12 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        defer {
+            if layoutPrefetchContactIsDown {
+                layoutPrefetchContactIsDown = false
+                layoutPrefetchContactEnded()
+            }
+        }
         pointerUp(with: event)
     }
 

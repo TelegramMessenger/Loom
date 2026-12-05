@@ -101,6 +101,7 @@ final class LoomLayerScrollMotion {
 
     func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         if absorbSystemMomentum(event) { return true }
+        view?.stopBudgetedLayoutPrefetch(on: event)
         let gesture = event.hasPreciseScrollingDeltas && !event.phase.isEmpty
         if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
         func step() -> Bool {

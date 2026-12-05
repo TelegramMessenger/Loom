@@ -181,7 +181,6 @@ final class LazyPrefetchBudgetTests: XCTestCase {
             view.lazyRefill = 0
             view.lazyMargin = 0
             view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
-            view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
             view.scheduleLazyPrefetchFrame = { frames.append($0) }
             view.scheduleLazyPrefetchWake = { wakes.append($0) }
             view.lazyPrefetchClock = { 100 }
@@ -192,6 +191,7 @@ final class LazyPrefetchBudgetTests: XCTestCase {
         try XCTUnwrap(wakes.popLast())()
 
         view.lazyMargin = 1.5
+        view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
         view.update(force: true)
 
         XCTAssertEqual(loop.children.count, filledRows)
@@ -240,6 +240,101 @@ final class LazyPrefetchBudgetTests: XCTestCase {
         XCTAssertEqual(view.metrics.idlePasses, 1)
         XCTAssertEqual(scroll.scrollOffset, offset)
         XCTAssertEqual(scrollEvents, 0)
+    }
+
+    func testIdleLayoutPrefetchSelfSchedulesUntilTheMarginIsFilled() throws {
+        for restoresMargin in [false, true] {
+            let view = try makeView { view in
+                view.lazyRefill = 0
+                view.lazyMargin = restoresMargin ? 0 : 1.5
+                view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+                view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
+                view.lazyPrefetchClock = { 100 }
+            }
+            let scroll = try XCTUnwrap(view.element(id: "scroll"))
+            let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            let filledElements = view.runtime.liveElements
+            let filledRows = loop.children.count
+            if restoresMargin {
+                XCTAssertFalse(view.hasPendingPrefetch)
+                view.lazyMargin = 1.5
+            }
+            XCTAssertTrue(view.hasPendingPrefetch)
+            XCTAssertEqual(view.metrics.idlePasses, 0)
+            XCTAssertEqual(view.runtime.liveElements, filledElements)
+            XCTAssertFalse(loop.isLazyRowRealized(25))
+
+            runUntilPrefetchDrains(view)
+
+            XCTAssertFalse(view.hasPendingPrefetch)
+            XCTAssertGreaterThan(view.runtime.liveElements, filledElements)
+            XCTAssertEqual(view.metrics.idlePasses, (26 - filledRows + 1) / 2)
+            XCTAssertTrue(loop.isLazyRowRealized(25))
+            XCTAssertFalse(loop.isLazyRowRealized(26))
+            XCTAssertEqual(scroll.scrollOffset.y, 0)
+        }
+    }
+
+    private func runUntilPrefetchDrains(_ view: LoomView) {
+        let deadline = Date().addingTimeInterval(3)
+        while view.hasPendingPrefetch, Date() < deadline {
+            RunLoop.main.run(mode: .default, before: deadline)
+        }
+    }
+
+    @MainActor
+    func testIdleLayoutPrefetchWaitsForAHeldContactOnAnotherScroll() async throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            \(document)
+            ScrollView {
+                Text("Other").frame(width: 80, height: 100).onTap { }
+            }.frame(width: 80, height: 40).id("other")
+        }
+        """
+        var frames: [() -> Void] = []
+        let view = try makeView(source: source) { view in
+            view.lazyMargin = 0
+            view.lazyRefill = 0
+            view.budgetsLazyListPrefetch = { $0.style.id == "rows" }
+            view.prefetchesBudgetedLazyListsAfterLayout = { $0.style.id == "rows" }
+            view.scheduleLazyPrefetchFrame = { frames.append($0) }
+            view.scheduleLazyPrefetchWake = { $0() }
+            view.lazyPrefetchClock = { 100 }
+        }
+        let other = try XCTUnwrap(view.element(id: "other"))
+        let loop = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let filledRows = loop.children.count
+        view.lazyMargin = 1.5
+        XCTAssertEqual(frames.count, 1)
+
+        let contact = PrefetchContact(point: CGPoint(x: other.frame.midX, y: other.frame.midY))
+        view.beginTouchContact(contact)
+        XCTAssertNotNil(view.heldPress)
+        try XCTUnwrap(frames.popLast())()
+        view.update(force: true)
+        XCTAssertTrue(view.hasPendingPrefetch)
+        XCTAssertTrue(frames.isEmpty)
+        XCTAssertEqual(loop.children.count, filledRows)
+        XCTAssertEqual(view.metrics.idlePasses, 0)
+
+        view.endTouchContact(contact)
+
+        XCTAssertEqual(frames.count, 1)
+        try XCTUnwrap(frames.popLast())()
+        XCTAssertEqual(loop.children.count, filledRows + 2)
+        XCTAssertEqual(view.metrics.idlePasses, 1)
+    }
+
+    private final class PrefetchContact: LoomTouchContact {
+        let timestamp = CACurrentMediaTime()
+        let tapCount = 1
+        let type = UITouch.TouchType.direct
+        let point: CGPoint
+
+        init(point: CGPoint) { self.point = point }
+
+        func location(in view: UIView?) -> CGPoint { point }
     }
 
     func testBudgetedCoveredListMovesOnePointWithoutRendering() throws {
