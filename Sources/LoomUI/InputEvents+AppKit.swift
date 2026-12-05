@@ -13,6 +13,16 @@ extension LoomModifierFlags {
     }
 }
 
+extension LoomPointerEvent {
+    public init(_ event: NSEvent, in view: NSView) {
+        let windowLocation = event.locationInWindow
+        self.init(location: view.convert(windowLocation, from: nil), windowLocation: windowLocation)
+        storedClickCount = nil
+        storedModifiers = nil
+        nativeEvent = event
+    }
+}
+
 extension LoomScrollEvent {
     public init(_ event: NSEvent) {
         self.init(

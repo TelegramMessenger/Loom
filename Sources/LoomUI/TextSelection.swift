@@ -305,8 +305,8 @@ extension LoomView {
         (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
     }
 
-    func selectionMouseDown(_ event: LoomInputEvent, _ p: CGPoint) -> Bool {
-        let shift = event.modifierFlags.contains(.shift)
+    func selectionMouseDown(_ event: LoomPointerEvent, _ p: CGPoint) -> Bool {
+        let shift = event.modifiers.contains(.shift)
         if !shift { clearTextSelection() }
         guard let (e, box, local) = selectableText(at: p),
               !usesNativeParagraphTextInteraction || !e.style.disabled else { return false }
@@ -316,18 +316,18 @@ extension LoomView {
         if shift { return true }
         textSelection.anchorElement = e
         textSelection.anchor = local
-        textSelection.downLocation = event.locationInWindow
+        textSelection.downLocation = event.windowLocation
         return true
     }
 
-    func selectionMouseDragged(_ event: LoomInputEvent) -> Bool {
+    func selectionMouseDragged(_ event: LoomPointerEvent) -> Bool {
         guard let e = textSelection.anchorElement, let anchor = textSelection.anchor, let box = textBox(e) else { return false }
         if let down = textSelection.downLocation {
             let old = (ceil(down.x), ceil(down.y))
-            let new = (ceil(event.locationInWindow.x), round(event.locationInWindow.y))
+            let new = (ceil(event.windowLocation.x), round(event.windowLocation.y))
             if abs(old.0 - new.0) <= 1 && abs(old.1 - new.1) <= 1 { return true }
         }
-        let current = textPoint(e, box, root: convert(event.locationInWindow, from: nil))
+        let current = textPoint(e, box, root: event.location)
         if event.clickCount == 2, e.style.selectWhole {
             setTextSelection(e, NSRange(location: 0, length: box.string.length))
             return true
@@ -336,8 +336,8 @@ extension LoomView {
         return true
     }
 
-    func selectionMouseUp(_ event: LoomInputEvent) -> Bool {
-        let p = convert(event.locationInWindow, from: nil)
+    func selectionMouseUp(_ event: LoomPointerEvent) -> Bool {
+        let p = event.location
         let anchored = textSelection.anchorElement
         textSelection.anchor = nil
         textSelection.anchorElement = nil
@@ -351,7 +351,7 @@ extension LoomView {
             if let range = range { setTextSelection(e, range) }
             return true
         }
-        if event.clickCount == 1, event.modifierFlags.contains(.shift), textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) {
+        if event.clickCount == 1, event.modifiers.contains(.shift), textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) {
             if anchored == nil, isTextInteractionOccluded(at: p, matching: { $0 === e }) {
                 return false
             }

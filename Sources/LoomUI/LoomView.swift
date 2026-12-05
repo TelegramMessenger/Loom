@@ -2896,6 +2896,155 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         runtime.document.meta["tableRowPointerActivation"]?.isTruthy == true
     }
 
+    func pointerDown(_ event: LoomPointerEvent) {
+        windowPointerPress = nil
+        if onKeyboardFocus != nil, window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        let p = event.location
+        if let stale = pressed {
+            pressed = nil
+            setPressed(stale, false)
+        }
+        dropToggle()
+        firedOnPress = false
+        #if canImport(AppKit)
+        if pointerLockState == nil, runtime.lookHandlers, let native = event.nativeEvent {
+            pointerLockMouseDown(native, at: p)
+            if pointerLockState != nil { return }
+        }
+        #endif
+        if event.modifiers.contains(.control),
+           hit(runtime.root, p, isInteractive).map({ $0.0.kind == .segments && $0.0.style.overlapping }) != true {
+            if !usesNativeParagraphTextInteraction, !preservesResponderForSelectionOnlyMenu(at: p) { takeFocus(at: p) }
+            #if canImport(AppKit)
+            if event.clickCount == 1, let native = event.nativeEvent { openContextMenu(native, at: p) }
+            #endif
+            return
+        }
+        pressBegin(at: p)
+        if event.clickCount != 1, usesTableRowPointerActivation { return }
+        if preservesResponderForSelectionOnlyMenu(at: p, passiveOnly: true) {
+            if let concealed = spoiler(at: p) {
+                clearTextSelection()
+                pressedSpoiler = concealed
+            } else {
+                pressedLink = link(at: p)
+            }
+            return
+        }
+        if revealMouseDown(p) { return }
+        if layerScrollMotion.scrollerMouseDown(at: p) { return }
+        if !plugins.isEmpty, let platform = event.platformEvent, plugins.contains(where: { $0.mouseDown(self, at: p, event: platform) }) { return }
+        #if canImport(AppKit)
+        if let native = event.nativeEvent, lazyFieldMouseDown(native, p) { return }
+        #endif
+        if let s = spoiler(at: p) {
+            clearTextSelection()
+            takeFocus(at: p)
+            pressedSpoiler = s
+            return
+        }
+        let keepsSelection = preservesTextSelectionOnPress != nil && textSelection.hasSelection
+            && hit(runtime.root, p, isInteractive).map { preservesSelection(on: $0.0) } == true
+        let onText = !keepsSelection && selectionMouseDown(event, p)
+        if usesNativeParagraphTextInteraction, !onText, !event.modifiers.contains(.shift) {
+            window?.makeFirstResponder(nil)
+        }
+        if let l = link(at: p) {
+            if !usesNativeParagraphTextInteraction { takeFocus(at: p) }
+            pressedLink = l
+            return
+        }
+        if onText || usesNativeParagraphTextInteraction { return }
+        gestureMouseDown(p)
+        reorderMouseDown(p)
+        guard let (e, local) = hit(runtime.root, p, isInteractive) else {
+            if let (target, _) = hit(runtime.root, p, { _ in true }), focusTextInput(near: target) { return }
+            takeFocus(at: p)
+            return
+        }
+        takeFocus(at: p)
+        if e.kind == .slider {
+            if e.style.knob != nil, e.style.lineWidth == nil, !e.style.vertical {
+                if event.clickCount == 2 {
+                    setSlider(e, e.style.origin ?? e.style.minValue)
+                    return
+                }
+                dragging = e
+                scrub(e, "start", nil)
+                slide(e, local)
+                return
+            }
+            dragging = e
+            if e.style.vertical {
+                knobGrab = verticalKnobHit(e, local) ? p : nil
+                return
+            }
+            if e.style.lineWidth != nil { scrub(e, "start", nil) }
+            if e.style.lineWidth == nil {
+                slide(e, local)
+            } else if let l = e.renderObject as? BarLayer, let bar = l.linear, !bar.live {
+                bar.scrub(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale), bounds: l.bounds, scale: l.contentsScale)
+                scrub(e, "move", nil)
+            }
+            return
+        }
+        if e.kind == .segments, let l = e.renderObject as? SegmentsLayer {
+            segmentsTracking = e
+            l.press(at: l.convert(p, from: content))
+            return
+        }
+        if e.kind == .chartPreview, let l = e.renderObject as? ChartPreviewLayer {
+            chartPreviewTracking = e
+            let localPt = l.convert(p, from: content)
+            if let nextRange = l.beginDrag(at: localPt, clickCount: event.clickCount) {
+                applyChartRange(e, nextRange)
+            }
+            return
+        }
+        if e.kind == .chart, let l = e.renderObject as? ChartLayer {
+            chartScrubTracking = (e, false)
+            l.hover(at: l.convert(p, from: content))
+            return
+        }
+        if e.kind == .chartLegend, let l = e.renderObject as? ChartLegendLayer {
+            let localPt = l.convert(p, from: content)
+            if let idx = l.hitChip(at: localPt) {
+                chartLegendLongPress?.cancel()
+                chartLegendPressed = (e, idx, false)
+                let work = DispatchWorkItem { [weak self, weak e] in
+                    guard let self, let e, let pressed = self.chartLegendPressed, pressed.element === e, pressed.index == idx, !pressed.soloed else { return }
+                    self.chartLegendPressed?.soloed = true
+                    if let layer = e.renderObject as? ChartLegendLayer, let ids = layer.solo(index: idx) {
+                        self.applyChartVisible(e, ids)
+                    }
+                }
+                chartLegendLongPress = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+            }
+            return
+        }
+        pressed = e
+        if usesWindowPointerForPressTarget?(e) == true {
+            windowPointerPress = WindowPointerPress(window: window)
+        }
+        setPressed(e, true)
+        beginGlassPress(e, p)
+        liftToggle(at: p)
+        scheduleLongPress(e, at: p, windowPoint: event.windowLocation)
+        if e.style.tapOnPress {
+            firedOnPress = true
+            #if canImport(AppKit)
+            if let native = event.nativeEvent {
+                LoomOpeningPress.dispatch(native, from: self) {
+                    activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
+                }
+                return
+            }
+            #endif
+            activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
+        }
+    }
+
     func openingPressDidPresent() {
         longPress?.cancel()
         longPress = nil
@@ -2918,6 +3067,211 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         guard let e = lazyField(at: p), let control = materialize(e) else { return false }
         forwardPress(event, at: p, into: control.view)
         return true
+    }
+
+    func pointerDragged(_ event: LoomPointerEvent) {
+        if pressElement != nil { pressedPoint = event.location }
+        if selectionMouseDragged(event) {
+            if textSelection.hasSelection { pressedLink = nil }
+            return
+        }
+        let p = event.location
+        if layerScroll?.scrollerMouseDragged(at: p) == true { return }
+        if revealMouseDragged(p) { return }
+        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDragged(self, at: p) }) { return }
+        if let e = dragging, e.style.vertical {
+            if let last = knobGrab {
+                knobGrab = p
+                nudgeVertical(e, by: last.y - p.y)
+            }
+            return
+        }
+        if let e = dragging, let l = e.renderObject as? LoomCALayer {
+            let local = l.convert(CGPoint(x: p.x, y: p.y), from: content)
+            slide(e, local)
+            return
+        }
+        if let e = segmentsTracking {
+            if let l = e.renderObject as? SegmentsLayer { l.drag(to: l.convert(p, from: content)) }
+            return
+        }
+        if let e = chartPreviewTracking {
+            if let l = e.renderObject as? ChartPreviewLayer, let nextRange = l.continueDrag(to: l.convert(p, from: content)) {
+                applyChartRange(e, nextRange, dragging: true)
+            }
+            return
+        }
+        if let tracking = chartScrubTracking {
+            chartScrubTracking?.dragged = true
+            if let l = tracking.element.renderObject as? ChartLayer { l.hover(at: l.convert(p, from: content)) }
+            return
+        }
+        if let legend = chartLegendPressed {
+            if let l = legend.element.renderObject as? ChartLegendLayer, l.hitChip(at: l.convert(p, from: content)) != legend.index {
+                chartLegendLongPress?.cancel()
+                chartLegendLongPress = nil
+            }
+            return
+        }
+        if dragToggle(to: p) { return }
+        if gestureMouseDragged(p) {
+            dropToggle()
+            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            return
+        }
+        if reorderMouseDragged(p) {
+            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            return
+        }
+        glassPress?.update(p, tracking: true, animated: false)
+        if let e = pressed {
+            pointer = p
+            let inside = pressedHit(e, at: p) != nil
+            updateHover(p)
+            setPressed(e, inside)
+        }
+    }
+
+    func pointerUp(_ event: LoomPointerEvent) {
+        pressEnd(at: event.location)
+        if layerScroll?.scrollerMouseUp(at: event.location) == true { return }
+        let windowPress = windowPointerPress
+        windowPointerPress = nil
+        endGlassPress(animated: true)
+        if let e = segmentsTracking {
+            segmentsTracking = nil
+            if let l = e.renderObject as? SegmentsLayer, let pick = l.release(at: l.convert(event.location, from: content)) {
+                pickSegment(e, pick.index, changed: pick.changed)
+            }
+            return
+        }
+        if let e = chartPreviewTracking {
+            chartPreviewTracking = nil
+            (e.renderObject as? ChartPreviewLayer)?.endDrag()
+            return
+        }
+        if let tracking = chartScrubTracking {
+            chartScrubTracking = nil
+            let e = tracking.element
+            if !tracking.dragged, let l = e.renderObject as? ChartLayer {
+                let pt = l.convert(event.location, from: content)
+                switch l.click(at: pt) {
+                case let .zoom(x, index):
+                    runtime.performChartZoom(e, x: x, index: index)
+                case .zoomOut:
+                    runtime.performChartZoomOut(e)
+                case .internalHandled, .none:
+                    break
+                }
+            }
+            return
+        }
+        if let legend = chartLegendPressed {
+            chartLegendLongPress?.cancel()
+            chartLegendLongPress = nil
+            chartLegendPressed = nil
+            if !legend.soloed, let l = legend.element.renderObject as? ChartLegendLayer {
+                let pt = l.convert(event.location, from: content)
+                if l.hitChip(at: pt) == legend.index, let ids = l.toggle(index: legend.index) {
+                    applyChartVisible(legend.element, ids)
+                }
+            }
+            return
+        }
+        if let e = dragging, e.style.vertical {
+            let grabbed = knobGrab != nil
+            knobGrab = nil
+            if !grabbed, let l = e.renderObject as? LoomCALayer {
+                let local = l.convert(event.location, from: content)
+                if l.bounds.contains(local) { clickVertical(e, local) }
+            }
+        } else if let e = dragging, e.style.lineWidth != nil, let l = e.renderObject as? LoomCALayer {
+            let local = l.convert(event.location, from: content)
+            scrub(e, "end", nil)
+            if let b = l as? BarLayer, let bar = b.linear {
+                let f = bar.fraction(atX: local.x, bounds: b.bounds, scale: b.contentsScale)
+                if bar.scrubbing != nil { bar.scrub(nil, bounds: b.bounds, scale: b.contentsScale) }
+                setSlider(e, e.style.minValue + Double(Float(f)) * (e.style.maxValue - e.style.minValue))
+                scrub(e, "move", nil)
+            } else {
+                slide(e, local)
+            }
+        } else if let e = dragging, e.style.knob != nil, let l = e.renderObject as? LoomCALayer {
+            slide(e, l.convert(event.location, from: content))
+            scrub(e, "end", nil)
+        }
+        dragging = nil
+        let toggleDragged = toggleDrag?.dragged == true ? liftedToggle : nil
+        dropToggle()
+        if let s = pressedSpoiler {
+            pressedSpoiler = nil
+            if spoiler(at: event.location) === s { s.reveal() }
+            return
+        }
+        let selecting = pressed.map { preservesSelection(on: $0) } != true && selectionMouseUp(event)
+        if let (e, target) = pressedLink {
+            pressedLink = nil
+            let p = event.location
+            if event.clickCount == 1, !textSelection.hasSelection, let (now, again) = link(at: p), now === e,
+               usesNativeParagraphTextInteraction || again == target { openLink(e, again) }
+            return
+        }
+        if usesNativeParagraphTextInteraction, event.clickCount == 1, !event.modifiers.contains(.control),
+           !textSelection.hasSelection, let (element, target) = link(at: event.location) {
+            openLink(element, target)
+            return
+        }
+        if selecting { return }
+        if revealMouseUp(event.location) { return }
+        if !plugins.isEmpty, plugins.contains(where: { $0.mouseUp(self, at: event.location) }) { return }
+        if reorderMouseUp() { return }
+        let release = event.location
+        let dragged = gestureMouseUp(release)
+        if !dragged {
+            doubleTapMouseUp(release, clicks: event.clickCount)
+        }
+        longPress?.cancel()
+        longPress = nil
+        guard let e = pressed else { return }
+        pressed = nil
+        let releasesAfterActivation = scalesHostLayerOnPress && e.style.pressScale != 1
+        if !releasesAfterActivation { setPressed(e, false) }
+        defer { if releasesAfterActivation { setPressed(e, false) } }
+        if dragged {
+            firedOnPress = false
+            firedLongPress = false
+            return
+        }
+        if firedLongPress {
+            firedLongPress = false
+            return
+        }
+        let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
+        firedOnPress = false
+        guard activatesOnRelease else { return }
+        if let l = toggleDragged, e.renderObject === l {
+            if l.isOn != (e.style.value != 0) {
+                activate(e, directInput: true)
+                updateNow()
+            }
+            if l.isOn != (e.style.value != 0) { l.move(to: e.style.value != 0, animated: true) }
+            return
+        }
+        let point: CGPoint?
+        if let windowPress {
+            guard !event.modifiers.contains(.control),
+                  windowPress.window?.frame.origin == windowPress.windowOrigin else { return }
+            point = windowPointerHit(e, in: windowPress)?.local
+        } else {
+            let release = event.location
+            point = pressedHit(e, at: release)
+        }
+        guard let local = point else { return }
+        if e.kind == .pieChart {
+            if let id = (e.renderObject as? PieChartLayer)?.click(at: local), let a = e.style.onChange { runtime.perform(action: a, on: e, arguments: [.string(id)]) }
+            return
+        }
+        activate(e, directInput: true, at: local)
     }
 
     public func rect(of e: Element) -> CGRect {

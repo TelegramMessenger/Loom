@@ -6,7 +6,7 @@ import LoomGeometry
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)
     func transform(for element: Element) -> CATransform3D?
-    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
+    func mouseDown(_ view: LoomView, at point: CGPoint, event: PlatformPointerEvent) -> Bool
     func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool
     func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool
     func scrollWheel(_ view: LoomView, at point: CGPoint, event: PlatformScrollEvent) -> Bool
