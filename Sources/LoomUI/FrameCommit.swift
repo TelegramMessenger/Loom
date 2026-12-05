@@ -1,4 +1,5 @@
 import LoomPlatform
+import CoreFoundation
 #if DEBUG
 import LoomCore
 #endif
@@ -14,6 +15,7 @@ enum LoomFrameCommit {
     private static var depth = 0
 
     static var defers: Bool { frames > 0 }
+    static var isInFrame: Bool { depth > 0 }
     static var hasPending: Bool { !deliveries.isEmpty || !frameWork.isEmpty || !hostWork.isEmpty }
     static var queuesHostWork: Bool { Thread.isMainThread && ((frames > 0 && depth == 0) || !hostWork.isEmpty) }
 
@@ -61,6 +63,28 @@ enum LoomFrameCommit {
         guard frames > 0 else { return false }
         frameWork.append(work)
         return true
+    }
+
+    static func scheduleIdlePrefetch(retryOnNextWake: Bool, _ work: @escaping () -> Void) {
+        let runLoop = CFRunLoopGetMain()
+        let mode = CFRunLoopCopyCurrentMode(runLoop)
+        let fireDate = CFAbsoluteTimeGetCurrent() + (retryOnNextWake ? 0 : 1.0 / 60)
+        guard let timer = CFRunLoopTimerCreateWithHandler(nil, fireDate, 0, 0, 0, { _ in
+            guard let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max, { _, _ in
+                work()
+            }) else { return }
+            CFRunLoopAddObserver(runLoop, observer, .commonModes)
+            if let mode { CFRunLoopAddObserver(runLoop, observer, mode) }
+        }) else { return }
+        CFRunLoopAddTimer(runLoop, timer, .commonModes)
+        if let mode { CFRunLoopAddTimer(runLoop, timer, mode) }
+    }
+
+    static func commitIdlePrefetch(_ work: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        work()
+        CATransaction.commit()
     }
 
     static func frame(bracket: Bool = false, drains: Bool = true, _ step: () -> Void) {

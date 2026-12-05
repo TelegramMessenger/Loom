@@ -1513,6 +1513,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 guard let self else { return }
                 self.shapingInFlight = false
                 if self.heldUpdate != nil || self.runtime.hasPendingChanges { self.update(force: false) }
+                if self.prefetchDefersDuringMotion { self.schedulePrefetch() }
             }
         }
         return true
@@ -4177,6 +4178,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         set { storedPrefetchBudget = newValue }
     }
     public var prefetchSlice: Double = 0.001
+    public var prefetchDefersDuringMotion = false
     public var budgetsLazyListPrefetch: ((Element) -> Bool)?
     public var prefetchesBudgetedLazyListsAfterLayout: ((Element) -> Bool)? {
         didSet { configureLayoutPrefetchContacts() }
@@ -4210,6 +4212,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private var budgetedLayoutPrefetchPending = false
     private var prefetchingAfterLayout = false
     private var budgetedPrefetchScheduled = false
+    private var budgetedPrefetchFrameGeneration = 0
     private var budgetedPrefetchWaitingForWake = false
     private var budgetedPrefetchTurn: LoomLazyPrefetchTurn?
     private var stopBudgetedPrefetchFrame: (() -> Void)?
@@ -4247,52 +4250,78 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if budgetedLayoutPrefetchPending { schedulePrefetch() }
     }
 
-    func schedulePrefetch() {
+    func schedulePrefetch(retryOnNextWake: Bool = false) {
+        let defers = prefetchDefersDuringMotion
         let layoutReady = budgetedLayoutPrefetchPending && !layoutPrefetchContactIsDown
-        if layoutReady, let stop = stopBudgetedPrefetchFrame {
+        if layoutReady || defers, let stop = stopBudgetedPrefetchFrame {
+            if defers { budgetedPrefetchFrameGeneration &+= 1 }
             stopBudgetedPrefetchFrame = nil
             budgetedPrefetchScheduled = false
             stop()
         }
-        if budgetedPrefetchPending || layoutReady, !budgetedPrefetchScheduled, !isLiveResizing {
+        if budgetedPrefetchPending || layoutReady || (defers && prefetchPending), !budgetedPrefetchScheduled, !isLiveResizing {
             budgetedPrefetchScheduled = true
+            if defers { deferBudgetedPrefetchUntilWake() }
+            let generation = budgetedPrefetchFrameGeneration
             let pass: () -> Void = { [weak self] in
-                guard let self else { return }
+                guard let self, self.budgetedPrefetchFrameGeneration == generation else { return }
+                let defersNow = self.prefetchDefersDuringMotion
                 let afterLayout = self.budgetedLayoutPrefetchPending && !self.layoutPrefetchContactIsDown
-                if (afterLayout || self.budgetedPrefetchPending), !self.isLiveResizing,
-                   !(afterLayout && (self.updating || self.isApplyingScroll)),
-                   !self.budgetedPrefetchWaitingForWake, !self.hasPendingUpdate {
+                let includesOrdinary = defersNow && !afterLayout
+                let skippedForScroll = defersNow && (LoomFrameCommit.isInFrame || self.budgetedPrefetchWaitingForWake)
+                let ready = (afterLayout || self.budgetedPrefetchPending || (includesOrdinary && self.prefetchPending))
+                    && !self.isLiveResizing && !((afterLayout || defersNow) && (self.updating || self.isApplyingScroll))
+                    && (!defersNow || (defers && !skippedForScroll)) && !self.budgetedPrefetchWaitingForWake
+                if ready, defersNow, self.heldUpdate != nil {
+                    LoomFrameCommit.commitIdlePrefetch { self.completeHeldUpdate() }
+                } else if ready, !self.hasPendingUpdate {
                     if afterLayout {
                         self.budgetedLayoutPrefetchPending = false
                     } else {
                         self.budgetedPrefetchPending = false
+                        if includesOrdinary { self.prefetchPending = false }
                     }
                     self.prefetchingAfterLayout = afterLayout
-                    self.budgetedPrefetchTurn = LoomLazyPrefetchTurn(clock: self.lazyPrefetchClock)
-                    self.prefetchPass(budgeted: true)
-                    self.budgetedPrefetchTurn = nil
+                    let round = {
+                        self.budgetedPrefetchTurn = LoomLazyPrefetchTurn(clock: self.lazyPrefetchClock)
+                        self.prefetchPass(budgeted: true)
+                        self.budgetedPrefetchTurn = nil
+                    }
+                    if defersNow { LoomFrameCommit.commitIdlePrefetch(round) } else { round() }
                     self.prefetchingAfterLayout = false
                 }
-                if !self.isLiveResizing, self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
+                if !defersNow, !self.isLiveResizing, self.budgetedPrefetchPending, self.stopBudgetedPrefetchFrame != nil {
                     self.schedulePrefetch()
                     return
                 }
                 self.stopBudgetedPrefetchFrame?()
                 self.stopBudgetedPrefetchFrame = nil
                 self.budgetedPrefetchScheduled = false
-                self.schedulePrefetch()
+                if !defersNow || !self.shapingInFlight || self.heldUpdate != nil {
+                    self.schedulePrefetch(retryOnNextWake: skippedForScroll)
+                }
             }
             if let scheduleLazyPrefetchFrame {
                 scheduleLazyPrefetchFrame(pass)
+            } else if defers {
+                LoomFrameCommit.scheduleIdlePrefetch(retryOnNextWake: retryOnNextWake, pass)
             } else if !layoutReady, canDeferToFrames {
                 stopBudgetedPrefetchFrame = loomFrames(maxFps: 0) { _ in pass() }
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60, execute: pass)
             }
         }
-        guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
+        guard !defers, prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
         prefetchScheduled = true
-        let pass: () -> Void = { [weak self] in self?.prefetchPass() }
+        let pass: () -> Void = { [weak self] in
+            guard let self else { return }
+            if self.prefetchDefersDuringMotion {
+                self.prefetchScheduled = false
+                self.schedulePrefetch()
+            } else {
+                self.prefetchPass()
+            }
+        }
         if LoomFrameCommit.deferWork(pass) { return }
         RunLoop.main.perform(inModes: [.common], block: pass)
     }
@@ -5334,6 +5363,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
         let layoutPrefetchPass = prefetch && budgetedPrefetch && prefetchingAfterLayout
+        let includesOrdinaryPrefetch = budgetedPrefetch && !layoutPrefetchPass && prefetchDefersDuringMotion
         if warm.widths.count > lists.count || warm.inputs.count > lists.count {
             let live = Set(lists.map { ObjectIdentifier($0) })
             var w = WarmState()
@@ -5348,7 +5378,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         for fe in lists {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
             let budgeted = budgetsLazyListPrefetch?(list) == true
-            if prefetch, budgeted != budgetedPrefetch { continue }
+            if prefetch, budgeted != budgetedPrefetch, !includesOrdinaryPrefetch { continue }
             if layoutPrefetchPass, prefetchesBudgetedLazyListsAfterLayout?(list) != true { continue }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.padding.leading : list.style.padding.top
@@ -5829,6 +5859,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     func applyScroll(_ e: Element, preservingOffset: Bool = false) {
+        if prefetchDefersDuringMotion, budgetedPrefetchScheduled { deferBudgetedPrefetchUntilWake() }
         LoomFrameCommit.frame(drains: !updating) {
             applyScrollStep(e, preservingOffset: preservingOffset)
             drainAfterScrollUpdate()
