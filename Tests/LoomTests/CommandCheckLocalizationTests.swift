@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomCore
 import LoomTools
@@ -33,3 +34,4 @@ final class CommandCheckLocalizationTests: XCTestCase {
         XCTAssertTrue(command.run(arguments).ok)
     }
 }
+#endif

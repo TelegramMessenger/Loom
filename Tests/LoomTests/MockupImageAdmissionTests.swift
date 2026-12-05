@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 #if DEBUG
 import AppKit
 import Foundation
@@ -96,4 +97,5 @@ final class MockupImageAdmissionTests: XCTestCase {
         XCTAssertTrue(cancelled)
     }
 }
+#endif
 #endif
