@@ -515,6 +515,40 @@ final class ListStabilityHarness {
         }
     }
 
+    func anchored(steps: Int) {
+        var random = FuzzRNG(seed: seed)
+        for step in 0..<steps {
+            let choices = visibleIndexRange().filter { $0 >= 6 && $0 < items.count - 6 }
+            guard let index = choices.dropFirst(2).first, let before = modelFrame(items[index].id) else {
+                fail("anchored stream lost its witness at step \(step)")
+                return
+            }
+            let id = items[index].id
+            let oldInset = scroll.contentInsetBottom
+            let distance = scroll.frame.height - oldInset - before.maxY
+            let inset = CGFloat(random.int(0...45))
+            let compensates = random.chance(0.5)
+            view.applyAnchored(in: scroll, anchor: .row(key: .int(id), offsetFromInsetEdge: distance, edge: .bottom),
+                               insets: .init(top: 0, bottom: inset), compensatesInsets: compensates) {
+                if random.chance(0.65) {
+                    items.insert(newItem(&random, sticky: 0), at: random.int(0..<index))
+                } else {
+                    items.remove(at: random.int(0..<index))
+                }
+                push()
+            }
+            guard let after = modelFrame(id) else {
+                fail("anchored stream did not realize the witness at step \(step)")
+                return
+            }
+            let expected = before.maxY + (compensates ? oldInset - inset : 0)
+            if abs(after.maxY - expected) > Self.tolerance {
+                fail("anchored stream step \(step): witness moved to \(after.maxY), expected \(expected)")
+            }
+            checks += 1
+        }
+    }
+
     func update(_ what: String, animated: Bool, moved: Set<Int> = [], _ change: () -> Void) {
         trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\($0.target) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
         let before = snapshot()

@@ -23,9 +23,9 @@ public enum LoomLayerScrolling {
 extension Element {
     var overscrollY: CGFloat {
         let y = scrollOffset.y
-        if y < 0 { return y }
+        if y < 0, !edgeOpen(top: true) { return y }
         let maxY = maxScrollOffset
-        return y > maxY ? y - maxY : 0
+        return y > maxY && !edgeOpen(top: false) ? y - maxY : 0
     }
 }
 
@@ -95,7 +95,7 @@ final class LoomLayerScrollMotion {
     }
 
     func bounces(_ e: Element, top: Bool) -> Bool {
-        guard bounces(e) else { return false }
+        guard !e.edgeOpen(top: top), bounces(e) else { return false }
         return top ? e.style.elastic.top : e.style.elastic.bottom
     }
 
@@ -174,9 +174,8 @@ final class LoomLayerScrollMotion {
             trackpad?.receive(sample)
         }
         if phase.contains(.began) {
-            tracking = true
             lastDirectStep = CACurrentMediaTime()
-            beginLive(s, e)
+            setTracking(true, e, s)
         }
         let lifted = phase.contains(.ended) || phase.contains(.cancelled)
         if phase == .changed, view.canDeferToFrames, !stepsDirectly(gesture: true) {
@@ -186,7 +185,7 @@ final class LoomLayerScrollMotion {
         }
         synchronizeTrackpad(e)
         if lifted {
-            tracking = false
+            setTracking(false, e, s)
             releaseTrackpad(e, s, ended: !phase.contains(.cancelled))
         }
         if tracking || gliding, view.canDeferToFrames { startFrames() }
@@ -232,7 +231,7 @@ final class LoomLayerScrollMotion {
     func place(_ e: Element, _ y: CGFloat, force: Bool = false) {
         guard let view else { return }
         let maxY = e.maxScrollOffset
-        if (y < 0 || y > maxY), !e.elasticOffsets { e.elasticOffsets = true }
+        if (y < 0 && !e.edgeOpen(top: true) || y > maxY && !e.edgeOpen(top: false)), !e.elasticOffsets { e.elasticOffsets = true }
         guard y != e.scrollOffset.y || force else { return }
         view.releaseHeldPositionForNavigation(e)
         e.scrollOffset.y = y
@@ -276,7 +275,11 @@ final class LoomLayerScrollMotion {
         }
         let hold = tracking || gliding ? LoomLayerScrollMotion.gestureHold : LoomLayerScrollMotion.idleHold
         if !active, pending == nil, !trackpadDirty, CACurrentMediaTime() - lastInput > hold {
-            tracking = false
+            if let e = trackpadElement ?? latched {
+                setTracking(false, e)
+            } else {
+                tracking = false
+            }
             gliding = false
             stopFrames?()
             stopFrames = nil
@@ -291,9 +294,11 @@ final class LoomLayerScrollMotion {
         view?.notifyLiveScroll(e, started: true)
     }
 
-    func setTracking(_ tracking: Bool, _ e: Element, _ state: State) {
+    func setTracking(_ tracking: Bool, _ e: Element, _ state: State? = nil) {
+        let changed = self.tracking != tracking
         self.tracking = tracking
-        if tracking { beginLive(state, e) }
+        if changed { view?.setAttachmentTracking(tracking, in: e) }
+        if tracking { beginLive(state ?? self.state(e), e) }
     }
 
     func endLive(_ s: State, _ e: Element) {
@@ -327,7 +332,7 @@ final class LoomLayerScrollMotion {
 
     func cancelTracking(_ e: Element) {
         reset(e)
-        if latched === e || trackpadElement === e { tracking = false }
+        if latched === e || trackpadElement === e { setTracking(false, e) }
         if latched === e { latched = nil }
         if trackpadElement === e { trackpadElement = nil }
         if let s = states[ObjectIdentifier(e)] { endLive(s, e) }

@@ -8,10 +8,25 @@ final class LoomMediaScrollContainer: LoomPlatformView {
         private var placingMedia = false
         private var restacking = false
 
-        func addMedia(_ view: LoomPlatformView) {
+        private var attachments: NSHashTable<LoomPlatformView>?
+
+        func placeAttachment(_ view: LoomPlatformView) {
+            guard attachments?.contains(view) != true else { return }
+            addMedia(view, attachment: true)
+        }
+
+        func addMedia(_ view: LoomPlatformView, attachment: Bool = false) {
             placingMedia = true
             defer { placingMedia = false }
-            if let raised, raised.superview === self {
+            if attachment {
+                if attachments == nil { attachments = NSHashTable<LoomPlatformView>.weakObjects() }
+                attachments?.add(view)
+            }
+            if attachment, let overlay, overlay.superview === self {
+                autoreleasepool { addSubview(view, positioned: .below, relativeTo: overlay) }
+            } else if !attachment, let attachments, let first = subviews.first(where: { attachments.contains($0) }) {
+                autoreleasepool { addSubview(view, positioned: .below, relativeTo: first) }
+            } else if let raised, raised.superview === self {
                 autoreleasepool { addSubview(view, positioned: .below, relativeTo: raised) }
             } else if let overlay, overlay.superview === self {
                 autoreleasepool { addSubview(view, positioned: .below, relativeTo: overlay) }
@@ -100,18 +115,18 @@ final class LoomMediaScrollContainer: LoomPlatformView {
 }
 
 extension LoomView {
-    func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: CALayer)? {
-        guard e.kind == .media || hostedViewsFollowScroll else { return nil }
+    func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>, attachment: Bool = false) -> (view: LoomMediaScrollContainer, content: CALayer)? {
+        guard attachment || e.kind == .media || hostedViewsFollowScroll else { return nil }
         var p = e.parent
         while let x = p {
             if x.kind == .scroll {
                 guard let s = x.renderObject as? ScrollLayer, !s.horizontal, s.superlayer != nil else { return nil }
                 let id = ObjectIdentifier(x)
                 if placed.contains(id), let c = mediaContainers[id] {
-                    guard (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
+                    guard attachment || (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
                     return (c, s.content)
                 }
-                guard (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
+                guard attachment || (mediaFollowsScroll && e.kind == .media) || hostedViewsFollowScroll else { return nil }
                 let container = mediaContainer(scroll: x, layer: s)
                 if !placed.contains(id) {
                     placed.insert(id)

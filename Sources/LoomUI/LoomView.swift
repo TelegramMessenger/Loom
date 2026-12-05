@@ -30,6 +30,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             invalidateAccessibilityCollection()
             storedRuntime = newValue
             renderer.pagers = runtime.hasPagers
+            renderer.attachmentsActive = runtime.hasAttachmentTemplates
             firstScrollGeneration = -1
             scrollsByIDGeneration = -1
             heldScrolls.removeAll()
@@ -234,6 +235,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var tooltipTexts: [Int: String] = [:]
     var tooltipTags: [Int] = []
     var scrollMotionStep = false
+    lazy var attachmentIdle = LoomAttachmentIdle(view: self)
+    var attachmentClock: () -> CFTimeInterval = CACurrentMediaTime
     var tooltipSyncDue: CFTimeInterval = 0
     var tooltipSyncScheduled = false
     weak var pagerTarget: Element?
@@ -297,6 +300,16 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     #endif
 
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
+    var transactionAnchors: [ObjectIdentifier: LoomTransactionHold] = [:]
+    private var transactionNeedsLayout = false
+    var declaredEdgesNeedLayout = false
+    private struct AnchoredUpdate {
+        var force = false
+        var animation: Double?
+        var curve: LoomCurve?
+        var scrollWindowDestination: (scroll: Element, offset: CGFloat)?
+    }
+    private var stagedAnchoredUpdate: AnchoredUpdate?
 
     public func setScrollInsets(top: CGFloat, bottom: CGFloat) {
         scrollInsets = (top, bottom)
@@ -305,9 +318,22 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     @discardableResult
     private func applyScrollInsets() -> Bool {
-        guard let insets = scrollInsets, let scroll = firstScroll(), !scroll.hasStyleContentInsets, scroll.contentInsetTop != insets.top || scroll.contentInsetBottom != insets.bottom else { return false }
-        scroll.contentInsetTop = insets.top
-        scroll.contentInsetBottom = insets.bottom
+        var changed = false
+        if let insets = scrollInsets, let scroll = firstScroll(), transactionAnchors[ObjectIdentifier(scroll)]?.insets == nil {
+            changed = applyScrollInsets(in: scroll, top: insets.top, bottom: insets.bottom)
+        }
+        for hold in transactionAnchors.values {
+            guard let insets = hold.insets else { continue }
+            if applyScrollInsets(in: hold.scroll, top: insets.top, bottom: insets.bottom) { changed = true }
+            if !hold.scroll.hasStyleContentInsets, hold.scroll === firstScroll() { scrollInsets = nil }
+        }
+        return changed
+    }
+
+    private func applyScrollInsets(in scroll: Element, top: CGFloat, bottom: CGFloat) -> Bool {
+        guard !scroll.hasStyleContentInsets, scroll.contentInsetTop != top || scroll.contentInsetBottom != bottom else { return false }
+        scroll.contentInsetTop = top
+        scroll.contentInsetBottom = bottom
         scroll.invalidateLayout()
         scroll.forEachDescendant { $0.touched = true }
         return true
@@ -1140,6 +1166,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         textSystem.scale = renderer.scale
         renderer.textSystem = textSystem
         renderer.pagers = initialRuntime.hasPagers
+        renderer.attachmentsActive = initialRuntime.hasAttachmentTemplates
         super.init(frame: frame)
         refreshTooltipDocument()
         renderer.trust = trust
@@ -1463,9 +1490,49 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     func updateForReorder(animation: Double, curve: LoomCurve?) { update(force: false, animation: animation, curve: curve) }
 
+    func stageAnchoredUpdate(_ hold: LoomTransactionHold, transition: LoomAnchoredTransition, changes: () -> Void) {
+        let id = ObjectIdentifier(hold.scroll)
+        if hold.anchor != .automatic {
+            if hold.scroll === firstScroll() { releaseHeldPosition() }
+            heldScrolls[id] = nil
+            transactionNeedsLayout = true
+        }
+        transactionAnchors[id] = hold
+        if stagedAnchoredUpdate != nil {
+            changes()
+            return
+        }
+        switch transition {
+        case .immediate:
+            stagedAnchoredUpdate = AnchoredUpdate()
+        case let .animated(duration, curve):
+            stagedAnchoredUpdate = AnchoredUpdate(animation: duration.isFinite ? max(0, duration) : 0, curve: curve)
+        }
+        handling += 1
+        changes()
+        handling -= 1
+        if let staged = stagedAnchoredUpdate {
+            stagedAnchoredUpdate = nil
+            update(force: staged.force || (transition == .immediate && !committed), animation: staged.animation,
+                   curve: staged.curve, scrollWindowDestination: staged.scrollWindowDestination)
+        }
+        if presentationUpdate == nil {
+            transactionAnchors.removeAll(keepingCapacity: true)
+            transactionNeedsLayout = false
+        }
+    }
+
     func update(force: Bool, animation reorderAnimation: Double? = nil, curve: LoomCurve? = nil, offMainShaping: Bool = false,
                 scrollWindowDestination: (scroll: Element, offset: CGFloat)? = nil) {
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
+        if var staged = stagedAnchoredUpdate {
+            staged.force = staged.force || force
+            if let reorderAnimation { staged.animation = max(staged.animation ?? reorderAnimation, reorderAnimation) }
+            staged.curve = staged.curve ?? curve
+            staged.scrollWindowDestination = staged.scrollWindowDestination ?? scrollWindowDestination
+            stagedAnchoredUpdate = staged
+            return
+        }
         if presentationUpdate != nil {
             presentationUpdate?.renders = true
             if force { presentationUpdate?.force = true }
@@ -1542,12 +1609,24 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             pendingHostTextLayout.removeAll(keepingCapacity: true)
             result.needsLayout = true
         }
-        if offMainShaping, !force, result.needsLayout, shapeOffMain(result) {
+        if declaredEdgesNeedLayout || transactionNeedsLayout {
+            declaredEdgesNeedLayout = false
+            transactionNeedsLayout = false
+            result.needsLayout = true
+        }
+        if offMainShaping, transactionAnchors.isEmpty, !force, result.needsLayout, shapeOffMain(result) {
             heldPins = pins
             scrollOffsetsToPreserve.formUnion(preservedOffsets)
             return
         }
         let insetsChanged = applyScrollInsets()
+        for hold in transactionAnchors.values {
+            switch hold.anchor {
+            case .automatic: break
+            case .edge(.bottom): hold.scroll.setExplicitBottomAnchor()
+            default: hold.scroll.sticksToBottom = false
+            }
+        }
         let t1 = CACurrentMediaTime()
         let size = bounds.size
         let contentFrame = CGRect(origin: .zero, size: size)
@@ -1566,6 +1645,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             layoutShapingInParallel(CGSize(width: size.width, height: size.height))
             placeScrollWindowDestination()
             applyPins(pins, keep: true, excluding: movedRows)
+            applyTransactionHolds()
             applyHeldPosition()
             removed += settleLazyRows(excludingAnchors: preservedOffsets)
             settleAnchors.removeAll()
@@ -1594,6 +1674,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                     layoutShapingInParallel(CGSize(width: size.width, height: size.height))
                     placeScrollWindowDestination()
                     applyPins(pins, keep: true, excluding: movedRows)
+                    applyTransactionHolds()
                     applyHeldPosition()
                     removed += settleLazyRows(excludingAnchors: preservedOffsets)
                     settleAnchors.removeAll()
@@ -1605,6 +1686,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
         }
         recordShifts(pins)
+        for hold in transactionAnchors.values { hold.scroll.clearExplicitBottomAnchor() }
+        transactionAnchors.removeAll(keepingCapacity: true)
         defer {
             renderer.clearRowShifts()
             renderer.contentResiduals.removeAll(keepingCapacity: true)
@@ -1790,7 +1873,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             return
         }
-        let canNarrow = incrementallyUpdatesScrollHostedNatives && mediaFollowsScroll && !updatesNativeContentOnScroll &&
+        let canNarrow = renderer.attachmentScrolls.isEmpty && incrementallyUpdatesScrollHostedNatives && mediaFollowsScroll && !updatesNativeContentOnScroll &&
             animation == 0 && !isLiveResizing && !inactivePaused && !nativeAppearSuppressed && composer == nil &&
             raisedView == nil && scrollRaisedViews.isEmpty && renderer.scrollRaised.isEmpty &&
             renderer.lifted == nil && !renderer.hasNativePresentationRoutes && pressedGlass.isEmpty &&
@@ -1820,6 +1903,17 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 liveNative.insert(id)
                 continue
             }
+            let attachment = renderer.attachmentsActive ? attachmentPlacement(for: e) : nil
+            var member = attachment.flatMap { $0.layer.members[$0.path] }
+            if let attachment, let previous = member, previous.element !== e {
+                if natives[id] == nil, let control = previous.control, let oldElement = previous.element, oldElement.kind == e.kind {
+                    releaseKeyedRowNative(oldElement)
+                    natives[id] = control
+                    noteFollowCandidate(id, control)
+                }
+                attachment.layer.members[attachment.path] = nil
+                member = nil
+            }
             let contentStamp: NativeStamp?
             if incremental || updatesNativeControlOnlyWhenChanged?(e) == true {
                 let key = nativeControlContentKey?(e)
@@ -1831,7 +1925,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 contentStamp = nil
             }
             let presentationHost = renderer.presentationHost(for: e)
-            if !incremental, presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
+            if attachment == nil, !incremental, presentationHost == nil, skipFollowedMedia, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, e.kind == .media, let control = natives[id],
                contentStamp == nil || nativeStamps[id] == contentStamp,
                !walked.contains(id), let scrollId = followFast[id], let container = mediaContainers[scrollId],
                control.view.superview === container.document, hasStableFollowedMediaGeometry(e, id: id) {
@@ -1840,8 +1934,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 if representatives[scrollId] == nil { representatives[scrollId] = e }
                 continue
             }
-            let raisedParent = (presentationHost as LoomPlatformView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e))
-            let container = (mediaFollowsScroll || hostedViewsFollowScroll) && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
+            let raisedParent = attachment == nil ? (presentationHost as LoomPlatformView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e)) : nil
+            let container = (attachment != nil || mediaFollowsScroll || hostedViewsFollowScroll) && raisedParent == nil
+                ? mediaContainer(for: e, placed: &placedContainers, attachment: attachment != nil) : nil
             let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             guard e.kind == .media || e.kind.isFieldInput || e.kind == .colorPicker || makeNative != nil else { continue }
             let layerlessFrame = if let container {
@@ -1856,7 +1951,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             var rect = pressedBy.map { unpressedFrame(measured, by: $0, in: container?.content) } ?? measured
             let scalesNative = nativesFollowAncestorScale && container == nil && raisedSpace == nil && raisedParent == nil && e.kind == .media && hasStaticScale(from: e)
             if scalesNative { rect = unposedFrameInRoot(e) }
-            if natives[id] == nil, showPreview(e) { continue }
+            if attachment == nil, natives[id] == nil, showPreview(e) { continue }
             liveNative.insert(id)
             let control: LoomNativeControl
             let created: Bool
@@ -1873,7 +1968,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if canNarrow, contentStamp != nil, container != nil, e.kind == .media { hostedCount += 1 }
             if let container, control.view.superview !== container.view.document {
                 noteFollowCandidate(id, control)
-                container.view.document.addMedia(control.view)
+                container.view.document.addMedia(control.view, attachment: attachment != nil)
             } else if let raisedParent, control.view.superview !== raisedParent {
                 raisedParent.addSubview(control.view)
             } else if container == nil, raisedParent == nil, control.view.superview is LoomPresentationHost {
@@ -1896,6 +1991,28 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 #endif
             }
             let frame = control.frame(for: rect)
+            if let attachment {
+                let mounted = member ?? LoomAttachmentLayer.Native(e, control: control)
+                if member == nil { attachment.layer.members[attachment.path] = mounted }
+                if let document = container?.view.document { document.placeAttachment(control.view) }
+                if let framed = control as? LoomHostFramedControl {
+                    if mounted.frame != frame { framed.slotChanged(frame) }
+                } else if control.view.frame != frame {
+                    control.view.frame = frame
+                }
+                mounted.frame = frame
+                nativeExits[id] = nil
+                followFast[id] = nil
+                if member == nil, let backing = control.view.backingLayer ?? {
+                    control.view.wantsLayer = true
+                    return control.view.backingLayer
+                }() {
+                    attachment.layer.copyPositionTrack(to: backing)
+                    attachment.layer.syncVisibility(to: control.view)
+                }
+                attachment.layer.report(to: mounted, scale: max(1, renderer.scale))
+                continue
+            }
             if let framed = control as? LoomHostFramedControl {
                 if !nativeExits.isEmpty { nativeExits[id] = nil }
                 if created || hostSlots[id] != frame {
@@ -1962,6 +2079,17 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 incrementalNativeSyncReady = false
                 syncFields(animation: 0)
                 return
+            }
+        }
+        if !renderer.attachmentScrolls.isEmpty {
+            for identity in renderer.attachmentScrolls {
+                guard let scroll = renderer.scrolls[identity]?.renderObject as? ScrollLayer else { continue }
+                for attachment in scroll.attachments.values {
+                    attachment.members = attachment.members.filter {
+                        guard let element = $0.value.element else { return false }
+                        return liveNative.contains(ObjectIdentifier(element))
+                    }
+                }
             }
         }
         let retirementCandidates = incremental ? Dictionary(uniqueKeysWithValues: changed.compactMap { id in natives[id].map { (id, $0) } }) : natives
@@ -2574,8 +2702,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         return walkHit(e, p) { x, _ in match(x) }
     }
 
-    private func walkHitMapped(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
+    private func walkHitMapped(_ e: Element, _ p: CGPoint, attachment: Bool = false, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
+        if e.style.hidden || (renderer.attachmentsActive && !attachment && e.attachmentSpec != nil) { return nil }
         var p = p
         if let t = composer?.hitTransform(e) {
             p = LoomView.untransform(p, t, e.frame)
@@ -2597,6 +2725,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         guard inside || LoomView.escapesFrame(e) else { return nil }
         let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
         var local = own
+        if renderer.attachmentsActive, insideAttachmentViewport(e, at: own), let result = hitAttachments(in: e, at: own, { root, point in
+            walkHitMapped(root, point, attachment: true, match)
+        }) { return result }
         if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
         if let m = composer?.contentTransform(e) { local = local.applying(m) }
         for c in hitChildren(e).reversed() { if let r = walkHitMapped(c, local, match) { return r } }
@@ -2619,8 +2750,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }.map(\.element)
     }
 
-    private func walkHit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
+    private func walkHit(_ e: Element, _ p: CGPoint, attachment: Bool = false, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
+        if e.style.hidden || (renderer.attachmentsActive && !attachment && e.attachmentSpec != nil) { return nil }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
             if let pin = pin, let r = walkHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r }
@@ -2634,13 +2765,16 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         guard e.frame.contains(p) else { return nil }
         let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
         var local = own
+        if renderer.attachmentsActive, insideAttachmentViewport(e, at: own), let result = hitAttachments(in: e, at: own, { root, point in
+            walkHit(root, point, attachment: true, match)
+        }) { return result }
         if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
         for c in hitChildren(e).reversed() { if let r = walkHit(c, local, match) { return r } }
         return match(e, own) ? (e, own) : nil
     }
 
-    private func walkPosingHit(_ e: Element, _ p: CGPoint, _ careful: Bool, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
+    private func walkPosingHit(_ e: Element, _ p: CGPoint, _ careful: Bool, attachment: Bool = false, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
+        if e.style.hidden || (renderer.attachmentsActive && !attachment && e.attachmentSpec != nil) { return nil }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
             if let pin = pin, let r = walkPosingHit(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), careful, match) { return r }
@@ -2661,10 +2795,31 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         guard inside || (flags & LoomView.hitEscapes != 0 && LoomView.escapesFrame(e)) else { return nil }
         let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
         var local = own
+        if renderer.attachmentsActive, insideAttachmentViewport(e, at: own), let result = hitAttachments(in: e, at: own, { root, point in
+            walkPosingHit(root, point, true, attachment: true, match)
+        }) { return result }
         if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
         let kids = (careful ? flags : e.hitFlags) & LoomView.hitMovedChild != 0
         for c in hitChildren(e).reversed() { if let r = walkPosingHit(c, local, kids, match) { return r } }
         return inside && match(e, own) ? (e, own) : nil
+    }
+
+    private func insideAttachmentViewport(_ element: Element, at point: CGPoint) -> Bool {
+        element.kind == .scroll && CGRect(origin: .zero, size: element.frame.size).contains(point)
+    }
+
+    private func hitAttachments(in scroll: Element, at point: CGPoint,
+                                _ hit: (Element, CGPoint) -> (Element, CGPoint)?) -> (Element, CGPoint)? {
+        guard let layer = scroll.renderObject as? ScrollLayer, let children = layer.attachmentOverlay?.sublayers else { return nil }
+        let offset = visualScrollOffset(of: scroll)
+        for child in children.reversed() {
+            guard let attachment = child as? LoomAttachmentLayer, let element = attachment.element,
+                  let solve = attachment.solve, attachment.opacity > 0 else { continue }
+            let local = CGPoint(x: point.x + offset.x - attachment.position.x,
+                                y: point.y + offset.y - solve.y(atOffset: offset.y))
+            if let result = hit(element, local) { return result }
+        }
+        return nil
     }
 
     private var hitPosing: Bool { runtime.root.hitFlags & LoomView.hitPosedBelow != 0 }
@@ -4318,7 +4473,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     @discardableResult
     private func applyHeldPosition() -> Bool {
         var applied = false
-        if let p = heldPosition, let s = firstScroll() {
+        if let p = heldPosition, let s = firstScroll(), transactionAnchors[ObjectIdentifier(s)]?.anchor ?? .automatic == .automatic {
             for fe in runtime.lazyForEaches {
                 guard let (sc, top) = verticalListTop(fe), sc === s, let i = runtime.lazyIndex(of: p.key, in: fe, hint: heldIndex), i < fe.rowOffsets.count else { continue }
                 heldIndex = i
@@ -4343,6 +4498,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 heldScrolls[key] = nil
                 continue
             }
+            guard transactionAnchors[key]?.anchor ?? .automatic == .automatic else { continue }
             for fe in runtime.lazyForEaches {
                 guard let (sc, top) = verticalListTop(fe), sc === s, let i = runtime.lazyIndex(of: held.position.key, in: fe, hint: held.index), i < fe.rowOffsets.count else { continue }
                 heldScrolls[key]?.index = i
@@ -4369,7 +4525,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     static let pinRowLimit = 160
-    private var settleAnchors: [ObjectIdentifier: Element] = [:]
+    var settleAnchors: [ObjectIdentifier: Element] = [:]
 
     func verticalListTop(_ fe: Element) -> (scroll: Element, top: CGFloat)? {
         guard let list = fe.layoutParent, list.kind != .hlist else { return nil }
@@ -4386,7 +4542,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     private var scrollListsCache: (generation: Int, scroll: ObjectIdentifier, lists: [Element])?
 
-    private func lazyLists(in s: Element) -> [Element] {
+    func lazyLists(in s: Element) -> [Element] {
         let generation = runtime.lazyListGeneration
         if let c = scrollListsCache, c.generation == generation, c.scroll == ObjectIdentifier(s) { return c.lists }
         let lists = runtime.lazyForEaches.filter { verticalListTop($0)?.scroll === s }
@@ -4400,7 +4556,24 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         for s in only.map({ [$0] }) ?? Array(renderer.scrolls.values) where s.kind == .scroll && s.rendered && !excluding.contains(ObjectIdentifier(s)) {
             let off = s.scrollOffset.y
             let held = (heldPosition != nil && s === firstScroll()) || (!heldScrolls.isEmpty && heldScrolls[ObjectIdentifier(s)] != nil)
-            pins.append(ScrollPin(scroll: s, offset: off, edge: !held && (s.anchorsBottom ? s.sticksToBottom : off <= 0.5), rows: [], held: held, populated: s.contentSize.height - s.contentLead > s.contentInsetTop + s.contentInsetBottom + s.style.padding.vertical + 0.5, maxBefore: s.maxScrollOffset))
+            let anchor = transactionAnchors.isEmpty ? .automatic : transactionAnchors[ObjectIdentifier(s)]?.anchor ?? .automatic
+            let edge: Bool
+            let suppressWitness: Bool
+            switch anchor {
+            case .automatic:
+                edge = !held && (s.anchorsBottom ? s.sticksToBottom : off <= 0.5 && !s.edgeOpen(top: true))
+                suppressWitness = held
+            case .row:
+                edge = false
+                suppressWitness = held
+            case .none, .edge(.top):
+                edge = false
+                suppressWitness = true
+            case .edge(.bottom):
+                edge = !s.edgeOpen(top: false)
+                suppressWitness = true
+            }
+            pins.append(ScrollPin(scroll: s, offset: off, edge: edge, rows: [], held: suppressWitness, populated: s.contentSize.height - s.contentLead > s.contentInsetTop + s.contentInsetBottom + s.style.padding.vertical + 0.5, maxBefore: s.maxScrollOffset))
         }
         guard !pins.isEmpty else { return pins }
         for fe in only.map({ lazyLists(in: $0) }) ?? runtime.lazyForEaches {
@@ -4480,9 +4653,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             let anchor = p.rows[index]
             if keep { settleAnchors[ObjectIdentifier(s)] = anchor.row }
-            let overscrolled = s.elasticOffsets && (p.offset < 0 || p.offset > p.maxBefore + 0.5)
+            let overscrolled = s.elasticOffsets && (p.offset < 0 && !s.edgeOpen(top: true) ||
+                p.offset > p.maxBefore + 0.5 && !s.edgeOpen(top: false))
             let offset = p.offset + (y - anchor.y)
-            let target = overscrolled ? offset : min(max(0, offset), s.maxScrollOffset)
+            let target = overscrolled ? offset : s.clampToDeclaredEdges(offset)
             #if DEBUG
             if LoomView.anchorLog { logAnchor(keep ? "update" : "layout", p, row: anchor.row, old: anchor.y, new: y, target: target) }
             #endif
@@ -4685,7 +4859,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
     }
 
-    private func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
+    func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
         traceGlideShift(s, y - s.scrollOffset.y, source: heldPosition != nil ? "held" : "anchor")
         s.scrollOffset.y = y
         s.sticksToBottom = y >= s.maxScrollOffset - 0.5
@@ -4809,9 +4983,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             let d = s.scrollOffset.y - p.offset
             guard d != 0 else { continue }
             (s.renderObject as? ScrollLayer)?.shiftGlideOrigin(by: d)
-            traceGlideShift(s, d, source: heldPosition == nil && p.edge && s.anchorsBottom && p.populated ? "pin.contentResidual" : "pin.rowShift")
+            let keepsBottom = heldPosition == nil && p.edge && (s.anchorsBottom || s.sticksToBottom) && p.populated
+            traceGlideShift(s, d, source: keepsBottom ? "pin.contentResidual" : "pin.rowShift")
             let id = ObjectIdentifier(s)
-            if heldPosition == nil, p.edge && s.anchorsBottom && p.populated {
+            if keepsBottom {
                 renderer.contentResiduals[id] = d
             } else {
                 renderer.setRowShift(id, d)
@@ -4923,6 +5098,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                     prefetchNear = true
                 }
             }
+            if !transactionAnchors.isEmpty, applyTransactionHolds() { prefetchNear = true }
             if applyHeldPosition() { prefetchNear = true }
             if prefetch {
                 metrics.idleRealize += (t1 - t0) * 1000
@@ -4970,6 +5146,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 node = parent
             }
             if prefetch, (scroller?.renderObject as? ScrollLayer)?.scrollWindowList === fe { continue }
+            if !transactionAnchors.isEmpty, !horizontal, let scroller, realizeTransactionWitness(in: fe, scroll: scroller) {
+                changed = true
+                prefetchNear = true
+            }
             let viewport = horizontal ? (scroller?.frame.width ?? bounds.width) : (scroller?.frame.height ?? bounds.height)
             let top = (horizontal ? (scroller?.scrollOffset.x ?? 0) : (scroller?.scrollOffset.y ?? 0)) - offsetY
             let offsets = fe.rowOffsets
@@ -5014,6 +5194,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if !horizontal, let trail = (scroller?.renderObject as? ScrollLayer)?.activeTrail {
                 needLo = min(needLo, trail.lowerBound - offsetY - viewport * 0.25)
                 needHi = max(needHi, trail.upperBound - offsetY + viewport * 1.25)
+            }
+            if renderer.attachmentsActive, !horizontal, fe.attachmentRows != nil {
+                let margin = max(renderer.keepMargin, viewport * 0.25)
+                let bands = attachmentBands(in: fe, intersecting: (needLo - margin)...(needHi + margin))
+                for band in bands where !fe.isLazyRowRealized(band.host) {
+                    if runtime.realize(fe, row: band.host) != nil { changed = true; prefetchNear = true }
+                }
             }
             let required = budgeted ? LoomLazyViewportRows.includingNeighbors(in: fe, top: needLo, bottom: needHi) : nil
             if let required, let last = required.last {
@@ -5169,6 +5356,21 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let keepEnd = a
         let below = span.lowerBound..<max(span.lowerBound, min(keepFirst, span.upperBound + 1))
         let above = max(keepEnd, span.lowerBound)..<max(keepEnd, span.lowerBound, span.upperBound + 1)
+        if renderer.attachmentsActive, fe.attachmentRows != nil {
+            let hosts = Set(attachmentBands(in: fe, intersecting: keepLo...keepHi).map(\.host))
+            if !hosts.isEmpty {
+                if below.count + above.count > fe.children.count * 4 {
+                    return Array(fe.children.lazy.compactMap { row -> Int? in
+                        guard let k = row.locals.last?.asInt, k >= 0, k < offsets.count,
+                              (k < keepFirst || k >= keepEnd), k != pinned, k != retained, !hosts.contains(k) else { return nil }
+                        return k
+                    }.prefix(limit))
+                }
+                let isStale: (Int) -> Bool = { rows[$0] != nil && $0 != pinned && $0 != retained && !hosts.contains($0) }
+                let stale = Array(below.lazy.filter(isStale).prefix(limit))
+                return stale + above.reversed().lazy.filter(isStale).prefix(limit - stale.count)
+            }
+        }
         var stale: [Int] = []
         if below.count + above.count > fe.children.count * 4 {
             for row in fe.children {
@@ -5318,6 +5520,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             frozen = true
         }
         let before = e.scrollOffset.y
+        if renderer.attachmentsActive, min(max(0, before + dy), e.maxScrollOffset) != before, hasAttachmentLists(in: e) { noteAttachmentActivity() }
         moveScroll(e, by: dy)
         if frozen && e.scrollOffset.y == before {
             e.sticksToBottom = before >= e.maxScrollOffset - 0.5
@@ -5422,8 +5625,15 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             onScroll?(e)
             checkLoadMore(scrolled: e)
         }
+        var coversAttachments = true
+        if renderer.attachmentsActive, hasAttachmentLists(in: e) {
+            if scrollMotionStep { noteAttachmentActivity() }
+            let scrollLayer = e.renderObject as? ScrollLayer
+            scrollLayer?.stepAttachments(at: e.scrollOffset.y)
+            coversAttachments = scrollLayer?.attachmentViewport?.contains(e.scrollOffset.y) == true
+        }
         let publishedGeometry = runtime.hasGeometryBindings && publishGeometry(scrolled: e)
-        if coalescesListScrollUpdates {
+        if coalescesListScrollUpdates && coversAttachments {
             if e.kind == .scroll, !publishedGeometry, scrollWithinListWindow(e) {
                 scrollAppliedWithinListWindow = true
                 if hasTooltips { scrollMotionStep ? deferTooltipSync() : syncTooltips() }
@@ -5467,7 +5677,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         var compensated = false
         let t1: CFTimeInterval
         defer { if compensated { renderer.clearRowShifts() }; renderer.compensateShifts = false }
-        if canMoveViewport, !runtime.hasPendingChanges, !runtime.mergeLazyRowRemovals(into: &removed),
+        if canMoveViewport, coversAttachments, !runtime.hasPendingChanges, !runtime.mergeLazyRowRemovals(into: &removed),
            path.allSatisfy({ $0.0.frame == $0.1 && $0.0.dirty.isEmpty }),
            let (layer, needsPrefetch) = renderer.moveCoveredList(e, padding: lazyViewportPadding, margin: lazyMargin, keep: lazyKeep,
                                                                refill: lazyRefill, layerOnly: layerOnlyList,
@@ -5585,6 +5795,15 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             missing.append(i)
             guard missing.count <= LoomView.glideRowsPerFrame else { return false }
             i += 1
+        }
+        if renderer.attachmentsActive, fe.attachmentRows != nil {
+            let margin = max(renderer.keepMargin, viewport * 0.25)
+            let bands = attachmentBands(in: fe, intersecting: (needLo - margin)...(needHi + margin))
+            let hosts = Set(bands.lazy.map(\.host).filter { !fe.isLazyRowRealized($0) })
+            if !hosts.isEmpty {
+                missing = hosts.sorted() + missing.filter { !hosts.contains($0) }
+                guard missing.count <= LoomView.glideRowsPerFrame else { return false }
+            }
         }
         if !missing.isEmpty {
             let anchors = lazyAnchors()

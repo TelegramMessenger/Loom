@@ -1,5 +1,32 @@
 import CoreGraphics
 
+@usableFromInline
+package struct LoomAttachSpec: Hashable {
+    package let id: Value
+    package let through: Value
+    package let isBottom: Bool
+    package let floating: Bool
+    package let trimsBand: Bool
+    package let parkedAt: CGFloat
+    package let idle: Value
+
+    init?(_ value: Value) {
+        guard case let .record(record) = value, let id = record["id"], let through = record["through"] else { return nil }
+        switch id {
+        case .int, .string: break
+        default: return nil
+        }
+        self.id = id
+        self.through = through
+        isBottom = record["edge"]?.asString == "bottom"
+        floating = record["floating"]?.isTruthy ?? true
+        trimsBand = record["trimsBand"]?.isTruthy ?? false
+        let threshold = record["parkedAt"]?.asDouble ?? 0.5
+        parkedAt = threshold.isFinite ? CGFloat(max(0, threshold)) : 0.5
+        idle = record["idle"] ?? .null
+    }
+}
+
 public enum ColorRef: Hashable {
     case token(String)
     case rgba(UInt32)
@@ -754,6 +781,11 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
         get { control?.v.pager ?? false }
         set { mutateControl { $0.pager = newValue } }
     }
+    var attach: LoomAttachSpec? {
+        get { control?.v.attach }
+        set { mutateControl { $0.attach = newValue } }
+    }
+
     var elastic: LoomElastic {
         get { control?.v.elastic ?? .both }
         set { mutateControl { $0.elastic = newValue } }
@@ -1143,6 +1175,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     @usableFromInline var progress: Double? = nil
     @usableFromInline var pager: Bool = false
     @usableFromInline var elastic: LoomElastic = .both
+    @usableFromInline var attach: LoomAttachSpec? = nil
     @usableFromInline var position: Double? = nil
     @usableFromInline var lineWidth: CGFloat? = nil
     @usableFromInline var twist: Bool = true
@@ -2023,6 +2056,11 @@ public struct Style: Hashable {
         get { rare?.v.control?.v.pager ?? false }
         set { mutateRare { $0.pager = newValue } }
     }
+    package var attach: LoomAttachSpec? {
+        get { rare?.v.control?.v.attach }
+        set { mutateRare { $0.attach = newValue } }
+    }
+
     public var elastic: LoomElastic {
         get { rare?.v.control?.v.elastic ?? .both }
         set { mutateRare { $0.elastic = newValue } }
@@ -2489,6 +2527,7 @@ public struct Style: Hashable {
         case .progress: progress = v == .null ? nil : v.asDouble
         case .pager: pager = v.isTruthy
         case .elastic: elastic = LoomElastic(v)
+        case .attach: attach = LoomAttachSpec(v)
         case .position: position = v == .null ? nil : v.asDouble.flatMap { $0.isFinite ? $0 : nil }
         case .lineWidth: lineWidth = v == .null ? nil : v.asDouble.map { CGFloat($0) }
         case .knob: knob = Style.finite(v).flatMap { $0 > 0 ? CGFloat($0) : nil }
@@ -2618,7 +2657,7 @@ public struct Style: Hashable {
         case .chartRange: chartRange = v
         case .chartVisible: chartVisible = v
         case .chartOptions: chartOptions = v
-        case .onTap, .onChange, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onSwipe, .onHover, .onRemove, .onScrub, .onAccessibilityAction, .onAccessibilityPress, .onReveal, .binding, .condition, .items, .key, .sticky, .section, .onDrop, .onDropHover, .onPage, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onFocus, .onZoom, .onZoomOut: break
+        case .bandTrim, .onTap, .onChange, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onSwipe, .onHover, .onRemove, .onScrub, .onAccessibilityAction, .onAccessibilityPress, .onReveal, .binding, .condition, .items, .key, .sticky, .section, .onDrop, .onDropHover, .onPage, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onFocus, .onZoom, .onZoomOut: break
         }
     }
 }

@@ -74,6 +74,8 @@ final class LoomLayoutPrefetchContacts: UIGestureRecognizer {
 }
 
 class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
+    var shouldBeginHook: ((UIPanGestureRecognizer) -> Bool)?
+    var defersToMultiTouchPans = false
     private var recordedOrigin: CGPoint?
     private weak var sampledTouch: UITouch?
     private var touchVelocity: LoomTouchPanVelocity?
@@ -865,7 +867,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if let pan = gestureRecognizer as? UIPanGestureRecognizer {
             if tracksPointer(pan) { return false }
             if pan === scrollPan {
-                let takes = takesPan(pan)
+                let takes = scrollPanArbitrates(pan) ?? takesPan(pan)
                 if !takes { releaseHeldPress() }
                 return takes
             }

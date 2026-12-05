@@ -43,6 +43,8 @@ struct LoomGlidePlan {
     let clipHeight: CGFloat
     let bounceTop: Bool
     let bounceBottom: Bool
+    let minOpen: Bool
+    let maxOpen: Bool
     let scale: CGFloat
     let frames: LoomGlideFrames
     let momentum: LoomScrollMomentum?
@@ -54,9 +56,11 @@ struct LoomGlidePlan {
     private let upper: Double?
     private let requestedRest: CGFloat?
 
-    init(at time: CFTimeInterval, from anchor: CGFloat, velocity v: CGFloat, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames? = nil) {
+    init(at time: CFTimeInterval, from anchor: CGFloat, velocity v: CGFloat, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames? = nil,
+         minOpen: Bool = false, maxOpen: Bool = false) {
         let scale = max(1, scale)
-        let geometry = Self.geometry(maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
+        let geometry = Self.geometry(maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom,
+                                     anchor: anchor, minOpen: minOpen, maxOpen: maxOpen)
         let momentum = LoomScrollMomentum(
             initialOrigin: Double(anchor),
             velocity: Double(v),
@@ -68,49 +72,57 @@ struct LoomGlidePlan {
             roundsToPoints: true
         )
         self.init(at: time, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                  frames: frames ?? LoomGlideFrames(phase: time, period: Self.replayFramePeriod))
+                  frames: frames ?? LoomGlideFrames(phase: time, period: Self.replayFramePeriod), minOpen: minOpen, maxOpen: maxOpen)
     }
 
-    private init(at time: CFTimeInterval, momentum initialMomentum: LoomScrollMomentum, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames, requestedRest: CGFloat? = nil) {
+    private init(at time: CFTimeInterval, momentum initialMomentum: LoomScrollMomentum, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames, requestedRest: CGFloat? = nil,
+                 minOpen: Bool = false, maxOpen: Bool = false) {
         anchorTime = time
         self.maxY = maxY
         self.clipHeight = clipHeight
         self.bounceTop = bounceTop
         self.bounceBottom = bounceBottom
+        self.minOpen = minOpen
+        self.maxOpen = maxOpen
         self.scale = scale
         self.frames = frames
         self.requestedRest = requestedRest
-        let momentum = requestedRest.map { initialMomentum.settling(at: Double(min(max(0, $0), maxY))) } ?? initialMomentum
+        let momentum = requestedRest.map { initialMomentum.settling(at: Double(min(max(minOpen ? -.infinity : 0, $0), maxOpen ? .infinity : maxY))) } ?? initialMomentum
         self.momentum = momentum
         touchFlight = nil
         let high = Double(max(0, maxY))
-        lower = bounceTop ? nil : 0
-        upper = bounceBottom ? nil : high
+        lower = minOpen || bounceTop ? nil : 0
+        upper = maxOpen || bounceBottom ? nil : high
         var duration = momentum.durationUntilStop
         if let hit = Self.stiffEdgeHit(momentum, lower: lower, upper: upper) { duration = min(duration, hit) }
         finish = time + duration
         let edge = min(max(momentum.destinationOrigin, lower ?? -.infinity), upper ?? .infinity)
-        rest = min(max(CGFloat(edge), 0), CGFloat(high))
+        rest = min(max(CGFloat(edge), minOpen ? -.infinity : 0), maxOpen ? .infinity : CGFloat(high))
         bounceTime = momentum.durationUntilRubberBand >= 0 ? time + momentum.durationUntilRubberBand : nil
     }
 
     init(at time: CFTimeInterval, from offset: CGFloat, touchVelocity: CGFloat, rate: CGFloat, vScale: CGFloat,
          maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat,
-         frames: LoomGlideFrames, target: CGFloat? = nil, scrollStart: TimeInterval? = nil) {
+         frames: LoomGlideFrames, target: CGFloat? = nil, scrollStart: TimeInterval? = nil,
+         minOpen: Bool = false, maxOpen: Bool = false) {
         let flight = LoomTouchFlight(at: time, from: offset, velocity: touchVelocity, rate: rate, vScale: vScale,
                                      maxY: maxY, bounceTop: bounceTop, bounceBottom: bounceBottom, frames: frames,
-                                     target: target.map { min(max(0, $0), maxY) }, scrollStart: scrollStart)
+                                     target: target.map { min(max(minOpen ? -.infinity : 0, $0), maxOpen ? .infinity : maxY) },
+                                     scrollStart: scrollStart, minOpen: minOpen, maxOpen: maxOpen)
         self.init(flight: flight, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom,
-                  scale: scale, frames: frames, requestedRest: target)
+                  scale: scale, frames: frames, requestedRest: target, minOpen: minOpen, maxOpen: maxOpen)
     }
 
     private init(flight: LoomTouchFlight, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool,
-                 scale: CGFloat, frames: LoomGlideFrames, requestedRest: CGFloat?) {
+                 scale: CGFloat, frames: LoomGlideFrames, requestedRest: CGFloat?,
+                 minOpen: Bool, maxOpen: Bool) {
         anchorTime = flight.first.time
         self.maxY = maxY
         self.clipHeight = clipHeight
         self.bounceTop = bounceTop
         self.bounceBottom = bounceBottom
+        self.minOpen = minOpen
+        self.maxOpen = maxOpen
         self.scale = scale
         self.frames = frames
         self.requestedRest = requestedRest
@@ -123,12 +135,13 @@ struct LoomGlidePlan {
         bounceTime = flight.bounceTime
     }
 
-    private static func geometry(maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool) -> ScrollRubberBandModel.Geometry {
+    private static func geometry(maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool,
+                                 anchor: CGFloat, minOpen: Bool, maxOpen: Bool) -> ScrollRubberBandModel.Geometry {
         let far = Double(LoomLayerScrolling.unboundedEdge)
         let high = Double(max(0, maxY))
         return ScrollRubberBandModel.Geometry(
-            minimumOffset: bounceTop ? 0 : -far,
-            maximumOffset: bounceBottom ? high : high + far,
+            minimumOffset: minOpen ? Double(anchor - LoomTouchFlight.openEdgeDistance) : bounceTop ? 0 : -far,
+            maximumOffset: maxOpen ? Double(anchor + LoomTouchFlight.openEdgeDistance) : bounceBottom ? high : high + far,
             clipHeight: Double(clipHeight)
         )
     }
@@ -158,15 +171,15 @@ struct LoomGlidePlan {
     var initialVelocity: CGFloat { touchFlight.map { $0.first.velocity * 1000 } ?? CGFloat(momentum?.initialVelocity ?? 0) }
 
     func settling(at target: CGFloat, animatedTouchScroll: Bool = false) -> LoomGlidePlan {
-        let target = min(max(0, target), maxY)
+        let target = min(max(minOpen ? -.infinity : 0, target), maxOpen ? .infinity : maxY)
         if let flight = touchFlight {
             guard animatedTouchScroll || target != rest else { return self }
             return LoomGlidePlan(at: anchorTime, from: anchor, touchVelocity: flight.first.velocity, rate: flight.rate, vScale: flight.vScale,
                                  maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                                 frames: frames, target: target, scrollStart: animatedTouchScroll ? anchorTime : nil)
+                                 frames: frames, target: target, scrollStart: animatedTouchScroll ? anchorTime : nil, minOpen: minOpen, maxOpen: maxOpen)
         }
         guard target != rest, let momentum else { return self }
-        return LoomGlidePlan(at: anchorTime, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: target)
+        return LoomGlidePlan(at: anchorTime, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: target, minOpen: minOpen, maxOpen: maxOpen)
     }
 
     func translated(by moved: CGFloat, maxY newMaxY: CGFloat, at time: CFTimeInterval? = nil) -> LoomGlidePlan {
@@ -174,16 +187,17 @@ struct LoomGlidePlan {
             let time = time ?? CACurrentMediaTime()
             let bouncing = isBouncing(at: time)
             let shiftedTarget = requestedRest.map { $0 + moved }
-            let clipsScrollTarget = flight.scrollStart != nil && shiftedTarget.map { $0 < 0 || $0 > newMaxY } == true
+            let clipsScrollTarget = flight.scrollStart != nil && shiftedTarget.map { !minOpen && $0 < 0 || !maxOpen && $0 > newMaxY } == true
             let rebuild = bouncing || newMaxY != maxY || clipsScrollTarget
             let sample = rebuild ? flight.sample(at: time) : flight.first
             return LoomGlidePlan(at: rebuild ? time : anchorTime, from: sample.offset + moved, touchVelocity: sample.velocity,
                                  rate: flight.rate, vScale: bouncing ? 1 : flight.vScale,
                                  maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                                 frames: frames, target: shiftedTarget, scrollStart: flight.scrollStart)
+                                 frames: frames, target: shiftedTarget, scrollStart: flight.scrollStart, minOpen: minOpen, maxOpen: maxOpen)
         }
         guard let momentum else { return self }
-        let geometry = Self.geometry(maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
+        let geometry = Self.geometry(maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom,
+                                     anchor: anchor + moved, minOpen: minOpen, maxOpen: maxOpen)
         let resynchronized = LoomScrollMomentum(
             initialOrigin: momentum.initialOrigin + Double(moved),
             velocity: momentum.initialVelocity,
@@ -195,25 +209,39 @@ struct LoomGlidePlan {
             decelerationRate: momentum.decelerationRate,
             roundsToPoints: momentum.roundsToPoints
         )
-        return LoomGlidePlan(at: anchorTime, momentum: resynchronized, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: requestedRest)
+        return LoomGlidePlan(at: anchorTime, momentum: resynchronized, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames, requestedRest: requestedRest, minOpen: minOpen, maxOpen: maxOpen)
     }
 
     func rebasingSteppedFlight(by moved: CGFloat, maxY newMaxY: CGFloat, at time: CFTimeInterval) -> LoomGlidePlan {
-        guard let flight = touchFlight?.translatedRemaining(by: moved, at: time, maxY: newMaxY) else {
+        guard let flight = touchFlight?.translatedRemaining(by: moved, at: time, maxY: newMaxY, minOpen: minOpen, maxOpen: maxOpen) else {
             return translated(by: moved, maxY: newMaxY, at: time)
         }
         return LoomGlidePlan(flight: flight, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom,
-                             scale: scale, frames: frames, requestedRest: requestedRest.map { $0 + moved })
+                             scale: scale, frames: frames, requestedRest: requestedRest.map { $0 + moved }, minOpen: minOpen, maxOpen: maxOpen)
     }
 
     func replacingTouchEdges(at time: CFTimeInterval, top: Bool, bottom: Bool) -> LoomGlidePlan? {
         guard let flight = touchFlight, top != bounceTop || bottom != bounceBottom else { return nil }
         let sample = flight.sample(at: time)
-        let stopped = (!top && sample.offset < 0) || (!bottom && sample.offset > maxY)
+        let stopped = (!minOpen && !top && sample.offset < 0) || (!maxOpen && !bottom && sample.offset > maxY)
         return LoomGlidePlan(at: time, from: sample.offset, touchVelocity: stopped ? 0 : sample.velocity,
                              rate: flight.rate, vScale: flight.vScale, maxY: maxY, clipHeight: clipHeight,
                              bounceTop: top, bounceBottom: bottom, scale: scale, frames: frames, target: requestedRest,
-                             scrollStart: flight.scrollStart)
+                             scrollStart: flight.scrollStart, minOpen: minOpen, maxOpen: maxOpen)
+    }
+
+    func declaringEdges(at time: CFTimeInterval, minOpen: Bool, maxOpen: Bool,
+                        bounceTop: Bool, bounceBottom: Bool) -> LoomGlidePlan {
+        if let flight = touchFlight {
+            let sample = flight.sample(at: time)
+            return LoomGlidePlan(at: time, from: sample.offset, touchVelocity: sample.velocity,
+                                 rate: flight.rate, vScale: flight.vScale, maxY: maxY, clipHeight: clipHeight,
+                                 bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames,
+                                 target: requestedRest, scrollStart: flight.scrollStart, minOpen: minOpen, maxOpen: maxOpen)
+        }
+        return LoomGlidePlan(at: time, from: offset(at: time), velocity: speed(at: time) * (rest < anchor ? -1 : 1),
+                             maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom,
+                             scale: scale, frames: frames, minOpen: minOpen, maxOpen: maxOpen)
     }
 
     func isBouncing(at t: CFTimeInterval) -> Bool {
@@ -417,6 +445,7 @@ extension ScrollLayer {
         glidePins = (content.sublayers ?? []).filter { $0.zPosition == 1 }
         for sub in glidePins { ScrollLayer.counter(a, key: key, on: sub) }
         glideTrack = track
+        refreshAttachmentTracks()
         glideChanged?()
     }
 
@@ -463,6 +492,7 @@ extension ScrollLayer {
         for sub in content.sublayers ?? [] where sub.zPosition == 1 { ScrollLayer.counter(a, key: key, on: sub) }
         LoomGlideTrace.log("blend moved=\(LoomGlideTrace.f(moved)) from=\(LoomGlideTrace.f(from)) begin=\(String(format: "%.4f", start - LoomTraceClock.origin)) duration=\(String(format: "%.4f", duration)) now=\(String(format: "%.4f", CACurrentMediaTime() - LoomTraceClock.origin))")
         trackingBlend = LoomTrackingBlend(from: from, begin: start, duration: duration)
+        refreshAttachmentTracks()
         glideChanged?()
     }
 
@@ -473,6 +503,7 @@ extension ScrollLayer {
         content.removeAnimation(forKey: key)
         mirror?.removeAnimation(forKey: key)
         for sub in content.sublayers ?? [] where sub.zPosition == 1 { sub.removeAnimation(forKey: ScrollLayer.pinPrefix + key) }
+        refreshAttachmentTracks()
     }
 
     func dropGlide() {
@@ -490,6 +521,7 @@ extension ScrollLayer {
             sub.removeAnimation(forKey: LoomLayerScrolling.glidePinKey)
         }
         clearGlideLead()
+        refreshAttachmentTracks()
         glideChanged?()
     }
 }
@@ -603,7 +635,7 @@ extension LoomLayerScrollMotion {
     func glidePlan(_ e: Element, _ layer: ScrollLayer, at t: CFTimeInterval, from y: CGFloat, velocity v: CGFloat) -> LoomGlidePlan {
         LoomGlidePlan(at: t, from: y, velocity: v, maxY: e.maxScrollOffset, clipHeight: e.frame.height,
                       bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false), scale: layer.contentsScale,
-                      frames: glideFrames(at: t))
+                      frames: glideFrames(at: t), minOpen: e.edgeOpen(top: true), maxOpen: e.edgeOpen(top: false))
     }
 
     func glideFrames(at t: CFTimeInterval, interpolates: Bool = false) -> LoomGlideFrames {
@@ -642,10 +674,18 @@ extension LoomLayerScrollMotion {
             return false
         }
         defer { publishPendingGlidePlan(on: e, layer: layer, at: t) }
-        let maxY = e.maxScrollOffset
         let moved = e.scrollOffset.y - glide.lastModel
         rebaseGlide(e, layer, by: moved)
-        refreshTouchGlideEdges(e, at: t)
+        if let plan = glide.plan, e.hasOpenEdges || plan.minOpen || plan.maxOpen,
+           plan.minOpen != e.edgeOpen(top: true) || plan.maxOpen != e.edgeOpen(top: false) {
+            glide.plan = plan.declaringEdges(at: t, minOpen: e.edgeOpen(top: true), maxOpen: e.edgeOpen(top: false),
+                                            bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false))
+            glide.noteRetarget()
+            glide.issued = false
+            glide.reason = "edge-declaration"
+        } else {
+            refreshTouchGlideEdges(e, at: t)
+        }
         if glide.releaseAfterImpact {
             stopGlide(touching: false, reason: "edge-moved-during-impact")
             return true
@@ -674,7 +714,7 @@ extension LoomLayerScrollMotion {
             LoomGlideTrace.log("finish rest=\(LoomGlideTrace.f(plan.rest)) model=\(LoomGlideTrace.f(e.scrollOffset.y))")
             layer.dropGlide()
             glide.issued = false
-            _ = setGlideModel(e, plan.rest, maxY: maxY)
+            _ = setGlideModel(e, plan.rest)
             glide.lastModel = e.scrollOffset.y
             glide.plan = nil
             finishGlideStream(brakedAt: brakedAt)
@@ -684,7 +724,7 @@ extension LoomLayerScrollMotion {
         if glide.based { layer.glideLead = y - glide.base }
         updateLookahead(layer, plan, at: t, model: y)
         glide.settingModel = true
-        let inner = setGlideModel(e, y, maxY: maxY, prepare: !glide.based)
+        let inner = setGlideModel(e, y, prepare: !glide.based)
         glide.settingModel = false
         rebaseGlide(e, layer, by: inner)
         refreshTouchGlideEdges(e, at: t)
@@ -709,7 +749,7 @@ extension LoomLayerScrollMotion {
         glide.steppedTime = time
         let y = plan.offset(at: time)
         glide.settingModel = true
-        _ = setGlideModel(e, y, maxY: e.maxScrollOffset)
+        _ = setGlideModel(e, y)
         glide.settingModel = false
         guard glide.owned, glide.element === e, glide.steppedTime == time,
               e.renderObject as? ScrollLayer === layer else { return true }
@@ -804,6 +844,7 @@ extension LoomLayerScrollMotion {
         if layer.glideTrack != nil {
             layer.glideTrack?.translation += moved
             layer.glideTrack?.position -= moved
+            layer.refreshAttachmentTracks()
             let now = touchTime ?? glide.now?() ?? CACurrentMediaTime()
             let bounceMoved = bounceChanged || bounceShift > 1e-9
             if plan.touchFlight != nil && (plan.isBouncing(at: now) || maxY != plan.maxY) {
@@ -835,8 +876,8 @@ extension LoomLayerScrollMotion {
         }
     }
 
-    private func setGlideModel(_ e: Element, _ y: CGFloat, maxY: CGFloat, prepare: Bool = false) -> CGFloat {
-        let clamped = min(max(0, y), maxY)
+    private func setGlideModel(_ e: Element, _ y: CGFloat, prepare: Bool = false) -> CGFloat {
+        let clamped = e.clampToDeclaredEdges(y)
         var inner: CGFloat = 0
         if y == clamped {
             if prepare || e.scrollOffset.y != y || e.overscrollY != 0 {
@@ -868,14 +909,13 @@ extension LoomLayerScrollMotion {
         let now = time ?? glide.now?() ?? CACurrentMediaTime()
         let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? steppedOffset ?? e.scrollOffset.y
         let presented = usingPresentation && glide.now == nil && layer.glideTrack != nil ? layer.presentedGlideOffset : nil
-        let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
             layer.dropGlide()
             if presented != nil, layer.hasResiduals || layer.revealFrom != nil {
                 layer.cancelReveal()
                 layer.dropResiduals()
             }
-            _ = setGlideModel(e, presented ?? (y + shift), maxY: maxY)
+            _ = setGlideModel(e, presented ?? (y + shift))
         }
         latched = nil
         publishGlidePlan(.brake, plan: nil, on: e, layer: layer, at: now, from: e.scrollOffset.y)

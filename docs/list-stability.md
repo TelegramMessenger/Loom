@@ -130,6 +130,7 @@ Chat-like scroll views open at the bottom, place short content at the bottom, an
 | chat | bottom-anchored |
 | streaming chat | a reply growing every few frames, typing rows, widgets that appear, resize and disappear, scroll-to-bottom overlapping updates, user pans, load-more at the top |
 | open at anchor | measurements and page loads around a held row |
+| anchored | keyed row witnesses with simultaneous data and inset changes, with and without inset compensation |
 | elastic | drags past either edge with updates landing mid-gesture, also with hosted views that follow scrolling |
 | trace replay | recorded `loom-list-trace/1` traces in `Tests/Fixtures/` |
 
@@ -154,3 +155,20 @@ LIST_DEBUG=<top|chat|aichat|open|elastic>:<seed> swift test --filter ListStabili
 ```
 
 Nearby seeds share long stretches of operations, so when a run fails, count distinct failure classes rather than failing seeds.
+
+## Host-anchored transactions
+
+Use `applyAnchored(in:anchor:insets:compensatesInsets:transition:update:)` to publish data and optional
+content insets in one synchronous update. Styled content insets take precedence. The default
+`.automatic` anchor uses the normal witness and hold rules. A row anchor specifies a key and a
+distance inward from either inset edge. The selected row is realized and measured before render.
+With inset compensation the distance is measured from the new inset edge, otherwise it is measured
+from the old one. An edge anchor lands at that end. On a bottom-anchored scroll, a bottom edge anchor
+also restores bottom sticking. `.none` keeps the model offset within the scroll bounds. Explicit
+anchors release an existing hold on the same scroll.
+
+The immediate transition uses the document's usual update timing, including structural and keyed
+row animations. The animated transition uses the supplied duration and curve.
+
+The anchored harness stream changes row data and bottom insets together. Its invariant checks the
+chosen row's distance from the old or new inset edge to within 0.5 pt.

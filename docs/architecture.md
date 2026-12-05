@@ -138,6 +138,7 @@ Every `ScrollView` scrolls on layers; there is no `NSScrollView` behind a Loom s
   Content that changes above the viewport rebases the plan without a jump.
   A new trackpad touch or wheel event, or a programmatic scroll, stops the glide at the presented position, and the system's momentum end freezes it as `NSScrollView` does; a stretched edge then snaps back or follows the finger. There is one glide engine (`LayerScrollGlide.swift`); the system's momentum events are not followed. `LOOM_MOMENTUM_LOG=1` logs the momentum events.
 - Dragging and wheel steps run on the main thread; only the momentum after release runs on the render server.
+- **Host anchoring.** `applyAnchored` publishes data and content insets in a single pass. The host can use the normal anchor, choose a scroll end or identify a row by key. See [Host-anchored transactions](list-stability.md#host-anchored-transactions).
 
 How lists keep what the user sees in place is in [list-stability.md](list-stability.md).
 
@@ -157,6 +158,18 @@ Every screen is its own document with its own runtime and responder, so navigati
 - The real row is moved to its pinned place (no copy), drawn above other rows, and hit-tested first. The pinned row is realised even when its natural place is far above the viewport.
 - Cost: one binary search and one row re-walk per scroll event; nothing per frame or at rest.
 - Sticky headers are vertical only.
+
+### Attachments
+
+An attached child of a lazy list row is measured at the list width and drawn over the scroll's
+rows. Its band starts at the host row and ends at a keyed row in the same loop. A floating attachment
+parks against a viewport inset while its band is on screen. The scroll retains the host while that
+band intersects the render window.
+
+The attachment overlay and its hosted native leaves share sampled position keyframes during glides
+and viewport animations. A native leaf keeps its identity when the attachment ID moves to another
+host row. `LoomAttachmentObserving` reports the current distance, parking and idle flag to native
+leaves as the scroll model steps.
 
 ## Horizontal lists
 

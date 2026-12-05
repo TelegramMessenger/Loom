@@ -69,6 +69,8 @@ final class ScrollState {
     var reflowFrom: Int = Int.max
     var reflowThrough: Int = -1
     var stickyRows: [Int]? = nil
+    var attachmentRows: [Int: LoomAttachmentRow]? = nil
+    var attachmentRuns: [LoomAttachmentRun]? = nil
     var sectionRows: [Int]? = nil
     var grid: GridGeometry? = nil
     var fixedStickyRows: [Int] = []
@@ -76,6 +78,10 @@ final class ScrollState {
     var pinnedOffset: CGFloat = 0
     var boundaries: [LayoutBoundary] = []
     var sticksToBottom = true
+    var explicitlyAnchorsBottom = false
+    var openEdges = false
+    var openTop = false
+    var openBottom = false
     var contentLead: CGFloat = 0
     var elastic = false
     var resizeDeferred = false
@@ -102,6 +108,18 @@ extension Element {
             body(element)
         }
     }
+}
+
+package struct LoomAttachmentRow: Equatable {
+    package var attachments: [LoomAttachSpec] = []
+    package var bandTrim: CGFloat = 0
+}
+
+package struct LoomAttachmentRun {
+    package let host: Int
+    package let last: Int
+    package let reach: Int
+    package let spec: LoomAttachSpec
 }
 
 struct LayoutBoundary {
@@ -155,9 +173,48 @@ public final class Element {
     }
     public var anchorsBottom: Bool { kind == .scroll && style.anchor.asString == "bottom" }
     public var sticksToBottom: Bool {
-        get { anchorsBottom && (scroll?.sticksToBottom ?? true) }
-        set { if anchorsBottom { scrollState.sticksToBottom = newValue } }
+        get { !edgeOpen(top: false) && (anchorsBottom || scroll?.explicitlyAnchorsBottom == true) && (scroll?.sticksToBottom ?? true) }
+        set {
+            if !edgeOpen(top: false), anchorsBottom || scroll?.explicitlyAnchorsBottom == true {
+                scrollState.sticksToBottom = newValue
+            }
+        }
     }
+    package func setExplicitBottomAnchor() {
+        scrollState.explicitlyAnchorsBottom = true
+        sticksToBottom = true
+    }
+    package func clearExplicitBottomAnchor() {
+        scroll?.explicitlyAnchorsBottom = false
+    }
+
+    package var hasOpenEdges: Bool { scroll?.openEdges == true }
+
+    package func edgeOpen(top: Bool) -> Bool {
+        guard let scroll, scroll.openEdges else { return false }
+        return top ? scroll.openTop : scroll.openBottom
+    }
+
+    package func setOpenEdges(top: Bool, bottom: Bool) {
+        guard top != edgeOpen(top: true) || bottom != edgeOpen(top: false) else { return }
+        if bottom { sticksToBottom = false }
+        if !top && edgeOpen(top: true) && scrollOffset.y < 0 ||
+            !bottom && edgeOpen(top: false) && scrollOffset.y > maxScrollOffset {
+            elasticOffsets = false
+        }
+        scrollState.openTop = top
+        scrollState.openBottom = bottom
+        scrollState.openEdges = top || bottom
+        invalidateLayout()
+    }
+
+    package func clampToDeclaredEdges(_ offset: CGFloat) -> CGFloat {
+        guard hasOpenEdges else { return min(max(0, offset), maxScrollOffset) }
+        let lower: CGFloat = edgeOpen(top: true) ? -.infinity : 0
+        let upper: CGFloat = edgeOpen(top: false) ? .infinity : maxScrollOffset
+        return min(max(lower, offset), upper)
+    }
+
     public var maxScrollOffset: CGFloat { max(0, contentSize.height - frame.height) }
     public var elasticOffsets: Bool {
         get { scroll?.elastic ?? false }
@@ -368,6 +425,26 @@ public final class Element {
         get { scroll?.reflowThrough ?? -1 }
         set { if newValue != -1 || scroll != nil { scrollState.reflowThrough = newValue } }
     }
+    package var attachmentSpec: LoomAttachSpec? { storedStyle.attach }
+
+    package var attachmentRows: [Int: LoomAttachmentRow]? { scroll?.attachmentRows }
+
+    package var attachmentElements: [Element] {
+        var result: [Element] = []
+        func visit(_ element: Element, rowTop: Bool) {
+            guard !element.storedStyle.hidden else { return }
+            if element.kind.isTransparent {
+                for child in element.children { visit(child, rowTop: rowTop) }
+            } else if rowTop {
+                for child in element.children { visit(child, rowTop: false) }
+            } else if element.storedStyle.attach != nil {
+                result.append(element)
+            }
+        }
+        for element in children { visit(element, rowTop: true) }
+        return result
+    }
+
     public internal(set) var stickyRows: [Int]? {
         get { scroll?.stickyRows }
         set { if newValue != nil || scroll != nil { scrollState.stickyRows = newValue } }
@@ -654,7 +731,7 @@ public final class Element {
 
     private func appendLayoutChildren(into r: inout [Element]) {
         for c in children {
-            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else if !c.storedStyle.hidden { r.append(c) }
+            if c.kind.isTransparent { c.appendLayoutChildren(into: &r) } else if !c.storedStyle.hidden, c.storedStyle.attach == nil { r.append(c) }
         }
     }
 
@@ -1900,6 +1977,7 @@ public final class LoomRuntime {
         var hasGeometryBindings = false
         var hasBlocksPaging = false
         var hasSwallowsScroll = false
+        var hasAttachmentTemplates = false
         for node in document.nodes {
             for p in node.props {
                 switch p.key {
@@ -1907,6 +1985,7 @@ public final class LoomRuntime {
                 case .scrollBinding, .geometryBinding: hasGeometryBindings = true
                 case .blocksPaging: hasBlocksPaging = true
                 case .swallowsScroll: hasSwallowsScroll = true
+                case .attach: hasAttachmentTemplates = true
                 default: break
                 }
             }
@@ -1915,6 +1994,7 @@ public final class LoomRuntime {
         self.hasGeometryBindings = hasGeometryBindings
         self.hasBlocksPaging = hasBlocksPaging
         self.hasSwallowsScroll = hasSwallowsScroll
+        self.hasAttachmentTemplates = hasAttachmentTemplates
         self.environment = environment
         self.slots = document.state.map { initialState[$0.name] ?? $0.initial }
         if trust < .app { resetSlotLimits() }
@@ -4089,6 +4169,40 @@ public final class LoomRuntime {
         return nil
     }
 
+    package var hasAttachmentLists: Bool {
+        hasAttachmentTemplates && lazyForEaches.contains { $0.attachmentRows != nil }
+    }
+
+    package func attachmentRuns(in list: Element) -> [LoomAttachmentRun] {
+        guard let metadata = list.attachmentRows else { return [] }
+        if let cached = list.lazyState.attachmentRuns { return cached }
+        let node = nodes[Int(list.node)]
+        let items = forEachItems(list, node: node)
+        let hosts = metadata.keys.filter { metadata[$0]?.attachments.isEmpty == false }.sorted()
+        var needed = Set(hosts.flatMap { metadata[$0]?.attachments.map(\.through) ?? [] })
+        var found: [Value: Int] = [:]
+        var locals = rowLocals(list, node: node, item: .null, index: 0)
+        let itemSlot = locals.count - 2
+        for index in items.indices {
+            if needed.isEmpty { break }
+            locals[itemSlot] = items[index]
+            locals[itemSlot + 1] = .int(index)
+            let key = rowKey(node, locals: locals, item: items[index])
+            if needed.remove(key) != nil { found[key] = index }
+        }
+        var runs: [LoomAttachmentRun] = []
+        var reach = 0
+        for host in hosts {
+            for spec in metadata[host]?.attachments ?? [] {
+                let last = max(host, found[spec.through] ?? host)
+                reach = max(reach, last)
+                runs.append(LoomAttachmentRun(host: host, last: last, reach: reach, spec: spec))
+            }
+        }
+        list.lazyState.attachmentRuns = runs
+        return runs
+    }
+
     public func textExpr(of e: Element) -> Expr? {
         guard e.kind == .text, let p = nodes[Int(e.node)].prop(.text), case let .expr(x) = p else { return nil }
         return exprs[Int(x)]
@@ -4902,7 +5016,7 @@ public final class LoomRuntime {
             return
         case .forEach where e.isLazy:
             let node = nodes[Int(e.node)]
-            if e.sectionRows != nil && (refreshing || localsChanged || stickyInputsChanged(e, node: node, changed: changed)) {
+            if (e.sectionRows != nil || e.attachmentRows != nil) && (refreshing || localsChanged || stickyInputsChanged(e, node: node, changed: changed)) {
                 updateSticky(e, from: 0) { refreshSticky(e, node: node, items: forEachItems(e, node: node)) }
             }
         default:
@@ -5662,11 +5776,13 @@ public final class LoomRuntime {
 
     private struct StickyTemplate {
         var hasHeaders = false
+        var hasAttachments = false
         var deps = SlotSet()
         var expressions: [Int32] = []
         var readsIndex = false
     }
 
+    package let hasAttachmentTemplates: Bool
     private var stickyTemplates: [Int32: StickyTemplate] = [:]
 
     private func stickyTemplate(_ id: Int32, _ node: Node) -> StickyTemplate {
@@ -5692,7 +5808,42 @@ public final class LoomRuntime {
             note(section)
             return sticky != nil || section != nil
         }
+        var hasAttachment = false
+        func attachment(_ id: Int32, rowTop: Bool) -> Bool {
+            let child = nodes[Int(id)]
+            if child.kind == .conditional || child.kind == .group || child.kind == .bind {
+                var found = false
+                for branch in child.children where attachment(branch, rowTop: rowTop) { found = true }
+                if found {
+                    if child.kind == .bind {
+                        for prop in child.props { note(prop.value) }
+                    } else {
+                        note(child.prop(.condition))
+                    }
+                }
+                return found
+            }
+            if rowTop {
+                let trim = child.prop(.bandTrim)
+                note(trim)
+                var found = trim != nil
+                for branch in child.children where attachment(branch, rowTop: false) { found = true }
+                if found { note(child.prop(.hidden)) }
+                return found
+            }
+            let spec = child.prop(.attach)
+            note(spec)
+            if spec != nil {
+                note(child.prop(.hidden))
+                hasAttachment = true
+            }
+            return spec != nil
+        }
         for child in node.children where visit(child) { template.hasHeaders = true }
+        if hasAttachmentTemplates {
+            for child in node.children { _ = attachment(child, rowTop: true) }
+        }
+        template.hasAttachments = hasAttachment
         stickyTemplates[id] = template
         return template
     }
@@ -5771,17 +5922,27 @@ public final class LoomRuntime {
         var sticky: [Int] = []
         var sections: [Int] = []
         var fixed: [Int] = []
+        var attachments: [Int: LoomAttachmentRow]? = nil
 
         mutating func replace(_ range: Range<Int>, with middle: StickyRows, newEnd: Int) {
             sticky = LoomRuntime.patched(sticky, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.sticky)
             sections = LoomRuntime.patched(sections, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.sections)
             fixed = LoomRuntime.patched(fixed, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.fixed)
+            if let attachments {
+                let delta = newEnd - range.upperBound
+                var next = middle.attachments ?? [:]
+                for (index, row) in attachments where !range.contains(index) {
+                    next[index >= range.upperBound ? index + delta : index] = row
+                }
+                self.attachments = next
+            }
         }
 
         mutating func move(from: Int, to: Int) {
             let moved = StickyRows(sticky: sticky.contains(from) ? [to] : [],
                                    sections: sections.contains(from) ? [to] : [],
-                                   fixed: fixed.contains(from) ? [to] : [])
+                                   fixed: fixed.contains(from) ? [to] : [],
+                                   attachments: attachments?[from].map { [to: $0] })
             replace(from..<(from + 1), with: StickyRows(), newEnd: from)
             replace(to..<to, with: moved, newEnd: to + 1)
         }
@@ -5805,26 +5966,74 @@ public final class LoomRuntime {
         }
     }
 
+    private func attachmentRow(_ node: Node, locals: [Value]) -> LoomAttachmentRow? {
+        var row = LoomAttachmentRow()
+        func value(_ prop: PropValue?, in locals: [Value]) -> Value {
+            switch prop {
+            case let .constant(value)?: return value
+            case let .expr(index)?: return eval(index, locals)
+            default: return .null
+            }
+        }
+        func visit(_ index: Int32, rowTop: Bool, locals: [Value]) {
+            let child = nodes[Int(index)]
+            switch child.kind {
+            case .conditional:
+                let branch = value(child.prop(.condition), in: locals).isTruthy ? 0 : 1
+                if child.children.indices.contains(branch) { visit(child.children[branch], rowTop: rowTop, locals: locals) }
+            case .group:
+                for branch in child.children { visit(branch, rowTop: rowTop, locals: locals) }
+            case .bind:
+                let base = Int(child.locals)
+                var nested = Array(locals.prefix(base))
+                if nested.count < base { nested += repeatElement(.null, count: base - nested.count) }
+                for prop in child.props { nested.append(value(prop.value, in: nested)) }
+                for branch in child.children { visit(branch, rowTop: rowTop, locals: nested) }
+            default:
+                guard !value(child.prop(.hidden), in: locals).isTruthy else { return }
+                if rowTop {
+                    if let trim = value(child.prop(.bandTrim), in: locals).asDouble, trim.isFinite {
+                        row.bandTrim = max(row.bandTrim, CGFloat(trim))
+                    }
+                    for branch in child.children { visit(branch, rowTop: false, locals: locals) }
+                } else if let spec = LoomAttachSpec(value(child.prop(.attach), in: locals)) {
+                    row.attachments.append(spec)
+                }
+            }
+        }
+        for child in node.children { visit(child, rowTop: true, locals: locals) }
+        return row.bandTrim != 0 || !row.attachments.isEmpty ? row : nil
+    }
+
     private func stickyRows(_ e: Element, node: Node, items: [Value], range: Range<Int>) -> StickyRows {
-        var rows = StickyRows()
+        let template = stickyTemplate(e.node, node)
+        var rows = StickyRows(attachments: template.hasAttachments ? [:] : nil)
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         for index in range {
             locals[itemSlot] = items[index]
             locals[itemSlot + 1] = .int(index)
-            noteStickyRow(node, index: index, locals: locals, rows: &rows)
+            if template.hasHeaders { noteStickyRow(node, index: index, locals: locals, rows: &rows) }
+            if template.hasAttachments { rows.attachments?[index] = attachmentRow(node, locals: locals) }
         }
         return rows
     }
 
     private func setStickyRows(_ rows: StickyRows, on e: Element) {
-        e.stickyRows = rows.sticky.isEmpty && !rows.sections.isEmpty ? nil : rows.sticky
-        e.sectionRows = rows.sections
-        e.fixedStickyRows = rows.fixed
+        if stickyTemplate(e.node, nodes[Int(e.node)]).hasHeaders {
+            e.stickyRows = rows.sticky.isEmpty && !rows.sections.isEmpty ? nil : rows.sticky
+            e.sectionRows = rows.sections
+            e.fixedStickyRows = rows.fixed
+        }
+        if let attachments = rows.attachments {
+            e.lazyState.attachmentRows = attachments
+            e.lazyState.attachmentRuns = nil
+        }
     }
 
     private func refreshSticky(_ e: Element, node: Node, items: [Value]) {
-        guard stickyTemplate(e.node, node).hasHeaders else { return }
+        let template = stickyTemplate(e.node, node)
+        guard template.hasHeaders || template.hasAttachments else { return }
         setStickyRows(stickyRows(e, node: node, items: items, range: items.indices), on: e)
     }
 
@@ -5832,7 +6041,9 @@ public final class LoomRuntime {
         let oldSections = e.sectionRows
         let oldSticky = e.stickyRows
         let oldFixed = e.stickyFixed
+        let oldAttachments = e.attachmentRows
         update()
+        if e.attachmentRows != oldAttachments { mark(e, .layout) }
         if e.sectionRows != oldSections {
             for row in e.children { row.invalidateLayout() }
             e.reflowFrom = Swift.min(e.reflowFrom, index)
@@ -5844,7 +6055,7 @@ public final class LoomRuntime {
     }
 
     private func applyStickyOps(_ e: Element, node: Node, items: [Value], batch: PendingListOpBatch, changed: SlotSet) {
-        guard let sections = e.sectionRows else { return }
+        guard e.sectionRows != nil || e.attachmentRows != nil else { return }
         if stickyInputsChanged(e, node: node, changed: changed) || (batch.structural && stickyTemplate(e.node, node).readsIndex) {
             if batch.structural {
                 refreshSticky(e, node: node, items: items)
@@ -5854,7 +6065,7 @@ public final class LoomRuntime {
             return
         }
 
-        var rows = StickyRows(sticky: e.stickyRows ?? [], sections: sections, fixed: e.fixedStickyRows)
+        var rows = StickyRows(sticky: e.stickyRows ?? [], sections: e.sectionRows ?? [], fixed: e.fixedStickyRows, attachments: e.attachmentRows)
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         var first = Int.max
@@ -5862,7 +6073,8 @@ public final class LoomRuntime {
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(index)
             var result = StickyRows()
-            noteStickyRow(node, index: index, locals: locals, rows: &result)
+            if e.sectionRows != nil { noteStickyRow(node, index: index, locals: locals, rows: &result) }
+            if e.attachmentRows != nil, let row = attachmentRow(node, locals: locals) { result.attachments = [index: row] }
             return result
         }
         for op in batch.ops {
@@ -5908,8 +6120,8 @@ public final class LoomRuntime {
     }
 
     private func patchSticky(_ e: Element, node: Node, items: [Value], previous: [Value], start p: Int, oldEnd: Int, newEnd: Int, aligned: (Value, Value) -> Bool) {
-        guard let sections = e.sectionRows else { return }
-        var rows = StickyRows(sticky: e.stickyRows ?? [], sections: sections, fixed: e.fixedStickyRows)
+        guard e.sectionRows != nil || e.attachmentRows != nil else { return }
+        var rows = StickyRows(sticky: e.stickyRows ?? [], sections: e.sectionRows ?? [], fixed: e.fixedStickyRows, attachments: e.attachmentRows)
         rows.replace(p..<oldEnd, with: stickyRows(e, node: node, items: items, range: p..<newEnd), newEnd: newEnd)
         let delta = newEnd - oldEnd
         var locals = rowLocals(e, node: node, item: .null, index: 0)
@@ -5918,7 +6130,8 @@ public final class LoomRuntime {
             locals[itemSlot] = items[j]
             locals[itemSlot + 1] = .int(j)
             var header = StickyRows()
-            noteStickyRow(node, index: j, locals: locals, rows: &header)
+            if e.sectionRows != nil { noteStickyRow(node, index: j, locals: locals, rows: &header) }
+            if e.attachmentRows != nil, let row = attachmentRow(node, locals: locals) { header.attachments = [j: row] }
             rows.replace(j..<(j + 1), with: header, newEnd: j + 1)
         }
         for i in 0..<p where !aligned(previous[i], items[i]) { repatch(i) }
@@ -6013,7 +6226,7 @@ public final class LoomRuntime {
             }
             recomputeSubtree(row)
         }
-        if e.stickyRows != nil || e.sectionRows != nil {
+        if e.stickyRows != nil || e.sectionRows != nil || e.attachmentRows != nil {
             let aligned: (Value, Value) -> Bool = { LazyEdit.same($0, $1) || $0 == $1 }
             if !refreshing && !localsChanged && !stickyInputsChanged(e, node: node, changed: changed)
                 && (delta == 0 || !stickyTemplate(e.node, node).readsIndex) {

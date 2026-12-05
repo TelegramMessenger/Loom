@@ -272,6 +272,20 @@ public final class LayoutEngine {
         e.subtreeNeedsLayout = false
     }
 
+    package func placeAttachment(_ element: Element, width: CGFloat) {
+        let proposal = CGSize(width: width, height: .infinity)
+        let measured = size(element, proposal)
+        place(element, CGRect(x: 0, y: 0, width: width, height: measured.height))
+    }
+
+    private func placeListAttachments(_ loop: Element, width: CGFloat) {
+        guard let metadata = loop.attachmentRows else { return }
+        for row in loop.children {
+            guard let index = row.locals.last?.asInt, let run = metadata[index], !run.attachments.isEmpty else { continue }
+            for attachment in row.attachmentElements { placeAttachment(attachment, width: width) }
+        }
+    }
+
     private func isFixedSpacer(_ c: Element, vertical: Bool) -> Bool {
         c.kind == .spacer && (vertical ? c.storedStyle.height : c.storedStyle.width)?.isFinite == true
     }
@@ -422,17 +436,26 @@ public final class LayoutEngine {
             }
             if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
-                let over = e.elasticOffsets ? (e.scrollOffset.y < 0 ? e.scrollOffset.y : max(0, e.scrollOffset.y - oldMax)) : 0
+                let over: CGFloat
+                if e.elasticOffsets {
+                    if e.scrollOffset.y < 0 {
+                        over = e.edgeOpen(top: true) ? 0 : e.scrollOffset.y
+                    } else {
+                        over = e.edgeOpen(top: false) ? 0 : max(0, e.scrollOffset.y - oldMax)
+                    }
+                } else {
+                    over = 0
+                }
                 e.contentSize = CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
                 if over < 0 {
                     e.scrollOffset.y = over
                 } else if over > 0 {
                     e.scrollOffset.y = maxY + over
-                } else if bottom && e.sticksToBottom {
+                } else if e.sticksToBottom && inner.height.isFinite {
                     e.scrollOffset.y = maxY
                 } else {
-                    e.scrollOffset.y = min(max(0, e.scrollOffset.y), maxY)
+                    e.scrollOffset.y = e.clampToDeclaredEdges(e.scrollOffset.y)
                     if bottom && e.scrollOffset.y >= maxY - 0.5 { e.sticksToBottom = true }
                 }
             }
@@ -952,6 +975,7 @@ public final class LayoutEngine {
                 if sections && n > 0 && c.offsetsValid && st.rowOffsets.count == n && st.rowHeights.count == n {
                     if st.listBase != base { shift(c, by: base - st.listBase) }
                     if fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: band) {
+                        if place, !horizontal { placeListAttachments(c, width: width) }
                         if !place { deferPlacement(e, c) }
                         first = false
                         y = c.totalHeight
@@ -996,6 +1020,7 @@ public final class LayoutEngine {
                     c.reflowThrough = -1
                     c.totalHeight = n > 0 ? y : base
                 }
+                if place, !horizontal, width.isFinite { placeListAttachments(c, width: width) }
             } else if c.kind.isTransparent {
                 for cc in c.children { visit(cc) }
             } else {
@@ -1019,6 +1044,7 @@ public final class LayoutEngine {
         }
 
         if single, let c = e.children.first, c.offsetsValid, !c.storedStyle.hidden, c.rowOffsets.count == c.rowCount, c.lazyState.listBase == 0, fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: band) {
+            if place, !horizontal, width.isFinite { placeListAttachments(c, width: width) }
             if !place { deferPlacement(e, c) }
             let cross = width.isFinite ? width : maxW
             return horizontal ? CGSize(width: c.totalHeight, height: cross) : CGSize(width: cross, height: c.totalHeight)

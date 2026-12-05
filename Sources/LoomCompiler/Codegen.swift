@@ -94,6 +94,7 @@ public enum LoomCompiler {
         gen.lintsTheme = warnings != nil
         gen.themeVocabulary = theme
         let document = try gen.run()
+        try gen.validateAttachments(in: document.root)
         if trust < .app {
             guard document.sources.count <= LoomRuntimeLimits.sourceSubscriptions else {
                 throw CompileError(message: "too many source subscriptions", line: 1, column: 1)
@@ -228,6 +229,7 @@ struct Codegen {
     var foldExceeded = false
     var themeVocabulary: LoomThemeVocabulary?
     var lintsTheme = false
+    private var hasAttachments = false
     var lintedTheme: Set<String> = []
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
@@ -1432,6 +1434,29 @@ struct Codegen {
         warnings.append(warning)
     }
 
+    func validateAttachments(in root: Int32) throws {
+        guard hasAttachments else { return }
+        func visit(_ index: Int32, depth: Int, inScroll: Bool) throws {
+            let node = nodes[Int(index)]
+            if node.prop(.attach) != nil, depth != 2 || node.kind.isTransparent {
+                throw error("attach: only inside a lazy List row under a ScrollView", nil)
+            }
+            let childDepth: Int
+            if node.kind == .list {
+                childDepth = inScroll && node.prop(.columns) == nil && node.prop(.minCellWidth) == nil ? 0 : -1
+            } else if node.kind == .forEach {
+                childDepth = depth == 0 ? 1 : -1
+            } else if node.kind.isTransparent {
+                childDepth = depth
+            } else {
+                childDepth = depth == 1 ? 2 : -1
+            }
+            let childInScroll = node.kind.isScroll ? node.kind == .scroll : inScroll
+            for child in node.children { try visit(child, depth: childDepth, inScroll: childInScroll) }
+        }
+        try visit(root, depth: -1, inScroll: false)
+    }
+
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
         if m.name == "onMove" { throw error(".onMove applies to a for loop", m.loc) }
         if m.name == "geometry" {
@@ -1443,6 +1468,32 @@ struct Codegen {
         if let rewritten = try Codegen.colorModifier(m) { return try modifier(rewritten, props: &props, scope: scope) }
         if m.name == "bold" { props.append(Prop(.fontWeight, .constant("bold"))); return }
         if m.name == "italic" { return }
+        if m.name == "attach" {
+            let labels: Set<String> = ["id", "through", "edge", "floating", "trimsBand", "parkedAt", "idle"]
+            var fields: [(String, ExprAST)] = []
+            var seen: Set<String> = []
+            for arg in m.args {
+                guard case let .expr(value) = arg.value, let label = arg.label,
+                      labels.contains(label), seen.insert(label).inserted else {
+                    throw error("attach takes id:, through:, edge:, floating:, trimsBand:, parkedAt: and idle:", m.loc)
+                }
+                if label == "edge", case let .enumCase(edge) = value, edge != "top", edge != "bottom" {
+                    throw error("attach edge: is .top or .bottom", m.loc)
+                }
+                fields.append((label, value))
+            }
+            guard seen.contains("id"), seen.contains("through") else { throw error("attach requires id: and through:", m.loc) }
+            hasAttachments = true
+            props.append(Prop(.attach, try propValue(.record(fields), scope)))
+            return
+        }
+        if m.name == "bandTrim" {
+            guard m.args.count == 1, let arg = m.args.first, arg.label == nil, case let .expr(value) = arg.value else {
+                throw error("bandTrim takes one number", m.loc)
+            }
+            props.append(Prop(.bandTrim, try propValue(value, scope)))
+            return
+        }
         if m.name == "reveal" {
             var fields: [(String, ExprAST)] = []
             var revealExclusive = false

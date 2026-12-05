@@ -276,6 +276,9 @@ final class Renderer {
     weak var selectionHolder: Element?
     private var cullBudget = 0
     var scrolls: [ObjectIdentifier: Element] = [:]
+    var attachmentsActive = false
+    var attachmentScrolls: Set<ObjectIdentifier> = []
+    private var attachmentRoot: Element?
     var prefersSharedTextRasters = false
     weak var images: LoomImageSource?
     var rigidListRows = false
@@ -662,7 +665,15 @@ final class Renderer {
         if row == nil || l.superlayer.map({ row?.members.contains(ObjectIdentifier($0)) == true }) != true {
             l.removeFromSuperlayer()
         }
-        (l as? ScrollLayer)?.programmaticScroll?.finish(false)
+        if let scroll = l as? ScrollLayer {
+            scroll.programmaticScroll?.finish(false)
+            if !scroll.attachments.isEmpty {
+                scroll.attachments.removeAll()
+                scroll.attachmentOverlay?.removeFromSuperlayer()
+                scroll.attachmentOverlay = nil
+            }
+            scroll.attachmentViewport = nil
+        }
         let sliced = l.slicedImageMask
         if sliced != nil || (l.modelHasMask && l.mask is LoomCaptureMask.Placeholder) {
             LoomCaptureMask.setRequest(nil, on: l)
@@ -937,7 +948,10 @@ final class Renderer {
 
     private func detachNode(_ e: Element, row: RecycledRow? = nil, path: [Int] = []) {
         detaches &+= 1
-        if e.kind == .scroll { setScroll(ObjectIdentifier(e), nil) }
+        if e.kind == .scroll {
+            if !attachmentScrolls.isEmpty { attachmentScrolls.remove(ObjectIdentifier(e)) }
+            setScroll(ObjectIdentifier(e), nil)
+        }
         if let l = e.renderObject as? LoomLayer {
             if let group = l.surface?.glassGroup, group.blends {
                 recycleGlassGroup(group, reattachMembers: false)
@@ -1277,6 +1291,7 @@ final class Renderer {
         let fades = animation > 0 || own != nil
         var tops: [LoomLayer] = []
         func collect(_ x: Element) {
+            if attachmentsActive, x.attachmentSpec != nil { return }
             if let l = x.renderObject as? LoomLayer, l.superlayer != nil { tops.append(l); return }
             x.children.forEach(collect)
         }
@@ -1288,8 +1303,15 @@ final class Renderer {
         let liftedLayers = Set(blurredExits.map { ObjectIdentifier($0.layer) })
         var retiringMasks: [ObjectIdentifier: RetiringMasks] = [:]
         func unbind(_ x: Element, under parent: ObjectIdentifier? = nil) {
+            if attachmentsActive, x.attachmentSpec != nil {
+                detach(x)
+                return
+            }
             detachFromBlendingGlassTree(x)
-            if x.kind == .scroll { setScroll(ObjectIdentifier(x), nil) }
+            if x.kind == .scroll {
+                if !attachmentScrolls.isEmpty { attachmentScrolls.remove(ObjectIdentifier(x)) }
+                setScroll(ObjectIdentifier(x), nil)
+            }
             let layer = x.renderObject as? LoomLayer
             var top = parent
             if let l = layer {
@@ -1575,6 +1597,7 @@ final class Renderer {
         FlatRasterizer.shared.beginSync()
         glassMotionPassStart = glassPlacementClock()
         walk(scroll, host: host, offset: .zero, forced: false, visible: nil)
+        if attachmentsActive || !attachmentScrolls.isEmpty { (hostView as? LoomView)?.renderAttachments(in: scroll) }
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
@@ -1732,6 +1755,7 @@ final class Renderer {
         glassMotionPassStart = glassPlacementClock()
         presentationRoutesChanged = false
         walk(rootElement, host: root, offset: .zero, forced: false, visible: nil)
+        if attachmentsActive || !attachmentScrolls.isEmpty { (hostView as? LoomView)?.renderAttachments() }
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
@@ -2144,7 +2168,18 @@ final class Renderer {
         e.dirty = []
     }
 
+    func renderAttachment(_ element: Element, in layer: LoomAttachmentLayer, fresh: Bool) {
+        let oldRoot = attachmentRoot
+        let wasReattaching = reattaching
+        attachmentRoot = element
+        reattaching = true
+        walk(element, host: layer, offset: .zero, forced: fresh, visible: nil)
+        reattaching = wasReattaching
+        attachmentRoot = oldRoot
+    }
+
     func walk(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool = false, shallow: Bool = false, cull: Bool = false) {
+        if attachmentsActive, e.attachmentSpec != nil, attachmentRoot !== e { return }
         if !e.dirty.isSubset(of: .moved) { observeBlendingGlassChange(e) }
         if let activePresentation {
             let foreground = activePresentation.foreground
@@ -2179,7 +2214,8 @@ final class Renderer {
         }
         if e.kind.isTransparent {
             if let loop = e.parent, loop.isLazy, let visible, lazyRowRecyclingKind != nil, reusingLazyRow?.row !== e,
-               animation == 0, !walkingLifted, !walkingPin, loop.stickyRows == nil, loop.pinnedRow?.row !== e {
+               animation == 0, !walkingLifted, !walkingPin, loop.stickyRows == nil,
+               (!attachmentsActive || loop.attachmentRows == nil), loop.pinnedRow?.row !== e {
                 let children = e.layoutChildren
                 let mounted = children.contains { $0.rendered }
                 let outer = visible.insetBy(dx: -keepMargin, dy: -keepMargin)
@@ -2340,11 +2376,11 @@ final class Renderer {
         if candidate, animation > 0, let v = visible, let l = e.renderObject as? CALayer, l.superlayer === host {
             still = !Renderer.moving(l) && !l.frame.offsetBy(dx: 0, dy: shift).union(frame).intersects(v.offsetBy(dx: offset.x, dy: offset.y))
         }
-        if !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && Flattener.isFlattenable(e) {
+        if (!attachmentsActive || attachmentRoot == nil) && !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && Flattener.isFlattenable(e) {
             renderFlat(e, host: host, frame: frame, still: still, shift: shift)
             return
         }
-        if !preservesFractionalFrame && flattenDrawnBoxes && Flattener.isDrawnTextBox(e) {
+        if (!attachmentsActive || attachmentRoot == nil) && !preservesFractionalFrame && flattenDrawnBoxes && Flattener.isDrawnTextBox(e) {
             renderFlat(e, host: host, frame: frame, still: still, cached: true, shift: shift)
             return
         }

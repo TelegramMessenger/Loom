@@ -2,7 +2,7 @@
 
 Lazy lists and grids, keys, scroll views and their offset, scrolling from an action, sections and sticky headers, paging, swipe actions and reordering. Read it before you show more than a handful of rows or anything that scrolls.
 
-[Rules](#rules) · [A searchable, sectioned list](#a-searchable-sectioned-list) · [Scroll views](#scroll-views) · [Loops and keys](#loops-and-keys) · [Lazy lists and grids](#lazy-lists-and-grids) ·
+[Rules](#rules) · [A searchable, sectioned list](#a-searchable-sectioned-list) · [Scroll views](#scroll-views) · [Loops and keys](#loops-and-keys) · [Lazy lists and grids](#lazy-lists-and-grids) · [Attachments](#attachments) ·
 [Sections and sticky headers](#sections-and-sticky-headers) · [What stays put when a list changes](#what-stays-put-when-a-list-changes) · [Paging and swipe actions](#paging-and-swipe-actions) · [Reordering](#reordering)
 
 ## Rules
@@ -149,6 +149,43 @@ Also written `LazyVGrid`.
 
 A lazy, keyed grid. `columns: n` gives n equal columns (`LazyGrid(3)` is the same); `minCellWidth: w` fits as many columns of at least `w` as the width allows. `spacing` is the gap between columns (default 8), `rowSpacing` between rows (default `spacing`). A row is as tall as its tallest cell; `cellHeight: h` makes every cell `h` tall.
 Each cell has its own key, so an insert or a delete moves only the following cells, and with an animated update they slide to their new slots. A row whose top element has `.section()` or `.sticky()` is a full-width header. `.onMove` drags cells in two dimensions. Use it instead of a `List` of chunked `HStack` rows; compute `columns` from `.geometry` for widths (the `layout` topic).
+
+### Attachments
+
+An attachment is a direct child of a lazy `List` row's top element inside a vertical `ScrollView`.
+It can appear inside an `if` at that level and overlays the rows without changing their height. Give it a stable string or
+integer ID and the key of its last member. If that key is missing, its band ends at the host row.
+
+```loom
+state rows = [["id": 1, "title": "First", "trim": 0], ["id": 2, "title": "Second", "trim": 4]]
+
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row.id {
+            ZStack {
+                Text(row.title).frame(height: 44).fillWidth()
+                if row.id == 1 {
+                    Rect().fill(.accent).frame(width: 24, height: 24)
+                        .attach(id: "group-a", through: 2, edge: .top,
+                                trimsBand: true, idle: ["delay": 0.3])
+                }
+            }.bandTrim(row.trim)
+        }
+    }
+}
+```
+
+`edge` defaults to `.top`. With `floating: true` (the default), the element parks at that inset
+and is pushed by the other end of the band. `floating: false` keeps it on its band edge.
+`trimsBand: true` uses the greatest member bottom after subtracting that row's `.bandTrim(points)`.
+`parkedAt` is the distance from the resting band edge as a fraction of the attachment's height
+and defaults to `0.5`.
+
+An attachment with `idle: nil` stays visible. An idle record can set `group` (`"plain"`), `delay`
+(`0.3`), `fadeIn` (`0.3`), `fadeOut` (`0.4`), and `drivesOpacity` (`true`). Attachments with the same
+group and delay share a timer. Scroll activity restarts the timers. While idle, riding attachments
+remain visible and parked attachments hide.
+`drivesOpacity: false` lets a hosted view decide how to display the reported state.
 
 ## Sections and sticky headers
 

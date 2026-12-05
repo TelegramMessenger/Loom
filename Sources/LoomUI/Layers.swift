@@ -2446,6 +2446,10 @@ final class ScrollLayer: LoomLayer {
     var pagerFrameRateRequest: LoomFrameRateRequest?
     var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
+    weak var attachmentView: LoomView?
+    var attachmentOverlay: CALayer?
+    var attachmentViewport: ClosedRange<CGFloat>?
+    var attachments: [Value: LoomAttachmentLayer] = [:]
     var glidePlanPublication: LoomGlidePlanPublication?
     var glideChanged: (() -> Void)?
     var trackingBlend: LoomTrackingBlend?
@@ -2659,6 +2663,35 @@ final class ScrollLayer: LoomLayer {
         swap(&list, &records)
     }
 
+    func attachmentMotion(reference: CGFloat) -> LoomAttachmentMotion? {
+        pruneRecords()
+        let glide = glideTrack
+        if let glide, records.isEmpty, trackingBlend == nil, programmaticScroll == nil {
+            guard let last = glide.times.last else { return nil }
+            let offsets = glide.offsets.map { $0 + glide.position + reference }
+            guard let end = offsets.last else { return nil }
+            return LoomAttachmentMotion(times: glide.times + [last + LoomGlidePlan.hold], offsets: offsets + [end],
+                                        interpolates: glide.interpolates, glides: true)
+        }
+        let program = programmaticScroll?.attachmentSampler(on: content)
+        let motion = records.map { record in
+            let speed = record.animation.speed == 0 ? 1 : Double(record.animation.speed)
+            return (begin: record.begin, end: record.begin + record.animation.duration / speed)
+        }
+        let begin = (motion.map(\.begin) + [trackingBlend?.begin, program?.begin, glide?.times.first].compactMap { $0 }).min()
+        let end = (motion.map(\.end) + [trackingBlend.map { $0.begin + $0.duration }, program?.end, glide?.times.last].compactMap { $0 }).max()
+        guard let begin, let end, end > begin else { return nil }
+        let start = min(end, max(begin, localTime))
+        let steps = Int(min(7200, max(1, ceil((end - start) * 120))))
+        let times = (0...steps).map { start + (end - start) * Double($0) / Double(steps) }
+        let offsets = times.map { time in
+            let base = glide.map { $0.offset(at: time) - $0.translation + $0.position + reference } ?? reference
+            let correction = records.reduce(CGFloat(0)) { $0 + residual($1, at: time) }
+            return base - correction - (trackingBlend?.remaining(at: time) ?? 0) - (program?.value(time) ?? 0)
+        }
+        return LoomAttachmentMotion(times: times, offsets: offsets, interpolates: true, glides: glide != nil)
+    }
+
     func residualPositionY() -> CGFloat {
         pruneRecords()
         let glide = glideTrack.map { $0.residualPositionY(at: localTime, lead: glideLead) } ?? 0
@@ -2688,10 +2721,26 @@ final class ScrollLayer: LoomLayer {
             if oldValue !== mirrorDocument {
                 programmaticScroll?.replaceMirror(oldValue?.layer, with: mirror)
                 replaceInterpolatedGlideMirror(oldValue?.layer)
+                if !attachments.isEmpty { mirrorAttachmentContentMotion(from: oldValue?.layer) }
             }
         }
     }
     var mirror: CALayer? { mirrorDocument?.layer }
+
+    private func mirrorAttachmentContentMotion(from previous: CALayer?) {
+        var keys = records.map(\.key)
+        if trackingBlend != nil { keys.append(LoomLayerScrolling.trackingBlendKey) }
+        if glideTrack?.interpolates == false { keys.append(LoomLayerScrolling.glideKey) }
+        for key in keys {
+            previous?.removeAnimation(forKey: key)
+            guard let mirror, let motion = content.animation(forKey: key)?.copy() as? CAAnimation else { continue }
+            if motion.beginTime != 0 {
+                motion.beginTime = mirror.convertTime(content.convertTime(motion.beginTime, to: nil), from: nil)
+            }
+            motion.delegate = nil
+            mirror.add(motion, forKey: key)
+        }
+    }
 
     func addContentAnimation(_ a: CAAnimation, forKey key: String, counter: Bool = true) {
         content.add(a, forKey: key)
@@ -2704,6 +2753,7 @@ final class ScrollLayer: LoomLayer {
             list.append(record)
             swap(&list, &records)
         }
+        refreshAttachmentTracks()
         guard counter else { return }
         if counterKeys.count > 32 { counterKeys = counterKeys.filter { content.animation(forKey: $0) != nil } }
         counterKeys.insert(key)
@@ -2789,6 +2839,7 @@ final class ScrollLayer: LoomLayer {
             for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { sub.removeAnimation(forKey: key) }
         }
         trail = nil
+        refreshAttachmentTracks()
         if glided { glideChanged?() }
     }
 

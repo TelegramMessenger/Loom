@@ -35,7 +35,36 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
             }
         }
         installIndicator(on: layer)
+        layer.refreshAttachmentTracks()
         layer.noteContentMotion()
+    }
+
+    func attachmentSampler(on layer: CALayer) -> (begin: CFTimeInterval, end: CFTimeInterval, value: (CFTimeInterval) -> CGFloat)? {
+        let begin = layer.convertTime(start, from: nil)
+        let speed = animation.speed == 0 ? 1 : Double(animation.speed)
+        let duration = animation.duration / speed
+        guard duration > 0 else { return nil }
+        func position(_ value: Any?) -> CGFloat { (value as? NSValue)?.pointValue.y ?? 0 }
+        if let basic = animation as? CABasicAnimation {
+            let from = position(basic.fromValue), to = position(basic.toValue)
+            return (begin, begin + duration, { time in
+                from + (to - from) * CGFloat(LoomResidualCurve.progress(basic, elapsed: time - begin))
+            })
+        }
+        if let keyframes = animation as? CAKeyframeAnimation, let values = keyframes.values, values.count > 1 {
+            let offsets = values.map(position)
+            let times = keyframes.keyTimes?.map(\.doubleValue) ?? offsets.indices.map { Double($0) / Double(offsets.count - 1) }
+            guard times.count >= offsets.count else { return nil }
+            return (begin, begin + duration, { time in
+                let fraction = min(1, max(0, (time - begin) / duration))
+                let index = times.prefix(offsets.count).lastIndex { $0 <= fraction } ?? 0
+                guard index + 1 < offsets.count, keyframes.calculationMode != .discrete,
+                      times[index + 1] > times[index] else { return offsets[index] }
+                let progress = CGFloat((fraction - times[index]) / (times[index + 1] - times[index]))
+                return offsets[index] + (offsets[index + 1] - offsets[index]) * progress
+            })
+        }
+        return nil
     }
 
     func replaceMirror(_ previous: CALayer?, with mirror: CALayer?) {
@@ -86,6 +115,7 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
             layer.mirror?.removeAnimation(forKey: Self.key)
             layer.indicator.removeAnimation(forKey: Self.key)
             layer.counterKeys.remove(Self.key)
+            layer.refreshAttachmentTracks()
             for pin in layer.content.sublayers ?? [] where pin.zPosition == 1 {
                 pin.removeAnimation(forKey: ScrollLayer.pinPrefix + Self.key)
             }
