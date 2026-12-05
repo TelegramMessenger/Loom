@@ -97,7 +97,7 @@ struct LoomCornerRadii: Hashable {
         bottomTrailing = max(0, LoomEffects.number(r["bottomTrailing"]) ?? all)
     }
 
-    static let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    static let all: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
     var uniform: CGFloat? {
         var value: CGFloat = 0
@@ -108,8 +108,8 @@ struct LoomCornerRadii: Hashable {
         return value
     }
 
-    var maskedCorners: CACornerMask {
-        var m: CACornerMask = []
+    var maskedCorners: LoomCACornerMask {
+        var m: LoomCACornerMask = []
         if topLeading > 0 { m.insert(.layerMinXMinYCorner) }
         if topTrailing > 0 { m.insert(.layerMaxXMinYCorner) }
         if bottomLeading > 0 { m.insert(.layerMinXMaxYCorner) }

@@ -517,8 +517,8 @@ struct VectorLayerBuilder {
             l.path = path
             l.fillColor = nil
             l.lineWidth = CGFloat(n.strokeWidth) * s
-            l.lineCap = lineCap.isEmpty ? [CAShapeLayerLineCap.butt, .round, .square][Int(n.cap)] : LoomSurfaceValues.lineCap(lineCap)
-            l.lineJoin = lineJoin.isEmpty ? [CAShapeLayerLineJoin.miter, .round, .bevel][Int(n.join)] : LoomSurfaceValues.lineJoin(lineJoin)
+            l.lineCap = lineCap.isEmpty ? [LoomCAShapeLayerLineCap.butt, .round, .square][Int(n.cap)] : LoomSurfaceValues.lineCap(lineCap)
+            l.lineJoin = lineJoin.isEmpty ? [LoomCAShapeLayerLineJoin.miter, .round, .bevel][Int(n.join)] : LoomSurfaceValues.lineJoin(lineJoin)
             l.miterLimit = CGFloat(n.miter)
             if let d = LoomSurfaceValues.dashPattern(dash) {
                 l.lineDashPattern = d
@@ -597,7 +597,7 @@ extension Renderer {
         let host = existing ?? LoomVectorLayer()
         if existing == nil { l.addSublayer(host) }
         if host.frame != l.bounds { host.frame = l.bounds }
-        let edges: CAEdgeAntialiasingMask = s.hardEdges ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
+        let edges: LoomCAEdgeAntialiasingMask = s.hardEdges ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if host.edgeAntialiasingMask != edges { host.edgeAntialiasingMask = edges }
         let prepared = LoomVectorRender.prepared(v)
         let current = theme.color(e.effectiveForeground, default: "text")

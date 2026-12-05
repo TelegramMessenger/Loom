@@ -39,9 +39,9 @@ class LoomLayer: LoomCALayer {
     final var followStamps: [String: LoomFollowStamp] = [:]
     final var followHub: LoomFollowHub?
     var hosted: LoomHostedLayer?
-    final private(set) var appliedGravity: CALayerContentsGravity?
+    final private(set) var appliedGravity: LoomCALayerContentsGravity?
 
-    override var contentsGravity: CALayerContentsGravity {
+    override var contentsGravity: LoomCALayerContentsGravity {
         get { super.contentsGravity }
         set {
             super.contentsGravity = newValue
@@ -66,7 +66,7 @@ class LoomLayer: LoomCALayer {
     private(set) var modelMasksToBounds = false
     private(set) var modelHasMask = false
     private(set) var modelCornerContinuous = false
-    private(set) var modelMaskedCorners: CACornerMask = LoomCornerRadii.all
+    private(set) var modelMaskedCorners: LoomCACornerMask = LoomCornerRadii.all
 
     func setCornerCurve(continuous: Bool) {
         guard continuous != modelCornerContinuous else { return }
@@ -74,7 +74,7 @@ class LoomLayer: LoomCALayer {
         loomContinuousCorners = continuous
     }
 
-    func setMaskedCorners(_ mask: CACornerMask) {
+    func setMaskedCorners(_ mask: LoomCACornerMask) {
         guard mask != modelMaskedCorners else { return }
         modelMaskedCorners = mask
         maskedCorners = mask
@@ -278,7 +278,7 @@ final class TextRasterizer {
         let align: Align
         let mode: UInt8
 
-        static func gravity(_ mode: UInt8) -> CALayerContentsGravity {
+        static func gravity(_ mode: UInt8) -> LoomCALayerContentsGravity {
             mode == 1 ? .left : (mode == 2 ? .right : .center)
         }
     }
@@ -1526,7 +1526,7 @@ final class ImageLayer: LoomLayer {
 
     var bakesTransforms = false
 
-    static func gravity(_ mode: String) -> CALayerContentsGravity {
+    static func gravity(_ mode: String) -> LoomCALayerContentsGravity {
         if mode.hasPrefix("slice") || mode.hasPrefix("nine") || mode.hasPrefix("viewport") { return .resize }
         switch mode {
         case "center": return .center
@@ -1573,7 +1573,7 @@ final class ImageLayer: LoomLayer {
         sourceKey = k
         if sourceResizes != transforms {
             sourceResizes = transforms
-            let gravity: CALayerContentsGravity = transforms ? .resize : .resizeAspect
+            let gravity: LoomCALayerContentsGravity = transforms ? .resize : .resizeAspect
             if appliedGravity != gravity { contentsGravity = gravity }
         }
         guard size.width > 0, size.height > 0 else {

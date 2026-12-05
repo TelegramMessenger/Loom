@@ -674,7 +674,7 @@ final class Renderer {
         if l.modelCornerRadius != 0 { l.cornerRadius = 0 }
         if l.modelMasksToBounds { l.masksToBounds = false }
         l.zIndexed = false
-        let edges: CAEdgeAntialiasingMask = l is ImageLayer || l is CheckboxLayer ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
+        let edges: LoomCAEdgeAntialiasingMask = l is ImageLayer || l is CheckboxLayer ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if l.edgeAntialiasingMask != edges { l.edgeAntialiasingMask = edges }
         if l.drawnBox != nil { l.drawnBox = nil; l.contents = nil; l.contentsGravity = .resize; l.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1) }
         resetEffects(l)

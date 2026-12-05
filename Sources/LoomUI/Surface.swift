@@ -106,7 +106,7 @@ enum LoomSurfaceValues {
         return CIFilter(name: "CI\(base)BlendMode")
     }
 
-    static func lineCap(_ s: String) -> CAShapeLayerLineCap {
+    static func lineCap(_ s: String) -> LoomCAShapeLayerLineCap {
         switch s {
         case "round": return .round
         case "square": return .square
@@ -114,7 +114,7 @@ enum LoomSurfaceValues {
         }
     }
 
-    static func lineJoin(_ s: String) -> CAShapeLayerLineJoin {
+    static func lineJoin(_ s: String) -> LoomCAShapeLayerLineJoin {
         switch s {
         case "round": return .round
         case "bevel": return .bevel
@@ -276,9 +276,9 @@ extension Renderer {
         let b = l.bounds
         emitter.emitterPosition = CGPoint(x: b.width * LoomSurfaceValues.number(v, "x", default: 0.5), y: b.height * LoomSurfaceValues.number(v, "y", default: 0.5))
         emitter.emitterSize = CGSize(width: b.width * LoomSurfaceValues.number(v, "width", default: 1), height: b.height * LoomSurfaceValues.number(v, "height", default: 1))
-        emitter.emitterShape = CAEmitterLayerEmitterShape(rawValue: LoomSurfaceValues.field(v, "shape")?.text ?? "point")
-        emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: LoomSurfaceValues.field(v, "mode")?.text ?? "volume")
-        emitter.renderMode = CAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
+        emitter.emitterShape = LoomCAEmitterLayerEmitterShape(rawValue: LoomSurfaceValues.field(v, "shape")?.text ?? "point")
+        emitter.emitterMode = LoomCAEmitterLayerEmitterMode(rawValue: LoomSurfaceValues.field(v, "mode")?.text ?? "volume")
+        emitter.renderMode = LoomCAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
         let tint = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
         let signature: Value = .list([v, .string(e.style.image), .string(String(describing: tint.components ?? []))])
         guard emitter.signature != signature else { return }

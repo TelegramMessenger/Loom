@@ -47,7 +47,7 @@ enum SpoilerDust {
         layer.emitterPosition = .zero
         layer.seed = arc4random()
         layer.emitterSize = CGSize(width: 1, height: 1)
-        layer.emitterShape = CAEmitterLayerEmitterShape(rawValue: "rectangles")
+        layer.emitterShape = LoomCAEmitterLayerEmitterShape(rawValue: "rectangles")
         var behaviors: [NSObject] = []
         if let finger = behavior("simpleAttractor") {
             finger.setValue("fingerAttractor", forKey: "name")

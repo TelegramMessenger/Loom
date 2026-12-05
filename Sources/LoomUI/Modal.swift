@@ -10,7 +10,7 @@ public protocol LoomMorphHoldObserving: AnyObject {
 
 public protocol LoomMorphCornerProviding: AnyObject {
     var morphCornerRadius: CGFloat { get }
-    var morphCorners: CACornerMask { get }
+    var morphCorners: LoomCACornerMask { get }
 }
 
 public protocol LoomFloatingAboveModals: AnyObject {}
@@ -196,7 +196,7 @@ public final class LoomModalView: NSView {
     var preparedImage: CGImage?
     private var closeMorphRect: NSRect?
     private var closeMorphCorner: CGFloat = 0
-    private var closeMorphCorners: CACornerMask = LoomModalMorph.allCorners
+    private var closeMorphCorners: LoomCACornerMask = LoomModalMorph.allCorners
     private var presentedAnimated = false
     var morphSnapshot: (image: CGImage, screenRect: CGRect)?
     private(set) public var isClosing = false
@@ -440,7 +440,7 @@ public final class LoomModalView: NSView {
         container.addSubview(view)
     }
 
-    static func controlShape(_ view: NSView) -> (radius: CGFloat, corners: CACornerMask) {
+    static func controlShape(_ view: NSView) -> (radius: CGFloat, corners: LoomCACornerMask) {
         let circle = min(view.bounds.width, view.bounds.height) / 2
         guard circle > 0 else { return (0, LoomModalMorph.allCorners) }
         let threshold = min(view.bounds.width, view.bounds.height) * 0.7
@@ -451,7 +451,7 @@ public final class LoomModalView: NSView {
             }
             return radius
         }
-        func scan(_ v: NSView) -> (CGFloat, CACornerMask) {
+        func scan(_ v: NSView) -> (CGFloat, LoomCACornerMask) {
             if let provider = v as? LoomMorphCornerProviding { return (provider.morphCornerRadius, provider.morphCorners) }
             var best = (v.layer.map(scan) ?? 0, LoomModalMorph.allCorners)
             for sub in v.subviews where min(sub.bounds.width, sub.bounds.height) >= threshold {
