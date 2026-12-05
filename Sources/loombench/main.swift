@@ -259,8 +259,8 @@ func hitBench() {
             }
         }
         for e in moves { view.mouseMoved(with: e) }
-        var bestMove = UInt64.max, bestHit = UInt64.max
-        for _ in 0..<9 {
+        var bestMove = UInt64.max, bestHit = UInt64.max, bestMoveC = UInt64.max, bestHitC = UInt64.max
+        for _ in 0..<(Int(ProcessInfo.processInfo.environment["LOOM_HIT_ROUNDS"] ?? "") ?? 9) {
             guard let a = LoomBenchCounters.counters() else { print("no counters"); exit(1) }
             for e in moves { view.mouseMoved(with: e) }
             guard let b = LoomBenchCounters.counters() else { exit(1) }
@@ -268,9 +268,11 @@ func hitBench() {
             guard let c = LoomBenchCounters.counters() else { exit(1) }
             bestMove = min(bestMove, b.instructions - a.instructions)
             bestHit = min(bestHit, c.instructions - b.instructions)
+            bestMoveC = min(bestMoveC, b.cycles - a.cycles)
+            bestHitC = min(bestHitC, c.cycles - b.cycles)
         }
         let n = UInt64(moves.count)
-        print("hit \(name): mouseMoved \(bestMove / n) instructions per move, interactiveElement \(bestHit / n) per hit, \(n) points")
+        print("hit \(name): mouseMoved \(bestMove / n) instructions per move, interactiveElement \(bestHit / n) per hit, \(n) points, cycles \(bestMoveC / n) per move \(bestHitC / n) per hit")
         window.close()
     }
     exit(0)
@@ -370,7 +372,10 @@ func presentedBench() {
 }
 
 let args = CommandLine.arguments
-if args.count >= 2, args[1] == "rows" {
+if args.count >= 2, args[1] == "wheel" { wheelBench() }
+if args.count >= 2, args[1] == "presented" {
+    presentedBench()
+} else if args.count >= 2, args[1] == "rows" {
     rowsBench(count: args.count >= 3 ? Int(args[2]) ?? 400 : 400, iterations: args.count >= 4 ? Int(args[3]) ?? 10 : 10, variant: args.count >= 5 ? args[4] : "inline")
 } else if args.count >= 2, args[1] == "create" {
     createBench(sections: args.count >= 3 ? Int(args[2]) ?? 200 : 200, iterations: args.count >= 4 ? Int(args[3]) ?? 200 : 200)
