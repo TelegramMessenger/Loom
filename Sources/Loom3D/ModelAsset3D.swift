@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import simd
+import LoomSIMD
 import LoomCore
 import LoomModelPayload
 

@@ -1,6 +1,6 @@
 import Foundation
 import LoomWireBytes
-import simd
+import LoomSIMD
 
 public enum ModelPreviewPayloadError: Error, Equatable {
     case malformed

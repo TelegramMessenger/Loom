@@ -1,7 +1,7 @@
 import Foundation
 import LoomGame
 import LoomWireBytes
-import simd
+import LoomSIMD
 
 public enum LoomTiled {
     public static let maxBytes = 8 << 20

@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 enum TerrainVisibility {
     case unknown, hidden, shadow, color

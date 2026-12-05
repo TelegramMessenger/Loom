@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 import LoomModelPayload
 
 typealias GF3 = SIMD3<Float>

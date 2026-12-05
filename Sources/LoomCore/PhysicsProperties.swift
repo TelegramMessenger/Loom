@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public struct LoomPhysicsMaterial {
     public var density: Float

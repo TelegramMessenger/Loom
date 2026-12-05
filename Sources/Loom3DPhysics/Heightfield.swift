@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 package final class P3HeightSamples {
     package static let patchSide = 32

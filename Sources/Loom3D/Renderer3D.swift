@@ -2,7 +2,7 @@ import AppKit
 import LoomCore
 import Metal
 import QuartzCore
-import simd
+import LoomSIMD
 
 struct TerrainBaseVertices {
     let buffer: MTLBuffer
