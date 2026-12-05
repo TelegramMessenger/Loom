@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 @testable import LoomCore
 
 final class FixedMeasurer: TextMeasurer {

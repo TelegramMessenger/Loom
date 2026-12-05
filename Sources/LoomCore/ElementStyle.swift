@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 
 public struct ElementStyle {
     public let element: Element
