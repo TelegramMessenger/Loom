@@ -1,5 +1,5 @@
 import LoomPlatform
-import LoomUICore
+import Foundation
 
 public final class LoomImageRequest {
     private var onCancel: (() -> Void)?
@@ -38,17 +38,17 @@ public final class LoomImageRequest {
 
 public enum LoomImageLoad {
     static weak var loading: ImageLayer?
-    static var offered: CGImage?
+    static var offered: LoomCGImage?
 
-    public static var rasterSpace: CGColorSpace? {
+    public static var rasterSpace: LoomCGColorSpace? {
         loading?.rasterSpace
     }
 
-    public static var shownImage: CGImage? {
+    public static var shownImage: LoomCGImage? {
         guard let layer = loading, let contents = layer.contents else { return nil }
         let object = contents as AnyObject
-        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
-        let image = unsafeBitCast(object, to: CGImage.self)
+        guard CFGetTypeID(object) == LoomCGImage.typeID else { return nil }
+        let image = unsafeBitCast(object, to: LoomCGImage.self)
         offered = image
         return image
     }
@@ -81,20 +81,20 @@ public struct LoomImageOptions: Hashable {
 }
 
 public protocol LoomInlineMedia: AnyObject {
-    var layer: CALayer { get }
+    var layer: LoomCALayer { get }
     func setPlayable(_ playable: Bool)
-    func hosted(in view: NSView?)
+    func hosted(in view: PlatformView?)
 }
 
 public extension LoomInlineMedia {
-    func hosted(in view: NSView?) {}
+    func hosted(in view: PlatformView?) {}
 }
 
 public protocol LoomImageSource: LoomImageSizing {
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (_ image: LoomCGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
     func appliesTransforms(_ name: String) -> Bool
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
-    func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia?
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: LoomCGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
+    func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia?
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool
     func contentIdentity(_ name: String) -> String
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage?
@@ -103,21 +103,21 @@ public protocol LoomImageSource: LoomImageSizing {
 public extension LoomImageSource {
     func appliesTransforms(_ name: String) -> Bool { false }
 
-    func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? { nil }
+    func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia? { nil }
 
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool { false }
 
     func contentIdentity(_ name: String) -> String { name }
 
-    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? { nil }
+    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> LoomCGImage? { nil }
 
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest? {
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: LoomCGImage?, _ animated: Bool) -> Void) -> LoomImageRequest? {
         loadImage(name, size: size, scale: scale, update: update)
     }
 
     func imageSize(_ name: String, scale: CGFloat) -> CGSize? {
         guard handles(name) else { return nil }
-        var delivered: CGImage?
+        var delivered: LoomCGImage?
         let request = loadImage(name, size: .zero, scale: scale) { image, _ in
             delivered = image
         }

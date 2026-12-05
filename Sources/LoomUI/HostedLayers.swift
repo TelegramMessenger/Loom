@@ -4,14 +4,14 @@ import LoomCore
 public protocol LoomHostedLayer: AnyObject {
     var layer: LoomCALayer { get }
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomCGColorSpace, theme: LoomTheme)
-    func hosted(in view: NSView?)
+    func hosted(in view: PlatformView?)
     var playsMedia: Bool { get }
     var playbackVisibleAncestorID: String? { get }
     func setPlayable(_ playable: Bool)
 }
 
 public extension LoomHostedLayer {
-    func hosted(in view: NSView?) {}
+    func hosted(in view: PlatformView?) {}
     var playsMedia: Bool { false }
     var playbackVisibleAncestorID: String? { nil }
     func setPlayable(_ playable: Bool) {}
