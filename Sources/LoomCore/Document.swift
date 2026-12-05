@@ -499,6 +499,36 @@ struct LoomSlotIndex: Hashable {
     func hash(into h: inout Hasher) {}
 }
 
+final class LoomDocumentFacts {
+    private let lock = NSLock()
+    private var tooltips: Set<Int32>?
+    private var tooltipsKnown = false
+    private var scans = 0
+
+    func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? {
+        lock.lock()
+        defer { lock.unlock() }
+        if tooltipsKnown { return tooltips }
+        scans += 1
+        tooltips = find()
+        tooltipsKnown = true
+        return tooltips
+    }
+
+    var tooltipScans: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return scans
+    }
+}
+
+struct LoomDocumentFactsBox: Hashable {
+    let facts = LoomDocumentFacts()
+
+    static func == (a: LoomDocumentFactsBox, b: LoomDocumentFactsBox) -> Bool { true }
+    func hash(into h: inout Hasher) {}
+}
+
 public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
     public static let formatVersion: UInt16 = 8
@@ -509,8 +539,9 @@ public struct Document: Hashable {
     public var exprs: [Expr]
     public var actions: [Action] { didSet { hasAsyncActions = actions.contains(where: \.isAsync) } }
     private(set) var hasAsyncActions: Bool
-    public var nodes: [Node]
-    public var root: Int32
+    public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
+    public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
+    private var facts = LoomDocumentFactsBox()
     public var functions: [String]
     public var handlers: [Handler]
     public var sources: [Source]
@@ -532,6 +563,28 @@ public struct Document: Hashable {
         self.hasAsyncActions = actions.contains(where: \.isAsync)
         self.nodes = nodes
         self.root = root
+    }
+
+    package var tooltipNodes: Set<Int32>? {
+        facts.facts.tooltipNodes { findTooltipNodes() }
+    }
+
+    package var tooltipNodeScans: Int { facts.facts.tooltipScans }
+
+    private func findTooltipNodes() -> Set<Int32>? {
+        guard nodes.contains(where: { $0.prop(.tooltip) != nil }) else { return nil }
+        var visited = Set<Int32>()
+        var found = Set<Int32>()
+        func visit(_ index: Int32) {
+            guard index >= 0, Int(index) < nodes.count, visited.insert(index).inserted else { return }
+            let node = nodes[Int(index)]
+            for child in node.children { visit(child) }
+            if node.prop(.tooltip) != nil || node.children.contains(where: { found.contains($0) }) {
+                found.insert(index)
+            }
+        }
+        visit(root)
+        return found.isEmpty ? nil : found
     }
 
     public func slot(named name: String) -> Int? {

@@ -12,7 +12,7 @@ extension LoomView: NSViewToolTipOwner {
     }
 
     func refreshTooltipDocument() {
-        tooltipNodes = Self.findTooltipNodes(in: runtime.document)
+        tooltipNodes = runtime.document.tooltipNodes
         if !tooltipTags.isEmpty { setTooltips([]) }
     }
 
@@ -41,22 +41,6 @@ extension LoomView: NSViewToolTipOwner {
         var found: [(CGRect, String)] = []
         collectTooltips(runtime.root, toRoot: .identity, clip: bounds, into: &found)
         setTooltips(found)
-    }
-
-    private static func findTooltipNodes(in document: Document) -> Set<Int32>? {
-        guard document.nodes.contains(where: { $0.prop(.tooltip) != nil }) else { return nil }
-        var visited = Set<Int32>()
-        var found = Set<Int32>()
-        func visit(_ index: Int32) {
-            guard visited.insert(index).inserted else { return }
-            let node = document.nodes[Int(index)]
-            for child in node.children { visit(child) }
-            if node.prop(.tooltip) != nil || node.children.contains(where: { found.contains($0) }) {
-                found.insert(index)
-            }
-        }
-        visit(document.root)
-        return found.isEmpty ? nil : found
     }
 
     private func collectTooltips(_ e: Element, toRoot: CGAffineTransform, clip: CGRect, into found: inout [(CGRect, String)]) {
