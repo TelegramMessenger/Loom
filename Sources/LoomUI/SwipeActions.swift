@@ -338,7 +338,7 @@ struct LoomSwipeMetrics {
     var titleGap: CGFloat { 6 * scale }
     var iconlessTitleExpandedHorizontalPadding: CGFloat { 8 * scale }
 
-    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: NSFont) -> LoomSwipeMetrics {
+    static func metrics(for height: CGFloat, hasVisualIcons: Bool, scale: CGFloat, titleFont: LoomFont) -> LoomSwipeMetrics {
         let side = 50 * scale
         let title = LoomTextFont(titleFont)
         let titleLineHeight = ceil(title.ascent + title.descent + title.leading)
@@ -427,7 +427,7 @@ final class LoomSwipeButton {
         self.image = image
         self.animatedIcon = animatedIcon
         let inside = image == nil && animatedIcon == nil
-        let font = NSFont.systemFont(ofSize: inside ? 13 : 11, weight: .medium)
+        let font = LoomFont.systemFont(ofSize: inside ? 13 : 11, weight: .medium)
         let (titleImage, size) = LoomSwipeButton.titleImage(option.title, font: font, color: inside ? option.iconColor : option.textColor, scale: scale)
         titleSize = size
         for l in [slot, background, highlight, iconClip, icon, title] {
@@ -482,7 +482,7 @@ final class LoomSwipeButton {
         return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
     }
 
-    static func titleImage(_ text: String, font: NSFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
         let scale = max(1, scale)
         let line = LoomTextLine(text, style: LoomTextStyle(font: font, ink: .color(color)))
         let m = line.metrics
@@ -606,7 +606,7 @@ final class LoomSwipeSession {
     }
 
     private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, pills: Bool, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
-        let titleFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let titleFont = LoomFont.systemFont(ofSize: 11, weight: .medium)
         let visualMetrics = LoomSwipeMetrics.metrics(for: height, hasVisualIcons: true, scale: 0.8, titleFont: titleFont)
         let buttons = options.map { option in
             LoomSwipeButton(option: option, image: option.icon.isEmpty ? nil : images(option.icon),

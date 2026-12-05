@@ -100,7 +100,7 @@ final class LoomTimeTextLayer: LoomCALayer {
     var radius: CGFloat = 0
     var inset: CGSize = .zero
     var centered = false
-    var font: NSFont = LoomTimePickerView.font
+    var font: LoomFont = LoomTimePickerView.font
 
     override init() {
         super.init()

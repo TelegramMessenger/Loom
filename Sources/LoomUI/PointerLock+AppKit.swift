@@ -138,7 +138,7 @@ final class LoomCaptureHintPill {
     }
 
     private func render(_ text: String, scale: CGFloat, ink: CGColor) -> CGSize {
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let font = LoomFont.systemFont(ofSize: 12, weight: .medium)
         let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: ink) ?? NSColor.white])
         let measured = attributed.size()
         let size = CGSize(width: ceil(measured.width), height: ceil(measured.height))

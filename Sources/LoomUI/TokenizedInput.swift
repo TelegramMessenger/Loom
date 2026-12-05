@@ -23,11 +23,11 @@ public final class LoomTokenizedView: NSView {
         public var redColor: NSColor
         public var clearImage: CGImage
         public var placeholder: String
-        public var font: NSFont
-        public var inputFont: NSFont
+        public var font: LoomFont
+        public var inputFont: LoomFont
         public var imageScale: CGFloat
 
-        public init(background: NSColor, grayBackground: NSColor, textColor: NSColor, grayTextColor: NSColor, underSelectColor: NSColor, accentColor: NSColor, accentSelectColor: NSColor, redColor: NSColor, clearImage: CGImage, placeholder: String, font: NSFont = .systemFont(ofSize: 14), inputFont: NSFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
+        public init(background: NSColor, grayBackground: NSColor, textColor: NSColor, grayTextColor: NSColor, underSelectColor: NSColor, accentColor: NSColor, accentSelectColor: NSColor, redColor: NSColor, clearImage: CGImage, placeholder: String, font: LoomFont = .systemFont(ofSize: 14), inputFont: LoomFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
             self.background = background
             self.grayBackground = grayBackground
             self.textColor = textColor
@@ -192,7 +192,7 @@ public final class LoomTokenizedView: NSView {
         NSRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
     }
 
-    static func line(_ string: String, font: NSFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
+    static func line(_ string: String, font: LoomFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
         if let color { attributes[.foregroundColor] = color }
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
@@ -208,13 +208,13 @@ public final class LoomTokenizedView: NSView {
         return (line, ceil(width), fullWidth)
     }
 
-    static func lineHeight(_ font: NSFont) -> (height: CGFloat, baseline: CGFloat) {
+    static func lineHeight(_ font: LoomFont) -> (height: CGFloat, baseline: CGFloat) {
         let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
         return (lineHeight + spacing, floor(lineHeight - spacing * 2))
     }
 
-    static func lineImage(_ string: String, font: NSFont, color: NSColor, maxWidth: CGFloat, scale: CGFloat) -> TitleRaster {
+    static func lineImage(_ string: String, font: LoomFont, color: NSColor, maxWidth: CGFloat, scale: CGFloat) -> TitleRaster {
         let (line, width, fullWidth) = LoomTokenizedView.line(string, font: font, color: color, maxWidth: maxWidth)
         let metrics = lineHeight(font)
         let baseline = metrics.baseline
@@ -445,7 +445,7 @@ public final class LoomTokenizedView: NSView {
         return (origins, point, max(point.y + LoomTokenizedView.tokenHeight + between.y, 30))
     }
 
-    public static func height(titles: [String], width: CGFloat, font: NSFont = .systemFont(ofSize: 14)) -> CGFloat {
+    public static func height(titles: [String], width: CGFloat, font: LoomFont = .systemFont(ofSize: 14)) -> CGFloat {
         let widths = titles.map { line($0, font: font, color: nil, maxWidth: width - 40).width + tokenChrome }
         return min(layout(widths: widths, width: width).contentHeight, maxHeight)
     }

@@ -17,14 +17,14 @@ public extension LoomCALayer {
     }
 }
 
-public extension NSFont {
-    static func loomMonospaced(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont {
+public extension LoomFont {
+    static func loomMonospaced(ofSize size: CGFloat, weight: LoomFont.Weight) -> LoomFont {
         if #available(macOS 10.15, *) { return monospacedSystemFont(ofSize: size, weight: weight) }
-        return NSFont(name: weight.rawValue >= NSFont.Weight.semibold.rawValue ? "Menlo-Bold" : "Menlo-Regular", size: size) ?? userFixedPitchFont(ofSize: size) ?? systemFont(ofSize: size, weight: weight)
+        return LoomFont(name: weight.rawValue >= LoomFont.Weight.semibold.rawValue ? "Menlo-Bold" : "Menlo-Regular", size: size) ?? userFixedPitchFont(ofSize: size) ?? systemFont(ofSize: size, weight: weight)
     }
 
-    func loomRounded(size: CGFloat) -> NSFont? {
-        if #available(macOS 10.15, *), let descriptor = fontDescriptor.withDesign(.rounded) { return NSFont(descriptor: descriptor, size: size) }
+    func loomRounded(size: CGFloat) -> LoomFont? {
+        if #available(macOS 10.15, *), let descriptor = fontDescriptor.withDesign(.rounded) { return LoomFont(descriptor: descriptor, size: size) }
         return nil
     }
 }

@@ -3,7 +3,7 @@ import CoreText
 import LoomCore
 
 final class RegisteredHostTextIdentity: HostTextIdentity {
-    var raster: (key: TextRasterizer.Key, image: CGImage)?
+    var raster: (key: TextRasterizer.Key, image: LoomCGImage)?
 }
 
 extension TextBox {

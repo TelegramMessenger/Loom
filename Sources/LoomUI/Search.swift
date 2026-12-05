@@ -112,7 +112,7 @@ extension LoomSearchView {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: NSFont, color: NSColor, scale: CGFloat) -> (image: CGImage?, size: NSSize) {
+    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: CGImage?, size: NSSize) {
         let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(attr)
         let lineHeight = LoomTextFont(font).lineHeight
