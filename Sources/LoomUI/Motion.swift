@@ -412,8 +412,9 @@ extension Renderer {
             LoomGlassPlacementMotion.recordInstallation(of: position, at: now)
             LoomGlassPlacementMotion.recordInstallation(of: size, at: now)
         }
-        l.add(position, forKey: "loom.matched.position")
-        l.add(size, forKey: "loom.matched.size")
+        l.add(position, forKey: LoomNativeFollow.matchedPositionKey)
+        l.add(size, forKey: LoomNativeFollow.matchedSizeKey)
+        l.noteMatchedMove()
         if !revealShifts.isEmpty { followReveal(e, l) }
         return true
     }

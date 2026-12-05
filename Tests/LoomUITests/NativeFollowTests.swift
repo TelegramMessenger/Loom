@@ -606,4 +606,39 @@ final class NativeFollowTests: XCTestCase {
         view.updateNow()
         XCTAssertNil(pressMirror(native))
     }
+
+    func testAMatchedGeometryMoveCarriesItsNativesAlongAndLeavesNothingAfterwards() throws {
+        let view = try makeView(#"""
+        state moved = false
+        ZStack(alignment: .topLeading) {
+            if moved {
+                VStack(spacing: 0) { Media("a").frame(width: 100, height: 40).id("m2") }.frame(width: 160, height: 80).matchedGeometry("card").animation(duration: 0.3).margin(leading: 60, top: 120).id("to")
+            } else {
+                VStack(spacing: 0) { Media("a").frame(width: 100, height: 40).id("m1") }.frame(width: 120, height: 60).matchedGeometry("card").animation(duration: 0.3).margin(leading: 10, top: 20).id("from")
+            }
+        }.fillWidth().fillHeight()
+        """#, scrolls: false)
+        view.structuralAnimation = 0
+        view.runtime.set("moved", .bool(true))
+        view.updateNow()
+        let card = try XCTUnwrap(view.element(id: "to")?.renderObject as? LoomLayer)
+        XCTAssertNotNil(card.animation(forKey: LoomNativeFollow.matchedPositionKey))
+        let native = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "m2"))))
+        let layer = try XCTUnwrap(native.layer)
+        let found = mirrors(layer)
+        let x = try XCTUnwrap(found.first { $0.key.hasSuffix(".x") }?.value as? CABasicAnimation)
+        let y = try XCTUnwrap(found.first { $0.key.hasSuffix(".y") }?.value as? CABasicAnimation)
+        XCTAssertEqual(x.keyPath, "position.x")
+        XCTAssertTrue(x.isAdditive)
+        XCTAssertEqual((x.fromValue as? NSNumber)?.doubleValue ?? 0, -50, accuracy: 0.5)
+        XCTAssertEqual((x.toValue as? NSNumber)?.doubleValue, 0)
+        let space = try XCTUnwrap(layer.superlayer)
+        let down = space.convert(CGPoint(x: 0, y: 1), from: try XCTUnwrap(card.superlayer)).y - space.convert(CGPoint.zero, from: try XCTUnwrap(card.superlayer)).y
+        XCTAssertEqual((y.fromValue as? NSNumber)?.doubleValue ?? 0, -100 * Double(down), accuracy: 0.5)
+        XCTAssertEqual(x.duration, try XCTUnwrap(card.animation(forKey: LoomNativeFollow.matchedPositionKey)).duration)
+        card.removeAnimation(forKey: LoomNativeFollow.matchedPositionKey)
+        card.removeAnimation(forKey: LoomNativeFollow.matchedSizeKey)
+        view.syncNativesAfterPluginMove()
+        XCTAssertTrue(mirrors(layer).isEmpty)
+    }
 }
