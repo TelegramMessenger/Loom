@@ -380,7 +380,7 @@ final class LoomLayerScrollMotion {
         hovered = target
     }
 
-    func scrollerMouseDown(at p: CGPoint) -> Bool {
+    func scrollerMouseDown(at p: CGPoint, modifiers: LoomModifierFlags = []) -> Bool {
         guard let view, let (e, l, r) = scrollerTarget(at: p) else { return false }
         if hovered !== l {
             hovered?.setIndicatorExpanded(false)
@@ -392,7 +392,7 @@ final class LoomLayerScrollMotion {
             knobDrag = (e, p.y, e.scrollOffset.y)
             return true
         }
-        if NSEvent.modifierFlags.contains(.option) {
+        if modifiers.contains(.option) {
             let h = r.height - l.scrollerInsets.top - l.scrollerInsets.bottom, travel = max(1, h - knob.height)
             let fraction = max(0, min(1, (p.y - r.minY - l.scrollerInsets.top - knob.height / 2) / travel))
             view.scroll(e, toOffset: fraction * e.maxScrollOffset, animated: false)

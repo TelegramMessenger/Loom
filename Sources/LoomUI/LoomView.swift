@@ -2932,7 +2932,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             return
         }
         if revealMouseDown(p) { return }
-        if layerScrollMotion.scrollerMouseDown(at: p) { return }
+        if layerScrollMotion.scrollerMouseDown(at: p, modifiers: event.modifiers) { return }
         if !plugins.isEmpty, let platform = event.platformEvent, plugins.contains(where: { $0.mouseDown(self, at: p, event: platform) }) { return }
         #if canImport(AppKit)
         if let native = event.nativeEvent, lazyFieldMouseDown(native, p) { return }

@@ -341,9 +341,9 @@ extension LoomView {
                                                      timestamp: scroll.timestamp, precise: scroll.hasPreciseDeltas, modifiers: scroll.modifiers) { return }
             _ = swipeScrollWheel(scroll, at: p)
         case .magnify:
-            _ = gestureMagnify(at: p, phase: event.phase, magnification: event.magnification)
+            _ = gestureMagnify(at: p, phase: LoomInputPhase(event.phase), magnification: event.magnification)
         case .rotate:
-            _ = gestureRotate(at: p, phase: event.phase, degrees: CGFloat(event.rotation))
+            _ = gestureRotate(at: p, phase: LoomInputPhase(event.phase), degrees: CGFloat(event.rotation))
         default:
             break
         }

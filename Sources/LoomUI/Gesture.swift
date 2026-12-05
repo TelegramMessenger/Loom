@@ -1,4 +1,5 @@
-import LoomPlatform
+import Foundation
+import LoomGeometry
 import LoomCore
 import LoomUICore
 
@@ -12,8 +13,6 @@ extension LoomView {
     public func beginDragGesture(at p: CGPoint) {
         gestureMouseDown(p)
     }
-
-    private static func phase(_ p: NSEvent.Phase) -> LoomGestureState.Phase { LoomGestureState.Phase(rawValue: p.rawValue) }
 
     func deliverGesture(_ d: LoomGestureDelivery) {
         guard d.tracks else {
@@ -55,14 +54,14 @@ extension LoomView {
         return true
     }
 
-    func gestureMagnify(at p: CGPoint, phase: LoomInputEvent.Phase, magnification: CGFloat) -> Bool {
-        guard let d = gestures.magnify(at: p, phase: Self.phase(phase), magnification: magnification, host: self) else { return false }
+    func gestureMagnify(at p: CGPoint, phase: LoomInputPhase, magnification: CGFloat) -> Bool {
+        guard let d = gestures.magnify(at: p, phase: phase, magnification: magnification, host: self) else { return false }
         deliverGesture(d)
         return true
     }
 
-    func gestureRotate(at p: CGPoint, phase: LoomInputEvent.Phase, degrees: CGFloat) -> Bool {
-        guard let d = gestures.rotate(at: p, phase: Self.phase(phase), degrees: degrees, host: self) else { return false }
+    func gestureRotate(at p: CGPoint, phase: LoomInputPhase, degrees: CGFloat) -> Bool {
+        guard let d = gestures.rotate(at: p, phase: phase, degrees: degrees, host: self) else { return false }
         deliverGesture(d)
         return true
     }

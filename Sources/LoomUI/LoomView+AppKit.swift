@@ -220,12 +220,12 @@ extension LoomView: NSTextFieldDelegate {
 
     public override func magnify(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if !gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: event.phase, magnification: event.magnification) { super.magnify(with: event) }
+        if !gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: LoomInputPhase(event.phase), magnification: event.magnification) { super.magnify(with: event) }
     }
 
     public override func rotate(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if !gestureRotate(at: convert(event.locationInWindow, from: nil), phase: event.phase, degrees: CGFloat(event.rotation)) { super.rotate(with: event) }
+        if !gestureRotate(at: convert(event.locationInWindow, from: nil), phase: LoomInputPhase(event.phase), degrees: CGFloat(event.rotation)) { super.rotate(with: event) }
     }
 
     func windowPointerHit(_ target: Element, in press: WindowPointerPress) -> (cursor: CGPoint, local: CGPoint)? {
