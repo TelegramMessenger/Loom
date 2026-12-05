@@ -160,7 +160,7 @@ extension Renderer {
     static let idleHostScanInterval = 3
 
     func updateViewportHostedPlayback(visible: CGRect?) {
-        guard let view = hostView as? LoomView else { return }
+        guard let view = hostView else { return }
         for l in viewportPlaybackHosts.allObjects {
             guard let h = l.hosted else {
                 viewportPlaybackHosts.remove(l)
@@ -182,7 +182,7 @@ extension Renderer {
 
     private func playbackPresentation(for layer: LoomLayer) -> LoomCALayer? {
         guard let element = layer.owner, let host = presentationHost(for: element),
-              let window = (hostView as? NSView)?.window, host.window === window else { return nil }
+              let window = hostView?.window, host.window === window else { return nil }
         return host.layer
     }
 

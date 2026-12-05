@@ -286,7 +286,7 @@ final class Renderer {
         hasPendingImagePriorities = pendingImages.count > 0
     }
     var textSystem: TextSystem?
-    weak var hostView: NSView?
+    weak var hostView: LoomView?
     var scrollerInsets = PlatformEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
@@ -358,7 +358,7 @@ final class Renderer {
 
     func adopt(_ f: FireTimerLayer) {
         fireTimers.add(f)
-        f.view = hostView as? LoomView
+        f.view = hostView
         f.visible = fireTimersVisible
     }
     let mediaDust = PlatformHashTable<LoomMediaDustLayer>.weakObjects()
@@ -516,7 +516,7 @@ final class Renderer {
                 pie.particlesFrozen = dustFrozen
             case ObjectIdentifier(ChartLayer.self):
                 let chart = l as! ChartLayer
-                chart.frameDriver = hostView as? LoomFrameDriver
+                chart.frameDriver = hostView
                 charts.add(chart)
             case ObjectIdentifier(ChartPreviewLayer.self):
                 let preview = l as! ChartPreviewLayer
@@ -561,7 +561,7 @@ final class Renderer {
         case ObjectIdentifier(ChartLayer.self):
             let chart = ChartLayer()
             chart.chartRenderer = self
-            chart.frameDriver = hostView as? LoomFrameDriver
+            chart.frameDriver = hostView
             charts.add(chart)
             l = chart
         case ObjectIdentifier(ChartPreviewLayer.self):
@@ -2341,7 +2341,7 @@ final class Renderer {
                 }
                 let before = s.content.position
                 s.apply(offset: e.scrollOffset, contentSize: e.contentSize)
-                if s.glideTrack != nil { (hostView as? LoomView)?.layerScroll?.rebaseGlide(e, s) }
+                if s.glideTrack != nil { hostView?.layerScroll?.rebaseGlide(e, s) }
                 if s.horizontal, let from = e.takeRevealAnimation() {
                     let pager = pagers && e.style.pager
                     let shift = pager ? e.takePagerShift() : 0

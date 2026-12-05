@@ -464,7 +464,7 @@ extension Renderer {
         let hasBlurKeyframes = keyframes?["blur"] != nil
         let hasShadowKeyframes = keyframes?["shadowOpacity"] != nil
         let declaresBackground: Bool
-        if let document = (hostView as? LoomView)?.runtime.document,
+        if let document = hostView?.runtime.document,
            document.nodes.indices.contains(Int(e.node)) {
             let node = document.nodes[Int(e.node)]
             declaresBackground = node.prop(.background) != nil || node.prop(.hoverColor) != nil || node.prop(.pressColor) != nil
