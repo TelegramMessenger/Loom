@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomTools
 import XCTest
@@ -46,3 +47,4 @@ final class CommandShotAllTests: XCTestCase {
         }
     }
 }
+#endif

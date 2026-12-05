@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomCore
 import LoomTools
@@ -48,3 +49,4 @@ final class CommandFindTests: XCTestCase {
         XCTAssertFalse(command.run(["find", "Unmatched title", "--repo", root.path]).ok)
     }
 }
+#endif

@@ -125,7 +125,7 @@ final class LimitsTests: XCTestCase {
             r.realize(list, row: row % 1000)
             r.unrealize(list, row: (row + 990) % 1000)
             row += 1
-            usleep(3000)
+            Thread.sleep(forTimeInterval: 0.003)
         }
         XCTAssertNil(r.exceeded)
         XCTAssertGreaterThan(r.value(of: "n")?.asInt ?? 0, 100)
