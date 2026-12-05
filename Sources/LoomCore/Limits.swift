@@ -1,5 +1,5 @@
 import Foundation
-import CoreGraphics
+import LoomGeometry
 
 public enum LoomRuntimeLimits {
     public static let sourceBytes = 1 << 20
