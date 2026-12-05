@@ -775,7 +775,7 @@ final class RadialPartLayer: LoomCALayer {
 
 final class RadialTicker {
     private static var key = 0
-    private let layers = NSHashTable<RadialProgressLayer>.weakObjects()
+    private let layers = PlatformHashTable<RadialProgressLayer>.weakObjects()
     private var cancel: (() -> Void)?
 
     static func ticker(for view: LoomView) -> RadialTicker? { objc_getAssociatedObject(view, &key) as? RadialTicker }

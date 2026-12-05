@@ -6,7 +6,7 @@ final class LoomPressedGlass {
     weak var element: Element?
     weak var layer: LoomCALayer?
     var press: CATransform3D
-    let views = NSHashTable<NSView>.weakObjects()
+    let views = PlatformHashTable<NSView>.weakObjects()
 
     init(element: Element, layer: LoomCALayer, press: CATransform3D) {
         self.element = element

@@ -59,7 +59,7 @@ final class Renderer {
     var wallpaperColors: (items: [Value], rgb: [[Float]])?
     var themeWallpaperColors: (colors: [LoomCGColor], rgb: [[Float]])?
     var resolvedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
-    let screenWallpapers = NSHashTable<Element>.weakObjects()
+    let screenWallpapers = PlatformHashTable<Element>.weakObjects()
     var gradientColors: (items: [Value], colors: [LoomCGColor])?
     var materialTint: (value: Value, generation: Int, color: LoomCGColor)?
     private(set) var themeGeneration = 0
@@ -96,15 +96,15 @@ final class Renderer {
     var hostedGlassChecked: CGRect?
     var hostedGlassTravel: CGFloat = 0
     var hostedGlassScrolls: [ObjectIdentifier: CGPoint] = [:]
-    let parkedHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
-    let liveHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
+    let parkedHostedGlass = PlatformMapTable<LoomLayer, Element>.weakToWeakObjects()
+    let liveHostedGlass = PlatformMapTable<LoomLayer, Element>.weakToWeakObjects()
     var glassFactory: LoomGlassFactory?
     var glassGroupFactory: LoomGlassGroupFactory?
     var glassTierPool: [LoomGlassTier] = []
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var blendingGlassGroupCount = 0
-    lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
-    let infiniteProgressLayers = NSHashTable<LoomCALayer>.weakObjects()
+    lazy var blendingGlassContexts = PlatformMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
+    let infiniteProgressLayers = PlatformHashTable<LoomCALayer>.weakObjects()
     var gradientSpaces = LoomGradientSpaces()
 
     func reviveAnimations() {
@@ -113,7 +113,7 @@ final class Renderer {
         }
     }
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
-    let followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
+    let followingMaterials = PlatformHashTable<LoomMaterial>.weakObjects()
     var windowInactive = false
     private(set) var animation: Double = 0
     private(set) var flushCurve: LoomCurve?
@@ -159,7 +159,7 @@ final class Renderer {
     var overMediaPrune = 256
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
-    let pausedLayers = NSHashTable<LoomCALayer>.weakObjects()
+    let pausedLayers = PlatformHashTable<LoomCALayer>.weakObjects()
     var collectsCreated = false
     var createdSincePause: [LoomLayer] = []
     weak var reorderGap: LoomCALayer?
@@ -252,7 +252,7 @@ final class Renderer {
     var rigidListRows = false
     private var insideRow = false
     private var holdsRowContent: Bool { rigidListRows && insideRow }
-    private lazy var pendingImages = NSHashTable<ImageLayer>.weakObjects()
+    private lazy var pendingImages = PlatformHashTable<ImageLayer>.weakObjects()
     private var hasPendingImagePriorities = false
 
     func trackImagePriority(_ image: ImageLayer) {
@@ -290,13 +290,13 @@ final class Renderer {
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
     weak var hoverBackground: Element?
-    let statefulTargets = NSHashTable<Element>.weakObjects()
-    let spoilerLayers = NSHashTable<TextLayer>.weakObjects()
-    let emojiLayers = NSHashTable<TextLayer>.weakObjects()
-    let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
-    let playingHosts = NSHashTable<LoomLayer>.weakObjects()
-    let activeHosts = NSHashTable<LoomLayer>.weakObjects()
-    let viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
+    let statefulTargets = PlatformHashTable<Element>.weakObjects()
+    let spoilerLayers = PlatformHashTable<TextLayer>.weakObjects()
+    let emojiLayers = PlatformHashTable<TextLayer>.weakObjects()
+    let inlineMediaLayers = PlatformHashTable<TextLayer>.weakObjects()
+    let playingHosts = PlatformHashTable<LoomLayer>.weakObjects()
+    let activeHosts = PlatformHashTable<LoomLayer>.weakObjects()
+    let viewportPlaybackHosts = PlatformHashTable<LoomLayer>.weakObjects()
     var hostedStartDwell: CFTimeInterval = 0
     var hostedStartBudget = Int.max
     var hostedStartScans = 0
@@ -337,9 +337,9 @@ final class Renderer {
             }
         }
     }
-    let pieCharts = NSHashTable<PieChartLayer>.weakObjects()
-    lazy var charts = NSHashTable<ChartLayer>.weakObjects()
-    lazy var chartPreviews = NSHashTable<ChartPreviewLayer>.weakObjects()
+    let pieCharts = PlatformHashTable<PieChartLayer>.weakObjects()
+    lazy var charts = PlatformHashTable<ChartLayer>.weakObjects()
+    lazy var chartPreviews = PlatformHashTable<ChartPreviewLayer>.weakObjects()
     private weak var recentChartData: ChartDataCache?
 
     func resolveChartData(_ cache: ChartDataCache, x: Value, series: Value) -> ChartData {
@@ -347,7 +347,7 @@ final class Renderer {
         recentChartData = cache
         return data
     }
-    let fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
+    let fireTimers = PlatformHashTable<FireTimerLayer>.weakObjects()
     var fireTimersVisible = false {
         didSet {
             guard fireTimersVisible != oldValue else { return }
@@ -360,7 +360,7 @@ final class Renderer {
         f.view = hostView as? LoomView
         f.visible = fireTimersVisible
     }
-    let mediaDust = NSHashTable<LoomMediaDustLayer>.weakObjects()
+    let mediaDust = PlatformHashTable<LoomMediaDustLayer>.weakObjects()
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }

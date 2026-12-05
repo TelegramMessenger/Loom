@@ -18,19 +18,19 @@ public struct LoomHostTextLayout {
     public let lineHeight: CGFloat
     public let string: NSString
     public private(set) var links: [(range: NSRange, target: String)]
-    public let backgroundFills: [(rect: CGRect, color: CGColor)]
-    public let fills: [(rect: CGRect, color: CGColor)]
-    public let lineFills: [[(rect: CGRect, color: CGColor)]]
+    public let backgroundFills: [(rect: CGRect, color: LoomCGColor)]
+    public let fills: [(rect: CGRect, color: LoomCGColor)]
+    public let lineFills: [[(rect: CGRect, color: LoomCGColor)]]
     public private(set) var paletteIdentity: Int
     private var usesFixedColors = false
     public let supported: Bool
     private(set) var rollSource: NSAttributedString?
     public let spoilers: [(range: NSRange, rect: CGRect)]
-    public let spoilerColor: CGColor?
+    public let spoilerColor: LoomCGColor?
     public let spoilerMaskBounds: CGRect?
     let onSpoilerReveal: (() -> Void)?
     public let emojis: [(range: NSRange, id: String, rect: CGRect)]
-    public let inlineMediaTint: CGColor?
+    public let inlineMediaTint: LoomCGColor?
     public let decoration: LoomHostTextDecoration?
     private(set) var estimatedCost: Int
     private(set) var glyphInk: LoomHostGlyphInk?
@@ -38,12 +38,12 @@ public struct LoomHostTextLayout {
     public init?(
         lines: [CTLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat,
         string: NSAttributedString, paletteIdentity: Int, supported: Bool,
-        links: [(range: NSRange, target: String)] = [], fills: [(rect: CGRect, color: CGColor)] = [],
-        backgroundFills: [(rect: CGRect, color: CGColor)] = [], vouchedKeys: Set<String> = [],
-        spoilers: [(range: NSRange, rect: CGRect)] = [], spoilerColor: CGColor? = nil,
+        links: [(range: NSRange, target: String)] = [], fills: [(rect: CGRect, color: LoomCGColor)] = [],
+        backgroundFills: [(rect: CGRect, color: LoomCGColor)] = [], vouchedKeys: Set<String> = [],
+        spoilers: [(range: NSRange, rect: CGRect)] = [], spoilerColor: LoomCGColor? = nil,
         emojis: [(range: NSRange, id: String, rect: CGRect)] = [], decoration: LoomHostTextDecoration? = nil,
-        lineFills: [[(rect: CGRect, color: CGColor)]] = [], spoilerMaskBounds: CGRect? = nil,
-        inlineMediaTint: CGColor? = nil, onSpoilerReveal: (() -> Void)? = nil
+        lineFills: [[(rect: CGRect, color: LoomCGColor)]] = [], spoilerMaskBounds: CGRect? = nil,
+        inlineMediaTint: LoomCGColor? = nil, onSpoilerReveal: (() -> Void)? = nil
     ) {
         let lines = supported ? lines : []
         if supported {
@@ -89,10 +89,10 @@ public struct LoomHostTextLayout {
         self.inlineMediaTint = supported && !emojis.isEmpty ? inlineMediaTint : nil
         self.decoration = supported ? decoration : nil
         let fillCount = self.lineFills.reduce(self.backgroundFills.count + self.fills.count) { $0 + $1.count }
-        let lineFillCost = self.lineFills.count * MemoryLayout<[(CGRect, CGColor)]>.stride
+        let lineFillCost = self.lineFills.count * MemoryLayout<[(CGRect, LoomCGColor)]>.stride
         let extraCost = lineFillCost + self.spoilers.count * MemoryLayout<(NSRange, CGRect)>.stride + self.emojis.count * (MemoryLayout<(NSRange, String, CGRect)>.stride + 32)
             + (self.decoration?.cost ?? 0)
-        self.estimatedCost = string.length * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, CGColor)>.stride + extraCost
+        self.estimatedCost = string.length * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, LoomCGColor)>.stride + extraCost
     }
 
     private static func isSupportedAttribute(_ value: Any) -> Bool {
@@ -101,7 +101,7 @@ public struct LoomHostTextLayout {
             return true
         default:
             let type = CFGetTypeID(value as CFTypeRef)
-            return type == CTFontGetTypeID() || type == CGColor.typeID
+            return type == CTFontGetTypeID() || type == LoomCGColor.typeID
         }
     }
 
@@ -288,7 +288,7 @@ public final class LoomHostText {
         var previous: String?
         var next: String?
         weak var firstBoxCache: HostTextBoxCache?
-        var boxCaches: NSHashTable<HostTextBoxCache>?
+        var boxCaches: PlatformHashTable<HostTextBoxCache>?
     }
 
     private let limit: Int
@@ -480,7 +480,7 @@ public final class LoomHostText {
             caches.add(cache)
         } else if let first = entry.firstBoxCache {
             if first !== cache {
-                let caches = NSHashTable<HostTextBoxCache>.weakObjects()
+                let caches = PlatformHashTable<HostTextBoxCache>.weakObjects()
                 caches.add(first)
                 caches.add(cache)
                 entries[id]?.firstBoxCache = nil
@@ -549,7 +549,7 @@ public struct LoomHostTextContentFilter: LoomTextContentFiltering {
         self.applyBGRA = applyBGRA
     }
 
-    public func draw(_ run: CTRun, in ctx: CGContext, range: CFRange) {
+    public func draw(_ run: CTRun, in ctx: LoomCGContext, range: CFRange) {
         let attributes = CTRunGetAttributes(run) as NSDictionary
         if let value = attributes[kCTFontAttributeName], CFGetTypeID(value as CFTypeRef) == CTFontGetTypeID(),
            CTFontGetSymbolicTraits(value as! CTFont).contains(.traitColorGlyphs), drawColorGlyphs(run, in: ctx, range: range) {
@@ -558,7 +558,7 @@ public struct LoomHostTextContentFilter: LoomTextContentFiltering {
         CTRunDraw(run, ctx, range)
     }
 
-    private func drawColorGlyphs(_ run: CTRun, in ctx: CGContext, range: CFRange) -> Bool {
+    private func drawColorGlyphs(_ run: CTRun, in ctx: LoomCGContext, range: CFRange) -> Bool {
         var placement = ctx.textMatrix
         placement.tx = ctx.textPosition.x
         placement.ty = ctx.textPosition.y
@@ -568,7 +568,7 @@ public struct LoomHostTextContentFilter: LoomTextContentFiltering {
         let width = ceil(bounds.width * scale), height = ceil(bounds.height * scale)
         guard !bounds.isNull, width > 0, height > 0, width <= 4096, height <= 4096 else { return false }
         let space = ctx.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? LoomRasterSpace.sRGB
-        guard let offscreen = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: LoomBitmap.bgra),
+        guard let offscreen = LoomCGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: LoomBitmap.bgra),
               let pixels = offscreen.data else { return false }
         offscreen.scaleBy(x: scale, y: scale)
         if ctm.d < 0 {

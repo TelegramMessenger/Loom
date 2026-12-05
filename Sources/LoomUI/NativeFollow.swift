@@ -98,7 +98,7 @@ enum LoomNativeFollow {
         t.m11 == 1 && t.m22 == 1 && t.m33 == 1 && t.m44 == 1 && t.m43 == 0 && t.m12 == 0 && t.m13 == 0 && t.m14 == 0 && t.m21 == 0 && t.m23 == 0 && t.m24 == 0 && t.m31 == 0 && t.m32 == 0 && t.m34 == 0
     }
 
-    static func apply(_ desired: [String: LoomCAAnimation], to target: LoomCALayer, tracked: NSHashTable<LoomCALayer>) {
+    static func apply(_ desired: [String: LoomCAAnimation], to target: LoomCALayer, tracked: PlatformHashTable<LoomCALayer>) {
         if desired.isEmpty {
             guard tracked.contains(target) else { return }
             tracked.remove(target)

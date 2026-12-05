@@ -23,7 +23,7 @@ struct LoomGradientSpaces {
     static let maxSamples = 64
 
     private(set) var spaces: [String: Space] = [:]
-    private var bindings: NSMapTable<LoomGradientLayer, Binding>?
+    private var bindings: PlatformMapTable<LoomGradientLayer, Binding>?
     private var generation = 0
 
     var hasBindings: Bool { (bindings?.count ?? 0) > 0 }
@@ -49,7 +49,7 @@ struct LoomGradientSpaces {
     }
 
     mutating func bind(_ layer: LoomGradientLayer, space: String, samples: Int) {
-        let bindings: NSMapTable<LoomGradientLayer, Binding>
+        let bindings: PlatformMapTable<LoomGradientLayer, Binding>
         if let existing = self.bindings {
             bindings = existing
         } else {

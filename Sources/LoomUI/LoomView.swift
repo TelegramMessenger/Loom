@@ -666,8 +666,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:]
     var secretFields: [String: LoomSecretField] = [:]
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
-    let followedOpacity = NSMapTable<NSView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    let followedTargets = NSHashTable<LoomCALayer>.weakObjects()
+    let followedOpacity = PlatformMapTable<NSView, NSNumber>.weakToStrongObjects()
+    let followedTargets = PlatformHashTable<LoomCALayer>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     private(set) var nativeStamps: [ObjectIdentifier: NativeStamp] = [:]
     private(set) var followFast: [ObjectIdentifier: ObjectIdentifier] = [:]
@@ -3643,7 +3643,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
     var inactivePaused = false
     var pressedGlass: [ObjectIdentifier: LoomPressedGlass] = [:]
-    var inactivePausedLayers: NSHashTable<LoomCALayer> { renderer.pausedLayers }
+    var inactivePausedLayers: PlatformHashTable<LoomCALayer> { renderer.pausedLayers }
     public var mediaScrollOverlay: NSView? {
         didSet {
             guard oldValue !== mediaScrollOverlay else { return }
