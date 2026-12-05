@@ -265,6 +265,27 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertNil(container?.superlayer)
     }
 
+    func testAPressWhileTheButtonsMoveHitsWhereTheyAreShown() throws {
+        let (view, window, box) = try make()
+        defer { window.close() }
+        XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
+        view.updateReveal(translation: -40, velocity: 0)
+        view.endReveal(translation: -40, velocity: -800)
+        let s = try XCTUnwrap(view.revealSession)
+        let pin = s.buttons[0]
+        let deadline = Date().addingTimeInterval(0.5)
+        while LoomPresented.opacity(pin.slot) < 0.5, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(s.motion.isAtRest)
+        let shown = LoomPresented.frame(pin.slot)
+        XCTAssertNotEqual(shown.minX, pin.slot.frame.minX)
+        let visible = shown.intersection(LoomPresented.bounds(s.container))
+        XCTAssertFalse(visible.isEmpty)
+        let p = LoomPresented.convert(CGPoint(x: visible.midX, y: visible.midY), from: s.container, to: view.content)
+        XCTAssertTrue(view.revealMouseDown(p))
+        XCTAssertTrue(view.revealMouseUp(p))
+        XCTAssertEqual(box.events.first?.1.last, .string("pin"))
+    }
+
     func testSwipeSessionIsFreedWithTheView() throws {
         weak var weakView: LoomView?
         weak var weakSession: LoomSwipeSession?

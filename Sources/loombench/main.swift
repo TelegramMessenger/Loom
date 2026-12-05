@@ -276,6 +276,99 @@ func hitBench() {
     exit(0)
 }
 
+func presentedBench() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    host.wantsLayer = true
+    window.contentView = host
+    window.orderFront(nil)
+    func spring() -> CAAnimation {
+        let a = CASpringAnimation(keyPath: "position")
+        a.fromValue = NSValue(point: CGPoint(x: 0, y: 0))
+        a.stiffness = 100
+        a.damping = 4
+        a.duration = 5
+        return a
+    }
+    func nudge() -> CAAnimation {
+        let a = CABasicAnimation(keyPath: "position.x")
+        a.fromValue = -30.0
+        a.toValue = 0.0
+        a.isAdditive = true
+        a.duration = 5
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return a
+    }
+    let setups: [(String, (CALayer) -> Void)] = [
+        ("none", { _ in }),
+        ("position spring", { l in l.add(spring(), forKey: "position") }),
+        ("spring and additive x", { l in
+            l.add(spring(), forKey: "position")
+            l.add(nudge(), forKey: "nudge")
+        }),
+        ("6 key-frame keys", { l in
+            for key in ["position", "bounds", "opacity", "cornerRadius", "borderWidth", "transform"] {
+                let k = CAKeyframeAnimation(keyPath: key)
+                switch key {
+                case "position": k.values = (0..<40).map { NSValue(point: CGPoint(x: Double($0), y: 2 * Double($0))) }
+                case "bounds": k.values = (0..<40).map { NSValue(rect: CGRect(x: 0, y: 0, width: 50 + Double($0), height: 30)) }
+                case "transform": k.values = (0..<40).map { NSValue(caTransform3D: CATransform3DMakeScale(1 + Double($0) / 80, 1, 1)) }
+                default: k.values = (0..<40).map { Double($0) / 40 }
+                }
+                k.duration = 5
+                l.add(k, forKey: key)
+            }
+        }),
+    ]
+    let reads: [(String, (CALayer) -> Void, (CALayer) -> Void)] = [
+        ("position", { _ = $0.presentation()?.position }, { _ = LoomPresented.position($0) }),
+        ("opacity", { _ = $0.presentation()?.opacity }, { _ = LoomPresented.opacity($0) }),
+        ("transform", { _ = $0.presentation()?.transform }, { _ = LoomPresented.transform($0) }),
+        ("frame", { _ = $0.presentation()?.frame }, { _ = LoomPresented.frame($0) }),
+        ("value position", { _ = ($0.presentation() ?? $0).value(forKey: "position") }, { _ = LoomPresented.value($0, "position") }),
+    ]
+    func count(_ body: () -> Void) -> UInt64 {
+        guard let a = LoomBenchCounters.counters() else { print("no counters"); exit(1) }
+        body()
+        guard let b = LoomBenchCounters.counters() else { exit(1) }
+        return b.instructions - a.instructions
+    }
+    let empty = (0..<50).map { _ in count {} }.min() ?? 0
+    for (name, setUp) in setups {
+        let layer = CALayer()
+        layer.frame = CGRect(x: 10, y: 10, width: 100, height: 40)
+        layer.opacity = 0.8
+        host.layer?.addSublayer(layer)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setUp(layer)
+        CATransaction.commit()
+        CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        for (read, presented, ours) in reads {
+            let n = 2000
+            var loopPresented = UInt64.max, loopOurs = UInt64.max
+            for _ in 0..<5 {
+                loopPresented = min(loopPresented, count { for _ in 0..<n { presented(layer) } })
+                loopOurs = min(loopOurs, count { for _ in 0..<n { ours(layer) } })
+            }
+            var firstPresented: [UInt64] = [], firstOurs: [UInt64] = []
+            for i in 0..<60 {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
+                if i % 2 == 0 { firstPresented.append(count { presented(layer) } - empty) } else { firstOurs.append(count { ours(layer) } - empty) }
+            }
+            let median: ([UInt64]) -> UInt64 = { $0.sorted()[$0.count / 2] }
+            print("presented \(name) / \(read): loop presentation() \(loopPresented / UInt64(n)) reader \(loopOurs / UInt64(n)) | first in a turn presentation() \(median(firstPresented)) reader \(median(firstOurs)) instructions")
+        }
+        layer.removeFromSuperlayer()
+    }
+    window.close()
+    exit(0)
+}
+
 let args = CommandLine.arguments
 if args.count >= 2, args[1] == "rows" {
     rowsBench(count: args.count >= 3 ? Int(args[2]) ?? 400 : 400, iterations: args.count >= 4 ? Int(args[3]) ?? 10 : 10, variant: args.count >= 5 ? args[4] : "inline")

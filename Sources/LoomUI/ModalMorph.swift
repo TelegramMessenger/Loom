@@ -341,7 +341,7 @@ public final class LoomModalMorph {
         let hasControl = self.hasControl
         let liveControl = self.liveControl
         let dimLayer = liveControl != nil ? self.host.layer : nil
-        let dimColor = dimLayer?.presentation()?.backgroundColor ?? dimLayer?.backgroundColor
+        let dimColor = dimLayer.flatMap { LoomPresented.color($0, "backgroundColor") }
         let liveControlFrame = liveControl.map { $0.host.convert(control, from: self.host) } ?? .zero
         let viewport = liveControl?.host.visibleRect ?? .zero
         let visibleLanding = viewport.intersection(liveControlFrame)
@@ -542,7 +542,7 @@ public final class LoomModalMorph {
         guard let layer = view.layer else {
             return bounds
         }
-        let transform = (layer.presentation() ?? layer).transform
+        let transform = LoomPresented.transform(layer)
         guard CATransform3DIsAffine(transform) else {
             return bounds
         }

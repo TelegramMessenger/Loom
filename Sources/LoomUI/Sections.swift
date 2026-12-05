@@ -81,8 +81,8 @@ public final class LoomSectionView: NSView {
     private func catchSettle() {
         generation += 1
         parkedIndex = nil
-        if let layer = pages[selectedIndex].layer, layer.animation(forKey: "position") != nil, let p = layer.presentation() {
-            offset = p.frame.minX
+        if let layer = pages[selectedIndex].layer, layer.animation(forKey: "position") != nil {
+            offset = LoomPresented.frame(layer).minX
         }
         for i in attached { pages[i].layer?.removeAnimation(forKey: "position") }
         for i in attached where abs(i - selectedIndex) > 1 { detach(i) }
@@ -91,7 +91,7 @@ public final class LoomSectionView: NSView {
 
     private func move(_ view: NSView, to origin: NSPoint, completion: ((Bool) -> Void)? = nil) {
         var from = view.frame.origin
-        if let layer = view.layer, layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
+        if let layer = view.layer, layer.animation(forKey: "position") != nil { from = LoomPresented.frame(layer).origin }
         view.layer?.removeAnimation(forKey: "position")
         view.setFrameOrigin(origin)
         guard from != origin, let layer = view.layer else { completion?(true); return }

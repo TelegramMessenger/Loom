@@ -3800,7 +3800,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 let snapshot = CALayer()
-                snapshot.frame = host.convert(layer.presentation()?.frame ?? layer.frame, to: target)
+                snapshot.frame = host.convert(LoomPresented.frame(layer), to: target)
                 snapshot.contents = pixels
                 snapshot.contentsScale = layer.contentsScale
                 target.addSublayer(snapshot)

@@ -38,9 +38,7 @@ extension LoomView {
 
     public func renderedFrame(_ e: Element) -> CGRect {
         if let layer = e.renderObject as? CALayer, layer.superlayer != nil, layer.isDescendant(of: content) {
-            let source = layer.presentation() ?? layer
-            let target = content.presentation() ?? content
-            let rect = target.convert(source.bounds, from: source)
+            let rect = LoomPresented.convert(LoomPresented.bounds(layer), from: layer, to: content)
             if rect.width.isFinite && rect.height.isFinite && rect.minX.isFinite && rect.minY.isFinite { return rect }
         }
         let laid = absoluteFrame(e)

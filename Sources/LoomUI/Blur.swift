@@ -32,8 +32,8 @@ enum LoomBlur {
     }
 
     static func shownRadius(_ layer: CALayer) -> CGFloat {
-        guard layer.animation(forKey: animationKey) != nil || layer.animation(forKey: keyframeKey) != nil, let p = layer.presentation() else { return radius(layer) }
-        return radius(p)
+        guard layer.animation(forKey: animationKey) != nil || layer.animation(forKey: keyframeKey) != nil, layer.filters?.isEmpty == false else { return radius(layer) }
+        return LoomPresented.number(layer, keyPath)
     }
 
     static func install(_ l: LoomLayer, radius: CGFloat) {

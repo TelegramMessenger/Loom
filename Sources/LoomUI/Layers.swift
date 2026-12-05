@@ -1304,7 +1304,7 @@ final class TextLayer: LoomLayer {
             self.refresh()
         }
         for d in fading {
-            let from = d.presentation()?.opacity ?? d.opacity
+            let from = LoomPresented.opacity(d)
             d.opacity = 0
             SpoilerDust.fade(d, from: from, to: 0, duration: SpoilerDust.hideDuration, curve: .easeOut)
         }
@@ -1913,9 +1913,9 @@ final class ToggleLayer: LoomLayer {
     private func apply(_ on: Bool, animated: Bool) {
         guard let color = on ? onColor : offColor else { return }
         if on != isOn {
-            let previousPosition = slider.presentation()?.position ?? slider.position
+            let previousPosition = LoomPresented.position(slider)
             let previousSpring = slider.animation(forKey: "switchPosition") as? CASpringAnimation
-            let previousColor = track.presentation()?.backgroundColor ?? track.backgroundColor
+            let previousColor = LoomPresented.color(track, "backgroundColor")
             isOn = on
             slider.position = sliderPosition
             track.backgroundColor = color
@@ -1948,7 +1948,7 @@ final class ToggleLayer: LoomLayer {
 
     func setDragOffset(_ offset: CGFloat, animated: Bool = false) {
         guard offset != dragOffset else { return }
-        let previous = knob.presentation()?.transform.m41 ?? dragOffset
+        let previous = LoomPresented.transform(knob).m41
         dragOffset = offset
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1965,8 +1965,8 @@ final class ToggleLayer: LoomLayer {
         let target = on && !LoomSwitchMotion.reduceMotion
         guard target != lifted else { return }
         lifted = target
-        let previousFrame = knob.presentation()?.frame ?? knob.frame
-        let previousRadius = knob.presentation()?.cornerRadius ?? knob.cornerRadius
+        let previousFrame = LoomPresented.frame(knob)
+        let previousRadius = LoomPresented.number(knob, "cornerRadius")
         let frame = thumbFrame(lifted: lifted)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -2609,7 +2609,7 @@ final class ScrollLayer: LoomLayer {
         guard indicatorExpanded != expanded else { return }
         indicatorExpanded = expanded
         let target = knobRect(offset: lastOffset.y, contentSize: lastContentSize)
-        let from = indicator.presentation()?.frame ?? indicator.frame
+        let from = LoomPresented.frame(indicator)
         indicator.frame = target
         indicator.cornerRadius = target.width / 2
         if target != .zero, from != .zero, from != target {

@@ -172,7 +172,7 @@ extension LoomSearchView {
         icon.frame = NSRect(x: iconFrame.minX + ((iconFrame.width - imageSize.width) / 2).rounded(), y: iconFrame.minY + ((iconFrame.height - imageSize.height) / 2).rounded(), width: imageSize.width, height: imageSize.height)
         placeholder.frame = NSRect(x: textInset, y: ((h.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
         if animated, holder.frame.origin != h.origin {
-            let from = holder.presentation()?.position ?? holder.position
+            let from = LoomPresented.position(holder)
             holder.frame = h
             let a = CABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: from)

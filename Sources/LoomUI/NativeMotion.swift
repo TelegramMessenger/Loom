@@ -193,9 +193,8 @@ struct LoomNativeMotion {
                 view.frame = frame
                 return
             }
-            let from = layer.presentation() ?? layer
-            let position = from.position
-            let bounds = from.bounds
+            let position = LoomPresented.position(layer)
+            let bounds = LoomPresented.bounds(layer)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             view.frame = frame
@@ -242,7 +241,7 @@ struct LoomNativeMotion {
             layer.add(move, forKey: "loom.retireSlide")
         }
         if name == "nativeSoftShrink" {
-            let fade = Renderer.softFade(from: layer.presentation()?.opacity ?? layer.opacity, to: 0)
+            let fade = Renderer.softFade(from: LoomPresented.opacity(layer), to: 0)
             fade.fillMode = .forwards
             fade.isRemovedOnCompletion = false
             layer.add(fade, forKey: "loom.retire")
@@ -252,7 +251,7 @@ struct LoomNativeMotion {
             layer.add(shrink, forKey: "loom.retireScale")
         } else if slide == nil || slide?.fade == true {
             let fadeTiming: CAMediaTimingFunction = slide == nil ? timing : LoomSlide.fadeTiming(spring: Renderer.sideCurve(exit) == "spring", timing: timing)
-            let fade = opacity(from: layer.presentation()?.opacity ?? layer.opacity, to: 0, duration: duration, timing: fadeTiming)
+            let fade = opacity(from: LoomPresented.opacity(layer), to: 0, duration: duration, timing: fadeTiming)
             fade.fillMode = .forwards
             fade.isRemovedOnCompletion = false
             layer.add(fade, forKey: "loom.retire")

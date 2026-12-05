@@ -1576,16 +1576,15 @@ extension LoomView {
 
     private func revealButton(_ s: LoomSwipeSession, _ p: CGPoint) -> Int? {
         guard s.container.superlayer != nil else { return nil }
-        let presentation = s.motion.isAtRest ? nil : s.container.presentation()
-        let drawingLayer = presentation ?? s.container
-        let coordinateSpace = presentation == nil ? content : content.presentation() ?? content
-        let local = drawingLayer.convert(p, from: coordinateSpace)
-        guard drawingLayer.bounds.contains(local) else { return nil }
+        let atRest = s.motion.isAtRest
+        let local = atRest ? s.container.convert(p, from: content) : LoomPresented.convert(p, from: content, to: s.container)
+        guard (atRest ? s.container.bounds : LoomPresented.bounds(s.container)).contains(local) else { return nil }
         let order = s.direction > 0 ? Array(s.buttons.indices) : Array(s.buttons.indices.reversed())
         for i in order {
             let slot = s.buttons[i].slot
-            let drawingSlot = presentation == nil ? slot : slot.presentation() ?? slot
-            if drawingSlot.opacity > 0.1 && drawingSlot.sublayerTransform.m11 > 0.3 && drawingSlot.frame.contains(local) { return i }
+            let opacity = atRest ? slot.opacity : LoomPresented.opacity(slot)
+            let scale = atRest ? slot.sublayerTransform.m11 : LoomPresented.sublayerTransform(slot).m11
+            if opacity > 0.1 && scale > 0.3 && (atRest ? slot.frame : LoomPresented.frame(slot)).contains(local) { return i }
         }
         return nil
     }
@@ -1593,7 +1592,7 @@ extension LoomView {
     private func highlightReveal(_ b: LoomSwipeButton, _ on: Bool) {
         guard b.highlighted != on else { return }
         b.highlighted = on
-        let from = b.highlight.presentation()?.opacity ?? b.highlight.opacity
+        let from = LoomPresented.opacity(b.highlight)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         b.highlight.removeAnimation(forKey: "opacity")

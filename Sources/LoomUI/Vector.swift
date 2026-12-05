@@ -643,9 +643,9 @@ extension Renderer {
         let curve = l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil
         for layer in host.strokeLayers {
             if let curve = curve {
-                let p = layer.presentation() ?? layer
-                if p.strokeStart != start { layer.add(curve.animation(keyPath: "strokeStart", from: p.strokeStart), forKey: "strokeStart") }
-                if p.strokeEnd != end { layer.add(curve.animation(keyPath: "strokeEnd", from: p.strokeEnd), forKey: "strokeEnd") }
+                let shownStart = LoomPresented.number(layer, "strokeStart"), shownEnd = LoomPresented.number(layer, "strokeEnd")
+                if shownStart != start { layer.add(curve.animation(keyPath: "strokeStart", from: shownStart), forKey: "strokeStart") }
+                if shownEnd != end { layer.add(curve.animation(keyPath: "strokeEnd", from: shownEnd), forKey: "strokeEnd") }
             }
             layer.strokeStart = start
             layer.strokeEnd = end

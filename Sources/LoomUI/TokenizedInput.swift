@@ -346,7 +346,7 @@ public final class LoomTokenizedView: NSView {
             finish()
             return
         }
-        let from = t.presentation()?.opacity ?? t.opacity
+        let from = LoomPresented.opacity(t)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock(finish)
@@ -355,7 +355,7 @@ public final class LoomTokenizedView: NSView {
         t.add(a, forKey: "opacity")
         if !LoomTokenizedView.reducesMotion {
             let shrunk = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
-            let current = t.presentation()?.transform ?? t.transform
+            let current = LoomPresented.transform(t)
             t.transform = shrunk
             let shrink = LoomTokenizedView.basic("transform", from: NSValue(caTransform3D: current), to: NSValue(caTransform3D: shrunk))
             shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -461,7 +461,7 @@ public final class LoomTokenizedView: NSView {
         let springs = !LoomTokenizedView.reducesMotion
         for (t, origin) in zip(visible, laid.origins) {
             if springs, animated, !t.fresh, t.position != origin {
-                let from = t.presentation()?.position ?? t.position
+                let from = LoomPresented.position(t)
                 t.position = origin
                 t.add(LoomTokenizedView.spring("position", from: NSValue(point: from), to: NSValue(point: origin)), forKey: "position")
             } else {
@@ -499,21 +499,21 @@ public final class LoomTokenizedView: NSView {
 
     private func move(_ l: CALayer, to p: NSPoint, animated: Bool) {
         guard l.position != p else { return }
-        let from = l.presentation()?.position ?? l.position
+        let from = LoomPresented.position(l)
         l.position = p
         if animated { l.add(LoomTokenizedView.basic("position", from: NSValue(point: from), to: NSValue(point: p)), forKey: "position") }
     }
 
     private func fade(_ l: CALayer, to opacity: Float, animated: Bool) {
         guard l.opacity != opacity else { return }
-        let from = l.presentation()?.opacity ?? l.opacity
+        let from = LoomPresented.opacity(l)
         l.opacity = opacity
         if animated { l.add(LoomTokenizedView.basic("opacity", from: from, to: opacity), forKey: "opacity") }
     }
 
     private func resize(_ l: CALayer, to size: NSSize, animated: Bool) {
         guard l.bounds.size != size else { return }
-        let from = l.presentation()?.bounds ?? l.bounds
+        let from = LoomPresented.bounds(l)
         l.bounds = NSRect(origin: .zero, size: size)
         if animated { l.add(LoomTokenizedView.basic("bounds", from: NSValue(rect: from), to: NSValue(rect: l.bounds)), forKey: "bounds") }
     }

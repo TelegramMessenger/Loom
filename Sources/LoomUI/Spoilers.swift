@@ -294,6 +294,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
         self.revealed = revealed
         generation &+= 1
         let current = generation
+        let shown = animated ? LoomPresented.opacity(self) : opacity
         removeAnimation(forKey: "opacity")
         if !animated {
             opacity = revealed ? 0 : 1
@@ -302,7 +303,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
             return
         }
         if revealed {
-            SpoilerDust.fade(self, from: (presentation() ?? self).opacity, to: 0, duration: LoomMediaDustLayer.revealDuration, curve: .linear)
+            SpoilerDust.fade(self, from: shown, to: 0, duration: LoomMediaDustLayer.revealDuration, curve: .linear)
             LoomMediaDustLayer.scheduleRevealFreeze(LoomMediaDustLayer.revealDuration + 0.05) { [weak self] in
                 guard let self, self.revealed, self.generation == current else { return }
                 self.fadedOut = true
@@ -311,7 +312,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
         } else {
             fadedOut = false
             updatePlayback()
-            SpoilerDust.fade(self, from: (presentation() ?? self).opacity, to: 1, duration: LoomMediaDustLayer.hideDuration, curve: .linear)
+            SpoilerDust.fade(self, from: shown, to: 1, duration: LoomMediaDustLayer.hideDuration, curve: .linear)
         }
     }
 

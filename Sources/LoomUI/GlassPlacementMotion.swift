@@ -130,9 +130,14 @@ struct LoomGlassPlacementGeometry {
         return CGRect(origin: geometry.origin, size: geometry.bounds.size)
     }
 
+    static func presentedFrame(_ layer: CALayer) -> CGRect {
+        let position = LoomPresented.position(layer), size = LoomPresented.bounds(layer).size, anchor = layer.anchorPoint
+        return CGRect(x: position.x - anchor.x * size.width, y: position.y - anchor.y * size.height, width: size.width, height: size.height)
+    }
+
     mutating func sample(_ geometry: CABasicAnimation, on layer: CALayer, startsLater: Bool) {
         let from = startsLater ? geometry.fromValue as? NSValue : nil
-        let presentation = layer.presentation()
+        let presentation = from == nil ? (position: LoomPresented.position(layer), bounds: LoomPresented.bounds(layer)) : nil
         let scalar = (from as? NSNumber).map { CGFloat($0.doubleValue) }
         switch geometry.keyPath {
         case "position": position = from?.pointValue ?? presentation?.position ?? position

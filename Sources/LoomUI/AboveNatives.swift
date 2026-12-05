@@ -353,7 +353,7 @@ extension Renderer {
         if l.bounds != bounds { l.bounds = bounds }
         if l.cornerRadius != radius { l.cornerRadius = radius }
         if l.position != clip.origin {
-            let from = l.presentation()?.position ?? l.position
+            let from = LoomPresented.position(l)
             l.position = clip.origin
             if animation > 0 {
                 let move = CABasicAnimation(keyPath: "position")
@@ -458,7 +458,7 @@ extension Renderer {
             return
         }
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = l.presentation()?.opacity ?? l.opacity
+        fade.fromValue = LoomPresented.opacity(l)
         fade.toValue = 0
         fade.duration = animation
         CATransaction.begin()

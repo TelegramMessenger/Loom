@@ -349,7 +349,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     private func displayedOffset(_ e: Element) -> CGFloat {
         let id = ObjectIdentifier(e)
-        guard let l = layer(e), l.animation(forKey: "loom.tabGroup.transform") != nil, let shown = l.presentation()?.transform else { return offsets[id] ?? 0 }
+        guard let l = layer(e), l.animation(forKey: "loom.tabGroup.transform") != nil else { return offsets[id] ?? 0 }
+        let shown = LoomPresented.transform(l)
         return shown.m41 - e.style.offsetX * shown.m11
     }
 
@@ -367,8 +368,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         let l = layer(e)
         let previous = l.flatMap { layer -> CATransform3D? in
             guard fromCenter == nil else { return nil }
-            if layer.animation(forKey: "loom.tabGroup.transform") != nil, let shown = layer.presentation() {
-                return shown.transform
+            if layer.animation(forKey: "loom.tabGroup.transform") != nil {
+                return LoomPresented.transform(layer)
             }
             return layer.transform
         }
@@ -580,15 +581,10 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             cancelSelection()
             return
         }
-        let presentedHost = host.presentation()
         var shown: [String: CGFloat] = [:]
         for e in items {
             guard let l = layer(e) else { continue }
-            if let presented = l.presentation(), let presentedHost {
-                shown[e.style.id] = presented.convert(presented.bounds, to: presentedHost).midX
-            } else {
-                shown[e.style.id] = l.convert(l.bounds, to: host).midX
-            }
+            shown[e.style.id] = LoomPresented.convert(LoomPresented.bounds(l), from: l, to: host).midX
         }
         updateSelection(at: point, timestamp: LoomTabGroup.now(), updatesFrames: false)
         guard let drag = reorderGesture else { return }
@@ -737,7 +733,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     private func fade(_ l: CALayer, to opacity: Float, transition: LoomTabGroupTransition) {
         guard l.opacity != opacity else { return }
-        let from = l.animation(forKey: "opacity") != nil ? (l.presentation()?.opacity ?? l.opacity) : l.opacity
+        let from = l.animation(forKey: "opacity") != nil ? LoomPresented.opacity(l) : l.opacity
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         l.opacity = opacity
@@ -754,9 +750,8 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     private func move(_ l: CALayer, to frame: CGRect, transition: LoomTabGroupTransition) {
         guard l.position != frame.origin || l.bounds.size != frame.size else { return }
-        let presented = l.presentation()
-        let fromPosition = l.animation(forKey: "position") != nil ? (presented?.position ?? l.position) : l.position
-        let fromBounds = l.animation(forKey: "bounds") != nil ? (presented?.bounds ?? l.bounds) : l.bounds
+        let fromPosition = l.animation(forKey: "position") != nil ? LoomPresented.position(l) : l.position
+        let fromBounds = l.animation(forKey: "bounds") != nil ? LoomPresented.bounds(l) : l.bounds
         l.position = frame.origin
         l.bounds = CGRect(origin: .zero, size: frame.size)
         l.removeAnimation(forKey: "position")

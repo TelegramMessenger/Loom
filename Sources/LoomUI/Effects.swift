@@ -853,12 +853,12 @@ extension Renderer {
         let strokeStart = LoomSurfaceValues.number(s.stroke, "start", default: 0)
         let strokeEnd = LoomSurfaceValues.number(s.stroke, "end", "value", default: s.stroke.asDouble.map { CGFloat($0) } ?? 1)
         if let curve = curve, existing != nil {
-            let p = layer.presentation() ?? layer
-            if let old = p.path, let new = newPath, old != new, LoomSurfaceValues.elementCount(old) == LoomSurfaceValues.elementCount(new) {
+            let shownStart = LoomPresented.number(layer, "strokeStart"), shownEnd = LoomPresented.number(layer, "strokeEnd")
+            if let old = (layer.presentation() ?? layer).path, let new = newPath, old != new, LoomSurfaceValues.elementCount(old) == LoomSurfaceValues.elementCount(new) {
                 layer.add(curve.animation(keyPath: "path", from: old), forKey: "path")
             }
-            if p.strokeStart != strokeStart { layer.add(curve.animation(keyPath: "strokeStart", from: p.strokeStart), forKey: "strokeStart") }
-            if p.strokeEnd != strokeEnd { layer.add(curve.animation(keyPath: "strokeEnd", from: p.strokeEnd), forKey: "strokeEnd") }
+            if shownStart != strokeStart { layer.add(curve.animation(keyPath: "strokeStart", from: shownStart), forKey: "strokeStart") }
+            if shownEnd != strokeEnd { layer.add(curve.animation(keyPath: "strokeEnd", from: shownEnd), forKey: "strokeEnd") }
         }
         layer.path = newPath
         layer.strokeStart = max(0, min(1, strokeStart))
@@ -889,7 +889,7 @@ extension Renderer {
         let bounds = l is TextLayer ? l.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : l.bounds
         if s.preventsCapture {
             if let capture = l.mask as? LoomCaptureMask {
-                let frame = l.animating ? bounds.union(l.presentation()?.bounds ?? bounds) : bounds
+                let frame = l.animating ? bounds.union(LoomPresented.bounds(l)) : bounds
                 if capture.frame != frame { capture.frame = frame }
                 let local = CGRect(origin: CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY), size: bounds.size)
                 applyMask(capture, bounds: local, shimmerBounds: local, s)

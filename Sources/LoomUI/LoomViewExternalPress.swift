@@ -63,8 +63,8 @@ extension LoomView {
         }
         guard let parent = target.superlayer else { return nil }
         let frame: CGRect
-        if target.animationKeys()?.isEmpty == false, let presentation = target.presentation() {
-            frame = presentation.frame
+        if target.animationKeys()?.isEmpty == false {
+            frame = LoomPresented.frame(target)
         } else {
             frame = target.frame
         }

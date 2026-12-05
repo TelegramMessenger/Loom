@@ -693,9 +693,8 @@ final class SegmentsLayer: LoomLayer {
     }
 
     private func move(_ l: CALayer, to frame: CGRect, transition: LoomSegmentsTransition) {
-        let from = l.presentation() ?? l
-        let fromOrigin = l.animation(forKey: "position") != nil ? from.position : l.position
-        let fromBounds = l.animation(forKey: "bounds") != nil || l.animation(forKey: "bounds.size.height") != nil ? from.bounds : l.bounds
+        let fromOrigin = l.animation(forKey: "position") != nil ? LoomPresented.position(l) : l.position
+        let fromBounds = l.animation(forKey: "bounds") != nil || l.animation(forKey: "bounds.size.height") != nil ? LoomPresented.bounds(l) : l.bounds
         let toBounds = CGRect(origin: .zero, size: frame.size)
         l.position = frame.origin
         l.bounds = toBounds

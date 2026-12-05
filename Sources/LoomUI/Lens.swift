@@ -143,7 +143,7 @@ enum LoomLensAnimation {
             return
         }
         let existing = layer.animation(forKey: key) as? CABasicAnimation
-        let previous = existing.map { layer.presentation()?.value(forKeyPath: key) ?? $0.fromValue } ?? layer.value(forKeyPath: key)
+        let previous = existing.map { _ in LoomPresented.value(layer, key) } ?? layer.value(forKeyPath: key)
         layer.setValue(value, forKeyPath: key)
         layer.removeAnimation(forKey: key)
         guard duration > 0, let previous else { return }

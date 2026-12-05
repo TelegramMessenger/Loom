@@ -65,7 +65,7 @@ extension LoomView {
 
     public func visualScrollOffset(of e: Element) -> CGPoint {
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollOffset }
-        let position = layer.content.presentation()?.position ?? layer.content.position
+        let position = LoomPresented.position(layer.content)
         return CGPoint(x: -position.x, y: -position.y)
     }
 

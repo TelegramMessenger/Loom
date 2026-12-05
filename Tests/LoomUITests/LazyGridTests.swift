@@ -252,7 +252,7 @@ final class LazyGridTests: XCTestCase {
         let d = try XCTUnwrap(view.element(id: "c4")?.renderObject as? LoomLayer)
         view.runtime.set("items", items(Array(1..<9)))
         view.updateNow()
-        let mid = d.presentation()?.position ?? d.position
+        let mid = LoomPresented.position(d)
         view.runtime.set("items", items(Array(2..<9)))
         view.updateNow()
         let move = try XCTUnwrap(d.animation(forKey: "position"))

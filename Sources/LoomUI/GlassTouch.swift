@@ -94,7 +94,7 @@ final class LoomGlassTouch {
         let target = press.map { CATransform3DConcat(style, $0) } ?? style
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let from = l.presentation()?.transform ?? l.transform
+        let from = LoomPresented.transform(l)
         l.removeAnimation(forKey: key)
         l.transform = target
         if let spring, !CATransform3DEqualToTransform(from, target) {

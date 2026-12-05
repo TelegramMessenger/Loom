@@ -448,7 +448,7 @@ enum LoomGlideTrace {
 extension LoomView {
     func glideShown(_ e: Element) -> (model: CGFloat, shown: CGFloat, track: CGFloat, lead: CGFloat) {
         guard let layer = e.renderObject as? ScrollLayer else { return (e.scrollOffset.y, e.scrollOffset.y, e.scrollOffset.y, 0) }
-        let shown = -(layer.content.presentation()?.position.y ?? layer.content.position.y)
+        let shown = -LoomPresented.position(layer.content).y
         return (e.scrollOffset.y, shown, e.scrollOffset.y + layer.residualOffsetY(), layer.glideLead)
     }
 

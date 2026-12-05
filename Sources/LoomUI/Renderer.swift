@@ -1003,7 +1003,7 @@ final class Renderer {
             CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
             l.add(move, forKey: slide.fade ? "retireSlide" : "retire")
             if slide.fade {
-                l.add(Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
+                l.add(Renderer.sideOpacity(from: LoomPresented.opacity(l), to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
                 l.opacity = 0
             }
             l.animating = false
@@ -1011,7 +1011,7 @@ final class Renderer {
             return
         }
         let soft = Renderer.isSoft(kind)
-        let from = l.presentation()?.opacity ?? l.opacity
+        let from = LoomPresented.opacity(l)
         let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: Renderer.sideCurve(side), duration: duration, timing: timing)
         CATransaction.begin()
         CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
@@ -1062,7 +1062,6 @@ final class Renderer {
     }
 
     private static func fadeOutListMove(_ layer: CALayer, curve: LoomCurve, scrollShift: CGFloat = 0) -> CAAnimation {
-        let presented = layer.presentation()
         let opacity: Float
         if let entrance = layer.animation(forKey: listMoveEntrance) as? CABasicAnimation,
            let to = entrance.toValue as? NSNumber {
@@ -1070,9 +1069,9 @@ final class Renderer {
             opacity = to.floatValue * Float(LoomResidualCurve.progress(entrance, elapsed: elapsed))
             layer.removeAnimation(forKey: listMoveEntrance)
         } else {
-            opacity = presented?.opacity ?? layer.opacity
+            opacity = LoomPresented.opacity(layer)
         }
-        let position = presented?.position ?? layer.position
+        let position = LoomPresented.position(layer)
         for key in layer.animationKeys() ?? [] where (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath == "position" {
             layer.removeAnimation(forKey: key)
         }

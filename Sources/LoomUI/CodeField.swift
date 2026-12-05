@@ -258,7 +258,7 @@ public final class LoomCodeFieldView: NSView {
             t.removeFromSuperlayer()
             return
         }
-        let from = t.presentation()?.opacity ?? t.opacity
+        let from = LoomPresented.opacity(t)
         let alpha = CABasicAnimation(keyPath: "opacity")
         alpha.fromValue = from
         alpha.toValue = 0

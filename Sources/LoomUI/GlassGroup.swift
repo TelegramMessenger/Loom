@@ -422,8 +422,8 @@ extension Renderer {
             member.placedLayers = tier.group.place(member.glass, frame: frame, transition: motion.transition(at: now))
             return
         }
-        if !joining, let ghost = member.placedLayers.first, let presentation = ghost.presentation() {
-            let visible = LoomGlassPlacementGeometry.frame(presentation)
+        if !joining, let ghost = member.placedLayers.first {
+            let visible = LoomGlassPlacementGeometry.presentedFrame(ghost)
             if visible != LoomGlassPlacementGeometry.frame(ghost) {
                 heldFrame = visible
                 member.placedLayers = tier.group.place(member.glass, frame: visible, transition: nil)
@@ -617,7 +617,7 @@ extension Renderer {
             self.finishGlassRetirement(member, in: tier)
         }
         for layer in member.placedLayers {
-            let animation = fade(layer.presentation()?.opacity ?? layer.opacity)
+            let animation = fade(LoomPresented.opacity(layer))
             animation.fillMode = .forwards
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: LoomGlassTier.retireKey)
@@ -707,7 +707,7 @@ extension Renderer {
         for member in tier.members {
             guard let owner = member.owner, owner === layer || owner.isDescendant(of: layer),
                   member.placementPressScale != scale else { continue }
-            let previous = member.placedLayers.map { ($0, ($0.presentation() ?? $0).bounds, ($0.presentation() ?? $0).position) }
+            let previous = member.placedLayers.map { ($0, LoomPresented.bounds($0), LoomPresented.position($0)) }
             member.placementPressAnchor = layer.convert(CGPoint(x: layer.bounds.midX, y: layer.bounds.midY), to: group)
             member.placementPressScale = scale
             CATransaction.begin()

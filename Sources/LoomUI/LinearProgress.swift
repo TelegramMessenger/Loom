@@ -373,7 +373,7 @@ final class LoomLinearBar {
         }
         let animating = widthAnimated && progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil
         if !animating { widthAnimated = false }
-        let fromWidth = animating ? (progressLayer.presentation()?.bounds.width ?? progressLayer.bounds.width) : progressLayer.bounds.width
+        let fromWidth = animating ? LoomPresented.bounds(progressLayer).width : progressLayer.bounds.width
         LoomLinearBar.set(progressLayer, progressFrame)
         if let curve, animateFrom != nil, abs(fromWidth - width) > CGFloat.ulpOfOne {
             progressLayer.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(fromWidth)), to: NSNumber(value: Double(width))), forKey: LoomLinearBar.widthKey)
@@ -384,7 +384,7 @@ final class LoomLinearBar {
         guard hasScrubber else { return }
         let moving = positionAnimated && scrubber.animation(forKey: LoomLinearBar.positionKey) != nil
         if !moving { positionAnimated = false }
-        let fromOrigin = moving ? (scrubber.presentation()?.position ?? scrubber.position) : scrubber.position
+        let fromOrigin = moving ? LoomPresented.position(scrubber) : scrubber.position
         LoomLinearBar.set(scrubber, scrubberFrame)
         if let curve, animateFrom != nil, fromOrigin != scrubber.position {
             let a = CABasicAnimation(keyPath: "position")

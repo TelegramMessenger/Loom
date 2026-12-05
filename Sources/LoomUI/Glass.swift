@@ -98,7 +98,7 @@ final class LoomGlass {
         }
         for l in sized {
             if animate, let c = curve {
-                let from = l.presentation() ?? l
+                let from = (bounds: LoomPresented.bounds(l), position: LoomPresented.position(l))
                 l.add(c.animation(keyPath: "bounds", from: NSValue(rect: from.bounds)), forKey: "bounds")
                 l.add(c.animation(keyPath: "position", from: NSValue(point: from.position)), forKey: "position")
             }
@@ -106,7 +106,7 @@ final class LoomGlass {
         }
         for l in rounded {
             if animate, let c = curve {
-                l.add(c.animation(keyPath: "cornerRadius", from: (l.presentation() ?? l).cornerRadius), forKey: "cornerRadius")
+                l.add(c.animation(keyPath: "cornerRadius", from: LoomPresented.number(l, "cornerRadius")), forKey: "cornerRadius")
             }
             l.cornerRadius = r
         }

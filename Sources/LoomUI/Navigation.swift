@@ -70,7 +70,7 @@ public final class LoomNavigationView: NSView {
         var isMoving: Bool { layer?.animation(forKey: LoomNavigationView.positionKey) != nil }
 
         var presentedX: CGFloat {
-            if isMoving, let p = layer?.presentation() { return p.frame.minX }
+            if isMoving, let layer { return LoomPresented.frame(layer).minX }
             return frame.minX
         }
     }
@@ -243,9 +243,8 @@ public final class LoomNavigationView: NSView {
             completion?()
             return
         }
-        let from = layer.presentation() ?? layer
-        let fromPosition = from.position
-        let fromBounds = from.bounds
+        let fromPosition = LoomPresented.position(layer)
+        let fromBounds = LoomPresented.bounds(layer)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let completion { CATransaction.setCompletionBlock(completion) }
@@ -283,10 +282,7 @@ public final class LoomNavigationView: NSView {
     static func animatePageFrame(_ page: Page, to frame: NSRect) {
         guard page.frame != frame else { return }
         let layers = [page.layer, page.backdrop.layer, page.clip.layer].compactMap { $0 }
-        let from = layers.map { l -> (CGPoint, CGRect) in
-            let p = l.presentation() ?? l
-            return (p.position, p.bounds)
-        }
+        let from = layers.map { (LoomPresented.position($0), LoomPresented.bounds($0)) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         page.frame = frame
@@ -334,7 +330,7 @@ public final class LoomNavigationView: NSView {
     private func fade(_ view: NSView, to value: Float, duration: CFTimeInterval) {
         guard let layer = view.layer else { return }
         var from = layer.opacity
-        if layer.animation(forKey: LoomNavigationView.opacityKey) != nil, let p = layer.presentation() { from = p.opacity }
+        if layer.animation(forKey: LoomNavigationView.opacityKey) != nil { from = LoomPresented.opacity(layer) }
         layer.removeAnimation(forKey: LoomNavigationView.opacityKey)
         layer.opacity = value
         guard from != value else { return }

@@ -122,9 +122,10 @@ final class CheckboxLayer: LoomLayer {
         let opacity: Float = on ? 1 : 0
         let target = on ? CATransform3DIdentity : hiddenTransform
         if animated {
-            if mark.animation(forKey: "opacity") != nil || mark.animation(forKey: "transform") != nil, let p = mark.presentation() {
-                mark.add(LoomCheckboxMotion.fade(from: p.opacity, to: opacity), forKey: "opacity")
-                mark.add(LoomCheckboxMotion.bounce(from: p.transform, to: target), forKey: "transform")
+            if mark.animation(forKey: "opacity") != nil || mark.animation(forKey: "transform") != nil {
+                let shown = (opacity: LoomPresented.opacity(mark), transform: LoomPresented.transform(mark))
+                mark.add(LoomCheckboxMotion.fade(from: shown.opacity, to: opacity), forKey: "opacity")
+                mark.add(LoomCheckboxMotion.bounce(from: shown.transform, to: target), forKey: "transform")
             } else {
                 let b = LoomCheckboxMotion.bounces(pivot: pivot)
                 mark.add(on ? LoomCheckboxMotion.fadeIn : LoomCheckboxMotion.fadeOut, forKey: "opacity")

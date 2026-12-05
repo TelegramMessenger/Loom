@@ -183,7 +183,7 @@ final class LoomVariableBlur {
         let rect = CGRect(origin: .zero, size: size)
         for l in [layer, maskSource].compactMap({ $0 }) where l.bounds != rect {
             if let curve, l.bounds.size != .zero {
-                l.add(curve.animation(keyPath: "bounds", from: NSValue(rect: (l.presentation() ?? l).bounds)), forKey: "bounds")
+                l.add(curve.animation(keyPath: "bounds", from: NSValue(rect: LoomPresented.bounds(l))), forKey: "bounds")
             }
             l.bounds = rect
         }

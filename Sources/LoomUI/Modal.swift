@@ -742,7 +742,7 @@ public final class LoomModalView: NSView {
         if let duration, let layer = view.layer {
             if frame.origin != view.frame.origin {
                 var from = view.frame.origin
-                if layer.animation(forKey: "position") != nil, let p = layer.presentation() { from = p.frame.origin }
+                if layer.animation(forKey: "position") != nil { from = LoomPresented.frame(layer).origin }
                 add(layer, "position", from: NSValue(point: from), to: NSValue(point: frame.origin), duration: duration)
             }
             if frame.size != view.frame.size {
@@ -768,8 +768,8 @@ public final class LoomModalView: NSView {
 
     private static func animateSize(_ layer: CALayer, to size: NSSize, duration: CFTimeInterval) {
         var present = layer.bounds
-        if layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil, let p = layer.presentation() {
-            present.size = p.bounds.size
+        if layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil {
+            present.size = LoomPresented.bounds(layer).size
         }
         if present.width == size.width {
             layer.removeAnimation(forKey: "bounds")

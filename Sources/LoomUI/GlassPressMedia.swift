@@ -98,7 +98,7 @@ extension LoomView {
         if spring == nil, CATransform3DEqualToTransform(layer.transform, target) { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let from = layer.presentation()?.transform ?? layer.transform
+        let from = LoomPresented.transform(layer)
         if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
         layer.transform = target
         if let spring, !CATransform3DEqualToTransform(from, target) {

@@ -223,12 +223,12 @@ final class LoomMaterial {
         let rect = CGRect(origin: .zero, size: size)
         for l in [root, tint, backdrop, host, masks?.tint, masks?.backdrop].compactMap({ $0 }) + (full ? backdrop?.sublayers ?? [] : []) {
             if animate, let c = curve {
-                l.add(c.animation(keyPath: "bounds", from: NSValue(rect: (l.presentation() ?? l).bounds)), forKey: "bounds")
+                l.add(c.animation(keyPath: "bounds", from: NSValue(rect: LoomPresented.bounds(l))), forKey: "bounds")
             }
             l.frame = rect
         }
         if animate, let c = curve, root.cornerRadius != r {
-            root.add(c.animation(keyPath: "cornerRadius", from: (root.presentation() ?? root).cornerRadius), forKey: "cornerRadius")
+            root.add(c.animation(keyPath: "cornerRadius", from: LoomPresented.number(root, "cornerRadius")), forKey: "cornerRadius")
         }
         root.cornerRadius = r
     }

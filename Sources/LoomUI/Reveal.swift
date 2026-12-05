@@ -169,7 +169,7 @@ extension LoomView {
         if hasPendingUpdate { updateNow() }
         guard let layer = element(id: id)?.renderObject as? LoomLayer else { return }
         let animation = LoomView.revealSpring("opacity")
-        animation.fromValue = layer.presentation()?.opacity ?? layer.opacity
+        animation.fromValue = LoomPresented.opacity(layer)
         animation.toValue = 0.5
         animation.autoreverses = true
         animation.beginTime = layer.convertTime(since, from: nil)

@@ -304,7 +304,7 @@ private final class StoryRingProgressLayer: CALayer {
             if upload.strokeEnd != target {
                 if animated {
                     let a = CABasicAnimation(keyPath: "strokeEnd")
-                    a.fromValue = upload.presentation()?.strokeEnd ?? upload.strokeEnd
+                    a.fromValue = LoomPresented.number(upload, "strokeEnd")
                     a.toValue = target
                     a.duration = 0.3
                     a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -458,7 +458,7 @@ final class StoryRingLayer: LoomLayer {
     }
 
     private func animateOpacity(_ layer: CALayer, to value: Float, animated: Bool, completion: (() -> Void)? = nil) {
-        let from = layer.presentation()?.opacity ?? layer.opacity
+        let from = LoomPresented.opacity(layer)
         layer.opacity = value
         guard animated, from != value else {
             completion?()

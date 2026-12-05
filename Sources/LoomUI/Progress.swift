@@ -1227,7 +1227,7 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     private func currentStrokeEnd() -> CGFloat {
-        guard shape.animation(forKey: "progressIndefinite") == nil else { return (shape.presentation() ?? shape).strokeEnd }
+        guard shape.animation(forKey: "progressIndefinite") == nil else { return LoomPresented.number(shape, "strokeEnd") }
         guard let d = determinate, shape.animation(forKey: "progressDeterminate") != nil else { return shape.strokeEnd }
         let t = d.duration > 0 ? min(1, max(0, (convertTime(CACurrentMediaTime(), from: nil) - d.begin) / d.duration)) : 1
         return d.from + (d.to - d.from) * InfiniteProgressLayer.easeInEaseOut(CGFloat(t))

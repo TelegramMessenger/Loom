@@ -557,9 +557,9 @@ public final class LoomSplitView: NSView {
             guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
             return pane.splitPaneView
         }
-        let positions = paneViews.map { $0.layer?.presentation()?.position ?? $0.layer?.position }
+        let positions = paneViews.map { $0.layer.map { LoomPresented.position($0) } }
         let singlePane = state == .single ? lastLayoutPane?.splitPaneView.layer : nil
-        let singlePosition = singlePane?.presentation()?.position
+        let singlePosition = singlePane.map { LoomPresented.position($0) }
         let singleOrigin = singlePane?.position
         let oldLeading = lastLayoutLeading
         update()

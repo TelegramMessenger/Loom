@@ -295,9 +295,9 @@ enum LoomWallpaperBackground {
             layer.frame = frame
             return
         }
-        let presented = layer.animation(forKey: "position") != nil || layer.animation(forKey: "bounds") != nil ? (layer.presentation() ?? layer) : layer
-        let position = presented.position
-        let bounds = presented.bounds
+        let animating = layer.animation(forKey: "position") != nil || layer.animation(forKey: "bounds") != nil
+        let position = animating ? LoomPresented.position(layer) : layer.position
+        let bounds = animating ? LoomPresented.bounds(layer) : layer.bounds
         layer.frame = frame
         if position != layer.position { layer.add(curve.animation(keyPath: "position", from: NSValue(point: position)), forKey: "position") }
         if bounds.size != layer.bounds.size { layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds)), forKey: "bounds") }

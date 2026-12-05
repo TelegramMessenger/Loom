@@ -77,7 +77,7 @@ extension LoomLayer {
 
     func curvedAction(forKey event: String, curve: LoomCurve) -> CAAction? {
         guard LoomLayer.animatableKeys.contains(event) else { return NSNull() }
-        var from = (animatesFromModel ? self : presentation() ?? self).value(forKey: event)
+        var from = animatesFromModel ? value(forKey: event) : LoomPresented.value(self, event)
         if event == "position", LoomLayer.actionShift != 0, let p = (from as? NSValue)?.pointValue {
             from = NSValue(point: CGPoint(x: p.x, y: p.y + LoomLayer.actionShift))
         }
@@ -376,8 +376,7 @@ extension Renderer {
         found.removeAll(keepingCapacity: true)
         func visit(_ e: Element, _ retiring: Bool) {
             if !e.style.matchedGeometry.isEmpty, let l = e.renderObject as? LoomLayer, l.superlayer != nil {
-                let p = l.presentation() ?? l
-                let frame = (p.superlayer ?? l.superlayer!).convert(p.frame, to: root)
+                let frame = LoomPresented.convert(LoomPresented.frame(l), from: l.superlayer!, to: root)
                 found[e.style.matchedGeometry] = (frame, retiring ? l : nil)
             }
             for child in e.children { visit(child, retiring) }
@@ -422,7 +421,7 @@ extension Renderer {
     func springReveal(_ s: ScrollLayer, from: CGFloat, to: CGFloat, pager: Element? = nil, shift: CGFloat = 0) {
         let scale = max(1, s.contentsScale)
         var start = (-from * scale).rounded() / scale
-        if s.content.animation(forKey: LoomView.revealKey) != nil, let p = s.content.presentation() { start = p.position.x - shift }
+        if s.content.animation(forKey: LoomView.revealKey) != nil { start = LoomPresented.position(s.content).x - shift }
         let from = -start
         s.cancelReveal()
         let a = LoomView.revealSpring("position.x")
@@ -462,7 +461,7 @@ extension Renderer {
 extension LoomLayer {
     func pixelStepAction(forKey event: String, curve: LoomCurve) -> CAAction? {
         if case .spring = curve.kind { return nil }
-        return LoomPixelStepAction(curve: curve, from: (presentation() ?? self).value(forKey: event))
+        return LoomPixelStepAction(curve: curve, from: LoomPresented.value(self, event))
     }
 }
 

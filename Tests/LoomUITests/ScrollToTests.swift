@@ -109,7 +109,6 @@ final class ScrollToTests: XCTestCase {
         view.handle("offset", [.bool(true)])
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 120)
-        let last = layer.content.animation(forKey: LoomView.revealKey) as? CABasicAnimation
-        XCTAssertEqual(last?.toValue as? CGFloat, -120)
+        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey), "the reveal to card 4 was not committed, so the strip still shows 120 and there is nothing to animate")
     }
 }
