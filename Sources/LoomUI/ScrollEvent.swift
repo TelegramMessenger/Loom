@@ -12,12 +12,10 @@ public struct LoomScrollEvent {
     public var momentumPhase: LoomInputPhase
     public var modifiers: LoomModifierFlags
     public var timestamp: TimeInterval
-    public var unacceleratedDeltaX: Double
-    public var unacceleratedDeltaY: Double
-    public var scrollCount: Int
     #if canImport(AppKit)
     public var nativeEvent: NSEvent?
     #endif
+    var storedUnaccelerated: Unaccelerated?
 
     public init(
         deltaX: CGFloat,
@@ -38,21 +36,48 @@ public struct LoomScrollEvent {
         self.momentumPhase = momentumPhase
         self.modifiers = modifiers
         self.timestamp = timestamp
-        self.unacceleratedDeltaX = unacceleratedDeltaX ?? Double(deltaX)
-        self.unacceleratedDeltaY = unacceleratedDeltaY ?? Double(deltaY)
-        self.scrollCount = scrollCount
+        storedUnaccelerated = Unaccelerated(
+            x: unacceleratedDeltaX ?? Double(deltaX),
+            y: unacceleratedDeltaY ?? Double(deltaY),
+            scrollCount: scrollCount
+        )
     }
 
+    struct Unaccelerated {
+        var x: Double
+        var y: Double
+        var scrollCount: Int
+    }
+
+    var unaccelerated: Unaccelerated {
+        if let storedUnaccelerated { return storedUnaccelerated }
+        #if canImport(AppKit)
+        if let source = nativeEvent?.cgEvent {
+            return Unaccelerated(
+                x: Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)),
+                y: Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)),
+                scrollCount: Int(source.getIntegerValueField(.scrollWheelEventScrollCount))
+            )
+        }
+        #endif
+        return Unaccelerated(x: Double(deltaX), y: Double(deltaY), scrollCount: 0)
+    }
+
+    public var unacceleratedDeltaX: Double { unaccelerated.x }
+    public var unacceleratedDeltaY: Double { unaccelerated.y }
+    public var scrollCount: Int { unaccelerated.scrollCount }
+
     var trackpadSample: ScrollGestureVelocityModel.Event {
-        ScrollGestureVelocityModel.Event(
+        let u = unaccelerated
+        return ScrollGestureVelocityModel.Event(
             acceleratedDeltaX: Double(deltaX),
             acceleratedDeltaY: Double(deltaY),
-            unacceleratedDeltaX: unacceleratedDeltaX,
-            unacceleratedDeltaY: unacceleratedDeltaY,
+            unacceleratedDeltaX: u.x,
+            unacceleratedDeltaY: u.y,
             timestamp: timestamp,
             phase: phase,
             momentumPhase: momentumPhase,
-            scrollCount: scrollCount
+            scrollCount: u.scrollCount
         )
     }
 
