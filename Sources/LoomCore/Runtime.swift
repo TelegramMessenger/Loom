@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import Foundation
 
 public struct Dirty: OptionSet {
