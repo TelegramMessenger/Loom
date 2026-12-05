@@ -3,7 +3,7 @@ import LoomCore
 import LoomUICore
 
 public enum LoomLayerScrolling {
-    static let unboundedEdge: CGFloat = 1e8
+    static let unboundedEdge: CGFloat = LoomGlidePlan.unboundedEdge
     static let lineScroll: CGFloat = 24
     static let liveEndDelay: Double = 0.05
     static let scrollSettle: Double = 9.23
