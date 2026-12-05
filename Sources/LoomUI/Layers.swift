@@ -851,7 +851,7 @@ final class TextLayer: LoomLayer {
         let transition = style.contentTransition
         if !transition.isEmpty, configured, newBox?.string != box?.string {
             if transition != "textMorph" || !startMorph(from: box, to: newBox, color: c, inset: style.padding, align: style.textAlign) {
-                add(TextLayer.contentTransition(transition), forKey: kCATransition)
+                add(TextLayer.contentTransition(transition), forKey: LoomCATransitionKey)
             }
             syncOnce = true
         }
