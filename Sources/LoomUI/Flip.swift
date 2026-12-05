@@ -30,7 +30,7 @@ final class LoomCardFlip {
     private var savedIndex: UInt32 = 0
     private weak var savedSuperlayer: LoomCALayer?
 
-    static func snapshot(_ layer: LoomCALayer) -> CGImage? {
+    static func snapshot(_ layer: LoomCALayer) -> LoomCGImage? {
         let bounds = layer.bounds
         let scale = max(1, layer.contentsScale)
         let width = Int((bounds.width * scale).rounded(.up)), height = Int((bounds.height * scale).rounded(.up))
@@ -59,7 +59,7 @@ final class LoomCardFlip {
     }
 
     @discardableResult
-    static func start(host: LoomCALayer, from snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
+    static func start(host: LoomCALayer, from snapshot: LoomCGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
         finish(on: host)
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
@@ -84,7 +84,7 @@ final class LoomCardFlip {
         return (face, shade)
     }
 
-    private func begin(host: LoomCALayer, superlayer: LoomCALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
+    private func begin(host: LoomCALayer, superlayer: LoomCALayer, index: UInt32, snapshot: LoomCGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
         self.host = host
         savedSuperlayer = superlayer
         savedIndex = index

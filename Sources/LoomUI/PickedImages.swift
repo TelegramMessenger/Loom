@@ -6,7 +6,7 @@ public final class LoomPickedImages: LoomImageSource {
 
     public let limit: Int
     private let fallback: LoomImageSource?
-    private var images: [(name: String, image: CGImage)] = []
+    private var images: [(name: String, image: LoomCGImage)] = []
 
     public init(limit: Int = 2, fallback: LoomImageSource? = nil) {
         self.limit = max(1, limit)
@@ -15,7 +15,7 @@ public final class LoomPickedImages: LoomImageSource {
 
     public var count: Int { images.count }
 
-    public func add(_ image: CGImage) -> String {
+    public func add(_ image: LoomCGImage) -> String {
         LoomPickedImages.serial += 1
         let name = LoomPickedImages.prefix + String(LoomPickedImages.serial)
         images.append((name, image))
@@ -23,7 +23,7 @@ public final class LoomPickedImages: LoomImageSource {
         return name
     }
 
-    public func image(_ name: String) -> CGImage? {
+    public func image(_ name: String) -> LoomCGImage? {
         images.first(where: { $0.name == name })?.image
     }
 
@@ -60,7 +60,7 @@ public final class LoomPickedImages: LoomImageSource {
         return fallback?.imageSize(name, scale: scale)
     }
 
-    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomCGImage?, Bool) -> Void) -> LoomImageRequest? {
         if owns(name) {
             update(image(name), false)
             return nil
@@ -68,7 +68,7 @@ public final class LoomPickedImages: LoomImageSource {
         return fallback?.loadImage(name, size: size, scale: scale, update: update)
     }
 
-    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomCGImage?, Bool) -> Void) -> LoomImageRequest? {
         if owns(name) {
             update(image(name), false)
             return nil

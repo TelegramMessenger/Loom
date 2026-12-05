@@ -3,7 +3,7 @@ import LoomUICore
 
 final class LoomImageCache<Key: Hashable> {
     private struct Entry {
-        let image: CGImage?
+        let image: LoomCGImage?
         let bytes: Int
         let owned: Bool
         weak var owner: AnyObject?
@@ -24,7 +24,7 @@ final class LoomImageCache<Key: Hashable> {
     var count: Int { entries.count }
     var keys: [Key] { Array(entries.keys) }
 
-    func get(_ key: Key, owner: AnyObject? = nil) -> CGImage?? {
+    func get(_ key: Key, owner: AnyObject? = nil) -> LoomCGImage?? {
         guard let entry = entries[key] else { return nil }
         if entry.owned {
             guard let current = entry.owner else { return nil }
@@ -35,7 +35,7 @@ final class LoomImageCache<Key: Hashable> {
         return .some(entry.image)
     }
 
-    func set(_ key: Key, _ image: CGImage?, owner: AnyObject? = nil) {
+    func set(_ key: Key, _ image: LoomCGImage?, owner: AnyObject? = nil) {
         let size = image.map { $0.bytesPerRow * $0.height } ?? 0
         if let old = entries.updateValue(Entry(image: image, bytes: size, owned: owner != nil, owner: owner), forKey: key) {
             bytes -= old.bytes

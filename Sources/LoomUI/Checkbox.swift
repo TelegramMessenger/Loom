@@ -84,7 +84,7 @@ final class CheckboxLayer: LoomLayer {
         addSublayer(mark)
     }
 
-    private func image(_ name: String, _ e: Element, theme: LoomTheme) -> (CGImage?, CGFloat) {
+    private func image(_ name: String, _ e: Element, theme: LoomTheme) -> (LoomCGImage?, CGFloat) {
         guard !name.isEmpty else { return (nil, contentsScale) }
         if let img = theme.images?(name) { return (img, theme.resolvedImageScale(fallback: contentsScale)) }
         let scale = contentsScale

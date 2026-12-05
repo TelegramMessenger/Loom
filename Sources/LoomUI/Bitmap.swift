@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 final class LoomBitmap {
-    static let bgra = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    static let bgra = LoomCGImageAlphaInfo.premultipliedFirst.rawValue | LoomCGBitmapInfo.byteOrder32Little.rawValue
     static let ownedLimit = 32 << 10
 
     static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
@@ -56,17 +56,17 @@ final class LoomBitmap {
         if let buffer { LoomBitmap.release(buffer) }
     }
 
-    func makeImage() -> CGImage? {
+    func makeImage() -> LoomCGImage? {
         guard owned else { return context.makeImage() }
         guard let base = buffer else { return nil }
         buffer = nil
-        guard let provider = CGDataProvider(dataInfo: nil, data: base, size: bytesPerRow * height, releaseData: { _, data, _ in
+        guard let provider = LoomCGDataProvider(dataInfo: nil, data: base, size: bytesPerRow * height, releaseData: { _, data, _ in
             LoomBitmap.release(UnsafeMutableRawPointer(mutating: data))
         }) else {
             LoomBitmap.release(base)
             return nil
         }
-        return CGImage(width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerComponent == 16 ? 64 : 32, bytesPerRow: bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        return LoomCGImage(width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerComponent == 16 ? 64 : 32, bytesPerRow: bytesPerRow, space: space, bitmapInfo: LoomCGBitmapInfo(rawValue: bitmapInfo), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
     private static func release(_ base: UnsafeMutableRawPointer) {

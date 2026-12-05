@@ -263,7 +263,7 @@ public final class LoomColorPickerView: NSView {
 
     static let deviceSpace = LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB()
 
-    static func render(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext, CGSize) -> Void) -> CGImage? {
+    static func render(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext, CGSize) -> Void) -> LoomCGImage? {
         let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
         guard w > 0, h > 0, w <= 8192, h <= 8192, let ctx = LoomRasterSpace.context(width: w, height: h, space: space) else { return nil }
         ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
@@ -308,10 +308,10 @@ public final class LoomColorPickerView: NSView {
         return bitmap
     }
 
-    private static var shadows: [CGFloat: CGImage] = [:]
-    private static var pointers: [CGFloat: CGImage] = [:]
+    private static var shadows: [CGFloat: LoomCGImage] = [:]
+    private static var pointers: [CGFloat: LoomCGImage] = [:]
 
-    static func shadowImage(scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
+    static func shadowImage(scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         if let hit = shadows[scale] { return hit }
         let image = render(CGSize(width: knobSide, height: knobSide), scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
@@ -326,7 +326,7 @@ public final class LoomColorPickerView: NSView {
         return image
     }
 
-    static func pointerImage(scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
+    static func pointerImage(scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         if let hit = pointers[scale] { return hit }
         let image = render(pointerSize, scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
@@ -360,7 +360,7 @@ final class PlaneBitmap {
     let height: Int
     let rowBytes: Int
     let bytes: Data
-    let image: CGImage
+    let image: LoomCGImage
 
     init?(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace) {
         let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
@@ -378,7 +378,7 @@ final class PlaneBitmap {
         self.image = image
     }
 
-    func dimmed(_ alpha: CGFloat, space: LoomCGColorSpace) -> CGImage? {
+    func dimmed(_ alpha: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         let ia = Int((max(0, min(1, alpha)) * 255).rounded())
         if ia == 0 { return image }
         let k = Int16(255 - ia)

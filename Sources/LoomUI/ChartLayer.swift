@@ -76,7 +76,7 @@ final class ChartLayer: LoomLayer {
     private var rightTickLayers: [LoomCALayer] = []
     private var xTickLayers: [LoomCALayer] = []
     private var xTickIndices: [Int] = []
-    private var xTickImages: [Int: (image: CGImage, size: CGSize)] = [:]
+    private var xTickImages: [Int: (image: LoomCGImage, size: CGSize)] = [:]
     private var xTickStyle: XTickStyle?
     private var lastYAxisKey: YAxisKey?
     private let plotLayer = LoomCALayer()
@@ -1337,7 +1337,7 @@ final class ChartLayer: LoomLayer {
         tip.frame = CGRect(x: floor(max(0, tx) * scale) / scale, y: pr.minY + 5, width: size.width, height: size.height)
     }
 
-    private func drawTooltipBitmap(index: Int, pieSliceIndex: Int, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    private func drawTooltipBitmap(index: Int, pieSliceIndex: Int, scale: CGFloat) -> (image: LoomCGImage, size: CGSize)? {
         struct Row {
             let prefix: String
             let label: String

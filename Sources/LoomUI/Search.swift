@@ -8,8 +8,8 @@ extension LoomSearchView {
 
     public struct Style {
         public var background: LoomCGColor
-        public var searchImage: CGImage
-        public var clearImage: CGImage
+        public var searchImage: LoomCGImage
+        public var clearImage: LoomCGImage
         public var placeholder: String
         public var textColor: LoomColor
         public var placeholderColor: LoomColor
@@ -17,7 +17,7 @@ extension LoomSearchView {
         public var cornerRadius: CGFloat
         public var imageScale: CGFloat
 
-        public init(background: LoomCGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
+        public init(background: LoomCGColor, searchImage: LoomCGImage, clearImage: LoomCGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
             self.background = background
             self.searchImage = searchImage
             self.clearImage = clearImage
@@ -112,7 +112,7 @@ extension LoomSearchView {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: CGImage?, size: NSSize) {
+    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: LoomCGImage?, size: NSSize) {
         let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(attr)
         let lineHeight = LoomTextFont(font).lineHeight

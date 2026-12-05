@@ -25,12 +25,12 @@ enum LoomRasterSpace {
         return (max(c[0], c[1], c[2]) - min(c[0], c[1], c[2])) * 255 > 24
     }
 
-    static func isChromatic(_ image: CGImage) -> Bool {
+    static func isChromatic(_ image: LoomCGImage) -> Bool {
         let w = image.width, h = image.height
         guard w > 0, h > 0, w * h <= 1 << 20 else { return false }
         var data = [UInt8](repeating: 0, count: w * h * 4)
         let drawn: Bool = data.withUnsafeMutableBytes { buffer in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
@@ -44,8 +44,8 @@ enum LoomRasterSpace {
         return false
     }
 
-    static func drawn(_ image: CGImage, space: LoomCGColorSpace) -> CGImage {
-        guard isChromatic(image), let bitmap = LoomBitmap(width: image.width, height: image.height, space: space, bitsPerComponent: 16, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue) else { return image }
+    static func drawn(_ image: LoomCGImage, space: LoomCGColorSpace) -> LoomCGImage {
+        guard isChromatic(image), let bitmap = LoomBitmap(width: image.width, height: image.height, space: space, bitsPerComponent: 16, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue | LoomCGBitmapInfo.byteOrder16Little.rawValue) else { return image }
         bitmap.context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return bitmap.makeImage() ?? image
     }
@@ -84,8 +84,8 @@ extension LoomRasterSpace {
     }
 
     static func isDeep(_ contents: Any?) -> Bool {
-        guard let c = contents, CFGetTypeID(c as CFTypeRef) == CGImage.typeID else { return false }
-        return (c as! CGImage).bitsPerComponent > 8
+        guard let c = contents, CFGetTypeID(c as CFTypeRef) == LoomCGImage.typeID else { return false }
+        return (c as! LoomCGImage).bitsPerComponent > 8
     }
 
     static func holdsDeepRaster(_ layer: LoomCALayer, depth: Int = 0) -> Bool {

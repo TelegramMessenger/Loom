@@ -95,8 +95,8 @@ final class LoomGame2D {
     var tilemaps: [Tilemap] = []
     var tilemapIndex: [ObjectIdentifier: Int] = [:]
     var tileBodies: [Int32: Int] = [:]
-    var atlases: [String: CGImage] = [:]
-    var crops: [String: [CGImage?]] = [:]
+    var atlases: [String: LoomCGImage] = [:]
+    var crops: [String: [LoomCGImage?]] = [:]
     var loading: [String: LoomImageRequest] = [:]
     var heldKeys: Set<String> = []
     var notes: [(String, [Value])] = []
@@ -540,7 +540,7 @@ extension LoomPhysicsPlugin {
         }
         let key = "image:" + image
         if game.atlases[key] == nil, game.loading[key] == nil, let source = view?.images {
-            var delivered: CGImage?
+            var delivered: LoomCGImage?
             var sync = true
             let request = source.loadImage(image, size: .zero, scale: 1) { [weak self] img, _ in
                 guard let img else { return }
@@ -556,7 +556,7 @@ extension LoomPhysicsPlugin {
         return key
     }
 
-    func atlasLoaded(_ key: String, _ image: CGImage) {
+    func atlasLoaded(_ key: String, _ image: LoomCGImage) {
         game.loading[key] = nil
         game.atlases[key] = image
         game.crops[key] = nil
@@ -568,20 +568,20 @@ extension LoomPhysicsPlugin {
         cullTilemaps()
     }
 
-    static func image(_ art: LoomPixelArt) -> CGImage? {
+    static func image(_ art: LoomPixelArt) -> LoomCGImage? {
         let bytes = art.premultipliedRGBA()
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: art.width, height: art.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: art.width * 4,
+        guard let provider = LoomCGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return LoomCGImage(width: art.width, height: art.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: art.width * 4,
                        space: LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                       bitmapInfo: LoomCGBitmapInfo(rawValue: LoomCGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    func cachedCrop(_ key: String, _ i: Int) -> CGImage? {
+    func cachedCrop(_ key: String, _ i: Int) -> LoomCGImage? {
         guard let list = game.crops[key], list.indices.contains(i) else { return nil }
         return list[i]
     }
 
-    func crop(_ key: String, _ ts: LoomTileset, _ local: UInt32) -> CGImage? {
+    func crop(_ key: String, _ ts: LoomTileset, _ local: UInt32) -> LoomCGImage? {
         guard let atlas = game.atlases[key], local < 1 << 20 else { return nil }
         let i = Int(local)
         if let cached = cachedCrop(key, i) { return cached }
@@ -835,13 +835,13 @@ extension LoomPhysicsPlugin {
         return l
     }
 
-    func renderChunk(_ t: LoomGame2D.Tilemap, _ cx: Int, _ cy: Int) -> CGImage? {
+    func renderChunk(_ t: LoomGame2D.Tilemap, _ cx: Int, _ cy: Int) -> LoomCGImage? {
         let n = LoomGame2D.chunkTiles
         let tw = t.map.tileWidth, th = t.map.tileHeight
         let w = n * tw, h = n * th
         guard w > 0, h > 0, w <= 16_384, h <= 16_384,
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                  bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .none
         var any = false
         for layer in t.map.layers where layer.visible && layer.hasValidExtent && (t.draw?.contains(layer.name) ?? true) {

@@ -75,7 +75,7 @@ extension LoomView {
         snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap(LoomView.pngData)
     }
 
-    @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false) -> CGImage? {
+    @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false) -> LoomCGImage? {
         let size = bounds.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, scale.isFinite, scale > 0 else { return nil }
         let scale = min(scale, 8192 / size.width, 8192 / size.height, (16_777_216 / (size.width * size.height)).squareRoot())
@@ -83,7 +83,7 @@ extension LoomView {
         let height = (size.height * scale).rounded(.down)
         guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216 else { return nil }
         let w = Int(width), h = Int(height)
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.setFillColor(theme.color(nil, default: "background"))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: scale, y: scale)

@@ -2,10 +2,10 @@ import LoomPlatform
 
 public enum LoomModalMorphContext {
     public struct Snapshot {
-        public let image: CGImage
+        public let image: LoomCGImage
         public let screenRect: CGRect
 
-        public init(image: CGImage, screenRect: CGRect) {
+        public init(image: LoomCGImage, screenRect: CGRect) {
             self.image = image
             self.screenRect = screenRect
         }
@@ -31,7 +31,7 @@ public enum LoomModalMorphContext {
         return try action()
     }
 
-    public static func register(image: CGImage, screenRect: CGRect) {
+    public static func register(image: LoomCGImage, screenRect: CGRect) {
         pending = Snapshot(image: image, screenRect: screenRect)
         pendingTime = CFAbsoluteTimeGetCurrent()
         generation += 1

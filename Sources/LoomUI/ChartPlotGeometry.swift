@@ -236,7 +236,7 @@ final class ChartPlotGeometry {
         return nil
     }
 
-    func preview(_ input: ChartPlotInput, colors: [LoomCGColor], space: LoomCGColorSpace) -> CGImage? {
+    func preview(_ input: ChartPlotInput, colors: [LoomCGColor], space: LoomCGColorSpace) -> LoomCGImage? {
         let width = input.size.width * input.scale
         let height = input.size.height * input.scale
         guard width > 0, height > 0, width <= 16_384, height <= 16_384,

@@ -415,14 +415,14 @@ final class LoomSwipeButton {
     let iconClip = LoomCALayer()
     let icon = LoomCALayer()
     let title = LoomCALayer()
-    let image: CGImage?
+    let image: LoomCGImage?
     let animatedIcon: LoomRevealIcon?
     let titleSize: CGSize
     var displaysTitleInsidePill: Bool { image == nil && animatedIcon == nil }
     var highlighted = false
     private(set) var iconPlaying = false
 
-    init(option: LoomSwipeOption, image: CGImage?, animatedIcon: LoomRevealIcon?, scale: CGFloat) {
+    init(option: LoomSwipeOption, image: LoomCGImage?, animatedIcon: LoomRevealIcon?, scale: CGFloat) {
         self.option = option
         self.image = image
         self.animatedIcon = animatedIcon
@@ -482,7 +482,7 @@ final class LoomSwipeButton {
         return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
     }
 
-    static func titleImage(_ text: String, font: LoomFont, color: LoomCGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+    static func titleImage(_ text: String, font: LoomFont, color: LoomCGColor, scale: CGFloat) -> (LoomCGImage?, CGSize) {
         let scale = max(1, scale)
         let line = LoomTextLine(text, style: LoomTextStyle(font: font, ink: .color(color)))
         let m = line.metrics
@@ -490,7 +490,7 @@ final class LoomSwipeButton {
         let width = m.width
         let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
         let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: LoomCGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
+        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: LoomCGColorSpaceCreateDeviceRGB(), bitmapInfo: LoomCGImageAlphaInfo.premultipliedFirst.rawValue | LoomCGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(false)
@@ -571,7 +571,7 @@ final class LoomSwipeSession {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: LoomCALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (LoomCGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: LoomCALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> LoomCGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (LoomCGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds
@@ -605,7 +605,7 @@ final class LoomSwipeSession {
         installButtons()
     }
 
-    private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, pills: Bool, images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
+    private static func makeButtons(_ options: [LoomSwipeOption], height: CGFloat, scale: CGFloat, pills: Bool, images: (String) -> LoomCGImage?, animatedIcon: LoomRevealIconFactory?) -> ([LoomSwipeButton], LoomSwipeMetrics) {
         let titleFont = LoomFont.systemFont(ofSize: 11, weight: .medium)
         let visualMetrics = LoomSwipeMetrics.metrics(for: height, hasVisualIcons: true, scale: 0.8, titleFont: titleFont)
         let buttons = options.map { option in
@@ -630,7 +630,7 @@ final class LoomSwipeSession {
         options.map(\.animationKey) == updated.map(\.animationKey) && options.map(\.destructive) == updated.map(\.destructive)
     }
 
-    func replaceOptions(_ updated: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, animated shouldAnimate: Bool) {
+    func replaceOptions(_ updated: [LoomSwipeOption], images: (String) -> LoomCGImage?, animatedIcon: LoomRevealIconFactory?, animated shouldAnimate: Bool) {
         dropAnimations()
         for button in buttons { button.slot.removeFromSuperlayer() }
         pressed = nil

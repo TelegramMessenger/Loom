@@ -130,7 +130,7 @@ final class TextRoll {
             layer.contents = TextRoll.render(CTLineCreateWithAttributedString(rest), at: CGPoint(x: pen, y: baseline), size: window.size, scale: scale, space: space, smooth: smooth)
             container.addSublayer(layer)
         }
-        var images: [String: CGImage] = [:]
+        var images: [String: LoomCGImage] = [:]
         var prefix = 0
         for d in digits {
             prefix = min(prefix * 10 + d.value, 1_000_000)
@@ -173,7 +173,7 @@ final class TextRoll {
                 let x = paintX - minX + (finalAdvance - advances[value]) / 2
                 let cacheIndex = contextualDigits == nil ? run.location : d.index
                 let key = "\(value)|\(cacheIndex)|\(x)|\(frame.width)"
-                let image: CGImage?
+                let image: LoomCGImage?
                 if let cached = images[key] {
                     image = cached
                 } else {
@@ -194,7 +194,7 @@ final class TextRoll {
         LoomCATransaction.commit()
     }
 
-    static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: LoomCGColorSpace, smooth: Bool) -> CGImage? {
+    static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: LoomCGColorSpace, smooth: Bool) -> LoomCGImage? {
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
         guard pw > 0, ph > 0, pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context

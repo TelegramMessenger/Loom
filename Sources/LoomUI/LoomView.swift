@@ -1360,7 +1360,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         let generation = text.currentGeneration
         LoomView.shapingQueue.async { [weak self] in
             text.warm(jobs, generation: generation)
-            var images: [(key: TextRasterizer.Key, image: CGImage, box: TextBox)] = []
+            var images: [(key: TextRasterizer.Key, image: LoomCGImage, box: TextBox)] = []
             for g in guesses {
                 guard let box = text.cachedBox(g.key, width: g.width, generation: generation), box.spoilers.isEmpty, box.emojis.isEmpty, !box.rastersOnMain, !TextLayer.drawsLive(box, color: g.color, space: g.space) else { continue }
                 let size = CGSize(width: g.padW.map { box.size.width + $0 } ?? g.size.width, height: g.padH.map { box.size.height + $0 } ?? g.size.height)

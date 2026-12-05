@@ -14,7 +14,7 @@ final class LoomWallpaperLayer: LoomCALayer {
     var phase: Int?
     var pixelSize: CGSize = .zero
     private(set) var patternName = ""
-    private(set) var patternImage: CGImage?
+    private(set) var patternImage: LoomCGImage?
     private var patternRequest: LoomImageRequest?
     private var patternGeneration = 0
     var patternArgs: LoomWallpaperPatternArgs?
@@ -36,7 +36,7 @@ final class LoomWallpaperLayer: LoomCALayer {
 
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
-    func sourcePattern(_ name: String, source: LoomImageSource, size: CGSize, scale: CGFloat) -> CGImage? {
+    func sourcePattern(_ name: String, source: LoomImageSource, size: CGSize, scale: CGFloat) -> LoomCGImage? {
         if name == patternName { return patternImage }
         dropPattern()
         patternName = name
@@ -113,15 +113,15 @@ enum LoomWallpaperGradient {
         let duration: Double
     }
 
-    private static var stills: [Key: CGImage] = [:]
-    private static var morphs: [Key: [CGImage]] = [:]
+    private static var stills: [Key: LoomCGImage] = [:]
+    private static var morphs: [Key: [LoomCGImage]] = [:]
 
     static func purgeImages() {
         stills.removeAll()
         morphs.removeAll()
     }
 
-    static func still(size: CGSize, colors: [[Float]], phase: Int) -> CGImage? {
+    static func still(size: CGSize, colors: [[Float]], phase: Int) -> LoomCGImage? {
         let key = Key(width: Int(size.width), height: Int(size.height), colors: colors, from: phase, to: phase, duration: 0)
         if let hit = stills[key] { return hit }
         guard let made = image(size: size, colors: colors, positions: positions(phase)) else { return nil }
@@ -130,7 +130,7 @@ enum LoomWallpaperGradient {
         return made
     }
 
-    static func morph(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
+    static func morph(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [LoomCGImage] {
         let key = Key(width: Int(size.width), height: Int(size.height), colors: colors, from: from, to: to, duration: duration)
         if let hit = morphs[key] { return hit }
         let made = frames(size: size, colors: colors, from: from, to: to, duration: duration)
@@ -139,7 +139,7 @@ enum LoomWallpaperGradient {
         return made
     }
 
-    static func image(size: CGSize, colors: [[Float]], positions: [CGPoint]) -> CGImage? {
+    static func image(size: CGSize, colors: [[Float]], positions: [CGPoint]) -> LoomCGImage? {
         let width = Int(max(1, size.width)), height = Int(max(1, size.height))
         guard let ctx = LoomRasterSpace.context(width: width, height: height), let data = ctx.data else { return nil }
         let count = min(colors.count, positions.count)
@@ -213,11 +213,11 @@ enum LoomWallpaperGradient {
         return value >= 0.997 ? 1.0 : value
     }
 
-    static func frames(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [CGImage] {
+    static func frames(size: CGSize, colors: [[Float]], from: Int, to: Int, duration: Double) -> [LoomCGImage] {
         let start = positions(from), end = positions(to)
         let maxFrame = Int(duration * 30)
         guard maxFrame > 1 else { return [] }
-        var images: [CGImage] = []
+        var images: [LoomCGImage] = []
         images.reserveCapacity(maxFrame)
         var previousStep: CGFloat?
         for frameIndex in 0 ..< maxFrame {
@@ -283,7 +283,7 @@ extension LoomWallpaperLayer {
 enum LoomWallpaperBackground {
     static let stops = 9
 
-    static func pointSize(_ image: CGImage?, scale: CGFloat) -> CGSize {
+    static func pointSize(_ image: LoomCGImage?, scale: CGFloat) -> CGSize {
         guard let image else { return .zero }
         let s = max(1, scale)
         return CGSize(width: CGFloat(image.width) / s, height: CGFloat(image.height) / s)
@@ -373,7 +373,7 @@ enum LoomWallpaperBackground {
         return rects
     }
 
-    static func applyPattern(_ layer: LoomWallpaperLayer, image: CGImage?, size: CGSize, tiled: Bool, blend: Bool, opacity: Float, fromBottom: Bool, curve: LoomCurve? = nil) {
+    static func applyPattern(_ layer: LoomWallpaperLayer, image: LoomCGImage?, size: CGSize, tiled: Bool, blend: Bool, opacity: Float, fromBottom: Bool, curve: LoomCurve? = nil) {
         var parts = layer.tiles
         guard let image = image else {
             parts.forEach { $0.removeFromSuperlayer() }

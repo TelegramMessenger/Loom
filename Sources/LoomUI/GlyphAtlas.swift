@@ -12,7 +12,7 @@ struct LoomGlyphAtlas {
         let style: Int
     }
 
-    let image: CGImage
+    let image: LoomCGImage
     let glyphs: [Glyph]
     let at: CGPoint
 

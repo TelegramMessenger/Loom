@@ -53,9 +53,9 @@ public typealias LoomNativeControlMeasure = (_ element: Element, _ maxWidth: CGF
 
 public struct LoomNativePreview {
     public var frame: CGRect
-    public var image: CGImage?
+    public var image: LoomCGImage?
 
-    public init(frame: CGRect, image: CGImage?) {
+    public init(frame: CGRect, image: LoomCGImage?) {
         self.frame = frame
         self.image = image
     }

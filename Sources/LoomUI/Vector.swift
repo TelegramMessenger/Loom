@@ -170,7 +170,7 @@ enum LoomVectorRender {
         return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx - vb.minX * sx, ty: ty - vb.minY * sy)
     }
 
-    static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: LoomCGColor, tint: LoomCGColor?) -> CGImage? {
+    static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: LoomCGColor, tint: LoomCGColor?) -> LoomCGImage? {
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
         guard pw > 0, ph > 0, pw <= 8192, ph <= 8192 else { return nil }
         let key = VectorRasterKey(digest: v.digest, width: pw, height: ph, current: rgba(current), tint: tint.map(rgba) ?? 1)

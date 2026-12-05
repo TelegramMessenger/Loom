@@ -398,7 +398,7 @@ extension Renderer {
         return c
     }
 
-    static func dot(size: CGFloat, scale: CGFloat) -> CGImage? {
+    static func dot(size: CGFloat, scale: CGFloat) -> LoomCGImage? {
         let px = max(1, Int(size * scale))
         guard let bitmap = LoomBitmap(width: px, height: px, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context

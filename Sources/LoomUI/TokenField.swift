@@ -117,7 +117,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
                                        clearImage: tinted(themeImage, color: clearColor), placeholder: key.title, font: key.font, imageScale: imageScale)
     }
 
-    private static func tinted(_ image: CGImage?, color: LoomColor) -> CGImage {
+    private static func tinted(_ image: LoomCGImage?, color: LoomColor) -> LoomCGImage {
         let w = image?.width ?? 26, h = image?.height ?? 26
         guard let ctx = LoomRasterSpace.context(width: w, height: h) else {
             preconditionFailure("failed to allocate bitmap context for token clear icon")

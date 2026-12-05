@@ -147,7 +147,7 @@ final class LoomCaptureHintPill {
         let pixelHeight = max(1, Int(size.height * scale))
         guard let space = LoomCGColorSpace(name: LoomCGColorSpace.sRGB),
               let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return size }
+                                      bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return size }
         context.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)

@@ -2,7 +2,7 @@ import LoomPlatform
 import Accelerate
 
 public final class LoomImagePipeline: LoomImageSource {
-    public typealias Deliver = (_ image: CGImage?, _ final: Bool) -> Void
+    public typealias Deliver = (_ image: LoomCGImage?, _ final: Bool) -> Void
     public typealias Loader = (_ name: String, _ size: CGSize, _ scale: CGFloat, _ deliver: @escaping Deliver) -> (() -> Void)?
     public typealias BakingLoader = (_ name: String, _ size: CGSize, _ scale: CGFloat, _ options: LoomImageOptions, _ deliver: @escaping Deliver) -> (() -> Void)?
 
@@ -34,10 +34,10 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 
     private final class Subscriber {
-        let update: (CGImage?, Bool) -> Void
+        let update: (LoomCGImage?, Bool) -> Void
         var shown: Bool
         var visible = true
-        init(update: @escaping (CGImage?, Bool) -> Void, shown: Bool) {
+        init(update: @escaping (LoomCGImage?, Bool) -> Void, shown: Bool) {
             self.update = update
             self.shown = shown
         }
@@ -159,7 +159,7 @@ public final class LoomImagePipeline: LoomImageSource {
 
     public func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
 
-    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomCGImage?, Bool) -> Void) -> LoomImageRequest? {
         loadImage(name, size: size, scale: scale, options: LoomImageOptions(), update: update)
     }
 
@@ -174,7 +174,7 @@ public final class LoomImagePipeline: LoomImageSource {
         partial.removeAll()
     }
 
-    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+    public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomCGImage?, Bool) -> Void) -> LoomImageRequest? {
         let key = Key(name: name, width: size.width, height: size.height, scale: scale, options: options)
         if let done = LoomImagePipeline.cache.get(key) {
             update(done, false)
@@ -195,11 +195,11 @@ public final class LoomImagePipeline: LoomImageSource {
             loads += 1
             pending.append((job, { [weak self, weak job] in
                 guard let job, !job.cancelled else { return nil }
-                let receive: (CGImage?, Bool, Bool) -> Void = { [weak self, weak job] image, final, baked in
+                let receive: (LoomCGImage?, Bool, Bool) -> Void = { [weak self, weak job] image, final, baked in
                     guard let job, final || image != nil else { return }
                     job.submit(final: final) { [weak self, weak job] in
                         guard let job, !job.cancelled else { return }
-                        let ready: CGImage?
+                        let ready: LoomCGImage?
                         if baked {
                             ready = image.flatMap(LoomImagePipeline.raster) ?? image
                         } else {
@@ -248,7 +248,7 @@ public final class LoomImagePipeline: LoomImageSource {
         })
     }
 
-    static func raster(_ image: CGImage) -> CGImage? {
+    static func raster(_ image: LoomCGImage) -> LoomCGImage? {
         guard let space = image.colorSpace, space.model == .rgb, image.bitsPerComponent == 8, let bitmap = LoomBitmap(width: image.width, height: image.height, space: space) else { return nil }
         bitmap.context.setBlendMode(.copy)
         bitmap.context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
@@ -335,7 +335,7 @@ public final class LoomImagePipeline: LoomImageSource {
         }
     }
 
-    private func deliver(_ job: Job, _ image: CGImage?, final: Bool) {
+    private func deliver(_ job: Job, _ image: LoomCGImage?, final: Bool) {
         guard jobs[job.key] === job else { return }
         if final {
             LoomImagePipeline.cache.set(job.key, image)
@@ -355,7 +355,7 @@ public final class LoomImagePipeline: LoomImageSource {
 }
 
 public enum LoomImageTransform {
-    public static func apply(_ image: CGImage, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> CGImage? {
+    public static func apply(_ image: LoomCGImage, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> LoomCGImage? {
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
         guard pw > 0, ph > 0, let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
@@ -404,7 +404,7 @@ public enum LoomImageTransform {
         return r
     }
 
-    public static func drawSlice(_ img: CGImage, in ctx: CGContext, bounds: CGRect, insets: LoomEdgeInsets, scale: CGFloat) {
+    public static func drawSlice(_ img: LoomCGImage, in ctx: CGContext, bounds: CGRect, insets: LoomEdgeInsets, scale: CGFloat) {
         let iw = CGFloat(img.width) / scale, ih = CGFloat(img.height) / scale
         let l = min(insets.left, iw), r = min(insets.right, iw - l), t = min(insets.top, ih), b = min(insets.bottom, ih - t)
         let sx = [0, l, iw - r, iw], sy = [0, t, ih - b, ih]

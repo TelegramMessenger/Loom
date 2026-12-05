@@ -174,7 +174,7 @@ public final class LoomShaders {
         return device.makeTexture(descriptor: d)
     }
 
-    static func readBack(_ texture: MTLTexture?) -> CGImage? {
+    static func readBack(_ texture: MTLTexture?) -> LoomCGImage? {
         guard let t = texture, let queue = shared.queue, let buffer = queue.makeCommandBuffer() else { return nil }
         if t.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
             blit.synchronize(resource: t)
@@ -226,7 +226,7 @@ public final class LoomShaders {
         }
     }
 
-    public static func renderImage(_ name: String, content: CGImage?, size: CGSize, scale: CGFloat, args: [Value] = [], time: Double = 0, theme: LoomTheme = .light, library: Int? = nil) -> CGImage? {
+    public static func renderImage(_ name: String, content: LoomCGImage?, size: CGSize, scale: CGFloat, args: [Value] = [], time: Double = 0, theme: LoomTheme = .light, library: Int? = nil) -> LoomCGImage? {
         let s = shared
         guard let device = s.device, let queue = s.queue, let pipeline = s.pipeline(name, library: library) else { return nil }
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
@@ -521,7 +521,7 @@ final class LoomShaderState {
     }
 
     static var keepsCaptures = false
-    private(set) var lastCapture: CGImage?
+    private(set) var lastCapture: LoomCGImage?
     private(set) var captures = 0
     private(set) var draws = 0
 

@@ -8,7 +8,7 @@ final class PieChartLayer: LoomLayer {
         var count: Int
         var color: LoomCGColor
         var badge: [LoomTextRun]?
-        var particle: CGImage?
+        var particle: LoomCGImage?
     }
 
     struct Model: Equatable {
@@ -41,7 +41,7 @@ final class PieChartLayer: LoomLayer {
 
         var key: Key?
         var particleBox: LoomCALayer?
-        var particleImage: CGImage?
+        var particleImage: LoomCGImage?
         var particleScale: CGFloat = 2
         var color: LoomCGColor?
         var labelKey: (String, CGFloat, LoomCGColor, CGFloat)?
@@ -113,7 +113,7 @@ final class PieChartLayer: LoomLayer {
             label.position = center
         }
 
-        func updateParticles(_ image: CGImage?, imageScale: CGFloat, frozen: Bool) {
+        func updateParticles(_ image: LoomCGImage?, imageScale: CGFloat, frozen: Bool) {
             let factor = max(1, imageScale)
             guard image !== particleImage || particleScale != factor else {
                 if let box = particleBox { SpoilerDust.freeze(box, frozen) }
@@ -1015,9 +1015,9 @@ enum PieChartText {
         let space: LoomCGColorSpace
     }
 
-    private static var labels: [LabelKey: (image: CGImage?, size: CGSize)] = [:]
+    private static var labels: [LabelKey: (image: LoomCGImage?, size: CGSize)] = [:]
 
-    static func labelImage(_ text: String, size: CGFloat, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> (image: CGImage?, size: CGSize) {
+    static func labelImage(_ text: String, size: CGFloat, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> (image: LoomCGImage?, size: CGSize) {
         let key = LabelKey(text: text, size: size, color: color, scale: scale, space: space)
         if let hit = labels[key] { return hit }
         let l = line(text, size: size)
@@ -1027,13 +1027,13 @@ enum PieChartText {
         return made
     }
 
-    static func image(_ line: Line, size: CGSize, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
+    static func image(_ line: Line, size: CGSize, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         render(size: size, scale: scale, space: space) { ctx in
             line.box.draw(in: ctx, color: color, height: line.box.size.height)
         }
     }
 
-    private static func render(size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext) -> Void) -> CGImage? {
+    private static func render(size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext) -> Void) -> LoomCGImage? {
         let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
         guard w > 0, h > 0, w <= LoomRuntimeLimits.bitmapSide, h <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: w, height: h, space: space) else { return nil }
         let ctx = bitmap.context

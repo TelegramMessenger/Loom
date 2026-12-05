@@ -16,7 +16,7 @@ struct LoomBakedGlassKey: Hashable {
 
 enum LoomBakedGlass {
     static let pad: CGFloat = 8
-    static var cache: [LoomBakedGlassKey: CGImage] = [:]
+    static var cache: [LoomBakedGlassKey: LoomCGImage] = [:]
 
     static func fill(_ spec: LoomGlassSpec, dark: Bool, card: LoomCGColor) -> [CGFloat] {
         if dark && spec.tint == nil { return [0, 0, 0, ((0.12 + spec.tintAlpha * 0.6) * 255).rounded() / 255] }
@@ -37,12 +37,12 @@ enum LoomBakedGlass {
         }
     }
 
-    static func image(_ key: LoomBakedGlassKey) -> CGImage? {
+    static func image(_ key: LoomBakedGlassKey) -> LoomCGImage? {
         if let image = cache[key] { return image }
         let side = 2 * (pad + key.radius) + 1
         let px = Int((side * key.scale).rounded(.up))
         guard px > 0,
-              let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+              let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.scaleBy(x: key.scale, y: key.scale)
         let rect = CGRect(x: pad, y: pad, width: side - 2 * pad, height: side - 2 * pad)
         let path = CGPath(roundedRect: rect, cornerWidth: key.radius, cornerHeight: key.radius, transform: nil)

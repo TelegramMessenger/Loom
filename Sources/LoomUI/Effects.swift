@@ -158,14 +158,14 @@ struct LoomDrawnBox: Hashable {
         return CGRect(x: 1 / w, y: 1 / h, width: CGFloat(pw) / w, height: CGFloat(ph) / h)
     }
 
-    func image() -> CGImage? {
+    func image() -> LoomCGImage? {
         if let hit = LoomDrawnBox.cache.get(self) { return hit }
         let drawn = draw()
         LoomDrawnBox.cache.set(self, drawn)
         return drawn
     }
 
-    func draw() -> CGImage? {
+    func draw() -> LoomCGImage? {
         guard size.width > 0, size.height > 0, let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale), let ctx = LoomRasterSpace.context(width: pw + 2, height: ph + 2, space: space) else { return nil }
         ctx.translateBy(x: 1, y: 1)
         ctx.scaleBy(x: scale, y: scale)
@@ -527,7 +527,7 @@ extension Renderer {
             l.hasEffectSublayers = true
         }
         var themeColors: [LoomCGColor] = []
-        var image: CGImage?
+        var image: LoomCGImage?
         var patternSize = CGSize.zero
         var rotation = LoomEffects.number(g["rotation"]) ?? 0
         var intensityValue = LoomEffects.number(g["intensity"]) ?? 50
@@ -881,7 +881,7 @@ extension Renderer {
         l.cornerRadius = 0
     }
 
-    static func maskImage(_ mask: Value, _ theme: LoomTheme) -> CGImage? {
+    static func maskImage(_ mask: Value, _ theme: LoomTheme) -> LoomCGImage? {
         guard case let .record(r) = mask, let name = r["image"]?.text else { return nil }
         return theme.images?(name)
     }
@@ -940,7 +940,7 @@ extension Renderer {
             return
         }
         let shape: String
-        var image: CGImage?
+        var image: LoomCGImage?
         if mask == .string("content") || mask == LoomRasterSpace.group || mask == LoomRasterSpace.thumb {
             if l.mask is LoomSlicedImageMask { l.mask = nil }
             return
@@ -1033,7 +1033,7 @@ extension Renderer {
         l.mask = m
     }
 
-    private func slicedMaskGeometry(_ record: LoomRecord, image: CGImage) -> (CGFloat, CGRect)? {
+    private func slicedMaskGeometry(_ record: LoomRecord, image: LoomCGImage) -> (CGFloat, CGRect)? {
         guard let mode = record["slice"]?.asString else { return nil }
         let scale: CGFloat
         switch record["assetScale"] {

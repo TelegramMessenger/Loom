@@ -487,7 +487,7 @@ struct RadialPaint: Hashable {
     var twist: Bool
     var clockwise: Bool
     var cutout: Bool
-    var cancelIcon: CGImage?
+    var cancelIcon: LoomCGImage?
     var iconOffset: CGPoint
     var badge: CGRect?
 
@@ -495,7 +495,7 @@ struct RadialPaint: Hashable {
 
     func fading(_ alpha: CGFloat) -> CGBlendMode { alpha < 1 && cutout ? .destinationOut : blend }
 
-    func focus(_ image: CGImage) -> CGRect {
+    func focus(_ image: LoomCGImage) -> CGRect {
         let factor = max(1, imageScale)
         let w = CGFloat(image.width) / factor, h = CGFloat(image.height) / factor
         return CGRect(x: ((diameter - w) / 2).rounded() + iconOffset.x, y: ((diameter - h) / 2).rounded() + iconOffset.y, width: w, height: h)
@@ -511,7 +511,7 @@ enum RadialRaster {
 
     static let cache = LoomImageCache<Key>(byteLimit: 4 << 20, countLimit: 256)
 
-    static func make(_ p: RadialPaint, _ draw: (CGContext) -> Void) -> CGImage? {
+    static func make(_ p: RadialPaint, _ draw: (CGContext) -> Void) -> LoomCGImage? {
         let d = p.diameter
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: d, height: d, scale: p.scale), let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return nil }
         ctx.scaleBy(x: p.scale, y: p.scale)
@@ -526,7 +526,7 @@ enum RadialRaster {
         return false
     }
 
-    static func draw(_ ctx: CGContext, _ p: RadialPaint, _ part: Part, icon: (String) -> CGImage?) {
+    static func draw(_ ctx: CGContext, _ p: RadialPaint, _ part: Part, icon: (String) -> LoomCGImage?) {
         switch part {
         case let .body(k, _, _):
             body(ctx, p, k, icon: icon)
@@ -540,7 +540,7 @@ enum RadialRaster {
         }
     }
 
-    static func image(_ p: RadialPaint, _ part: Part, cached: Bool, icon: (String) -> CGImage?) -> CGImage? {
+    static func image(_ p: RadialPaint, _ part: Part, cached: Bool, icon: (String) -> LoomCGImage?) -> LoomCGImage? {
         let key = Key(paint: p, part: part)
         if cached, let hit = cache.get(key) { return hit }
         let made = isEmpty(p, part) ? nil : make(p) { draw($0, p, part, icon: icon) }
@@ -572,7 +572,7 @@ enum RadialRaster {
         ctx.restoreGState()
     }
 
-    static func body(_ ctx: CGContext, _ p: RadialPaint, _ k: RadialBodyKey, icon: (String) -> CGImage?) {
+    static func body(_ ctx: CGContext, _ p: RadialPaint, _ k: RadialBodyKey, icon: (String) -> LoomCGImage?) {
         let d = p.diameter
         if let back = p.background {
             ctx.setFillColor(back)
@@ -590,7 +590,7 @@ enum RadialRaster {
         clearBadge(ctx, p)
     }
 
-    static func content(_ ctx: CGContext, _ p: RadialPaint, _ c: RadialFrame.Content, alpha: CGFloat, scale: CGFloat, icon: (String) -> CGImage?) {
+    static func content(_ ctx: CGContext, _ p: RadialPaint, _ c: RadialFrame.Content, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
         switch c {
         case let .morph(v, stem): morph(ctx, p, value: v, alpha: alpha, scale: scale, includeStem: stem)
         case let .glyph(g): glyph(ctx, p, g, alpha: alpha, scale: scale, icon: icon)
@@ -658,7 +658,7 @@ enum RadialRaster {
         ctx.restoreGState()
     }
 
-    static func iconImage(_ ctx: CGContext, _ image: CGImage, in f: CGRect, blend: CGBlendMode) {
+    static func iconImage(_ ctx: CGContext, _ image: LoomCGImage, in f: CGRect, blend: CGBlendMode) {
         if blend == .clear {
             ctx.clip(to: f, mask: image)
             ctx.clear(f)
@@ -673,7 +673,7 @@ enum RadialRaster {
         }
     }
 
-    static func glyph(_ ctx: CGContext, _ p: RadialPaint, _ g: RadialGlyph, alpha: CGFloat, scale: CGFloat, icon: (String) -> CGImage?) {
+    static func glyph(_ ctx: CGContext, _ p: RadialPaint, _ g: RadialGlyph, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
         guard alpha > 0.001 else { return }
         let d = p.diameter
         let blend = p.fading(alpha)
@@ -823,7 +823,7 @@ final class RadialProgressLayer: LoomLayer {
     var model = RadialProgressModel()
     var paint: RadialPaint?
     var configured = false
-    var images: ((String) -> CGImage?)?
+    var images: ((String) -> LoomCGImage?)?
     var appliedRotation: (CFTimeInterval, CGFloat, Double)?
     var lastKey: [AnyHashable] = []
     var reduce = false

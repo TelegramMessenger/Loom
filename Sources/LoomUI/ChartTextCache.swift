@@ -79,7 +79,7 @@ enum ChartTextCache {
         let weightRaw: Int
     }
 
-    private static var images: [Key: (image: CGImage, size: CGSize)] = [:]
+    private static var images: [Key: (image: LoomCGImage, size: CGSize)] = [:]
     private static var widths: [WidthKey: CGFloat] = [:]
 
     static func font(size: CGFloat, weight: LoomFont.Weight, rounded: Bool = false) -> LoomFont {
@@ -118,7 +118,7 @@ enum ChartTextCache {
         space: LoomCGColorSpace,
         currencyIcon: String = "",
         rounded: Bool = false
-    ) -> (image: CGImage, size: CGSize)? {
+    ) -> (image: LoomCGImage, size: CGSize)? {
         guard !text.isEmpty else { return nil }
         let s = max(1, scale)
         let key = Key(

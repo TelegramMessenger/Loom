@@ -250,7 +250,7 @@ final class LoomLinearBar {
         playback = next
     }
 
-    func configure(_ s: Style, theme: LoomTheme, fraction: CGFloat, lineWidth: CGFloat, bounds: CGRect, scale: CGFloat, curve: LoomCurve?, images: ((String) -> CGImage?)?) {
+    func configure(_ s: Style, theme: LoomTheme, fraction: CGFloat, lineWidth: CGFloat, bounds: CGRect, scale: CGFloat, curve: LoomCurve?, images: ((String) -> LoomCGImage?)?) {
         if s.linear != optionsSource {
             options = LoomLinearOptions(s.linear)
             optionsSource = s.linear

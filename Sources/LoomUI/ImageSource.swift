@@ -40,7 +40,7 @@ public enum LoomImageLoad {
     static weak var loading: ImageLayer?
     static var offered: CGImage?
 
-    public static var rasterSpace: LoomCGColorSpace? {
+    public static var rasterSpace: CGColorSpace? {
         loading?.rasterSpace
     }
 
@@ -81,7 +81,7 @@ public struct LoomImageOptions: Hashable {
 }
 
 public protocol LoomInlineMedia: AnyObject {
-    var layer: LoomCALayer { get }
+    var layer: CALayer { get }
     func setPlayable(_ playable: Bool)
     func hosted(in view: NSView?)
 }
@@ -94,7 +94,7 @@ public protocol LoomImageSource: LoomImageSizing {
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
     func appliesTransforms(_ name: String) -> Bool
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
-    func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia?
+    func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia?
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool
     func contentIdentity(_ name: String) -> String
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage?
@@ -103,7 +103,7 @@ public protocol LoomImageSource: LoomImageSizing {
 public extension LoomImageSource {
     func appliesTransforms(_ name: String) -> Bool { false }
 
-    func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia? { nil }
+    func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? { nil }
 
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool { false }
 

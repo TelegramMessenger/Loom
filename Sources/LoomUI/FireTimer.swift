@@ -6,7 +6,7 @@ final class FireTimerLayer: LoomLayer {
 
     static let noActions: [String: LoomCAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "emitterPosition": NSNull(), "emitterCells": NSNull(), "birthRate": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "sublayers": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
     static let sparkSide: CGFloat = 16
-    static let spark: CGImage? = {
+    static let spark: LoomCGImage? = {
         let side = Int(sparkSide)
         guard let ctx = LoomRasterSpace.context(width: side, height: side, space: LoomRasterSpace.sRGB) else { return nil }
         ctx.setFillColor(LoomCGColor(gray: 1, alpha: 1))
@@ -809,7 +809,7 @@ final class FireTimerPainter {
         }
     }
 
-    static func shared(_ plan: Plan, share: CGFloat) -> CGImage? {
+    static func shared(_ plan: Plan, share: CGFloat) -> LoomCGImage? {
         let g = plan.geometry
         let key = Mask(side: g.side, radius: g.radius, lineWidth: plan.lineWidth, scale: plan.scale, share: share)
         if let hit = masks.get(key) { return hit }
@@ -818,10 +818,10 @@ final class FireTimerPainter {
         return image
     }
 
-    static func mask(_ plan: Plan, fraction: CGFloat) -> CGImage? {
+    static func mask(_ plan: Plan, fraction: CGFloat) -> LoomCGImage? {
         let g = plan.geometry
         let size = CGSize(width: g.side, height: g.side)
-        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpaceCreateDeviceGray(), bitmapInfo: LoomCGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         context.scaleBy(x: plan.scale, y: plan.scale)
         context.translateBy(x: size.width / 2, y: size.height / 2)
         context.scaleBy(x: 1, y: -1)

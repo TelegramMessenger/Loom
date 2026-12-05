@@ -5,16 +5,16 @@ public final class LoomThemeImages {
     private static let queue = DispatchQueue(label: "loom.themeImages", qos: .userInitiated)
     private static let imageKeys: Set<PropKey> = [.image, .checkmark, .cancelIcon]
 
-    private let provider: (String) -> CGImage?
+    private let provider: (String) -> LoomCGImage?
     private let providerLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     private let stateLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
-    private var landed: [String: CGImage?] = [:]
+    private var landed: [String: LoomCGImage?] = [:]
     private var inFlight: [String: Bool] = [:]
     private var requested: Set<String> = []
     private let visibleGate = NSCondition()
     private var visibleWaiters = 0
 
-    public init(_ provider: @escaping (String) -> CGImage?) {
+    public init(_ provider: @escaping (String) -> LoomCGImage?) {
         self.provider = provider
         providerLock.initialize(to: os_unfair_lock())
         stateLock.initialize(to: os_unfair_lock())
@@ -27,7 +27,7 @@ public final class LoomThemeImages {
         stateLock.deallocate()
     }
 
-    public func image(_ name: String) -> CGImage? {
+    public func image(_ name: String) -> LoomCGImage? {
         os_unfair_lock_lock(stateLock)
         if let hit = landed[name] {
             os_unfair_lock_unlock(stateLock)
@@ -123,7 +123,7 @@ public final class LoomThemeImages {
         visibleGate.unlock()
     }
 
-    private func generateLocked(_ name: String, lands: Bool) -> CGImage? {
+    private func generateLocked(_ name: String, lands: Bool) -> LoomCGImage? {
         let image = provider(name)
         if lands {
             os_unfair_lock_lock(stateLock)

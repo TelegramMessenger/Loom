@@ -1066,7 +1066,7 @@ final class TextMorph {
         let midB = prefixLines..<(newCount - suffixLines)
 
         guard let b = TextRasterizer.draw(new.box, color: new.color, size: new.bounds.size, scale: rawScale, inset: new.inset, align: new.align, space: space) else { return nil }
-        let a: CGImage?
+        let a: LoomCGImage?
         if midA.isEmpty {
             a = nil
         } else {
@@ -1076,7 +1076,7 @@ final class TextMorph {
 
         let (container, outgoing, moving, incoming) = layers(new.bounds, scale: scale)
 
-        func band(_ image: CGImage, _ r: (top: Int, bottom: Int), _ into: LoomCALayer, _ offset: CGPoint) -> LoomCALayer {
+        func band(_ image: LoomCGImage, _ r: (top: Int, bottom: Int), _ into: LoomCALayer, _ offset: CGPoint) -> LoomCALayer {
             let l = LetterLayer()
             l.contents = image
             l.contentsScale = scale

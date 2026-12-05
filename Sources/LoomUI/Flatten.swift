@@ -7,7 +7,7 @@ enum DrawOp {
     case drawnFill(CGRect, LoomCGColor, LoomCornerRadii)
     case stroke(CGRect, LoomCGColor, CGFloat, CGFloat)
     case text(CGRect, TextBox, LoomCGColor, Insets, Align)
-    case image(CGRect, CGImage, String, CGFloat)
+    case image(CGRect, LoomCGImage, String, CGFloat)
     case vector(CGRect, LoomVector, VectorPrepared, LoomCGColor, LoomCGColor?)
 
     var rect: CGRect {
@@ -266,7 +266,7 @@ enum Flattener {
         return min(size.width, ceil(maxX))
     }
 
-    static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
+    static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         let size = CGSize(width: usedWidth(ops, size: full), height: full.height)
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale), let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context
@@ -323,7 +323,7 @@ struct FlatImageKey: Hashable {
     private var colors: [LoomCGColor] = []
     private var texts: [TextKey] = []
     private var radii: [LoomCornerRadii] = []
-    private var images: [CGImage] = []
+    private var images: [LoomCGImage] = []
     private var modes: [String] = []
     private var space: LoomCGColorSpace
 
@@ -354,7 +354,7 @@ struct FlatImageKey: Hashable {
         }
     }
 
-    func image(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> CGImage? {
+    func image(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> LoomCGImage? {
         if let hit = FlatImageKey.cache.get(self) { return hit }
         let image = Flattener.draw(ops, size: size, scale: scale, space: space)
         FlatImageKey.cache.set(self, image)
@@ -386,7 +386,7 @@ final class FlatRasterizer {
         var taken: [Job] = []
         swap(&taken, &syncJobs)
         let jobs = taken
-        let images: [CGImage?]
+        let images: [LoomCGImage?]
         if useRasterWorkers, jobs.count >= 8 {
             images = LoomParallel.mapOnWorkers(jobs.count, queue: queue) { i in
                 let job = jobs[i]
@@ -447,7 +447,7 @@ final class FlatRasterizer {
         swap(&taken, &batch)
         let jobs = taken
         queue.async {
-            let buffer = UnsafeMutableBufferPointer<CGImage?>.allocate(capacity: jobs.count)
+            let buffer = UnsafeMutableBufferPointer<LoomCGImage?>.allocate(capacity: jobs.count)
             buffer.initialize(repeating: nil)
             DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
                 buffer[i] = Flattener.draw(jobs[i].2, size: jobs[i].3, scale: jobs[i].4, space: jobs[i].5)

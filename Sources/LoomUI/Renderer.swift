@@ -1538,7 +1538,7 @@ final class Renderer {
         }
         var transitioning: Set<ObjectIdentifier> = []
         var swaps: [(LoomLayer, LoomCATransition)] = []
-        var flips: [(LoomLayer, CGImage)] = []
+        var flips: [(LoomLayer, LoomCGImage)] = []
         for e in removed where reprojected.isEmpty || !reprojected.contains(ObjectIdentifier(e)) {
             if !initial, let host = transitionHost(e) {
                 if transitioning.insert(ObjectIdentifier(host.0)).inserted {

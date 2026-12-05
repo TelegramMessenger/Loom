@@ -192,14 +192,14 @@ public final class LoomModalView: NSView {
     private var heldHidden = false
     private var heldOpacity: Float = 1
     private var heldViaOpacity = false
-    private var sourceImage: CGImage?
+    private var sourceImage: LoomCGImage?
     weak var preparedSource: NSView?
-    var preparedImage: CGImage?
+    var preparedImage: LoomCGImage?
     private var closeMorphRect: NSRect?
     private var closeMorphCorner: CGFloat = 0
     private var closeMorphCorners: LoomCACornerMask = LoomModalMorph.allCorners
     private var presentedAnimated = false
-    var morphSnapshot: (image: CGImage, screenRect: CGRect)?
+    var morphSnapshot: (image: LoomCGImage, screenRect: CGRect)?
     private(set) public var isClosing = false
 
     public var isPresented: Bool { superview != nil && !isClosing }
@@ -391,7 +391,7 @@ public final class LoomModalView: NSView {
         installEventHandlers()
     }
 
-    static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: CGImage)? {
+    static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: LoomCGImage)? {
         guard animated, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen, let window = parent.window else { return nil }
         guard let view = source(), view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
         LoomCATransaction.flush()
@@ -427,7 +427,7 @@ public final class LoomModalView: NSView {
         })
     }
 
-    private func startSnapshotMorph(_ snapshot: (image: CGImage, screenRect: CGRect), in window: NSWindow) {
+    private func startSnapshotMorph(_ snapshot: (image: LoomCGImage, screenRect: CGRect), in window: NSWindow) {
         morphSnapshot = nil
         let rect = convert(window.convertFromScreen(snapshot.screenRect), from: nil)
         let border = morphBorder

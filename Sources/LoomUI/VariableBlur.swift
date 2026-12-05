@@ -89,7 +89,7 @@ final class LoomVariableBlur {
         return nil
     }
 
-    static func maskImage(height: CGFloat, edgeSize: CGFloat, fade: Fade, scale: CGFloat) -> CGImage? {
+    static func maskImage(height: CGFloat, edgeSize: CGFloat, fade: Fade, scale: CGFloat) -> LoomCGImage? {
         let maskHeight = max(1, min(maxMaskHeight, height))
         let verticalScale = maskHeight / max(1, height)
         let pixelHeight = max(1, Int((maskHeight * scale).rounded(.up)))
@@ -127,7 +127,7 @@ final class LoomVariableBlur {
     let radius: CGFloat
     private let maskSource: LoomCALayer?
     private var maskKey: MaskKey?
-    private var mask: CGImage?
+    private var mask: LoomCGImage?
 
     init?(radius: CGFloat) {
         guard let cls = LoomVariableBlur.backdropClass else { return nil }

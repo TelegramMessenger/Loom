@@ -250,7 +250,7 @@ public enum DemoGLTF3D {
     static func faceTexture() -> Data {
         let w = 256, h = 128
         guard let space = LoomCGColorSpace(name: LoomCGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
         func rgb(_ hex: UInt32) -> LoomCGColor {
             let r = CGFloat((hex >> 16) & 255) / 255
             let g = CGFloat((hex >> 8) & 255) / 255

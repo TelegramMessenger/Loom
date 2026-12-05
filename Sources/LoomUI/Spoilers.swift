@@ -5,7 +5,7 @@ enum SpoilerDust {
     static let hideDuration: Double = 0.2
     static let revealDuration: Double = 0.2
 
-    static let speckle: CGImage? = {
+    static let speckle: LoomCGImage? = {
         let alpha: [UInt8] = [73, 230, 230, 73, 230, 255, 255, 230, 230, 255, 255, 231, 74, 231, 228, 74]
         let gray: [UInt8] = [255, 254, 254, 255, 254, 255, 255, 254, 254, 255, 255, 254, 255, 254, 255, 255]
         var data = [UInt8](repeating: 0, count: 32)
@@ -13,8 +13,8 @@ enum SpoilerDust {
             data[i * 2] = UInt8(Int(gray[i]) * Int(alpha[i]) / 255)
             data[i * 2 + 1] = alpha[i]
         }
-        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
-        return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.genericGrayGamma2_2), let provider = LoomCGDataProvider(data: Data(data) as CFData) else { return nil }
+        return LoomCGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: LoomCGBitmapInfo(rawValue: LoomCGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
 
     static func behavior(_ type: String) -> NSObject? {

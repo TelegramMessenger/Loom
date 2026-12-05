@@ -101,14 +101,14 @@ enum LoomShimmer {
     static let animationKey = "shimmer"
     static let staticPeriod: Double = 2
     private static let lock = NSLock()
-    private static var bands: [LoomShimmerImageKey: CGImage] = [:]
+    private static var bands: [LoomShimmerImageKey: LoomCGImage] = [:]
     private static var order: [LoomShimmerImageKey] = []
-    private static var corners: [LoomShimmerCornerKey: CGImage] = [:]
-    private static var outsides: [LoomShimmerOutsideKey: CGImage] = [:]
+    private static var corners: [LoomShimmerCornerKey: LoomCGImage] = [:]
+    private static var outsides: [LoomShimmerOutsideKey: LoomCGImage] = [:]
     private static var motions: [LoomShimmerMotion: LoomCAAnimation] = [:]
     private static let limit = 16
 
-    static func image(_ key: LoomShimmerImageKey) -> CGImage? {
+    static func image(_ key: LoomShimmerImageKey) -> LoomCGImage? {
         lock.lock()
         if let hit = bands[key] {
             lock.unlock()
@@ -126,7 +126,7 @@ enum LoomShimmer {
         return made
     }
 
-    private static func draw(_ key: LoomShimmerImageKey) -> CGImage? {
+    private static func draw(_ key: LoomShimmerImageKey) -> LoomCGImage? {
         let size = key.vertical ? CGSize(width: 16, height: key.band) : CGSize(width: key.band, height: 16)
         let w = Int(size.width.rounded(.up)), h = Int(size.height.rounded(.up))
         guard w > 0, h > 0, let ctx = LoomRasterSpace.context(width: w, height: h, space: key.space) else { return nil }
@@ -183,7 +183,7 @@ enum LoomShimmer {
         return made
     }
 
-    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace, draw: (CGContext, CGRect, CGFloat) -> Void) -> CGImage? {
+    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace, draw: (CGContext, CGRect, CGFloat) -> Void) -> LoomCGImage? {
         let r = radius * scale
         let c = Int(r.rounded(.up))
         let n = 2 * c + 1
@@ -192,7 +192,7 @@ enum LoomShimmer {
         return ctx.makeImage()
     }
 
-    static func cornerImage(_ key: LoomShimmerCornerKey) -> CGImage? {
+    static func cornerImage(_ key: LoomShimmerCornerKey) -> LoomCGImage? {
         lock.lock()
         defer { lock.unlock() }
         if let hit = corners[key] { return hit }
@@ -208,7 +208,7 @@ enum LoomShimmer {
         return image
     }
 
-    static func outsideImage(_ key: LoomShimmerOutsideKey) -> CGImage? {
+    static func outsideImage(_ key: LoomShimmerOutsideKey) -> LoomCGImage? {
         lock.lock()
         defer { lock.unlock() }
         if let hit = outsides[key] { return hit }
@@ -226,7 +226,7 @@ enum LoomShimmer {
         return image
     }
 
-    private static func stretch(_ layer: LoomCALayer, _ image: CGImage, scale: CGFloat) {
+    private static func stretch(_ layer: LoomCALayer, _ image: LoomCGImage, scale: CGFloat) {
         let n = CGFloat(image.width)
         let c = (n - 1) / 2
         layer.contents = image

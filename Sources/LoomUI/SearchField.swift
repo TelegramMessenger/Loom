@@ -85,7 +85,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
                                     textColor: NSColor(cgColor: key.text) ?? .textColor, placeholderColor: NSColor(cgColor: key.tint ?? key.placeholder) ?? .secondaryLabelColor, imageScale: imageScale)
     }
 
-    private static func recolor(_ image: CGImage, _ color: LoomCGColor) -> CGImage? {
+    private static func recolor(_ image: LoomCGImage, _ color: LoomCGColor) -> LoomCGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard let ctx = LoomRasterSpace.context(width: image.width, height: image.height) else { return nil }
         ctx.draw(image, in: rect)
@@ -95,7 +95,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         return ctx.makeImage()
     }
 
-    private static func glyph(clear: Bool, color: LoomCGColor, scale: CGFloat) -> CGImage {
+    private static func glyph(clear: Bool, color: LoomCGColor, scale: CGFloat) -> LoomCGImage {
         let side = clear ? 16 : 20
         let factor = max(1, scale)
         let pixelSide = max(1, Int((CGFloat(side) * factor).rounded()))

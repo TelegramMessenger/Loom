@@ -21,13 +21,13 @@ public final class LoomTokenizedView: NSView {
         public var accentColor: NSColor
         public var accentSelectColor: NSColor
         public var redColor: NSColor
-        public var clearImage: CGImage
+        public var clearImage: LoomCGImage
         public var placeholder: String
         public var font: LoomFont
         public var inputFont: LoomFont
         public var imageScale: CGFloat
 
-        public init(background: NSColor, grayBackground: NSColor, textColor: NSColor, grayTextColor: NSColor, underSelectColor: NSColor, accentColor: NSColor, accentSelectColor: NSColor, redColor: NSColor, clearImage: CGImage, placeholder: String, font: LoomFont = .systemFont(ofSize: 14), inputFont: LoomFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
+        public init(background: NSColor, grayBackground: NSColor, textColor: NSColor, grayTextColor: NSColor, underSelectColor: NSColor, accentColor: NSColor, accentSelectColor: NSColor, redColor: NSColor, clearImage: LoomCGImage, placeholder: String, font: LoomFont = .systemFont(ofSize: 14), inputFont: LoomFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
             self.background = background
             self.grayBackground = grayBackground
             self.textColor = textColor
@@ -116,7 +116,7 @@ public final class LoomTokenizedView: NSView {
     var contentHeight: CGFloat = 30
     var clearSize = NSSize.zero
     struct TitleRaster {
-        let image: CGImage?
+        let image: LoomCGImage?
         let size: NSSize
         let fittingWidth: CGFloat?
         let scale: CGFloat
