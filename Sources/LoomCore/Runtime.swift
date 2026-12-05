@@ -5044,16 +5044,18 @@ public final class LoomRuntime {
         var template = RowTemplate()
         let limit = Int32(node.locals) + 2
         func scan(_ x: Int32, depth: Int) {
-            guard x >= 0, Int(x) < exprs.count else { return }
-            guard depth < 16 else {
+            guard x >= 0, Int(x) < exprs.count, depth < 16 else {
                 for local in 0..<Int(limit) { template.reads.insert(local) }
                 return
             }
             for instruction in exprs[Int(x)].code {
                 switch instruction {
-                case let .local(local) where local >= 0 && local < limit: template.reads.insert(Int(local))
-                case let .each(_, body, _): scan(body, depth: depth + 1)
-                default: break
+                case let .local(local), let .localField(local, _), let .localIndex(local, _):
+                    if local >= 0 && local < limit { template.reads.insert(Int(local)) }
+                case let .each(_, body, _):
+                    scan(body, depth: depth + 1)
+                default:
+                    break
                 }
             }
         }

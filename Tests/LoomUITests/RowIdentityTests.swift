@@ -58,6 +58,24 @@ final class RowIdentityTests: XCTestCase {
     }.fillHeight()
     """
 
+    private static let nested = """
+    enum Badge { none, label(string) }
+    func applyTo(value, format: fn) = format(value)
+    state rows = []
+    state accent = "a"
+    ScrollView {
+        let suffix = accent + "!"
+        let decorate = text => text + suffix
+        List(spacing: 0) {
+            for row in rows key row.key {
+                VStack(spacing: 0) {
+                    Text(EXPR).id("text_\\(row.key)")
+                }.fillWidth().id("row_\\(row.key)")
+            }
+        }
+    }.fillHeight()
+    """
+
     private func record(_ key: Int, title: String? = nil, hidden: Bool = false) -> Value {
         .record([
             "key": .int(key),
@@ -175,6 +193,36 @@ final class RowIdentityTests: XCTestCase {
         for key in realizedKeys(view).compactMap(\.asInt) {
             XCTAssertEqual(view.element(id: "tint_\(key)")?.style.text, "b!")
             XCTAssertEqual(view.element(id: "title_\(key)")?.style.text, "Title \(key)")
+        }
+    }
+
+    func testOuterLocalsReadOnlyInsideNestedBodiesUpdateTheRow() throws {
+        let cases: [(String, (Int, String) -> String)] = [
+            ("join(map(row.tags, t => t + suffix), \",\")", { _, suffix in "a\(suffix),b\(suffix)" }),
+            ("decorate(row.title)", { key, suffix in "Title \(key)\(suffix)" }),
+            ("applyTo(row.title, t => \"<\" + t + suffix)", { key, suffix in "<Title \(key)\(suffix)" }),
+            ("match(Badge.label(row.title), Badge.label, name => name + suffix, \"none\")", { key, suffix in "Title \(key)\(suffix)" }),
+            ("row.key % 2 == 0 ? \"\\(row.title)\\(suffix)\" : \"odd\\(suffix)\"", { key, suffix in key % 2 == 0 ? "Title \(key)\(suffix)" : "odd\(suffix)" }),
+        ]
+        for (expression, expected) in cases {
+            var rows = (0..<60).map { record($0) }
+            let view = try make(Self.nested.replacingOccurrences(of: "EXPR", with: expression), rows: rows)
+            XCTAssertGreaterThan(realizedKeys(view).count, 3, expression)
+            func check(_ suffix: String, line: UInt = #line) {
+                for key in realizedKeys(view).compactMap(\.asInt) {
+                    XCTAssertEqual(view.element(id: "text_\(key)")?.style.text, expected(key, suffix), "\(expression), row \(key)", line: line)
+                }
+            }
+            check("a!")
+            view.runtime.set("accent", .string("b"))
+            view.updateNow()
+            check("b!")
+            rows = rows.map { $0 }
+            rows[50] = record(50, title: "Offscreen")
+            view.runtime.set("rows", .list(rows))
+            view.runtime.set("accent", .string("c"))
+            view.updateNow()
+            check("c!")
         }
     }
 
