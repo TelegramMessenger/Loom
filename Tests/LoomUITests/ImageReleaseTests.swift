@@ -53,7 +53,7 @@ final class ImageReleaseTests: XCTestCase {
         super.tearDown()
     }
 
-    private func make(delay: TimeInterval?, images: CachedImages) throws -> (LoomView, NSWindow) {
+    private func make(delay: TimeInterval?, images: CachedImages, setsDelay: Bool = true) throws -> (LoomView, NSWindow) {
         images.cached.formUnion(["photo:1", "photo:2"])
         let document = try LoomCompiler.compile("""
         state name = "photo:1"
@@ -63,7 +63,7 @@ final class ImageReleaseTests: XCTestCase {
         }
         """)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), images: images)
-        view.imageReleaseDelay = delay
+        if setsDelay { view.imageReleaseDelay = delay }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         windows.append(window)
@@ -191,6 +191,23 @@ final class ImageReleaseTests: XCTestCase {
         XCTAssertNil(photo.contents)
         window.contentView = view
         XCTAssertTrue(shows(photo, CachedImages.image("photo:3")))
+    }
+
+    func testAViewWithTheDefaultDelayNeverDrops() throws {
+        XCTAssertNil(LoomView.defaultImageReleaseDelay)
+        let images = CachedImages()
+        let (view, window) = try make(delay: nil, images: images, setsDelay: false)
+        XCTAssertNil(view.imageReleaseDelay)
+        let photo = try layer(view)
+        window.contentView = nil
+        XCTAssertNil(view.imageReleaseTimer)
+        view.isHidden = true
+        XCTAssertNil(view.imageReleaseTimer)
+        spin(0.3)
+        XCTAssertFalse(photo.released)
+        XCTAssertFalse(view.imagesReleased)
+        XCTAssertTrue(shows(photo, CachedImages.image("photo:1")))
+        XCTAssertEqual(images.cancelled, 0)
     }
 
     func testANilDelayNeverDrops() throws {

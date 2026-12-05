@@ -19,7 +19,7 @@ enum LoomImageThumbnails {
 }
 
 extension LoomView {
-    public static var defaultImageReleaseDelay: TimeInterval? = 5
+    public static var defaultImageReleaseDelay: TimeInterval? = nil
 
     var showsImages: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
 
