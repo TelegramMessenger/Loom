@@ -22,6 +22,10 @@ extension LoomView {
     }
 
     public static func keyModifiers(_ flags: LoomInputEvent.ModifierFlags) -> Value {
+        keyModifiers(LoomModifierFlags(flags))
+    }
+
+    public static func keyModifiers(_ flags: LoomModifierFlags) -> Value {
         var list: [Value] = []
         if flags.contains(.shift) { list.append("shift") }
         if flags.contains(.command) { list.append("cmd") }

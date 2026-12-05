@@ -3,14 +3,14 @@ import LoomCore
 import LoomUICore
 
 extension LoomLayerScrollMotion {
-    func absorbSystemMomentum(_ event: LoomInputEvent) -> Bool {
+    func absorbSystemMomentum(_ event: LoomScrollEvent) -> Bool {
         let momentum = event.momentumPhase
         guard event.phase.isEmpty, !momentum.isEmpty else { return false }
         if LoomLayerScrolling.logsMomentum {
-            NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.scrollingDeltaY), momentum.rawValue, glide.owned ? 1 : 0)
+            NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.deltaY), momentum.rawValue, glide.owned ? 1 : 0)
         }
         guard glide.owned, trackpad != nil else { return true }
-        trackpad?.receive(event.loomTrackpadSample)
+        trackpad?.receive(event.trackpadSample)
         guard momentum.contains(.ended) || momentum.contains(.cancelled), let e = glide.element, let model = trackpad else { return true }
         var shown = e.scrollOffset.y
         if let layer = e.renderObject as? ScrollLayer, let track = layer.glideTrack {

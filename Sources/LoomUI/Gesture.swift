@@ -81,8 +81,8 @@ extension LoomView {
 
     func localPoint(_ p: CGPoint, in e: Element) -> CGPoint { LoomGestureState.localPoint(p, in: e, host: self) }
 
-    func gestureScroll(at p: CGPoint, phase: LoomInputEvent.Phase, momentum: LoomInputEvent.Phase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool = true, modifiers: LoomInputEvent.ModifierFlags = []) -> Bool {
-        switch gestures.scroll(at: p, phase: Self.phase(phase), momentum: Self.phase(momentum), dx: dx, dy: dy, timestamp: timestamp, precise: precise, modifiers: LoomView.keyModifiers(modifiers), host: self) {
+    func gestureScroll(at p: CGPoint, phase: LoomInputPhase, momentum: LoomInputPhase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool = true, modifiers: LoomModifierFlags = []) -> Bool {
+        switch gestures.scroll(at: p, phase: phase, momentum: momentum, dx: dx, dy: dy, timestamp: timestamp, precise: precise, modifiers: LoomView.keyModifiers(modifiers), host: self) {
         case .ignored: return false
         case .consumed: return true
         case let .deliver(d):

@@ -140,7 +140,7 @@ public final class LoomSectionView: NSView {
 
     @discardableResult
     public func handleScrollEvent(_ event: LoomInputEvent) -> Bool {
-        let (consumed, step) = paging.handle(event) { canBeginPaging(towards: $0) }
+        let (consumed, step) = paging.handle(LoomScrollEvent(event)) { canBeginPaging(towards: $0) }
         switch step {
         case .none: break
         case let .begin(delta):

@@ -44,12 +44,12 @@ final class LayerScrollFrameRateTests: XCTestCase {
         return (view, try XCTUnwrap(scroll))
     }
 
-    private func wheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
+    private func wheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> LoomScrollEvent {
         let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: y, wheel2: 0, wheel3: 0))
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
+        return LoomScrollEvent(try XCTUnwrap(NSEvent(cgEvent: cg)))
     }
 
     func testFastRangeOnlyOnHighRefreshScreensOutsideLowPower() {

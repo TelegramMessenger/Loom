@@ -59,7 +59,7 @@ final class ScrollGestureTests: XCTestCase {
     private let inside = CGPoint(x: 130, y: 70)
     private let outside = CGPoint(x: 5, y: 5)
 
-    private func scroll(_ view: LoomView, _ p: CGPoint, _ phase: NSEvent.Phase, momentum: NSEvent.Phase = [], dy: CGFloat = 1, t: TimeInterval = 1) -> Bool {
+    private func scroll(_ view: LoomView, _ p: CGPoint, _ phase: LoomInputPhase, momentum: LoomInputPhase = [], dy: CGFloat = 1, t: TimeInterval = 1) -> Bool {
         view.gestureScroll(at: p, phase: phase, momentum: momentum, dx: 0, dy: dy, timestamp: t)
     }
 

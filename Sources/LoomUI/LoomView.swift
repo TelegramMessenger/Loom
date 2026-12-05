@@ -266,7 +266,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             runtime.root.forEachDescendant(inset)
         }
     }
-    public var shouldScroll: ((LoomInputEvent) -> Bool)?
+    public var shouldScroll: ((PlatformScrollEvent) -> Bool)?
     public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphAttributedText: NSAttributedString?
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphAttributedText != nil }
@@ -274,8 +274,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private var scrollLatched = false
     private weak var latchedStrip: Element?
     private var stripUndecided = false
-    var bufferedStripEvents: [LoomInputEvent] = []
-    var releasedStripEvents: [LoomInputEvent] = []
+    var bufferedStripEvents: [LoomScrollEvent] = []
+    var releasedStripEvents: [LoomScrollEvent] = []
     private weak var stripsChecked: LoomRuntime?
     private var hasStrips = false
     var tooltipNodes: Set<Int32>?
@@ -3046,9 +3046,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         setSlider(e, e.style.minValue + max(0, min(1, 1 - fromTop)) * span)
     }
 
-    private func verticalSliderWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
+    private func verticalSliderWheel(_ event: LoomScrollEvent, at p: CGPoint) -> Bool {
         guard renderer.hasVerticalSlider, let (e, _) = hit(runtime.root, p, { $0.kind == .slider && $0.style.vertical && self.isInteractive($0) }) else { return false }
-        if !e.style.disabled { nudgeVertical(e, by: event.scrollingDeltaY) }
+        if !e.style.disabled { nudgeVertical(e, by: event.deltaY) }
         return true
     }
 
@@ -3066,49 +3066,60 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     public func scrollWheel(with event: NSEvent, scrolling e: Element) {
-        if e.rendered, shouldScroll?(event) ?? true, layerScrollMotion.wheel(event, at: .zero, scrolling: e) { return }
+        if e.rendered, shouldScroll?(event) ?? true, layerScrollMotion.wheel(LoomScrollEvent(event), at: .zero, scrolling: e) { return }
         scrollWheel(with: event)
     }
 
     public func scrollWheel(with event: NSEvent, at p: CGPoint) {
+        scrollWheel(with: LoomScrollEvent(event), at: p)
+    }
+
+    public func scrollWheel(with event: LoomScrollEvent, at p: CGPoint) {
         pendingReveal = nil
         if runtime.hasSwallowsScroll, !paging.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
-        if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.modifierFlags) { return }
+        if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.deltaX, dy: event.deltaY, timestamp: event.timestamp, precise: event.hasPreciseDeltas, modifiers: event.modifiers) { return }
         if handleRevealScrollWheel(event, at: p) { return }
         scrollWheelAfterReveal(event, at: p)
     }
 
-    func scrollWheelAfterReveal(_ event: NSEvent, at p: CGPoint) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.scrollWheel(self, at: p, event: event) }) { return }
+    private func allowsScroll(_ event: LoomScrollEvent) -> Bool {
+        guard let shouldScroll, let platform = event.platformEvent else { return true }
+        return shouldScroll(platform)
+    }
+
+    func scrollWheelAfterReveal(_ event: LoomScrollEvent, at p: CGPoint) {
+        if !plugins.isEmpty, let platform = event.platformEvent, plugins.contains(where: { $0.scrollWheel(self, at: p, event: platform) }) { return }
         if verticalSliderWheel(event, at: p) { return }
         if swipeScrollWheel(event, at: p) { return }
         if pagerScrollWheel(event, at: p) { return }
-        if renderer.segmentsCount > 0, let (e, _) = hit(runtime.root, p, { $0.kind == .segments }), let l = e.renderObject as? SegmentsLayer, l.scrollWheel(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, shift: event.modifierFlags.contains(.shift)) { return }
+        if renderer.segmentsCount > 0, let (e, _) = hit(runtime.root, p, { $0.kind == .segments }), let l = e.renderObject as? SegmentsLayer, l.scrollWheel(deltaX: event.deltaX, deltaY: event.deltaY, shift: event.modifiers.contains(.shift)) { return }
         if let strip = horizontalTarget(event, at: p) {
-            guard shouldScroll?(event) ?? true else { return }
-            let delta = strip.style.stripWheel || event.scrollingDeltaY == 0 ? event.scrollingDeltaX : event.scrollingDeltaY
-            scroll(strip, byX: -(event.hasPreciseScrollingDeltas ? delta : delta * 12))
+            guard allowsScroll(event) else { return }
+            let delta = strip.style.stripWheel || event.deltaY == 0 ? event.deltaX : event.deltaY
+            scroll(strip, byX: -(event.hasPreciseDeltas ? delta : delta * 12))
             return
         }
         if !releasedStripEvents.isEmpty {
             let events = releasedStripEvents
             releasedStripEvents.removeAll()
-            for earlier in events where shouldScroll?(earlier) ?? true { _ = layerScrollMotion.wheel(earlier, at: p, scrolling: nil) }
+            for earlier in events where allowsScroll(earlier) { _ = layerScrollMotion.wheel(earlier, at: p, scrolling: nil) }
         }
-        guard shouldScroll?(event) ?? true else { return }
+        guard allowsScroll(event) else { return }
         if layerScrollMotion.wheel(event, at: p, scrolling: nil) { return }
-        passScrollWheel(event)
+        #if canImport(AppKit)
+        if let native = event.nativeEvent { passScrollWheel(native) }
+        #endif
     }
 
-    func swipeScrollWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
+    func swipeScrollWheel(_ event: LoomScrollEvent, at p: CGPoint) -> Bool {
         switch event.phase {
         case .began:
             swipeDeltaX = 0
             swipeTarget = hit(runtime.root, p, { $0.style.onSwipe != nil })?.0
-            return swipeTarget != nil && event.scrollingDeltaY == 0
+            return swipeTarget != nil && event.deltaY == 0
         case .changed:
             guard swipeTarget != nil else { return false }
-            swipeDeltaX += event.scrollingDeltaX
+            swipeDeltaX += event.deltaX
             return swipeDeltaX != 0
         case .ended:
             guard let e = swipeTarget else { return false }
@@ -4401,7 +4412,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return min(a, offsets.count - 1)
     }
 
-    private func horizontalTarget(_ event: LoomInputEvent, at p: CGPoint) -> Element? {
+    private func horizontalTarget(_ event: LoomScrollEvent, at p: CGPoint) -> Element? {
         let phase = event.phase, momentum = event.momentumPhase
         if phase.contains(.began) || phase.contains(.mayBegin) {
             let continuing = stripUndecided && phase.contains(.began) && !bufferedStripEvents.isEmpty
@@ -4426,10 +4437,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return e
     }
 
-    private func decideStrip(_ event: LoomInputEvent) -> Element? {
+    private func decideStrip(_ event: LoomScrollEvent) -> Element? {
         guard let strip = latchedStrip else { return nil }
         guard stripUndecided else { return strip }
-        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        let dx = event.deltaX, dy = event.deltaY
         guard dx != 0 || dy != 0 else {
             bufferedStripEvents.append(event)
             return strip
@@ -4445,9 +4456,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return strip
     }
 
-    private func stripTakes(_ event: LoomInputEvent, _ strip: Element) -> Element? {
+    private func stripTakes(_ event: LoomScrollEvent, _ strip: Element) -> Element? {
         guard strip.style.stripWheel else { return strip }
-        return abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? strip : nil
+        return abs(event.deltaX) > abs(event.deltaY) ? strip : nil
     }
 
     func horizontalScroll(at p: CGPoint) -> Element? {

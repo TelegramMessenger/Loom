@@ -1,20 +1,7 @@
 import Foundation
 
 package struct ScrollGestureVelocityModel {
-    package struct Phase: OptionSet, Equatable {
-        package let rawValue: UInt
-
-        package init(rawValue: UInt) {
-            self.rawValue = rawValue
-        }
-
-        package static let began = Phase(rawValue: 0x1)
-        package static let stationary = Phase(rawValue: 0x2)
-        package static let changed = Phase(rawValue: 0x4)
-        package static let ended = Phase(rawValue: 0x8)
-        package static let cancelled = Phase(rawValue: 0x10)
-        package static let mayBegin = Phase(rawValue: 0x20)
-    }
+    package typealias Phase = LoomInputPhase
 
     package enum PredominantAxisMode: Int {
         case passthrough = 0

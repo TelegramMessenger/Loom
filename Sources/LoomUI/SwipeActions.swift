@@ -36,7 +36,7 @@ final class LoomSwipeDragSession {
 
 enum LoomRevealWheelGesture {
     case idle
-    case waitingForDirection(began: LoomInputEvent, point: CGPoint)
+    case waitingForDirection(began: LoomScrollEvent, point: CGPoint)
     case tracking(translation: CGFloat, skipsNextChange: Bool)
     case suppressingMomentum
 }
@@ -1636,6 +1636,16 @@ extension LoomView {
     }
 
     public func handleRevealScrollWheel(_ event: NSEvent, at point: CGPoint?) -> Bool {
+        handleRevealScrollWheel(LoomScrollEvent(event), at: point)
+    }
+
+    private func claimRevealScroll(_ event: LoomScrollEvent) {
+        #if canImport(AppKit)
+        if let native = event.nativeEvent { onClaimedRevealScroll?(native) }
+        #endif
+    }
+
+    public func handleRevealScrollWheel(_ event: LoomScrollEvent, at point: CGPoint?) -> Bool {
         let phase = event.phase
         let momentum = event.momentumPhase
         if !momentum.isEmpty {
@@ -1647,7 +1657,7 @@ extension LoomView {
         if phase == .mayBegin {
             return !requiresHorizontalRevealStart && point.flatMap { revealElement(at: $0) } != nil
         }
-        let dy = event.scrollingDeltaY
+        let dy = event.deltaY
         let dx = revealWheelDelta(event)
         if phase == .began {
             if case .tracking = revealWheelGesture { closeReveal() }
@@ -1660,9 +1670,9 @@ extension LoomView {
                 let next = skipsNextChange ? translation : translation + dx
                 revealWheelGesture = .tracking(translation: next, skipsNextChange: false)
                 updateReveal(translation: next)
-                onClaimedRevealScroll?(event)
+                claimRevealScroll(event)
             case .stationary:
-                onClaimedRevealScroll?(event)
+                claimRevealScroll(event)
             case .ended, .cancelled:
                 let delta = !requiresHorizontalRevealStart && phase == .ended ? dx : 0
                 revealWheelGesture = requiresHorizontalRevealStart ? .idle : .suppressingMomentum
@@ -1696,7 +1706,7 @@ extension LoomView {
             let translation = requiresHorizontalRevealStart ? 0 : dx
             revealWheelGesture = .tracking(translation: translation, skipsNextChange: requiresHorizontalRevealStart)
             if !requiresHorizontalRevealStart { updateReveal(translation: translation) }
-            onClaimedRevealScroll?(event)
+            claimRevealScroll(event)
             return true
         }
         if case let .waitingForDirection(began, beganPoint) = revealWheelGesture {
@@ -1707,9 +1717,9 @@ extension LoomView {
         return false
     }
 
-    private func revealWheelDelta(_ event: NSEvent) -> CGFloat {
+    private func revealWheelDelta(_ event: LoomScrollEvent) -> CGFloat {
         let inverted = revealScrollInverted?() ?? LoomNavigationView.isScrollInverted
-        return inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
+        return inverted ? event.deltaX : -event.deltaX
     }
 
     func syncReveal() {

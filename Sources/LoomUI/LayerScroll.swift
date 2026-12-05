@@ -105,9 +105,9 @@ final class LoomLayerScrollMotion {
         return top ? e.style.elastic.top : e.style.elastic.bottom
     }
 
-    func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    func wheel(_ event: LoomScrollEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         if absorbSystemMomentum(event) { return true }
-        let gesture = event.hasPreciseScrollingDeltas && !event.phase.isEmpty
+        let gesture = event.hasPreciseDeltas && !event.phase.isEmpty
         if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
         func step() -> Bool {
             gesture ? gestureStep(event, at: p, scrolling: target) : wheelStep(event, at: p, scrolling: target)
@@ -116,14 +116,14 @@ final class LoomLayerScrollMotion {
         var handled = false
         let clock = view?.frameClock
         let started = clock?.paces == true ? LoomCACurrentMediaTime() : 0
-        LoomFrameCommit.frame(bracket: event.scrollingDeltaY != 0) { handled = step() }
+        LoomFrameCommit.frame(bracket: event.deltaY != 0) { handled = step() }
         if started > 0 { clock?.noteWork(LoomCACurrentMediaTime() - started) }
         return handled
     }
 
-    private func deferredToFrames(_ event: LoomInputEvent) -> Bool {
+    private func deferredToFrames(_ event: LoomScrollEvent) -> Bool {
         guard let view else { return false }
-        let steady = event.phase.isEmpty || event.phase == .changed || (event.phase == .began && event.hasPreciseScrollingDeltas && defersGestureStart)
+        let steady = event.phase.isEmpty || event.phase == .changed || (event.phase == .began && event.hasPreciseDeltas && defersGestureStart)
         return steady && view.canDeferToFrames
     }
 
@@ -131,11 +131,11 @@ final class LoomLayerScrollMotion {
         LoomLayerScrollMotion.holdsGestureRate && framesTicking
     }
 
-    private func wheelStep(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    private func wheelStep(_ event: LoomScrollEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
         latched = target ?? view.layerScrollTarget(at: p)
         guard let e = latched, e.rendered else { return false }
-        let dy = -(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * LoomLayerScrolling.lineScroll)
+        let dy = -(event.hasPreciseDeltas ? event.deltaY : event.deltaY * LoomLayerScrolling.lineScroll)
         lastInput = LoomCACurrentMediaTime()
         if view.canDeferToFrames {
             if let p = pending, p.element === e {
@@ -159,7 +159,7 @@ final class LoomLayerScrollMotion {
         return true
     }
 
-    private func gestureStep(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    private func gestureStep(_ event: LoomScrollEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
         let phase = event.phase
         let bouncing = view.scrollElasticity != .none
@@ -174,7 +174,7 @@ final class LoomLayerScrollMotion {
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
         lastInput = LoomCACurrentMediaTime()
-        let sample = event.loomTrackpadSample
+        let sample = event.trackpadSample
         if phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
             if LoomLayerScrollMotion.holdsGestureRate, view.canDeferToFrames {
