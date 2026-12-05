@@ -1,23 +1,6 @@
-import QuartzCore
+import Foundation
 
 enum LoomResidualCurve {
-    static func progress(_ a: CAAnimation, elapsed: Double, allowsOverdamping: Bool = false) -> Double {
-        let speed = a.speed == 0 ? 1 : Double(a.speed)
-        let t = max(0, elapsed * speed)
-        if let s = a as? CASpringAnimation { return t >= s.duration ? 1 : spring(s, t, allowsOverdamping: allowsOverdamping) }
-        guard let b = a as? CABasicAnimation, b.duration > 0 else { return 1 }
-        let x = min(max(t / b.duration, 0), 1)
-        guard let f = b.timingFunction else { return x }
-        return min(max(timed(x, using: f), 0), 1)
-    }
-
-    static func timed(_ x: Double, using f: CAMediaTimingFunction) -> Double {
-        var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
-        f.getControlPoint(at: 1, values: &c1)
-        f.getControlPoint(at: 2, values: &c2)
-        return bezier(x, Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]))
-    }
-
     static func bezier(_ x: Double, _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> Double {
         guard x > 0 else { return 0 }
         guard x < 1 else { return 1 }
@@ -33,8 +16,8 @@ enum LoomResidualCurve {
         return curve((lo + hi) / 2, y1, y2)
     }
 
-    static func spring(_ s: CASpringAnimation, _ t: Double, allowsOverdamping: Bool = false) -> Double {
-        let m = Double(s.mass), k = Double(s.stiffness), c = Double(s.damping), v0 = Double(s.initialVelocity)
+    static func spring(mass m: Double, stiffness k: Double, damping c: Double, initialVelocity v0: Double,
+                       elapsed t: Double, allowsOverdamping: Bool) -> Double {
         guard m > 0, k > 0 else { return 1 }
         let w0 = (k / m).squareRoot()
         let zeta = c / (2 * (k * m).squareRoot())
@@ -42,7 +25,7 @@ enum LoomResidualCurve {
         if zeta < 1 {
             let wd = w0 * (1 - zeta * zeta).squareRoot()
             x = exp(-zeta * w0 * t) * (cos(wd * t) + (zeta * w0 - v0) / wd * sin(wd * t))
-        } else if zeta > 1, allowsOverdamping, #available(macOS 14.0, iOS 17.0, *), s.allowsOverdamping {
+        } else if zeta > 1, allowsOverdamping {
             let root = (zeta * zeta - 1).squareRoot()
             let fast = -w0 * (zeta + root)
             let slow = -w0 / (zeta + root)

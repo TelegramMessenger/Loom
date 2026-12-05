@@ -15,6 +15,7 @@ public extension TextMeasurer {
 
 public final class LayoutEngine {
     public let measurer: TextMeasurer
+    package var measureHostedMedia: (measure: (Element, CGFloat) -> CGSize?, beginLayout: () -> Void)?
     private var storedMeasureCount = 0
     public private(set) var measureCount: Int {
         get { storedMeasureCount }
@@ -67,6 +68,7 @@ public final class LayoutEngine {
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 
     public func layout(_ root: Element, in size: CGSize) {
+        measureHostedMedia?.beginLayout()
         #if DEBUG
         let measured = measureCount
         let boundaries = root.boundaryCount
@@ -523,8 +525,12 @@ public final class LayoutEngine {
             if let h = e.storedStyle.height, h.isFinite, e.storedStyle.width == nil, inner.height.isFinite { return CGSize(width: inner.height * ratio, height: inner.height) }
             return natural
         case .media:
-            if e.storedStyle.height == nil, let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
-            return .zero
+            guard e.storedStyle.height == nil else { return .zero }
+            if let measureHostedMedia {
+                if place { return .zero }
+                if let measured = measureHostedMedia.measure(e, inner.width) { return measured }
+            }
+            return measurer.measureControl(e, maxWidth: inner.width) ?? .zero
         case .spacer:
             return .zero
         case .divider:

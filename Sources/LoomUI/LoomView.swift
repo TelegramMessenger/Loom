@@ -239,7 +239,13 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var tooltipTags: [Int] = []
     var scrollMotionStep = false
     lazy var attachmentIdle = LoomAttachmentIdle(view: self)
-    var attachmentClock: () -> CFTimeInterval = CACurrentMediaTime
+    var attachmentClock: () -> TimeInterval = LoomFrameClock.now
+    public var scrollPhysics: ((Element, LoomScrollInputKind) -> LoomScrollPhysicsProfile?)? {
+        didSet { scrollRegistryChanged() }
+    }
+    public var scrollGestureShouldBegin: ((LoomScrollGestureContext) -> Bool)?
+    public var scrollDefersToMultiPointerPans = false
+    public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
     var tooltipSyncDue: CFTimeInterval = 0
     var tooltipSyncScheduled = false
     weak var pagerTarget: Element?
@@ -254,10 +260,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var layoutPrefetchContactIsDown = false
     #else
     public var scrollBounces = true
-    public var targetForScrollRelease: ((_ scroll: Element, _ velocityY: CGFloat, _ projectedOffsetY: CGFloat) -> CGFloat?)?
-    public var touchScrollConfiguration: ((Element) -> LoomTouchScrollConfiguration?)? {
-        didSet { refreshIndirectScrollTypes() }
-    }
+    var touchScrollConfigurationStorage: ((Element) -> LoomTouchScrollConfiguration?)?
     public var pagerRequestsMaximumRefreshRate: ((Element) -> Bool)?
     var scrollRefreshRateOverride: Int?
     public var touchPressDelay: TimeInterval = 0.15
@@ -272,8 +275,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var revealPanClaimsDescendants = false
     var touchScrollReleaseVelocityY: CGFloat?
     var touchScrollCancelledByHost = false
-    var touchScrollPanSample: LoomTouchScrollPanSample?
-    var touchScrollPanStart: LoomTouchScrollPanSample?
+    var touchScrollPanSample: LoomScrollDragSample?
+    var touchScrollPanStart: LoomScrollDragSample?
     var touchScrollTranslation: CGPoint = .zero
     var touchRecognizerTranslation: CGPoint = .zero
     var touchScrollHysteresis: CGPoint = .zero
@@ -284,6 +287,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var pendingTouchRevealPan: LoomPendingTouchRevealPan?
     var touchRevealYieldsPan = false
     let scrollPan = LoomScrollPanGestureRecognizer()
+    var steppedScrollPan: UIPanGestureRecognizer?
+    var steppedScrollDispatching = false
+    var legacyTouchRelease: ((Element, LoomTouchReleaseReport) -> Void)?
     var layoutPrefetchContacts: LoomLayoutPrefetchContacts?
     var activeTouch: LoomTouchContact?
     var motionStopTouch: LoomTouchContact?
@@ -774,6 +780,36 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         get { textSystem.measureMedia }
         set {
             textSystem.measureMedia = newValue
+            invalidateMedia { _ in true }
+        }
+    }
+
+    private(set) var measuredMediaBandTrims: (media: LoomBandTrimCache, rows: LoomBandTrimCache)?
+
+    @available(*, deprecated, renamed: "mediaMeasurement")
+    public var mediaMeasureWithBandTrim: LoomNativeControlMeasurementProvider? {
+        get { mediaMeasurement }
+        set { mediaMeasurement = newValue }
+    }
+
+    public var mediaMeasurement: LoomNativeControlMeasurementProvider? {
+        didSet {
+            if let measure = mediaMeasurement {
+                let media = LoomBandTrimCache()
+                let rows = LoomBandTrimCache()
+                measuredMediaBandTrims = (media, rows)
+                layoutEngine.measureHostedMedia = (measure: { element, width in
+                    let result = measure(element, width)
+                    media[element] = result?.bandTrim.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+                    return result?.size
+                }, beginLayout: {
+                    media.recycle()
+                    rows.removeAll()
+                })
+            } else {
+                measuredMediaBandTrims = nil
+                layoutEngine.measureHostedMedia = nil
+            }
             invalidateMedia { _ in true }
         }
     }
@@ -1707,7 +1743,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 runtime.mergeLazyRowRemovals(into: &removed)
             }
         }
-        let anchoredPasses = prepareAnchoredViewportPasses()
+        var shiftingCarousel = false
+        let anchoredPasses = prepareAnchoredViewportPasses {
+            guard !shiftingCarousel else { return }
+            CATransaction.begin()
+            shiftingCarousel = true
+        }
         for scroll in anchoredSlack {
             scroll.keepRetiringEdgeSlack(false)
             scroll.retireEdgeSlack()
@@ -1736,7 +1777,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let crossfades = animation > 0 && tracksListMoveRows && reorder == nil ? listMoveCrossfades(listMoves) : []
         retireListMoveNatives(crossfades)
         let liftsMoves = animation > 0 && !crossfadesListMoves && listMoveBackdrop != nil && !result.lazyRowMoves.isEmpty
-        if liftsMoves { CATransaction.begin() }
+        if liftsMoves, !shiftingCarousel { CATransaction.begin() }
         renderer.slideCurve = curve
         for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), resumeTarget(r)) }
         if force || contentResized || result.needsLayout || insetsChanged || !removed.isEmpty || structural || grew || animation > 0 || curve != nil || !renderer.renderMotion(result.changed, root: runtime.root) {
@@ -1765,6 +1806,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             heldPositionMoved = false
         }
         installAnchoredViewportPasses(anchoredPasses)
+        if shiftingCarousel {
+            CATransaction.commit()
+            if liftsMoves { CATransaction.begin() }
+        }
         if runtime.dropTargets, !dropRegistered { registerDropTypesIfNeeded() }
         if !interactionHidden.isEmpty { applyInteractionHidden() }
         renderer.slideCurve = nil
@@ -5685,8 +5730,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         releaseHeldPositionForNavigation(e)
         let scrollLayer = e.renderObject as? ScrollLayer
         var yields = true
-        if let motion = scrollLayer?.programmaticScroll {
-            yields = motion.viewport?.continuesUnderTouch != true
+        if scrollLayer?.programmaticScroll != nil {
+            yields = programmaticScrollYieldsToTouch(e)
             if yields { cancelScrollAnimation(in: e) }
         }
         var frozen = false

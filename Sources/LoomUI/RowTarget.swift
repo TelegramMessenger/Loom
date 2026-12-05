@@ -18,13 +18,16 @@ public struct LoomRowTarget {
     let key: Value
     let edge: LoomScrollEdge
     let beyondEdge: LoomBeyondEdge
+    let passive: Bool
     let place: (LoomRowPlacementContext) -> LoomRowPlacement
 
     public init(key: Value, edge: LoomScrollEdge, beyondEdge: LoomBeyondEdge = .clamp,
+                passive: Bool = false,
                 place: @escaping (LoomRowPlacementContext) -> LoomRowPlacement) {
         self.key = key
         self.edge = edge
         self.beyondEdge = beyondEdge
+        self.passive = passive
         self.place = place
     }
 }

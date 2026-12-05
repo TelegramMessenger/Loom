@@ -13,16 +13,18 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
     let incomingWindow: LoomCarouselWindow?
     var attachmentReference: CGFloat?
     private let animation: CAPropertyAnimation
-    private let start: CFTimeInterval
+    private let track: LoomMotionTrack?
+    let start: CFTimeInterval
     private var cleanup: (() -> Void)?
     private var completion: ((Bool) -> Void)?
     private var active = true
 
-    init(layer: ScrollLayer, animation: CAPropertyAnimation, initialOffset: CGFloat, initialCorrection: CGFloat, start: CFTimeInterval,
+    init(layer: ScrollLayer, animation: CAPropertyAnimation, track: LoomMotionTrack?, initialOffset: CGFloat, initialCorrection: CGFloat, start: CFTimeInterval,
          cleanup: @escaping () -> Void, completion: ((Bool) -> Void)?,
          viewport: LoomViewportMotion? = nil, strips: [LoomCarouselStrip] = [], incomingWindow: LoomCarouselWindow? = nil) {
         self.layer = layer
         self.animation = animation
+        self.track = track
         self.initialOffset = initialOffset
         self.initialCorrection = initialCorrection
         self.viewport = viewport
@@ -35,12 +37,13 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
 
     func endTime(on layer: CALayer) -> CFTimeInterval {
         let begin = layer.animation(forKey: Self.key)?.beginTime ?? layer.convertTime(start, from: nil)
-        return begin + animation.duration / Double(animation.speed)
+        return begin + (track?.duration ?? animation.duration / Double(animation.speed))
     }
 
     func attachmentAnimation(keyPath: String, from: CGFloat, to: CGFloat) -> CAPropertyAnimation? {
         guard initialCorrection != 0 else { return nil }
-        return LoomViewportCurve.project(animation, keyPath: keyPath, correction: initialCorrection, from: from, to: to)
+        if let track { return track.animation(keyPath: keyPath, from: from, to: to) }
+        return LoomViewportCAAnimation.project(animation, keyPath: keyPath, correction: initialCorrection, from: from, to: to)
     }
 
     func correction(on layer: CALayer) -> CGFloat {
@@ -67,36 +70,12 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
 
     func attachmentSampler(on layer: CALayer) -> (begin: CFTimeInterval, end: CFTimeInterval, value: (CFTimeInterval) -> CGFloat)? {
         let begin = (viewport != nil ? layer.animation(forKey: Self.key)?.beginTime : nil) ?? layer.convertTime(start, from: nil)
-        let speed = animation.speed == 0 ? 1 : Double(animation.speed)
-        let duration = animation.duration / speed
-        guard duration > 0 else { return nil }
-        func position(_ value: Any?) -> CGFloat { (value as? NSValue)?.pointValue.y ?? 0 }
-        if let basic = animation as? CABasicAnimation {
-            let from = position(basic.fromValue), to = position(basic.toValue)
-            let anchored = viewport != nil
-            return (begin, begin + duration, { time in
-                from + (to - from) * CGFloat(LoomResidualCurve.progress(basic, elapsed: time - begin, allowsOverdamping: anchored))
-            })
+        if let track {
+            guard let local = track.starting(at: begin) else { return nil }
+            let correction = initialCorrection
+            return (local.begin, local.end, { correction * (1 - local.sample($0)) })
         }
-        if let keyframes = animation as? CAKeyframeAnimation, let values = keyframes.values, values.count > 1 {
-            let offsets = values.map(position)
-            let times = keyframes.keyTimes?.map(\.doubleValue) ?? offsets.indices.map { Double($0) / Double(offsets.count - 1) }
-            guard times.count >= offsets.count else { return nil }
-            let anchored = viewport != nil
-            return (begin, begin + duration, { time in
-                var fraction = min(1, max(0, (time - begin) / duration))
-                if anchored, let timing = keyframes.timingFunction { fraction = LoomResidualCurve.timed(fraction, using: timing) }
-                let index = times.prefix(offsets.count).lastIndex { $0 <= fraction } ?? 0
-                guard index + 1 < offsets.count, keyframes.calculationMode != .discrete,
-                      times[index + 1] > times[index] else { return offsets[index] }
-                var progress = (fraction - times[index]) / (times[index + 1] - times[index])
-                if anchored, let timings = keyframes.timingFunctions, timings.indices.contains(index) {
-                    progress = LoomResidualCurve.timed(progress, using: timings[index])
-                }
-                return offsets[index] + (offsets[index + 1] - offsets[index]) * CGFloat(progress)
-            })
-        }
-        return nil
+        return LoomViewportCAAnimation.sampler(animation, begin: begin, anchored: viewport != nil)
     }
 
     func replaceMirror(_ previous: CALayer?, with mirror: CALayer?) {
@@ -116,22 +95,11 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
         guard layer.indicatorScrollable else { return }
         let initial = layer.knobRect(offset: initialOffset, contentSize: layer.lastContentSize).midY
         let settled = layer.indicator.position.y
-        let factor = (initial - settled) / initialCorrection
-        func mapped(_ value: Any?) -> NSValue? {
-            guard let point = (value as? NSValue)?.pointValue else { return nil }
-            return NSValue(point: CGPoint(x: 0, y: point.y * factor))
-        }
-        if let basic = animation.copy() as? CABasicAnimation {
-            basic.fromValue = mapped(basic.fromValue)
-            basic.toValue = mapped(basic.toValue)
-            basic.byValue = mapped(basic.byValue)
-            add(to: layer.indicator, reportsCompletion: false, using: basic)
-        } else if let keyframes = animation.copy() as? CAKeyframeAnimation,
-                  let values = keyframes.values {
-            let positions = values.compactMap(mapped)
-            guard positions.count == values.count else { return }
-            keyframes.values = positions
-            add(to: layer.indicator, reportsCompletion: false, using: keyframes)
+        let delta = initial - settled
+        let indicator = track?.animation(keyPath: "position", from: delta, to: 0)
+            ?? LoomViewportCAAnimation.scaledPosition(animation, by: delta / initialCorrection)
+        if let indicator {
+            add(to: layer.indicator, reportsCompletion: false, using: indicator)
         }
     }
 
@@ -177,24 +145,7 @@ final class LoomProgrammaticScroll: NSObject, CAAnimationDelegate {
 
 extension LoomView {
     func programmaticScrollYieldsToTouch(_ scroll: Element) -> Bool {
-        (scroll.renderObject as? ScrollLayer)?.programmaticScroll?.viewport?.continuesUnderTouch != true
-    }
-
-    public func scroll(_ scroll: Element, toOffset offset: CGFloat, positionAnimation: (CGFloat) -> CAAnimation,
-                       completion: ((Bool) -> Void)? = nil) {
-        guard offset.isFinite, scroll.kind == .scroll, scroll.rendered, let layer = scroll.renderObject as? ScrollLayer else {
-            completion?(false)
-            return
-        }
-        let from = programmaticScrollOrigin(scroll, layer)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        prepareProgrammaticScroll(scroll, layer)
-        let target = min(max(0, offset), scroll.maxScrollOffset)
-        layer.extendTrail(from, target, until: .infinity)
-        commitProgrammaticDestination(offset, for: scroll)
-        playProgrammaticScroll(scroll, on: layer, from: from, positionAnimation: positionAnimation, completion: completion)
+        (scroll.renderObject as? ScrollLayer)?.programmaticScroll?.viewport?.continuesUnderUserScroll != true
     }
 
     public func cancelScrollAnimation(in scroll: Element) {
@@ -257,8 +208,16 @@ extension LoomView {
             completion?(scroll.renderObject as? ScrollLayer === layer)
             return
         }
-        let supplied = positionAnimation(correction)
-        guard let animation = supplied.copy() as? CAPropertyAnimation,
+        let track: LoomMotionTrack?
+        let supplied: CAAnimation?
+        if let viewport, viewport.curve.coreAnimationFactory == nil {
+            track = viewport.track(startingAt: start ?? CACurrentMediaTime())
+            supplied = track?.animation(keyPath: "position", from: correction, to: 0)
+        } else {
+            track = nil
+            supplied = positionAnimation(correction)
+        }
+        guard let animation = supplied?.copy() as? CAPropertyAnimation,
               animation is CABasicAnimation || animation is CAKeyframeAnimation,
               animation.duration.isFinite, animation.duration > 0,
               animation.speed.isFinite, animation.speed > 0 else {
@@ -279,8 +238,8 @@ extension LoomView {
         let installsViewportTrack = viewport != nil
         activeProgrammaticScrolls += 1
         if installsViewportTrack { renderer.activeAttachmentPassTracks += 1 }
-        let motion = LoomProgrammaticScroll(layer: layer, animation: animation, initialOffset: offset,
-                                           initialCorrection: correction, start: start ?? CACurrentMediaTime(),
+        let motion = LoomProgrammaticScroll(layer: layer, animation: animation, track: track, initialOffset: offset,
+                                           initialCorrection: correction, start: track?.begin ?? start ?? CACurrentMediaTime(),
                                            cleanup: { [weak self, weak layer] in
             if let self {
                 self.activeProgrammaticScrolls -= 1

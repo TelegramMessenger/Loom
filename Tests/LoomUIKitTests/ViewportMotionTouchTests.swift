@@ -53,7 +53,7 @@ struct ViewportLeafFixture {
 
     static func motion(continues: Bool = true, carousel: LoomCarouselPolicy? = nil) -> LoomViewportMotion {
         .init(curve: .curve(.init(kind: .timing("linear"), duration: 1, delay: 0)), duration: 1,
-              keepsPlayingThroughUpdates: true, continuesUnderTouch: continues, carousel: carousel)
+              keepsPlayingThroughUpdates: true, continuesUnderUserScroll: continues, carousel: carousel)
     }
 
     func jump(_ key: Int, continues: Bool = true, carousel: LoomCarouselPolicy? = nil) {

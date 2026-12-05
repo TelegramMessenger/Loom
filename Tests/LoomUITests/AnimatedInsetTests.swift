@@ -119,20 +119,11 @@ final class AnimatedInsetTests: XCTestCase {
         XCTAssertTrue(try f.viewportLayer().content.animationKeys()?.isEmpty ?? true)
     }
 
-    func testSpringMotionAnimationFieldsAsSupplied() throws {
+    func testNeutralSpringMotionAnimationFieldsAsSupplied() throws {
         let f = try AnchoredListFixture()
-        let motion = LoomViewportMotion(curve: .animation { correction in
-            let spring = CASpringAnimation(keyPath: "position")
-            spring.mass = 3
-            spring.damping = 32
-            spring.stiffness = 611
-            spring.initialVelocity = 0.2
-            spring.duration = 1.6
-            spring.speed = 2.5
-            spring.fromValue = NSValue(point: CGPoint(x: 0, y: correction))
-            spring.toValue = NSValue(point: .zero)
-            return spring
-        }, duration: 0.64)
+        let curve = LoomCurve(kind: .spring(mass: 3, stiffness: 611, damping: 32, springDuration: 1.6),
+                              duration: 0.64, delay: 0, initialVelocity: 0.2)
+        let motion = LoomViewportMotion(curve: .curve(curve), duration: 0.64)
         f.view.applyAnchored(in: f.scroll, anchor: .edge(.bottom), insets: .init(top: 0, bottom: 44), motion: motion) {}
         let installed = try XCTUnwrap(try f.viewportLayer().content.animation(forKey: LoomProgrammaticScroll.key) as? CASpringAnimation)
         XCTAssertEqual(installed.mass, 3)
@@ -141,5 +132,10 @@ final class AnimatedInsetTests: XCTestCase {
         XCTAssertEqual(installed.initialVelocity, 0.2)
         XCTAssertEqual(installed.duration, 1.6)
         XCTAssertEqual(installed.speed, 2.5)
+        let layer = try f.viewportLayer()
+        let running = try XCTUnwrap(layer.programmaticScroll)
+        let samples = try XCTUnwrap(running.attachmentSampler(on: layer.content))
+        let track = try XCTUnwrap(LoomMotionTrack(curve: curve))
+        XCTAssertEqual(samples.value(samples.begin + 0.1), running.initialCorrection * (1 - track.sample(0.1)), accuracy: 0.00001)
     }
 }

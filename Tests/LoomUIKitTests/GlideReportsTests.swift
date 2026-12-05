@@ -159,8 +159,8 @@ final class GlideReportsTests: XCTestCase {
         let (view, scroll, motion) = (fixture.view, fixture.scroll, fixture.motion)
         let now = 100.0
         motion.glide.now = { now }
-        var paths: [LoomGlidePlanPath?] = []
-        view.onGlidePlanChanged = { _, path in paths.append(path) }
+        var paths: [LoomGlidePlanReport?] = []
+        view.onScrollGlidePlanChanged = { _, path in paths.append(path) }
         view.scroll(scroll, toOffset: scroll.maxScrollOffset - 120, animated: false)
         XCTAssertTrue(fixture.pan(.began, at: now, velocity: -1700))
         XCTAssertTrue(fixture.pan(.ended, at: now, velocity: -1700))
@@ -170,7 +170,7 @@ final class GlideReportsTests: XCTestCase {
         let path = try XCTUnwrap(paths.first ?? nil)
         let arrival = try XCTUnwrap(path.edgeArrival)
         XCTAssertEqual(path.kind, .release)
-        XCTAssertEqual(arrival.time, sample.time - now, accuracy: 1e-9)
+        XCTAssertEqual(arrival.time, sample.time, accuracy: 1e-9)
         XCTAssertEqual(arrival.velocity, sample.velocity * 1000, accuracy: 1e-9)
         motion.glide.now = { plan.finish + 0.01 }
         XCTAssertTrue(motion.tickGlide())
@@ -259,8 +259,8 @@ final class GlideReportsTests: XCTestCase {
         let (view, scroll, motion) = (fixture.view, fixture.scroll, fixture.motion)
         var now = 100.0
         motion.glide.now = { now }
-        var paths: [LoomGlidePlanPath?] = []
-        view.onGlidePlanChanged = { _, path in paths.append(path) }
+        var paths: [LoomGlidePlanReport?] = []
+        view.onScrollGlidePlanChanged = { _, path in paths.append(path) }
         view.scroll(scroll, toOffset: scroll.maxScrollOffset - 300, animated: false)
         XCTAssertTrue(fixture.pan(.began, at: now, velocity: -1900))
         XCTAssertTrue(fixture.pan(.ended, at: now, velocity: -1900))

@@ -19,11 +19,13 @@ final class AttachmentFixture {
     private let leafStore = Leaves()
     var leaves: [Leaf] { leafStore.values }
 
-    init(host: Int = 4, last: Int = 34, bottom: Bool = false, trim: Bool = false, second: Bool = false,
+    init(host: Int = 4, last: Int = 34, bottom: Bool = false, trim: Bool = false, trimEdge: String? = nil,
+         rowTrims: [Int: Int]? = nil, second: Bool = false,
          native: Bool = false, idle: String = "nil", initial: CGFloat = 0, insetTop: CGFloat = 12,
          insetBottom: CGFloat = 17) throws {
         let content = native ? #"Media("leaf").frame(height: 24)"# : ##"Rect().fill("#224466").frame(height: 24).onTap { emit("picked") }"##
         let edge = bottom ? "bottom" : "top"
+        let trimArgument = trimEdge.map { ", trimEdge: .\($0)" } ?? ""
         let secondAttachment = second ? """
         if item.host {
             Rect().fill("#6688aa").frame(height: 24).attach(id: 2, through: item.last, edge: .bottom, idle: ["group": "long", "delay": 2.0])
@@ -37,7 +39,7 @@ final class AttachmentFixture {
                     ZStack {
                         Rect().fill("#eeeeee").frame(height: 40).fillWidth()
                         if item.host {
-                            \(content).attach(id: 1, through: item.last, edge: .\(edge), trimsBand: \(trim), idle: \(idle))
+                            \(content).attach(id: 1, through: item.last, edge: .\(edge), trimsBand: \(trim)\(trimArgument), idle: \(idle))
                         }
                         \(secondAttachment)
                     }.fillWidth().bandTrim(item.trim)
@@ -57,7 +59,7 @@ final class AttachmentFixture {
                 return leaf
             }
         }
-        view.runtime.set("items", Self.rows(host: host, last: last))
+        view.runtime.set("items", Self.rows(host: host, last: last, rowTrims: rowTrims))
         view.setScrollInsets(top: insetTop, bottom: insetBottom)
         view.updateNow()
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
@@ -67,8 +69,9 @@ final class AttachmentFixture {
         if initial != 0 { place(initial) }
     }
 
-    static func rows(host: Int, last: Int, ids: [Int] = Array(0..<80)) -> Value {
-        .list(ids.map { .record(["id": .int($0), "host": .bool($0 == host), "last": .int(last), "trim": .int($0 == last ? 16 : 0)]) })
+    static func rows(host: Int, last: Int, ids: [Int] = Array(0..<80), rowTrims: [Int: Int]? = nil) -> Value {
+        let trims = rowTrims ?? [last: 16]
+        return .list(ids.map { .record(["id": .int($0), "host": .bool($0 == host), "last": .int(last), "trim": .int(trims[$0] ?? 0)]) })
     }
 
     func place(_ offset: CGFloat) {
@@ -119,6 +122,98 @@ final class RunAttachmentTests: XCTestCase {
         plain.place(525)
         trimmed.place(525)
         XCTAssertEqual(try plain.placement().position.y - trimmed.placement().position.y, 16, accuracy: 0.5)
+    }
+
+    func testTopTrimUsesAnUprightEdgeAcrossMembers() throws {
+        let fixture = try AttachmentFixture(last: 12, trim: true, trimEdge: "top", rowTrims: [4: 80, 5: 7, 12: 16])
+        XCTAssertEqual(try fixture.placement().position.y, 219, accuracy: 0.5)
+        fixture.place(525)
+        XCTAssertEqual(try fixture.placement().position.y, 508, accuracy: 0.5)
+    }
+
+    func testLegacyBandTrimFramesAreUnchanged() throws {
+        let untrimmed = try AttachmentFixture(last: 12)
+        let legacy = try AttachmentFixture(last: 12, trim: true)
+        let bottom = try AttachmentFixture(last: 12, trimEdge: "bottom")
+        for (fixture, expected) in [(untrimmed, CGFloat(508)), (legacy, 492), (bottom, 492)] {
+            fixture.place(525)
+            let layer = try fixture.placement()
+            XCTAssertEqual(layer.frame.minY, expected, accuracy: 0.5)
+            XCTAssertTrue(layer.animationKeys()?.isEmpty ?? true)
+        }
+    }
+
+    func testMeasuredMediaSuppliesHeightAndBandTrimInTheSameLayout() throws {
+        let fixture = try measuredAttachmentFixture()
+        let view = fixture.view
+        var height: CGFloat = 60
+        var trim: CGFloat? = 13
+        view.mediaMeasureWithBandTrim = { element, width in
+            guard element.style.image == "row2" else { return nil }
+            return .init(size: CGSize(width: width / 2, height: height), bandTrim: width == 280 ? trim : 30)
+        }
+        func assertLayout(height: CGFloat, trim: CGFloat) throws {
+            let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            XCTAssertEqual(list.rowHeightList[2], height)
+            let placement = try XCTUnwrap(fixture.layer.attachments[.string("band")])
+            XCTAssertEqual(placement.position.y, list.rowOffsets[2] + trim, accuracy: 0.5)
+        }
+        try assertLayout(height: 60, trim: 13)
+
+        height = 71
+        trim = 21
+        view.invalidateMedia { $0 == "row2" }
+        try assertLayout(height: 71, trim: 21)
+
+        trim = 0
+        view.invalidateMedia { $0 == "row2" }
+        try assertLayout(height: 71, trim: 0)
+
+        trim = .infinity
+        view.invalidateMedia { $0 == "row2" }
+        try assertLayout(height: 71, trim: 4)
+
+        view.mediaMeasureWithBandTrim = nil
+        try assertLayout(height: 40, trim: 4)
+    }
+
+    func testLegacyMediaMeasurementAndAttachmentFramesAreUnchanged() throws {
+        let fixture = try measuredAttachmentFixture()
+        let view = fixture.view
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let placement = try XCTUnwrap(fixture.layer.attachments[.string("band")])
+        let leaf = try XCTUnwrap(view.element(id: "row2"))
+        let native = try XCTUnwrap(view.nativeView(for: leaf))
+        XCTAssertEqual(Array(list.rowHeightList.prefix(5)), [40, 40, 40, 40, 40])
+        XCTAssertEqual(native.frame, CGRect(x: 0, y: 80, width: 280, height: 40))
+        XCTAssertEqual(placement.frame.minY, 84, accuracy: 0.5)
+        XCTAssertTrue(placement.animationKeys()?.isEmpty ?? true)
+    }
+
+    private func measuredAttachmentFixture() throws -> (view: LoomView, layer: ScrollLayer) {
+        let source = """
+        meta structuralAnimation = 0
+        state rows = [0, 1, 2, 3, 4, 5, 6]
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row {
+                    ZStack(alignment: .topLeading) {
+                        Media("row\\(row)").id("row\\(row)")
+                        if row == 2 {
+                            Rect().frame(width: 24, height: 24).attach(id: "band", through: 4, edge: .top, floating: false, trimsBand: true, trimEdge: .top)
+                        }
+                    }.fillWidth().bandTrim(row == 2 ? 4 : 0)
+                }
+            }
+        }.fillHeight().id("scroll")
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 280, height: 240),
+                            media: { _, _ in AttachmentFixture.Leaf() }, rendersInitially: false)
+        view.mediaFollowsScroll = true
+        view.mediaMeasure = { _, width in CGSize(width: width, height: 40) }
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.element(id: "scroll"))
+        return (view, try XCTUnwrap(scroll.renderObject as? ScrollLayer))
     }
 
     func testOverlappingRunsOnTwoEdges() throws {
@@ -233,7 +328,7 @@ final class RunAttachmentTests: XCTestCase {
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
 
-        let motion = LoomViewportMotion(curve: .animation { correction in
+        let motion = LoomViewportMotion(curve: .coreAnimation { correction in
             XCTAssertNotNil(CATransaction.completionBlock())
             let animation = CABasicAnimation(keyPath: "position")
             animation.fromValue = NSValue(point: CGPoint(x: 0, y: correction))
@@ -366,6 +461,7 @@ final class RunAttachmentTests: XCTestCase {
         let entry = try XCTUnwrap(entries.first)
         XCTAssertTrue(entry.signature.contains(".attach(joint:"))
         XCTAssertTrue(entry.signature.contains(".attach(id:through:"))
+        XCTAssertTrue(entry.signature.contains("trimEdge:"))
     }
 
     private static let stickyGoldenAtC6f207d = """

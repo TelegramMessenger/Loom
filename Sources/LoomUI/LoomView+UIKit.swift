@@ -74,7 +74,7 @@ final class LoomLayoutPrefetchContacts: UIGestureRecognizer {
 }
 
 struct LoomIndirectScrollPan {
-    let policy: LoomTouchIndirectInputPolicy
+    let policy: LoomScrollPhysicsProfile.IndirectCatch
     private(set) var forcedBaseline: CGPoint?
 
     mutating func forceBegin(from state: UIGestureRecognizer.State, translation: CGPoint) -> Bool {
@@ -116,25 +116,24 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
     var hasInstalledIndirectScrollTypes: Bool { originalScrollTypes != nil }
 
     override var allowedScrollTypesMask: UIScrollTypeMask {
-        get { originalScrollTypes != nil ? .all : super.allowedScrollTypesMask }
+        get { super.allowedScrollTypesMask }
         set {
             if originalScrollTypes != nil { originalScrollTypes = newValue }
             else { super.allowedScrollTypesMask = newValue }
         }
     }
 
-    func synchronizeIndirectScrollTypes(_ enabled: Bool) {
-        if enabled {
-            guard originalScrollTypes == nil else { return }
-            originalScrollTypes = super.allowedScrollTypesMask
-            super.allowedScrollTypesMask = .all
+    func synchronizeIndirectScrollTypes(_ installed: UIScrollTypeMask) {
+        if !installed.isEmpty {
+            if originalScrollTypes == nil { originalScrollTypes = super.allowedScrollTypesMask }
+            if super.allowedScrollTypesMask != installed { super.allowedScrollTypesMask = installed }
         } else if let originalScrollTypes {
             super.allowedScrollTypesMask = originalScrollTypes
             self.originalScrollTypes = nil
         }
     }
 
-    func receiveIndirectScroll(in scroll: Element, policy: LoomTouchIndirectInputPolicy, catchMotion: () -> Bool) {
+    func receiveIndirectScroll(in scroll: Element, policy: LoomScrollPhysicsProfile.IndirectCatch, catchMotion: () -> Bool) {
         guard state == .possible, indirectPan == nil, sampledTouch == nil else { return }
         indirectScroll = scroll
         indirectPan = LoomIndirectScrollPan(policy: policy)
@@ -157,12 +156,11 @@ class LoomScrollPanGestureRecognizer: UIPanGestureRecognizer {
             let origin = touch.location(in: view)
             sampledTouch = touch
             revealTouchDown = (origin, touch.timestamp)
-            if view.revealPanClaimsDescendants || view.touchScrollConfiguration != nil {
+            if view.revealPanClaimsDescendants || view.hasTouchScrollProfiles {
                 recordedOrigin = origin
             }
-            if let configuration = view.touchScrollConfiguration,
-               let scroll = view.layerScrollTarget(at: origin, bouncing: view.scrollBounces),
-               configuration(scroll)?.picksTouchMoveVelocity == true {
+            if view.hasTouchScrollProfiles, let scroll = view.layerScrollTarget(at: origin, bouncing: view.scrollBounces),
+               let profile = view.scrollPhysicsProfile(for: scroll, input: .touch), profile.releaseVelocitySource != .gesture {
                 touchVelocity = LoomTouchPanVelocity(at: origin, time: event.timestamp)
             }
             if !event.buttonMask.contains(.secondary) {
@@ -463,7 +461,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             finishPhysicalTouchTracking()
         } else {
             backingPropertiesChanged()
-            if touchScrollConfiguration != nil { refreshIndirectScrollTypes() }
+            if hasTouchScrollProfiles { refreshIndirectScrollTypes() }
         }
         windowChanged()
         refreshHiddenInHierarchy()
@@ -530,10 +528,10 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         guard activeTouch == nil, motionStopTouch == nil, !scrollPan.swallowed(touch) else { return }
         let coasting = isCoasting
         stopMomentum()
-        if let touchScrollConfiguration {
+        if hasTouchScrollProfiles {
             let held = layerScroll?.glide.plan?.touchFlight != nil ? layerScroll?.glide.element : nil
             if let scroll = held ?? layerScrollTarget(at: touch.location(in: self), bouncing: scrollBounces),
-               touchScrollConfiguration(scroll) != nil {
+               scrollPhysicsProfile(for: scroll, input: .touch) != nil {
                 layerScrollMotion.beginTouchTracking(scroll, at: touch.timestamp)
                 touchScrollTrackingElement = scroll
             }
@@ -544,7 +542,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             if layerScroll?.glide.plan?.touchFlight != nil || (programmaticCatch != nil && programmaticCatch === touchScrollTrackingElement) {
                 touchScrollBrakedElement = held
             }
-            if let motion = layerScroll, motion.glide.owned { motion.catchTouchGlide(reason: "touch") }
+            if let motion = layerScroll, motion.glide.owned { motion.catchScrollGlide(reason: "touch", input: .touch) }
             motionStopTouch = touch
             touchPressBegan(pointerEvent(.leftMouseDown, touch, modifiers: modifiers), catchingMomentum: true)
             touchScroll(touch, phase: .mayBegin, scrolling: held)
@@ -558,9 +556,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     func scrollForTouchDownCatch(at point: CGPoint) -> Element? {
         guard layerScroll?.glide.owned == true || activeProgrammaticScrolls > 0,
-              let configure = touchScrollConfiguration,
-              let scroll = layerScrollTarget(at: point, bouncing: scrollBounces),
-              configure(scroll)?.catchesMotionOnTouchDown == true else { return nil }
+              hasTouchScrollProfiles, let scroll = layerScrollTarget(at: point, bouncing: scrollBounces),
+              scrollPhysicsProfile(for: scroll, input: .touch)?.catchesOnContact == true else { return nil }
         if layerScroll?.glide.owned == true, layerScroll?.glide.element === scroll { return scroll }
         guard programmaticScrollYieldsToTouch(scroll) else { return nil }
         return (scroll.renderObject as? ScrollLayer)?.programmaticScroll == nil ? nil : scroll
@@ -575,7 +572,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         touchScrollTrackingElement = scroll
         touchScrollBrakedElement = scroll
         if motion.glide.owned, motion.glide.element === scroll {
-            motion.catchTouchGlide(reason: "touch-down", at: touch.timestamp, usingPresentation: true)
+            motion.catchScrollGlide(reason: "touch-down", input: .touch, at: touch.timestamp, usingPresentation: true)
         }
         if programmaticScrollYieldsToTouch(scroll) { cancelScrollAnimation(in: scroll) }
         touchPressBegan(pointerEvent(.leftMouseDown, touch, modifiers: modifiers), catchingMomentum: true)
@@ -730,8 +727,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func touchScroll(_ touch: LoomTouchContact, phase: LoomInputEvent.Phase, scrolling target: Element?) {
         let event = LoomInputEvent(type: .scrollWheel, locationInWindow: touch.location(in: nil), timestamp: ProcessInfo.processInfo.systemUptime, window: window, phase: phase)
-        if let scroll = touchScrollBrakedElement {
-            let sample = LoomTouchScrollPanSample(translation: .zero, velocity: .zero, time: touch.timestamp)
+        if let scroll = touchScrollBrakedElement, let samplePhase = phase.scrollDragPhase {
+            let sample = LoomScrollDragSample(translation: .zero, velocity: .zero, time: touch.timestamp, phase: samplePhase)
             touchScrollPanSample = sample
             defer { touchScrollPanSample = nil }
             _ = layerScroll?.wheel(event, at: touch.location(in: self), scrolling: scroll)
@@ -908,20 +905,23 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     private func usesTouchScroll(at p: CGPoint) -> Bool {
-        touchScrollConfiguration(at: p) != nil
+        guard hasTouchScrollProfiles, let target = layerScrollTarget(at: p, bouncing: scrollBounces) else { return false }
+        return scrollPhysicsProfile(for: target, input: .touch) != nil
     }
 
-    private func touchScrollConfiguration(at p: CGPoint) -> LoomTouchScrollConfiguration? {
-        guard let configuration = touchScrollConfiguration, let target = layerScrollTarget(at: p, bouncing: scrollBounces) else { return nil }
-        return configuration(target)
+    var hasTouchScrollProfiles: Bool { scrollPhysics != nil || touchScrollConfiguration != nil }
+
+    private func usesBlendedRevealVelocity(at p: CGPoint) -> Bool {
+        guard hasTouchScrollProfiles, let target = layerScrollTarget(at: p, bouncing: scrollBounces),
+              let profile = scrollPhysicsProfile(for: target, input: .touch) else { return false }
+        return profile.usesLastMovesVelocityForReveal ?? (profile.releaseVelocitySource != .gesture)
     }
 
     private func scrollPanBegins(at p: CGPoint, vertically: Bool, horizontally: Bool) -> Bool {
         if runtime.scrollHandlers, scrollHandler(at: p) != nil { return true }
         if runtime.hasSwallowsScroll, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return true }
         if vertically, layerScrollTarget(at: p) != nil { return true }
-        if vertically, let touchScrollConfiguration, let target = layerScrollTarget(at: p, bouncing: scrollBounces),
-           touchScrollConfiguration(target) != nil { return true }
+        if vertically, usesTouchScroll(at: p) { return true }
         guard horizontally else { return false }
         return horizontalScroll(at: p) != nil || revealElement(at: p) != nil
             || hit(runtime.root, p, { $0.style.onSwipe != nil || ($0.kind == .hscroll && $0.style.pager) }) != nil
@@ -929,9 +929,15 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            if pan === steppedScrollPan {
+                let location = pan.location(in: self)
+                guard let scroll = layerScrollTarget(at: location), handlesSteppedScroll(in: scroll) else { return false }
+                return allowsUIKitScrollPan(pan, input: .wheel, target: scroll)
+            }
             if tracksPointer(pan) { return false }
             if pan === scrollPan {
-                let takes = scrollPanArbitrates(pan) ?? (scrollPan.indirectPan != nil || takesPan(pan))
+                let allowed = scrollPan.indirectPan != nil || allowsUIKitScrollPan(pan)
+                let takes = allowed && (scrollPanArbitrates(pan) ?? (scrollPan.indirectPan != nil || takesPan(pan)))
                 if !takes { releaseHeldPress() }
                 return takes
             }
@@ -941,37 +947,74 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        gestureRecognizer !== scrollPan || !nativeTracksDrag(from: touch.view, at: touch.location(in: nil))
+        gestureRecognizer !== steppedScrollPan && (gestureRecognizer !== scrollPan || !nativeTracksDrag(from: touch.view, at: touch.location(in: nil)))
     }
 
-    private var hasIndirectScrollInput: Bool {
-        guard let touchScrollConfiguration else { return false }
-        return renderer.scrolls.values.contains { $0.kind == .scroll && touchScrollConfiguration($0)?.indirectInput != nil }
+    private func handlesSteppedScroll(in scroll: Element) -> Bool {
+        scrollPhysics?(scroll, .wheel) != nil
     }
 
     func refreshIndirectScrollTypes() {
-        if #available(iOS 13.4, *) { scrollPan.synchronizeIndirectScrollTypes(hasIndirectScrollInput) }
+        guard #available(iOS 13.4, *) else { return }
+        let scrolls = renderer.scrolls.values.filter { $0.kind == .scroll }
+        let legacyWheel = scrolls.contains {
+            touchScrollConfiguration?($0)?.indirectInput != nil && !handlesSteppedScroll(in: $0)
+        }
+        let precise = scrolls.contains { scrollPhysicsProfile(for: $0, input: .precisePointer) != nil }
+        let stepped = scrolls.contains { handlesSteppedScroll(in: $0) }
+        scrollPan.synchronizeIndirectScrollTypes(legacyWheel ? .all : precise ? .continuous : [])
+        if stepped, steppedScrollPan == nil {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(pannedSteppedScroll(_:)))
+            pan.allowedScrollTypesMask = .discrete
+            pan.delegate = self
+            addGestureRecognizer(pan)
+            steppedScrollPan = pan
+        } else if !stepped, let pan = steppedScrollPan {
+            steppedScrollPan = nil
+            removeGestureRecognizer(pan)
+        }
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === scrollPan && other === steppedScrollPan && scrollPan.allowedScrollTypesMask == .all
     }
 
     @available(iOS 13.4, *)
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        if gestureRecognizer === steppedScrollPan {
+            guard event.type == .scroll,
+                  let scroll = layerScrollTarget(at: gestureRecognizer.location(in: self), bouncing: scrollBounces) else { return false }
+            return handlesSteppedScroll(in: scroll)
+        }
         guard gestureRecognizer === scrollPan, event.type == .scroll, scrollPan.state == .possible else { return true }
         let location = scrollPan.location(in: self)
         guard let scroll = layerScrollTarget(at: location, bouncing: scrollBounces),
-              let configuration = touchScrollConfiguration?(scroll), let policy = configuration.indirectInput else { return false }
-        scrollPan.receiveIndirectScroll(in: scroll, policy: policy) { [self] in
+              let profile = scrollPhysicsProfile(for: scroll, input: .precisePointer),
+              allowsUIKitScrollPan(scrollPan, input: .precisePointer, target: scroll) else { return false }
+        scrollPan.receiveIndirectScroll(in: scroll, policy: profile.indirectCatch) { [self] in
             let catchesGlide = layerScroll?.glide.owned == true && layerScroll?.glide.element === scroll
             let catchesNavigation = (scroll.renderObject as? ScrollLayer)?.programmaticScroll != nil
                 && programmaticScrollYieldsToTouch(scroll)
             guard catchesGlide || catchesNavigation else { return false }
             if catchesGlide {
-                if configuration.accumulatesFlickStreak { layerScroll?.beginTouchTracking(scroll, at: event.timestamp) }
-                layerScroll?.catchTouchGlide(reason: "indirect-catch", at: event.timestamp, usingPresentation: true)
+                if profile.flickStreak { layerScroll?.beginTouchTracking(scroll, at: event.timestamp) }
+                layerScroll?.catchScrollGlide(reason: "indirect-catch", input: .precisePointer, at: event.timestamp, usingPresentation: true)
             }
             if catchesNavigation { cancelScrollAnimation(in: scroll) }
             return true
         }
         return true
+    }
+
+    @objc private func pannedSteppedScroll(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .began || pan.state == .changed else { return }
+        let delta = pan.translation(in: self)
+        pan.setTranslation(.zero, in: self)
+        let event = LoomInputEvent(type: .scrollWheel, locationInWindow: pan.location(in: nil), timestamp: LoomFrameClock.now(),
+                                   window: window, scrollingDeltaX: delta.x, scrollingDeltaY: delta.y)
+        steppedScrollDispatching = true
+        defer { steppedScrollDispatching = false }
+        scrollWheel(with: event, at: pan.location(in: self))
     }
 
     func nativeTracksDrag(from hit: UIView?, at location: CGPoint) -> Bool {
@@ -1007,7 +1050,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             return
         }
         let translation = pan.translation(in: self)
-        let touchVelocity = touchScrollConfiguration.map { _ in pan.velocity(in: self) }
+        let touchVelocity = hasTouchScrollProfiles ? pan.velocity(in: self) : nil
         let recognizer = pan as? LoomScrollPanGestureRecognizer
         let pagerOrigin = recognizer?.touchOrigin
         let recordedOrigin = phase == .began ? pagerOrigin : nil
@@ -1027,7 +1070,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             let itemList = isItemListReveal(row)
             let smallStart = max(abs(initialTravel.x), abs(initialTravel.y)) <= Self.longPressSlop
             let blendedEdge = !itemList && smallStart && recordedOrigin != nil && !revealPanClaimsDescendants
-                && touchScrollConfiguration(at: origin)?.usesScrollViewVelocityBlend == true
+                && usesBlendedRevealVelocity(at: origin)
                 && (options["edge"]?.asDouble ?? 0) > 0
             if (itemList || blendedEdge),
                !runtime.scrollHandlers || scrollHandler(at: origin) == nil,
@@ -1079,7 +1122,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         let feedsLayerScroll = layerScroll?.tracking == true
         touchScrollReleaseVelocityY = phase == .ended ? -pan.velocity(in: self).y : nil
         let time = touchVelocity == nil ? ProcessInfo.processInfo.systemUptime : layerScroll?.glide.now?() ?? ProcessInfo.processInfo.systemUptime
-        if let touchVelocity {
+        if let touchVelocity, let samplePhase = phase.scrollDragPhase {
             if phase == .began {
                 touchRecognizerTranslation = .zero
                 touchScrollTranslation = CGPoint(x: initialTravel.x - translation.x, y: initialTravel.y - translation.y)
@@ -1091,9 +1134,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
             touchRecognizerTranslation.x += translation.x
             touchRecognizerTranslation.y += translation.y
             let travel = CGPoint(x: touchScrollTranslation.x - touchScrollHysteresis.x, y: touchScrollTranslation.y - touchScrollHysteresis.y)
-            let sampled = phase == .ended && touchVelocity == .zero ? nil : recognizer?.sampledVelocity
-            let sample = LoomTouchScrollPanSample(translation: travel, velocity: touchVelocity, time: time,
-                                                 scrollViewVelocity: sampled, recognizerTranslation: touchRecognizerTranslation)
+            let sample = LoomScrollDragSample(translation: travel, velocity: touchVelocity, time: time, phase: samplePhase,
+                                             lastMovesVelocity: recognizer?.sampledVelocity, gestureTranslation: touchRecognizerTranslation)
             touchScrollPanSample = sample
             if phase == .began { touchScrollPanStart = sample }
         }
@@ -1121,6 +1163,7 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
 
     private func panIndirectScroll(_ pan: UIPanGestureRecognizer, input: LoomIndirectScrollPan, in scroll: Element) {
         let phase = pan.state.loomPhase
+        guard let samplePhase = phase.scrollDragPhase else { return }
         if phase == .began {
             touchScrollCancelledByHost = false
             stopMomentum()
@@ -1132,8 +1175,8 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         if phase == .changed, input.skipsChange(translation: translation, velocity: velocity.y) { return }
         let time = layerScroll?.glide.now?() ?? ProcessInfo.processInfo.systemUptime
         let travel = input.travel(translation: translation)
-        let sample = LoomTouchScrollPanSample(translation: travel, velocity: velocity, time: time,
-                                              recognizerTranslation: travel, indirectInput: input.policy)
+        let sample = LoomScrollDragSample(translation: travel, velocity: velocity, time: time, phase: samplePhase,
+                                         input: .precisePointer, gestureTranslation: travel)
         touchScrollPanSample = sample
         touchScrollPanOwnsScroll = false
         if phase == .began { touchScrollPanStart = sample }

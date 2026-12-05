@@ -372,47 +372,31 @@ struct LoomGlidePlan {
     }
 }
 
-public struct LoomGlidePath {
-    public let times: [CFTimeInterval]
-    public let offsets: [CGFloat]
-    public let content: CALayer
-}
-
-public struct LoomGlidePlanPath {
-    public enum Kind: Equatable {
-        case release, retarget, brake
-    }
-
-    public let id: UInt64
-    public let kind: Kind
-    public let times: [CFTimeInterval]
-    public let offsets: [CGFloat]
-    public let content: CALayer
-    public let edgeArrival: LoomGlideEdgeArrival?
-}
-
 final class LoomGlidePlanPublication {
     let id: UInt64
-    let kind: LoomGlidePlanPath.Kind
+    let kind: LoomGlidePlanReport.Kind
     let plan: LoomGlidePlan?
     let start: CFTimeInterval
     let offset: CGFloat
     let content: CALayer
     private let localStart: CFTimeInterval
     private let localRate: CFTimeInterval
+    private let brakeSamples: (times: [TimeInterval], offsets: [CGFloat])?
 
-    init(id: UInt64, kind: LoomGlidePlanPath.Kind, plan: LoomGlidePlan?, start: CFTimeInterval, offset: CGFloat, content: CALayer) {
+    init(id: UInt64, kind: LoomGlidePlanReport.Kind, plan: LoomGlidePlan?, start: TimeInterval, offset: CGFloat,
+         content: CALayer, brakeSamples: (times: [TimeInterval], offsets: [CGFloat])?) {
         self.id = id
         self.kind = kind
         self.plan = plan
         self.start = start
         self.offset = offset
         self.content = content
+        self.brakeSamples = brakeSamples
         localStart = content.convertTime(start, from: nil)
         localRate = content.convertTime(start + 1, from: nil) - localStart
     }
 
-    lazy var path: LoomGlidePlanPath = {
+    private lazy var samples: (times: [TimeInterval], offsets: [CGFloat], arrival: LoomGlideEdgeArrival?) = {
         #if DEBUG
         let signpost = LoomSignposts.begin("Loom.glide.plan.publish", count: plan?.touchFlight?.samples.count ?? 0)
         #endif
@@ -422,9 +406,18 @@ final class LoomGlidePlanPublication {
         #endif
         samples.offsets[0] = offset
         let arrival = plan?.edgeArrival(publishedAt: start, from: offset, bakedTimes: samples.times, bakedOffsets: samples.offsets)
-        return LoomGlidePlanPath(id: id, kind: kind, times: samples.times.map { localStart + ($0 - start) * localRate },
-                                 offsets: samples.offsets, content: content, edgeArrival: arrival)
+        return (samples.times, samples.offsets, arrival)
     }()
+
+    lazy var report: LoomGlidePlanReport = {
+        let arrival = samples.arrival.map { LoomGlideEdgeArrival(time: start + $0.time, velocity: $0.velocity) }
+        return LoomGlidePlanReport(id: id, kind: kind, times: brakeSamples?.times ?? samples.times,
+                                   offsets: brakeSamples?.offsets ?? samples.offsets, edgeArrival: arrival)
+    }()
+
+    lazy var path = LoomGlidePlanPath(id: id, kind: .init(kind),
+                                     times: samples.times.map { localStart + ($0 - start) * localRate },
+                                     offsets: samples.offsets, content: content, edgeArrival: samples.arrival)
 }
 
 struct LoomTrackingBlend {
@@ -593,7 +586,9 @@ final class LoomLayerGlide {
     var settingModel = false
     var based = false
     var plan: LoomGlidePlan?
-    var pendingPlanKind: LoomGlidePlanPath.Kind?
+    var pendingPlanKind: LoomGlidePlanReport.Kind?
+    var onPlanReportChanged: ((Element, LoomGlidePlanReport?) -> Void)?
+    var onApplePlanChanged: ((Element, LoomGlidePlanPath?) -> Void)?
     private var lastPlanID: UInt64 = 0
     var base: CGFloat = 0
     var lastModel: CGFloat = 0
@@ -664,13 +659,15 @@ extension LoomLayerScrollMotion {
         }
     }
 
-    private func publishGlidePlan(_ kind: LoomGlidePlanPath.Kind, plan: LoomGlidePlan?, on e: Element, layer: ScrollLayer,
-                                  at time: CFTimeInterval, from offset: CGFloat) {
+    private func publishGlidePlan(_ kind: LoomGlidePlanReport.Kind, plan: LoomGlidePlan?, on e: Element, layer: ScrollLayer,
+                                  at time: CFTimeInterval, from offset: CGFloat,
+                                  brakeSamples: (times: [TimeInterval], offsets: [CGFloat])? = nil) {
         let publication = LoomGlidePlanPublication(id: glide.nextPlanID(), kind: kind, plan: plan, start: time,
-                                                   offset: offset, content: layer.content)
+                                                   offset: offset, content: layer.content, brakeSamples: brakeSamples)
         layer.glidePlanPublication = publication
         if let view, view.reportsGlidePlansOnly { view.onGlidePath?(e) }
-        if let onGlidePlanChanged { onGlidePlanChanged(e, publication.path) }
+        glide.onApplePlanChanged?(e, publication.path)
+        glide.onPlanReportChanged?(e, publication.report)
     }
 
     private func publishPendingGlidePlan(on e: Element, layer: ScrollLayer, at time: CFTimeInterval) {
@@ -1021,7 +1018,7 @@ extension LoomLayerScrollMotion {
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else {
             element?.keepRetiringEdgeSlack(false)
             element?.retireEdgeSlack()
-            if let element { onGlidePlanChanged?(element, nil) }
+            if let element { notifyGlidePlanEnded(element) }
             return
         }
         let s = state(e)
@@ -1030,6 +1027,7 @@ extension LoomLayerScrollMotion {
         let braking = stop.map { $0 > now + 1e-6 } ?? false
         let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? steppedOffset ?? e.scrollOffset.y
         let presented = usingPresentation && glide.now == nil && layer.glideTrack != nil ? layer.presentedGlideOffset : nil
+        var brakeSamples: (times: [TimeInterval], offsets: [CGFloat])?
         if e.hasEdgeExtensions { e.keepRetiringEdgeSlack(true) }
         LoomFrameCommit.frame(bracket: true) {
             layer.dropGlide()
@@ -1046,6 +1044,7 @@ extension LoomLayerScrollMotion {
                 let times = samples.times.map { layer.content.convertTime($0, from: nil) }
                 var offsets = samples.offsets.map { $0 + adjustment }
                 offsets[offsets.count - 1] = settledOffset
+                brakeSamples = (samples.times, offsets)
                 let brake = LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y,
                                            interpolates: brakePlan.frames.interpolates)
                 layer.issueGlide(brake, maximumRate: brakeRate)
@@ -1065,9 +1064,9 @@ extension LoomLayerScrollMotion {
         latched = nil
         e.keepRetiringEdgeSlack(false)
         e.retireEdgeSlack()
-        publishGlidePlan(.brake, plan: nil, on: e, layer: layer, at: now, from: e.scrollOffset.y)
+        publishGlidePlan(.brake, plan: nil, on: e, layer: layer, at: now, from: e.scrollOffset.y, brakeSamples: brakeSamples)
         endLive(s, e)
-        onGlidePlanChanged?(e, nil)
+        notifyGlidePlanEnded(e)
         if e.overscrollY != 0, !touching, !startPhysicsGlide(e, velocity: 0) {
             place(e, e.clampToDeclaredEdges(e.scrollOffset.y), force: true)
         }
@@ -1094,7 +1093,12 @@ extension LoomLayerScrollMotion {
             }
         }
         endLive(s, e)
-        onGlidePlanChanged?(e, nil)
+        notifyGlidePlanEnded(e)
+    }
+
+    private func notifyGlidePlanEnded(_ element: Element) {
+        glide.onApplePlanChanged?(element, nil)
+        glide.onPlanReportChanged?(element, nil)
     }
 
     func resetGlide(_ e: Element) {
@@ -1115,19 +1119,6 @@ extension LoomView {
     public static var glideActive: Bool { LoomTraceClock.glideActive }
     public static var glideAnimationKey: String { LoomLayerScrolling.glideKey }
 
-    public func glidePlan(of e: Element) -> LoomGlidePlanPath? {
-        (e.renderObject as? ScrollLayer)?.glidePlanPublication?.path
-    }
-
-    public func glidePath(of e: Element) -> LoomGlidePath? {
-        guard let layer = e.renderObject as? ScrollLayer else { return nil }
-        if let track = layer.glideTrack, !track.times.isEmpty {
-            let base = track.position - layer.glideLead
-            return LoomGlidePath(times: track.times, offsets: track.times.map { track.offset(at: $0) + base }, content: layer.content)
-        }
-        guard let blend = layer.trackingBlend, layer.content.convertTime(CACurrentMediaTime(), from: nil) < blend.end else { return nil }
-        return LoomGlidePath(times: [blend.begin, blend.end], offsets: [-layer.glideLead - blend.from, -layer.glideLead], content: layer.content)
-    }
     public var glideIssues: Int { layerScroll?.glide.issues ?? 0 }
     public var glideShifted: CGFloat { layerScroll?.glide.shifted ?? 0 }
 }

@@ -29,6 +29,7 @@ extension LoomCurve {
             s.mass = CGFloat(mass)
             s.stiffness = CGFloat(stiffness)
             s.damping = CGFloat(damping)
+            if initialVelocity != 0 { s.initialVelocity = CGFloat(initialVelocity) }
             if springDuration > 0 {
                 s.duration = springDuration
                 s.speed = Float(springDuration / duration)

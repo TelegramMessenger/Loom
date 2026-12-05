@@ -6,6 +6,15 @@ extension LoomLayerScrollMotion {
         let momentum = event.momentumPhase
         guard event.phase.isEmpty, !momentum.isEmpty else { return false }
         if glide.plan?.touchFlight != nil { return true }
+        if momentum.contains(.began), tracking, let e = latched ?? trackpadElement, e.rendered,
+           let profile = view?.scrollPhysicsProfile(for: e, input: .precisePointer) {
+            let state = state(e)
+            if state.input == .precisePointer, let sample = state.pointerDriver?.sample(at: event.timestamp, phase: .ended) {
+                state.pointerDriver = nil
+                driveProfiledDrag(e, state, sample: sample, profile: profile)
+                return true
+            }
+        }
         if LoomLayerScrolling.logsMomentum {
             NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.scrollingDeltaY), momentum.rawValue, glide.owned ? 1 : 0)
         }
@@ -108,10 +117,24 @@ extension LoomLayerScrollMotion {
         guard let lift = trackpad?.lift() else { return }
         move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)), timestamp: time)
         let seed = CGFloat(lift.velocity)
+        let inputVelocity = onScrollRelease.map { _ in CGFloat(-(trackpad?.monitor.velocityY ?? 0)) }
         let outOfBounds = e.overscrollY != 0
-        if seed != 0 || outOfBounds || ended, startPhysicsGlide(e, velocity: seed, completedRelease: ended) { return }
+        let started = (seed != 0 || outOfBounds || ended) && startPhysicsGlide(e, velocity: seed, completedRelease: ended)
+        if ended, let onScrollRelease, let inputVelocity {
+            onScrollRelease(e, LoomScrollReleaseReport(input: s.input, inputVelocity: inputVelocity, usedVelocity: started ? seed : 0,
+                                                      decelerates: started && seed != 0, velocityScale: 1, streak: 0))
+        }
+        if started { return }
         if outOfBounds { place(e, e.clampToDeclaredEdges(e.scrollOffset.y), force: true) }
         scheduleLiveEnd(s, e)
+    }
+
+    private func releaseTargetPlan(_ e: Element, _ layer: ScrollLayer, at time: TimeInterval, from offset: CGFloat, seed: CGFloat) -> LoomGlidePlan? {
+        guard let view, let resolveTarget = view.targetForScrollRelease else { return nil }
+        let velocity = view.backendReleaseVelocity ?? seed
+        let projected = glidePlan(e, layer, at: time, from: offset, velocity: velocity)
+        guard let target = resolveTarget(e, velocity, projected.rest), target.isFinite else { return nil }
+        return projected.settling(at: target)
     }
 
     @discardableResult
@@ -172,5 +195,200 @@ extension LoomLayerScrollMotion {
         LoomFrameCommit.frame(bracket: true) { _ = tickGlide() }
         startFrames()
         return true
+    }
+
+    func beginTouchTracking(_ e: Element, at time: TimeInterval) {
+        state(e).touchDriver.contact(at: time)
+    }
+
+    func endTouchTracking(_ e: Element) {
+        state(e).touchDriver.endContact()
+    }
+
+    func catchScrollGlide(reason: String, input: LoomScrollInputKind, at time: TimeInterval? = nil,
+                          usingPresentation: Bool = false, usesSampleTime: Bool = false) {
+        guard glide.owned else { return }
+        guard let view, let scroll = glide.element, let layer = (scroll.renderObject as? ScrollLayer)?.content,
+              glide.continuesStepping == nil, let profile = view.scrollPhysicsProfile(for: scroll, input: input),
+              profile.catchStop == .nextFrame, profile.catchFlight == .anyBackendTrack || glide.plan?.touchFlight != nil else {
+            stopGlide(touching: true, reason: reason, at: time, usingPresentation: usingPresentation)
+            return
+        }
+        let contact = (usesSampleTime ? time : nil) ?? glide.now?() ?? LoomFrameClock.now()
+        let now = layer.convertTime(contact, from: nil)
+        var target: TimeInterval?
+        var period: TimeInterval?
+        if glide.now == nil, let clock = view.frameClock, clock.frameTarget > 0, clock.framePeriod > 0 {
+            let localTarget = layer.convertTime(clock.frameTarget, from: nil)
+            target = localTarget
+            period = localTarget - layer.convertTime(clock.frameTarget - clock.framePeriod, from: nil)
+        }
+        let stop = LoomTouchScrollDriver.brakeTime(now: now, target: target, period: period, displayRate: view.scrollDisplayRate)
+        let brakeUntil = layer.convertTime(stop, to: nil)
+        stopGlide(touching: true, reason: reason, at: contact, usingPresentation: usingPresentation,
+                  brakeUntil: brakeUntil.isFinite ? brakeUntil : nil)
+    }
+
+    private func dragEdges(_ e: Element) -> LoomTouchScrollDriver.Edges {
+        .init(offset: e.scrollOffset.y, min: e.extendedEdgeOffset(top: true), max: e.extendedEdgeOffset(top: false),
+              height: e.frame.height, minOpen: e.edgeOpen(top: true), maxOpen: e.edgeOpen(top: false),
+              bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false))
+    }
+
+    func driveProfiledDrag(_ e: Element, _ state: State, sample: LoomScrollDragSample, profile: LoomScrollPhysicsProfile) {
+        guard let view else { return }
+        let phase = sample.phase
+        if phase == .contact || phase == .began || state.touchDriver.drag == nil {
+            latched = e
+            trackpad = nil
+            trackpadElement = nil
+            trackpadDirty = false
+            if let layer = e.renderObject as? ScrollLayer, layer.hasResiduals || layer.revealFrom != nil {
+                view.scrollByUser(e, by: 0, maximumRate: profile.prefersMaximumRefreshRate ? view.backendMaximumScrollRate : nil)
+            }
+            state.touchDriver.begin(sample, edges: dragEdges(e), profile: profile)
+        }
+        if phase == .began {
+            if profile.catchStop == .nextFrame { (e.renderObject as? ScrollLayer)?.dropGlide() }
+            view.cancelScrollDragPress()
+            setTracking(true, e, state)
+        }
+        if phase == .began || phase == .changed,
+           let offset = state.touchDriver.move(sample, edges: dragEdges(e), profile: profile) {
+            move(e, to: offset, timestamp: sample.time)
+        }
+        if phase == .ended || phase == .cancelled {
+            let outcome = state.touchDriver.lift(sample, profile: profile)
+            setTracking(false, e, state)
+            if onScrollRelease != nil || legacyReleaseObserver != nil {
+                let report = LoomScrollReleaseReport(input: sample.input, inputVelocity: -sample.velocity.y,
+                                                     usedVelocity: outcome.velocityY * 1000, decelerates: outcome != .stop,
+                                                     velocityScale: outcome.velocityScale, streak: state.touchDriver.release.streakCount)
+                onScrollRelease?(e, report)
+                legacyReleaseObserver?(e, report)
+            }
+            releaseProfiledDrag(e, state, profile: profile, input: sample.input, outcome: outcome,
+                                completed: phase == .ended, replayTime: sample.usesSampleTime ? sample.time : nil)
+        }
+    }
+
+    func noteTouchGlideProgress(_ e: Element, plan: LoomGlidePlan, at time: CFTimeInterval) {
+        if plan.touchFlight != nil, plan.isBouncing(at: time) || time >= plan.finish {
+            state(e).touchDriver.resetStreak()
+        }
+    }
+
+    func refreshTouchGlideEdges(_ e: Element, at time: CFTimeInterval) {
+        guard let plan = glide.plan, plan.touchFlight != nil else { return }
+        let top = bounces(e, top: true), bottom = bounces(e, top: false)
+        #if DEBUG
+        let signpost = top != plan.bounceTop || bottom != plan.bounceBottom
+            ? LoomSignposts.begin("Loom.glide.plan.retarget", count: plan.touchFlight?.samples.count ?? 0) : nil
+        #endif
+        let refreshed = plan.replacingTouchEdges(at: time, top: top, bottom: bottom)
+        #if DEBUG
+        signpost?.end(count: refreshed?.touchFlight?.samples.count ?? 0)
+        #endif
+        guard let refreshed else { return }
+        glide.plan = refreshed
+        glide.noteRetarget()
+        glide.issued = false
+        glide.reason = "touch-edge"
+    }
+
+    private func releaseProfiledDrag(_ e: Element, _ state: State, profile: LoomScrollPhysicsProfile, input: LoomScrollInputKind,
+                              outcome: LoomTouchReleaseDecision.Outcome, completed: Bool, replayTime: CFTimeInterval?) {
+        guard let view, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else {
+            scheduleLiveEnd(state, e)
+            return
+        }
+        let velocity = outcome.velocityY
+        let scale = outcome.velocityScale
+        let time = replayTime ?? glide.now?() ?? CACurrentMediaTime()
+        let rate = profile.rate
+        let maximumRate = profile.prefersMaximumRefreshRate ? view.backendMaximumScrollRate : nil
+        let offset = e.scrollOffset.y
+        let minY = e.extendedEdgeOffset(top: true), maxY = e.extendedEdgeOffset(top: false)
+        let minOpen = e.edgeOpen(top: true), maxOpen = e.edgeOpen(top: false)
+        let bounceTop = bounces(e, top: true), bounceBottom = bounces(e, top: false)
+        #if DEBUG
+        let signpost = LoomSignposts.begin("Loom.glide.plan", work: completed ? 1 : 0)
+        #endif
+        let frames = profiledFlightFrames(at: time, profile: profile, view: view)
+        var plan = LoomGlidePlan(at: time, from: offset, touchVelocity: velocity, rate: rate, vScale: scale,
+                                 maxY: maxY, clipHeight: e.frame.height, bounceTop: bounceTop, bounceBottom: bounceBottom,
+                                 scale: layer.contentsScale, frames: frames, minOpen: minOpen, maxOpen: maxOpen, minY: minY)
+        if completed, let resolveTarget = view.targetForScrollRelease {
+            let projection = LoomTouchProjection.target(offset: offset, velocity: velocity, lnRate: log(rate), vScale: scale)
+            let projected = e.clampToDeclaredEdges(projection)
+            if let target = resolveTarget(e, velocity * 1000, projected), target.isFinite, e.rendered {
+                let clamped = e.clampToDeclaredEdges(target)
+                if outcome == .stop {
+                    let settled = e.clampToDeclaredEdges(offset)
+                    let edge: CGFloat? = offset != settled ? settled : nil
+                    let interiorRetarget = target == clamped && clamped != edge
+                    if edge == nil || interiorRetarget {
+                        plan = plan.settling(at: clamped, animatedTouchScroll: true)
+                    }
+                } else if abs(clamped - projected) > 0.5 {
+                    plan = plan.settling(at: clamped)
+                }
+            }
+        }
+        #if DEBUG
+        signpost?.end(count: 1, work: plan.touchFlight?.samples.count ?? 0)
+        #endif
+        if !e.rendered || e.renderObject as? ScrollLayer !== layer {
+            scheduleLiveEnd(state, e)
+            return
+        }
+        if plan.touchFlight?.target == nil,
+           let offset = state.touchDriver.probe(edges: dragEdges(e), velocity: velocity, scale: scale,
+                                                profile: profile, displayRate: view.scrollDisplayRate) {
+            move(e, to: offset)
+            scheduleLiveEnd(state, e)
+            return
+        }
+        let continuesStepping: (() -> Bool)? = profile.releaseDrive == .perFrame ? { [weak view, weak e] in
+            guard let view, let e else { return false }
+            return view.scrollPhysicsProfile(for: e, input: input)?.releaseDrive == .perFrame
+        } : nil
+        if !startGlide(plan, for: e, on: layer, continuesStepping: continuesStepping, maximumRefreshRate: maximumRate) {
+            move(e, to: plan.rest)
+            state.touchDriver.resetStreak()
+            scheduleLiveEnd(state, e)
+        }
+    }
+
+    private func profiledFlightFrames(at time: TimeInterval, profile: LoomScrollPhysicsProfile, view: LoomView) -> LoomGlideFrames {
+        if let period = profile.samplePeriod {
+            return LoomGlideFrames(phase: time, period: period, interpolates: true, releaseRelative: true)
+        }
+        if glide.now != nil, let period = profile.replaySamplePeriod {
+            return LoomGlideFrames(phase: time, period: period)
+        }
+        let target = view.frameClock?.frameTarget ?? 0
+        let phase = profile.flightFramePhase == .displayTarget && glide.now == nil && target > 0 ? target : time
+        let rate: Double
+        switch profile.flightFrameCadence {
+        case .interpolated(let rate) where (1...1000).contains(rate):
+            return LoomGlideFrames(phase: phase, period: 1 / rate, interpolates: true)
+        case .nativeDisplay:
+            rate = Double(LoomFrameClock.screenRate(of: view.window) ?? LoomFrameClock.mainScreenRate ?? 60)
+        default:
+            rate = Double(view.scrollDisplayRate)
+        }
+        return LoomGlideFrames(phase: phase, period: 1 / max(1, rate))
+    }
+}
+
+extension LoomInputEvent.Phase {
+    var scrollDragPhase: LoomScrollDragSample.Phase? {
+        if contains(.cancelled) { return .cancelled }
+        if contains(.ended) { return .ended }
+        if contains(.began) { return .began }
+        if contains(.mayBegin) { return .contact }
+        if contains(.changed) { return .changed }
+        return nil
     }
 }

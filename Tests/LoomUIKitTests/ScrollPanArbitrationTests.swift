@@ -111,6 +111,33 @@ final class ScrollPanArbitrationTests: XCTestCase {
     }
 
     @MainActor
+    func testNeutralArbitrationUsesPanSamplesAndDefersToCompetingPan() throws {
+        let host = try LoomHost(Self.document)
+        let view = host.view
+        let scroll = try XCTUnwrap(view.element(id: "list"))
+        let pan = ScriptedTouchCountPan()
+        view.addGestureRecognizer(pan)
+        view.addGestureRecognizer(twoTouchPan())
+        XCTAssertNil(view.scrollGestureShouldBegin)
+        XCTAssertFalse(view.scrollDefersToMultiPointerPans)
+        view.scrollGestureShouldBegin = { context in
+            XCTAssertTrue(context.scroll === scroll)
+            XCTAssertEqual(context.input, .touch)
+            XCTAssertEqual(context.location, CGPoint(x: 150, y: 100))
+            XCTAssertEqual(context.translation, pan.travel)
+            XCTAssertEqual(context.pointerCount, pan.touchCount)
+            return true
+        }
+        view.scrollDefersToMultiPointerPans = true
+        XCTAssertTrue(view.allowsUIKitScrollPan(pan))
+        pan.touchCount = 2
+        XCTAssertFalse(view.allowsUIKitScrollPan(pan))
+        view.scrollDefersToMultiPointerPans = false
+        view.scrollGestureShouldBegin = { _ in false }
+        XCTAssertFalse(view.allowsUIKitScrollPan(pan))
+    }
+
+    @MainActor
     func testCatchingTouchNeverReachesHostedNativeRecognizer() throws {
         let native = UIView()
         let tap = UITapGestureRecognizer()
@@ -152,6 +179,18 @@ final class ScrollPanArbitrationTests: XCTestCase {
         XCTAssertEqual(catches, [point])
         XCTAssertEqual(tap.state, .possible)
         XCTAssertEqual(longPress.state, .possible)
+    }
+
+    @MainActor
+    func testHostedControlKeepsTouchTargetWithUndelayedTouchEnd() throws {
+        let control = UIButton(type: .system)
+        let host = try hostWithNativeView(control)
+        let view = host.view
+        view.scrollPanGestureRecognizer.delaysTouchesEnded = false
+        let hit = view.hitTest(CGPoint(x: 150, y: 100), with: TouchEvent())
+        XCTAssertTrue(hit === control || hit?.isDescendant(of: control) == true)
+        XCTAssertFalse(view.scrollPan.delaysTouchesEnded)
+        XCTAssertTrue(view.scrollPan.view === view)
     }
 
     @MainActor

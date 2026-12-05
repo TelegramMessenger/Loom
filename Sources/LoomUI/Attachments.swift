@@ -127,8 +127,22 @@ extension LoomView {
         let estimate = list.rowHeightEstimate
         let runs = runtime.attachmentRuns(in: list)
         let ordered = (list.layoutParent?.style.spacing ?? 0) >= 0
+        let trims = measuredMediaBandTrims
         func bottom(of index: Int) -> CGFloat {
             offsets[index] + (LayoutEngine.measured(heights[index]) ? heights[index] : estimate)
+        }
+        func trim(_ index: Int) -> CGFloat {
+            if let trims, let row = list.lazyRows?[index] {
+                let measured: CGFloat
+                if let cached = trims.rows[row] {
+                    measured = cached
+                } else {
+                    measured = trims.media.measuredTrim(in: row) ?? -1
+                    trims.rows[row] = measured
+                }
+                if measured >= 0 { return measured }
+            }
+            return metadata[index]?.bandTrim ?? 0
         }
         var first = 0
         if ordered {
@@ -146,23 +160,31 @@ extension LoomView {
         var bands: [AttachmentBand] = []
         for run in runs.dropFirst(first) {
             guard offsets.indices.contains(run.host), offsets.indices.contains(run.last) else { continue }
-            let top = offsets[run.host]
+            let members = run.host...run.last
+            let top = !ordered && run.spec.trimEdge == .top
+                ? members.lazy.map { offsets[$0] }.min() ?? offsets[run.host] : offsets[run.host]
             if top > window.upperBound {
                 if ordered { break }
                 continue
             }
-            let far = ordered ? bottom(of: run.last) : (run.host...run.last).lazy.map(bottom).max() ?? top
+            let far = ordered ? bottom(of: run.last) : members.lazy.map(bottom).max() ?? top
             guard far >= window.lowerBound else { continue }
+            var bandTop = top
             var bandBottom = far
-            if run.spec.trimsBand {
-                bandBottom = bottom(of: run.last) - (metadata[run.last]?.bandTrim ?? 0)
+            switch run.spec.trimEdge {
+            case .none:
+                break
+            case .top:
+                bandTop = LoomAttachmentSolve.trimmedTop(offsets: offsets, members: members, ordered: ordered, trim: trim)
+            case .bottom:
+                bandBottom = bottom(of: run.last) - trim(run.last)
                 for index in (run.host..<run.last).reversed() {
                     let edge = bottom(of: index)
                     if ordered, edge <= bandBottom { break }
-                    bandBottom = max(bandBottom, edge - (metadata[index]?.bandTrim ?? 0))
+                    bandBottom = max(bandBottom, edge - trim(index))
                 }
             }
-            bands.append(AttachmentBand(host: run.host, spec: run.spec, top: top, bottom: bandBottom))
+            bands.append(AttachmentBand(host: run.host, spec: run.spec, top: bandTop, bottom: bandBottom))
         }
         return bands
     }

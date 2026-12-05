@@ -276,9 +276,7 @@ final class Renderer {
     weak var selectionHolder: Element?
     private var cullBudget = 0
     var scrolls: [ObjectIdentifier: Element] = [:]
-    #if os(iOS)
     private var scrollsChanged = false
-    #endif
     var attachmentsActive = false
     var attachmentScrolls: Set<ObjectIdentifier> = []
     var activeAttachmentPassTracks = 0
@@ -539,24 +537,18 @@ final class Renderer {
     func setScroll(_ id: ObjectIdentifier, _ e: Element?) {
         var all: [ObjectIdentifier: Element] = [:]
         swap(&all, &scrolls)
-        #if os(iOS)
         let previous: Element?
         if let e { previous = all.updateValue(e, forKey: id) }
         else { previous = all.removeValue(forKey: id) }
         if previous !== e { scrollsChanged = true }
-        #else
-        all[id] = e
-        #endif
         swap(&all, &scrolls)
     }
 
-    #if os(iOS)
-    private func refreshIndirectScrollTypesIfNeeded() {
+    private func notifyScrollRegistryChanged() {
         guard scrollsChanged else { return }
         scrollsChanged = false
-        (hostView as? LoomView)?.refreshIndirectScrollTypes()
+        (hostView as? LoomView)?.scrollRegistryChanged()
     }
-    #endif
 
     private func takePooled(_ id: ObjectIdentifier) -> LoomLayer? {
         var all: [ObjectIdentifier: [LoomLayer]] = [:]
@@ -1644,9 +1636,7 @@ final class Renderer {
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
         if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
-        #if os(iOS)
-        refreshIndirectScrollTypesIfNeeded()
-        #endif
+        notifyScrollRegistryChanged()
     }
 
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
@@ -1812,9 +1802,7 @@ final class Renderer {
         if !revealShifts.isEmpty { revealShifts.removeAll() }
         if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
         initial = false
-        #if os(iOS)
-        refreshIndirectScrollTypesIfNeeded()
-        #endif
+        notifyScrollRegistryChanged()
     }
 
     func renderMotion(_ changed: [Element], root element: Element) -> Bool {

@@ -184,15 +184,47 @@ can add persistent or retiring slack to the existing allowance. Retiring slack s
 model offset settles. The returned outcome reports a clamp, the kind of motion that started,
 and the generation of an installed track.
 
+Use `LoomRowTarget(..., passive: true)` for a hold or pin that is placed again. A passive target
+keeps a running viewport track when its settled screen position stays fixed. An immediate
+explicit target ends the running track, even at the same destination.
+
+`applyAnchored(in:target:insets:compensatesInsets:rowTransition:motion:insertedBlock:update:)`
+accepts `rowTransition:` for structural row animation. Use `motion:` to animate viewport travel.
+With `rowTransition: nil`, rows use the document's usual update timing.
+
 Both anchored update overloads accept `motion:`. The destination is settled during layout and
 one additive position track carries the scroll content, its native mirror and the sticky-header
-counters. A host may supply a `LoomCurve` or build the corresponding Core Animation position
-track. A compensated inset update that changes the screen destination replaces a running track
+counters. A compensated inset update that changes the screen destination replaces a running track
 from its current position. A compensating data update that leaves the destination in place keeps
-the existing track when requested. `continuesUnderTouch` lets a drag move the settled content
-under that track. An animated anchor transition also uses a content track for displacement shared
+the existing track when requested. `continuesUnderUserScroll` lets user scrolling move the settled
+content while the additive track keeps playing. By default, the track yields to user scrolling at
+the presented position. A backend that catches scroll motion at contact leaves this track playing
+when the option is enabled. `continuesUnderTouch` is a deprecated alias for the same setting.
+An animated anchor transition also uses a content track for displacement shared
 by the rows. Attachments whose solved position shifts with the insets carry their own correction
 on the same curve.
+
+Each backend uses the same `LoomMotionTrack` for viewport progress. The track's `begin` and `end`
+are seconds on the playback clock. `sample(_:)` returns progress from the initial presentation
+to the settled destination. It returns 0 through `begin` and 1 from `end` onward. Content, mirrors,
+strips and the indicator apply this progress to their own endpoints. Run attachments use the
+resulting viewport offset to solve their position along the track. The settled model offset is
+available throughout playback.
+
+- `.curve(LoomCurve)` uses its `delay` and `duration` in seconds. A spring takes mass, stiffness,
+  and damping from `kind`. `LoomCurve.initialVelocity` defaults to zero and applies to springs
+  in fractions of the displacement per second of spring time. Positive values start toward the
+  destination. An explicit `springDuration` maps that much spring time onto `duration`. With
+  `springDuration: 0`, playback runs at natural speed until the computed settling time, using
+  the legacy critically damped response for overdamped springs. The sample at the end of playback
+  is the exact destination.
+  `LoomCurve.initialVelocity` adds 16 bytes to the boxed `RareMotion` storage.
+- `.sampled(LoomMotionTrack)` plays for the track's `end - begin` seconds starting when the pass
+  installs it. Keyframe times are finite normalized values, strictly increasing from 0 to 1.
+  Fractions must be finite, start at 0 and end at 1. The track interpolates linearly between
+  keyframes, preserving intermediate fractions beyond either endpoint for overshoot.
+- On platforms with Core Animation, `.coreAnimation(_:)` wraps a host-supplied additive position
+  animation. A backend without that adapter plays an ease-out curve over `LoomViewportMotion.duration`.
 
 A carousel policy compares the old presented and new settled windows, including its preload
 margin. Windows that share a row identity use the real travel distance. Disjoint windows start

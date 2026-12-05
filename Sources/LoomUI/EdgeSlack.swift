@@ -43,11 +43,8 @@ extension LoomView {
         guard !movesContent, displacement < previousDisplacement,
               top ? offset < nextEdge : offset > nextEdge,
               layer.glideTrack == nil, layer.programmaticScroll == nil,
-              layerScroll?.glide.owned != true, layerScroll?.tracking != true,
+              layerScroll?.glide.owned != true, layerScroll?.tracking != true, layerScroll?.isUserDragging(scroll) != true,
               layerScroll?.knobDrag == nil else { return }
-        #if os(iOS)
-        if let motion = layerScroll, motion.latched === scroll, motion.state(scroll).touchDrag != nil { return }
-        #endif
         layerScrollMotion.startPhysicsGlide(scroll, velocity: 0)
     }
 

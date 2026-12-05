@@ -18,6 +18,26 @@ final class CarouselStripTests: XCTestCase {
         XCTAssertEqual(strip.graphics.animation(forKey: LoomProgrammaticScroll.key)?.duration, 10)
     }
 
+    func testPassiveTargetKeepsCarouselStripAndMovesIncomingMaskWithRows() throws {
+        let f = try AnchoredListFixture(bottom: false)
+        let layer = try f.viewportLayer()
+        XCTAssertEqual(f.jump(65, motion: AnchoredListFixture.motion(carousel: policy)).motion, .carousel(fullReplace: false))
+        let running = try XCTUnwrap(layer.programmaticScroll)
+        let strip = try XCTUnwrap(running.strips.first)
+        let mask = try XCTUnwrap(layer.content.mask)
+        let before = mask.frame
+        let target = LoomRowTarget(key: .int(65), edge: .top, passive: true) { _ in .distance(0) }
+        f.view.applyAnchored(in: f.scroll, target: target) {
+            f.view.runtime.set("items", AnchoredListFixture.rows(Array(-20..<100)))
+        }
+
+        XCTAssertTrue(layer.programmaticScroll === running)
+        XCTAssertTrue(running.strips.first === strip)
+        XCTAssertTrue(layer.content.mask === mask)
+        XCTAssertEqual(mask.frame, before.offsetBy(dx: 0, dy: 800))
+        XCTAssertEqual(try f.position(65, edge: .top), 0, accuracy: 0.5)
+    }
+
     func testTravelIsOneWindow() throws {
         let f = try AnchoredListFixture(bottom: false)
         _ = f.jump(65, motion: AnchoredListFixture.motion(carousel: policy))

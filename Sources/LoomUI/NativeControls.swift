@@ -50,6 +50,61 @@ public extension LoomNativeTextInput {
 public typealias LoomNativeControlFactory = (_ element: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl?
 public typealias LoomNativeControlMeasure = (_ element: Element, _ maxWidth: CGFloat) -> CGSize?
 
+public struct LoomNativeControlMeasurement {
+    public var size: CGSize
+    public var bandTrim: CGFloat?
+
+    public init(size: CGSize, bandTrim: CGFloat? = nil) {
+        self.size = size
+        self.bandTrim = bandTrim
+    }
+}
+
+public typealias LoomNativeControlMeasurementProvider = (_ element: Element, _ maxWidth: CGFloat) -> LoomNativeControlMeasurement?
+
+@available(*, deprecated, renamed: "LoomNativeControlMeasurementProvider")
+public typealias LoomNativeControlMeasureWithBandTrim = LoomNativeControlMeasurementProvider
+
+extension LoomNativeControlMeasurement {
+    public static func sizeOnly(_ measure: @escaping LoomNativeControlMeasure) -> LoomNativeControlMeasurementProvider {
+        { element, width in measure(element, width).map { Self(size: $0) } }
+    }
+}
+
+final class LoomBandTrimCache {
+    private struct Entry {
+        weak var element: Element?
+        let trim: CGFloat
+    }
+
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    subscript(element: Element) -> CGFloat? {
+        get {
+            let entry = entries[ObjectIdentifier(element)]
+            return entry?.element === element ? entry?.trim : nil
+        }
+        set {
+            entries[ObjectIdentifier(element)] = newValue.map { Entry(element: element, trim: $0) }
+        }
+    }
+
+    func recycle() {
+        entries = entries.filter { $0.value.element != nil }
+    }
+
+    func removeAll() { entries.removeAll(keepingCapacity: true) }
+
+    func measuredTrim(in element: Element) -> CGFloat? {
+        switch element.kind {
+        case .media: return element.style.height == nil ? self[element] : nil
+        case .scroll, .hscroll: return nil
+        case .fits: return element.chosenAlternative.flatMap { measuredTrim(in: $0) }
+        default: return element.layoutChildren.lazy.compactMap { self.measuredTrim(in: $0) }.max()
+        }
+    }
+}
+
 public struct LoomNativePreview {
     public var frame: CGRect
     public var image: CGImage?

@@ -1469,16 +1469,16 @@ struct Codegen {
         if m.name == "bold" { props.append(Prop(.fontWeight, .constant("bold"))); return }
         if m.name == "italic" { return }
         if m.name == "attach" {
-            let labels: Set<String> = ["id", "through", "edge", "floating", "trimsBand", "parkedAt", "idle"]
+            let labels: Set<String> = ["id", "through", "edge", "floating", "trimsBand", "trimEdge", "parkedAt", "idle"]
             var fields: [(String, ExprAST)] = []
             var seen: Set<String> = []
             for arg in m.args {
                 guard case let .expr(value) = arg.value, let label = arg.label,
                       labels.contains(label), seen.insert(label).inserted else {
-                    throw error("attach takes id:, through:, edge:, floating:, trimsBand:, parkedAt: and idle:", m.loc)
+                    throw error("attach takes id:, through:, edge:, floating:, trimsBand:, trimEdge:, parkedAt: and idle:", m.loc)
                 }
-                if label == "edge", case let .enumCase(edge) = value, edge != "top", edge != "bottom" {
-                    throw error("attach edge: is .top or .bottom", m.loc)
+                if label == "edge" || label == "trimEdge", case let .enumCase(edge) = value, edge != "top", edge != "bottom" {
+                    throw error("attach \(label): is .top or .bottom", m.loc)
                 }
                 fields.append((label, value))
             }

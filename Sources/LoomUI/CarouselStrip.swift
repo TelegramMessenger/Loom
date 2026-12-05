@@ -20,7 +20,7 @@ struct LoomCarouselSnapshot {
 }
 
 final class LoomCarouselWindow {
-    let verticalRange: Range<CGFloat>
+    private var verticalRange: Range<CGFloat>
     private var contentMask: CALayer?
     private var nativeMask: CALayer?
 
@@ -39,6 +39,15 @@ final class LoomCarouselWindow {
     func install(on layer: ScrollLayer) {
         contentMask = mask(in: layer.content)
         nativeMask = mask(in: layer.mirror)
+    }
+
+    func shift(by offset: CGFloat) {
+        verticalRange = (verticalRange.lowerBound + offset)..<(verticalRange.upperBound + offset)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentMask?.position.y += offset
+        nativeMask?.position.y += offset
+        CATransaction.commit()
     }
 
     func replaceMirror(_ previous: CALayer?, with mirror: CALayer?) {

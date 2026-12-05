@@ -20,6 +20,17 @@ struct LoomAttachmentSolve: Equatable {
         self.viewportAnchor = edge == .top ? insetTop : viewportHeight - insetBottom - height
     }
 
+    static func trimmedTop(offsets: [CGFloat], members: ClosedRange<Int>, ordered: Bool, trim: (Int) -> CGFloat) -> CGFloat {
+        let first = members.lowerBound
+        var top = offsets[first] + trim(first)
+        for index in members.dropFirst() {
+            let edge = offsets[index]
+            if ordered, edge >= top { break }
+            top = min(top, edge + trim(index))
+        }
+        return top
+    }
+
     func y(atOffset offset: CGFloat) -> CGFloat {
         guard floating else { return edge == .top ? bandTop : bottomY }
         let anchor = offset + viewportAnchor

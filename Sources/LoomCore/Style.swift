@@ -1,12 +1,14 @@
 import CoreGraphics
 
+package enum LoomAttachmentTrimEdge: UInt8 { case none, top, bottom }
+
 @usableFromInline
 package struct LoomAttachSpec: Hashable {
     package let id: Value
     package let through: Value
     package let isBottom: Bool
     package let floating: Bool
-    package let trimsBand: Bool
+    package let trimEdge: LoomAttachmentTrimEdge
     package let parkedAt: CGFloat
     package let idle: Value
 
@@ -20,7 +22,11 @@ package struct LoomAttachSpec: Hashable {
         self.through = through
         isBottom = record["edge"]?.asString == "bottom"
         floating = record["floating"]?.isTruthy ?? true
-        trimsBand = record["trimsBand"]?.isTruthy ?? false
+        switch record["trimEdge"]?.asString {
+        case "top": trimEdge = .top
+        case "bottom": trimEdge = .bottom
+        default: trimEdge = record["trimsBand"]?.isTruthy == true ? .bottom : .none
+        }
         let threshold = record["parkedAt"]?.asDouble ?? 0.5
         parkedAt = threshold.isFinite ? CGFloat(max(0, threshold)) : 0.5
         idle = record["idle"] ?? .null

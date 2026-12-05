@@ -48,11 +48,11 @@ extension LoomView {
 
     @discardableResult
     public func applyAnchored(in scroll: Element, target: LoomRowTarget, insets: LoomAnchoredInsets? = nil,
-                              compensatesInsets: Bool = true, motion: LoomViewportMotion? = nil,
+                              compensatesInsets: Bool = true, rowTransition: LoomAnchoredTransition? = nil, motion: LoomViewportMotion? = nil,
                               insertedBlock: LoomInsertedBlock? = nil, update: () -> Void) -> LoomAnchoredOutcome {
         applyAnchoredPass(in: scroll, anchor: .row(key: target.key, offsetFromInsetEdge: 0, edge: target.edge),
                           target: target, insets: insets, compensatesInsets: compensatesInsets,
-                          transition: .immediate, motion: motion, block: insertedBlock, update: update)
+                          transition: rowTransition ?? .immediate, motion: motion, block: insertedBlock, update: update)
     }
 
     public func viewportMotionInFlight(in scroll: Element) -> Bool {
@@ -61,7 +61,8 @@ extension LoomView {
 
     private func applyAnchoredPass(in scroll: Element, anchor: LoomTransactionAnchor, target: LoomRowTarget?,
                                    insets: LoomAnchoredInsets?, compensatesInsets: Bool, transition: LoomAnchoredTransition,
-                                   motion: LoomViewportMotion?, block: LoomInsertedBlock?, update: () -> Void) -> LoomAnchoredOutcome {
+                                   motion: LoomViewportMotion?,
+                                   block: LoomInsertedBlock?, update: () -> Void) -> LoomAnchoredOutcome {
         dispatchPrecondition(condition: .onQueue(.main))
         let reference = compensatesInsets ? nil : LoomAnchoredInsets(top: scroll.contentInsetTop, bottom: scroll.contentInsetBottom)
         let usableInsets = insets.flatMap { $0.top.isFinite && $0.bottom.isFinite ? $0 : nil }

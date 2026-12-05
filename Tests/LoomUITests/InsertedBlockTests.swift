@@ -135,6 +135,35 @@ final class InsertedBlockTests: XCTestCase {
         XCTAssertFalse(f.view.viewportMotionInFlight(in: f.scroll))
     }
 
+    func testTargetRowTransitionAnimatesInsertedBlockWithoutViewportMotion() throws {
+        let curve = LoomCurve(kind: .timing("linear"), duration: duration, delay: 0)
+        for transition: LoomAnchoredTransition? in [nil, .animated(duration: duration, curve: curve)] {
+            let f = try AnchoredListFixture(flattenRows: false)
+            f.view.structuralRowFadeListIDs = ["rows"]
+            let outcome = f.view.applyAnchored(in: f.scroll, target: AnchoredListFixture.target(100, edge: .bottom),
+                                              rowTransition: transition,
+                                              insertedBlock: .init(keys: [.int(100)], edge: .bottom, fades: true)) {
+                f.view.runtime.setKeyedListSnapshot("items", AnchoredListFixture.rows(Array(0...100)))
+                f.view.runtime.animateNextFlush(duration)
+            }
+            let row = try layer(100, in: f)
+            XCTAssertEqual(outcome.motion, .none)
+            XCTAssertFalse(f.view.viewportMotionInFlight(in: f.scroll))
+            XCTAssertNil(row.animation(forKey: LoomKeyedRowGhost.entranceKey))
+            if transition == nil {
+                XCTAssertNil(row.animation(forKey: "loom.block.position"))
+                XCTAssertNil(row.animation(forKey: "loom.block.opacity"))
+            } else {
+                XCTAssertEqual(try correction(row), 40, accuracy: 0.5)
+                let position = try XCTUnwrap(row.animation(forKey: "loom.block.position"))
+                let opacity = try XCTUnwrap(row.animation(forKey: "loom.block.opacity"))
+                XCTAssertEqual(position.duration, duration, accuracy: 0.001)
+                XCTAssertEqual(opacity.duration, duration, accuracy: 0.001)
+                XCTAssertEqual(position.timingFunction, CAMediaTimingFunction(name: .linear))
+            }
+        }
+    }
+
     func testUpdateWithoutBlockMatchesBaselineLayerTree() throws {
         let f = try AnchoredListFixture()
         f.view.applyAnchored(in: f.scroll, anchor: .edge(.bottom), motion: nil, insertedBlock: nil) {

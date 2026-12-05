@@ -3,44 +3,12 @@ import LoomPlatform
 
 public enum LoomViewportCurve {
     case curve(LoomCurve)
-    case animation((_ correction: CGFloat) -> CAAnimation)
+    case sampled(LoomMotionTrack)
+    case platform(LoomViewportPlatformCurve)
+}
 
-    static func project(_ animation: CAAnimation, keyPath: String, correction: CGFloat,
-                        from: CGFloat, to: CGFloat) -> CAPropertyAnimation? {
-        func value(_ original: Any?) -> Any? {
-            guard let point = (original as? NSValue)?.pointValue else { return nil }
-            let y = to + (from - to) * point.y / correction
-            return keyPath == "position" ? NSValue(point: CGPoint(x: 0, y: y)) : NSNumber(value: Double(y))
-        }
-        guard let projected = animation.copy() as? CAPropertyAnimation else { return nil }
-        if let basic = projected as? CABasicAnimation {
-            basic.fromValue = value(basic.fromValue) ?? value(NSValue(point: CGPoint(x: 0, y: correction)))
-            basic.toValue = value(basic.toValue) ?? value(NSValue(point: .zero))
-            basic.byValue = nil
-        } else if let keyframes = projected as? CAKeyframeAnimation, let values = keyframes.values {
-            let mapped = values.compactMap(value)
-            guard mapped.count == values.count else { return nil }
-            keyframes.values = mapped
-            keyframes.path = nil
-        } else {
-            return nil
-        }
-        projected.keyPath = keyPath
-        projected.isAdditive = keyPath == "position"
-        projected.delegate = nil
-        projected.fillMode = .backwards
-        return projected
-    }
-
-    func position(_ correction: CGFloat) -> CAAnimation {
-        switch self {
-        case let .curve(curve):
-            return curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: correction)),
-                                   to: NSValue(point: .zero), additive: true)
-        case let .animation(make):
-            return make(correction)
-        }
-    }
+public struct LoomViewportPlatformCurve {
+    let payload: Any
 }
 
 public enum LoomCarouselEntry: Equatable { case fromTop, fromBottom }
@@ -61,19 +29,42 @@ public struct LoomViewportMotion {
     public var curve: LoomViewportCurve
     public var duration: Double
     public var keepsPlayingThroughUpdates: Bool
-    public var continuesUnderTouch: Bool
+    public var continuesUnderUserScroll: Bool
     public var carousel: LoomCarouselPolicy?
+
+    @available(*, deprecated, renamed: "continuesUnderUserScroll")
+    public var continuesUnderTouch: Bool {
+        get { continuesUnderUserScroll }
+        set { continuesUnderUserScroll = newValue }
+    }
 
     public init(curve: LoomViewportCurve, duration: Double, keepsPlayingThroughUpdates: Bool = false,
                 continuesUnderTouch: Bool = false, carousel: LoomCarouselPolicy? = nil) {
+        self.init(curve: curve, duration: duration, keepsPlayingThroughUpdates: keepsPlayingThroughUpdates,
+                  continuesUnderUserScroll: continuesUnderTouch, carousel: carousel)
+    }
+
+    public init(curve: LoomViewportCurve, duration: Double, keepsPlayingThroughUpdates: Bool = false,
+                continuesUnderUserScroll: Bool, carousel: LoomCarouselPolicy? = nil) {
         self.curve = curve
         self.duration = duration
         self.keepsPlayingThroughUpdates = keepsPlayingThroughUpdates
-        self.continuesUnderTouch = continuesUnderTouch
+        self.continuesUnderUserScroll = continuesUnderUserScroll
         self.carousel = carousel
     }
 
     var plays: Bool { duration.isFinite && duration > 0 }
+
+    func track(startingAt start: Double) -> LoomMotionTrack? {
+        switch curve {
+        case let .curve(curve):
+            return LoomMotionTrack(curve: curve, begin: start)
+        case let .sampled(track):
+            return track.starting(at: start)
+        case .platform:
+            return LoomMotionTrack(curve: .timed(.named("easeOut"), duration: duration, delay: 0), begin: start)
+        }
+    }
 }
 
 public struct LoomAnchoredOutcome {
@@ -95,6 +86,7 @@ final class LoomAnchoredPass {
     let shown: CGFloat
     let oldInsets: LoomAnchoredInsets
     let oldViewportHeight: CGFloat
+    let oldEdgeOffsets: (top: CGFloat, bottom: CGFloat)?
     let oldLayer: ScrollLayer?
     var previousTargetFrame: CGRect?
     var previousPresentedFrame: CGRect?
@@ -113,7 +105,7 @@ final class LoomAnchoredPass {
     var clock: CFTimeInterval = 0
     var attachments: [Value: LoomAttachmentPassSample] = [:]
     var attachmentDepartures: [(LoomKeyedRowGhost, Float)] = []
-    private var standalonePositionAnimation: CAAnimation?
+    var standalonePositionAnimation: CAAnimation?
 
     init(view: LoomView, scroll: Element, anchor: LoomTransactionAnchor, target: LoomRowTarget?,
          motion: LoomViewportMotion?, transition: LoomAnchoredTransition, block: LoomInsertedBlock?) {
@@ -127,6 +119,8 @@ final class LoomAnchoredPass {
         oldInsets = .init(top: scroll.contentInsetTop, bottom: scroll.contentInsetBottom)
         oldViewportHeight = scroll.frame.height
         oldLayer = scroll.renderObject as? ScrollLayer
+        oldEdgeOffsets = target?.passive == true
+            ? (scroll.extendedEdgeOffset(top: true), scroll.extendedEdgeOffset(top: false)) : nil
         let key: Value?
         if let target { key = target.key }
         else if case let .row(rowKey, _, _) = anchor { key = rowKey }
@@ -161,37 +155,8 @@ final class LoomAnchoredPass {
 
     var viewport: LoomViewportMotion? {
         if let motion, motion.plays { return motion }
-        if let curve = transitionCurve { return LoomViewportMotion(curve: .curve(curve), duration: curve.duration) }
+        if target == nil, let curve = transitionCurve { return LoomViewportMotion(curve: .curve(curve), duration: curve.duration) }
         return nil
-    }
-
-    @discardableResult
-    func animate(_ layer: CALayer, key: String, path: String, from: CGFloat, to: CGFloat) -> Bool {
-        let animation: CAAnimation?
-        if let track = (scroll.renderObject as? ScrollLayer)?.programmaticScroll, hasViewportTrack,
-           let projected = track.attachmentAnimation(keyPath: path, from: from, to: to) {
-            animation = projected
-        } else if let curve = transitionCurve ?? {
-            if case let .curve(curve)? = motion?.curve { return curve }
-            return nil
-        }() {
-            let isPosition = path == "position"
-            let start = isPosition ? NSValue(point: CGPoint(x: 0, y: from)) : NSNumber(value: Double(from))
-            let end = isPosition ? NSValue(point: CGPoint(x: 0, y: to)) : NSNumber(value: Double(to))
-            animation = curve.animation(keyPath: path, from: start, to: end, additive: isPosition)
-        } else if let motion, motion.plays {
-            if standalonePositionAnimation == nil { standalonePositionAnimation = motion.curve.position(1) }
-            animation = standalonePositionAnimation.flatMap { LoomViewportCurve.project($0, keyPath: path, correction: 1,
-                                                                                          from: from, to: to) }
-        } else {
-            animation = nil
-        }
-        guard let animation, animation.duration.isFinite, animation.duration > 0,
-              animation.speed.isFinite, animation.speed > 0 else { return false }
-        animation.beginTime = layer.convertTime(clock, from: nil)
-        animation.fillMode = .backwards
-        layer.add(animation, forKey: key)
-        return true
     }
 
     func changesScreenTarget(anchor: LoomTransactionAnchor, in view: LoomView) -> Bool {
@@ -206,6 +171,11 @@ final class LoomAnchoredPass {
         if let edge = targetUsesEdge {
             let oldInset = edge == .top ? oldInsets.top : oldInsets.bottom
             let newInset = edge == .top ? scroll.contentInsetTop : scroll.contentInsetBottom
+            if let oldEdgeOffsets, abs(offset - (edge == .top ? oldEdgeOffsets.top : oldEdgeOffsets.bottom)) <= 0.01 {
+                let oldLine = edge == .top ? oldInset : oldViewportHeight - oldInset
+                let newLine = edge == .top ? newInset : scroll.frame.height - newInset
+                return abs(newLine - oldLine) > 0.01
+            }
             if abs(oldInset - newInset) > 0.01 { return true }
         }
         if !settledWitnesses.isEmpty {
@@ -222,7 +192,7 @@ final class LoomAnchoredPass {
 }
 
 extension LoomView {
-    func prepareAnchoredViewportPasses() -> [LoomAnchoredPass] {
+    func prepareAnchoredViewportPasses(beginCarouselShift: () -> Void) -> [LoomAnchoredPass] {
         guard !transactionAnchors.isEmpty else { return [] }
         var passes: [LoomAnchoredPass] = []
         for hold in transactionAnchors.values {
@@ -235,7 +205,14 @@ extension LoomView {
             if pass.target != nil, pass.targetScreenY == nil, pass.targetUsesEdge == nil { continue }
             let running = layer.programmaticScroll
             let changesTarget = pass.changesScreenTarget(anchor: hold.anchor, in: self)
-            if running?.viewport != nil, !changesTarget, pass.target == nil || pass.viewport != nil { continue }
+            if running?.viewport != nil, !changesTarget,
+               pass.target == nil || pass.viewport != nil || pass.target?.passive == true {
+                if pass.target?.passive == true, let window = running?.incomingWindow, scroll.scrollOffset.y != pass.offset {
+                    beginCarouselShift()
+                    window.shift(by: scroll.scrollOffset.y - pass.offset)
+                }
+                continue
+            }
             let moves = abs(scroll.scrollOffset.y - pass.shown) > 0.01
             let plays = changesTarget && moves && pass.viewport != nil
             if plays, let running, !running.strips.isEmpty {
@@ -243,7 +220,7 @@ extension LoomView {
                 for strip in pass.strips { strip.capture(using: running) }
                 running.strips = []
             }
-            if pass.target != nil || plays {
+            if plays || (pass.target != nil && pass.target?.passive != true) {
                 let destination = scroll.scrollOffset.y
                 let sticksToBottom = scroll.sticksToBottom
                 layerScroll?.cancelTracking(scroll)
@@ -281,29 +258,17 @@ extension LoomView {
                 removeCarouselStrips(pass.strips)
                 continue
             }
-            let start = pass.clock
-            let delay: Double
-            let make: (CGFloat) -> CAAnimation
-            if case let .curve(curve) = viewport.curve, curve.delay > 0 {
-                delay = curve.delay
-                var immediate = curve
-                immediate.delay = 0
-                make = LoomViewportCurve.curve(immediate).position
-            } else {
-                delay = 0
-                make = viewport.curve.position
-            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            playProgrammaticScroll(pass.scroll, on: layer, from: origin, positionAnimation: make, completion: nil,
-                                   viewport: viewport, strips: pass.strips, start: start + delay, incomingWindow: pass.incomingWindow)
+            playProgrammaticScroll(pass.scroll, on: layer, from: origin, positionAnimation: viewport.curve.position, completion: nil,
+                                   viewport: viewport, strips: pass.strips, start: pass.clock, incomingWindow: pass.incomingWindow)
             CATransaction.commit()
-            guard layer.programmaticScroll?.viewport != nil else {
+            guard let running = layer.programmaticScroll, running.viewport != nil else {
                 removeCarouselStrips(pass.strips)
                 continue
             }
             viewportMotionGeneration &+= 1
-            pass.clock += delay
+            pass.clock = running.start
             pass.outcome = .init(motion: pass.fullReplace.map { .carousel(fullReplace: $0) } ?? .inWindow,
                                  generation: viewportMotionGeneration, clampedAt: pass.clampedAt)
         }

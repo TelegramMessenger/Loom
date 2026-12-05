@@ -1,4 +1,3 @@
-#if os(iOS)
 import Foundation
 
 struct LoomTouchPanVelocity {
@@ -30,6 +29,16 @@ struct LoomTouchReleaseDecision {
     enum Outcome: Equatable {
         case decelerate(velocity: CGPoint, vScale: CGFloat)
         case stop
+
+        var velocityY: CGFloat {
+            if case let .decelerate(velocity, _) = self { return velocity.y }
+            return 0
+        }
+
+        var velocityScale: CGFloat {
+            if case let .decelerate(_, scale) = self { return scale }
+            return 1
+        }
     }
 
     static let decelerateThresholdSquared: CGFloat = 0.0625
@@ -189,4 +198,135 @@ enum LoomTouchProjection {
         return offset - signed / lnRate * vScale
     }
 }
-#endif
+
+struct LoomScrollDragSample {
+    enum Phase { case contact, began, changed, ended, cancelled }
+
+    let translation: CGPoint
+    let velocity: CGPoint
+    let time: TimeInterval
+    let phase: Phase
+    var input: LoomScrollInputKind = .touch
+    var lastMovesVelocity: CGPoint?
+    var gestureTranslation: CGPoint?
+    var usesSampleTime = false
+}
+
+struct LoomTouchScrollDriver {
+    struct Edges {
+        let offset: CGFloat
+        let min: CGFloat
+        let max: CGFloat
+        let height: CGFloat
+        let minOpen: Bool
+        let maxOpen: Bool
+        let bounceTop: Bool
+        let bounceBottom: Bool
+    }
+
+    private(set) var release = LoomTouchReleaseDecision()
+    private(set) var drag: LoomTouchScrollDrag?
+    private(set) var contacted = false
+    private var moves: LoomTouchPanVelocity?
+
+    mutating func contact(at time: TimeInterval) {
+        release.beginTouchTracking(at: time)
+        contacted = true
+    }
+
+    mutating func endContact() { contacted = false }
+
+    mutating func reset() {
+        endContact()
+        drag = nil
+        moves = nil
+        resetStreak()
+    }
+
+    mutating func resetStreak() { release.resetStreakAfterDeceleration() }
+
+    mutating func begin(_ sample: LoomScrollDragSample, edges: Edges, profile: LoomScrollPhysicsProfile) {
+        if !contacted { contact(at: sample.time) }
+        release.beginGesture()
+        moves = profile.releaseVelocitySource == .lastMoves
+            ? LoomTouchPanVelocity(at: sample.translation, time: sample.time) : nil
+        drag = LoomTouchScrollDrag(offset: edges.offset, maxY: edges.max, height: edges.height,
+                                  minY: edges.min, minOpen: edges.minOpen, maxOpen: edges.maxOpen,
+                                  bandCoefficient: profile.usableBandCoefficient)
+    }
+
+    private func velocity(_ sample: LoomScrollDragSample, profile: LoomScrollPhysicsProfile) -> CGPoint {
+        let usesReplayVelocity = sample.usesSampleTime && profile.zeroReleaseVelocity == .useReplayVelocitySource
+        let freshZero = sample.phase == .ended && sample.velocity == .zero && !usesReplayVelocity
+        let selected = profile.releaseVelocitySource != .gesture && !freshZero
+            ? sample.lastMovesVelocity ?? moves?.value ?? sample.velocity : sample.velocity
+        return profile.releaseAxis == .vertical ? CGPoint(x: 0, y: selected.y) : selected
+    }
+
+    mutating func move(_ sample: LoomScrollDragSample, edges: Edges, profile: LoomScrollPhysicsProfile) -> CGFloat? {
+        moves?.move(to: sample.translation, at: sample.time)
+        let translation = profile.usesGestureRelativeTranslation ? sample.gestureTranslation ?? sample.translation : sample.translation
+        var streakTranslation = profile.flickStreak ? sample.gestureTranslation ?? translation : translation
+        if profile.releaseAxis == .vertical { streakTranslation.x = 0 }
+        release.note(recognizerVelocity: velocity(sample, profile: profile), translation: streakTranslation)
+        return drag?.move(translation: translation.y, displayed: edges.offset, maxY: edges.max, height: edges.height,
+                          bounceTop: edges.bounceTop, bounceBottom: edges.bounceBottom, minY: edges.min,
+                          minOpen: edges.minOpen, maxOpen: edges.maxOpen)
+    }
+
+    mutating func lift(_ sample: LoomScrollDragSample, profile: LoomScrollPhysicsProfile) -> LoomTouchReleaseDecision.Outcome {
+        endContact()
+        drag = nil
+        defer { moves = nil }
+        guard sample.phase != .cancelled else {
+            resetStreak()
+            return .stop
+        }
+        let velocity = velocity(sample, profile: profile)
+        let stop = profile.shouldStopRelease?(-velocity.y) == true
+        let outcome = release.release(recognizerVelocity: stop ? .zero : velocity, at: sample.time)
+        if !profile.flickStreak, profile.streakResetPolicy == .afterReleaseWhenStreakDisabled { resetStreak() }
+        return outcome
+    }
+
+    mutating func probe(edges: Edges, velocity: CGFloat, scale: CGFloat, profile: LoomScrollPhysicsProfile, displayRate: Int) -> CGFloat? {
+        guard profile.releaseDrive == .backendTrack, let fraction = profile.settleProbeFraction,
+              fraction > 0, fraction <= 1 else { return nil }
+        let lower = edges.minOpen ? edges.offset - LoomTouchFlight.openEdgeDistance : edges.min
+        let upper = edges.maxOpen ? edges.offset + LoomTouchFlight.openEdgeDistance : edges.max
+        var probe = LoomTouchDeceleration(offset: edges.offset, velocity: velocity, min: lower, max: upper,
+                                          rate: profile.rate, vScale: scale, bounceTop: edges.bounceTop, bounceBottom: edges.bounceBottom)
+        let wasRunning = abs(velocity) >= LoomTouchDeceleration.velocityFloor || edges.offset < lower || edges.offset > upper
+        let result = probe.step(dtMs: 1000 * fraction / CGFloat(max(displayRate, 60)))
+        if result.endedDeceleration && wasRunning { resetStreak() }
+        return result.settled && probe.stopArrival == nil ? probe.offset : nil
+    }
+
+    static func brakeTime(now: TimeInterval, target: TimeInterval?, period: TimeInterval?, displayRate: Int) -> TimeInterval {
+        if let target, let period, period > 0 { return max(now, target) + max(period, 1.0 / 120) }
+        return now + 2 / Double(max(displayRate, 60))
+    }
+}
+
+struct LoomPreciseScrollSamples {
+    private var monitor: ScrollGestureVelocityModel
+    private var translation = CGPoint.zero
+
+    init(startingWith event: ScrollGestureVelocityModel.Event) {
+        monitor = ScrollGestureVelocityModel(initialDeltaX: event.acceleratedDeltaX, initialDeltaY: event.acceleratedDeltaY,
+                                            timestamp: event.timestamp)
+    }
+
+    mutating func receive(_ event: ScrollGestureVelocityModel.Event) {
+        monitor.monitor(event)
+    }
+
+    mutating func sample(at time: TimeInterval, phase: LoomScrollDragSample.Phase) -> LoomScrollDragSample {
+        let movement = monitor.consume()
+        translation.x += CGFloat(movement.deltaX)
+        translation.y += CGFloat(movement.deltaY)
+        let velocity = CGPoint(x: movement.velocityX, y: movement.velocityY)
+        return LoomScrollDragSample(translation: translation, velocity: velocity, time: time, phase: phase,
+                                    input: .precisePointer)
+    }
+}

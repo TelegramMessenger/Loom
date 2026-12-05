@@ -169,21 +169,22 @@ final class LoomTransformComposer {
         case let .bezier(a, b, cc, d):
             return bezier(a, b, cc, d, x)
         case let .spring(mass, stiffness, damping, springDuration):
+            let initialVelocity = c.initialVelocity
             let time = springDuration > 0 ? x * springDuration : t
             let m = max(0.001, mass)
             let w0 = sqrt(max(0, stiffness) / m)
             let zeta = damping / (2 * sqrt(max(0.0001, stiffness * m)))
             if zeta < 1 {
                 let wd = w0 * sqrt(1 - zeta * zeta)
-                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + zeta * w0 / wd * sin(wd * time))
+                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + (zeta * w0 - initialVelocity) / wd * sin(wd * time))
             }
             if springDuration > 0, zeta > 1 {
                 let root = sqrt(zeta * zeta - 1)
                 let slow = -w0 / (zeta + root)
                 let fast = -w0 * (zeta + root)
-                return 1 - (fast * exp(slow * time) - slow * exp(fast * time)) / (fast - slow)
+                return 1 - ((fast + initialVelocity) * exp(slow * time) - (slow + initialVelocity) * exp(fast * time)) / (fast - slow)
             }
-            return 1 - exp(-w0 * time) * (1 + w0 * time)
+            return 1 - exp(-w0 * time) * (1 + (w0 - initialVelocity) * time)
         }
     }
 

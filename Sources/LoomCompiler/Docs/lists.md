@@ -177,9 +177,20 @@ ScrollView {
 
 `edge` defaults to `.top`. With `floating: true` (the default), the element parks at that inset
 and is pushed by the other end of the band. `floating: false` keeps it on its band edge.
-`trimsBand: true` uses the greatest member bottom after subtracting that row's `.bandTrim(points)`.
+`trimEdge: .top` uses the smallest member top after adding that row's `.bandTrim(points)`.
+`trimEdge: .bottom` uses the greatest member bottom after subtracting that row's `.bandTrim(points)`.
+The trim edge is in upright Loom coordinates and can differ from the viewport edge.
+An explicit `trimEdge` takes precedence over `trimsBand`. Without it, `trimsBand: true`
+selects the bottom edge and `trimsBand: false` leaves the band untrimmed.
 `parkedAt` is the distance from the resting band edge as a fraction of the attachment's height
 and defaults to `0.5`.
+
+For hosted `Media`, `LoomView.mediaMeasurement` can return a `LoomNativeControlMeasurement`
+with the intrinsic size and an optional nonnegative trim in points. Returning `nil` falls back to
+`mediaMeasure`. A realized row uses the greatest trim supplied by its measured media. Rows without
+a measured trim use `.bandTrim(points)`, which defaults to zero and can supply the value before
+a row is realized.
+Capture the `LoomView` weakly in the measurement closure and call `invalidateMedia` when trim changes without a size change. Set the closure and invalidate media on the main thread.
 
 An attachment with `idle: nil` stays visible. An idle record can set `group` (`"plain"`), `delay`
 (`0.3`), `fadeIn` (`0.3`), `fadeOut` (`0.4`), and `drivesOpacity` (`true`). Attachments with the same

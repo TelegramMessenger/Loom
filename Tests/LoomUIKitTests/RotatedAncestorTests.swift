@@ -28,6 +28,38 @@ final class RotatedAncestorTests: XCTestCase {
     """
 
     @MainActor
+    func testAttachmentTrimsTheUprightTopUnderRotation() async throws {
+        let fixture = try Fixture("""
+        state rows = [0, 1, 2, 3, 4, 5, 6, 7]
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                List(spacing: 0) {
+                    for row in rows key row {
+                        ZStack(alignment: .topLeading) {
+                            Rect().frame(width: 260, height: 56)
+                            if row == 1 {
+                                Media("band").frame(width: 96, height: 34).id("band")
+                                    .attach(id: "band", through: 5, edge: .top, trimEdge: .top)
+                            }
+                        }.bandTrim(row == 1 ? 76 : (row == 2 ? 8 : 0))
+                    }
+                }
+            }.frame(width: 260, height: 300).contentInsets(top: 17).id("scroll")
+        }
+        """)
+        _ = fixture.hostLeaf()
+        let band = try fixture.hostedFrame("band")
+        let viewport = fixture.windowFrame(of: fixture.scroll)
+        for (offset, expectedY, parked): (CGFloat, CGFloat, Bool) in [(45, 92, false), (160, 17, true)] {
+            fixture.view.scroll(fixture.scroll, toOffset: offset, animated: false)
+            let frame = band.frame(in: fixture.window)
+            XCTAssertEqual(frame.minY, viewport.minY + expectedY, accuracy: 0.5)
+            assertFrame(band.native.convert(band.native.bounds, to: fixture.window), frame)
+            XCTAssertEqual(fixture.view.attachmentState(id: .string("band"), in: fixture.scroll)?.parked, parked)
+        }
+    }
+
+    @MainActor
     func testTapHitsElementUnderFingerInScreenSpace() async throws {
         let fixture = try Fixture()
         fixture.view.touchPressDelay = 0

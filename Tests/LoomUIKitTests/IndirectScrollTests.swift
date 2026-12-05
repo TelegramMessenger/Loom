@@ -34,6 +34,88 @@ final class IndirectScrollTests: XCTestCase {
     }
 
     @MainActor
+    func testNeutralProfileUsesDistinctPreciseAndSteppedRecognizers() throws {
+        let fixture = try EdgeScrollTouchFixture()
+        let view = fixture.view
+        view.touchScrollConfiguration = nil
+        view.scrollPhysics = { _, input in input == .touch ? nil : LoomScrollPhysicsProfile() }
+        XCTAssertEqual(view.scrollPan.allowedScrollTypesMask, .continuous)
+        XCTAssertEqual(view.steppedScrollPan?.allowedScrollTypesMask, .discrete)
+        view.scrollPhysics = nil
+        XCTAssertEqual(view.scrollPan.allowedScrollTypesMask, UIPanGestureRecognizer().allowedScrollTypesMask)
+        XCTAssertNil(view.steppedScrollPan)
+    }
+
+    @MainActor
+    func testObserversPreserveLegacyIndirectRoutingAndFlight() throws {
+        let baseline = try EdgeScrollTouchFixture(configuration: .init(indirectInput: .init()))
+        let observed = try EdgeScrollTouchFixture(configuration: .init(indirectInput: .init()))
+        var reports: [LoomScrollReleaseReport] = []
+        var glideReports: [LoomGlidePlanReport?] = []
+        observed.view.onScrollRelease = { _, report in reports.append(report) }
+        observed.view.onScrollGlidePlanChanged = { [weak scroll = observed.scroll] element, report in
+            XCTAssertTrue(element === scroll)
+            glideReports.append(report)
+        }
+        observed.view.scrollGestureShouldBegin = { _ in true }
+        observed.view.scrollDefersToMultiPointerPans = true
+        observed.view.scrollPhysics = { _, input in input == .touch ? LoomScrollPhysicsProfile() : nil }
+
+        for fixture in [baseline, observed] {
+            XCTAssertEqual(fixture.view.scrollPan.allowedScrollTypesMask, .all)
+            XCTAssertNil(fixture.view.steppedScrollPan)
+            var now = 100.0
+            fixture.motion.glide.now = { now }
+            XCTAssertTrue(fixture.pan(.began, at: now, indirect: true))
+            now = 100.016
+            XCTAssertTrue(fixture.pan(.changed, at: now, translation: -20, velocity: -1800, indirect: true))
+            now = 100.032
+            XCTAssertTrue(fixture.pan(.ended, at: now, translation: -20, velocity: -1800, indirect: true))
+            XCTAssertTrue(fixture.motion.glide.owned)
+        }
+        let expected = try XCTUnwrap(baseline.view.scrollGlidePlan(of: baseline.scroll))
+        let actual = try XCTUnwrap(observed.view.scrollGlidePlan(of: observed.scroll))
+        XCTAssertEqual(expected.kind, .release)
+        XCTAssertEqual(actual.kind, expected.kind)
+        XCTAssertEqual(actual.times, expected.times)
+        XCTAssertEqual(actual.offsets, expected.offsets)
+        XCTAssertEqual(glideReports.count, 1)
+        let published = try XCTUnwrap(glideReports.first ?? nil)
+        XCTAssertEqual(published.id, actual.id)
+        XCTAssertEqual(published.kind, actual.kind)
+        XCTAssertEqual(published.times, actual.times)
+        XCTAssertEqual(published.offsets, actual.offsets)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?.input, .precisePointer)
+        XCTAssertEqual(reports.first?.decelerates, true)
+
+        observed.view.scrollPhysics = { _, input in input == .wheel ? LoomScrollPhysicsProfile() : nil }
+        XCTAssertEqual(observed.view.scrollPan.allowedScrollTypesMask, .continuous)
+        XCTAssertEqual(observed.view.steppedScrollPan?.allowedScrollTypesMask, .discrete)
+    }
+
+    func testConfigurationMapsExplicitPolicies() throws {
+        var configuration = LoomTouchScrollConfiguration(usesScrollViewVelocityBlend: true,
+            indirectInput: .init(bandCoefficient: 0.8, catchesOnScrollEvent: false, skipsZeroForcedChange: false))
+        let precise = try XCTUnwrap(configuration.physicsProfile(for: .precisePointer))
+        XCTAssertEqual(precise.bandCoefficient, 0.8)
+        XCTAssertEqual(precise.indirectCatch, .init(catchesOnScrollEvent: false, skipsZeroForcedChange: false))
+        XCTAssertEqual(precise.releaseVelocitySource, .suppliedLastMoves)
+        XCTAssertEqual(precise.zeroReleaseVelocity, .useReplayVelocitySource)
+        XCTAssertEqual(precise.streakResetPolicy, .afterDeceleration)
+        XCTAssertEqual(precise.catchFlight, .sampledFlight)
+        XCTAssertEqual(precise.flightFramePhase, .displayTarget)
+        XCTAssertEqual(precise.flightFrameCadence, .nativeDisplay)
+        XCTAssertEqual(precise.replayFlightSampleRate, 120)
+        XCTAssertNil(configuration.physicsProfile(for: .wheel))
+
+        configuration.releaseVelocityMapping = .touchMove
+        let direct = try XCTUnwrap(configuration.physicsProfile())
+        XCTAssertEqual(direct.bandCoefficient, 0.55)
+        XCTAssertEqual(direct.zeroReleaseVelocity, .stop)
+    }
+
+    @MainActor
     func testIndirectBandCoefficient() throws {
         let fixture = try EdgeScrollTouchFixture(configuration: .init(indirectInput: .init()))
         let height = fixture.scroll.frame.height

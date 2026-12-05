@@ -1,20 +1,5 @@
 #if os(macOS)
 import LoomPlatform
-import LoomCore
-
-extension LoomLayerScrollMotion {
-    func touchGestureStep(_ e: Element, _ state: State, phase: LoomInputEvent.Phase) -> Bool { false }
-
-    func resetTouchTracking(_ state: State?) {}
-
-    func noteTouchGlideProgress(_ e: Element, plan: LoomGlidePlan, at time: CFTimeInterval) {}
-
-    func refreshTouchGlideEdges(_ e: Element, at time: CFTimeInterval) {}
-
-    func releaseTargetPlan(_ e: Element, _ layer: ScrollLayer, at time: CFTimeInterval, from offset: CGFloat, seed: CGFloat) -> LoomGlidePlan? {
-        nil
-    }
-}
 
 extension LoomInputEvent {
     var loomTrackpadSample: ScrollGestureVelocityModel.Event {

@@ -81,6 +81,13 @@ final class AttachmentSolveTests: XCTestCase {
         XCTAssertNil(bottom.highBreakpoint)
     }
 
+    func testTopTrimChoosesSmallestTrimmedMemberTop() {
+        let trims: [CGFloat] = [60, 7, 0]
+        XCTAssertEqual(LoomAttachmentSolve.trimmedTop(offsets: [100, 140, 180], members: 0...2, ordered: true) { trims[$0] }, 147)
+        XCTAssertEqual(LoomAttachmentSolve.trimmedTop(offsets: [100, 140, 120], members: 0...2, ordered: false) { trims[$0] }, 120)
+        XCTAssertEqual(LoomAttachmentSolve.trimmedTop(offsets: [100], members: 0...0, ordered: true) { trims[$0] }, 160)
+    }
+
     func testDefaultStickyHeaderFramesAreUnchanged() throws {
         let document = try LoomCompiler.compile(StickyHeaderTests.source)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 600))

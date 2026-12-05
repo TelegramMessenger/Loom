@@ -119,11 +119,17 @@ public struct LoomCurve: Hashable {
     public var kind: Kind
     public var duration: Double
     public var delay: Double
+    public var initialVelocity: Double
 
     public init(kind: Kind, duration: Double, delay: Double) {
+        self.init(kind: kind, duration: duration, delay: delay, initialVelocity: 0)
+    }
+
+    public init(kind: Kind, duration: Double, delay: Double, initialVelocity: Double) {
         self.kind = kind
         self.duration = duration
         self.delay = delay
+        self.initialVelocity = initialVelocity
     }
 
     public static func spring(response: Double, bounce: Double, delay: Double = 0) -> LoomCurve {
