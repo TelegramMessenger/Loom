@@ -57,11 +57,11 @@ final class Renderer {
         }
     }
     var wallpaperColors: (items: [Value], rgb: [[Float]])?
-    var themeWallpaperColors: (colors: [CGColor], rgb: [[Float]])?
+    var themeWallpaperColors: (colors: [LoomCGColor], rgb: [[Float]])?
     var resolvedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
     let screenWallpapers = NSHashTable<Element>.weakObjects()
-    var gradientColors: (items: [Value], colors: [CGColor])?
-    var materialTint: (value: Value, generation: Int, color: CGColor)?
+    var gradientColors: (items: [Value], colors: [LoomCGColor])?
+    var materialTint: (value: Value, generation: Int, color: LoomCGColor)?
     private(set) var themeGeneration = 0
     private(set) var themeBindings: [LoomLayer?] = []
     var readsThemeWallpaper = false
@@ -2442,7 +2442,7 @@ final class Renderer {
     }
 
     private func applyGroup(_ e: Element, _ l: LoomLayer) {
-        var background: CGColor?
+        var background: LoomCGColor?
         if LoomRasterSpace.holdsDeepRaster(l) {
             var p = e.parent
             while let x = p, background == nil {

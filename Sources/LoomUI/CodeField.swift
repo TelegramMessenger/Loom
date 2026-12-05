@@ -68,10 +68,10 @@ final class LoomCodeFieldControl: LoomSecretInput {
 
 public final class LoomCodeFieldView: NSView {
     public struct Style: Equatable {
-        public var text: CGColor
-        public var locked: CGColor
-        public var fill: CGColor
-        public var accent: CGColor
+        public var text: LoomCGColor
+        public var locked: LoomCGColor
+        public var fill: LoomCGColor
+        public var accent: LoomCGColor
     }
 
     static let cell: CGFloat = 40
@@ -167,7 +167,7 @@ public final class LoomCodeFieldView: NSView {
         let focused = isFocused && !locked ? focusedCell : nil
         for (i, cell) in cells.enumerated() {
             cell.backgroundColor = style.fill
-            cell.borderColor = focused == i ? style.accent : CGColor.clear
+            cell.borderColor = focused == i ? style.accent : LoomCGColor.clear
             if let t = texts[i], let d = digits[i] {
                 t.configure(string: "\(d)", color: locked ? style.locked : style.text, fill: nil, scale: scale)
             }

@@ -307,7 +307,7 @@ final class LoomShaderState {
     var fill = false
     var animated = false
     var contents: Any?
-    var background: CGColor?
+    var background: LoomCGColor?
     var borderWidth: CGFloat = 0
     private var texture: MTLTexture?
     private var signature: Int?
@@ -350,7 +350,7 @@ final class LoomShaderState {
         LoomRasterSpace.context(width: w, height: h)
     }
 
-    static func pack(_ values: [Value], theme: LoomTheme, space: CGColorSpace = LoomRasterSpace.sRGB) -> [Float] {
+    static func pack(_ values: [Value], theme: LoomTheme, space: LoomCGColorSpace = LoomRasterSpace.sRGB) -> [Float] {
         var out = [Float](repeating: 0, count: 32)
         for (i, v) in values.prefix(8).enumerated() {
             switch v {
@@ -642,7 +642,7 @@ final class LoomShaderState {
         draw()
     }
 
-    private var rendererSpace: CGColorSpace?
+    private var rendererSpace: LoomCGColorSpace?
 
     var window: NSWindow? {
         var l: LoomCALayer? = owner
@@ -684,7 +684,7 @@ enum LoomLayerRedirects {
     private static func subclass(of cls: AnyClass) -> AnyClass? {
         if let sub = subclasses[ObjectIdentifier(cls)] { return sub }
         typealias SetObject = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
-        typealias SetColor = @convention(c) (AnyObject, Selector, CGColor?) -> Void
+        typealias SetColor = @convention(c) (AnyObject, Selector, LoomCGColor?) -> Void
         typealias SetFloat = @convention(c) (AnyObject, Selector, CGFloat) -> Void
         let contents = #selector(setter: LoomCALayer.contents)
         let background = #selector(setter: LoomCALayer.backgroundColor)
@@ -703,7 +703,7 @@ enum LoomLayerRedirects {
             s.contents = value
             LoomShaders.contentsChanged()
         }
-        let backgroundBlock: @convention(block) (AnyObject, CGColor?) -> Void = { object, value in
+        let backgroundBlock: @convention(block) (AnyObject, LoomCGColor?) -> Void = { object, value in
             guard let s = unsafeDowncast(object, to: LoomLayer.self).shader else {
                 setBackground(object, background, value)
                 return

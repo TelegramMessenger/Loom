@@ -3,10 +3,10 @@ import LoomCore
 import LoomGeometry
 
 struct LoomStoryRingModel: Equatable {
-    static let basicColors: [CGColor] = [LoomTheme.rgb(0x34C76F), LoomTheme.rgb(0x3DA1FD)]
-    static let closeColors: [CGColor] = [LoomTheme.rgb(0x7CD636), LoomTheme.rgb(0x26B470)]
-    static let liveColors: [CGColor] = [LoomTheme.rgb(0xFF3777), LoomTheme.rgb(0xFF2D55)]
-    static let seenLight: [CGColor] = [LoomTheme.rgb(0xD8D8E1), LoomTheme.rgb(0xD8D8E1)]
+    static let basicColors: [LoomCGColor] = [LoomTheme.rgb(0x34C76F), LoomTheme.rgb(0x3DA1FD)]
+    static let closeColors: [LoomCGColor] = [LoomTheme.rgb(0x7CD636), LoomTheme.rgb(0x26B470)]
+    static let liveColors: [LoomCGColor] = [LoomTheme.rgb(0xFF3777), LoomTheme.rgb(0xFF2D55)]
+    static let seenLight: [LoomCGColor] = [LoomTheme.rgb(0xD8D8E1), LoomTheme.rgb(0xD8D8E1)]
 
     var count = 0
     var unseen = 0
@@ -46,14 +46,14 @@ struct LoomStoryRingModel: Equatable {
         if let x = r["upload"]?.asDouble, x.isFinite { upload = Float(x) }
     }
 
-    static func defaultSeen(_ theme: LoomTheme) -> [CGColor] {
+    static func defaultSeen(_ theme: LoomTheme) -> [LoomCGColor] {
         guard theme.isDark else { return seenLight }
         let gray = theme.color(.token("secondary"), default: "secondary")
         let c = gray.copy(alpha: 0.5) ?? gray
         return [c, c]
     }
 
-    static func colors(_ v: Value?, _ theme: LoomTheme) -> [CGColor]? {
+    static func colors(_ v: Value?, _ theme: LoomTheme) -> [LoomCGColor]? {
         guard let v else { return nil }
         if let list = v.asList {
             let out = list.compactMap { ColorRef($0).flatMap(theme.colorOrNil) }
@@ -62,7 +62,7 @@ struct LoomStoryRingModel: Equatable {
         return ColorRef(v).flatMap(theme.colorOrNil).map { [$0, $0] }
     }
 
-    var activeColors: [CGColor] {
+    var activeColors: [LoomCGColor] {
         live ? liveColors : close ? closeColors : colors
     }
 
@@ -79,7 +79,7 @@ struct LoomStoryRingModel: Equatable {
         loading || upload != nil
     }
 
-    var progressColors: [CGColor] {
+    var progressColors: [LoomCGColor] {
         if upload != nil { return colors }
         if active { return close ? LoomStoryRingModel.closeColors : LoomStoryRingModel.basicColors }
         return seen
@@ -100,9 +100,9 @@ struct LoomStoryRingModel: Equatable {
         return d
     }
 
-    static func gradient(_ colors: [CGColor]) -> CGGradient? {
+    static func gradient(_ colors: [LoomCGColor]) -> CGGradient? {
         guard !colors.isEmpty else { return nil }
-        let space = CGColorSpaceCreateDeviceRGB()
+        let space = LoomCGColorSpaceCreateDeviceRGB()
         if colors.count == 2 {
             var locations: [CGFloat] = [0, 1]
             return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: &locations)
@@ -153,7 +153,7 @@ struct LoomStoryRingModel: Equatable {
         ctx.setLineCap(.round)
         let start = CGPoint(x: 0, y: 0), end = CGPoint(x: 0, y: size.height)
         if let parts = segments(size: size) {
-            let passes: [(CGPath, [CGColor])] = [
+            let passes: [(CGPath, [LoomCGColor])] = [
                 (parts.seen, seen),
                 (parts.unseen, activeColors),
             ] + (unseen > 0 ? [(parts.seen, activeColors.map { $0.copy(alpha: 1 - spacing) ?? $0 })] : [])

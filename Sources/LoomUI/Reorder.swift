@@ -60,8 +60,8 @@ final class LoomReorder {
     var gap: LoomCALayer?
     weak var cardHost: LoomCALayer?
     weak var clip: Element?
-    var liftColor: CGColor?
-    var gapColor: CGColor?
+    var liftColor: LoomCGColor?
+    var gapColor: LoomCGColor?
     var shapeKey: (CGRect, CGFloat)?
     var startOrigin: CGPoint?
 
@@ -467,7 +467,7 @@ extension LoomView {
         placeGap(r, slot: slot, animated: false)
     }
 
-    private func background(of e: Element?) -> (Element, CGColor)? {
+    private func background(of e: Element?) -> (Element, LoomCGColor)? {
         var p = e
         while let x = p {
             if let c = theme.colorOrNil(x.style.background) { return (x, c) }

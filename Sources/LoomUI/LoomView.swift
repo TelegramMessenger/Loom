@@ -1316,14 +1316,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private struct RasterGuess {
         let key: TextKey
         let width: CGFloat
-        let color: CGColor
+        let color: LoomCGColor
         let size: CGSize
         let padW: CGFloat?
         let padH: CGFloat?
         let scale: CGFloat
         let inset: Insets
         let align: Align
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
     }
 
     private func shapeOffMain(_ result: UpdateResult) -> Bool {
@@ -2784,7 +2784,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     public internal(set) var menuEvent: LoomInputEvent?
     public var textMenu: LoomTextMenuPresenter?
     public var selectionOnlyTextMenu: ((Element) -> Bool)?
-    public var textSelectionColor: ((Element) -> CGColor?)?
+    public var textSelectionColor: ((Element) -> LoomCGColor?)?
     public var copyText: LoomTextCopier?
     public var copyAttributedText: LoomAttributedTextCopier?
     public var originalTextForCopy: ((Element) -> NSAttributedString?)?

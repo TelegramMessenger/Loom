@@ -382,12 +382,12 @@ final class SegmentsLayer: LoomLayer {
     private var labels: [LoomCALayer] = []
     private var labelSizes: [CGSize] = []
     private var titles: [String] = []
-    private var rendered: [(UInt64, CGColor, CGFloat)?] = []
+    private var rendered: [(UInt64, LoomCGColor, CGFloat)?] = []
     private var compact = false
     private var overlapping = false
     private var overlappingOptions: Value = .null
     private var dark = false
-    private var textColor: CGColor?
+    private var textColor: LoomCGColor?
     private(set) var selectedIndex: Int?
     private var requestedAccessibilityID: String?
     var accessibilityTabs: [String: LoomSegmentAccessibilityItem] = [:]

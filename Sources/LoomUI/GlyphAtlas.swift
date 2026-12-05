@@ -50,14 +50,14 @@ struct LoomGlyphAtlas {
         case failed
     }
 
-    static func make(box: TextBox, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, limit: Int, range: NSRange? = nil) -> LoomGlyphAtlas? {
+    static func make(box: TextBox, color: LoomCGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace, limit: Int, range: NSRange? = nil) -> LoomGlyphAtlas? {
         if case .atlas(let atlas) = makeResult(box: box, color: color, bounds: bounds, scale: rawScale, inset: inset, align: align, space: space, limit: limit, range: range) {
             return atlas
         }
         return nil
     }
 
-    static func makeResult(box: TextBox, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, limit: Int, range: NSRange? = nil) -> BuildResult {
+    static func makeResult(box: TextBox, color: LoomCGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace, limit: Int, range: NSRange? = nil) -> BuildResult {
         guard supports(box) else { return .failed }
         let hosted = box.key.host != nil
         let scale = max(1, rawScale)

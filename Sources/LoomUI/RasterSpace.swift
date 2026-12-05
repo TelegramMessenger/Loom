@@ -2,11 +2,11 @@ import LoomPlatform
 import LoomCore
 
 enum LoomRasterSpace {
-    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    static let sRGB = LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB()
     private static let lock = NSLock()
-    private static var known: [CGColorSpace] = [sRGB]
+    private static var known: [LoomCGColorSpace] = [sRGB]
 
-    static func canonical(_ space: CGColorSpace?) -> CGColorSpace {
+    static func canonical(_ space: LoomCGColorSpace?) -> LoomCGColorSpace {
         guard let space = space, space.model == .rgb else { return sRGB }
         lock.lock()
         defer { lock.unlock() }
@@ -16,11 +16,11 @@ enum LoomRasterSpace {
         return space
     }
 
-    static func context(width: Int, height: Int, space: CGColorSpace = sRGB) -> CGContext? {
+    static func context(width: Int, height: Int, space: LoomCGColorSpace = sRGB) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
     }
 
-    static func isChromatic(_ color: CGColor) -> Bool {
+    static func isChromatic(_ color: LoomCGColor) -> Bool {
         guard let c = color.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else { return false }
         return (max(c[0], c[1], c[2]) - min(c[0], c[1], c[2])) * 255 > 24
     }
@@ -44,7 +44,7 @@ enum LoomRasterSpace {
         return false
     }
 
-    static func drawn(_ image: CGImage, space: CGColorSpace) -> CGImage {
+    static func drawn(_ image: CGImage, space: LoomCGColorSpace) -> CGImage {
         guard isChromatic(image), let bitmap = LoomBitmap(width: image.width, height: image.height, space: space, bitsPerComponent: 16, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue) else { return image }
         bitmap.context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return bitmap.makeImage() ?? image
@@ -54,7 +54,7 @@ enum LoomRasterSpace {
 final class LoomGroupMask: LoomCALayer {
     override init() {
         super.init()
-        backgroundColor = CGColor(gray: 0, alpha: 1)
+        backgroundColor = LoomCGColor(gray: 0, alpha: 1)
     }
 
     override init(layer: Any) {

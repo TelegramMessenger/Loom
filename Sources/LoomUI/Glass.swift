@@ -39,7 +39,7 @@ final class LoomGlass {
         root.isGeometryFlipped = true
     }
 
-    func configure(key: LoomGlassKey, tint: CGColor, border: CGColor) {
+    func configure(key: LoomGlassKey, tint: LoomCGColor, border: LoomCGColor) {
         guard key != self.key else { return }
         self.key = key
         root.sublayers = nil
@@ -243,15 +243,15 @@ extension Renderer {
         return spec
     }
 
-    static func glassTint(_ t: Value, theme: LoomTheme) -> CGColor {
+    static func glassTint(_ t: Value, theme: LoomTheme) -> LoomCGColor {
         if let list = t.asList, list.count == 3 || list.count == 4 {
             let c = list.map { CGFloat(max(0, min(1, $0.asDouble ?? 0))) }
-            return CGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c.count == 4 ? c[3] : 1)
+            return LoomCGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c.count == 4 ? c[3] : 1)
         }
         return theme.color(ColorRef(t), default: "card")
     }
 
-    static func lightness(_ c: CGColor) -> CGFloat {
+    static func lightness(_ c: LoomCGColor) -> CGFloat {
         guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
         return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
     }
@@ -444,7 +444,7 @@ extension Renderer {
         case "light": dark = false
         default: dark = theme.isDark
         }
-        var tint: CGColor
+        var tint: LoomCGColor
         if let t = LoomSurfaceValues.field(v, "tint"), t != .null {
             tint = Renderer.glassTint(t, theme: theme)
             if let a = LoomSurfaceValues.field(v, "tintAlpha")?.asDouble { tint = tint.copy(alpha: CGFloat(a)) ?? tint }

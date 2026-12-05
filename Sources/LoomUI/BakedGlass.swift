@@ -18,7 +18,7 @@ enum LoomBakedGlass {
     static let pad: CGFloat = 8
     static var cache: [LoomBakedGlassKey: CGImage] = [:]
 
-    static func fill(_ spec: LoomGlassSpec, dark: Bool, card: CGColor) -> [CGFloat] {
+    static func fill(_ spec: LoomGlassSpec, dark: Bool, card: LoomCGColor) -> [CGFloat] {
         if dark && spec.tint == nil { return [0, 0, 0, ((0.12 + spec.tintAlpha * 0.6) * 255).rounded() / 255] }
         let base: [CGFloat] = dark ? [0.17, 0.17, 0.18] : [1, 1, 1]
         let tint = spec.tint ?? card.copy(alpha: spec.tintAlpha) ?? card
@@ -28,7 +28,7 @@ enum LoomBakedGlass {
         return (mixed + [dark ? 0.94 : 0.97]).map { ($0 * 255).rounded() / 255 }
     }
 
-    private static func srgb(_ c: CGColor) -> [CGFloat] {
+    private static func srgb(_ c: LoomCGColor) -> [CGFloat] {
         let comps = (c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil) ?? c).components ?? [1, 1, 1, 1]
         switch comps.count {
         case 2: return [comps[0], comps[0], comps[0], comps[1]]
@@ -46,10 +46,10 @@ enum LoomBakedGlass {
         ctx.scaleBy(x: key.scale, y: key.scale)
         let rect = CGRect(x: pad, y: pad, width: side - 2 * pad, height: side - 2 * pad)
         let path = CGPath(roundedRect: rect, cornerWidth: key.radius, cornerHeight: key.radius, transform: nil)
-        let fill = CGColor.loomSRGB(red: key.fill[0], green: key.fill[1], blue: key.fill[2], alpha: key.fill[3])
+        let fill = LoomCGColor.loomSRGB(red: key.fill[0], green: key.fill[1], blue: key.fill[2], alpha: key.fill[3])
         if key.shadow {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 10, color: CGColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: key.dark ? 0.32 : 0.13))
+            ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 10, color: LoomCGColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: key.dark ? 0.32 : 0.13))
             ctx.addPath(path)
             ctx.setFillColor(fill)
             ctx.fillPath()
@@ -67,8 +67,8 @@ enum LoomBakedGlass {
             ctx.setLineWidth(1)
             ctx.replacePathWithStrokedPath()
             ctx.clip()
-            let top = CGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.22 : 0.9)
-            let bottom = CGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.06 : 0.35)
+            let top = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.22 : 0.9)
+            let bottom = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.06 : 0.35)
             if let g = CGGradient(colorsSpace: LoomRasterSpace.sRGB, colors: [top, bottom] as CFArray, locations: [0, 1]) {
                 ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
             }
@@ -76,7 +76,7 @@ enum LoomBakedGlass {
             ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: -0.25, dy: -0.25), cornerWidth: key.radius + 0.25, cornerHeight: key.radius + 0.25, transform: nil))
             ctx.setLineWidth(0.5)
             let rim: CGFloat = key.dark ? 1 : 0
-            ctx.setStrokeColor(CGColor.loomSRGB(red: rim, green: rim, blue: rim, alpha: key.dark ? 0.08 : 0.05))
+            ctx.setStrokeColor(LoomCGColor.loomSRGB(red: rim, green: rim, blue: rim, alpha: key.dark ? 0.08 : 0.05))
             ctx.strokePath()
         }
         guard let image = ctx.makeImage() else { return nil }

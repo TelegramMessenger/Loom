@@ -3,13 +3,13 @@ import LoomPlatform
 public final class LoomNavigationView: NSView {
     public struct Style {
         public var cornerRadius: CGFloat
-        public var backdrop: CGColor?
+        public var backdrop: LoomCGColor?
         public var duration: CFTimeInterval
         public var fullSlide: Bool
         public var leadingInset: CGFloat
         public var trailingInset: CGFloat
 
-        public init(cornerRadius: CGFloat = 20, backdrop: CGColor? = nil, duration: CFTimeInterval = 0.4, fullSlide: Bool = false, leadingInset: CGFloat = 0, trailingInset: CGFloat = 0) {
+        public init(cornerRadius: CGFloat = 20, backdrop: LoomCGColor? = nil, duration: CFTimeInterval = 0.4, fullSlide: Bool = false, leadingInset: CGFloat = 0, trailingInset: CGFloat = 0) {
             self.cornerRadius = cornerRadius
             self.backdrop = backdrop
             self.duration = duration

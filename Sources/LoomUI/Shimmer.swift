@@ -85,16 +85,16 @@ struct LoomShimmerCornerKey: Hashable {
 
 struct LoomShimmerOutsideKey: Hashable {
     var corner: LoomShimmerCornerKey
-    var color: CGColor
-    var space: CGColorSpace
+    var color: LoomCGColor
+    var space: LoomCGColorSpace
 }
 
 struct LoomShimmerImageKey: Hashable {
-    var fill: CGColor
-    var shine: CGColor
+    var fill: LoomCGColor
+    var shine: LoomCGColor
     var band: CGFloat
     var vertical: Bool
-    var space: CGColorSpace
+    var space: LoomCGColorSpace
 }
 
 enum LoomShimmer {
@@ -183,7 +183,7 @@ enum LoomShimmer {
         return made
     }
 
-    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: CGColorSpace, draw: (CGContext, CGRect, CGFloat) -> Void) -> CGImage? {
+    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace, draw: (CGContext, CGRect, CGFloat) -> Void) -> CGImage? {
         let r = radius * scale
         let c = Int(r.rounded(.up))
         let n = 2 * c + 1
@@ -250,7 +250,7 @@ enum LoomShimmer {
         if host.mask !== mask { host.mask = mask }
     }
 
-    static func applyOutside(_ host: LoomCALayer, _ band: LoomShimmerBandLayer, color: CGColor?, radius: CGFloat, scale: CGFloat, space: CGColorSpace) {
+    static func applyOutside(_ host: LoomCALayer, _ band: LoomShimmerBandLayer, color: LoomCGColor?, radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace) {
         let key = color.map { LoomShimmerOutsideKey(corner: LoomShimmerCornerKey(radius: radius, scale: max(1, scale)), color: $0, space: space) }
         guard radius > 0, let key, let image = outsideImage(key) else {
             band.outside?.removeFromSuperlayer()

@@ -1105,7 +1105,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let texture = renderer.metal.device.makeTexture(descriptor: descriptor) else { return nil }
         let draws = stats.draws
         render(dt: 0, snapshot: texture)
-        guard stats.draws > draws, let source = CIImage(mtlTexture: texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()]) else { return nil }
+        guard stats.draws > draws, let source = CIImage(mtlTexture: texture, options: [.colorSpace: LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB()]) else { return nil }
         let upright = source.transformed(by: CGAffineTransform(scaleX: 1, y: -1))
         guard let image = CIContext(mtlDevice: renderer.metal.device).createCGImage(upright, from: upright.extent) else { return nil }
         let still = LoomCALayer()

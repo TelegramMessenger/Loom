@@ -125,7 +125,7 @@ public final class LoomImagePipeline: LoomImageSource {
     private var pending: [(Job, () -> (() -> Void)?)] = []
 
     public private(set) var loads = 0
-    public var inlineMediaFactory: ((_ id: String, _ size: CGSize, _ tint: CGColor) -> LoomInlineMedia?)?
+    public var inlineMediaFactory: ((_ id: String, _ size: CGSize, _ tint: LoomCGColor) -> LoomInlineMedia?)?
     public var activeLoads: Int { jobs.count }
 
     public init() {
@@ -153,7 +153,7 @@ public final class LoomImagePipeline: LoomImageSource {
 
     public func appliesTransforms(_ name: String) -> Bool { handles(name) }
 
-    public func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? {
+    public func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia? {
         inlineMediaFactory?(id, size, tint)
     }
 
@@ -469,7 +469,7 @@ public enum LoomImageTransform {
         guard side > 0, let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra), let data = ctx.data else { return nil }
         ctx.scaleBy(x: scale, y: scale)
         ctx.setBlendMode(.copy)
-        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        ctx.setFillColor(LoomCGColor(red: 0, green: 0, blue: 0, alpha: 1))
         let r = CGFloat(radius), d = CGFloat(radius << 1)
         let rect: CGRect
         switch kind {

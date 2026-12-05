@@ -97,8 +97,8 @@ enum LoomWallpaperGradient {
 
     static let sRGB = LoomRasterSpace.sRGB
 
-    static func rgb(_ color: CGColor) -> [Float] {
-        let c = color.colorSpace?.name == CGColorSpace.sRGB ? color : (color.converted(to: sRGB, intent: .defaultIntent, options: nil) ?? color)
+    static func rgb(_ color: LoomCGColor) -> [Float] {
+        let c = color.colorSpace?.name == LoomCGColorSpace.sRGB ? color : (color.converted(to: sRGB, intent: .defaultIntent, options: nil) ?? color)
         let p = c.components ?? [0, 0, 0]
         if p.count >= 3 { return [Float(p[0]), Float(p[1]), Float(p[2])] }
         return [Float(p[0]), Float(p[0]), Float(p[0])]
@@ -302,19 +302,19 @@ enum LoomWallpaperBackground {
         if position != layer.position { layer.add(curve.animation(keyPath: "position", from: NSValue(point: position)), forKey: "position") }
         if bounds.size != layer.bounds.size { layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds)), forKey: "bounds") }
     }
-    static let device = CGColorSpaceCreateDeviceRGB()
+    static let device = LoomCGColorSpaceCreateDeviceRGB()
 
-    static func linearColors(top: CGColor, bottom: CGColor) -> ([CGColor], [NSNumber]?) {
+    static func linearColors(top: LoomCGColor, bottom: LoomCGColor) -> ([LoomCGColor], [NSNumber]?) {
         guard let from = bottom.converted(to: device, intent: .defaultIntent, options: nil)?.components, from.count == 4,
               let to = top.converted(to: device, intent: .defaultIntent, options: nil)?.components, to.count == 4 else {
             return ([bottom, top], nil)
         }
-        var colors: [CGColor] = []
+        var colors: [LoomCGColor] = []
         var locations: [NSNumber] = []
         for i in 0 ..< stops {
             let f = CGFloat(i) / CGFloat(stops - 1)
             var c = (0 ..< 4).map { from[$0] + (to[$0] - from[$0]) * f }
-            guard let color = CGColor(colorSpace: device, components: &c) else { return ([bottom, top], nil) }
+            guard let color = LoomCGColor(colorSpace: device, components: &c) else { return ([bottom, top], nil) }
             colors.append(color)
             locations.append(NSNumber(value: Double(f)))
         }
@@ -330,7 +330,7 @@ enum LoomWallpaperBackground {
         return (CGPoint(x: 0.5 - dx, y: 0.5 + dy), CGPoint(x: 0.5 + dx, y: 0.5 - dy))
     }
 
-    static func applyLinear(_ layer: LoomWallpaperLayer, top: CGColor, bottom: CGColor, rotation: CGFloat, curve: LoomCurve? = nil) {
+    static func applyLinear(_ layer: LoomWallpaperLayer, top: LoomCGColor, bottom: LoomCGColor, rotation: CGFloat, curve: LoomCurve? = nil) {
         let g: LoomWallpaperLinear
         if let existing = layer.linear {
             g = existing

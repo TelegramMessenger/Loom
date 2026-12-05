@@ -3,11 +3,11 @@ import LoomCore
 
 final class LoomSearchFieldControl: LoomNativeTextInput {
     private struct Key: Equatable {
-        var background: CGColor
-        var text: CGColor
-        var placeholder: CGColor
-        var icon: CGColor?
-        var tint: CGColor?
+        var background: LoomCGColor
+        var text: LoomCGColor
+        var placeholder: LoomCGColor
+        var icon: LoomCGColor?
+        var tint: LoomCGColor?
         var isDark: Bool
         var title: String
     }
@@ -18,7 +18,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
     private var key: Key?
     var onSubmit: ((String) -> Void)?
     var onFocus: ((_ focused: Bool, _ responder: Bool, _ animated: Bool) -> Void)?
-    private var border: (width: CGFloat, color: CGColor?) = (0, nil)
+    private var border: (width: CGFloat, color: LoomCGColor?) = (0, nil)
 
     var view: NSView { search }
     var responder: NSResponder? { search.makeInput() }
@@ -85,7 +85,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
                                     textColor: NSColor(cgColor: key.text) ?? .textColor, placeholderColor: NSColor(cgColor: key.tint ?? key.placeholder) ?? .secondaryLabelColor, imageScale: imageScale)
     }
 
-    private static func recolor(_ image: CGImage, _ color: CGColor) -> CGImage? {
+    private static func recolor(_ image: CGImage, _ color: LoomCGColor) -> CGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard let ctx = LoomRasterSpace.context(width: image.width, height: image.height) else { return nil }
         ctx.draw(image, in: rect)
@@ -95,7 +95,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         return ctx.makeImage()
     }
 
-    private static func glyph(clear: Bool, color: CGColor, scale: CGFloat) -> CGImage {
+    private static func glyph(clear: Bool, color: LoomCGColor, scale: CGFloat) -> CGImage {
         let side = clear ? 16 : 20
         let factor = max(1, scale)
         let pixelSide = max(1, Int((CGFloat(side) * factor).rounded()))

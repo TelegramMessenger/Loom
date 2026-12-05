@@ -6,7 +6,7 @@ final class PieChartLayer: LoomLayer {
     struct Item: Equatable {
         var id: String
         var count: Int
-        var color: CGColor
+        var color: LoomCGColor
         var badge: [LoomTextRun]?
         var particle: CGImage?
     }
@@ -14,11 +14,11 @@ final class PieChartLayer: LoomLayer {
     struct Model: Equatable {
         var items: [Item] = []
         var text = ""
-        var stroke: CGColor?
+        var stroke: LoomCGColor?
         var strokeWidth: CGFloat = 1
-        var textColor: CGColor?
-        var labelColor: CGColor?
-        var tooltipTint: CGColor?
+        var textColor: LoomCGColor?
+        var labelColor: LoomCGColor?
+        var tooltipTint: LoomCGColor?
         var dark = false
         var particleScale: CGFloat = 2
     }
@@ -34,8 +34,8 @@ final class PieChartLayer: LoomLayer {
             var radius: CGFloat
             var inner: CGFloat
             var strokeWidth: CGFloat
-            var color: CGColor
-            var stroke: CGColor
+            var color: LoomCGColor
+            var stroke: LoomCGColor
             var scale: CGFloat
         }
 
@@ -43,8 +43,8 @@ final class PieChartLayer: LoomLayer {
         var particleBox: LoomCALayer?
         var particleImage: CGImage?
         var particleScale: CGFloat = 2
-        var color: CGColor?
-        var labelKey: (String, CGFloat, CGColor, CGFloat)?
+        var color: LoomCGColor?
+        var labelKey: (String, CGFloat, LoomCGColor, CGFloat)?
 
         override init() {
             super.init()
@@ -60,7 +60,7 @@ final class PieChartLayer: LoomLayer {
         private func setup() {
             delegate = LoomActionlessDelegate.shared
             for l in [shape, gradient, stroke, label] as [LoomCALayer] { l.delegate = LoomActionlessDelegate.shared }
-            shape.fillColor = CGColor(gray: 1, alpha: 1)
+            shape.fillColor = LoomCGColor(gray: 1, alpha: 1)
             gradient.type = .radial
             gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
             gradient.endPoint = CGPoint(x: 1, y: 1)
@@ -73,7 +73,7 @@ final class PieChartLayer: LoomLayer {
             addSublayer(label)
         }
 
-        func update(color c: CGColor, size: CGSize, path: CGPath, strokePath: CGPath, strokeColor: CGColor, strokeWidth: CGFloat, scale: CGFloat) {
+        func update(color c: LoomCGColor, size: CGSize, path: CGPath, strokePath: CGPath, strokeColor: LoomCGColor, strokeWidth: CGFloat, scale: CGFloat) {
             let bounds = CGRect(origin: .zero, size: size)
             if shape.frame != bounds {
                 shape.frame = bounds
@@ -97,7 +97,7 @@ final class PieChartLayer: LoomLayer {
             shape.path = path
         }
 
-        func updateLabel(_ text: String?, fontSize: CGFloat, color: CGColor, center: CGPoint, scale: CGFloat, space: CGColorSpace) {
+        func updateLabel(_ text: String?, fontSize: CGFloat, color: LoomCGColor, center: CGPoint, scale: CGFloat, space: LoomCGColorSpace) {
             guard let text = text else {
                 if !label.isHidden { label.isHidden = true }
                 return
@@ -530,7 +530,7 @@ final class PieChartLayer: LoomLayer {
     final class Tooltip: LoomCALayer {
         let material = LoomMaterial()
         let text = LoomCALayer()
-        var key: ([LoomTextRun], CGFloat, CGColor?, Bool)?
+        var key: ([LoomTextRun], CGFloat, LoomCGColor?, Bool)?
         var badge: [LoomTextRun]?
         var line: PieChartText.Line?
 
@@ -595,7 +595,7 @@ final class PieChartLayer: LoomLayer {
                 current.add(PieChartLayer.fade(from: 0, to: 1), forKey: "opacity")
             }
         }
-        let tint = model.tooltipTint ?? CGColor(gray: 1, alpha: 0.8)
+        let tint = model.tooltipTint ?? LoomCGColor(gray: 1, alpha: 0.8)
         let line: PieChartText.Line
         if let cached = current.line, current.badge == badge {
             line = cached
@@ -610,7 +610,7 @@ final class PieChartLayer: LoomLayer {
             current.key = (badge, scale, tint, model.dark)
             current.text.contentsScale = scale
             current.text.bounds = CGRect(origin: .zero, size: line.labelSize)
-            current.text.contents = PieChartText.image(line, size: line.labelSize, color: CGColor(gray: 0, alpha: 1), scale: scale, space: rasterSpace)
+            current.text.contents = PieChartText.image(line, size: line.labelSize, color: LoomCGColor(gray: 0, alpha: 1), scale: scale, space: rasterSpace)
             if let material = LoomMaterialTemplates.material("window") {
                 current.material.configure(key: LoomMaterialKey(material: material.rawValue, dark: model.dark), tint: tint)
             }
@@ -657,8 +657,8 @@ final class PieChartLayer: LoomLayer {
         }
         let total = CGFloat(totalCount)
         var start = PieChartLayer.initialAngle
-        let stroke = model.stroke ?? CGColor(gray: 1, alpha: 1)
-        let labelColor = model.labelColor ?? CGColor(gray: 1, alpha: 1)
+        let stroke = model.stroke ?? LoomCGColor(gray: 1, alpha: 1)
+        let labelColor = model.labelColor ?? LoomCGColor(gray: 1, alpha: 1)
         let now = time ?? convertTime(LoomCACurrentMediaTime(), from: nil)
         if hoverIds.count != model.items.count || !zip(hoverIds, model.items).allSatisfy({ $0.0 == $0.1.id }) { resimulateHover(at: now) }
         let frame = hoverFrame(at: now)
@@ -729,7 +729,7 @@ final class PieChartLayer: LoomLayer {
     }
 
     private func layoutTotal(size: CGSize, scale: CGFloat) {
-        let color = model.textColor ?? CGColor(gray: 0, alpha: 1)
+        let color = model.textColor ?? LoomCGColor(gray: 0, alpha: 1)
         let limit = min(size.width, size.height) / 2.5
         let counter: CounterBox
         if let k = totalKey, k.0 == model.text, k.1 == limit, let current = totalBox {
@@ -1010,14 +1010,14 @@ enum PieChartText {
     private struct LabelKey: Hashable {
         let text: String
         let size: CGFloat
-        let color: CGColor
+        let color: LoomCGColor
         let scale: CGFloat
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
     }
 
     private static var labels: [LabelKey: (image: CGImage?, size: CGSize)] = [:]
 
-    static func labelImage(_ text: String, size: CGFloat, color: CGColor, scale: CGFloat, space: CGColorSpace) -> (image: CGImage?, size: CGSize) {
+    static func labelImage(_ text: String, size: CGFloat, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> (image: CGImage?, size: CGSize) {
         let key = LabelKey(text: text, size: size, color: color, scale: scale, space: space)
         if let hit = labels[key] { return hit }
         let l = line(text, size: size)
@@ -1027,13 +1027,13 @@ enum PieChartText {
         return made
     }
 
-    static func image(_ line: Line, size: CGSize, color: CGColor, scale: CGFloat, space: CGColorSpace) -> CGImage? {
+    static func image(_ line: Line, size: CGSize, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
         render(size: size, scale: scale, space: space) { ctx in
             line.box.draw(in: ctx, color: color, height: line.box.size.height)
         }
     }
 
-    private static func render(size: CGSize, scale: CGFloat, space: CGColorSpace, _ draw: (CGContext) -> Void) -> CGImage? {
+    private static func render(size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext) -> Void) -> CGImage? {
         let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
         guard w > 0, h > 0, w <= LoomRuntimeLimits.bitmapSide, h <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: w, height: h, space: space) else { return nil }
         let ctx = bitmap.context

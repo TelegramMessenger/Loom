@@ -13,7 +13,7 @@ enum SpoilerDust {
             data[i * 2] = UInt8(Int(gray[i]) * Int(alpha[i]) / 255)
             data[i * 2 + 1] = alpha[i]
         }
-        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
         return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
 
@@ -67,7 +67,7 @@ enum SpoilerDust {
         return layer
     }
 
-    static func update(_ layer: LoomCAEmitterLayer, rect: CGRect, color: CGColor) {
+    static func update(_ layer: LoomCAEmitterLayer, rect: CGRect, color: LoomCGColor) {
         if layer.frame != rect { layer.frame = rect }
         let word = CGRect(origin: .zero, size: rect.size).insetBy(dx: 2, dy: 2)
         let area = word.isNull ? 0 : Float(word.width * word.height)

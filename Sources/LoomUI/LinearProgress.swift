@@ -194,10 +194,10 @@ final class LoomLinearBar {
     }
 
     private struct Paint: Equatable {
-        var progress: CGColor?
-        var container: CGColor?
-        var fetching: CGColor?
-        var preview: CGColor?
+        var progress: LoomCGColor?
+        var container: LoomCGColor?
+        var fetching: LoomCGColor?
+        var preview: LoomCGColor?
     }
     private var painted = Paint()
     private var paintedValid = false

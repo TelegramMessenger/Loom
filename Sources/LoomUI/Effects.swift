@@ -146,11 +146,11 @@ struct LoomCornerRadii: Hashable {
 struct LoomDrawnBox: Hashable {
     static let cache = LoomImageCache<LoomDrawnBox>(byteLimit: 2 << 20, countLimit: 256)
 
-    var color: CGColor
+    var color: LoomCGColor
     var radii: LoomCornerRadii
     var size: CGSize
     var scale: CGFloat
-    var space: CGColorSpace
+    var space: LoomCGColorSpace
 
     var contentsRect: CGRect {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
@@ -526,7 +526,7 @@ extension Renderer {
             l.paintHost.insertSublayer(layer, at: 0)
             l.hasEffectSublayers = true
         }
-        var themeColors: [CGColor] = []
+        var themeColors: [LoomCGColor] = []
         var image: CGImage?
         var patternSize = CGSize.zero
         var rotation = LoomEffects.number(g["rotation"]) ?? 0
@@ -680,7 +680,7 @@ extension Renderer {
             band = container.band
         }
         let bounds = l.bounds
-        let colors: [CGColor]
+        let colors: [LoomCGColor]
         if let cached = gradientColors, cached.items == items {
             colors = cached.colors
         } else {
@@ -799,7 +799,7 @@ extension Renderer {
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }
         layer.applied = gradient
         layer.appliedTheme = themeGeneration
-        let colors: [CGColor]
+        let colors: [LoomCGColor]
         if let cached = gradientColors, cached.items == items {
             colors = cached.colors
         } else {

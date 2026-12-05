@@ -54,11 +54,11 @@ extension LoomView {
         return laid
     }
 
-    public func outline(_ elements: [Element], color: CGColor, fill: CGColor? = nil) {
+    public func outline(_ elements: [Element], color: LoomCGColor, fill: LoomCGColor? = nil) {
         outline([(elements, color, fill)])
     }
 
-    public func outline(_ groups: [(elements: [Element], border: CGColor, fill: CGColor?)]) {
+    public func outline(_ groups: [(elements: [Element], border: LoomCGColor, fill: LoomCGColor?)]) {
         let host: LoomCALayer
         if let existing = content.sublayers?.first(where: { $0.name == "loom.inspect" }) {
             host = existing
@@ -71,7 +71,7 @@ extension LoomView {
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
         host.frame = content.bounds
-        let frames: [(CGRect, CGColor, CGColor?)] = groups.flatMap { g in
+        let frames: [(CGRect, LoomCGColor, LoomCGColor?)] = groups.flatMap { g in
             g.elements.map { (renderedFrame($0), g.border, g.fill) }.filter { $0.0.width > 0 && $0.0.height > 0 }
         }
         var layers = host.sublayers ?? []

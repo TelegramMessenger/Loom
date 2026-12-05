@@ -221,7 +221,7 @@ final class LoomLensRestingBackdrop {
         layer.addSublayer(tint)
     }
 
-    func update(frame: CGRect, opacity: CGFloat, blurRadius: CGFloat, tintColor: CGColor?, scale: CGFloat, animation: LoomLensAnimation) {
+    func update(frame: CGRect, opacity: CGFloat, blurRadius: CGFloat, tintColor: LoomCGColor?, scale: CGFloat, animation: LoomLensAnimation) {
         let bounds = CGRect(origin: .zero, size: frame.size)
         animation.frame(layer, frame)
         animation.update(layer, key: "cornerRadius", value: frame.height / 2)
@@ -321,8 +321,8 @@ final class LoomLensSurface {
         backgroundField = runtime.shape(effect: output(), name: "lensBackgroundField")
         foregroundField = runtime.shape(effect: output(), name: "lensForegroundField")
         let highlightEffect = runtime.effect("CASDFKeyFillHighlightEffect")
-        highlightEffect.setValue(CGColor(red: 1, green: 1, blue: 1, alpha: 1), forKey: "keyColor")
-        highlightEffect.setValue(CGColor(red: 1, green: 1, blue: 1, alpha: 1), forKey: "fillColor")
+        highlightEffect.setValue(LoomCGColor(red: 1, green: 1, blue: 1, alpha: 1), forKey: "keyColor")
+        highlightEffect.setValue(LoomCGColor(red: 1, green: 1, blue: 1, alpha: 1), forKey: "fillColor")
         for (key, value) in ["keyHeight": 1.0, "fillHeight": 1.0, "keyAngle": 0.0, "fillAngle": Double.pi,
                              "keySpread": 1.396263401595464, "fillSpread": 1.396263401595464,
                              "keyAmount": 0.5, "fillAmount": 0.5, "diffuseAmountScale": 0.15, "curvature": 0.75] {
@@ -364,8 +364,8 @@ final class LoomLensSurface {
                     "inputFaceColorMatrixMaxLuma", "inputFaceColorMatrixMaxLumaSDR"] {
             setBackground(1.0, forKey: key)
         }
-        setBackground(CGColor(red: 0, green: 0, blue: 0, alpha: 0), forKey: "inputFaceColorMatrixFillColor")
-        setBackground(CGColor(red: 0, green: 0, blue: 0, alpha: 1), forKey: "inputShadowColorMatrixFillColor")
+        setBackground(LoomCGColor(red: 0, green: 0, blue: 0, alpha: 0), forKey: "inputFaceColorMatrixFillColor")
+        setBackground(LoomCGColor(red: 0, green: 0, blue: 0, alpha: 1), forKey: "inputShadowColorMatrixFillColor")
         setBackground(NSValue(size: NSSize(width: 0, height: 7)), forKey: "inputShadowOffset")
         for (key, value) in ["inputShadowOpacity": 0.001, "inputShadowRadius": 8.0, "inputRingShadowOffset": 8.0,
                              "inputRingShadowStrokeWidth": 4.0, "inputRingShadowBlurRadius": 3.0, "inputRingShadowOpacity": 0.1,
@@ -397,7 +397,7 @@ final class LoomLensSurface {
             layer.masksToBounds = false
         }
         content.mask = contentMask
-        contentMask.fillColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        contentMask.fillColor = LoomCGColor(red: 0, green: 0, blue: 0, alpha: 1)
         for layer in [background, content, foreground, highlight] { surface.addSublayer(layer) }
     }
 
@@ -495,7 +495,7 @@ final class LoomLensLayers {
         let progress: CGFloat
         let size: CGSize
         let scale: CGFloat
-        let restingTint: CGColor?
+        let restingTint: LoomCGColor?
         let sources: [CGRect]
     }
 
@@ -527,7 +527,7 @@ final class LoomLensLayers {
         contentClip.addSublayer(content)
         contentMask.anchorPoint = .zero
         contentMask.fillRule = .evenOdd
-        contentMask.fillColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        contentMask.fillColor = LoomCGColor(red: 0, green: 0, blue: 0, alpha: 1)
     }
 
     deinit {
@@ -548,7 +548,7 @@ final class LoomLensLayers {
         LoomCATransaction.commit()
     }
 
-    func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: CGColor?, sources: [LoomLensSource]) {
+    func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: LoomCGColor?, sources: [LoomLensSource]) {
         guard lensFrame.width.isFinite, lensFrame.height.isFinite, lensFrame.minX.isFinite, lensFrame.minY.isFinite, rawProgress.isFinite, backingScale.isFinite else {
             reset()
             return

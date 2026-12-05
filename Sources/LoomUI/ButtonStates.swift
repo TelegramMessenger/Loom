@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension Renderer {
-    func stateBackground(_ e: Element, pressed on: Bool, hovered: Bool) -> CGColor? {
+    func stateBackground(_ e: Element, pressed on: Bool, hovered: Bool) -> LoomCGColor? {
         if on, let press = e.style.pressColor { return theme.color(press, default: "highlight") }
         if hovered, !e.style.disabled, let hover = e.style.hoverColor, let c = theme.colorOrNil(hover) { return c }
         if e.kind == .slider || e.kind == .progress || e.kind == .stepSlider { return nil }
@@ -18,7 +18,7 @@ extension Renderer {
         return nil
     }
 
-    func stateContent(_ e: Element) -> (image: String?, tint: CGColor?) {
+    func stateContent(_ e: Element) -> (image: String?, tint: LoomCGColor?) {
         let s = e.style
         guard s.hasStateContent, let t = Renderer.stateTarget(e) else { return (nil, nil) }
         statefulTargets.add(t)

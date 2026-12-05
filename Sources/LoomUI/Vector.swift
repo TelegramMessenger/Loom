@@ -137,11 +137,11 @@ enum LoomVectorRender {
         return path
     }
 
-    static func color(_ rgba: UInt32, alpha: CGFloat = 1) -> CGColor {
-        CGColor.loomSRGB(red: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 0xff) / 255, blue: CGFloat((rgba >> 8) & 0xff) / 255, alpha: CGFloat(rgba & 0xff) / 255 * alpha)
+    static func color(_ rgba: UInt32, alpha: CGFloat = 1) -> LoomCGColor {
+        LoomCGColor.loomSRGB(red: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 0xff) / 255, blue: CGFloat((rgba >> 8) & 0xff) / 255, alpha: CGFloat(rgba & 0xff) / 255 * alpha)
     }
 
-    static func rgba(_ c: CGColor?) -> UInt32 {
+    static func rgba(_ c: LoomCGColor?) -> UInt32 {
         guard let c = c, let s = c.converted(to: srgb, intent: .defaultIntent, options: nil), let comps = s.components, comps.count >= 4 else { return 0 }
         func b(_ v: CGFloat) -> UInt32 { UInt32(max(0, min(255, (v * 255).rounded()))) }
         return b(comps[0]) << 24 | b(comps[1]) << 16 | b(comps[2]) << 8 | b(comps[3])
@@ -170,7 +170,7 @@ enum LoomVectorRender {
         return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx - vb.minX * sx, ty: ty - vb.minY * sy)
     }
 
-    static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: CGColor, tint: CGColor?) -> CGImage? {
+    static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: LoomCGColor, tint: LoomCGColor?) -> CGImage? {
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
         guard pw > 0, ph > 0, pw <= 8192, ph <= 8192 else { return nil }
         let key = VectorRasterKey(digest: v.digest, width: pw, height: ph, current: rgba(current), tint: tint.map(rgba) ?? 1)
@@ -186,7 +186,7 @@ enum LoomVectorRender {
         return image
     }
 
-    static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: CGColor, tint: CGColor?) {
+    static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: LoomCGColor, tint: LoomCGColor?) {
         let c = v.content
         ctx.saveGState()
         ctx.clip(to: rect)
@@ -210,7 +210,7 @@ enum LoomVectorRender {
         let c: VectorContent
         let p: VectorPrepared
         let ctx: CGContext
-        let current: CGColor
+        let current: LoomCGColor
 
         func bbox(_ i: Int) -> CGRect {
             let n = c.nodes[i]
@@ -405,8 +405,8 @@ struct VectorLayerBuilder {
     let c: VectorContent
     let p: VectorPrepared
     let bounds: CGRect
-    let current: CGColor
-    let tint: CGColor?
+    let current: LoomCGColor
+    let tint: LoomCGColor?
     let lineCap: String
     let lineJoin: String
     let dash: Value
@@ -427,7 +427,7 @@ struct VectorLayerBuilder {
         return l
     }
 
-    func paintColor(_ paint: VectorPaint, alpha: CGFloat) -> CGColor? {
+    func paintColor(_ paint: VectorPaint, alpha: CGFloat) -> LoomCGColor? {
         if let tint = tint, !paint.isNone { return tint.copy(alpha: tint.alpha * alpha) }
         switch paint {
         case .none, .gradient: return nil

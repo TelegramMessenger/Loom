@@ -21,7 +21,7 @@ enum PickerEmojiRaster {
         return unsafeBitCast(value, to: CTFont.self)
     }
 
-    static func raster(_ box: TextBox, color: CGColor, scale: CGFloat, inset: Insets, width: Int, height: Int, space: CGColorSpace) -> CGImage? {
+    static func raster(_ box: TextBox, color: LoomCGColor, scale: CGFloat, inset: Insets, width: Int, height: Int, space: LoomCGColorSpace) -> CGImage? {
         guard box.key.font.size == 26, box.size == size,
               scale == 1 || scale == 2, inset == Insets(), box.key.host == nil,
               box.key.spans.isNull, box.key.markdown.isEmpty, !box.key.underline, !box.key.strike,

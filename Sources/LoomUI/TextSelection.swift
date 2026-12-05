@@ -257,7 +257,7 @@ extension LoomView {
         return box.string.substring(with: range)
     }
 
-    func selectionColor(for element: Element) -> CGColor {
+    func selectionColor(for element: Element) -> LoomCGColor {
         if window?.isKeyWindow == false { return LoomColor.lightGray.cgColor }
         return textSelectionColor?(element) ?? theme.colorOrNil(.token("selection")) ?? theme.color(.token("accent"), default: "accent").copy(alpha: 0.3) ?? LoomColor.selectedTextBackgroundColor.cgColor
     }

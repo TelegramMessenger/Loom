@@ -24,9 +24,9 @@ final class WaveformLayer: LoomLayer {
     struct Drawing: Equatable {
         var peaks: [CGFloat] = []
         var metrics = Metrics()
-        var outside: CGColor?
-        var unplayed: CGColor?
-        var played: CGColor?
+        var outside: LoomCGColor?
+        var unplayed: LoomCGColor?
+        var played: LoomCGColor?
         var trim: Range<CGFloat> = 0 ..< 0
         var progress: CGFloat = 0
         var size: CGSize = .zero
@@ -147,7 +147,7 @@ final class WaveformLayer: LoomLayer {
         return (outside, inside)
     }
 
-    static func fill(_ ctx: CGContext, _ path: CGPath, _ color: CGColor?) {
+    static func fill(_ ctx: CGContext, _ path: CGPath, _ color: LoomCGColor?) {
         guard let color, !path.isEmpty else { return }
         ctx.setFillColor(color)
         ctx.addPath(path)

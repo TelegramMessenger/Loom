@@ -4,7 +4,7 @@ import CoreText
 enum LoomTextInk: Equatable {
     case none
     case context
-    case color(CGColor)
+    case color(LoomCGColor)
 }
 
 struct LoomTextStyle: Equatable {

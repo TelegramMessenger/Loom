@@ -206,7 +206,7 @@ final class CounterSweeper {
 final class CounterLayer: LoomLayer {
     final class Glyph: LoomCALayer {
         var segment: CounterBox.Segment
-        var rendered: (UInt64, CGColor, CGFloat)?
+        var rendered: (UInt64, LoomCGColor, CGFloat)?
         var rollEnd: CFTimeInterval = 0
         var leaveEnd: CFTimeInterval = 0
         var morphFrom: (CATransform3D, Float)?
@@ -247,7 +247,7 @@ final class CounterLayer: LoomLayer {
     private var current: [Glyph] = []
     private var outgoing: [Glyph] = []
     private var box: CounterBox?
-    private var color: CGColor?
+    private var color: LoomCGColor?
     private var origin: CGPoint = .zero
     private var inset = Insets()
     private var align: Align = .start
@@ -329,7 +329,7 @@ final class CounterLayer: LoomLayer {
         show(next, color: theme.color(e.effectiveForeground, default: "text"), inset: style.padding, align: style.textAlign, reversed: style.counterReversed)
     }
 
-    func show(_ next: CounterBox, color c: CGColor, inset nextInset: Insets, align nextAlign: Align, reversed: Bool) {
+    func show(_ next: CounterBox, color c: LoomCGColor, inset nextInset: Insets, align nextAlign: Align, reversed: Bool) {
         let recolor = color.map { $0 != c } ?? false
         color = c
         let previous = box

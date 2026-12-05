@@ -65,7 +65,7 @@ public typealias LoomNativeControlPreview = (_ element: Element, _ size: CGSize,
 
 public struct LoomGlassSpec: Equatable {
     public var radius: CGFloat
-    public var tint: CGColor?
+    public var tint: LoomCGColor?
     public var tintAlpha: CGFloat
     public var appearance: String?
     public var shadow: Bool
@@ -73,7 +73,7 @@ public struct LoomGlassSpec: Equatable {
     public var forceBlur: Bool
     public var customTint: Bool
 
-    public init(radius: CGFloat, tint: CGColor? = nil, tintAlpha: CGFloat = 0.3, appearance: String? = nil, shadow: Bool = true, border: Bool = true, forceBlur: Bool = false, customTint: Bool = false) {
+    public init(radius: CGFloat, tint: LoomCGColor? = nil, tintAlpha: CGFloat = 0.3, appearance: String? = nil, shadow: Bool = true, border: Bool = true, forceBlur: Bool = false, customTint: Bool = false) {
         self.radius = radius
         self.tint = tint
         self.tintAlpha = tintAlpha

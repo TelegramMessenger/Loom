@@ -1860,7 +1860,7 @@ extension LoomPhysicsPlugin {
         layer.lineCap = .round
         layer.lineJoin = .round
         let color = r["color"].flatMap(ColorRef.init).flatMap { view?.theme.colorOrNil($0) }
-        layer.strokeColor = color ?? view?.theme.colorOrNil(.token("secondaryText")) ?? CGColor(gray: 0.5, alpha: 1)
+        layer.strokeColor = color ?? view?.theme.colorOrNil(.token("secondaryText")) ?? LoomCGColor(gray: 0.5, alpha: 1)
         layer.frame = host.bounds
         layer.zPosition = -1
         LoomCATransaction.begin()

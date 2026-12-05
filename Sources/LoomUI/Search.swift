@@ -7,7 +7,7 @@ extension LoomSearchView {
     }
 
     public struct Style {
-        public var background: CGColor
+        public var background: LoomCGColor
         public var searchImage: CGImage
         public var clearImage: CGImage
         public var placeholder: String
@@ -17,7 +17,7 @@ extension LoomSearchView {
         public var cornerRadius: CGFloat
         public var imageScale: CGFloat
 
-        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
+        public init(background: LoomCGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
             self.background = background
             self.searchImage = searchImage
             self.clearImage = clearImage

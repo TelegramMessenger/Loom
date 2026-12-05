@@ -16,7 +16,7 @@ public struct LoomRevealIcon {
     }
 }
 
-public typealias LoomRevealIconFactory = (_ action: String, _ color: CGColor, _ maxSide: CGFloat, _ displayScale: CGFloat) -> LoomRevealIcon?
+public typealias LoomRevealIconFactory = (_ action: String, _ color: LoomCGColor, _ maxSide: CGFloat, _ displayScale: CGFloat) -> LoomRevealIcon?
 
 final class LoomSwipeDragSession {
     weak var element: Element?
@@ -373,9 +373,9 @@ struct LoomSwipeOption: Equatable {
     var id: String
     var title: String
     var icon: String
-    var color: CGColor
-    var iconColor: CGColor
-    var textColor: CGColor
+    var color: LoomCGColor
+    var iconColor: LoomCGColor
+    var textColor: LoomCGColor
     var destructive: Bool
     var fill: Bool
     var closeOnUpdate = false
@@ -386,7 +386,7 @@ struct LoomSwipeOption: Equatable {
     static func list(_ v: Value?, theme: LoomTheme) -> [LoomSwipeOption] {
         (v?.asList ?? []).compactMap { item in
             guard case let .record(r) = item else { return nil }
-            func color(_ key: String, _ d: String) -> CGColor { theme.color(r[key].flatMap { ColorRef($0) }, default: d) }
+            func color(_ key: String, _ d: String) -> LoomCGColor { theme.color(r[key].flatMap { ColorRef($0) }, default: d) }
             let id = r["id"]?.text ?? ""
             return LoomSwipeOption(id: id, title: r["title"]?.text ?? id, icon: r["icon"]?.asString ?? "", color: color("color", "accent"), iconColor: color("iconColor", "white"), textColor: color("textColor", "secondary"), destructive: r["destructive"]?.isTruthy ?? false, fill: r["fill"]?.isTruthy ?? false, closeOnUpdate: r["closeOnUpdate"]?.isTruthy ?? false, animationGroup: r["animationGroup"]?.asString)
         }
@@ -475,14 +475,14 @@ final class LoomSwipeButton {
         animatedIcon.setPlaying(playing)
     }
 
-    static func dimmed(_ c: CGColor) -> CGColor {
+    static func dimmed(_ c: LoomCGColor) -> LoomCGColor {
         let color = (NSColor(cgColor: c) ?? .black).usingColorSpace(.deviceRGB) ?? .black
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return LoomColor(hue: h, saturation: s, brightness: max(0, min(1, b * 0.9)), alpha: a).cgColor
     }
 
-    static func titleImage(_ text: String, font: LoomFont, color: CGColor, scale: CGFloat) -> (CGImage?, CGSize) {
+    static func titleImage(_ text: String, font: LoomFont, color: LoomCGColor, scale: CGFloat) -> (CGImage?, CGSize) {
         let scale = max(1, scale)
         let line = LoomTextLine(text, style: LoomTextStyle(font: font, ink: .color(color)))
         let m = line.metrics
@@ -490,7 +490,7 @@ final class LoomSwipeButton {
         let width = m.width
         let pw = max(1, Int(ceil(width * scale))), ph = max(1, Int(ceil((ascent + descent) * scale)))
         let size = CGSize(width: CGFloat(pw) / scale, height: CGFloat(ph) / scale)
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
+        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pw), space: LoomCGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return (nil, size) }
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(false)
@@ -571,7 +571,7 @@ final class LoomSwipeSession {
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
-    init(element: Element, row: LoomCALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (CGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
+    init(element: Element, row: LoomCALayer, direction: CGFloat, optionLists: LoomSwipeOptionLists, options: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, pills: Bool, surface: (LoomCGColor, CGFloat, CGFloat)?, scale: CGFloat, trailingInset: CGFloat) {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds

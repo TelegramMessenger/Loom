@@ -96,7 +96,7 @@ final class ChartLayer: LoomLayer {
     private var pendingPlot: PlotRequest?
     private var renderingPlotEpoch: UInt64?
     private var plotEpoch: UInt64 = 0
-    private var seriesColors: [CGColor] = []
+    private var seriesColors: [LoomCGColor] = []
 
     private struct PlotViewport {
         let range: ClosedRange<Double>
@@ -150,7 +150,7 @@ final class ChartLayer: LoomLayer {
     private struct XTickStyle: Equatable {
         let format: ChartXFormat
         let themeIdentity: Int
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
         let scale: CGFloat
     }
 
@@ -164,7 +164,7 @@ final class ChartLayer: LoomLayer {
         let dualAxis: Bool
         let leftVisible: Bool
         let themeIdentity: Int
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
         let scale: CGFloat
         let currency: String
     }
@@ -968,7 +968,7 @@ final class ChartLayer: LoomLayer {
         _ layers: inout [LoomCALayer],
         ticks: [ChartYTick],
         range: ClosedRange<Double>,
-        color: CGColor,
+        color: LoomCGColor,
         currency: String,
         plotRect: CGRect,
         scale: CGFloat,
@@ -1342,7 +1342,7 @@ final class ChartLayer: LoomLayer {
             let prefix: String
             let label: String
             let value: String
-            let valueColor: CGColor
+            let valueColor: LoomCGColor
             let currencyIcon: String
         }
 
@@ -1461,7 +1461,7 @@ final class ChartLayer: LoomLayer {
         ctx.addPath(bgPath)
         ctx.strokePath()
 
-        func drawText(_ s: String, font: LoomFont, color: CGColor, x: CGFloat, y: CGFloat) {
+        func drawText(_ s: String, font: LoomFont, color: LoomCGColor, x: CGFloat, y: CGFloat) {
             let line = LoomTextLine(s, style: LoomTextStyle(font: font, ink: .color(color)))
             ctx.saveGState()
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)

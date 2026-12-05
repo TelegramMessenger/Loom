@@ -38,9 +38,9 @@ public struct LoomHSV: Equatable {
         }
     }
 
-    public var cgColor: CGColor {
+    public var cgColor: LoomCGColor {
         let c = rgb
-        return CGColor.loomSRGB(red: c.red, green: c.green, blue: c.blue, alpha: 1)
+        return LoomCGColor.loomSRGB(red: c.red, green: c.green, blue: c.blue, alpha: 1)
     }
 
     public var hex: String {
@@ -107,7 +107,7 @@ public final class LoomColorPickerView: NSView {
     private struct DrawKey: Equatable {
         var size: CGSize
         var scale: CGFloat
-        var space: CGColorSpace
+        var space: LoomCGColorSpace
     }
 
     private let plane = LoomColorPickerView.plainLayer()
@@ -261,9 +261,9 @@ public final class LoomColorPickerView: NSView {
         return l
     }
 
-    static let deviceSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    static let deviceSpace = LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB()
 
-    static func render(_ size: CGSize, scale: CGFloat, space: CGColorSpace, _ draw: (CGContext, CGSize) -> Void) -> CGImage? {
+    static func render(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext, CGSize) -> Void) -> CGImage? {
         let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
         guard w > 0, h > 0, w <= 8192, h <= 8192, let ctx = LoomRasterSpace.context(width: w, height: h, space: space) else { return nil }
         ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
@@ -286,7 +286,7 @@ public final class LoomColorPickerView: NSView {
         }
     }
 
-    static func rgb(_ v: UInt32, _ alpha: CGFloat) -> CGColor {
+    static func rgb(_ v: UInt32, _ alpha: CGFloat) -> LoomCGColor {
         LoomColor(deviceRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: alpha).cgColor
     }
 
@@ -299,7 +299,7 @@ public final class LoomColorPickerView: NSView {
 
     private static var gradients: [(GradientKey, PlaneBitmap)] = []
 
-    static func gradient(_ size: CGSize, scale: CGFloat, space: CGColorSpace) -> PlaneBitmap? {
+    static func gradient(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace) -> PlaneBitmap? {
         let key = GradientKey(width: size.width, height: size.height, scale: scale, space: ObjectIdentifier(space))
         if let hit = gradients.first(where: { $0.0 == key }) { return hit.1 }
         guard let bitmap = PlaneBitmap(size, scale: scale, space: space) else { return nil }
@@ -311,7 +311,7 @@ public final class LoomColorPickerView: NSView {
     private static var shadows: [CGFloat: CGImage] = [:]
     private static var pointers: [CGFloat: CGImage] = [:]
 
-    static func shadowImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
+    static func shadowImage(scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
         if let hit = shadows[scale] { return hit }
         let image = render(CGSize(width: knobSide, height: knobSide), scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
@@ -326,7 +326,7 @@ public final class LoomColorPickerView: NSView {
         return image
     }
 
-    static func pointerImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
+    static func pointerImage(scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
         if let hit = pointers[scale] { return hit }
         let image = render(pointerSize, scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
@@ -362,7 +362,7 @@ final class PlaneBitmap {
     let bytes: Data
     let image: CGImage
 
-    init?(_ size: CGSize, scale: CGFloat, space: CGColorSpace) {
+    init?(_ size: CGSize, scale: CGFloat, space: LoomCGColorSpace) {
         let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
         guard w > 0, h > 0, w <= 8192, h <= 8192, let ctx = LoomRasterSpace.context(width: w, height: h, space: space), let data = ctx.data else { return nil }
         ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
@@ -378,7 +378,7 @@ final class PlaneBitmap {
         self.image = image
     }
 
-    func dimmed(_ alpha: CGFloat, space: CGColorSpace) -> CGImage? {
+    func dimmed(_ alpha: CGFloat, space: LoomCGColorSpace) -> CGImage? {
         let ia = Int((max(0, min(1, alpha)) * 255).rounded())
         if ia == 0 { return image }
         let k = Int16(255 - ia)

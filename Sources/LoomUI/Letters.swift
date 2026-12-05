@@ -14,7 +14,7 @@ public final class LoomLetters {
     var ended = false
 
     private let box: UInt64
-    private let color: CGColor
+    private let color: LoomCGColor
     private let size: CGSize
     private let scale: CGFloat
     private let inset: Insets
@@ -43,7 +43,7 @@ public final class LoomLetters {
         container.removeFromSuperlayer()
     }
 
-    func matches(_ box: TextBox, _ color: CGColor, _ size: CGSize, _ scale: CGFloat, _ inset: Insets, _ align: Align) -> Bool {
+    func matches(_ box: TextBox, _ color: LoomCGColor, _ size: CGSize, _ scale: CGFloat, _ inset: Insets, _ align: Align) -> Bool {
         self.box == box.serial && size == self.size && scale == self.scale && inset == self.inset && align == self.align && CFEqual(color, self.color)
     }
 
@@ -55,7 +55,7 @@ public final class LoomLetters {
 
     static let maxLetters = 4000
 
-    init?(box: TextBox, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) {
+    init?(box: TextBox, color: LoomCGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace) {
         let hosted = box.key.host != nil
         let scale = max(1, rawScale)
         guard let atlas = LoomGlyphAtlas.make(box: box, color: color, bounds: bounds, scale: rawScale, inset: inset, align: align, space: space, limit: LoomLetters.maxLetters) else { return nil }
@@ -63,7 +63,7 @@ public final class LoomLetters {
         let container = LetterLayer()
         container.frame = bounds
         container.contentsScale = scale
-        func addFills(_ fills: [(rect: CGRect, color: CGColor)]) {
+        func addFills(_ fills: [(rect: CGRect, color: LoomCGColor)]) {
             for fill in fills {
                 let layer = LetterLayer()
                 layer.contentsScale = scale

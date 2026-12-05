@@ -28,9 +28,9 @@ public final class LoomModalView: NSView {
     }
 
     public struct Style {
-        public var dim: CGColor?
-        public var background: CGColor?
-        public var border: CGColor?
+        public var dim: LoomCGColor?
+        public var background: LoomCGColor?
+        public var border: LoomCGColor?
         public var cornerRadius: CGFloat
         public var inset: CGFloat
         public var fullScreen: Bool
@@ -38,7 +38,7 @@ public final class LoomModalView: NSView {
         public var closable: Bool
         public var shadow: Bool
 
-        public init(dim: CGColor? = CGColor(gray: 0, alpha: 0.6), background: CGColor? = nil, border: CGColor? = nil, cornerRadius: CGFloat = 20, inset: CGFloat = 0, fullScreen: Bool = false, visualEffect: Bool = false, closable: Bool = true, shadow: Bool = true) {
+        public init(dim: LoomCGColor? = LoomCGColor(gray: 0, alpha: 0.6), background: LoomCGColor? = nil, border: LoomCGColor? = nil, cornerRadius: CGFloat = 20, inset: CGFloat = 0, fullScreen: Bool = false, visualEffect: Bool = false, closable: Bool = true, shadow: Bool = true) {
             self.dim = dim
             self.background = background
             self.border = border
@@ -287,7 +287,7 @@ public final class LoomModalView: NSView {
         container.setFrameOrigin(NSPoint(x: round((bounds.width - container.frame.width) / 2), y: round((bounds.height - container.frame.height) / 2)))
     }
 
-    var dimColor: CGColor? {
+    var dimColor: LoomCGColor? {
         guard !style.fullScreen, effect == nil, superview != nil, let dim = style.dim, dim.alpha > 0, dim.alpha < 1 else { return nil }
         return dim
     }
@@ -405,7 +405,7 @@ public final class LoomModalView: NSView {
         return source
     }
 
-    private var morphBorder: (CGFloat, CGColor?) {
+    private var morphBorder: (CGFloat, LoomCGColor?) {
         guard let border = container.border else { return (0, nil) }
         return (border.borderWidth, border.borderColor)
     }
@@ -510,11 +510,11 @@ public final class LoomModalView: NSView {
 
     func setDim(visible: Bool, against other: LoomModalView, duration: CFTimeInterval) {
         guard let color = dimColor, let layer else { return }
-        layer.backgroundColor = visible ? color : CGColor(gray: 0, alpha: 0)
+        layer.backgroundColor = visible ? color : LoomCGColor(gray: 0, alpha: 0)
         guard duration > 0, let otherAlpha = other.dimColor?.alpha else { return }
         let steps = (0...10).map { CGFloat($0) / 10 }
         let animation = LoomCAKeyframeAnimation(keyPath: "backgroundColor")
-        animation.values = steps.map { value -> CGColor in
+        animation.values = steps.map { value -> LoomCGColor in
             let otherOpacity = visible ? 1 - value : value
             let alpha = max(0, 1 - (1 - color.alpha) / (1 - otherAlpha * otherOpacity))
             return color.copy(alpha: alpha) ?? color
@@ -646,10 +646,10 @@ public final class LoomModalView: NSView {
         guard let target, let layer else { return false }
         if live == nil {
             let from = layer.backgroundColor
-            layer.backgroundColor = CGColor(gray: 0, alpha: 0)
+            layer.backgroundColor = LoomCGColor(gray: 0, alpha: 0)
             let dim = LoomCABasicAnimation(keyPath: "backgroundColor")
             dim.fromValue = from
-            dim.toValue = CGColor(gray: 0, alpha: 0)
+            dim.toValue = LoomCGColor(gray: 0, alpha: 0)
             dim.duration = 0.4
             dim.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             dim.isRemovedOnCompletion = false

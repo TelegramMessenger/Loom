@@ -16,13 +16,13 @@ final class ChartPreviewLayer: LoomLayer {
     private final class MiniPlotLayer: LoomCALayer {
         private struct Drawing {
             let input: ChartPlotInput
-            let colors: [CGColor]
-            let space: CGColorSpace
+            let colors: [LoomCGColor]
+            let space: LoomCGColorSpace
         }
 
         private var drawing: Drawing?
 
-        func update(_ input: ChartPlotInput, colors: [CGColor], space: CGColorSpace) {
+        func update(_ input: ChartPlotInput, colors: [LoomCGColor], space: LoomCGColorSpace) {
             drawing = Drawing(input: input, colors: colors, space: space)
             setNeedsDisplay()
         }
@@ -74,13 +74,13 @@ final class ChartPreviewLayer: LoomLayer {
         let style: ChartVisualStyle
         let theme: Int
         let scale: CGFloat
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
     }
 
     private struct MiniKey: Equatable {
         let size: CGSize
         let scale: CGFloat
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
         let type: ChartType
         let dualAxis: Bool
         let visibleMask: [Bool]

@@ -47,7 +47,7 @@ final class FireTimerSparks {
         }
     }
 
-    func draw(time: CFTimeInterval, head: CGPoint, angle: CGFloat, lineWidth: CGFloat, color: CGColor, space: CGColorSpace, atStartupClamp: Bool) {
+    func draw(time: CFTimeInterval, head: CGPoint, angle: CGFloat, lineWidth: CGFloat, color: LoomCGColor, space: LoomCGColorSpace, atStartupClamp: Bool) {
         guard !atStartupClamp || !self.atStartupClamp || layer.contents == nil else { return }
         self.atStartupClamp = atStartupClamp
         advance(time: time, head: head, angle: angle)

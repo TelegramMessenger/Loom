@@ -4,26 +4,26 @@ import LoomCore
 
 struct ChartPalette {
     let isDark: Bool
-    let text: CGColor
-    let secondary: CGColor
-    let accent: CGColor
-    let card: CGColor
-    let background: CGColor
-    let separator: CGColor
-    let surface: CGColor
-    let gridLine: CGColor
-    let baseLine: CGColor
-    let barGridLine: CGColor
-    let hoverLine: CGColor
-    let tooltipBackground: CGColor
-    let tooltipBorder: CGColor
-    let previewTint: CGColor
-    let previewFrame: CGColor
-    let previewHandle: CGColor
-    let zoomOutBackground: CGColor
-    let zoomOutBorder: CGColor
-    let skeletonBase: CGColor
-    let skeletonShine: CGColor
+    let text: LoomCGColor
+    let secondary: LoomCGColor
+    let accent: LoomCGColor
+    let card: LoomCGColor
+    let background: LoomCGColor
+    let separator: LoomCGColor
+    let surface: LoomCGColor
+    let gridLine: LoomCGColor
+    let baseLine: LoomCGColor
+    let barGridLine: LoomCGColor
+    let hoverLine: LoomCGColor
+    let tooltipBackground: LoomCGColor
+    let tooltipBorder: LoomCGColor
+    let previewTint: LoomCGColor
+    let previewFrame: LoomCGColor
+    let previewHandle: LoomCGColor
+    let zoomOutBackground: LoomCGColor
+    let zoomOutBorder: LoomCGColor
+    let skeletonBase: LoomCGColor
+    let skeletonShine: LoomCGColor
 
     static let defaultSeriesColors: [UInt32] = [
         0x3497ED, 0xF34C44, 0x4BD964, 0xFAC737, 0xAF52DE, 0xFF9500, 0x30B0C7, 0xFF2D55
@@ -54,7 +54,7 @@ struct ChartPalette {
         self.skeletonShine = isDark ? LoomTheme.rgb(0xFFFFFF, 0.16) : LoomTheme.rgb(0x000000, 0.12)
     }
 
-    func seriesColor(_ s: ChartSeries, index: Int, theme: LoomTheme) -> CGColor {
+    func seriesColor(_ s: ChartSeries, index: Int, theme: LoomTheme) -> LoomCGColor {
         if isDark, let dark = s.darkColor, let c = theme.colorOrNil(dark) { return c }
         if let light = s.color, let c = theme.colorOrNil(light) { return c }
         let hex = ChartPalette.defaultSeriesColors[index % ChartPalette.defaultSeriesColors.count]
@@ -67,10 +67,10 @@ enum ChartTextCache {
         let text: String
         let sizeTenths: Int
         let weightRaw: Int
-        let color: CGColor
+        let color: LoomCGColor
         let scaleTenths: Int
         let currencyIcon: String
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
     }
 
     struct WidthKey: Hashable {
@@ -113,9 +113,9 @@ enum ChartTextCache {
         _ text: String,
         size: CGFloat,
         weight: LoomFont.Weight,
-        color: CGColor,
+        color: LoomCGColor,
         scale: CGFloat,
-        space: CGColorSpace,
+        space: LoomCGColorSpace,
         currencyIcon: String = "",
         rounded: Bool = false
     ) -> (image: CGImage, size: CGSize)? {
@@ -165,7 +165,7 @@ enum ChartTextCache {
         return out
     }
 
-    static func drawCurrencyIcon(_ currency: String, in ctx: CGContext, origin: CGPoint, color: CGColor) {
+    static func drawCurrencyIcon(_ currency: String, in ctx: CGContext, origin: CGPoint, color: LoomCGColor) {
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         if currency == "TON" {

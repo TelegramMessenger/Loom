@@ -2,6 +2,7 @@ import Foundation
 import LoomSIMD
 import CoreGraphics
 import ImageIO
+import LoomUI
 
 public enum DemoGLTF3D {
     public static let name = "robot.glb"
@@ -248,13 +249,13 @@ public enum DemoGLTF3D {
 
     static func faceTexture() -> Data {
         let w = 256, h = 128
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
-        func rgb(_ hex: UInt32) -> CGColor {
+        func rgb(_ hex: UInt32) -> LoomCGColor {
             let r = CGFloat((hex >> 16) & 255) / 255
             let g = CGFloat((hex >> 8) & 255) / 255
             let b = CGFloat(hex & 255) / 255
-            return CGColor(colorSpace: space, components: [r, g, b, 1]) ?? CGColor(red: r, green: g, blue: b, alpha: 1)
+            return LoomCGColor(colorSpace: space, components: [r, g, b, 1]) ?? LoomCGColor(red: r, green: g, blue: b, alpha: 1)
         }
         func rect(_ u0: CGFloat, _ v0: CGFloat, _ u1: CGFloat, _ v1: CGFloat) -> CGRect {
             CGRect(x: u0 * CGFloat(w), y: (1 - v1) * CGFloat(h), width: (u1 - u0) * CGFloat(w), height: (v1 - v0) * CGFloat(h))

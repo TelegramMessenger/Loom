@@ -27,7 +27,7 @@ enum LoomMaterialTemplates {
     static let side: CGFloat = 64
     static let kept: Set<String> = ["gaussianBlur", "colorSaturate"]
     static var cache: [LoomMaterialKey: Data] = [:]
-    static var fills: [LoomMaterialKey: CGColor] = [:]
+    static var fills: [LoomMaterialKey: LoomCGColor] = [:]
     static var missing: Set<LoomMaterialKey> = []
     static var reduceTransparency: () -> Bool = { PlatformAccessibilitySettings.reduceTransparency }
 
@@ -44,7 +44,7 @@ enum LoomMaterialTemplates {
         return data
     }
 
-    static func fill(_ key: LoomMaterialKey) -> CGColor? {
+    static func fill(_ key: LoomMaterialKey) -> LoomCGColor? {
         if let color = fills[key] { return color }
         guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
         let rect = NSRect(x: 0, y: 0, width: side, height: side)
@@ -68,7 +68,7 @@ enum LoomMaterialTemplates {
         layer.render(in: ctx)
         let alpha = CGFloat(pixel[3]) / 255
         guard alpha > 0 else { return nil }
-        let color = CGColor(colorSpace: space, components: [CGFloat(pixel[0]) / 255 / alpha, CGFloat(pixel[1]) / 255 / alpha, CGFloat(pixel[2]) / 255 / alpha, 1])
+        let color = LoomCGColor(colorSpace: space, components: [CGFloat(pixel[0]) / 255 / alpha, CGFloat(pixel[1]) / 255 / alpha, CGFloat(pixel[2]) / 255 / alpha, 1])
         if let color {
             if fills.count >= 16 { fills.removeAll() }
             fills[key] = color
@@ -168,8 +168,8 @@ final class LoomMaterial {
     private(set) var key: LoomMaterialKey?
     private(set) var backdrop: LoomCALayer?
     var followsWindow = false
-    var activeTint: CGColor?
-    var inactiveTint: CGColor?
+    var activeTint: LoomCGColor?
+    var inactiveTint: LoomCGColor?
     private var size: CGSize = .zero
     private var radius: CGFloat = -1
     private var masks: (tint: LoomMaterialLayer, backdrop: LoomMaterialLayer)?
@@ -185,7 +185,7 @@ final class LoomMaterial {
 
     private var full: Bool { key.map { $0.inactive || LoomMaterialTemplates.isFull($0.material) } ?? false }
 
-    func configure(key: LoomMaterialKey, tint color: CGColor, inactiveTint flat: CGColor? = nil) {
+    func configure(key: LoomMaterialKey, tint color: LoomCGColor, inactiveTint flat: LoomCGColor? = nil) {
         defer {
             let shown = key.inactive && LoomMaterialTemplates.captured(key) ? flat ?? color : color
             if tint.backgroundColor != shown { tint.backgroundColor = shown }
@@ -338,7 +338,7 @@ extension Renderer {
             if follows { followingMaterials.add(m) } else { followingMaterials.remove(m) }
         }
         let tintValue = LoomSurfaceValues.field(v, "tint") ?? .null
-        let tint: CGColor
+        let tint: LoomCGColor
         if tintValue == .null, LoomMaterialTemplates.isFull(material.rawValue) {
             tint = LoomTheme.rgb(0, 0)
         } else if let c = materialTint, c.value == tintValue, c.generation == themeGeneration {

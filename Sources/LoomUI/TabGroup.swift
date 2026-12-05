@@ -129,7 +129,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     var resignObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
     var cursorPushed = false
-    private var tint: CGColor?
+    private var tint: LoomCGColor?
     private var isDark = false
 
     init(view: LoomView, document: Document) {
@@ -145,7 +145,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         liftedPlate.shadowOpacity = 0.2
         liftedPlate.shadowRadius = 10
         liftedPlate.shadowOffset = CGSize(width: 0, height: 2)
-        liftedPlate.shadowColor = CGColor(gray: 0, alpha: 1)
+        liftedPlate.shadowColor = LoomCGColor(gray: 0, alpha: 1)
         host.addSublayer(pill)
         host.addSublayer(liftedPlate)
         displayObserver = PlatformAccessibilitySettings.notificationCenter.addObserver(forName: PlatformAccessibilitySettings.displayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in

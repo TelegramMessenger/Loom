@@ -323,7 +323,7 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
             if pool[i].shownColor != p.color {
                 let a = CGFloat(p.color >> 24) / 255
                 let scale: CGFloat = a > 0 ? 1 / (a * 255) : 0
-                l.backgroundColor = CGColor.loomSRGB(red: CGFloat(p.color & 0xFF) * scale, green: CGFloat(p.color >> 8 & 0xFF) * scale, blue: CGFloat(p.color >> 16 & 0xFF) * scale, alpha: a)
+                l.backgroundColor = LoomCGColor.loomSRGB(red: CGFloat(p.color & 0xFF) * scale, green: CGFloat(p.color >> 8 & 0xFF) * scale, blue: CGFloat(p.color >> 16 & 0xFF) * scale, alpha: a)
                 pool[i].shownColor = p.color
             }
         }

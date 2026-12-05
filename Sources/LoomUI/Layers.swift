@@ -35,7 +35,7 @@ class LoomLayer: LoomCALayer {
     final var keyframes: LoomKeyframes?
     weak var revealFlash: LoomCALayer?
     var rasterSpace = LoomRasterSpace.sRGB
-    var groupBackground: CGColor?
+    var groupBackground: LoomCGColor?
     var drawnBox: LoomDrawnBox?
     final var followStamps: [String: LoomFollowStamp] = [:]
     final var followHub: LoomFollowHub?
@@ -208,7 +208,7 @@ final class FieldLayer: LoomLayer {
         let text: String
         let placeholder: String
         let secure: Bool
-        let foreground: CGColor?
+        let foreground: LoomCGColor?
         let size: CGSize
         let scale: CGFloat
     }
@@ -251,12 +251,12 @@ final class TextRasterizer {
     struct Key: Hashable {
         let box: UInt64
         let ink: Int
-        let color: CGColor
+        let color: LoomCGColor
         let size: CGSize
         let scale: CGFloat
         let inset: Insets
         let align: Align
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
         let mode: UInt8
 
         func hash(into h: inout Hasher) {
@@ -289,11 +289,11 @@ final class TextRasterizer {
     var asyncEnabled = false
     private(set) var rendered = 0
 
-    static func key(_ box: TextBox, _ color: CGColor, _ size: CGSize, _ scale: CGFloat, _ inset: Insets, _ align: Align, _ space: CGColorSpace, mode: UInt8 = 0) -> Key {
+    static func key(_ box: TextBox, _ color: LoomCGColor, _ size: CGSize, _ scale: CGFloat, _ inset: Insets, _ align: Align, _ space: LoomCGColorSpace, mode: UInt8 = 0) -> Key {
         Key(box: box.serial, ink: box.inkVersion, color: color, size: size, scale: scale, inset: inset, align: align, space: space, mode: mode)
     }
 
-    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, ink: (() -> CGRect?)? = nil) -> Plan {
+    static func plan(_ box: TextBox, color: LoomCGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace, ink: (() -> CGRect?)? = nil) -> Plan {
         let o = TextLayer.outset
         if box.key.host == nil, align == .start || align == .end {
             let sideInset = align == .start ? inset.leading : inset.trailing
@@ -348,7 +348,7 @@ final class TextRasterizer {
 
     func waitForPending() { queue.sync(flags: .barrier) {} }
 
-    static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
+    static func draw(_ box: TextBox, color: LoomCGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
         let o = TextLayer.outset
         guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
         let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
@@ -376,7 +376,7 @@ final class TextRasterizer {
         return (mx, my)
     }
 
-    static func raster(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
+    static func raster(_ box: TextBox, color: LoomCGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace) -> CGImage? {
         let o = TextLayer.outset
         guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
         let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
@@ -396,7 +396,7 @@ final class TextRasterizer {
         return bitmap.makeImage()
     }
 
-    static func raster(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat) -> CGImage? {
+    static func raster(_ plan: Plan, box: TextBox, color: LoomCGColor, scale: CGFloat) -> CGImage? {
         if plan.mode == 0 {
             return raster(box, color: color, size: plan.size, scale: scale, inset: plan.inset, align: plan.align, space: plan.key.space)
         }
@@ -425,7 +425,7 @@ final class TextRasterizer {
     private struct Job {
         let plan: Plan
         let box: TextBox
-        let color: CGColor
+        let color: LoomCGColor
         let scale: CGFloat
         let completion: (CGImage?) -> Void
     }
@@ -477,7 +477,7 @@ final class TextRasterizer {
         for (i, j) in jobs.enumerated() { j.completion(images[slot[i]]) }
     }
 
-    func cached(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
+    func cached(_ box: TextBox, color: LoomCGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace) -> CGImage? {
         guard box.rasterized else { return nil }
         return hit(TextRasterizer.key(box, color, size, scale, inset, align, space), box: box)
     }
@@ -491,7 +491,7 @@ final class TextRasterizer {
         return hit
     }
 
-    func render(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, async: Bool, completion: @escaping (CGImage?) -> Void) {
+    func render(_ box: TextBox, color: LoomCGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: LoomCGColorSpace, async: Bool, completion: @escaping (CGImage?) -> Void) {
         let key = TextRasterizer.key(box, color, size, scale, inset, align, space)
         if let image = hit(key, box: box) {
             completion(image)
@@ -500,7 +500,7 @@ final class TextRasterizer {
         miss(Plan(key: key, size: size, inset: inset, align: align, mode: 0), box: box, color: color, scale: scale, async: async, completion: completion)
     }
 
-    func miss(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, completion: @escaping (CGImage?) -> Void) {
+    func miss(_ plan: Plan, box: TextBox, color: LoomCGColor, scale: CGFloat, async: Bool, completion: @escaping (CGImage?) -> Void) {
         rendered += 1
         let background = async && !box.rastersOnMain
         if !background && syncDepth > 0 && !box.rastersOnMain {
@@ -553,14 +553,14 @@ final class TextRasterizer {
 
 final class TextLayer: LoomLayer {
     var box: TextBox?
-    var color: CGColor = LoomTheme.rgb(0)
-    var stateColor: CGColor?
+    var color: LoomCGColor = LoomTheme.rgb(0)
+    var stateColor: LoomCGColor?
     override var hasState: Bool { stateColor != nil }
     var inset = Insets()
     var align: Align = .start
     var renderedKey: TextRasterizer.Key?
     var generation = 0
-    var selection: (range: NSRange, color: CGColor)? {
+    var selection: (range: NSRange, color: LoomCGColor)? {
         didSet {
             if let selection, let oldValue, selection.range == oldValue.range, selection.color == oldValue.color, image != nil { return }
             renderedKey = nil
@@ -700,7 +700,7 @@ final class TextLayer: LoomLayer {
         LoomCATransaction.commit()
     }
 
-    static func drawsLive(_ box: TextBox, color: CGColor, space: CGColorSpace) -> Bool {
+    static func drawsLive(_ box: TextBox, color: LoomCGColor, space: LoomCGColorSpace) -> Bool {
         guard space !== LoomRasterSpace.sRGB || !box.emojis.isEmpty, box.spoilers.isEmpty, box.images.isEmpty, box.backgrounds.isEmpty, box.quotes.isEmpty, LoomRasterSpace.isChromatic(color), let ink = box.singleInk else { return false }
         if let ink, !box.emojis.isEmpty ? !TextLayer.sameInk(ink, color) : true { return false }
         return true
@@ -734,7 +734,7 @@ final class TextLayer: LoomLayer {
 
     var hasGlyphs: Bool { image != nil || live != nil }
 
-    static func sameInk(_ a: CGColor, _ b: CGColor) -> Bool {
+    static func sameInk(_ a: LoomCGColor, _ b: LoomCGColor) -> Bool {
         let space = LoomRasterSpace.sRGB
         guard let x = a.converted(to: space, intent: .defaultIntent, options: nil)?.components, let y = b.converted(to: space, intent: .defaultIntent, options: nil)?.components, x.count == y.count else { return false }
         return zip(x, y).allSatisfy { abs($0 - $1) < 0.5 / 255 }
@@ -798,7 +798,7 @@ final class TextLayer: LoomLayer {
         }
     }
 
-    func speculation() -> (size: CGSize, scale: CGFloat, space: CGColorSpace)? {
+    func speculation() -> (size: CGSize, scale: CGFloat, space: LoomCGColorSpace)? {
         guard let box, glyphs == nil, live == nil, shader == nil, selection == nil, box.spoilers.isEmpty, box.emojis.isEmpty, emoji.isEmpty, dust.isEmpty, bounds.width > 0, bounds.height > 0 else { return nil }
         return (bounds.size, contentsScale, rasterSpace)
     }
@@ -929,7 +929,7 @@ final class TextLayer: LoomLayer {
         refresh()
     }
 
-    private func startMorph(from old: TextBox?, to new: TextBox?, color newColor: CGColor, inset newInset: Insets, align newAlign: Align) -> Bool {
+    private func startMorph(from old: TextBox?, to new: TextBox?, color newColor: LoomCGColor, inset newInset: Insets, align newAlign: Align) -> Bool {
         dropMorph()
         guard let old, let new, let shown, !TextLayer.reducesMotion(), superlayer != nil, bounds.width > 0, bounds.height > 0,
               selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil, letters == nil, glyphs == nil, !revealed else { return false }
@@ -952,7 +952,7 @@ final class TextLayer: LoomLayer {
         if abs(shown.size.height - bounds.height) > 0.5 {
             let slack: CGFloat = 8
             let reveal = LoomCALayer()
-            reveal.backgroundColor = CGColor(gray: 0, alpha: 1)
+            reveal.backgroundColor = LoomCGColor(gray: 0, alpha: 1)
             reveal.anchorPoint = .zero
             reveal.frame = CGRect(x: -bounds.width, y: -slack, width: bounds.width * 3, height: bounds.height + slack)
             let from = NSValue(rect: CGRect(x: 0, y: 0, width: bounds.width * 3, height: shown.size.height + slack))
@@ -1102,7 +1102,7 @@ final class TextLayer: LoomLayer {
         return CGPoint(x: content.minX + max(0, dx), y: content.minY + dy)
     }
 
-    static func drawText(_ box: TextBox, in ctx: CGContext, bounds: CGRect, color: CGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) {
+    static func drawText(_ box: TextBox, in ctx: CGContext, bounds: CGRect, color: LoomCGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) {
         let o = origin(box, bounds: bounds, inset: inset, align: align)
         ctx.saveGState()
         ctx.translateBy(x: bounds.minX + o.x, y: bounds.minY + o.y)
@@ -1237,7 +1237,7 @@ final class TextLayer: LoomLayer {
 
     var hasInlineMedia: Bool { emoji.contains { $0.media != nil } }
 
-    private static func tintKey(_ color: CGColor) -> String {
+    private static func tintKey(_ color: LoomCGColor) -> String {
         "|" + (color.components ?? []).map { "\($0)" }.joined(separator: ",") + "|" + (color.colorSpace?.name as String? ?? "")
     }
 
@@ -1321,11 +1321,11 @@ final class LiveTextLayer: LoomCALayer {
     struct Key: Equatable {
         let box: UInt64
         let ink: Int
-        let color: CGColor
+        let color: LoomCGColor
         let size: CGSize
         let scale: CGFloat
         let offset: CGPoint
-        let space: CGColorSpace
+        let space: LoomCGColorSpace
 
         static func == (l: Key, r: Key) -> Bool {
             l.box == r.box && l.ink == r.ink && l.size == r.size && l.scale == r.scale && l.offset == r.offset
@@ -1339,7 +1339,7 @@ final class LiveTextLayer: LoomCALayer {
     var align: Align = .start
     var version = 0
     weak var box: TextBox?
-    var color: CGColor = LoomTheme.rgb(0)
+    var color: LoomCGColor = LoomTheme.rgb(0)
     var offset: CGPoint = .zero
 
     override init() {
@@ -1385,7 +1385,7 @@ final class ImageLayer: LoomLayer {
 
     static let cache = LoomImageCache<String>(byteLimit: 16 << 20, countLimit: 512)
 
-    static func colorKey(_ c: CGColor) -> UInt64 {
+    static func colorKey(_ c: LoomCGColor) -> UInt64 {
         var v: UInt64 = 0
         for comp in c.components ?? [] { v = v &* 1_000_003 &+ UInt64(max(0, min(1, comp)) * 65535) }
         return v
@@ -1396,7 +1396,7 @@ final class ImageLayer: LoomLayer {
         let height: CGFloat
         let scale: CGFloat
         let options: LoomImageOptions?
-        var space: CGColorSpace? = nil
+        var space: LoomCGColorSpace? = nil
 
         var string: String {
             let base = "@\(name)|\(ImageLayer.number(width))x\(ImageLayer.number(height))|\(ImageLayer.number(scale))"
@@ -1419,7 +1419,7 @@ final class ImageLayer: LoomLayer {
         let color: UInt64
         let scale: CGFloat
         let imageScale: CGFloat
-        let space: CGColorSpace?
+        let space: LoomCGColorSpace?
     }
     private var fixed: Fixed?
     static var themedNames: [String: Bool] = [:]
@@ -1450,7 +1450,7 @@ final class ImageLayer: LoomLayer {
         return ImageLayer.identityHandoffKey(sourceKey.name, source: source)
     }
     var stateImage: String?
-    var stateTint: CGColor?
+    var stateTint: LoomCGColor?
     private var shownTint: UInt64?
     override var hasState: Bool { stateImage != nil || stateTint != nil }
 
@@ -1664,7 +1664,7 @@ final class ImageLayer: LoomLayer {
         }
         let color = theme.color(e.effectiveForeground, default: "accent")
         let scale = contentsScale
-        let space: CGColorSpace? = rasterSpace !== LoomRasterSpace.sRGB && LoomRasterSpace.inRowGroup(e) ? rasterSpace : nil
+        let space: LoomCGColorSpace? = rasterSpace !== LoomRasterSpace.sRGB && LoomRasterSpace.inRowGroup(e) ? rasterSpace : nil
         let colorKey = ImageLayer.colorKey(color)
         let tintKey = stateTint.map { ImageLayer.colorKey($0) }
         let imageScale = theme.resolvedImageScale(fallback: scale)
@@ -1705,7 +1705,7 @@ final class ImageLayer: LoomLayer {
         if contentsCenter != center { contentsCenter = center }
     }
 
-    static func tinted(_ image: CGImage, _ color: CGColor) -> CGImage? {
+    static func tinted(_ image: CGImage, _ color: LoomCGColor) -> CGImage? {
         guard let ctx = LoomRasterSpace.context(width: image.width, height: image.height, space: image.colorSpace ?? LoomRasterSpace.sRGB) else { return nil }
         let r = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ctx.clip(to: r, mask: image)
@@ -1742,7 +1742,7 @@ final class ImageLayer: LoomLayer {
         !name.isEmpty && name.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }
     }
 
-    static func render(_ name: String, size: CGSize, color: CGColor, scale: CGFloat, weight: String?, symbolsOnly: Bool = false) -> CGImage? {
+    static func render(_ name: String, size: CGSize, color: LoomCGColor, scale: CGFloat, weight: String?, symbolsOnly: Bool = false) -> CGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale, rounding: .towardZero),
               !symbolsOnly || pw * ph <= 512 * 512 else { return nil }
         var image: LoomImage? = nil
@@ -1817,7 +1817,7 @@ enum LoomSwitchMotion {
         return (CGPoint(x: x.0, y: y.0), CGPoint(x: x.1, y: y.1))
     }
 
-    static func onColor(_ color: CGColor) -> CGColor {
+    static func onColor(_ color: LoomCGColor) -> LoomCGColor {
         guard let c = color.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil), let p = c.components, p.count >= 3 else { return color }
         let lightness = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
         let maxC = max(p[0], p[1], p[2]), minC = min(p[0], p[1], p[2])
@@ -1837,10 +1837,10 @@ final class ToggleLayer: LoomLayer {
     private(set) var lifted = false
     private(set) var dragOffset: CGFloat = 0
     private var configured = false
-    private var onColor: CGColor?
-    private var offColor: CGColor?
-    private var onSource: CGColor?
-    private var onDerived: CGColor?
+    private var onColor: LoomCGColor?
+    private var offColor: LoomCGColor?
+    private var onSource: LoomCGColor?
+    private var onDerived: LoomCGColor?
     private var knobDisabled: Bool?
 
     override func commonInit() {
@@ -2024,7 +2024,7 @@ final class BarLayer: LoomLayer {
     var fraction: CGFloat = 0
     var hasKnob = false
     var lineWidth: CGFloat?
-    var knobColors: (ring: CGColor, disc: CGColor)?
+    var knobColors: (ring: LoomCGColor, disc: LoomCGColor)?
     private(set) var linear: LoomLinearBar?
     var verticalPadding: Insets?
     private var verticalShape: CGSize?
@@ -2034,11 +2034,11 @@ final class BarLayer: LoomLayer {
     private var tick: LoomCALayer?
 
     override var motionActionless: Bool { linear != nil }
-    private var knobDrawn: (d: CGFloat, scale: CGFloat, ring: CGColor, disc: CGColor)?
+    private var knobDrawn: (d: CGFloat, scale: CGFloat, ring: LoomCGColor, disc: LoomCGColor)?
     private var linearShape: CGFloat?
     private var plainShape: (size: CGSize, knob: Bool, fill: CGFloat)?
-    private var fillPainted: CGColor?
-    private var trackPainted: CGColor?
+    private var fillPainted: LoomCGColor?
+    private var trackPainted: LoomCGColor?
     static let knobs = LoomImageCache<String>(byteLimit: 1 << 20, countLimit: 32)
 
     override func commonInit() {
@@ -2088,7 +2088,7 @@ final class BarLayer: LoomLayer {
             bar.configure(s.snapshot, theme: theme, fraction: fraction, lineWidth: lw, bounds: bounds, scale: contentsScale, curve: curve, images: theme.images)
             return
         }
-        let fillColor: CGColor
+        let fillColor: LoomCGColor
         if verticalPadding != nil {
             fillColor = theme.color(s.tint, default: "accent")
             knobColors = (theme.color(fraction == 0 ? s.offTint ?? s.borderColor : s.borderColor, default: "accent"), theme.color(s.foreground, default: "card"))
@@ -2363,7 +2363,7 @@ final class BarLayer: LoomLayer {
         knobDrawn = (d, contentsScale, colors.ring, colors.disc)
     }
 
-    static func knobImage(_ d: CGFloat, scale: CGFloat, ring: CGColor, disc: CGColor) -> CGImage? {
+    static func knobImage(_ d: CGFloat, scale: CGFloat, ring: LoomCGColor, disc: LoomCGColor) -> CGImage? {
         let key = "\(d)|\(scale)|\(ImageLayer.colorKey(ring))|\(ImageLayer.colorKey(disc))"
         if let hit = knobs.get(key), let image = hit { return image }
         let px = Int((d * scale).rounded(.up))
@@ -2390,7 +2390,7 @@ final class SpinnerLayer: LoomLayer {
     static let step: CFTimeInterval = 0.04
     private static var frameCache: [SpinnerKey: [CGImage]] = [:]
     private static var phases: [ObjectIdentifier: CFTimeInterval] = [:]
-    private var color: CGColor?
+    private var color: LoomCGColor?
     private var phaseStart: CFTimeInterval = 0
     private var key: SpinnerKey?
 
@@ -2452,7 +2452,7 @@ final class SpinnerLayer: LoomLayer {
         frameCache.removeAll()
     }
 
-    static func frames(_ k: SpinnerKey, color: CGColor) -> [CGImage]? {
+    static func frames(_ k: SpinnerKey, color: LoomCGColor) -> [CGImage]? {
         if let cached = frameCache[k] { return cached }
         var result: [CGImage] = []
         for phase in 0..<fins {
@@ -2464,7 +2464,7 @@ final class SpinnerLayer: LoomLayer {
         return result
     }
 
-    static func drawFins(width: CGFloat, height: CGFloat, scale: CGFloat, color: CGColor, phase: Int) -> CGImage? {
+    static func drawFins(width: CGFloat, height: CGFloat, scale: CGFloat, color: LoomCGColor, phase: Int) -> CGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: width, height: height, scale: scale), let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)

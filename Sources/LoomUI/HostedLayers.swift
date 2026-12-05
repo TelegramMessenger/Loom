@@ -3,7 +3,7 @@ import LoomCore
 
 public protocol LoomHostedLayer: AnyObject {
     var layer: LoomCALayer { get }
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme)
+    func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomCGColorSpace, theme: LoomTheme)
     func hosted(in view: NSView?)
     var playsMedia: Bool { get }
     var playbackVisibleAncestorID: String? { get }

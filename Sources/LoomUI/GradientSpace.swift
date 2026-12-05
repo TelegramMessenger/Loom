@@ -4,7 +4,7 @@ import LoomCore
 struct LoomGradientSpaces {
     struct Space {
         var offset: CGFloat
-        var color: (CGFloat) -> CGColor
+        var color: (CGFloat) -> LoomCGColor
         var generation: Int
     }
 
@@ -28,7 +28,7 @@ struct LoomGradientSpaces {
 
     var hasBindings: Bool { (bindings?.count ?? 0) > 0 }
 
-    mutating func set(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> CGColor) {
+    mutating func set(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> LoomCGColor) {
         generation &+= 1
         spaces[name] = Space(offset: offset, color: color, generation: generation)
     }
@@ -102,7 +102,7 @@ struct LoomGradientSpaces {
         layer.colors = LoomGradientSpaces.colors(top: top, height: height, samples: b.samples, color: space.color)
     }
 
-    static func colors(top: CGFloat, height: CGFloat, samples: Int, color: (CGFloat) -> CGColor) -> [CGColor] {
+    static func colors(top: CGFloat, height: CGFloat, samples: Int, color: (CGFloat) -> LoomCGColor) -> [LoomCGColor] {
         let n = max(2, samples)
         return (0 ..< n).map { i in color(top + height * CGFloat(i) / CGFloat(n - 1)) }
     }
@@ -140,7 +140,7 @@ extension Renderer {
 }
 
 extension LoomView {
-    public func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> CGColor) {
+    public func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> LoomCGColor) {
         renderer.gradientSpaces.set(name, offset: offset, color: color)
         resampleGradientSpace(name)
     }

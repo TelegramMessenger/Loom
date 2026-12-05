@@ -47,7 +47,7 @@ public final class LoomPickedImages: LoomImageSource {
         !owns(name) && fallback?.appliesTransforms(name) == true
     }
 
-    public func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? {
+    public func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia? {
         fallback?.inlineMedia(id, size: size, tint: tint)
     }
 

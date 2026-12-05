@@ -481,8 +481,8 @@ struct RadialPaint: Hashable {
     var diameter: CGFloat
     var scale: CGFloat
     var imageScale: CGFloat = 2
-    var background: CGColor?
-    var foreground: CGColor
+    var background: LoomCGColor?
+    var foreground: LoomCGColor
     var lineWidth: CGFloat
     var twist: Bool
     var clockwise: Bool

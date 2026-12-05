@@ -78,7 +78,7 @@ final class LoomCaptureHintPill {
     let layer = LoomCALayer()
     private let label = LoomCALayer()
     private var hideWork: DispatchWorkItem?
-    private var rendered: (text: String, scale: CGFloat, color: CGColor)?
+    private var rendered: (text: String, scale: CGFloat, color: LoomCGColor)?
 
     init() {
         layer.zPosition = 10_000
@@ -90,7 +90,7 @@ final class LoomCaptureHintPill {
 
     var isShown: Bool { layer.superlayer != nil }
 
-    func show(_ text: String, in host: LoomCALayer, placedIn reference: LoomCALayer, width: CGFloat, top: CGFloat, scale: CGFloat, fill: CGColor, ink: CGColor) {
+    func show(_ text: String, in host: LoomCALayer, placedIn reference: LoomCALayer, width: CGFloat, top: CGFloat, scale: CGFloat, fill: LoomCGColor, ink: LoomCGColor) {
         let size = render(text, scale: scale, ink: ink)
         let height = ceil(size.height) + 10
         let pillWidth = min(width - 16, ceil(size.width) + 24)
@@ -137,7 +137,7 @@ final class LoomCaptureHintPill {
         LoomCATransaction.commit()
     }
 
-    private func render(_ text: String, scale: CGFloat, ink: CGColor) -> CGSize {
+    private func render(_ text: String, scale: CGFloat, ink: LoomCGColor) -> CGSize {
         let font = LoomFont.systemFont(ofSize: 12, weight: .medium)
         let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: ink) ?? NSColor.white])
         let measured = attributed.size()
@@ -145,7 +145,7 @@ final class LoomCaptureHintPill {
         if let rendered, rendered.text == text, rendered.scale == scale, rendered.color == ink { return size }
         let pixelWidth = max(1, Int(size.width * scale))
         let pixelHeight = max(1, Int(size.height * scale))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.sRGB),
               let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return size }
         context.scaleBy(x: scale, y: scale)

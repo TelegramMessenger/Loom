@@ -9,7 +9,7 @@ final class FireTimerLayer: LoomLayer {
     static let spark: CGImage? = {
         let side = Int(sparkSide)
         guard let ctx = LoomRasterSpace.context(width: side, height: side, space: LoomRasterSpace.sRGB) else { return nil }
-        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.setFillColor(LoomCGColor(gray: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: 0, y: 0, width: side, height: side))
         return ctx.makeImage()
     }()
@@ -31,7 +31,7 @@ final class FireTimerLayer: LoomLayer {
     struct Key: Equatable {
         var deadline: Double
         var timeout: Double
-        var colors: [CGColor]
+        var colors: [LoomCGColor]
         var lineWidth: CGFloat
         var disc: CGFloat
         var size: CGSize
@@ -66,10 +66,10 @@ final class FireTimerLayer: LoomLayer {
     static func longitude(_ angle: CGFloat) -> CGFloat { angle - .pi / 2 + .pi / 6 }
 
     struct Palette {
-        let colors: [CGColor]
+        let colors: [LoomCGColor]
         let components: [(CGFloat, CGFloat, CGFloat, CGFloat)?]
 
-        init(_ colors: [CGColor]) {
+        init(_ colors: [LoomCGColor]) {
             self.colors = colors
             components = colors.map { c in
                 guard let n = NSColor(cgColor: c)?.usingType(.componentBased), n.numberOfComponents >= 3 else { return nil }
@@ -77,13 +77,13 @@ final class FireTimerLayer: LoomLayer {
             }
         }
 
-        func blend(_ progress: CGFloat) -> CGColor {
-            guard colors.count > 1 else { return colors.first ?? CGColor(gray: 0, alpha: 1) }
+        func blend(_ progress: CGFloat) -> LoomCGColor {
+            guard colors.count > 1 else { return colors.first ?? LoomCGColor(gray: 0, alpha: 1) }
             let p = max(0, min(1, progress)) * CGFloat(colors.count - 1)
             let i = min(Int(p), colors.count - 2)
             let t = p - CGFloat(i)
             guard let a = components[i], let b = components[i + 1] else { return colors[i] }
-            return CGColor(colorSpace: FireTimerLayer.device, components: [(1 - t) * a.0 + t * b.0, (1 - t) * a.1 + t * b.1, (1 - t) * a.2 + t * b.2, (1 - t) * a.3 + t * b.3]) ?? colors[i]
+            return LoomCGColor(colorSpace: FireTimerLayer.device, components: [(1 - t) * a.0 + t * b.0, (1 - t) * a.1 + t * b.1, (1 - t) * a.2 + t * b.2, (1 - t) * a.3 + t * b.3]) ?? colors[i]
         }
 
         var perSecondStep: CGFloat {
@@ -96,9 +96,9 @@ final class FireTimerLayer: LoomLayer {
         }
     }
 
-    static let device = CGColorSpaceCreateDeviceRGB()
+    static let device = LoomCGColorSpaceCreateDeviceRGB()
 
-    static func color(_ k: Key, _ palette: Palette, wall: Double) -> CGColor {
+    static func color(_ k: Key, _ palette: Palette, wall: Double) -> LoomCGColor {
         guard k.deadline.isFinite, k.deadline > 0, k.timeout > 0 else { return k.colors[0] }
         return palette.blend(CGFloat(1 - (k.deadline.rounded(.down) - wall.rounded(.down)) / k.timeout))
     }
@@ -129,7 +129,7 @@ final class FireTimerLayer: LoomLayer {
     private(set) var moving = false
     private var cellWidth: CGFloat?
     private var palette: Palette?
-    private var resolved: (steps: Value, tint: ColorRef?, theme: Int, colors: [CGColor])?
+    private var resolved: (steps: Value, tint: ColorRef?, theme: Int, colors: [LoomCGColor])?
 
     var disc: LoomCALayer { discLayer ?? LoomCALayer() }
 
@@ -162,7 +162,7 @@ final class FireTimerLayer: LoomLayer {
     override func configure(_ e: Element, theme: LoomTheme) {
         let s = e.style
         let tint = s.foreground ?? s.tint
-        let colors: [CGColor]
+        let colors: [LoomCGColor]
         if let r = resolved, r.theme == theme.identity, r.tint == tint, r.steps == s.steps {
             colors = r.colors
         } else {
@@ -317,7 +317,7 @@ final class FireTimerLayer: LoomLayer {
         arm()
     }
 
-    private func updateEmitter(_ k: Key, _ g: Geometry, _ box: CGRect, color: CGColor, left: Double, live: Bool) {
+    private func updateEmitter(_ k: Key, _ g: Geometry, _ box: CGRect, color: LoomCGColor, left: Double, live: Bool) {
         guard counting, left > 0, live || emitter != nil else {
             stopEmitter()
             return
@@ -501,7 +501,7 @@ final class FireTimerPainter {
         var geometry: FireTimerLayer.Geometry
         var lineWidth: CGFloat
         var scale: CGFloat
-        var space: CGColorSpace
+        var space: LoomCGColorSpace
         var remaining: Double
         var begin: CFTimeInterval
         var wall: Double
@@ -512,7 +512,7 @@ final class FireTimerPainter {
 
         func left(at elapsed: Double) -> Double { max(0, remaining - elapsed) }
 
-        func color(at elapsed: Double) -> CGColor {
+        func color(at elapsed: Double) -> LoomCGColor {
             FireTimerLayer.color(key, palette, wall: wall + elapsed)
         }
 
@@ -571,7 +571,7 @@ final class FireTimerPainter {
     private var now: () -> CFTimeInterval = LoomCACurrentMediaTime
     var onMove: (() -> Void)?
     private var drawn: CGFloat?
-    private var tinted: CGColor?
+    private var tinted: LoomCGColor?
     private var drawCount = 0
 
     var isRunning: Bool {
@@ -729,7 +729,7 @@ final class FireTimerPainter {
         }
     }
 
-    static func same(_ a: CGColor?, _ b: CGColor) -> Bool {
+    static func same(_ a: LoomCGColor?, _ b: LoomCGColor) -> Bool {
         guard let a else { return false }
         guard a !== b else { return true }
         guard a.colorSpace == b.colorSpace, let x = a.components, let y = b.components, x.count == y.count else { return a == b }
@@ -821,13 +821,13 @@ final class FireTimerPainter {
     static func mask(_ plan: Plan, fraction: CGFloat) -> CGImage? {
         let g = plan.geometry
         let size = CGSize(width: g.side, height: g.side)
-        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         context.scaleBy(x: plan.scale, y: plan.scale)
         context.translateBy(x: size.width / 2, y: size.height / 2)
         context.scaleBy(x: 1, y: -1)
         context.translateBy(x: -size.width / 2, y: -size.height / 2)
         context.clear(CGRect(origin: .zero, size: size))
-        context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+        context.setStrokeColor(LoomCGColor(gray: 0, alpha: 1))
         context.setLineWidth(plan.lineWidth)
         context.setLineCap(.round)
         let path = CGMutablePath()

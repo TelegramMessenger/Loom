@@ -138,7 +138,7 @@ public final class LoomModalMorph {
     private let hasControl: Bool
     private let liveControl: (layer: LoomCALayer, host: NSView)?
     private let borderWidth: CGFloat
-    private let backgroundColor: CGColor?
+    private let backgroundColor: LoomCGColor?
     private let contentAnchor: CGPoint
     private let completion: () -> Void
     private var finished = false
@@ -155,7 +155,7 @@ public final class LoomModalMorph {
         return bubbleView.layer?.presentation()?.frame ?? control
     }
 
-    private init(host: NSView, bubbleView: NSView, shadowView: NSView, maskLayer: LoomCAShapeLayer, controlLayer: LoomCALayer, realView: NSView?, opening: Bool, control: NSRect, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, hasControl: Bool, liveControl: (layer: LoomCALayer, host: NSView)?, borderWidth: CGFloat, backgroundColor: CGColor?, contentAnchor: CGPoint, completion: @escaping () -> Void) {
+    private init(host: NSView, bubbleView: NSView, shadowView: NSView, maskLayer: LoomCAShapeLayer, controlLayer: LoomCALayer, realView: NSView?, opening: Bool, control: NSRect, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, hasControl: Bool, liveControl: (layer: LoomCALayer, host: NSView)?, borderWidth: CGFloat, backgroundColor: LoomCGColor?, contentAnchor: CGPoint, completion: @escaping () -> Void) {
         self.host = host
         self.bubbleView = bubbleView
         self.extraView = shadowView
@@ -176,16 +176,16 @@ public final class LoomModalMorph {
     }
 
     @discardableResult
-    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, from controlRect: NSRect, to modalRect: NSRect, completion: @escaping () -> Void) -> LoomModalMorph? {
+    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, from controlRect: NSRect, to modalRect: NSRect, completion: @escaping () -> Void) -> LoomModalMorph? {
         return run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: true, completion: completion)
     }
 
     @discardableResult
-    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
+    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
         return run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: false, liveControl: liveControl, startingFrame: startingFrame, completion: completion)
     }
 
-    private static func run(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)?, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, control: NSRect, modal: NSRect, opening: Bool, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
+    private static func run(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)?, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat, borderColor: LoomCGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, control: NSRect, modal: NSRect, opening: Bool, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
         let liveView: NSView? = (liveContent?.frame.width ?? 0) >= 1 && (liveContent?.frame.height ?? 0) >= 1 ? liveContent : nil
         let modalImg = liveView != nil ? nil : (modalImage ?? realView.flatMap { snapshotImage($0) })
         guard !reduceMotion(), liveView != nil || modalImg != nil, control.width >= 1, control.height >= 1, modal.width >= 1, modal.height >= 1 else {
@@ -368,12 +368,12 @@ public final class LoomModalMorph {
         var controlBounds: [Any] = []
         var controlOpacities: [Any] = []
         var liveControlOffsets: [NSValue] = []
-        var dimColors: [CGColor] = []
+        var dimColors: [LoomCGColor] = []
         var contentPositions: [Any] = []
         var contentTransforms: [Any] = []
         var contentOpacities: [Any] = []
         var borderWidths: [Any] = []
-        var backgroundColors: [CGColor] = []
+        var backgroundColors: [LoomCGColor] = []
         for index in 0 ..< count {
             let fraction = Double(index) / Double(count - 1)
             let values = index == count - 1 ? segment.channels.map { $0.to } : segment.channels.map { $0.value(at: fraction * duration) }

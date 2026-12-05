@@ -25,11 +25,11 @@ final class LoomBitmap {
     let bytesPerRow: Int
     private let bitsPerComponent: Int
     private let bitmapInfo: UInt32
-    private let space: CGColorSpace
+    private let space: LoomCGColorSpace
     private let owned: Bool
     private var buffer: UnsafeMutableRawPointer?
 
-    init?(width: Int, height: Int, space: CGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra) {
+    init?(width: Int, height: Int, space: LoomCGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra) {
         let bytesPerPixel = bitsPerComponent == 16 ? 8 : 4
         guard width > 0, height > 0, width <= Int(Int32.max) / bytesPerPixel else { return nil }
         let row = LoomBitmap.rowBytes(width, bytesPerPixel: bytesPerPixel)

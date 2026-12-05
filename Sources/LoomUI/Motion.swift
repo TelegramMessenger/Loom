@@ -254,7 +254,7 @@ extension Renderer {
             }
         }
         for (track, values) in k.colors {
-            let colors = values.map { ColorRef($0).map { theme.color($0, default: "text") } ?? CGColor.clear }
+            let colors = values.map { ColorRef($0).map { theme.color($0, default: "text") } ?? LoomCGColor.clear }
             if track == "foreground", let shape = l.sublayers?.first(where: { $0 is LoomPathLayer }) {
                 shape.add(make("fillColor", colors, track: track), forKey: "loom.kf.foreground")
             } else if track == "background" || e.kind == .rect || e.kind == .circle || e.kind == .divider {
@@ -264,7 +264,7 @@ extension Renderer {
         for (track, values) in k.lists {
             switch track {
             case "gradientColors":
-                let frames = values.compactMap { $0.asList }.map { list -> [CGColor] in
+                let frames = values.compactMap { $0.asList }.map { list -> [LoomCGColor] in
                     let c = list.map { theme.color(ColorRef($0), default: "clear") }
                     return c.count == 1 ? [c[0], c[0]] : c
                 }

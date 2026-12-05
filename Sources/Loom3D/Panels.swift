@@ -128,7 +128,7 @@ extension LoomScenePlugin {
         b.zPosition = -10000
         b.frame = host.bounds
         let bg = config.background
-        b.backgroundColor = CGColor.loomSRGB(red: CGFloat(bg & 255) / 255, green: CGFloat((bg >> 8) & 255) / 255, blue: CGFloat((bg >> 16) & 255) / 255, alpha: CGFloat((bg >> 24) & 255) / 255)
+        b.backgroundColor = LoomCGColor.loomSRGB(red: CGFloat(bg & 255) / 255, green: CGFloat((bg >> 8) & 255) / 255, blue: CGFloat((bg >> 16) & 255) / 255, alpha: CGFloat((bg >> 24) & 255) / 255)
     }
 }
 
@@ -174,7 +174,7 @@ final class PanelTexture {
               s.bytesPerRow >= pixelWidth * 4, pixelHeight <= s.allocationSize / s.bytesPerRow,
               s.lock(options: [], seed: nil) == 0 else { return }
         defer { s.unlock(options: [], seed: nil) }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.sRGB),
               let ctx = CGContext(data: s.baseAddress, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: s.bytesPerRow, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
         ctx.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
         ctx.translateBy(x: 0, y: CGFloat(pixelHeight))

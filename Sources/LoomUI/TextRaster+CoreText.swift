@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import LoomCore
+import LoomGeometry
 
 final class LoomGlyphInk {
     private struct Slot {
@@ -51,9 +52,9 @@ final class LoomGlyphInk {
             guard let value = CFDictionaryGetValue(CTRunGetAttributes(run), fontKey) else { return false }
             let font = unsafeBitCast(value, to: CTFont.self)
             if CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) { return false }
-            withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: n) { gbuf in
+            withUnsafeTemporaryAllocation(of: LoomCGGlyph.self, capacity: n) { gbuf in
                 withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: n) { pbuf in
-                    let glyphs: UnsafePointer<CGGlyph>
+                    let glyphs: UnsafePointer<LoomCGGlyph>
                     if let p = CTRunGetGlyphsPtr(run) { glyphs = p } else {
                         CTRunGetGlyphs(run, CFRange(location: 0, length: n), gbuf.baseAddress!)
                         glyphs = UnsafePointer(gbuf.baseAddress!)
@@ -105,11 +106,11 @@ extension TextBox {
         return out.isNull ? .zero : out
     }
 
-    func runInk(_ attributes: NSDictionary) -> CGColor? {
+    func runInk(_ attributes: NSDictionary) -> LoomCGColor? {
         if let colors = inkColors, let i = attributes[TextBox.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
         guard let value = attributes[NSAttributedString.Key.foregroundColor.rawValue as NSString] ?? attributes[kCTForegroundColorAttributeName as NSString] else { return nil }
         if let value = value as? NSColor { return value.cgColor }
-        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
+        if CFGetTypeID(value as CFTypeRef) == LoomCGColor.typeID { return (value as! LoomCGColor) }
         return nil
     }
 
@@ -126,16 +127,16 @@ extension TextBox {
         return out
     }
 
-    var singleInk: CGColor?? {
+    var singleInk: LoomCGColor?? {
         if inkResolved { return resolvedSingleInk }
         inkResolved = true
         resolvedSingleInk = singleInk(lines)
         return resolvedSingleInk
     }
 
-    private func singleInk(_ lines: [CTLine]) -> CGColor?? {
+    private func singleInk(_ lines: [CTLine]) -> LoomCGColor?? {
         let fontKey = kCTFontAttributeName as NSString
-        var first: CGColor?
+        var first: LoomCGColor?
         var seen = false
         for line in lines {
             for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
@@ -154,7 +155,7 @@ extension TextBox {
         return .some(first)
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden) {
+    func draw(in ctx: LoomCGContext, color: LoomCGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: SpoilerMode = .hidden) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
@@ -200,7 +201,7 @@ extension TextBox {
         if !images.isEmpty { drawImages(in: ctx) }
     }
 
-    private func drawHost(in ctx: CGContext, color: CGColor, backingScale: CGFloat, selection: (range: NSRange, color: CGColor)?, spoiler: SpoilerMode) {
+    private func drawHost(in ctx: LoomCGContext, color: LoomCGColor, backingScale: CGFloat, selection: (range: NSRange, color: LoomCGColor)?, spoiler: SpoilerMode) {
         ctx.saveGState()
         configureGlyphDrawing(in: ctx, smooth: smoothFonts(at: backingScale))
         drawSelection(selection, in: ctx)
@@ -222,7 +223,7 @@ extension TextBox {
         ctx.restoreGState()
     }
 
-    private func drawHostGlyphs(in ctx: CGContext, color: CGColor, spoiler: SpoilerMode) {
+    private func drawHostGlyphs(in ctx: LoomCGContext, color: LoomCGColor, spoiler: SpoilerMode) {
         ctx.saveGState()
         if !spoilers.isEmpty, spoiler != .shown {
             let rects = spoilerRects()
@@ -250,7 +251,7 @@ extension TextBox {
         ctx.restoreGState()
     }
 
-    private func configureGlyphDrawing(in ctx: CGContext, smooth: Bool) {
+    private func configureGlyphDrawing(in ctx: LoomCGContext, smooth: Bool) {
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSubpixelPositioning(true)
@@ -260,7 +261,7 @@ extension TextBox {
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     }
 
-    private func drawSelection(_ selection: (range: NSRange, color: CGColor)?, in ctx: CGContext) {
+    private func drawSelection(_ selection: (range: NSRange, color: LoomCGColor)?, in ctx: LoomCGContext) {
         guard let selection else { return }
         let rects = selectionRects(selection.range)
         guard let height = rects.map(\.height).min() else { return }
@@ -269,7 +270,7 @@ extension TextBox {
         ctx.fillPath()
     }
 
-    func drawHostRun(_ run: CTRun, at origin: CGPoint, range: CFRange, in ctx: CGContext) {
+    func drawHostRun(_ run: CTRun, at origin: CGPoint, range: CFRange, in ctx: LoomCGContext) {
         ctx.textPosition = origin
         if let filter = hostContentFilter {
             filter.draw(run, in: ctx, range: range)
@@ -278,7 +279,7 @@ extension TextBox {
         }
     }
 
-    private func drawFills(_ fills: [(rect: CGRect, color: CGColor)], in ctx: CGContext) {
+    private func drawFills(_ fills: [(rect: CGRect, color: LoomCGColor)], in ctx: LoomCGContext) {
         for fill in fills {
             ctx.setFillColor(fill.color)
             ctx.fill(fill.rect)
@@ -315,9 +316,9 @@ extension TextBox {
         return out
     }
 
-    private func drawRuns(_ line: CTLine, at origin: CGPoint, color: CGColor, in ctx: CGContext) {
+    private func drawRuns(_ line: CTLine, at origin: CGPoint, color: LoomCGColor, in ctx: LoomCGContext) {
         let fontKey = kCTFontAttributeName as NSString
-        var glyphs: [CGGlyph] = []
+        var glyphs: [LoomCGGlyph] = []
         var positions: [CGPoint] = []
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let count = CTRunGetGlyphCount(run)
@@ -330,7 +331,7 @@ extension TextBox {
             let fill = runInk(attributes) ?? color
             if fill.alpha == 0 { continue }
             if glyphs.count < count {
-                glyphs = [CGGlyph](repeating: 0, count: count)
+                glyphs = [LoomCGGlyph](repeating: 0, count: count)
                 positions = [CGPoint](repeating: .zero, count: count)
             }
             CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
@@ -342,7 +343,7 @@ extension TextBox {
         ctx.setFillColor(color)
     }
 
-    private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: CGColor, in ctx: CGContext) {
+    private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: LoomCGColor, in ctx: LoomCGContext) {
         let runs = CTLineGetGlyphRuns(line) as! [CTRun]
         for run in runs {
             let attributes = CTRunGetAttributes(run) as NSDictionary
@@ -357,7 +358,7 @@ extension TextBox {
         ctx.setFillColor(color)
     }
 
-    func drawImages(in ctx: CGContext) {
+    func drawImages(in ctx: LoomCGContext) {
         let scale = max(1, abs(ctx.ctm.a))
         let rects = embeddedRects(images.map { $0.range })
         for (image, rect) in zip(images.map { $0.image }, rects) {
@@ -374,8 +375,8 @@ extension TextBox {
         }
     }
 
-    func drawBackgrounds(in ctx: CGContext) {
-        var blocks: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat)] = []
+    func drawBackgrounds(in ctx: LoomCGContext) {
+        var blocks: [(range: NSRange, color: LoomCGColor, ascent: CGFloat, descent: CGFloat)] = []
         for bg in backgrounds {
             if bg.block {
                 if let i = blocks.firstIndex(where: { $0.color == bg.color && NSMaxRange($0.range) == bg.range.location }) {
@@ -400,14 +401,14 @@ extension TextBox {
                     let lineHeight = m.ascent + m.descent + m.leading + TextBox.badgeGrow
                     let glyphCenter = o.y - (bg.ascent - bg.descent) / 2
                     let rect = CGRect(x: x0, y: glyphCenter - lineHeight / 2, width: x1 - x0, height: lineHeight)
-                    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
+                    ctx.addPath(LoomCGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
                     ctx.fillPath()
                     continue
                 }
                 let x0 = o.x + line.offset(at: lo) - (lo == bg.range.location ? bg.pad : 0)
                 let x1 = o.x + line.offset(at: hi)
                 let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(4, rect.height / 2), cornerHeight: min(4, rect.height / 2), transform: nil))
+                ctx.addPath(LoomCGPath(roundedRect: rect, cornerWidth: min(4, rect.height / 2), cornerHeight: min(4, rect.height / 2), transform: nil))
                 ctx.fillPath()
             }
         }
@@ -417,10 +418,10 @@ extension TextBox {
         }
     }
 
-    static func fillBlock(_ rects: [CGRect], color: CGColor, in ctx: CGContext) {
+    static func fillBlock(_ rects: [CGRect], color: LoomCGColor, in ctx: LoomCGContext) {
         guard !rects.isEmpty else { return }
         let outer = rects.count == 1 ? rects[0].height / 2 : 10
-        let clear = CGColor(gray: 0, alpha: 0)
+        let clear = LoomCGColor(gray: 0, alpha: 0)
         func full(_ p: CGPoint, _ corner: Int, _ r: CGFloat) {
             let dx: CGFloat = corner % 2 == 0 ? 0 : -r, dy: CGFloat = corner < 2 ? 0 : -r
             ctx.clear(CGRect(x: p.x + dx, y: p.y + dy, width: r, height: r))

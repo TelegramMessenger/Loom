@@ -3,14 +3,14 @@ import LoomCore
 
 final class LoomTokenFieldControl: LoomNativeTextInput {
     private struct Key: Equatable {
-        var background: CGColor
-        var surface: CGColor
-        var text: CGColor
-        var secondary: CGColor
-        var accentText: CGColor
-        var accent: CGColor
-        var accentSelect: CGColor
-        var red: CGColor
+        var background: LoomCGColor
+        var surface: LoomCGColor
+        var text: LoomCGColor
+        var secondary: LoomCGColor
+        var accentText: LoomCGColor
+        var accent: LoomCGColor
+        var accentSelect: LoomCGColor
+        var red: LoomCGColor
         var title: String
         var font: LoomFont
         var isDark: Bool
@@ -108,7 +108,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomTokenizedView.Style {
-        func color(_ c: CGColor) -> NSColor { NSColor(cgColor: c) ?? .textColor }
+        func color(_ c: LoomCGColor) -> NSColor { NSColor(cgColor: c) ?? .textColor }
         let clearColor = color(key.accentText).withAlphaComponent(0.7)
         let themeImage = theme.images?("icon.searchClear")
         let imageScale = themeImage != nil ? theme.resolvedImageScale(fallback: 2) : 2

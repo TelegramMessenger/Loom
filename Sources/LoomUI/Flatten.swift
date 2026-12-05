@@ -3,12 +3,12 @@ import LoomCore
 import LoomUICore
 
 enum DrawOp {
-    case fill(CGRect, CGColor, CGFloat, ellipse: Bool)
-    case drawnFill(CGRect, CGColor, LoomCornerRadii)
-    case stroke(CGRect, CGColor, CGFloat, CGFloat)
-    case text(CGRect, TextBox, CGColor, Insets, Align)
+    case fill(CGRect, LoomCGColor, CGFloat, ellipse: Bool)
+    case drawnFill(CGRect, LoomCGColor, LoomCornerRadii)
+    case stroke(CGRect, LoomCGColor, CGFloat, CGFloat)
+    case text(CGRect, TextBox, LoomCGColor, Insets, Align)
     case image(CGRect, CGImage, String, CGFloat)
-    case vector(CGRect, LoomVector, VectorPrepared, CGColor, CGColor?)
+    case vector(CGRect, LoomVector, VectorPrepared, LoomCGColor, LoomCGColor?)
 
     var rect: CGRect {
         switch self {
@@ -218,7 +218,7 @@ enum Flattener {
         }
         let r = e.frame.offsetBy(dx: origin.x, dy: origin.y)
         let alpha = s.opacity
-        func color(_ c: CGColor) -> CGColor { alpha < 1 ? c.copy(alpha: c.alpha * alpha) ?? c : c }
+        func color(_ c: LoomCGColor) -> LoomCGColor { alpha < 1 ? c.copy(alpha: c.alpha * alpha) ?? c : c }
         switch e.kind {
         case .circle:
             if let c = theme.colorOrNil(s.background ?? s.foreground) { out.append(.fill(r, color(c), 0, ellipse: true)) }
@@ -266,7 +266,7 @@ enum Flattener {
         return min(size.width, ceil(maxX))
     }
 
-    static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: CGColorSpace) -> CGImage? {
+    static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: LoomCGColorSpace) -> CGImage? {
         let size = CGSize(width: usedWidth(ops, size: full), height: full.height)
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale), let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context
@@ -320,14 +320,14 @@ struct FlatImageKey: Hashable {
     static let cache = LoomImageCache<FlatImageKey>(byteLimit: 2 << 20, countLimit: 256)
 
     private var numbers: [CGFloat] = []
-    private var colors: [CGColor] = []
+    private var colors: [LoomCGColor] = []
     private var texts: [TextKey] = []
     private var radii: [LoomCornerRadii] = []
     private var images: [CGImage] = []
     private var modes: [String] = []
-    private var space: CGColorSpace
+    private var space: LoomCGColorSpace
 
-    init?(_ ops: [DrawOp], size: CGSize, scale: CGFloat, space: CGColorSpace) {
+    init?(_ ops: [DrawOp], size: CGSize, scale: CGFloat, space: LoomCGColorSpace) {
         self.space = space
         numbers = [size.width, size.height, scale]
         for op in ops {
@@ -365,7 +365,7 @@ struct FlatImageKey: Hashable {
 final class FlatRasterizer {
     static let shared = FlatRasterizer()
     private let queue = DispatchQueue(label: "loom.flat", qos: .userInitiated, attributes: .concurrent)
-    typealias Job = (FlatLayer, Int, [DrawOp], CGSize, CGFloat, CGColorSpace)
+    typealias Job = (FlatLayer, Int, [DrawOp], CGSize, CGFloat, LoomCGColorSpace)
     private var batch: [Job] = []
     private var syncDepth = 0
     private var syncJobs: [Job] = []

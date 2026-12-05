@@ -51,7 +51,7 @@ final class TextRoll {
     let size: CGSize
     private var columns: [Column] = []
 
-    init?(box: TextBox, color: CGColor, turns: Int, scale: CGFloat, space: CGColorSpace) {
+    init?(box: TextBox, color: LoomCGColor, turns: Int, scale: CGFloat, space: LoomCGColorSpace) {
         guard box.lines.count == 1, let line = box.lines.first, let origin = box.origins.first, !box.truncated else { return nil }
         let string = box.string
         var digits: [(index: Int, value: Int)] = []
@@ -194,7 +194,7 @@ final class TextRoll {
         LoomCATransaction.commit()
     }
 
-    static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: CGColorSpace, smooth: Bool) -> CGImage? {
+    static func render(_ line: CTLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: LoomCGColorSpace, smooth: Bool) -> CGImage? {
         let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
         guard pw > 0, ph > 0, pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context

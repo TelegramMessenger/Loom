@@ -95,8 +95,8 @@ final class LoomTimePickerControl: LoomNativeTextInput {
 
 final class LoomTimeTextLayer: LoomCALayer {
     private(set) var string = ""
-    private(set) var color: CGColor = .black
-    private(set) var fill: CGColor?
+    private(set) var color: LoomCGColor = .black
+    private(set) var fill: LoomCGColor?
     var radius: CGFloat = 0
     var inset: CGSize = .zero
     var centered = false
@@ -117,7 +117,7 @@ final class LoomTimeTextLayer: LoomCALayer {
 
     override func action(forKey event: String) -> LoomCAAction? { nil }
 
-    func configure(string: String, color: CGColor, fill: CGColor?, scale: CGFloat) {
+    func configure(string: String, color: LoomCGColor, fill: LoomCGColor?, scale: CGFloat) {
         guard string != self.string || color != self.color || fill != self.fill || scale != contentsScale else { return }
         self.string = string
         self.color = color

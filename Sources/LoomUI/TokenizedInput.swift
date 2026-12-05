@@ -263,7 +263,7 @@ public final class LoomTokenizedView: NSView {
         t.clear.frame = NSRect(x: w - LoomTokenizedView.clearInset - clearSize.width, y: ((h - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
     }
 
-    private func tokenColor(_ t: TokenLayer) -> CGColor {
+    private func tokenColor(_ t: TokenLayer) -> LoomCGColor {
         if t.isSelected {
             if t.isFailed {
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

@@ -326,7 +326,7 @@ final class TextMorph {
 
     struct Side {
         let box: TextBox
-        let color: CGColor
+        let color: LoomCGColor
         let bounds: CGRect
         let inset: Insets
         let align: Align
@@ -356,7 +356,7 @@ final class TextMorph {
         #endif
     }
 
-    static func make(from old: Side, to new: Side, shift: CGPoint, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {
+    static func make(from old: Side, to new: Side, shift: CGPoint, scale: CGFloat, space: LoomCGColorSpace, curve: LoomCurve?) -> TextMorph? {
         if LoomGlyphAtlas.supports(old.box), LoomGlyphAtlas.supports(new.box),
            glyphCount(old.box) + glyphCount(new.box) <= maxGlyphs + maxGlyphs / 2,
            let m = glyphs(from: old, to: new, shift: shift, scale: scale, space: space, curve: curve) {
@@ -461,7 +461,7 @@ final class TextMorph {
         l.add(LoomBlur.basic(from: from, to: to, duration: duration, timing: easeOut), forKey: LoomBlur.animationKey)
     }
 
-    static func glyphs(from old: Side, to new: Side, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {
+    static func glyphs(from old: Side, to new: Side, shift: CGPoint, scale rawScale: CGFloat, space: LoomCGColorSpace, curve: LoomCurve?) -> TextMorph? {
         guard let a = LoomGlyphAtlas.make(box: old.box, color: old.color, bounds: old.bounds, scale: rawScale, inset: old.inset, align: old.align, space: space, limit: maxGlyphs),
               let b = LoomGlyphAtlas.make(box: new.box, color: new.color, bounds: new.bounds, scale: rawScale, inset: new.inset, align: new.align, space: space, limit: maxGlyphs - a.glyphs.count) else { return nil }
         let scale = max(1, rawScale)
@@ -495,7 +495,7 @@ final class TextMorph {
             into.addSublayer(l)
             return l
         }
-        func fills(_ side: Side, _ atlas: LoomGlyphAtlas, _ list: [(rect: CGRect, color: CGColor)], _ into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
+        func fills(_ side: Side, _ atlas: LoomGlyphAtlas, _ list: [(rect: CGRect, color: LoomCGColor)], _ into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
             guard side.box.key.host != nil else { return }
             for fill in list {
                 let l = LetterLayer()
@@ -627,7 +627,7 @@ final class TextMorph {
         return (a, b)
     }
 
-    static func windowed(from old: Side, to new: Side, window: TextMorphDiff.Window, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve?) -> TextMorph? {
+    static func windowed(from old: Side, to new: Side, window: TextMorphDiff.Window, shift: CGPoint, scale rawScale: CGFloat, space: LoomCGColorSpace, curve: LoomCurve?) -> TextMorph? {
         guard LoomGlyphAtlas.supports(old.box), LoomGlyphAtlas.supports(new.box),
               !old.box.truncated, !new.box.truncated,
               CFEqual(old.color, new.color),
@@ -949,7 +949,7 @@ final class TextMorph {
             return l
         }
 
-        func clippedFills(_ list: [(rect: CGRect, color: CGColor)], at: CGPoint, clips: [CGRect], into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
+        func clippedFills(_ list: [(rect: CGRect, color: LoomCGColor)], at: CGPoint, clips: [CGRect], into: LoomCALayer, shift: CGPoint = .zero, leaving: Bool) {
             guard !list.isEmpty, !clips.isEmpty else { return }
             for fill in list {
                 let shifted = fill.rect.offsetBy(dx: at.x + shift.x, dy: at.y + shift.y)
@@ -1042,7 +1042,7 @@ final class TextMorph {
         return TextMorph(container: container, target: new.box.serial, size: new.bounds.size, total: total, counts: counts)
     }
 
-    static func lines(from old: Side, to new: Side, window: TextMorphDiff.Window? = nil, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve? = nil) -> TextMorph? {
+    static func lines(from old: Side, to new: Side, window: TextMorphDiff.Window? = nil, shift: CGPoint, scale rawScale: CGFloat, space: LoomCGColorSpace, curve: LoomCurve? = nil) -> TextMorph? {
         let usable: (TextBox) -> Bool = { $0.emojis.isEmpty && $0.spoilers.isEmpty && !$0.lines.isEmpty }
         guard usable(old.box), usable(new.box) else { return nil }
         let scale = max(1, rawScale)
