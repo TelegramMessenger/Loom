@@ -17,7 +17,7 @@ final class LoomRevealMask: LoomCAShapeLayer {
 }
 
 extension TextBox {
-    func revealPaths(_ counts: [Int], origin: CGPoint, bounds: CGRect) -> [CGPath] {
+    func revealPaths(_ counts: [Int], origin: CGPoint, bounds: CGRect) -> [LoomCGPath] {
         let lines = textLines
         var bands: [(range: NSRange, rect: CGRect)] = []
         var top: CGFloat = 0

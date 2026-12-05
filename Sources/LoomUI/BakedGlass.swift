@@ -42,10 +42,10 @@ enum LoomBakedGlass {
         let side = 2 * (pad + key.radius) + 1
         let px = Int((side * key.scale).rounded(.up))
         guard px > 0,
-              let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+              let ctx = LoomCGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.scaleBy(x: key.scale, y: key.scale)
         let rect = CGRect(x: pad, y: pad, width: side - 2 * pad, height: side - 2 * pad)
-        let path = CGPath(roundedRect: rect, cornerWidth: key.radius, cornerHeight: key.radius, transform: nil)
+        let path = LoomCGPath(roundedRect: rect, cornerWidth: key.radius, cornerHeight: key.radius, transform: nil)
         let fill = LoomCGColor.loomSRGB(red: key.fill[0], green: key.fill[1], blue: key.fill[2], alpha: key.fill[3])
         if key.shadow {
             ctx.saveGState()
@@ -62,18 +62,18 @@ enum LoomBakedGlass {
             ctx.saveGState()
             ctx.addPath(path)
             ctx.clip()
-            let inner = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: max(0, key.radius - 0.5), cornerHeight: max(0, key.radius - 0.5), transform: nil)
+            let inner = LoomCGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: max(0, key.radius - 0.5), cornerHeight: max(0, key.radius - 0.5), transform: nil)
             ctx.addPath(inner)
             ctx.setLineWidth(1)
             ctx.replacePathWithStrokedPath()
             ctx.clip()
             let top = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.22 : 0.9)
             let bottom = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.06 : 0.35)
-            if let g = CGGradient(colorsSpace: LoomRasterSpace.sRGB, colors: [top, bottom] as CFArray, locations: [0, 1]) {
+            if let g = LoomCGGradient(colorsSpace: LoomRasterSpace.sRGB, colors: [top, bottom] as CFArray, locations: [0, 1]) {
                 ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
             }
             ctx.restoreGState()
-            ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: -0.25, dy: -0.25), cornerWidth: key.radius + 0.25, cornerHeight: key.radius + 0.25, transform: nil))
+            ctx.addPath(LoomCGPath(roundedRect: rect.insetBy(dx: -0.25, dy: -0.25), cornerWidth: key.radius + 0.25, cornerHeight: key.radius + 0.25, transform: nil))
             ctx.setLineWidth(0.5)
             let rim: CGFloat = key.dark ? 1 : 0
             ctx.setStrokeColor(LoomCGColor.loomSRGB(red: rim, green: rim, blue: rim, alpha: key.dark ? 0.08 : 0.05))

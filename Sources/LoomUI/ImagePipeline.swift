@@ -404,7 +404,7 @@ public enum LoomImageTransform {
         return r
     }
 
-    public static func drawSlice(_ img: LoomCGImage, in ctx: CGContext, bounds: CGRect, insets: LoomEdgeInsets, scale: CGFloat) {
+    public static func drawSlice(_ img: LoomCGImage, in ctx: LoomCGContext, bounds: CGRect, insets: LoomEdgeInsets, scale: CGFloat) {
         let iw = CGFloat(img.width) / scale, ih = CGFloat(img.height) / scale
         let l = min(insets.left, iw), r = min(insets.right, iw - l), t = min(insets.top, ih), b = min(insets.bottom, ih - t)
         let sx = [0, l, iw - r, iw], sy = [0, t, ih - b, ih]
@@ -442,7 +442,7 @@ public enum LoomImageTransform {
         }
     }
 
-    private static func blur(_ ctx: CGContext, radius: CGFloat) {
+    private static func blur(_ ctx: LoomCGContext, radius: CGFloat) {
         guard let data = ctx.data else { return }
         var src = vImage_Buffer(data: data, height: vImagePixelCount(ctx.height), width: vImagePixelCount(ctx.width), rowBytes: ctx.bytesPerRow)
         guard let tmpData = malloc(ctx.bytesPerRow * ctx.height) else { return }
@@ -466,7 +466,7 @@ public enum LoomImageTransform {
         if let m = masks[key] { maskLock.unlock(); return m }
         maskLock.unlock()
         let side = Int(CGFloat(radius) * scale)
-        guard side > 0, let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra), let data = ctx.data else { return nil }
+        guard side > 0, let ctx = LoomCGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra), let data = ctx.data else { return nil }
         ctx.scaleBy(x: scale, y: scale)
         ctx.setBlendMode(.copy)
         ctx.setFillColor(LoomCGColor(red: 0, green: 0, blue: 0, alpha: 1))
@@ -488,7 +488,7 @@ public enum LoomImageTransform {
         return m
     }
 
-    private static func addCorners(_ ctx: CGContext, size: CGSize, scale: CGFloat, options: LoomImageOptions) {
+    private static func addCorners(_ ctx: LoomCGContext, size: CGSize, scale: CGFloat, options: LoomImageOptions) {
         let corners: [(Int, CGFloat, CGPoint)] = [
             (0, options.topLeft, CGPoint(x: 0, y: 0)),
             (1, options.topRight, CGPoint(x: size.width - options.topRight, y: 0)),

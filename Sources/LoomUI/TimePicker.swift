@@ -153,7 +153,7 @@ final class LoomTimeTextLayer: LoomCALayer {
         return CGSize(width: s.width + inset.width, height: s.height + inset.height)
     }
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         let m = metrics()
         if !contentsAreFlipped() {
             ctx.translateBy(x: 0, y: bounds.height)
@@ -161,7 +161,7 @@ final class LoomTimeTextLayer: LoomCALayer {
         }
         if let fill {
             ctx.saveGState()
-            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.addPath(LoomCGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.clip()
             ctx.setFillColor(fill)
             ctx.fill(bounds)

@@ -16,8 +16,8 @@ enum LoomRasterSpace {
         return space
     }
 
-    static func context(width: Int, height: Int, space: LoomCGColorSpace = sRGB) -> CGContext? {
-        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
+    static func context(width: Int, height: Int, space: LoomCGColorSpace = sRGB) -> LoomCGContext? {
+        LoomCGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width), space: space, bitmapInfo: LoomBitmap.bgra)
     }
 
     static func isChromatic(_ color: LoomCGColor) -> Bool {
@@ -30,7 +30,7 @@ enum LoomRasterSpace {
         guard w > 0, h > 0, w * h <= 1 << 20 else { return false }
         var data = [UInt8](repeating: 0, count: w * h * 4)
         let drawn: Bool = data.withUnsafeMutableBytes { buffer in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            guard let ctx = LoomCGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }

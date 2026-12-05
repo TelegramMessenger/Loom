@@ -446,7 +446,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     func hits(_ p: CGPoint) -> Bool {
         guard let local = local(p), !state().hidden, !items.isEmpty else { return false }
         let bounds = CGRect(origin: .zero, size: size)
-        return CGPath(roundedRect: bounds, cornerWidth: min(size.width, size.height) / 2, cornerHeight: min(size.width, size.height) / 2, transform: nil).contains(local)
+        return LoomCGPath(roundedRect: bounds, cornerWidth: min(size.width, size.height) / 2, cornerHeight: min(size.width, size.height) / 2, transform: nil).contains(local)
     }
 
     func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {

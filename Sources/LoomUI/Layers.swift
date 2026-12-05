@@ -90,7 +90,7 @@ class LoomLayer: LoomCALayer {
         }
     }
 
-    final func renderWithoutMask(in context: CGContext) {
+    final func renderWithoutMask(in context: LoomCGContext) {
         let mask = super.mask
         super.mask = nil
         render(in: context)
@@ -1102,7 +1102,7 @@ final class TextLayer: LoomLayer {
         return CGPoint(x: content.minX + max(0, dx), y: content.minY + dy)
     }
 
-    static func drawText(_ box: TextBox, in ctx: CGContext, bounds: CGRect, color: LoomCGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) {
+    static func drawText(_ box: TextBox, in ctx: LoomCGContext, bounds: CGRect, color: LoomCGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) {
         let o = origin(box, bounds: bounds, inset: inset, align: align)
         ctx.saveGState()
         ctx.translateBy(x: bounds.minX + o.x, y: bounds.minY + o.y)
@@ -1363,7 +1363,7 @@ final class LiveTextLayer: LoomCALayer {
         if isHidden { isHidden = false }
     }
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         guard let box = box else { return }
         if !contentsAreFlipped() {
             ctx.translateBy(x: 0, y: bounds.height)
@@ -2472,7 +2472,7 @@ final class SpinnerLayer: LoomLayer {
         ctx.scaleBy(x: 1, y: -1)
         let length = min(width, height)
         ctx.translateBy(x: width / 2, y: height / 2)
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         let lineWidth = 0.0859375 * length
         let lineStart = 0.234375 * length
         let lineEnd = 0.421875 * length

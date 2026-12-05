@@ -429,7 +429,7 @@ final class LoomLensSurface {
             }
         }
         for layer in [backdrop, background, foreground] { layer.setValue(scale, forKey: "scale") }
-        animation.update(contentMask, key: "path", value: CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        animation.update(contentMask, key: "path", value: LoomCGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
         animation.update(backdrop, key: "filters.lensBackdrop.inputAmount", value: 9 * progress)
         animation.update(backdropField, key: "effect.height", value: canvasSize.height * 0.75)
         animation.update(background, key: "filters.lensBackground.inputInnerRefractionAmount", value: -0.3 * radius)
@@ -614,8 +614,8 @@ final class LoomLensLayers {
         }
     }
 
-    private func maskPath(frame: CGRect) -> CGPath {
-        let path = CGMutablePath()
+    private func maskPath(frame: CGRect) -> LoomCGPath {
+        let path = LoomCGMutablePath()
         path.addRect(root.bounds.union(frame).insetBy(dx: -128, dy: -128))
         path.addRoundedRect(in: frame, cornerWidth: frame.height / 2, cornerHeight: frame.height / 2)
         return path

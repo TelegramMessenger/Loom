@@ -3023,7 +3023,7 @@ final class Renderer {
             l.shadowRadius = s.shadow
             l.shadowOffset = CGSize(width: 0, height: s.shadow / 3)
             l.shadowColor = LoomTheme.rgb(0)
-            l.shadowPath = CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
+            l.shadowPath = LoomCGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
         } else if l.modelShadowOpacity != 0 {
             l.shadowOpacity = 0
         }

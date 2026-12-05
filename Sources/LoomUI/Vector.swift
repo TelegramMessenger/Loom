@@ -2,24 +2,24 @@ import LoomPlatform
 import LoomCore
 
 final class VectorPrepared {
-    let paths: [CGPath?]
-    let clipPaths: [CGPath?]
+    let paths: [LoomCGPath?]
+    let clipPaths: [LoomCGPath?]
     let clipEvenOdd: [Bool]
-    let gradients: [CGGradient?]
+    let gradients: [LoomCGGradient?]
     let layerable: Bool
     let cost: Int
     let bytes: Int
     let gradientPaint: Bool
 
     init(_ c: VectorContent) {
-        var paths: [CGPath?] = []
+        var paths: [LoomCGPath?] = []
         paths.reserveCapacity(c.nodes.count)
         var bytes = 0
         for n in c.nodes {
             paths.append(n.group ? nil : LoomVectorRender.path(c, n))
             bytes += Int(n.verbCount) * 40
         }
-        var clipPaths: [CGPath?] = []
+        var clipPaths: [LoomCGPath?] = []
         var clipEvenOdd: [Bool] = []
         var layerable = true
         for k in c.clips {
@@ -31,7 +31,7 @@ final class VectorPrepared {
                 clipEvenOdd.append(n.evenOdd)
                 continue
             }
-            var union: CGPath?
+            var union: LoomCGPath?
             for n in shapes {
                 var t = c.transform(n.transform)
                 guard let p = LoomVectorRender.path(c, n).copy(using: &t) else { continue }
@@ -39,16 +39,16 @@ final class VectorPrepared {
                     let normal = p.normalized(using: n.evenOdd ? .evenOdd : .winding)
                     union = union.map { $0.union(normal) } ?? normal
                 } else {
-                    let m = (union?.mutableCopy()) ?? CGMutablePath()
+                    let m = (union?.mutableCopy()) ?? LoomCGMutablePath()
                     m.addPath(p)
                     union = m
                     layerable = false
                 }
             }
-            clipPaths.append(union ?? CGMutablePath())
+            clipPaths.append(union ?? LoomCGMutablePath())
             clipEvenOdd.append(false)
         }
-        var gradients: [CGGradient?] = []
+        var gradients: [LoomCGGradient?] = []
         for g in c.gradients {
             gradients.append(LoomVectorRender.gradient(g.offsets, g.colors))
             if g.spread != 0 { layerable = false }
@@ -113,8 +113,8 @@ enum LoomVectorRender {
         }
     }
 
-    static func path(_ c: VectorContent, _ n: VectorNode) -> CGPath {
-        let path = CGMutablePath()
+    static func path(_ c: VectorContent, _ n: VectorNode) -> LoomCGPath {
+        let path = LoomCGMutablePath()
         var k = Int(n.pointStart)
         let pts = c.points
         func pt() -> CGPoint {
@@ -147,13 +147,13 @@ enum LoomVectorRender {
         return b(comps[0]) << 24 | b(comps[1]) << 16 | b(comps[2]) << 8 | b(comps[3])
     }
 
-    static func gradient(_ offsets: [Float], _ colors: [UInt32]) -> CGGradient? {
+    static func gradient(_ offsets: [Float], _ colors: [UInt32]) -> LoomCGGradient? {
         var comps: [CGFloat] = []
         comps.reserveCapacity(colors.count * 4)
         for c in colors {
             comps += [CGFloat(c >> 24) / 255, CGFloat((c >> 16) & 0xff) / 255, CGFloat((c >> 8) & 0xff) / 255, CGFloat(c & 0xff) / 255]
         }
-        return CGGradient(colorSpace: srgb, colorComponents: comps, locations: offsets.map { CGFloat($0) }, count: colors.count)
+        return LoomCGGradient(colorSpace: srgb, colorComponents: comps, locations: offsets.map { CGFloat($0) }, count: colors.count)
     }
 
     static func fit(_ c: VectorContent, _ size: CGSize) -> CGAffineTransform {
@@ -186,7 +186,7 @@ enum LoomVectorRender {
         return image
     }
 
-    static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: LoomCGColor, tint: LoomCGColor?) {
+    static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: LoomCGContext, rect: CGRect, current: LoomCGColor, tint: LoomCGColor?) {
         let c = v.content
         ctx.saveGState()
         ctx.clip(to: rect)
@@ -209,7 +209,7 @@ enum LoomVectorRender {
     struct Drawer {
         let c: VectorContent
         let p: VectorPrepared
-        let ctx: CGContext
+        let ctx: LoomCGContext
         let current: LoomCGColor
 
         func bbox(_ i: Int) -> CGRect {
@@ -261,12 +261,12 @@ enum LoomVectorRender {
             }
         }
 
-        func shape(_ n: VectorNode, _ path: CGPath) {
+        func shape(_ n: VectorNode, _ path: LoomCGPath) {
             let layered = n.opacity < 1 && !n.fill.isNone && !n.stroke.isNone
             let alpha = layered ? 1 : CGFloat(n.opacity)
             if layered { ctx.setAlpha(CGFloat(n.opacity)); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
             let box = path.boundingBoxOfPath
-            let rule: CGPathFillRule = n.evenOdd ? .evenOdd : .winding
+            let rule: LoomCGPathFillRule = n.evenOdd ? .evenOdd : .winding
             switch n.fill {
             case .none: break
             case let .color(col):
@@ -287,8 +287,8 @@ enum LoomVectorRender {
             }
             if !n.stroke.isNone, n.strokeWidth > 0 {
                 ctx.setLineWidth(CGFloat(n.strokeWidth))
-                ctx.setLineCap([CGLineCap.butt, .round, .square][Int(n.cap)])
-                ctx.setLineJoin([CGLineJoin.miter, .round, .bevel][Int(n.join)])
+                ctx.setLineCap([LoomCGLineCap.butt, .round, .square][Int(n.cap)])
+                ctx.setLineJoin([LoomCGLineJoin.miter, .round, .bevel][Int(n.join)])
                 ctx.setMiterLimit(CGFloat(n.miter))
                 if n.dashCount > 0 {
                     ctx.setLineDash(phase: CGFloat(n.dashOffset), lengths: c.dashes[Int(n.dashStart)..<Int(n.dashStart + n.dashCount)].map { CGFloat($0) })
@@ -327,7 +327,7 @@ enum LoomVectorRender {
             }
             ctx.concatenate(c.transform(g.transform))
             let k = g.coords.map { CGFloat($0) }
-            let extend: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            let extend: LoomCGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             if g.spread == 0 {
                 if g.radial {
                     ctx.drawRadialGradient(cg, startCenter: CGPoint(x: k[3], y: k[4]), startRadius: k[5], endCenter: CGPoint(x: k[0], y: k[1]), endRadius: k[2], options: extend)
@@ -475,7 +475,7 @@ struct VectorLayerBuilder {
         }
     }
 
-    mutating func shape(_ n: VectorNode, _ userPath: CGPath, _ t: CGAffineTransform, _ parent: LoomCALayer) {
+    mutating func shape(_ n: VectorNode, _ userPath: LoomCGPath, _ t: CGAffineTransform, _ parent: LoomCALayer) {
         var tt = t
         guard let path = userPath.copy(using: &tt) else { return }
         var target = parent

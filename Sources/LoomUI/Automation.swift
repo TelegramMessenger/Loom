@@ -83,7 +83,7 @@ extension LoomView {
         let height = (size.height * scale).rounded(.down)
         guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216 else { return nil }
         let w = Int(width), h = Int(height)
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard let ctx = LoomCGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.setFillColor(theme.color(nil, default: "background"))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: scale, y: scale)
@@ -157,7 +157,7 @@ extension LoomView {
         return changed
     }
 
-    private func drawNativeControls(in ctx: CGContext, where included: (NSView) -> Bool) {
+    private func drawNativeControls(in ctx: LoomCGContext, where included: (NSView) -> Bool) {
         let flippedSpace = content.isGeometryFlipped == false && isFlipped
         var seen = Set<ObjectIdentifier>()
         let views = natives.values.map(\.view) + fields.values.map { $0 as NSView }

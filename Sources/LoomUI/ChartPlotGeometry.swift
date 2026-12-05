@@ -17,10 +17,10 @@ struct ChartPlotInput {
 
 struct ChartPlotPath {
     let seriesIndex: Int
-    let path: CGPath
+    let path: LoomCGPath
     var stroke = false
-    var underlay: CGPath? = nil
-    var highlight: CGPath? = nil
+    var underlay: LoomCGPath? = nil
+    var highlight: LoomCGPath? = nil
 }
 
 final class ChartPlotGeometry {
@@ -103,11 +103,11 @@ final class ChartPlotGeometry {
                     previous = x
                 }
                 guard let first = points.first, let last = points.last, points.count > 1 else { continue }
-                let line = CGMutablePath()
+                let line = LoomCGMutablePath()
                 line.addLines(between: points)
                 let path = stroke ? line : line.copy(strokingWithWidth: 2, lineCap: step ? .butt : .round,
                                                       lineJoin: step ? .miter : .round, miterLimit: 10)
-                var underlay: CGPath?
+                var underlay: LoomCGPath?
                 if input.type == .area && !input.preview, let fill = line.mutableCopy() {
                     fill.addLine(to: CGPoint(x: last.x, y: size.height))
                     fill.addLine(to: CGPoint(x: first.x, y: size.height))
@@ -130,7 +130,7 @@ final class ChartPlotGeometry {
                     for col in xs.indices.reversed() {
                         points.append(CGPoint(x: mapX(xs[col]), y: mapY(index > 0 ? bands[index - 1][col] : 0, range)))
                     }
-                    let path = CGMutablePath()
+                    let path = LoomCGMutablePath()
                     path.addLines(between: points)
                     path.closeSubpath()
                     paths.append(ChartPlotPath(seriesIndex: index, path: path))
@@ -164,7 +164,7 @@ final class ChartPlotGeometry {
         guard let index = input.hoveredIndex, let position = Self.barPosition(at: index, in: plot.positions) else { return paths }
         addBarRects(input, x: position.x, width: position.width, active: plot.active, mapX: mapX, mapY: mapY,
                     value: { max(0, data.series[$0].values[index]) * input.weights[$0] }) { slot, _, rect in
-            paths[slot].highlight = CGPath(rect: rect, transform: nil)
+            paths[slot].highlight = LoomCGPath(rect: rect, transform: nil)
         }
         return paths
     }
@@ -185,7 +185,7 @@ final class ChartPlotGeometry {
             }
         }
         let paths = active.map { index in
-            let path = CGMutablePath()
+            let path = LoomCGMutablePath()
             path.addRects(bars[index])
             return ChartPlotPath(seriesIndex: index, path: path)
         }

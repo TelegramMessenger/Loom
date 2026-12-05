@@ -521,7 +521,7 @@ extension LoomView {
         let shape = (key, radius)
         if let old = r.shapeKey, old.0 == shape.0, old.1 == shape.1, lift.shape.path != nil { return }
         r.shapeKey = shape
-        let path = key == .zero ? CGPath(rect: plate.bounds, transform: nil) : CGPath(roundedRect: key, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let path = key == .zero ? LoomCGPath(rect: plate.bounds, transform: nil) : LoomCGPath(roundedRect: key, cornerWidth: radius, cornerHeight: radius, transform: nil)
         if animated, let old = lift.shape.presentation()?.path ?? lift.shape.path, old != path {
             let a = LoomCABasicAnimation(keyPath: "path")
             a.fromValue = old

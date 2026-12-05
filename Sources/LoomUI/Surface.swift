@@ -123,7 +123,7 @@ enum LoomSurfaceValues {
         }
     }
 
-    static func elementCount(_ path: CGPath?) -> Int {
+    static func elementCount(_ path: LoomCGPath?) -> Int {
         var n = 0
         path?.applyWithBlock { _ in n += 1 }
         return n

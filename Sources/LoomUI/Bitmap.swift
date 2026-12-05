@@ -19,7 +19,7 @@ final class LoomBitmap {
     }
     #endif
 
-    let context: CGContext
+    let context: LoomCGContext
     let width: Int
     let height: Int
     let bytesPerRow: Int
@@ -36,7 +36,7 @@ final class LoomBitmap {
         let (total, overflow) = row.multipliedReportingOverflow(by: height)
         guard !overflow else { return nil }
         let buffer = total < LoomBitmap.ownedLimit ? calloc(total, 1) : nil
-        guard let ctx = CGContext(data: buffer, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: row, space: space, bitmapInfo: bitmapInfo) else {
+        guard let ctx = LoomCGContext(data: buffer, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: row, space: space, bitmapInfo: bitmapInfo) else {
             free(buffer)
             return nil
         }

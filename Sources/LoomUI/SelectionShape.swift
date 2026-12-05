@@ -69,15 +69,15 @@ public enum LoomSelectionShape {
         return points
     }
 
-    public static func path(_ rects: [CGRect], radius: CGFloat) -> CGPath {
-        let path = CGMutablePath()
+    public static func path(_ rects: [CGRect], radius: CGFloat) -> LoomCGPath {
+        let path = LoomCGMutablePath()
         for group in groups(rects) {
             append(outline(group), radius: max(0, radius), to: path)
         }
         return path
     }
 
-    static func append(_ points: [CGPoint], radius: CGFloat, to path: CGMutablePath) {
+    static func append(_ points: [CGPoint], radius: CGFloat, to path: LoomCGMutablePath) {
         let n = points.count
         guard n >= 3 else { return }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
@@ -95,7 +95,7 @@ public enum LoomSelectionShape {
         path.closeSubpath()
     }
 
-    public static func svg(_ path: CGPath, offset: CGPoint = .zero) -> String {
+    public static func svg(_ path: LoomCGPath, offset: CGPoint = .zero) -> String {
         var out = ""
         func f(_ v: CGFloat) -> String {
             let r = (v * 100).rounded() / 100

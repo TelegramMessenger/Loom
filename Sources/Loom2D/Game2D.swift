@@ -840,7 +840,7 @@ extension LoomPhysicsPlugin {
         let tw = t.map.tileWidth, th = t.map.tileHeight
         let w = n * tw, h = n * th
         guard w > 0, h > 0, w <= 16_384, h <= 16_384,
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB(),
+              let ctx = LoomCGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpace(name: LoomCGColorSpace.sRGB) ?? LoomCGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .none
         var any = false

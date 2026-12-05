@@ -56,7 +56,7 @@ enum VoiceBlobGeometry {
         zip(a, b).map { CGPoint(x: $0.x + ($1.x - $0.x) * t, y: $0.y + ($1.y - $0.y) * t) }
     }
 
-    static func path(_ points: [CGPoint]) -> CGPath {
+    static func path(_ points: [CGPoint]) -> LoomCGPath {
         let n = points.count
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
         var smooth: [(p: CGPoint, inC: CGPoint, outC: CGPoint)] = []
@@ -72,7 +72,7 @@ enum VoiceBlobGeometry {
             let inAngle = angle + .pi
             smooth.append((curr, CGPoint(x: curr.x + inLength * cos(inAngle), y: curr.y + inLength * sin(inAngle)), CGPoint(x: curr.x + outLength * cos(angle), y: curr.y + outLength * sin(angle))))
         }
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         path.move(to: smooth[0].p)
         for i in 0 ..< n {
             let curr = smooth[i]
@@ -164,7 +164,7 @@ final class VoiceBlobShape {
         shape.position = CGPoint(x: bounds.midX, y: bounds.midY)
         if config.isCircle {
             let half = bounds.width * 0.5
-            shape.path = CGPath(roundedRect: bounds.offsetBy(dx: -half, dy: -half), cornerWidth: half, cornerHeight: half, transform: nil)
+            shape.path = LoomCGPath(roundedRect: bounds.offsetBy(dx: -half, dy: -half), cornerWidth: half, cornerHeight: half, transform: nil)
         }
         size = bounds.size
     }
@@ -222,7 +222,7 @@ final class VoiceBlobShape {
         cycle = (begin, duration)
         guard let from = fromPoints else { return }
         let steps = VoiceBlobShape.morphSegments
-        var values: [CGPath] = []
+        var values: [LoomCGPath] = []
         values.reserveCapacity(steps + 1)
         for i in 0 ... steps {
             values.append(VoiceBlobGeometry.path(VoiceBlobGeometry.lerp(from, to, CGFloat(i) / CGFloat(steps))))

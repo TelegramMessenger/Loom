@@ -346,7 +346,7 @@ final class LoomShaderState {
         LoomShaderTicker.shared.remove(self)
     }
 
-    static func context(_ w: Int, _ h: Int) -> CGContext? {
+    static func context(_ w: Int, _ h: Int) -> LoomCGContext? {
         LoomRasterSpace.context(width: w, height: h)
     }
 

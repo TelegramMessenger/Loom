@@ -38,7 +38,7 @@ final class WaveformLayer: LoomLayer {
     private let playedClip = LoomCALayer()
     private let playedContent = WaveformPlayedLayer()
     private var playedDirty = true
-    private var paths: (outside: CGPath, inside: CGPath)?
+    private var paths: (outside: LoomCGPath, inside: LoomCGPath)?
 
     override func commonInit() {
         super.commonInit()
@@ -129,11 +129,11 @@ final class WaveformLayer: LoomLayer {
         }
     }
 
-    static func bars(_ d: Drawing, height: CGFloat, width: CGFloat) -> (outside: CGPath, inside: CGPath) {
+    static func bars(_ d: Drawing, height: CGFloat, width: CGFloat) -> (outside: LoomCGPath, inside: LoomCGPath) {
         let m = d.metrics
         let step = m.bar + m.gap
-        let outside = CGMutablePath()
-        let inside = CGMutablePath()
+        let outside = LoomCGMutablePath()
+        let inside = LoomCGMutablePath()
         guard step > 0, width > 0 else { return (outside, inside) }
         let count = min(d.peaks.count, Int(floor((width + m.gap) / step)))
         for i in 0 ..< max(0, count) {
@@ -147,21 +147,21 @@ final class WaveformLayer: LoomLayer {
         return (outside, inside)
     }
 
-    static func fill(_ ctx: CGContext, _ path: CGPath, _ color: LoomCGColor?) {
+    static func fill(_ ctx: LoomCGContext, _ path: LoomCGPath, _ color: LoomCGColor?) {
         guard let color, !path.isEmpty else { return }
         ctx.setFillColor(color)
         ctx.addPath(path)
         ctx.fillPath()
     }
 
-    private func currentPaths() -> (outside: CGPath, inside: CGPath) {
+    private func currentPaths() -> (outside: LoomCGPath, inside: LoomCGPath) {
         if let paths { return paths }
         let built = WaveformLayer.bars(drawing, height: bounds.height, width: bounds.width)
         paths = built
         return built
     }
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         let d = drawing
         guard !d.peaks.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         draws += 1
@@ -173,7 +173,7 @@ final class WaveformLayer: LoomLayer {
 
 final class WaveformPlayedLayer: LoomCALayer {
     var drawing = WaveformLayer.Drawing()
-    var inside: CGPath?
+    var inside: LoomCGPath?
 
     override init() {
         super.init()
@@ -192,7 +192,7 @@ final class WaveformPlayedLayer: LoomCALayer {
         NSNull()
     }
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         guard let inside, bounds.width > 0, bounds.height > 0 else { return }
         WaveformLayer.fill(ctx, inside, drawing.played)
     }

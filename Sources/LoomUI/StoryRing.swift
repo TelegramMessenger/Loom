@@ -100,17 +100,17 @@ struct LoomStoryRingModel: Equatable {
         return d
     }
 
-    static func gradient(_ colors: [LoomCGColor]) -> CGGradient? {
+    static func gradient(_ colors: [LoomCGColor]) -> LoomCGGradient? {
         guard !colors.isEmpty else { return nil }
         let space = LoomCGColorSpaceCreateDeviceRGB()
         if colors.count == 2 {
             var locations: [CGFloat] = [0, 1]
-            return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: &locations)
+            return LoomCGGradient(colorsSpace: space, colors: colors as CFArray, locations: &locations)
         }
-        return CGGradient(colorsSpace: space, colors: (colors.count == 1 ? [colors[0], colors[0]] : colors) as CFArray, locations: nil)
+        return LoomCGGradient(colorsSpace: space, colors: (colors.count == 1 ? [colors[0], colors[0]] : colors) as CFArray, locations: nil)
     }
 
-    func segments(size: CGSize) -> (seen: CGPath, unseen: CGPath)? {
+    func segments(size: CGSize) -> (seen: LoomCGPath, unseen: LoomCGPath)? {
         guard segmented else { return nil }
         let lineWidth = ringWidth
         let gap = 3 * spacing
@@ -123,8 +123,8 @@ struct LoomStoryRingModel: Equatable {
         let segmentLength = (circleLength - gap * CGFloat(count)) / CGFloat(count)
         let segmentAngle = segmentLength / radius
         guard segmentLength >= 1 else { return nil }
-        func arcs(_ range: Range<Int>) -> CGPath {
-            let path = CGMutablePath()
+        func arcs(_ range: Range<Int>) -> LoomCGPath {
+            let path = LoomCGMutablePath()
             for i in range {
                 let start = CGFloat(i) * (angularSpacing + segmentAngle) - CGFloat.pi * 0.5 + angularSpacing * 0.5
                 path.move(to: CGPoint(x: center.x + cos(start) * radius, y: center.y + sin(start) * radius))
@@ -135,25 +135,25 @@ struct LoomStoryRingModel: Equatable {
         return (arcs(0 ..< count - unseen), arcs(count - unseen ..< count))
     }
 
-    func outline(size: CGSize) -> CGPath {
+    func outline(size: CGSize) -> LoomCGPath {
         let lineWidth = ringWidth
         let diameter = size.width
         let rect = CGRect(origin: CGPoint(x: size.width * 0.5 - diameter * 0.5, y: size.height * 0.5 - diameter * 0.5), size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)
         if rounded {
             let corner = min(floor(diameter * 0.33), min(rect.width, rect.height) / 2)
-            return CGPath(roundedRect: rect, cornerWidth: max(0, corner), cornerHeight: max(0, corner), transform: nil)
+            return LoomCGPath(roundedRect: rect, cornerWidth: max(0, corner), cornerHeight: max(0, corner), transform: nil)
         }
-        return CGPath(ellipseIn: rect, transform: nil)
+        return LoomCGPath(ellipseIn: rect, transform: nil)
     }
 
-    func draw(in ctx: CGContext, size: CGSize) {
+    func draw(in ctx: LoomCGContext, size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let lineWidth = ringWidth
         ctx.setLineWidth(lineWidth)
         ctx.setLineCap(.round)
         let start = CGPoint(x: 0, y: 0), end = CGPoint(x: 0, y: size.height)
         if let parts = segments(size: size) {
-            let passes: [(CGPath, [LoomCGColor])] = [
+            let passes: [(LoomCGPath, [LoomCGColor])] = [
                 (parts.seen, seen),
                 (parts.unseen, activeColors),
             ] + (unseen > 0 ? [(parts.seen, activeColors.map { $0.copy(alpha: 1 - spacing) ?? $0 })] : [])
@@ -197,7 +197,7 @@ private final class StoryRingDrawLayer: LoomCALayer {
 
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         if !contentsAreFlipped() {
             ctx.translateBy(x: 0, y: bounds.height)
             ctx.scaleBy(x: 1, y: -1)
@@ -284,11 +284,11 @@ private final class StoryRingProgressLayer: LoomCALayer {
         let bounds = CGRect(origin: .zero, size: next.size)
         let circle = CGRect(x: (next.size.width - next.radius * 2) * 0.5, y: (next.size.height - next.radius * 2) * 0.5, width: next.radius * 2, height: next.radius * 2)
         if upload.path == nil {
-            upload.path = CGPath(ellipseIn: circle, transform: nil)
+            upload.path = LoomCGPath(ellipseIn: circle, transform: nil)
             upload.frame = bounds
         }
         if dash.path == nil {
-            dash.path = CGPath(ellipseIn: circle, transform: nil)
+            dash.path = LoomCGPath(ellipseIn: circle, transform: nil)
             replicator.frame = bounds
             dash.frame = bounds
         }

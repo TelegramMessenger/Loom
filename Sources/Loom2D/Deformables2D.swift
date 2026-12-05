@@ -182,13 +182,13 @@ extension LoomPhysicsPlugin {
             let positions = state.positions.indices.map { state.sample($0, alpha: fraction) }
             let center = positions.reduce(.zero, +) / Float(positions.count)
             model.displayedCenter = center
-            let path = CGMutablePath()
+            let path = LoomCGMutablePath()
             func point(_ p: SIMD3<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
             let color = layer.backgroundColor ?? model.drawing.fillColor ?? LoomColor.systemTeal.cgColor
             let inset = SIMD3(Float(layer.bounds.midX), Float(layer.bounds.midY), 0)
             switch state.kind {
             case .soft:
-                let clip = CGMutablePath()
+                let clip = LoomCGMutablePath()
                 path.move(to: point(positions[0]))
                 clip.move(to: point(positions[0] - center + inset))
                 for p in positions.dropFirst() {

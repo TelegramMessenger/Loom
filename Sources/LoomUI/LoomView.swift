@@ -1942,7 +1942,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     func textField(for e: Element) -> LoomFieldView? { fields[ObjectIdentifier(e)] }
 
     private func clipToRoundedAncestor(_ view: NSView, _ e: Element, _ frame: CGRect, in content: LoomCALayer? = nil, followsScroll: Bool = false) {
-        var paths: [CGPath] = []
+        var paths: [LoomCGPath] = []
         var owners: [ObjectIdentifier] = []
         var ancestor = e.parent
         let flipsY = view.isFlipped != isFlipped
@@ -1966,7 +1966,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
                     corners = flipped
                 }
             }
-            paths.append(corners?.path(local) ?? CGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            paths.append(corners?.path(local) ?? LoomCGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil))
             owners.append(ObjectIdentifier(candidate))
         }
         clipOwners[ObjectIdentifier(e)] = owners.isEmpty ? nil : owners
@@ -2370,7 +2370,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return false
     }
 
-    public static func renderLayerWithoutMask(_ layer: LoomCALayer, in context: CGContext) {
+    public static func renderLayerWithoutMask(_ layer: LoomCALayer, in context: LoomCGContext) {
         guard let mask = layer.mask else {
             layer.render(in: context)
             return

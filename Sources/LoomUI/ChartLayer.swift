@@ -1176,7 +1176,7 @@ final class ChartLayer: LoomLayer {
             let midAngle = (slice.startAngle + slice.endAngle) * 0.5
             let cx = center.x + cos(CGFloat(midAngle)) * pop
             let cy = center.y + sin(CGFloat(midAngle)) * pop
-            let path = CGMutablePath()
+            let path = LoomCGMutablePath()
             path.move(to: CGPoint(x: cx, y: cy))
             path.addArc(center: CGPoint(x: cx, y: cy), radius: diagramRadius, startAngle: CGFloat(slice.startAngle), endAngle: CGFloat(slice.endAngle), clockwise: false)
             path.closeSubpath()
@@ -1266,7 +1266,7 @@ final class ChartLayer: LoomLayer {
                 let py = pr.height - CGFloat((s.values[idx] - yRange.lowerBound) / denom) * pr.height
                 b.isHidden = false
                 b.frame = CGRect(x: px - 4, y: py - 4, width: 8, height: 8)
-                b.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8, height: 8), transform: nil)
+                b.path = LoomCGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8, height: 8), transform: nil)
                 b.fillColor = palette.card
                 b.strokeColor = palette.seriesColor(s, index: si, theme: theme)
                 b.lineWidth = 2
@@ -1452,7 +1452,7 @@ final class ChartLayer: LoomLayer {
 
         let rect = CGRect(x: 0.5, y: 0.5, width: width - 1, height: height - 1)
         let corner: CGFloat = isGlass ? 14 : 5
-        let bgPath = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        let bgPath = LoomCGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
         ctx.setFillColor(palette.tooltipBackground)
         ctx.addPath(bgPath)
         ctx.fillPath()
@@ -1568,7 +1568,7 @@ final class ChartSkeletonLayer: LoomCALayer {
         maskShape.frame = bounds
         shimmer.colors = [palette.skeletonBase, palette.skeletonShine, palette.skeletonBase]
 
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         let side: CGFloat = 16
         let w = max(40, bounds.width - side * 2)
         path.addRoundedRect(in: CGRect(x: floor((bounds.width - 140) * 0.5), y: 14, width: 140, height: 14), cornerWidth: 7, cornerHeight: 7)

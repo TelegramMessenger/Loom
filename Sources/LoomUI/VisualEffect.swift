@@ -63,7 +63,7 @@ enum LoomMaterialTemplates {
         guard let layer = view.layer else { return nil }
         let space = LoomRasterSpace.sRGB
         var pixel = [UInt8](repeating: 0, count: 4)
-        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard let ctx = LoomCGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: -side / 2, y: -side / 2)
         layer.render(in: ctx)
         let alpha = CGFloat(pixel[3]) / 255

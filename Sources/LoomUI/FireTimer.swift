@@ -363,7 +363,7 @@ final class FireTimerLayer: LoomLayer {
         guard live else { return }
         let begin = em.convertTime(LoomCACurrentMediaTime(), from: nil)
         let to = FireTimerLayer.angle(0)
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         path.addArc(center: g.center, radius: g.radius, startAngle: from, endAngle: to, clockwise: false)
         let follow = LoomCAKeyframeAnimation(keyPath: "emitterPosition")
         follow.path = path
@@ -821,7 +821,7 @@ final class FireTimerPainter {
     static func mask(_ plan: Plan, fraction: CGFloat) -> LoomCGImage? {
         let g = plan.geometry
         let size = CGSize(width: g.side, height: g.side)
-        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpaceCreateDeviceGray(), bitmapInfo: LoomCGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        guard let (w, h) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: plan.scale), let context = LoomCGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomCGColorSpaceCreateDeviceGray(), bitmapInfo: LoomCGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         context.scaleBy(x: plan.scale, y: plan.scale)
         context.translateBy(x: size.width / 2, y: size.height / 2)
         context.scaleBy(x: 1, y: -1)
@@ -830,7 +830,7 @@ final class FireTimerPainter {
         context.setStrokeColor(LoomCGColor(gray: 0, alpha: 1))
         context.setLineWidth(plan.lineWidth)
         context.setLineCap(.round)
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         path.addArc(center: g.center, radius: g.radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi * fraction, clockwise: true)
         context.addPath(path)
         context.strokePath()

@@ -491,9 +491,9 @@ struct RadialPaint: Hashable {
     var iconOffset: CGPoint
     var badge: CGRect?
 
-    var blend: CGBlendMode { cutout ? .clear : .normal }
+    var blend: LoomCGBlendMode { cutout ? .clear : .normal }
 
-    func fading(_ alpha: CGFloat) -> CGBlendMode { alpha < 1 && cutout ? .destinationOut : blend }
+    func fading(_ alpha: CGFloat) -> LoomCGBlendMode { alpha < 1 && cutout ? .destinationOut : blend }
 
     func focus(_ image: LoomCGImage) -> CGRect {
         let factor = max(1, imageScale)
@@ -511,7 +511,7 @@ enum RadialRaster {
 
     static let cache = LoomImageCache<Key>(byteLimit: 4 << 20, countLimit: 256)
 
-    static func make(_ p: RadialPaint, _ draw: (CGContext) -> Void) -> LoomCGImage? {
+    static func make(_ p: RadialPaint, _ draw: (LoomCGContext) -> Void) -> LoomCGImage? {
         let d = p.diameter
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: d, height: d, scale: p.scale), let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return nil }
         ctx.scaleBy(x: p.scale, y: p.scale)
@@ -526,7 +526,7 @@ enum RadialRaster {
         return false
     }
 
-    static func draw(_ ctx: CGContext, _ p: RadialPaint, _ part: Part, icon: (String) -> LoomCGImage?) {
+    static func draw(_ ctx: LoomCGContext, _ p: RadialPaint, _ part: Part, icon: (String) -> LoomCGImage?) {
         switch part {
         case let .body(k, _, _):
             body(ctx, p, k, icon: icon)
@@ -548,16 +548,16 @@ enum RadialRaster {
         return made
     }
 
-    static func clearBadge(_ ctx: CGContext, _ p: RadialPaint) {
+    static func clearBadge(_ ctx: LoomCGContext, _ p: RadialPaint) {
         guard let badge = p.badge else { return }
         ctx.saveGState()
-        ctx.addPath(CGPath(ellipseIn: badge, transform: nil))
+        ctx.addPath(LoomCGPath(ellipseIn: badge, transform: nil))
         ctx.clip()
         ctx.clear(badge)
         ctx.restoreGState()
     }
 
-    static func ring(_ ctx: CGContext, _ p: RadialPaint, alpha: CGFloat, progress: CGFloat) {
+    static func ring(_ ctx: LoomCGContext, _ p: RadialPaint, alpha: CGFloat, progress: CGFloat) {
         let alpha = min(1, alpha)
         let d = p.diameter
         ctx.saveGState()
@@ -572,7 +572,7 @@ enum RadialRaster {
         ctx.restoreGState()
     }
 
-    static func body(_ ctx: CGContext, _ p: RadialPaint, _ k: RadialBodyKey, icon: (String) -> LoomCGImage?) {
+    static func body(_ ctx: LoomCGContext, _ p: RadialPaint, _ k: RadialBodyKey, icon: (String) -> LoomCGImage?) {
         let d = p.diameter
         if let back = p.background {
             ctx.setFillColor(back)
@@ -590,21 +590,21 @@ enum RadialRaster {
         clearBadge(ctx, p)
     }
 
-    static func content(_ ctx: CGContext, _ p: RadialPaint, _ c: RadialFrame.Content, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
+    static func content(_ ctx: LoomCGContext, _ p: RadialPaint, _ c: RadialFrame.Content, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
         switch c {
         case let .morph(v, stem): morph(ctx, p, value: v, alpha: alpha, scale: scale, includeStem: stem)
         case let .glyph(g): glyph(ctx, p, g, alpha: alpha, scale: scale, icon: icon)
         }
     }
 
-    static func around(_ ctx: CGContext, _ d: CGFloat, scale: CGFloat) {
+    static func around(_ ctx: LoomCGContext, _ d: CGFloat, scale: CGFloat) {
         guard scale != 1 else { return }
         ctx.translateBy(x: d / 2, y: d / 2)
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -d / 2, y: -d / 2)
     }
 
-    static func morph(_ ctx: CGContext, _ p: RadialPaint, value: CGFloat, alpha: CGFloat = 1, scale: CGFloat = 1, includeStem: Bool = true) {
+    static func morph(_ ctx: LoomCGContext, _ p: RadialPaint, value: CGFloat, alpha: CGFloat = 1, scale: CGFloat = 1, includeStem: Bool = true) {
         guard alpha > 0.001 else { return }
         let d = p.diameter
         let g = RadialGlyphGeometry.morph(d, innerRadius: RadialGlyphGeometry.ringInnerRadius(d, lineWidth: p.lineWidth, twist: p.twist), value: value)
@@ -644,7 +644,7 @@ enum RadialRaster {
         return made
     }
 
-    static func flowArrow(_ ctx: CGContext, _ p: RadialPaint, value: CGFloat) {
+    static func flowArrow(_ ctx: LoomCGContext, _ p: RadialPaint, value: CGFloat) {
         let path = flowPath(p)
         let back = path.travel(value)
         ctx.saveGState()
@@ -658,7 +658,7 @@ enum RadialRaster {
         ctx.restoreGState()
     }
 
-    static func iconImage(_ ctx: CGContext, _ image: LoomCGImage, in f: CGRect, blend: CGBlendMode) {
+    static func iconImage(_ ctx: LoomCGContext, _ image: LoomCGImage, in f: CGRect, blend: LoomCGBlendMode) {
         if blend == .clear {
             ctx.clip(to: f, mask: image)
             ctx.clear(f)
@@ -673,7 +673,7 @@ enum RadialRaster {
         }
     }
 
-    static func glyph(_ ctx: CGContext, _ p: RadialPaint, _ g: RadialGlyph, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
+    static func glyph(_ ctx: LoomCGContext, _ p: RadialPaint, _ g: RadialGlyph, alpha: CGFloat, scale: CGFloat, icon: (String) -> LoomCGImage?) {
         guard alpha > 0.001 else { return }
         let d = p.diameter
         let blend = p.fading(alpha)
@@ -767,7 +767,7 @@ final class RadialPartLayer: LoomCALayer {
     var part: RadialRaster.Part?
     var drawn = false
 
-    override func draw(in ctx: CGContext) {
+    override func draw(in ctx: LoomCGContext) {
         guard let owner = owner, let p = owner.paint, let part = part else { return }
         RadialRaster.draw(ctx, p, part, icon: { [weak owner] in owner?.images?($0) })
     }
@@ -1164,7 +1164,7 @@ final class InfiniteProgressLayer: LoomLayer {
         let factor = size.width / 50
         let lw = lineWidthValue ?? max(1.6, 2.25 * factor)
         let diameter = lineWidthValue != nil ? size.width - lw - inset : size.width - lw - 2.5 * 2 - inset
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         path.addArc(center: CGPoint(x: size.width / 2, y: size.height / 2), radius: max(0, diameter / 2), startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
         shape.lineWidth = lw
         shape.path = path

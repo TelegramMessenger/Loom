@@ -1875,7 +1875,7 @@ extension LoomPhysicsPlugin {
         for r in records {
             guard let layer = r.rope, !r.links.isEmpty else { continue }
             guard r.links.contains(where: { world.isAwake($0) }) || layer.path == nil else { continue }
-            let path = CGMutablePath()
+            let path = LoomCGMutablePath()
             let first = world.interpolatedTransform(r.target >= 0 ? r.target : world.groundBody, alpha: alpha).apply(r.localA)
             path.move(to: CGPoint(x: CGFloat(first.x) * s, y: CGFloat(first.y) * s))
             for l in r.links {

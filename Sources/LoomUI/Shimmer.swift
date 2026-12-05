@@ -139,7 +139,7 @@ enum LoomShimmer {
         ctx.clip(to: rect)
         let clear = key.shine.copy(alpha: 0) ?? key.shine
         var locations: [CGFloat] = [0, 0.5, 1]
-        guard let gradient = CGGradient(colorsSpace: key.space, colors: [clear, key.shine, clear] as CFArray, locations: &locations) else { return nil }
+        guard let gradient = LoomCGGradient(colorsSpace: key.space, colors: [clear, key.shine, clear] as CFArray, locations: &locations) else { return nil }
         ctx.drawLinearGradient(gradient, start: .zero, end: key.vertical ? CGPoint(x: 0, y: size.height) : CGPoint(x: size.width, y: 0), options: [])
         return ctx.makeImage()
     }
@@ -183,7 +183,7 @@ enum LoomShimmer {
         return made
     }
 
-    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace, draw: (CGContext, CGRect, CGFloat) -> Void) -> LoomCGImage? {
+    private static func nineSlice(radius: CGFloat, scale: CGFloat, space: LoomCGColorSpace, draw: (LoomCGContext, CGRect, CGFloat) -> Void) -> LoomCGImage? {
         let r = radius * scale
         let c = Int(r.rounded(.up))
         let n = 2 * c + 1
@@ -199,7 +199,7 @@ enum LoomShimmer {
         let image = nineSlice(radius: key.radius, scale: key.scale, space: LoomRasterSpace.sRGB) { ctx, rect, r in
             ctx.clear(rect)
             ctx.setFillColor(LoomTheme.rgb(0))
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.addPath(LoomCGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.fillPath()
         }
         guard let image else { return nil }
@@ -217,7 +217,7 @@ enum LoomShimmer {
             ctx.setFillColor(key.color)
             ctx.fill(rect)
             ctx.setFillColor(LoomTheme.rgb(0, 0))
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.addPath(LoomCGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.fillPath()
         }
         guard let image else { return nil }

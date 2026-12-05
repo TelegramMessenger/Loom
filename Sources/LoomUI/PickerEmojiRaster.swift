@@ -35,7 +35,7 @@ enum PickerEmojiRaster {
         let count = CTRunGetGlyphCount(run)
         guard (1 ... 2).contains(count), CTRunGetTextMatrix(run).isIdentity,
               let font = font(of: run), CFEqual(font, verifiedFont) else { return nil }
-        return withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: count) { glyphs in
+        return withUnsafeTemporaryAllocation(of: LoomCGGlyph.self, capacity: count) { glyphs in
             withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: count) { positions in
                 let range = CFRange(location: 0, length: count)
                 CTRunGetGlyphs(run, range, glyphs.baseAddress!)

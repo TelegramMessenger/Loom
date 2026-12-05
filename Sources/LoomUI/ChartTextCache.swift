@@ -165,11 +165,11 @@ enum ChartTextCache {
         return out
     }
 
-    static func drawCurrencyIcon(_ currency: String, in ctx: CGContext, origin: CGPoint, color: LoomCGColor) {
+    static func drawCurrencyIcon(_ currency: String, in ctx: LoomCGContext, origin: CGPoint, color: LoomCGColor) {
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         if currency == "TON" {
-            let p = CGMutablePath()
+            let p = LoomCGMutablePath()
             p.move(to: CGPoint(x: 1.0, y: 0.8))
             p.addLine(to: CGPoint(x: 7.0, y: 0.8))
             p.addQuadCurve(to: CGPoint(x: 7.6, y: 1.8), control: CGPoint(x: 7.8, y: 0.8))
@@ -191,7 +191,7 @@ enum ChartTextCache {
             let cy: CGFloat = 4.2
             let outer: CGFloat = 4.0
             let inner: CGFloat = 1.75
-            let p = CGMutablePath()
+            let p = LoomCGMutablePath()
             for i in 0..<10 {
                 let r = i % 2 == 0 ? outer : inner
                 let angle = -CGFloat.pi * 0.5 + CGFloat(i) * CGFloat.pi / 5.0

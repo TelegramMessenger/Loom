@@ -118,7 +118,7 @@ struct LoomCornerRadii: Hashable {
         return m
     }
 
-    func path(_ rect: CGRect, inset d: CGFloat = 0) -> CGPath {
+    func path(_ rect: CGRect, inset d: CGFloat = 0) -> LoomCGPath {
         let r = rect.insetBy(dx: d, dy: d)
         let limit = min(r.width, r.height) / 2
         func c(_ v: CGFloat) -> CGFloat { masked ? max(0, v - d) : max(0, min(v - d, limit)) }
@@ -128,7 +128,7 @@ struct LoomCornerRadii: Hashable {
             let k = min(fit(r.width, tl, tr), fit(r.width, bl, br), fit(r.height, tl, bl), fit(r.height, tr, br))
             tl *= k; tr *= k; bl *= k; br *= k
         }
-        let p = CGMutablePath()
+        let p = LoomCGMutablePath()
         p.move(to: CGPoint(x: r.minX + tl, y: r.minY))
         p.addLine(to: CGPoint(x: r.maxX - tr, y: r.minY))
         if tr > 0 { p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + tr), radius: tr) }
@@ -212,9 +212,9 @@ enum LoomEffects {
         return (CGPoint(x: 0.5 - dx, y: 0.5 - dy), CGPoint(x: 0.5 + dx, y: 0.5 + dy))
     }
 
-    static func path(_ data: String) -> CGPath? {
+    static func path(_ data: String) -> LoomCGPath? {
         guard data.utf8.count <= 64 << 10 else { return nil }
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         var tokens: [String] = []
         var current = ""
         for ch in data {
@@ -346,7 +346,7 @@ extension Renderer {
             l.shadowOpacity = Float(LoomEffects.number(LoomEffects.field(v, "opacity")) ?? 0.18)
             l.shadowRadius = radius
             l.shadowOffset = CGSize(width: LoomEffects.number(LoomEffects.field(v, "x")) ?? 0, height: LoomEffects.number(LoomEffects.field(v, "y")) ?? radius / 3)
-            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil) : nil
+            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? LoomCGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil) : nil
             l.masksToBounds = false
         }
         applyBlur(l, s)
@@ -476,7 +476,7 @@ extension Renderer {
             let w = l.bounds.width, h = l.bounds.height
             func side(_ name: String) -> CGFloat { max(0, LoomEffects.number(LoomEffects.field(sides, name)) ?? 0) }
             let top = side("top"), bottom = side("bottom"), leading = side("leading"), trailing = side("trailing")
-            let p = CGMutablePath()
+            let p = LoomCGMutablePath()
             if top > 0 { p.addRect(CGRect(x: 0, y: 0, width: w, height: top)) }
             if bottom > 0 { p.addRect(CGRect(x: 0, y: h - bottom, width: w, height: bottom)) }
             if leading > 0 { p.addRect(CGRect(x: 0, y: top, width: leading, height: max(0, h - top - bottom))) }
@@ -1028,7 +1028,7 @@ extension Renderer {
         let b = CGRect(origin: .zero, size: bounds.size)
         let r = shape == "circle" ? b.insetBy(dx: max(0, (b.width - b.height) / 2), dy: max(0, (b.height - b.width) / 2)) : b
         let radius = min(r.width, r.height) / 2
-        m.path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        m.path = LoomCGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
         m.fillColor = LoomTheme.rgb(0)
         l.mask = m
     }

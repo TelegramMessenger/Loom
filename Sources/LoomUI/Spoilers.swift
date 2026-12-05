@@ -280,7 +280,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
         guard signature != holeSignature else { return }
         holeSignature = signature
         let o = LoomMediaDustLayer.outset
-        let path = CGMutablePath()
+        let path = LoomCGMutablePath()
         path.addRect(CGRect(origin: .zero, size: bounds.size))
         for (r, c) in rects where r.width > 0 && r.height > 0 {
             let radius = min(c, r.width / 2, r.height / 2)

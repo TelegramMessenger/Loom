@@ -416,7 +416,7 @@ public final class LoomModalMorph {
                 shadowPaths.append(path)
             } else {
                 radii.append(NSNumber(value: Double(radius)))
-                shadowPaths.append(CGPath(roundedRect: boundsRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                shadowPaths.append(LoomCGPath(roundedRect: boundsRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             }
             shadowOpacities.append(NSNumber(value: Double(CGFloat(LoomModalMorph.shadowOpacity) * (backgroundColor?.alpha ?? 1) * LoomModalMorph.smoothstep(0, 0.2, sizeFraction) * paperAlpha)))
             borderWidths.append(NSNumber(value: Double(borderWidth * LoomModalMorph.smoothstep(0, 0.3, sizeFraction) * paperAlpha)))
@@ -455,7 +455,7 @@ public final class LoomModalMorph {
         if perCorner {
             bubble.cornerRadius = 0
             maskLayer.bounds = (bounds.last as? NSValue)?.rectValue ?? NSMakeRect(0, 0, end.width, end.height)
-            maskLayer.path = maskPaths.last.map { $0 as! CGPath }
+            maskLayer.path = maskPaths.last.map { $0 as! LoomCGPath }
             bubble.mask = maskLayer
         } else {
             bubble.cornerRadius = CGFloat((radii.last as? NSNumber)?.doubleValue ?? 0)
@@ -464,7 +464,7 @@ public final class LoomModalMorph {
         bubble.backgroundColor = backgroundColors.last ?? backgroundColor
         shadow.position = bubble.position
         shadow.bounds = bubble.bounds
-        shadow.shadowPath = shadowPaths.last.map { $0 as! CGPath }
+        shadow.shadowPath = shadowPaths.last.map { $0 as! LoomCGPath }
         shadow.shadowOpacity = (shadowOpacities.last as? NSNumber)?.floatValue ?? 0
         controlLayer.position = (controlPositions.last as? NSValue)?.pointValue ?? .zero
         controlLayer.bounds = (controlBounds.last as? NSValue)?.rectValue ?? .zero
@@ -556,8 +556,8 @@ public final class LoomModalMorph {
         return bounds.insetBy(dx: bounds.width * (1 - affine.a) / 2, dy: bounds.height * (1 - affine.d) / 2)
     }
 
-    private static func cornerPath(_ rect: CGRect, bottomLeft: CGFloat, bottomRight: CGFloat, topRight: CGFloat, topLeft: CGFloat) -> CGPath {
-        let path = CGMutablePath()
+    private static func cornerPath(_ rect: CGRect, bottomLeft: CGFloat, bottomRight: CGFloat, topRight: CGFloat, topLeft: CGFloat) -> LoomCGPath {
+        let path = LoomCGMutablePath()
         let minx = rect.minX, midx = rect.midX, maxx = rect.maxX
         let miny = rect.minY, midy = rect.midY, maxy = rect.maxY
         path.move(to: CGPoint(x: minx, y: midy))

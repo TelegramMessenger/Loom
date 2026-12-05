@@ -73,7 +73,7 @@ final class PieChartLayer: LoomLayer {
             addSublayer(label)
         }
 
-        func update(color c: LoomCGColor, size: CGSize, path: CGPath, strokePath: CGPath, strokeColor: LoomCGColor, strokeWidth: CGFloat, scale: CGFloat) {
+        func update(color c: LoomCGColor, size: CGSize, path: LoomCGPath, strokePath: LoomCGPath, strokeColor: LoomCGColor, strokeWidth: CGFloat, scale: CGFloat) {
             let bounds = CGRect(origin: .zero, size: size)
             if shape.frame != bounds {
                 shape.frame = bounds
@@ -670,12 +670,12 @@ final class PieChartLayer: LoomLayer {
             if visibleCount > 1, index < n { r -= 5 * hoverRad[frame * n + index] }
             return max(innerRadius, r)
         }
-        func paths(_ start: CGFloat, _ end: CGFloat, _ r: CGFloat) -> (CGPath, CGPath) {
-            let path = CGMutablePath()
+        func paths(_ start: CGFloat, _ end: CGFloat, _ r: CGFloat) -> (LoomCGPath, LoomCGPath) {
+            let path = LoomCGMutablePath()
             path.addArc(center: center, radius: r, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: innerRadius, startAngle: end, endAngle: start, clockwise: true)
             path.closeSubpath()
-            let strokePath = CGMutablePath()
+            let strokePath = LoomCGMutablePath()
             strokePath.move(to: center)
             strokePath.addArc(center: center, radius: r, startAngle: start, endAngle: end, clockwise: false)
             strokePath.closeSubpath()
@@ -1033,7 +1033,7 @@ enum PieChartText {
         }
     }
 
-    private static func render(size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (CGContext) -> Void) -> LoomCGImage? {
+    private static func render(size: CGSize, scale: CGFloat, space: LoomCGColorSpace, _ draw: (LoomCGContext) -> Void) -> LoomCGImage? {
         let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
         guard w > 0, h > 0, w <= LoomRuntimeLimits.bitmapSide, h <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: w, height: h, space: space) else { return nil }
         let ctx = bitmap.context
