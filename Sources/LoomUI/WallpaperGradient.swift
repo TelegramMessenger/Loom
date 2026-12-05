@@ -313,8 +313,8 @@ enum LoomWallpaperBackground {
         var locations: [NSNumber] = []
         for i in 0 ..< stops {
             let f = CGFloat(i) / CGFloat(stops - 1)
-            var c = (0 ..< 4).map { from[$0] + (to[$0] - from[$0]) * f }
-            guard let color = LoomCGColor(colorSpace: device, components: &c) else { return ([bottom, top], nil) }
+            let c = (0 ..< 4).map { from[$0] + (to[$0] - from[$0]) * f }
+            guard let color = LoomCGColor(colorSpace: device, components: c) else { return ([bottom, top], nil) }
             colors.append(color)
             locations.append(NSNumber(value: Double(f)))
         }
