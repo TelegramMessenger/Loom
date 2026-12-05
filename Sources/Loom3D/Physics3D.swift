@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 import LoomCore
 import Loom3DPhysics
 import LoomDeformables

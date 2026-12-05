@@ -1,5 +1,5 @@
 import AppKit
-import simd
+import LoomSIMD
 import LoomCore
 import LoomCompiler
 import LoomUI

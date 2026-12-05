@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public enum LoomTileCollision: UInt8, Equatable {
     case none = 0, solid, oneWay, slopeRight, slopeLeft, custom

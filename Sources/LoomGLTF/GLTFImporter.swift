@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 import LoomModelPayload
 
 public enum GLTFError: Error, Equatable {

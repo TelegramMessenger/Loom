@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public enum P3JointType: UInt8 {
     case ball = 0

@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 extension TerrainGrid {
     func ray(_ o: F3, _ d: F3) -> (distance: Float, normal: F3)? {
