@@ -71,7 +71,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
-        if changes.contains(.look) { shadow(layer) }
+        if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
         if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
         if Self.shadedCount > 0, changes.contains(.geometry) || changes.contains(.sublayers) || changes.contains(.masksToBounds) {
@@ -154,6 +154,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     func reshape(_ layer: LoomCoreLayer) {
         outline(layer, force: true)
+        shadow(layer)
     }
 
     private func outline(_ layer: LoomCoreLayer, force: Bool = false) {
@@ -217,7 +218,9 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     private func shadow(_ layer: LoomCoreLayer) {
-        let color = layer.shadowOpacity > 0 ? layer.shadowColor.flatMap(Self.color) : nil
+        var animatesOpacity = false
+        if layer.shadowOpacity <= 0 { Self.paths(layer.committedAnimations) { if $0 == "shadowOpacity" { animatesOpacity = true } } }
+        let color = layer.shadowOpacity > 0 || animatesOpacity ? layer.shadowColor.flatMap(Self.color) : nil
         guard let color else {
             if shade != nil { unshade() }
             return
@@ -245,6 +248,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         shade = made
         shadedLayer = layer
         Self.shadedCount += 1
+        outlineObjects += 1
         made.measure(layer)
     }
 
@@ -264,6 +268,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         self.shade = nil
         shadedLayer = nil
         Self.shadedCount -= 1
+        outlineObjects += 1
     }
 
     private func refill(_ rounded: Bool) {

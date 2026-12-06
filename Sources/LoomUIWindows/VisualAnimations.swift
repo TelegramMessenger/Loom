@@ -36,6 +36,11 @@ final class LoomVisualAnimations {
         var border: LoomAnimatedChannel
         var borderModel: LoomColorValue?
         var borderColor: [LoomAnimatedChannel]?
+        var shadowOpacity: LoomAnimatedChannel
+        var shadowRadius: LoomAnimatedChannel
+        var shadowOffset: [LoomAnimatedChannel]
+        var shadowModel: LoomColorValue?
+        var shadowColor: [LoomAnimatedChannel]?
 
         mutating func settle(_ scratch: LoomExpressionScratch) {
             opacity.settle(scratch)
@@ -50,6 +55,10 @@ final class LoomVisualAnimations {
             radius.settle(scratch)
             border.settle(scratch)
             if borderColor != nil { for index in borderColor!.indices { borderColor![index].settle(scratch) } }
+            shadowOpacity.settle(scratch)
+            shadowRadius.settle(scratch)
+            for index in shadowOffset.indices { shadowOffset[index].settle(scratch) }
+            if shadowColor != nil { for index in shadowColor!.indices { shadowColor![index].settle(scratch) } }
         }
     }
 
@@ -88,7 +97,12 @@ final class LoomVisualAnimations {
             radius: LoomAnimatedChannel(Double(layer.cornerRadius)),
             border: LoomAnimatedChannel(Double(layer.borderWidth)),
             borderModel: layer.borderColor.flatMap(LoomPresented.color),
-            borderColor: layer.borderColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+            borderColor: layer.borderColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
+            shadowOpacity: LoomAnimatedChannel(Double(layer.shadowOpacity)),
+            shadowRadius: LoomAnimatedChannel(Double(layer.shadowRadius)),
+            shadowOffset: [layer.shadowOffset.width, layer.shadowOffset.height].map { LoomAnimatedChannel(Double($0)) },
+            shadowModel: layer.shadowColor.flatMap(LoomPresented.color),
+            shadowColor: layer.shadowColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
         )
         let previous = used
         used = []
@@ -197,6 +211,26 @@ final class LoomVisualAnimations {
         }
         if let brush = backing.edgeColor, let c = channels.borderColor, c.contains(where: \.animated) {
             wanted.append(("e.Color", brush, "Color", scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" }))
+        }
+        if let shade = backing.shade {
+            let opacity = channels.shadowOpacity, offset = channels.shadowOffset, blur = channels.shadowRadius
+            if let c = channels.shadowColor, opacity.animated || c.contains(where: \.animated) {
+                let inputs: [(String, LoomExpressionKind)] = c.map { ($0.text, .scalar) } + [(opacity.text, .scalar)]
+                wanted.append(("s.Color", shade.shadow, "Color", scratch.fit(inputs) {
+                    "ColorRGB(\(Self.byte("(\($0[3]) * Clamp(\($0[4]), 0, 1))")), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))"
+                }))
+            }
+            if blur.animated {
+                wanted.append(("s.BlurRadius", shade.shadow, "BlurRadius", scratch.fit([(blur.text, .scalar)]) { "(Max(\($0[0]), 0) * 3)" }))
+            }
+            if offset.contains(where: \.animated) {
+                wanted.append(("s.Offset", shade.shadow, "Offset", scratch.fit(offset.map { ($0.text, .scalar) }) { "Vector3(\($0[0]), \($0[1]), 0)" }))
+            }
+            if resized {
+                let m = shade.margins
+                let (dx, dy) = (LoomClockTime.number(Double(m.left + m.right)), LoomClockTime.number(Double(m.top + m.bottom)))
+                wanted.append(("s.SourceSize", shade.surface, "SourceSize", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }))
+            }
         }
         var texts: [String: String] = [:]
         var targets: [String: (target: CompositionObject, property: String)] = [:]
@@ -320,6 +354,26 @@ final class LoomVisualAnimations {
             let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
             guard let driver = drive(property, leaf.model, values, time) else { return }
             for index in 0..<4 { channels.color![index].apply(driver, leaf, index, values) }
+        case "shadowOpacity":
+            scalar(property, time, &channels.shadowOpacity, component: false)
+        case "shadowRadius":
+            scalar(property, time, &channels.shadowRadius, component: false)
+        case "shadowOffset":
+            guard let leaf = LoomPresented.leaf(property, running: CGSize(width: 0, height: 0), decode: LoomPresented.size) else { return }
+            let values = leaf.model.values.map { [Double($0.width), Double($0.height)] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            channels.shadowOffset[0].apply(driver, leaf, 0, values)
+            channels.shadowOffset[1].apply(driver, leaf, 1, values)
+        case "shadowOffset.width":
+            scalar(property, time, &channels.shadowOffset[0], component: true)
+        case "shadowOffset.height":
+            scalar(property, time, &channels.shadowOffset[1], component: true)
+        case "shadowColor":
+            guard let model = channels.shadowModel, channels.shadowColor != nil,
+                  let leaf = LoomPresented.leaf(property, running: model, decode: LoomPresented.color) else { return }
+            let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            for index in 0..<4 { channels.shadowColor![index].apply(driver, leaf, index, values) }
         case "cornerRadius":
             scalar(property, time, &channels.radius, component: false)
         case "borderWidth":
