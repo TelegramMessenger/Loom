@@ -1070,6 +1070,7 @@ public final class TextSystem: TextMeasurer {
         var boxes: [TextBox]
         var older: Int32
         var newer: Int32
+        var units: Int = 0
     }
     private struct BoxCache {
         var index: [TextKey: Int32] = [:]
@@ -1103,6 +1104,8 @@ public final class TextSystem: TextMeasurer {
     private var fonts: [FontSpec: (NSFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
     private var cacheCount = 0
     var cacheLimit = 4000
+    private var cacheUnits = 0
+    var cacheUnitLimit = 300_000
     private var evictionCount = 0
     private var generation = 0
     private var liveResizing = false
@@ -1325,6 +1328,7 @@ public final class TextSystem: TextMeasurer {
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
         cacheCount = 0
+        cacheUnits = 0
         imageSizes.removeAll(keepingCapacity: true)
         generation += 1
         learned.removeAll()
@@ -1372,6 +1376,7 @@ public final class TextSystem: TextMeasurer {
             let kept = boxes.filter { $0.width == .greatestFiniteMagnitude }
             guard kept.count != boxes.count else { continue }
             cacheCount -= boxes.count - kept.count
+            cacheUnits -= (boxes.count - kept.count) * c.entries[i].units
             if kept.isEmpty {
                 c.unlink(Int32(i))
                 if let k = c.entries[i].key { c.index[k] = nil }
@@ -1742,6 +1747,7 @@ public final class TextSystem: TextMeasurer {
         guard adoptLocked(b) else {
             c.entries[Int(i)].boxes.remove(at: j)
             cacheCount -= 1
+            cacheUnits -= c.entries[Int(i)].units
             return nil
         }
         c.touch(i)
@@ -1798,31 +1804,37 @@ public final class TextSystem: TextMeasurer {
                 while finiteCount >= finiteLimit, oldestFinite >= 0 {
                     c.entries[Int(i)].boxes.remove(at: oldestFinite)
                     cacheCount -= 1
+                    cacheUnits -= c.entries[Int(i)].units
                     finiteCount -= 1
                     oldestFinite = c.entries[Int(i)].boxes.firstIndex(where: { $0.width < .greatestFiniteMagnitude }) ?? -1
                 }
             }
             c.entries[Int(i)].boxes.append(b)
             c.touch(i)
+            cacheUnits += c.entries[Int(i)].units
         } else {
             let i: Int32
+            let units = TextSystem.cacheUnits(b.key)
             if let slot = c.freeSlots.popLast() {
                 i = slot
                 c.entries[Int(i)].key = b.key
                 c.entries[Int(i)].boxes = [b]
+                c.entries[Int(i)].units = units
             } else {
                 i = Int32(c.entries.count)
-                c.entries.append(Entry(key: b.key, boxes: [b], older: -1, newer: -1))
+                c.entries.append(Entry(key: b.key, boxes: [b], older: -1, newer: -1, units: units))
             }
             c.index[b.key] = i
             c.linkNewest(i)
+            cacheUnits += units
         }
         cacheCount += 1
-        while cacheCount > cacheLimit && c.oldest >= 0 {
+        while c.oldest >= 0 && (cacheCount > cacheLimit || (cacheUnits > cacheUnitLimit && c.oldest != c.newest)) {
             let i = c.oldest
             c.unlink(i)
             if let k = c.entries[Int(i)].key { c.index[k] = nil }
             cacheCount -= c.entries[Int(i)].boxes.count
+            cacheUnits -= c.entries[Int(i)].boxes.count * c.entries[Int(i)].units
             c.entries[Int(i)].key = nil
             c.entries[Int(i)].boxes = []
             c.freeSlots.append(i)
@@ -1831,6 +1843,10 @@ public final class TextSystem: TextMeasurer {
     }
 
     static func ink(_ text: String, _ e: Element) -> ColorRef? { ink(text, e, e.style) }
+
+    static func cacheUnits(_ key: TextKey) -> Int {
+        max(1, key.text.utf16.count + key.markdown.utf16.count)
+    }
 
     static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? {
         if case let .spans(parsed) = s.spans, parsed.isPlain, s.markdown.isEmpty { return nil }
