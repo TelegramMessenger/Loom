@@ -100,14 +100,15 @@ class PixelTestCase: XCTestCase {
     }
 
     func assertSame(_ animated: Image, _ still: Image, file: StaticString = #filePath, line: UInt = #line) {
-        for y in stride(from: 10, to: 200, by: 20) {
+        for at in stride(from: 2, to: 200, by: 4) {
             for color: Character in ["R", "G", "B"] {
-                let shown = animated.row(y, color), expected = still.row(y, color)
-                guard let expected else {
-                    XCTAssertNil(shown, "row \(y) \(color)", file: file, line: line)
-                    continue
+                for (shown, expected, name) in [(animated.row(at, color), still.row(at, color), "row"), (animated.column(at, color), still.column(at, color), "column")] {
+                    guard let expected else {
+                        XCTAssertNil(shown, "\(name) \(at) \(color)", file: file, line: line)
+                        continue
+                    }
+                    assertSpan(shown, expected, within: 1, file: file, line: line)
                 }
-                assertSpan(shown, expected, within: 1, file: file, line: line)
             }
         }
     }

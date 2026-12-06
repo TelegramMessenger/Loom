@@ -15,6 +15,7 @@ final class LoomVisualAnimations {
     private var originText: String?
     private var colorText: String?
     private var transformText: String?
+    private var anchorText: String?
     private var reshapes = false
     private let scratch: LoomExpressionScratch
 
@@ -26,6 +27,8 @@ final class LoomVisualAnimations {
         var bounds: [LoomAnimatedChannel]
         var color: [LoomAnimatedChannel]?
         var transform: LoomTransformChannel
+        var anchor: [LoomAnimatedChannel]
+        var sublayer: LoomTransformChannel
 
         mutating func settle(_ scratch: LoomExpressionScratch) {
             opacity.settle(scratch)
@@ -35,6 +38,8 @@ final class LoomVisualAnimations {
             for index in bounds.indices { bounds[index].settle(scratch) }
             if color != nil { for index in color!.indices { color![index].settle(scratch) } }
             transform.settle(scratch)
+            for index in anchor.indices { anchor[index].settle(scratch) }
+            sublayer.settle(scratch)
         }
     }
 
@@ -44,12 +49,12 @@ final class LoomVisualAnimations {
         scratch = LoomExpressionScratch(thread: thread)
     }
 
-    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil && transformText == nil }
+    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil && transformText == nil && anchorText == nil }
 
     func update(_ layer: LoomCoreLayer, _ changes: LoomLayerChanges) {
         guard changes.contains(.animations) || changes.contains(.timing)
             || changes.contains(.opacity) && opacityText != nil
-            || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil)
+            || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil || anchorText != nil)
             || changes.contains(.sublayers) && reshapes
             || changes.contains(.look) && colorText != nil else { return }
         rebuild(layer)
@@ -66,7 +71,9 @@ final class LoomVisualAnimations {
             z: LoomAnimatedChannel(Double(geometry.zPosition)),
             bounds: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map { LoomAnimatedChannel(Double($0)) },
             color: model.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
-            transform: LoomTransformChannel(geometry.transform)
+            transform: LoomTransformChannel(geometry.transform),
+            anchor: [geometry.anchorPoint.x, geometry.anchorPoint.y, geometry.anchorPointZ].map { LoomAnimatedChannel(Double($0)) },
+            sublayer: LoomTransformChannel(geometry.sublayerTransform)
         )
         let previous = used
         used = []
@@ -92,21 +99,39 @@ final class LoomVisualAnimations {
             visual.offset = Vector3(x: Float(geometry.position.x), y: Float(geometry.position.y), z: Float(geometry.zPosition))
         }
         let box = channels.bounds
-        reshapes = box.contains(where: \.animated)
-        let size = box[2].animated || box[3].animated ? scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]), \($0[1]))" } : nil
+        let anchor = channels.anchor
+        let sublayer = channels.sublayer
+        let resized = box[2].animated || box[3].animated
+        let anchored = anchor[0].animated || anchor[1].animated
+        reshapes = box.contains(where: \.animated) || anchored || anchor[2].animated || sublayer.animated
+        let size = resized ? scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]), \($0[1]))" } : nil
         sizeText = show(visual, "Size", size, sizeText, changed) {
             visual.size = Vector2(x: Float(bounds.size.width), y: Float(bounds.size.height))
         }
-        let resized = (box[2].animated || box[3].animated)
-            && (!geometry.transform.isIdentity || geometry.anchorPointZ != 0 || geometry.isGeometryFlipped)
+        let point = anchored ? scratch.fit([(anchor[0].text, .scalar), (anchor[1].text, .scalar)]) { "Vector2(\($0[0]), \($0[1]))" } : nil
+        anchorText = show(visual, "AnchorPoint", point, anchorText, changed) {
+            visual.anchorPoint = Vector2(x: Float(geometry.anchorPoint.x), y: Float(geometry.anchorPoint.y))
+        }
+        let turned = !geometry.transform.isIdentity || geometry.anchorPointZ != 0
+        let shaped = channels.transform.animated || anchor[2].animated
+            || resized && (turned || geometry.isGeometryFlipped) || anchored && turned
         let matrix = channels.transform.animated ? channels.transform.text : LoomMatrixText.literal(geometry.transform)
-        let own = channels.transform.animated || resized ? scratch.fit([(matrix, .matrix), (box[2].text, .scalar), (box[3].text, .scalar)]) { Self.own(geometry, $0[0], $0[1], $0[2]) } : nil
+        let shape = [(box[2].text, LoomExpressionKind.scalar), (box[3].text, .scalar), (anchor[0].text, .scalar), (anchor[1].text, .scalar), (anchor[2].text, .scalar)]
+        let own = shaped ? scratch.fit([(matrix, .matrix)] + shape) { Self.own(geometry.isGeometryFlipped, $0[0], Array($0[1...])) } : nil
         transformText = show(visual, "TransformMatrix", own, transformText, changed) {
             visual.transformMatrix = LoomVisualBacking.matrix(LoomVisualBacking.ownTransform(geometry))
         }
         if let container = backing.sublayerContainer {
             let space = LoomVisualBacking.sublayerSpace(geometry)
-            let origin = box[0].animated || box[1].animated ? scratch.fit([(box[0].text, .scalar), (box[1].text, .scalar)]) { Self.space(geometry, $0[0], $0[1]) } : nil
+            let moved = box[0].animated || box[1].animated
+            let transformed = sublayer.animated || !geometry.sublayerTransform.isIdentity && (moved || resized || anchored || anchor[2].animated)
+            let inner = sublayer.animated ? sublayer.text : LoomMatrixText.literal(geometry.sublayerTransform)
+            var origin: String?
+            if transformed {
+                origin = scratch.fit([(box[0].text, .scalar), (box[1].text, .scalar), (inner, .matrix)] + shape) { Self.space($0[0], $0[1], $0[2], Array($0[3...])) }
+            } else if moved {
+                origin = scratch.fit([(box[0].text, .scalar), (box[1].text, .scalar)]) { Self.shift($0[0], $0[1]) }
+            }
             originText = show(container, "TransformMatrix", origin, originText, changed) {
                 container.transformMatrix = LoomVisualBacking.matrix(space)
             }
@@ -123,12 +148,12 @@ final class LoomVisualAnimations {
         }
     }
 
-    private static func own(_ geometry: LoomLayerGeometry, _ matrix: String, _ width: String, _ height: String) -> String {
-        let x = LoomClockTime.number(Double(geometry.anchorPoint.x)), y = LoomClockTime.number(Double(geometry.anchorPoint.y))
-        let before = LoomMatrixText.translation("-(\(x) * \(width))", "-(\(y) * \(height))", LoomClockTime.number(-Double(geometry.anchorPointZ)))
+    private static func own(_ flipped: Bool, _ matrix: String, _ shape: [String]) -> String {
+        let (width, height, x, y, z) = (shape[0], shape[1], shape[2], shape[3], shape[4])
+        let before = LoomMatrixText.translation("-(\(x) * \(width))", "-(\(y) * \(height))", "-(\(z))")
         let after = LoomMatrixText.translation("(\(x) * \(width))", "(\(y) * \(height))", "0")
         let placed = "\(before) * \(matrix) * \(after)"
-        guard geometry.isGeometryFlipped else { return placed }
+        guard flipped else { return placed }
         return "Matrix4x4(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, \(height), 0, 1) * \(placed)"
     }
 
@@ -136,17 +161,15 @@ final class LoomVisualAnimations {
         "(Clamp(\(channel), 0, 1) * 255)"
     }
 
-    private static func space(_ geometry: LoomLayerGeometry, _ x: String, _ y: String) -> String {
-        let translation = "Matrix4x4.CreateTranslation(Vector3(-\(x), -\(y), 0))"
-        var unshifted = geometry
-        unshifted.bounds.origin = .zero
-        guard var m = unshifted.sublayerMatrix else { return translation }
-        m.m13 = 0
-        m.m23 = 0
-        m.m33 = 0
-        m.m43 = 0
-        let entries = [m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32, m.m33, m.m34, m.m41, m.m42, m.m43, m.m44]
-        return "\(translation) * Matrix4x4(\(entries.map { LoomClockTime.number(Double($0)) }.joined(separator: ", ")))"
+    private static func shift(_ x: String, _ y: String) -> String {
+        LoomMatrixText.translation("-(\(x))", "-(\(y))", "0")
+    }
+
+    private static func space(_ x: String, _ y: String, _ matrix: String, _ shape: [String]) -> String {
+        let (width, height, ax, ay, az) = (shape[0], shape[1], shape[2], shape[3], shape[4])
+        let before = LoomMatrixText.translation("-(\(ax) * \(width))", "-(\(ay) * \(height))", "-(\(az))")
+        let after = LoomMatrixText.translation("(\(ax) * \(width))", "(\(ay) * \(height))", az)
+        return "\(shift(x, y)) * \(before) * \(matrix) * \(after) * Matrix4x4.CreateScale(Vector3(1, 1, 0))"
     }
 
     private func show(_ target: CompositionObject, _ property: String, _ text: String?, _ shown: String?, _ changed: Bool, model: () -> Void) -> String? {
@@ -203,12 +226,23 @@ final class LoomVisualAnimations {
         case "transform":
             transform(property, time, &channels.transform)
         case _ where path.hasPrefix("transform."):
-            let name = String(path.dropFirst("transform.".count))
-            if let basic = property as? LoomBasicAnimation, basic.fromValue == nil || basic.toValue == nil { return }
-            guard let leaf = LoomPresented.leaf(property, running: 0.0, decode: LoomPresented.number),
-                  let driver = drive(property, leaf.model, leaf.model.values.map { [$0] }, time) else { return }
-            let values = leaf.model.values.map { [$0] }
-            channels.transform.component(name) { channel, base in channel.apply(driver, leaf, 0, values, base: base) }
+            component(property, String(path.dropFirst("transform.".count)), time, &channels.transform)
+        case "sublayerTransform":
+            transform(property, time, &channels.sublayer)
+        case _ where path.hasPrefix("sublayerTransform."):
+            component(property, String(path.dropFirst("sublayerTransform.".count)), time, &channels.sublayer)
+        case "anchorPoint":
+            guard let leaf = LoomPresented.leaf(property, running: CGPoint(x: 0, y: 0), decode: LoomPresented.point) else { return }
+            let values = leaf.model.values.map { [Double($0.x), Double($0.y)] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            channels.anchor[0].apply(driver, leaf, 0, values)
+            channels.anchor[1].apply(driver, leaf, 1, values)
+        case "anchorPoint.x":
+            scalar(property, time, &channels.anchor[0], component: true)
+        case "anchorPoint.y":
+            scalar(property, time, &channels.anchor[1], component: true)
+        case "anchorPointZ":
+            scalar(property, time, &channels.anchor[2], component: false)
         case "backgroundColor":
             guard let color, channels.color != nil,
                   let leaf = LoomPresented.leaf(property, running: color, decode: LoomPresented.color) else { return }
@@ -240,6 +274,14 @@ final class LoomVisualAnimations {
         used.append(driver)
         scratch.track(driver)
         channel.apply(driver.transform(model.values), gate: driver.gate, additive: model.additive)
+    }
+
+    private func component(_ property: LoomPropertyAnimation, _ name: String, _ time: LoomClockTime, _ channel: inout LoomTransformChannel) {
+        if let basic = property as? LoomBasicAnimation, basic.fromValue == nil || basic.toValue == nil { return }
+        guard let leaf = LoomPresented.leaf(property, running: 0.0, decode: LoomPresented.number),
+              let driver = drive(property, leaf.model, leaf.model.values.map { [$0] }, time) else { return }
+        let values = leaf.model.values.map { [$0] }
+        channel.component(name) { part, base in part.apply(driver, leaf, 0, values, base: base) }
     }
 
     private func scalar(_ property: LoomPropertyAnimation, _ time: LoomClockTime, _ channel: inout LoomAnimatedChannel, component: Bool) {

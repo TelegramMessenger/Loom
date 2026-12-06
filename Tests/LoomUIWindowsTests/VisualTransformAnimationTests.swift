@@ -52,6 +52,9 @@ final class VisualTransformAnimationTests: PixelTestCase {
             bar.bounds = presented.bounds
             bar.position = presented.position
             bar.transform = presented.transform
+            bar.anchorPoint = presented.anchorPoint
+            bar.anchorPointZ = presented.anchorPointZ
+            bar.sublayerTransform = presented.sublayerTransform
             root.addSublayer(bar)
         }
         XCTAssertNotNil(animated.row(100, "R") ?? animated.column(100, "R"), "nothing drawn", file: file, line: line)
@@ -189,10 +192,69 @@ final class VisualTransformAnimationTests: PixelTestCase {
         }
     }
 
+    func testAnAnchorPointMovesTheLayerAndItsRotation() throws {
+        try compare(at: 0.5) {
+            $0.add(self.basic("anchorPoint", CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.1, y: 0.9)), forKey: "a")
+        }
+        try compare(at: 0.6, model: { $0.transform = self.rotation(30) }) {
+            $0.add(self.basic("anchorPoint.x", NSNumber(value: 0.5), NSNumber(value: 0.0)), forKey: "a")
+        }
+    }
+
+    func testAnAnchorPointZShiftsATurnedLayer() throws {
+        try compare(at: 0.5, model: { $0.transform = self.rotation(40, y: 1, z: 0) }) {
+            $0.add(self.basic("anchorPointZ", NSNumber(value: 0.0), NSNumber(value: 60.0)), forKey: "z")
+        }
+    }
+
+    func testASublayerTransformAnimatesItsSublayers() throws {
+        try compare(at: 0.4) {
+            $0.add(self.basic("sublayerTransform", LoomTransform3D.identity, self.rotation(90)), forKey: "s")
+        }
+        try compare(at: 0.5) {
+            $0.add(self.basic("sublayerTransform.rotation.z", NSNumber(value: 0.0), NSNumber(value: -Double.pi / 3)), forKey: "s")
+            $0.add(self.basic("sublayerTransform.scale.y", NSNumber(value: 1.0), NSNumber(value: 3.0)), forKey: "y")
+        }
+    }
+
+    func testASublayerPerspectiveTurnFollowsTheModel() throws {
+        var perspective = LoomTransform3D.identity
+        perspective.m34 = -1.0 / 200
+        try compare(at: 0.5) {
+            $0.add(self.basic("sublayerTransform", self.rotation(0, y: 1, z: 0).concatenating(perspective), self.rotation(60, y: 1, z: 0).concatenating(perspective)), forKey: "s")
+        }
+    }
+
+    func testAStillSublayerTransformFollowsTheAnimatedGeometry() throws {
+        let model: (LoomCoreLayer) -> Void = { $0.sublayerTransform = self.rotation(45) }
+        try compare(at: 0.5, model: model) {
+            $0.add(self.basic("bounds.size.width", NSNumber(value: 80.0), NSNumber(value: 20.0)), forKey: "w")
+        }
+        try compare(at: 0.5, model: model) {
+            $0.add(self.basic("bounds.origin.x", NSNumber(value: 0.0), NSNumber(value: 24.0)), forKey: "o")
+        }
+        try compare(at: 0.5, model: model) {
+            $0.add(self.basic("anchorPoint", CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 0)), forKey: "a")
+        }
+    }
+
     func testRemovalGivesBackTheModelMatrix() throws {
         let image = try render(at: begin + 0.5, { root in
             let bar = bar()
             bar.add(basic("transform", LoomTransform3D.identity, rotation(90)), forKey: "t")
+            root.addSublayer(bar)
+        }, then: { root in
+            root.sublayers![0].removeAllAnimations()
+        })
+        let still = try render { root in root.addSublayer(bar()) }
+        assertSame(image, still)
+    }
+
+    func testRemovalGivesBackTheModelAnchorAndSublayerMatrix() throws {
+        let image = try render(at: begin + 0.5, { root in
+            let bar = bar()
+            bar.add(basic("anchorPoint", CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 1)), forKey: "a")
+            bar.add(basic("sublayerTransform", LoomTransform3D.identity, rotation(90)), forKey: "s")
             root.addSublayer(bar)
         }, then: { root in
             root.sublayers![0].removeAllAnimations()
