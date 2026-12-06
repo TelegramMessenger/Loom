@@ -16,6 +16,9 @@ final class LoomVisualAnimations {
     private var colorText: String?
     private var transformText: String?
     private var anchorText: String?
+    private var lookTexts: [String: String] = [:]
+    private var lookTargets: [String: (target: CompositionObject, property: String)] = [:]
+    private var outlineObjects = -1
     private var reshapes = false
     private let scratch: LoomExpressionScratch
 
@@ -29,6 +32,10 @@ final class LoomVisualAnimations {
         var transform: LoomTransformChannel
         var anchor: [LoomAnimatedChannel]
         var sublayer: LoomTransformChannel
+        var radius: LoomAnimatedChannel
+        var border: LoomAnimatedChannel
+        var borderModel: LoomColorValue?
+        var borderColor: [LoomAnimatedChannel]?
 
         mutating func settle(_ scratch: LoomExpressionScratch) {
             opacity.settle(scratch)
@@ -40,6 +47,9 @@ final class LoomVisualAnimations {
             transform.settle(scratch)
             for index in anchor.indices { anchor[index].settle(scratch) }
             sublayer.settle(scratch)
+            radius.settle(scratch)
+            border.settle(scratch)
+            if borderColor != nil { for index in borderColor!.indices { borderColor![index].settle(scratch) } }
         }
     }
 
@@ -49,14 +59,15 @@ final class LoomVisualAnimations {
         scratch = LoomExpressionScratch(thread: thread)
     }
 
-    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil && transformText == nil && anchorText == nil }
+    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil && transformText == nil && anchorText == nil && lookTexts.isEmpty }
 
     func update(_ layer: LoomCoreLayer, _ changes: LoomLayerChanges) {
         guard changes.contains(.animations) || changes.contains(.timing)
             || changes.contains(.opacity) && opacityText != nil
             || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil || anchorText != nil)
             || changes.contains(.sublayers) && reshapes
-            || changes.contains(.look) && colorText != nil else { return }
+            || changes.contains(.look) && colorText != nil
+            || !lookTexts.isEmpty && (changes.contains(.look) || changes.contains(.masksToBounds) || changes.contains(.geometry) || backing.outlineObjects != outlineObjects) else { return }
         rebuild(layer)
     }
 
@@ -73,7 +84,11 @@ final class LoomVisualAnimations {
             color: model.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
             transform: LoomTransformChannel(geometry.transform),
             anchor: [geometry.anchorPoint.x, geometry.anchorPoint.y, geometry.anchorPointZ].map { LoomAnimatedChannel(Double($0)) },
-            sublayer: LoomTransformChannel(geometry.sublayerTransform)
+            sublayer: LoomTransformChannel(geometry.sublayerTransform),
+            radius: LoomAnimatedChannel(Double(layer.cornerRadius)),
+            border: LoomAnimatedChannel(Double(layer.borderWidth)),
+            borderModel: layer.borderColor.flatMap(LoomPresented.color),
+            borderColor: layer.borderColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
         )
         let previous = used
         used = []
@@ -146,6 +161,62 @@ final class LoomVisualAnimations {
         } else {
             colorText = nil
         }
+        outline(layer, channels, resized, changed)
+    }
+
+    private func outline(_ layer: LoomCoreLayer, _ channels: Channels, _ resized: Bool, _ changed: Bool) {
+        let fresh = backing.outlineObjects != outlineObjects
+        outlineObjects = backing.outlineObjects
+        let box = channels.bounds, radius = channels.radius, border = channels.border
+        let parts: [(String, LoomExpressionKind)] = [(box[2].text, .scalar), (box[3].text, .scalar), (radius.text, .scalar), (border.text, .scalar)]
+        var wanted: [(key: String, target: CompositionObject, property: String, text: String)] = []
+        func want(_ key: String, _ target: CompositionObject, _ property: String, _ build: @escaping ([String]) -> String) {
+            wanted.append((key, target, property, scratch.fit(parts) { build(Self.clamped($0)) }))
+        }
+        if radius.animated || resized {
+            for (name, clip) in [("f", backing.fillClip), ("m", backing.maskClip)] {
+                if let geometry = clip?.geometry {
+                    want("\(name).Size", geometry, "Size") { "Vector2(\($0[0]), \($0[1]))" }
+                    want("\(name).CornerRadius", geometry, "CornerRadius") { "Vector2(\($0[2]), \($0[2]))" }
+                } else if resized, let rectangle = clip?.rectangle {
+                    want("\(name).Right", rectangle, "Right") { $0[0] }
+                    want("\(name).Bottom", rectangle, "Bottom") { $0[1] }
+                }
+            }
+        }
+        if radius.animated || border.animated || resized, let stroke = backing.stroke, let geometry = backing.edgeGeometry {
+            want("e.StrokeThickness", stroke, "StrokeThickness") { $0[3] }
+            want("e.Offset", geometry, "Offset") { "Vector2(\($0[3]) / 2, \($0[3]) / 2)" }
+            want("e.Size", geometry, "Size") { "Vector2(\($0[0]) - \($0[3]), \($0[1]) - \($0[3]))" }
+            if !backing.maskedCorners.isEmpty, radius.animated || layer.cornerRadius > 0 {
+                want("e.CornerRadius", geometry, "CornerRadius") { v in
+                    let r = "Max(\(v[2]) - \(v[3]) / 2, 0)"
+                    return "Vector2(\(r), \(r))"
+                }
+            }
+        }
+        if let brush = backing.edgeColor, let c = channels.borderColor, c.contains(where: \.animated) {
+            wanted.append(("e.Color", brush, "Color", scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" }))
+        }
+        var texts: [String: String] = [:]
+        var targets: [String: (target: CompositionObject, property: String)] = [:]
+        var restore = false
+        for entry in wanted {
+            texts[entry.key] = show(entry.target, entry.property, entry.text, lookTexts[entry.key], changed || fresh) {}
+            targets[entry.key] = (entry.target, entry.property)
+        }
+        for (key, old) in lookTargets where texts[key] == nil {
+            try! old.target.stopAnimation(old.property)
+            restore = true
+        }
+        lookTexts = texts
+        lookTargets = targets
+        if restore { backing.reshape(layer) }
+    }
+
+    private static func clamped(_ v: [String]) -> [String] {
+        let half = "(Min(\(v[0]), \(v[1])) / 2)"
+        return [v[0], v[1], "Min(Max(\(v[2]), 0), \(half))", "Min(Max(\(v[3]), 0), \(half))"]
     }
 
     private static func own(_ flipped: Bool, _ matrix: String, _ shape: [String]) -> String {
@@ -249,6 +320,16 @@ final class LoomVisualAnimations {
             let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
             guard let driver = drive(property, leaf.model, values, time) else { return }
             for index in 0..<4 { channels.color![index].apply(driver, leaf, index, values) }
+        case "cornerRadius":
+            scalar(property, time, &channels.radius, component: false)
+        case "borderWidth":
+            scalar(property, time, &channels.border, component: false)
+        case "borderColor":
+            guard let model = channels.borderModel, channels.borderColor != nil,
+                  let leaf = LoomPresented.leaf(property, running: model, decode: LoomPresented.color) else { return }
+            let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            for index in 0..<4 { channels.borderColor![index].apply(driver, leaf, index, values) }
         default:
             break
         }

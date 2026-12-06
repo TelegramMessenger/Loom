@@ -13,10 +13,14 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var placed: [LoomVisualBacking] = []
     private var depth: CGFloat = 0
     private var fill: SpriteVisual?
+    private(set) var fillClip: LoomRoundedClip?
+    private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
-    private var stroke: CompositionSpriteShape?
-    private var edgeColor: CompositionColorBrush?
+    private(set) var stroke: CompositionSpriteShape?
+    private(set) var edgeGeometry: CompositionRoundedRectangleGeometry?
+    private(set) var edgeColor: CompositionColorBrush?
     private var outlined: Outline?
+    private(set) var outlineObjects = 0
     private var shown: LoomLayerGeometry?
     private(set) var background: CompositionColorBrush?
     private var animations: LoomVisualAnimations?
@@ -29,9 +33,14 @@ final class LoomVisualBacking: LoomLayerBacking {
         var masks: Bool
         var border: CGFloat
         var hasBorderColor: Bool
+        var animatesRadius: Bool
+        var animatesBorder: Bool
 
-        var rounded: Bool { radius > 0 && !corners.isEmpty }
+        var rounded: Bool { (radius > 0 || animatesRadius) && !corners.isEmpty }
+        var edged: Bool { hasBorderColor && (border > 0 || animatesBorder) }
     }
+
+    static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
     private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .animations]
 
@@ -58,7 +67,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
-        if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) { outline(layer) }
+        if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
         animate(layer, changes)
         if changes.contains(.timing) || changes.contains(.animations) && !layer.committedAnimations.isEmpty { thread.frames.needsAdvance() }
@@ -127,38 +136,74 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
     }
 
-    private func outline(_ layer: LoomCoreLayer) {
+    var maskedCorners: LoomCACornerMask { outlined?.corners ?? [] }
+
+    func reshape(_ layer: LoomCoreLayer) {
+        outline(layer, force: true)
+    }
+
+    private func outline(_ layer: LoomCoreLayer, force: Bool = false) {
         let size = layer.bounds.size
-        let border = min(max(layer.borderWidth, 0), min(size.width, size.height) / 2)
-        let color = border > 0 ? layer.borderColor.flatMap(Self.color) : nil
+        let color = layer.borderColor.flatMap(Self.color)
+        var animatesRadius = false, animatesBorder = false
+        Self.paths(layer.committedAnimations) { path in
+            if path == "cornerRadius" { animatesRadius = true }
+            if path == "borderWidth" { animatesBorder = true }
+        }
         let shape = Outline(
             size: size,
             radius: min(max(layer.cornerRadius, 0), min(size.width, size.height) / 2),
             corners: layer.maskedCorners,
             masks: layer.masksToBounds,
-            border: border,
-            hasBorderColor: color != nil
+            border: min(max(layer.borderWidth, 0), min(size.width, size.height) / 2),
+            hasBorderColor: color != nil,
+            animatesRadius: animatesRadius,
+            animatesBorder: animatesBorder
         )
         if let color { edgeColor?.color = color }
-        guard shape != outlined else { return }
+        guard force || shape != outlined else { return }
         let old = outlined
         outlined = shape
         if shape.rounded != (old?.rounded ?? false) { refill(shape.rounded) }
-        if shape.rounded { fill!.clip = rounded(shape) }
-        if shape.masks != (old?.masks ?? false) || shape.masks && (shape.rounded || old?.rounded == true) {
-            visual.clip = !shape.masks ? nil : shape.rounded ? rounded(shape) : try! thread.compositor.createInsetClip()
+        let whole = shape.corners.isSuperset(of: Self.allCorners)
+        if let fill, fillClip?.whole != whole {
+            let clip = LoomRoundedClip(thread.compositor, whole: whole)
+            fill.clip = clip.clip
+            fillClip = clip
+            outlineObjects += 1
         }
-        if let color {
+        fillClip?.place(shape.size, shape.radius, shape.corners)
+        let roundedMask = shape.masks && shape.rounded
+        if shape.masks != (old?.masks ?? false) || roundedMask != (maskClip != nil) || roundedMask && maskClip?.whole != whole {
+            maskClip = roundedMask ? LoomRoundedClip(thread.compositor, whole: whole) : nil
+            visual.clip = maskClip?.clip ?? (shape.masks ? try! thread.compositor.createInsetClip() : nil)
+            outlineObjects += 1
+        }
+        maskClip?.place(shape.size, shape.radius, shape.corners)
+        if shape.edged, let color {
             frame(shape, color)
         } else if let edge {
             try! visual.children.remove(edge)
             self.edge = nil
             stroke = nil
+            edgeGeometry = nil
             edgeColor = nil
+            outlineObjects += 1
+        }
+    }
+
+    private static func paths(_ animations: [LoomCAAnimation], _ visit: (String) -> Void) {
+        for animation in animations {
+            if let group = animation as? LoomAnimationGroup {
+                paths(group.animations ?? [], visit)
+            } else if let path = LoomPresented.path(animation) {
+                visit(path)
+            }
         }
     }
 
     private func refill(_ rounded: Bool) {
+        outlineObjects += 1
         if rounded {
             let created = try! thread.compositor.createSpriteVisual()!
             created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
@@ -171,19 +216,9 @@ final class LoomVisualBacking: LoomLayerBacking {
         } else if let created = fill {
             try! visual.children.remove(created)
             fill = nil
+            fillClip = nil
             if let background { visual.brush = background }
         }
-    }
-
-    private func rounded(_ shape: Outline) -> RectangleClip {
-        func radius(_ corner: LoomCACornerMask) -> Vector2 {
-            let r = Float(shape.corners.contains(corner) ? shape.radius : 0)
-            return Vector2(x: r, y: r)
-        }
-        return try! thread.compositor.createRectangleClip(
-            0, 0, Float(shape.size.width), Float(shape.size.height),
-            radius(.layerMinXMinYCorner), radius(.layerMaxXMinYCorner), radius(.layerMaxXMaxYCorner), radius(.layerMinXMaxYCorner)
-        )
     }
 
     private func frame(_ shape: Outline, _ color: UWP.Color) {
@@ -200,26 +235,29 @@ final class LoomVisualBacking: LoomLayerBacking {
             created.shapes.append(sprite)
             stroke = sprite
             edgeColor = brush
+            outlineObjects += 1
         }
         let half = shape.border / 2
-        let inner = CGSize(width: shape.size.width - shape.border, height: shape.size.height - shape.border)
         stroke!.strokeThickness = Float(shape.border)
-        let all: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        if !shape.rounded || shape.radius <= half {
-            let geometry = try! compositor.createRectangleGeometry()!
-            geometry.offset = Vector2(x: Float(half), y: Float(half))
-            geometry.size = Vector2(x: Float(inner.width), y: Float(inner.height))
-            stroke!.geometry = geometry
-        } else if shape.corners.isSuperset(of: all) {
-            let geometry = try! compositor.createRoundedRectangleGeometry()!
-            geometry.offset = Vector2(x: Float(half), y: Float(half))
-            geometry.size = Vector2(x: Float(inner.width), y: Float(inner.height))
-            let r = Float(shape.radius - half)
-            geometry.cornerRadius = Vector2(x: r, y: r)
-            stroke!.geometry = geometry
-        } else {
+        guard !shape.rounded || shape.corners.isSuperset(of: Self.allCorners) else {
+            if edgeGeometry != nil {
+                edgeGeometry = nil
+                outlineObjects += 1
+            }
             stroke!.geometry = try! compositor.createPathGeometry(path(shape))
+            return
         }
+        if edgeGeometry == nil {
+            let geometry = try! compositor.createRoundedRectangleGeometry()!
+            stroke!.geometry = geometry
+            edgeGeometry = geometry
+            outlineObjects += 1
+        }
+        let geometry = edgeGeometry!
+        geometry.offset = Vector2(x: Float(half), y: Float(half))
+        geometry.size = Vector2(x: Float(shape.size.width - shape.border), y: Float(shape.size.height - shape.border))
+        let r = Float(shape.rounded ? max(shape.radius - half, 0) : 0)
+        geometry.cornerRadius = Vector2(x: r, y: r)
     }
 
     private func path(_ shape: Outline) -> CompositionPath {
@@ -347,5 +385,46 @@ final class LoomVisualBacking: LoomLayerBacking {
             m31: Float(m.m31), m32: Float(m.m32), m33: Float(m.m33), m34: Float(m.m34),
             m41: Float(m.m41), m42: Float(m.m42), m43: Float(m.m43), m44: Float(m.m44)
         )
+    }
+}
+
+final class LoomRoundedClip {
+    let clip: CompositionClip
+    let whole: Bool
+    let rectangle: RectangleClip?
+    let geometry: CompositionRoundedRectangleGeometry?
+
+    init(_ compositor: Compositor, whole: Bool) {
+        self.whole = whole
+        if whole {
+            let geometry = try! compositor.createRoundedRectangleGeometry()!
+            clip = try! compositor.createGeometricClip(geometry)!
+            self.geometry = geometry
+            rectangle = nil
+        } else {
+            let rectangle = try! compositor.createRectangleClip()!
+            clip = rectangle
+            self.rectangle = rectangle
+            geometry = nil
+        }
+    }
+
+    func place(_ size: CGSize, _ radius: CGFloat, _ corners: LoomCACornerMask) {
+        if let geometry {
+            geometry.size = Vector2(x: Float(size.width), y: Float(size.height))
+            geometry.cornerRadius = Vector2(x: Float(radius), y: Float(radius))
+            return
+        }
+        guard let rectangle else { return }
+        rectangle.right = Float(size.width)
+        rectangle.bottom = Float(size.height)
+        func round(_ corner: LoomCACornerMask) -> Vector2 {
+            let r = Float(corners.contains(corner) ? radius : 0)
+            return Vector2(x: r, y: r)
+        }
+        rectangle.topLeftRadius = round(.layerMinXMinYCorner)
+        rectangle.topRightRadius = round(.layerMaxXMinYCorner)
+        rectangle.bottomRightRadius = round(.layerMaxXMaxYCorner)
+        rectangle.bottomLeftRadius = round(.layerMinXMaxYCorner)
     }
 }
