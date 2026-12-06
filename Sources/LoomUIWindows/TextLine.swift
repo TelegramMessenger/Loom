@@ -31,6 +31,7 @@ public struct LoomTextRun: Equatable {
 
 public struct LoomTextLine {
     let native: TextLine
+    private let source: [LoomTextRun]
     private let runs: [Int32]
     private let glyphs: [Float]
     private let inks: [LoomTextInk]
@@ -54,6 +55,7 @@ public struct LoomTextLine {
         self.runs = try! native.runs()
         glyphs = try! native.glyphs()
         inks = runs.map(\.style.ink)
+        source = runs
         rightToLeft = native.isRightToLeft
     }
 
@@ -72,6 +74,80 @@ public struct LoomTextLine {
     public var glyphCount: Int { glyphs.count / 5 }
 
     public var isLeftToRight: Bool { !containsRightToLeft }
+
+    public var firstRunIsRightToLeft: Bool {
+        var leftmost: Int?
+        for g in stride(from: 0, to: glyphs.count, by: 5) where leftmost.map({ glyphs[g] < glyphs[$0 * 5] }) ?? true {
+            leftmost = g / 5
+        }
+        return leftmost.map(isRightToLeft(glyph:)) ?? false
+    }
+
+    public func penOffset(flush: CGFloat, width: CGFloat) -> CGFloat {
+        min(max(flush, 0), 1) * (width - trimmedWidth)
+    }
+
+    public func truncated(to width: CGFloat, token style: LoomTextStyle) -> LoomTextLine {
+        let token = LoomTextLine("\u{2026}", style: style)
+        return truncated(to: width, .end, token: token) ?? token
+    }
+
+    public func truncated(to width: CGFloat, _ mode: LoomTextTruncation, token: LoomTextLine) -> LoomTextLine? {
+        guard self.width > width else { return self }
+        let units = Array(source.map(\.text).joined().utf16)
+        var whole = units.count
+        while whole > 0, Self.isWhitespace(units, whole - 1) { whole -= 1 }
+        if trimmedWidth <= width { return LoomTextLine(runs: slice(0, whole)) }
+        guard token.width <= width else { return nil }
+        let clusters = logicalClusters(count: units.count)
+        let budget = width - token.width
+        var head = 0, tail = clusters.count, used: CGFloat = 0
+        if mode != .start {
+            let limit = mode == .middle ? budget / 2 : budget
+            while head < clusters.count, used + clusters[head].width <= limit {
+                used += clusters[head].width
+                head += 1
+            }
+        }
+        if mode != .end {
+            let limit = mode == .middle ? budget / 2 : budget
+            var taken: CGFloat = 0
+            while tail > head, taken + clusters[tail - 1].width <= limit {
+                taken += clusters[tail - 1].width
+                tail -= 1
+            }
+        }
+        var prefixEnd = head > 0 ? clusters[head - 1].end : 0
+        while prefixEnd > 0, Self.isWhitespace(units, prefixEnd - 1) { prefixEnd -= 1 }
+        var suffixStart = tail < clusters.count ? clusters[tail].start : units.count
+        while suffixStart < units.count, Self.isWhitespace(units, suffixStart) { suffixStart += 1 }
+        return LoomTextLine(runs: slice(0, prefixEnd) + token.source + slice(suffixStart, units.count))
+    }
+
+    private func logicalClusters(count: Int) -> [(start: Int, end: Int, width: CGFloat)] {
+        var widths: [Int: CGFloat] = [:]
+        for g in stride(from: 0, to: glyphs.count, by: 5) {
+            widths[Int(glyphs[g + 3]), default: 0] += CGFloat(glyphs[g + 2])
+        }
+        let starts = widths.keys.sorted()
+        return starts.indices.map { i in (starts[i], i + 1 < starts.count ? starts[i + 1] : count, widths[starts[i]] ?? 0) }
+    }
+
+    private func slice(_ lower: Int, _ upper: Int) -> [LoomTextRun] {
+        var result: [LoomTextRun] = []
+        var offset = 0
+        for run in source {
+            let units = Array(run.text.utf16)
+            let from = max(lower - offset, 0), to = min(upper - offset, units.count)
+            if from < to { result.append(LoomTextRun(text: String(decoding: units[from..<to], as: UTF16.self), style: run.style)) }
+            offset += units.count
+        }
+        return result
+    }
+
+    private static func isWhitespace(_ units: [UInt16], _ index: Int) -> Bool {
+        Unicode.Scalar(units[index]).map(\.properties.isWhitespace) ?? false
+    }
 
     public var containsRightToLeft: Bool {
         stride(from: 3, to: runs.count, by: 5).contains { runs[$0] & 1 == 1 }

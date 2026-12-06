@@ -184,6 +184,100 @@ final class TextLineTests: XCTestCase {
         XCTAssertEqual(hit(emoji, face.upper - 0.5), 3)
     }
 
+    private var ellipsis: LoomTextLine { line("\u{2026}") }
+
+    private func span(_ line: LoomTextLine, _ from: Int, _ to: Int) -> CGFloat {
+        guard to > from, let extent = line.glyphExtent(from: from, to: to) else { return 0 }
+        return extent.upper - extent.lower
+    }
+
+    private func assertTruncated(_ result: LoomTextLine?, glyphs: Int, width: CGFloat, file: StaticString = #filePath, line number: UInt = #line) {
+        guard let result else { return XCTFail("nil", file: file, line: number) }
+        XCTAssertEqual(result.glyphCount, glyphs, file: file, line: number)
+        XCTAssertEqual(result.width, width, accuracy: 0.5, file: file, line: number)
+    }
+
+    func testALineThatFitsIsKeptAndATokenThatDoesNotFitGivesNothing() {
+        let full = line("abcdefghij"), token = ellipsis
+        XCTAssertEqual(full.truncated(to: full.width, .end, token: token)?.glyphCount, 10)
+        XCTAssertEqual(full.truncated(to: full.width + 50, .middle, token: token)?.glyphCount, 10)
+        XCTAssertNil(full.truncated(to: token.width - 0.5, .end, token: token))
+        XCTAssertNil(full.truncated(to: 0, .start, token: token))
+        assertTruncated(full.truncated(to: token.width, .end, token: token), glyphs: 1, width: token.width)
+        let spaced = line("abc   ")
+        assertTruncated(spaced.truncated(to: spaced.trimmedWidth + 1, .end, token: token), glyphs: 3, width: spaced.trimmedWidth)
+        XCTAssertEqual(full.truncated(to: token.width - 0.5, token: LoomTextStyle(font: font)).glyphCount, 1)
+    }
+
+    func testTheEndKeepsTheLongestPrefixThatFitsBesideTheToken() {
+        let full = line("abcdefghij"), token = ellipsis
+        let six = span(full, 0, 6), seven = span(full, 0, 7)
+        assertTruncated(full.truncated(to: six + token.width + 0.01, .end, token: token), glyphs: 7, width: six + token.width)
+        assertTruncated(full.truncated(to: seven + token.width - 0.01, .end, token: token), glyphs: 7, width: six + token.width)
+        assertTruncated(full.truncated(to: seven + token.width + 0.01, .end, token: token), glyphs: 8, width: seven + token.width)
+    }
+
+    func testTheStartKeepsTheLongestSuffixThatFits() {
+        let full = line("abcdefghij"), token = ellipsis
+        let three = span(full, 7, 10), four = span(full, 6, 10)
+        assertTruncated(full.truncated(to: three + token.width + 0.01, .start, token: token), glyphs: 4, width: three + token.width)
+        assertTruncated(full.truncated(to: four + token.width - 0.01, .start, token: token), glyphs: 4, width: three + token.width)
+    }
+
+    func testTheMiddleGivesEachSideHalfOfWhatTheTokenLeaves() {
+        let full = line("abcdefghij"), token = ellipsis
+        let half = span(full, 0, 3) + 0.01
+        let budget = 2 * half
+        var tail = 10
+        while tail > 0, span(full, tail - 1, 10) <= half { tail -= 1 }
+        let kept = 3 + (10 - tail)
+        assertTruncated(full.truncated(to: budget + token.width, .middle, token: token), glyphs: kept + 1, width: span(full, 0, 3) + span(full, tail, 10) + token.width)
+    }
+
+    func testWhitespaceBesideTheTokenIsDropped() {
+        let spaced = line("abc   defgh"), token = ellipsis
+        let fourWithSpace = span(spaced, 0, 4)
+        assertTruncated(spaced.truncated(to: fourWithSpace + token.width + 0.01, .end, token: token), glyphs: 4, width: span(spaced, 0, 3) + token.width)
+        let suffix = span(spaced, 5, 11)
+        assertTruncated(spaced.truncated(to: suffix + token.width + 0.01, .start, token: token), glyphs: 6, width: span(spaced, 6, 11) + token.width)
+    }
+
+    func testTruncationKeepsWholeClusters() {
+        let emoji = line("a\u{1F600}\u{1F600}b"), token = ellipsis
+        let a = span(emoji, 0, 1), face = span(emoji, 1, 3)
+        assertTruncated(emoji.truncated(to: a + face + token.width - 0.5, .end, token: token), glyphs: 2, width: a + token.width)
+        assertTruncated(emoji.truncated(to: a + face + token.width + 0.01, .end, token: token), glyphs: 3, width: a + face + token.width)
+    }
+
+    func testARightToLeftLineKeepsItsLogicalPrefixWithTheTokenAtTheLeft() throws {
+        let hebrew = line(alef + bet + gimel + "\u{05D3}\u{05D4}\u{05D5}"), token = ellipsis
+        let three = span(hebrew, 0, 3)
+        let cut = try XCTUnwrap(hebrew.truncated(to: three + token.width + 0.01, .end, token: token))
+        XCTAssertEqual(cut.glyphCount, 4)
+        let first = try XCTUnwrap(cut.glyphExtent(from: 0, to: 1))
+        XCTAssertEqual(first.upper, cut.width, accuracy: 1e-3)
+        let tokenExtent = try XCTUnwrap(cut.glyphExtent(from: 3, to: 4))
+        XCTAssertEqual(tokenExtent.lower, 0, accuracy: 1e-3)
+    }
+
+    func testThePenOffsetPlacesTheTrimmedLine() {
+        let spaced = line("abc   ")
+        XCTAssertEqual(spaced.penOffset(flush: 0, width: 200), 0)
+        XCTAssertEqual(spaced.penOffset(flush: 0.5, width: 200), (200 - spaced.trimmedWidth) / 2, accuracy: 1e-9)
+        XCTAssertEqual(spaced.penOffset(flush: 1, width: 200), 200 - spaced.trimmedWidth, accuracy: 1e-9)
+        XCTAssertEqual(spaced.penOffset(flush: 2, width: 200), 200 - spaced.trimmedWidth, accuracy: 1e-9)
+        XCTAssertEqual(spaced.penOffset(flush: -1, width: 200), 0)
+        XCTAssertEqual(spaced.penOffset(flush: 1, width: 10), 10 - spaced.trimmedWidth, accuracy: 1e-9)
+    }
+
+    func testTheFirstRunIsTheLeftmost() {
+        XCTAssertFalse(line("ab" + alef + bet).firstRunIsRightToLeft)
+        XCTAssertFalse(line(alef + bet + "ab").firstRunIsRightToLeft)
+        XCTAssertTrue(line(alef + bet).firstRunIsRightToLeft)
+        XCTAssertTrue(line("a " + alef + bet).containsRightToLeft)
+        XCTAssertFalse(line("").firstRunIsRightToLeft)
+    }
+
     func testDrawingAdvancesThePositionAndRecordsARunEach() {
         let ctx = LoomGraphicsContext(width: 100, height: 50)
         ctx.textPosition = CGPoint(x: 5, y: 30)
