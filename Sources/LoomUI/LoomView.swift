@@ -1471,6 +1471,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
         rowMotion = duration
         renderer.lingeringMotions.removeAll()
+        renderer.resetMotionReference()
         renderer.quietAppears = true
         update(force: false, animation: duration, curve: nil)
         renderer.quietAppears = false

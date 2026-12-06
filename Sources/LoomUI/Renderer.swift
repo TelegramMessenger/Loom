@@ -1173,9 +1173,14 @@ final class Renderer {
             CATransaction.commit()
             self.exit(lifted.layer, kind: lifted.kind, owner: lifted.owner, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(lifted.layer)) ?? [])
         }
+        let afterMotion = rowMotionOrigins.isEmpty && lingeringMotionActive
         for (l, exit) in zip(tops, exits) {
             l.owner = nil
             let masks = retiringMasks.removeValue(forKey: ObjectIdentifier(l)) ?? []
+            if afterMotion, crossfade == nil {
+                Renderer.finishRetirement(l, masks: masks)
+                continue
+            }
             if crossfade == nil, let (kind, owner) = exit {
                 self.exit(l, kind: kind, owner: owner, masks: masks)
                 continue
@@ -2179,6 +2184,7 @@ final class Renderer {
             }
             if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
                 addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: box.size, newSize: box.size, curve: structuralCurve)
+                noteMotionReference(l, shift: block)
             } else {
                 if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
                 if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
@@ -2544,6 +2550,7 @@ final class Renderer {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
             addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: frame.size, newSize: frame.size, curve: structuralCurve)
+            noteMotionReference(l, shift: block)
         } else {
             if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
             if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
@@ -2593,6 +2600,12 @@ final class Renderer {
         return i < origin.anchor ? origin.above : origin.below
     }
 
+    private var lingeringMotionActive: Bool {
+        guard !lingeringMotions.isEmpty else { return false }
+        let now = CACurrentMediaTime()
+        return lingeringMotions.values.contains { now < $0.end }
+    }
+
     private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
         var row = e
         while let parent = row.parent, !parent.isLazy { row = parent }
@@ -2601,10 +2614,38 @@ final class Renderer {
         return (i < linger.origin.anchor ? linger.origin.above : linger.origin.below, linger)
     }
 
+    private final class MotionReference {
+        weak var layer: CALayer?
+        let key: String
+
+        init(layer: CALayer, key: String) {
+            self.layer = layer
+            self.key = key
+        }
+    }
+
+    private var motionReference: MotionReference?
+
+    func resetMotionReference() {
+        motionReference = nil
+    }
+
+    private func noteMotionReference(_ l: CALayer, shift: CGFloat) {
+        guard abs(shift) > 0.001, motionReference == nil else { return }
+        motionReference = MotionReference(layer: l, key: Renderer.residualPrefix + String(slideSerial))
+    }
+
+    private func motionBegan() -> CFTimeInterval? {
+        guard let reference = motionReference, let layer = reference.layer, let animation = layer.animation(forKey: reference.key), animation.beginTime > 0 else { return nil }
+        return layer.convertTime(animation.beginTime, to: nil)
+    }
+
     private func addLateResidual(_ l: CALayer, dy: CGFloat, linger: LoomRowMotionLinger) {
         guard abs(dy) > 0.001 else { return }
         let animation = linger.curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: dy)), to: NSValue(point: .zero), additive: true)
-        animation.beginTime = l.convertTime(linger.start, from: nil)
+        if let began = motionBegan() {
+            animation.beginTime = l.convertTime(began, from: nil)
+        }
         slideSerial &+= 1
         l.add(animation, forKey: Renderer.residualPrefix + String(slideSerial))
     }
