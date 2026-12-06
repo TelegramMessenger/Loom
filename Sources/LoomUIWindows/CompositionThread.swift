@@ -8,6 +8,7 @@ public final class LoomCompositionThread {
     public let compositor: Compositor
     let clock: LoomCompositionClock
     let frames: LoomFrameClock
+    private(set) lazy var graphics = GraphicsDevice(compositor)
     private let controller: DispatcherQueueController?
 
     public init() throws {
