@@ -21,7 +21,8 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var gradeClip: LoomRoundedClip?
     private(set) var linearBrush: CompositionLinearGradientBrush?
     private(set) var radialBrush: CompositionRadialGradientBrush?
-    private var gradeStops: [CompositionColorGradientStop] = []
+    private(set) var gradeStops: [CompositionColorGradientStop] = []
+    private(set) var gradeModel: [Stop] = []
     private(set) var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
@@ -181,6 +182,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         outline(layer, force: true)
         shadow(layer)
         if let shape = layer as? LoomCoreShapeLayer { draw(shape) }
+        if let gradient = layer as? LoomCoreGradientLayer { grade(gradient) }
     }
 
     private func outline(_ layer: LoomCoreLayer, force: Bool = false) {
@@ -326,7 +328,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         lay(layer)
     }
 
-    private struct Stop {
+    struct Stop {
         let offset: Float
         let color: UWP.Color
     }
@@ -397,7 +399,9 @@ final class LoomVisualBacking: LoomLayerBacking {
             brush.colorStops.clear()
             gradeStops = stops.map { try! compositor.createColorGradientStop($0.offset, $0.color)! }
             for stop in gradeStops { brush.colorStops.append(stop) }
+            outlineObjects += 1
         }
+        gradeModel = stops
         if grade!.brush !== brush {
             grade!.brush = brush
             outlineObjects += 1
@@ -412,6 +416,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         linearBrush = nil
         radialBrush = nil
         gradeStops = []
+        gradeModel = []
         outlineObjects += 1
     }
 

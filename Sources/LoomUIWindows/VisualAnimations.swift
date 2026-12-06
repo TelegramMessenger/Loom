@@ -57,6 +57,38 @@ final class LoomVisualAnimations {
         }
     }
 
+    private struct GradientChannels {
+        var start: [LoomAnimatedChannel]
+        var end: [LoomAnimatedChannel]
+        var colorModel: [LoomColorValue]
+        var colors: [[LoomAnimatedChannel]]
+        var locationModel: [Double]
+        var locations: [LoomAnimatedChannel]
+
+        init?(_ layer: LoomCoreLayer, _ stops: [LoomVisualBacking.Stop]) {
+            guard let layer = layer as? LoomCoreGradientLayer, stops.count > 1 else { return nil }
+            let look = layer.gradientLook
+            guard let colors = LoomCoreGradientLayer.colorValues(look.colors), colors.count == stops.count else { return nil }
+            start = [look.startPoint.x, look.startPoint.y].map { LoomAnimatedChannel(Double($0)) }
+            end = [look.endPoint.x, look.endPoint.y].map { LoomAnimatedChannel(Double($0)) }
+            colorModel = colors
+            self.colors = colors.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+            locationModel = stops.map { Double($0.offset) }
+            locations = locationModel.map(LoomAnimatedChannel.init)
+        }
+
+        mutating func settle(_ scratch: LoomExpressionScratch) {
+            for index in 0..<2 {
+                start[index].settle(scratch)
+                end[index].settle(scratch)
+            }
+            for stop in colors.indices {
+                for index in 0..<4 { colors[stop][index].settle(scratch) }
+            }
+            for index in locations.indices { locations[index].settle(scratch) }
+        }
+    }
+
     private struct Channels {
         var opacity: LoomAnimatedChannel
         var x: LoomAnimatedChannel
@@ -77,6 +109,7 @@ final class LoomVisualAnimations {
         var shadowModel: LoomColorValue?
         var shadowColor: [LoomAnimatedChannel]?
         var shape: ShapeChannels?
+        var gradient: GradientChannels?
 
         mutating func settle(_ scratch: LoomExpressionScratch) {
             opacity.settle(scratch)
@@ -96,6 +129,7 @@ final class LoomVisualAnimations {
             for index in shadowOffset.indices { shadowOffset[index].settle(scratch) }
             if shadowColor != nil { for index in shadowColor!.indices { shadowColor![index].settle(scratch) } }
             shape?.settle(scratch)
+            gradient?.settle(scratch)
         }
     }
 
@@ -113,7 +147,7 @@ final class LoomVisualAnimations {
             || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil || anchorText != nil)
             || changes.contains(.sublayers) && reshapes
             || changes.contains(.look) && colorText != nil
-            || !lookTexts.isEmpty && (changes.contains(.look) || changes.contains(.shape) || changes.contains(.masksToBounds) || changes.contains(.geometry) || backing.outlineObjects != outlineObjects) else { return }
+            || !lookTexts.isEmpty && (changes.contains(.look) || changes.contains(.shape) || changes.contains(.gradient) || changes.contains(.masksToBounds) || changes.contains(.geometry) || backing.outlineObjects != outlineObjects) else { return }
         rebuild(layer)
     }
 
@@ -140,7 +174,8 @@ final class LoomVisualAnimations {
             shadowOffset: [layer.shadowOffset.width, layer.shadowOffset.height].map { LoomAnimatedChannel(Double($0)) },
             shadowModel: layer.shadowColor.flatMap(LoomPresented.color),
             shadowColor: layer.shadowColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
-            shape: (layer as? LoomCoreShapeLayer).map(ShapeChannels.init)
+            shape: (layer as? LoomCoreShapeLayer).map(ShapeChannels.init),
+            gradient: GradientChannels(layer, backing.gradeModel)
         )
         let previous = used
         used = []
@@ -283,6 +318,28 @@ final class LoomVisualAnimations {
             for (key, brush, color) in [("p.Fill", drawn.fillBrush, shape.fill), ("p.Stroke", drawn.strokeBrush, shape.stroke)] {
                 guard let brush, let c = color, c.contains(where: \.animated) else { continue }
                 wanted.append((key, brush, "Color", scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" }))
+            }
+        }
+        if let gradient = channels.gradient {
+            let start = gradient.start, end = gradient.end
+            let points: [(String, LoomExpressionKind)] = (start + end).map { ($0.text, .scalar) }
+            let moves = (start + end).contains(where: \.animated)
+            if moves, let linear = backing.linearBrush {
+                wanted.append(("g.StartPoint", linear, "StartPoint", scratch.fit(points) { "Vector2(\($0[0]), \($0[1]))" }))
+                wanted.append(("g.EndPoint", linear, "EndPoint", scratch.fit(points) { "Vector2(\($0[2]), \($0[3]))" }))
+            } else if moves, let radial = backing.radialBrush {
+                wanted.append(("g.EllipseCenter", radial, "EllipseCenter", scratch.fit(points) { "Vector2(\($0[0]), \($0[1]))" }))
+                wanted.append(("g.EllipseRadius", radial, "EllipseRadius", scratch.fit(points) { "Vector2(Abs(\($0[2]) - \($0[0])), Abs(\($0[3]) - \($0[1])))" }))
+            }
+            for (index, stop) in backing.gradeStops.enumerated() where index < gradient.colors.count {
+                let c = gradient.colors[index]
+                if c.contains(where: \.animated) {
+                    wanted.append(("g.Color\(index)", stop, "Color", scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" }))
+                }
+                let offset = gradient.locations[index]
+                if offset.animated {
+                    wanted.append(("g.Offset\(index)", stop, "Offset", scratch.fit([(offset.text, .scalar)]) { $0[0] }))
+                }
             }
         }
         var texts: [String: String] = [:]
@@ -459,6 +516,35 @@ final class LoomVisualAnimations {
                     channels.shape!.stroke![index].apply(driver, leaf, index, values)
                 }
             }
+        case "startPoint", "endPoint":
+            guard channels.gradient != nil,
+                  let leaf = LoomPresented.leaf(property, running: CGPoint(x: 0, y: 0), decode: LoomPresented.point) else { return }
+            let values = leaf.model.values.map { [Double($0.x), Double($0.y)] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            for index in 0..<2 {
+                if path == "startPoint" {
+                    channels.gradient!.start[index].apply(driver, leaf, index, values)
+                } else {
+                    channels.gradient!.end[index].apply(driver, leaf, index, values)
+                }
+            }
+        case "colors":
+            guard let gradient = channels.gradient,
+                  let leaf = LoomPresented.leaf(property, running: gradient.colorModel, decode: LoomCoreGradientLayer.colorValues) else { return }
+            let count = gradient.colorModel.count
+            guard leaf.model.values.allSatisfy({ $0.count == count }) else { return }
+            let values = leaf.model.values.map { $0.flatMap { [$0.red, $0.green, $0.blue, $0.alpha] } }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            for stop in 0..<count {
+                for index in 0..<4 { channels.gradient!.colors[stop][index].apply(driver, leaf, stop * 4 + index, values) }
+            }
+        case "locations":
+            guard let gradient = channels.gradient,
+                  let leaf = LoomPresented.leaf(property, running: gradient.locationModel, decode: LoomCoreGradientLayer.locationValues) else { return }
+            let count = gradient.locationModel.count
+            guard leaf.model.values.allSatisfy({ $0.count == count }) else { return }
+            guard let driver = drive(property, leaf.model, leaf.model.values, time) else { return }
+            for index in 0..<count { channels.gradient!.locations[index].apply(driver, leaf, index, leaf.model.values) }
         default:
             break
         }
@@ -542,7 +628,7 @@ struct LoomKeyGroup {
     let rotation: Bool
 
     static func whole(_ width: Int) -> [LoomKeyGroup] {
-        [LoomKeyGroup(name: "v", range: 0..<width, rotation: false)]
+        stride(from: 0, to: max(width, 1), by: 4).map { LoomKeyGroup(name: $0 == 0 ? "v" : "v\($0 / 4)", range: $0..<min($0 + 4, width), rotation: false) }
     }
 
     static let transform = [
@@ -750,7 +836,9 @@ final class LoomAnimationDriver {
         case let .spring(spring):
             return Self.blend(from, to, Self.spring(spring, "(\(p) * \(LoomClockTime.number(duration)))"))
         case .keyFrames:
-            return width == 1 ? "\(name).v" : "\(name).v.\(["X", "Y", "Z", "W"][component])"
+            let group = component / 4
+            let key = group == 0 ? "v" : "v\(group)"
+            return min(width - group * 4, 4) == 1 ? "\(name).\(key)" : "\(name).\(key).\(["X", "Y", "Z", "W"][component % 4])"
         case .discrete:
             return discrete(eased ? "\(name).o" : "\(name).p", values.map { LoomClockTime.number($0[component]) })
         }
