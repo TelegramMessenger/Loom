@@ -104,7 +104,7 @@ final class VisualLookAnimationTests: PixelTestCase {
     }
 
     func testRemovalGivesBackTheModelLook() throws {
-        let image = try render(at: begin + 0.5, { root in
+        let image = try render(at: begin + 0.5, shownFirst: true, { root in
             let card = card {
                 $0.borderColor = self.blue
                 $0.borderWidth = 6

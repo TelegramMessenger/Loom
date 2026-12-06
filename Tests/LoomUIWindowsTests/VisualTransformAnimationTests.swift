@@ -239,7 +239,7 @@ final class VisualTransformAnimationTests: PixelTestCase {
     }
 
     func testRemovalGivesBackTheModelMatrix() throws {
-        let image = try render(at: begin + 0.5, { root in
+        let image = try render(at: begin + 0.5, shownFirst: true, { root in
             let bar = bar()
             bar.add(basic("transform", LoomTransform3D.identity, rotation(90)), forKey: "t")
             root.addSublayer(bar)
@@ -251,7 +251,7 @@ final class VisualTransformAnimationTests: PixelTestCase {
     }
 
     func testRemovalGivesBackTheModelAnchorAndSublayerMatrix() throws {
-        let image = try render(at: begin + 0.5, { root in
+        let image = try render(at: begin + 0.5, shownFirst: true, { root in
             let bar = bar()
             bar.add(basic("anchorPoint", CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 1)), forKey: "a")
             bar.add(basic("sublayerTransform", LoomTransform3D.identity, rotation(90)), forKey: "s")

@@ -81,12 +81,16 @@ class PixelTestCase: XCTestCase {
         return layer
     }
 
-    func render(at media: Double? = nil, _ build: (LoomCoreLayer) -> Void, then change: ((LoomCoreLayer) -> Void)? = nil) throws -> Image {
+    func render(at media: Double? = nil, shownFirst: Bool = false, _ build: (LoomCoreLayer) -> Void, then change: ((LoomCoreLayer) -> Void)? = nil) throws -> Image {
         let root = layer(CGRect(x: 0, y: 0, width: 200, height: 200), LoomCoreColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         build(root)
         let host = LoomVisualHost(root: root, thread: Self.thread)
         LoomTransaction.flush()
         drain()
+        if shownFirst, let media {
+            Self.thread.clock.hold(atMedia: media)
+            for _ in 0..<3 { _ = try VisualCapture.capture(host.visual, 2000) }
+        }
         if let change {
             change(root)
             LoomTransaction.flush()

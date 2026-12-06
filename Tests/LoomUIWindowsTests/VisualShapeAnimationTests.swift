@@ -139,7 +139,7 @@ final class VisualShapeAnimationTests: PixelTestCase {
     }
 
     func testARemovedColorAnimationGivesBackTheModel() throws {
-        let image = try render(at: begin + 0.5, { root in
+        let image = try render(at: begin + 0.5, shownFirst: true, { root in
             let square = layer(CGRect(x: 90, y: 90, width: 20, height: 20), green)
             square.add(basic("backgroundColor", red, blue), forKey: "color")
             square.add(basic("bounds.size.width", NSNumber(value: 20.0), NSNumber(value: 100.0)), forKey: "width")

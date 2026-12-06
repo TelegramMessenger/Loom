@@ -110,7 +110,7 @@ final class VisualShadowAnimationTests: PixelTestCase {
     }
 
     func testRemovalGivesBackTheModelShadow() throws {
-        let image = try render(at: begin + 0.5, { root in
+        let image = try render(at: begin + 0.5, shownFirst: true, { root in
             let card = card { _ in }
             card.add(basic("shadowOffset", CGSize(width: 0, height: 10), CGSize(width: 40, height: 40)), forKey: "d")
             card.add(basic("shadowOpacity", number(1), number(0.2)), forKey: "o")
