@@ -259,6 +259,22 @@ final class VisualDrawingTests: PixelTestCase {
         XCTAssertEqual(image.name(green.lowerBound + Int(line.width.rounded()) + 1, 97), "G")
     }
 
+    func testAClearRunDrawsNothingAndKeepsItsAdvance() throws {
+        let font = LoomDirectWriteFont.systemFont(ofSize: 40)
+        let line = LoomTextLine(runs: [LoomTextRun(text: "L", style: LoomTextStyle(font: font, ink: .color(.clear))), LoomTextRun(text: "L", style: LoomTextStyle(font: font, ink: .context))])
+        let image = try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 200)) { ctx in
+                ctx.setFillColor(self.red)
+                ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+                ctx.textPosition = CGPoint(x: 20, y: 100)
+                line.draw(in: ctx)
+            })
+        }
+        let red = try XCTUnwrap(image.row(97, "R"))
+        XCTAssertGreaterThan(Double(red.lowerBound), 20 + Double(line.width) / 2 - 1, "\(red) \(line.width)")
+        XCTAssertLessThan(Double(red.upperBound), 20 + Double(line.width) + 1)
+    }
+
     func testGlyphsAreClipped() throws {
         let line = textLine("L")
         let image = try text(line, at: CGPoint(x: 20, y: 100)) { ctx in

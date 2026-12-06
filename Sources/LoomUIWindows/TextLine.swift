@@ -12,6 +12,11 @@ public enum LoomTextInk: Equatable {
 public struct LoomTextStyle: Equatable {
     public var font: LoomDirectWriteFont
     public var ink: LoomTextInk
+    public var inkIndex: Int?
+    public var strike = false
+    public var legacyStrike: CGFloat?
+    public var underline = false
+    public var kern: CGFloat = 0
 
     public init(font: LoomDirectWriteFont, ink: LoomTextInk = .none) {
         self.font = font
@@ -62,7 +67,7 @@ public struct LoomTextLine {
             let length = Int32(run.text.utf16.count)
             guard length > 0 else { continue }
             let font = run.style.font
-            try! layout.addSpan(start, length, font.familyName, Float(font.pointSize), font.weight.directWrite, font.isItalic, font.monospacedDigits ? 1 : 0, 0, Int32(tag))
+            try! layout.addSpan(start, length, font.familyName, Float(font.pointSize), font.weight.directWrite, font.isItalic, font.monospacedDigits ? 1 : 0, Float(run.style.kern), Int32(tag))
             start += length
         }
         return (layout, start)
@@ -250,7 +255,9 @@ public struct LoomTextLine {
             switch tag < inks.count ? inks[tag] : .none {
             case .none: color = LoomCGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
             case .context: color = nil
-            case let .color(ink): color = ink
+            case let .color(ink):
+                if ink.alpha == 0 { continue }
+                color = ink
             }
             ctx.drawGlyphs(of: native, run: run, start: 0, count: 0, color: color)
         }
