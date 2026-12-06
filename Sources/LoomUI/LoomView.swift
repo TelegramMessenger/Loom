@@ -187,9 +187,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             guard let i = anchor, i >= 0, i < m.offsets.count else { continue }
             let oldTop = m.top + m.offsets[i] - m.offset
             let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
+            let shrinks = fe.rowHeightList[i] < m.heights[i] - 0.5
             let above = oldTop - newTop
-            let below = oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
-            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: i, above: above, below: below)
+            let below = shrinks ? above : oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
+            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: shrinks ? -1 : i, above: above, below: below)
             let y = s.scrollOffset.y
             layer.extendTrail(y + min(0, -above, -below), y + max(0, -above, -below), until: m.until)
         }
