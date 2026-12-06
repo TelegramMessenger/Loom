@@ -327,7 +327,18 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
         picture.relativeSizeAdjustment = Vector2(x: 0, y: 0)
         picture.size = Vector2(x: Float(size.width), y: Float(size.height))
-        picture.offset = Vector3(x: Float((bounds.width - size.width) / 2), y: Float((bounds.height - size.height) / 2), z: 0)
+        let across: CGFloat, down: CGFloat
+        switch gravity {
+        case .left, .topLeft, .bottomLeft: across = 0
+        case .right, .topRight, .bottomRight: across = 1
+        default: across = 0.5
+        }
+        switch gravity {
+        case .bottom, .bottomLeft, .bottomRight: down = 0
+        case .top, .topLeft, .topRight: down = 1
+        default: down = 0.5
+        }
+        picture.offset = Vector3(x: Float((bounds.width - size.width) * across), y: Float((bounds.height - size.height) * down), z: 0)
     }
 
     private func unshow() {

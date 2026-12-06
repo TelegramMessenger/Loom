@@ -88,6 +88,38 @@ final class VisualContentsTests: PixelTestCase {
         assertSpan(image.column(80, "B"), 75...84)
     }
 
+    private func placed(_ gravity: LoomCALayerContentsGravity) throws -> Image {
+        try render { root in
+            let card = layer(CGRect(x: 50, y: 50, width: 100, height: 100))
+            card.contents = picture(40, 20) { _, y in y < 10 ? (255, 0, 0, 255) : (0, 0, 255, 255) }
+            card.contentsGravity = gravity
+            root.addSublayer(card)
+        }
+    }
+
+    func testTopIsTheBoundsMaximumYAsOnTheMac() throws {
+        let top = try placed(.top)
+        assertSpan(top.column(100, "R"), 130...139)
+        assertSpan(top.column(100, "B"), 140...149)
+        assertSpan(top.row(135, "R"), 80...119)
+        let bottom = try placed(.bottom)
+        assertSpan(bottom.column(100, "R"), 50...59)
+        assertSpan(bottom.column(100, "B"), 60...69)
+    }
+
+    func testTheSideAndCornerGravities() throws {
+        let cases: [(LoomCALayerContentsGravity, ClosedRange<Int>, ClosedRange<Int>)] = [
+            (.left, 50...89, 90...99), (.right, 110...149, 90...99),
+            (.topLeft, 50...89, 130...139), (.topRight, 110...149, 130...139),
+            (.bottomLeft, 50...89, 50...59), (.bottomRight, 110...149, 50...59),
+        ]
+        for (gravity, columns, redRows) in cases {
+            let image = try placed(gravity)
+            assertSpan(image.row(redRows.lowerBound + 2, "R"), columns)
+            assertSpan(image.column(columns.lowerBound + 2, "R"), redRows)
+        }
+    }
+
     func testTheGravityFollowsANewSize() throws {
         let image = try render({ root in
             let card = layer(CGRect(x: 40, y: 40, width: 80, height: 80), green)
