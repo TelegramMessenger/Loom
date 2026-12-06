@@ -14,7 +14,9 @@ final class LoomVisualAnimations {
     private var sizeText: String?
     private var originText: String?
     private var colorText: String?
+    private var transformText: String?
     private var reshapes = false
+    private let scratch: LoomExpressionScratch
 
     private struct Channels {
         var opacity: LoomAnimatedChannel
@@ -23,19 +25,31 @@ final class LoomVisualAnimations {
         var z: LoomAnimatedChannel
         var bounds: [LoomAnimatedChannel]
         var color: [LoomAnimatedChannel]?
+        var transform: LoomTransformChannel
+
+        mutating func settle(_ scratch: LoomExpressionScratch) {
+            opacity.settle(scratch)
+            x.settle(scratch)
+            y.settle(scratch)
+            z.settle(scratch)
+            for index in bounds.indices { bounds[index].settle(scratch) }
+            if color != nil { for index in color!.indices { color![index].settle(scratch) } }
+            transform.settle(scratch)
+        }
     }
 
     init(backing: LoomVisualBacking, thread: LoomCompositionThread) {
         self.backing = backing
         self.thread = thread
+        scratch = LoomExpressionScratch(thread: thread)
     }
 
-    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil }
+    var isIdle: Bool { drivers.isEmpty && !reshapes && opacityText == nil && offsetText == nil && sizeText == nil && originText == nil && colorText == nil && transformText == nil }
 
     func update(_ layer: LoomCoreLayer, _ changes: LoomLayerChanges) {
         guard changes.contains(.animations) || changes.contains(.timing)
             || changes.contains(.opacity) && opacityText != nil
-            || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil)
+            || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil)
             || changes.contains(.sublayers) && reshapes
             || changes.contains(.look) && colorText != nil else { return }
         rebuild(layer)
@@ -51,14 +65,17 @@ final class LoomVisualAnimations {
             y: LoomAnimatedChannel(Double(geometry.position.y)),
             z: LoomAnimatedChannel(Double(geometry.zPosition)),
             bounds: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map { LoomAnimatedChannel(Double($0)) },
-            color: model.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+            color: model.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
+            transform: LoomTransformChannel(geometry.transform)
         )
         let previous = used
         used = []
+        scratch.reset()
         thread.clock.keepAnchored()
         if let time = LoomClockTime.layer(layer, origin: thread.clock.origin) {
             for animation in layer.committedAnimations {
                 collect(animation, time, geometry, model, &channels)
+                channels.settle(scratch)
             }
         }
         for driver in drivers where !used.contains(where: { $0 === driver }) { driver.stop() }
@@ -70,25 +87,34 @@ final class LoomVisualAnimations {
             visual.opacity = layer.opacity
         }
         let (x, y, z) = (channels.x, channels.y, channels.z)
-        let offset = x.animated || y.animated || z.animated ? "Vector3(\(x.text), \(y.text), \(z.text))" : nil
+        let offset = x.animated || y.animated || z.animated ? scratch.fit([(x.text, .scalar), (y.text, .scalar), (z.text, .scalar)]) { "Vector3(\($0[0]), \($0[1]), \($0[2]))" } : nil
         offsetText = show(visual, "Offset", offset, offsetText, changed) {
             visual.offset = Vector3(x: Float(geometry.position.x), y: Float(geometry.position.y), z: Float(geometry.zPosition))
         }
         let box = channels.bounds
         reshapes = box.contains(where: \.animated)
-        let size = box[2].animated || box[3].animated ? "Vector2(\(box[2].text), \(box[3].text))" : nil
+        let size = box[2].animated || box[3].animated ? scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]), \($0[1]))" } : nil
         sizeText = show(visual, "Size", size, sizeText, changed) {
             visual.size = Vector2(x: Float(bounds.size.width), y: Float(bounds.size.height))
         }
+        let resized = (box[2].animated || box[3].animated)
+            && (!geometry.transform.isIdentity || geometry.anchorPointZ != 0 || geometry.isGeometryFlipped)
+        let matrix = channels.transform.animated ? channels.transform.text : LoomMatrixText.literal(geometry.transform)
+        let own = channels.transform.animated || resized ? scratch.fit([(matrix, .matrix), (box[2].text, .scalar), (box[3].text, .scalar)]) { Self.own(geometry, $0[0], $0[1], $0[2]) } : nil
+        transformText = show(visual, "TransformMatrix", own, transformText, changed) {
+            visual.transformMatrix = LoomVisualBacking.matrix(LoomVisualBacking.ownTransform(geometry))
+        }
         if let container = backing.sublayerContainer {
             let space = LoomVisualBacking.sublayerSpace(geometry)
-            let origin = box[0].animated || box[1].animated ? Self.space(geometry, box[0].text, box[1].text) : nil
+            let origin = box[0].animated || box[1].animated ? scratch.fit([(box[0].text, .scalar), (box[1].text, .scalar)]) { Self.space(geometry, $0[0], $0[1]) } : nil
             originText = show(container, "TransformMatrix", origin, originText, changed) {
                 container.transformMatrix = LoomVisualBacking.matrix(space)
             }
         }
         if let brush = backing.background {
-            let color = channels.color.flatMap { c in c.contains(where: \.animated) ? "ColorRGB(\(Self.byte(c[3].text)), \(Self.byte(c[0].text)), \(Self.byte(c[1].text)), \(Self.byte(c[2].text)))" : nil }
+            let color = channels.color.flatMap { c in
+                c.contains(where: \.animated) ? scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" } : nil
+            }
             colorText = show(brush, "Color", color, colorText, changed) {
                 if let value = layer.backgroundColor.flatMap(LoomVisualBacking.color) { brush.color = value }
             }
@@ -97,13 +123,24 @@ final class LoomVisualAnimations {
         }
     }
 
+    private static func own(_ geometry: LoomLayerGeometry, _ matrix: String, _ width: String, _ height: String) -> String {
+        let x = LoomClockTime.number(Double(geometry.anchorPoint.x)), y = LoomClockTime.number(Double(geometry.anchorPoint.y))
+        let before = LoomMatrixText.translation("-(\(x) * \(width))", "-(\(y) * \(height))", LoomClockTime.number(-Double(geometry.anchorPointZ)))
+        let after = LoomMatrixText.translation("(\(x) * \(width))", "(\(y) * \(height))", "0")
+        let placed = "\(before) * \(matrix) * \(after)"
+        guard geometry.isGeometryFlipped else { return placed }
+        return "Matrix4x4(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, \(height), 0, 1) * \(placed)"
+    }
+
     private static func byte(_ channel: String) -> String {
         "(Clamp(\(channel), 0, 1) * 255)"
     }
 
     private static func space(_ geometry: LoomLayerGeometry, _ x: String, _ y: String) -> String {
         let translation = "Matrix4x4.CreateTranslation(Vector3(-\(x), -\(y), 0))"
-        guard var m = geometry.sublayerMatrix else { return translation }
+        var unshifted = geometry
+        unshifted.bounds.origin = .zero
+        guard var m = unshifted.sublayerMatrix else { return translation }
         m.m13 = 0
         m.m23 = 0
         m.m33 = 0
@@ -122,10 +159,7 @@ final class LoomVisualAnimations {
         }
         guard changed || text != shown else { return text }
         let expression = try! thread.compositor.createExpressionAnimation(text)!
-        try! expression.setReferenceParameter("clock", thread.clock.properties)
-        for driver in used {
-            try! expression.setReferenceParameter(driver.name, driver.properties)
-        }
+        scratch.bind(expression)
         try! target.startAnimation(property, expression)
         return text
     }
@@ -166,6 +200,15 @@ final class LoomVisualAnimations {
             scalar(property, time, &channels.bounds[2], component: true)
         case "bounds.size.height":
             scalar(property, time, &channels.bounds[3], component: true)
+        case "transform":
+            transform(property, time, &channels.transform)
+        case _ where path.hasPrefix("transform."):
+            let name = String(path.dropFirst("transform.".count))
+            if let basic = property as? LoomBasicAnimation, basic.fromValue == nil || basic.toValue == nil { return }
+            guard let leaf = LoomPresented.leaf(property, running: 0.0, decode: LoomPresented.number),
+                  let driver = drive(property, leaf.model, leaf.model.values.map { [$0] }, time) else { return }
+            let values = leaf.model.values.map { [$0] }
+            channels.transform.component(name) { channel, base in channel.apply(driver, leaf, 0, values, base: base) }
         case "backgroundColor":
             guard let color, channels.color != nil,
                   let leaf = LoomPresented.leaf(property, running: color, decode: LoomPresented.color) else { return }
@@ -175,6 +218,28 @@ final class LoomVisualAnimations {
         default:
             break
         }
+    }
+
+    private func transform(_ property: LoomPropertyAnimation, _ time: LoomClockTime, _ channel: inout LoomTransformChannel) {
+        guard !channel.failed else { return }
+        let running = channel.constant
+        guard let leaf = LoomPresented.leaf(property, running: running ?? .identity, decode: LoomPresented.matrix) else { return }
+        if running == nil, leaf.runningFrom || leaf.runningTo { return }
+        let model = leaf.model
+        let keyFrames = property is LoomKeyframeAnimation
+        var values: [[Double]] = []
+        if keyFrames, !model.discrete {
+            guard let flattened = LoomMatrixText.flattened(model.values) else { return }
+            values = flattened
+        }
+        guard let local = time.through(model.timing) else { return }
+        let driver = drivers.first { $0.animation === property }
+            ?? LoomAnimationDriver(property, model, values, keyFrames: keyFrames, groups: values.isEmpty ? nil : LoomKeyGroup.transform, thread: thread)
+        driver.name = "a\(used.count)"
+        driver.drive(local.progress(over: model.timing.duration), when: local.condition)
+        used.append(driver)
+        scratch.track(driver)
+        channel.apply(driver.transform(model.values), gate: driver.gate, additive: model.additive)
     }
 
     private func scalar(_ property: LoomPropertyAnimation, _ time: LoomClockTime, _ channel: inout LoomAnimatedChannel, component: Bool) {
@@ -192,6 +257,7 @@ final class LoomVisualAnimations {
         driver.name = "a\(used.count)"
         driver.drive(local.progress(over: model.timing.duration), when: local.condition)
         used.append(driver)
+        scratch.track(driver)
         return driver
     }
 }
@@ -204,14 +270,36 @@ struct LoomAnimatedChannel {
         text = LoomClockTime.number(model)
     }
 
-    mutating func apply<V>(_ driver: LoomAnimationDriver, _ leaf: LoomPresented.Leaf<V>, _ component: Int, _ values: [[Double]]) {
+    mutating func settle(_ scratch: LoomExpressionScratch) {
+        text = scratch.settle(text, as: .scalar)
+    }
+
+    mutating func apply<V>(_ driver: LoomAnimationDriver, _ leaf: LoomPresented.Leaf<V>, _ component: Int, _ values: [[Double]], base: String? = nil) {
         let from = leaf.runningFrom ? text : LoomClockTime.number(values[0][component])
         let to = leaf.runningTo ? text : LoomClockTime.number(values[values.count - 1][component])
         let value = driver.value(component, from: from, to: to)
-        let next = leaf.model.additive ? "(\(text) + \(value))" : value
+        let next = leaf.model.additive ? "(\(base ?? text) + \(value))" : value
         text = driver.gate.map { "(\($0) ? \(next) : \(text))" } ?? next
         animated = true
     }
+}
+
+struct LoomKeyGroup {
+    let name: String
+    let range: Range<Int>
+    let rotation: Bool
+
+    static func whole(_ width: Int) -> [LoomKeyGroup] {
+        [LoomKeyGroup(name: "v", range: 0..<width, rotation: false)]
+    }
+
+    static let transform = [
+        LoomKeyGroup(name: "gt", range: 0..<3, rotation: false),
+        LoomKeyGroup(name: "gs", range: 3..<6, rotation: false),
+        LoomKeyGroup(name: "gk", range: 6..<9, rotation: false),
+        LoomKeyGroup(name: "gw", range: 9..<13, rotation: false),
+        LoomKeyGroup(name: "gr", range: 13..<17, rotation: true),
+    ]
 }
 
 final class LoomAnimationDriver {
@@ -223,10 +311,13 @@ final class LoomAnimationDriver {
     private let shape: Shape
     private let width: Int
     private let values: [[Double]]
+    private let groups: [LoomKeyGroup]
     private let keyTimes: [Double]?
     private let duration: Double
     private let eased: Bool
     private var progress: String?
+    private var ends: [LoomTransform3D]?
+    private var animated: Set<String> = []
     private static let span = 3600.0
 
     private enum Shape {
@@ -237,13 +328,14 @@ final class LoomAnimationDriver {
         case discrete
     }
 
-    init<V>(_ animation: LoomPropertyAnimation, _ model: LoomAnimationModel<V>, _ values: [[Double]], keyFrames: Bool, thread: LoomCompositionThread) {
+    init<V>(_ animation: LoomPropertyAnimation, _ model: LoomAnimationModel<V>, _ values: [[Double]], keyFrames: Bool, groups: [LoomKeyGroup]? = nil, thread: LoomCompositionThread) {
         self.animation = animation
         self.thread = thread
         self.values = values
         width = values.first?.count ?? 1
+        self.groups = groups ?? LoomKeyGroup.whole(width)
         duration = model.timing.duration
-        keyTimes = model.keyTimes?.count == values.count ? model.keyTimes : nil
+        keyTimes = model.keyTimes?.count == model.values.count ? model.keyTimes : nil
         eased = model.overall.map { !$0.isLinear } ?? false
         if model.discrete {
             shape = .discrete
@@ -266,8 +358,7 @@ final class LoomAnimationDriver {
             let frames = try! compositor.createScalarKeyFrameAnimation()!
             try! frames.insertKeyFrame(0, 0, Self.easing(.linear, compositor))
             try! frames.insertKeyFrame(1, 1, Self.easing(overall, compositor))
-            frames.duration = TimeSpan(duration: Int64(Self.span * 10_000_000))
-            try! set.startAnimation("o", frames)
+            start("o", frames)
         }
         switch shape {
         case .curve:
@@ -276,47 +367,61 @@ final class LoomAnimationDriver {
             let frames = try! compositor.createScalarKeyFrameAnimation()!
             try! frames.insertKeyFrame(0, 0, Self.easing(.linear, compositor))
             try! frames.insertKeyFrame(1, 1, Self.easing(function, compositor))
-            frames.duration = TimeSpan(duration: Int64(Self.span * 10_000_000))
-            try! set.startAnimation("q", frames)
+            start("q", frames)
         case .keyFrames:
+            guard !values.isEmpty else { break }
             let times = keyTimes ?? values.indices.map { values.count > 1 ? Double($0) / Double(values.count - 1) : 0 }
             func curve(_ index: Int) -> LoomTimingFunction {
                 guard !model.curves.isEmpty, case let .timing(function) = model.curves[min(index, model.curves.count - 1)] else { return .linear }
                 return function
             }
-            func frames<K>(_ create: () -> K, _ insert: (K, Float, [Double], CompositionEasingFunction) -> Void) -> K {
+            func frames<K>(_ create: () -> K, _ insert: (K, Float, [Double], CompositionEasingFunction) -> Void, _ range: Range<Int>) -> K {
                 let animation = create()
-                if times[0] > 0 { insert(animation, 0, values[0], Self.easing(.linear, compositor)) }
+                if times[0] > 0 { insert(animation, 0, Array(values[0][range]), Self.easing(.linear, compositor)) }
                 for index in values.indices {
-                    insert(animation, Float(times[index]), values[index], Self.easing(index == 0 ? .linear : curve(index - 1), compositor))
+                    insert(animation, Float(times[index]), Array(values[index][range]), Self.easing(index == 0 ? .linear : curve(index - 1), compositor))
                 }
                 return animation
             }
-            let animation: KeyFrameAnimation
-            switch width {
-            case 1:
-                try! set.insertScalar("v", Float(values[0][0]))
-                animation = frames({ try! compositor.createScalarKeyFrameAnimation()! }) { try! $0.insertKeyFrame($1, Float($2[0]), $3) }
-            case 2:
-                try! set.insertVector2("v", Self.vector2(values[0]))
-                animation = frames({ try! compositor.createVector2KeyFrameAnimation()! }) { try! $0.insertKeyFrame($1, Self.vector2($2), $3) }
-            case 3:
-                try! set.insertVector3("v", Self.vector3(values[0]))
-                animation = frames({ try! compositor.createVector3KeyFrameAnimation()! }) { try! $0.insertKeyFrame($1, Self.vector3($2), $3) }
-            default:
-                try! set.insertVector4("v", Self.vector4(values[0]))
-                animation = frames({ try! compositor.createVector4KeyFrameAnimation()! }) { try! $0.insertKeyFrame($1, Self.vector4($2), $3) }
+            for group in self.groups {
+                let first = Array(values[0][group.range])
+                let animation: KeyFrameAnimation
+                if group.rotation {
+                    try! set.insertQuaternion(group.name, Self.quaternion(first))
+                    animation = frames({ try! compositor.createQuaternionKeyFrameAnimation()! }, { try! $0.insertKeyFrame($1, Self.quaternion($2), $3) }, group.range)
+                } else {
+                    switch group.range.count {
+                    case 1:
+                        try! set.insertScalar(group.name, Float(first[0]))
+                        animation = frames({ try! compositor.createScalarKeyFrameAnimation()! }, { try! $0.insertKeyFrame($1, Float($2[0]), $3) }, group.range)
+                    case 2:
+                        try! set.insertVector2(group.name, Self.vector2(first))
+                        animation = frames({ try! compositor.createVector2KeyFrameAnimation()! }, { try! $0.insertKeyFrame($1, Self.vector2($2), $3) }, group.range)
+                    case 3:
+                        try! set.insertVector3(group.name, Self.vector3(first))
+                        animation = frames({ try! compositor.createVector3KeyFrameAnimation()! }, { try! $0.insertKeyFrame($1, Self.vector3($2), $3) }, group.range)
+                    default:
+                        try! set.insertVector4(group.name, Self.vector4(first))
+                        animation = frames({ try! compositor.createVector4KeyFrameAnimation()! }, { try! $0.insertKeyFrame($1, Self.vector4($2), $3) }, group.range)
+                    }
+                }
+                start(group.name, animation)
             }
-            animation.duration = TimeSpan(duration: Int64(Self.span * 10_000_000))
-            try! set.startAnimation("v", animation)
         case .linear, .spring, .discrete:
             break
         }
     }
 
+    private func start(_ property: String, _ frames: KeyFrameAnimation) {
+        frames.duration = TimeSpan(duration: Int64(Self.span * 10_000_000))
+        try! properties.startAnimation(property, frames)
+        animated.insert(property)
+    }
+
     private static func vector2(_ v: [Double]) -> Vector2 { Vector2(x: Float(v[0]), y: Float(v[1])) }
     private static func vector3(_ v: [Double]) -> Vector3 { Vector3(x: Float(v[0]), y: Float(v[1]), z: Float(v[2])) }
     private static func vector4(_ v: [Double]) -> Vector4 { Vector4(x: Float(v[0]), y: Float(v[1]), z: Float(v[2]), w: Float(v[3])) }
+    private static func quaternion(_ v: [Double]) -> Quaternion { Quaternion(x: Float(v[0]), y: Float(v[1]), z: Float(v[2]), w: Float(v[3])) }
 
     private static func easing(_ function: LoomTimingFunction, _ compositor: Compositor) -> CompositionEasingFunction {
         if function.isLinear { return try! compositor.createLinearEasingFunction()! }
@@ -334,10 +439,10 @@ final class LoomAnimationDriver {
         if progress != self.progress {
             self.progress = progress
             compute("p", progress)
-            if eased { steer("o", progress, properties) }
+            if eased { steer("o", progress) }
             switch shape {
-            case .curve: steer("q", eased ? "s.o" : progress, properties)
-            case .keyFrames: steer("v", eased ? "s.o" : progress, properties)
+            case .curve: steer("q", eased ? "s.o" : progress)
+            case .keyFrames: for group in groups where !values.isEmpty { steer(group.name, eased ? "s.o" : progress) }
             default: break
             }
         }
@@ -347,23 +452,40 @@ final class LoomAnimationDriver {
             compute("on", "((\(condition)) ? 1 : 0)")
         } else {
             try! properties.stopAnimation("on")
+            animated.remove("on")
             try! properties.insertScalar("on", 1)
         }
     }
 
-    private func compute(_ property: String, _ text: String) {
-        let expression = try! thread.compositor.createExpressionAnimation(text)!
-        try! expression.setReferenceParameter("clock", thread.clock.properties)
-        try! properties.startAnimation(property, expression)
+    private func compute(_ property: String, _ text: String, as kind: LoomExpressionKind = .scalar) {
+        if !animated.contains(property) { kind.insert(property, into: properties) }
+        start(property, text)
     }
 
-    private func steer(_ property: String, _ progress: String, _ properties: CompositionPropertySet) {
+    private func start(_ property: String, _ text: String) {
+        let expression = try! thread.compositor.createExpressionAnimation(text)!
+        try! expression.setReferenceParameter("clock", thread.clock.properties)
+        try! expression.setReferenceParameter("s", properties)
+        try! properties.startAnimation(property, expression)
+        animated.insert(property)
+    }
+
+    private func steer(_ property: String, _ progress: String) {
         let controller = try! properties.tryGetAnimationController(property)!
         try! controller.pause()
         let expression = try! thread.compositor.createExpressionAnimation(progress)!
         try! expression.setReferenceParameter("clock", thread.clock.properties)
         if eased { try! expression.setReferenceParameter("s", properties) }
         try! controller.startAnimation("Progress", expression)
+    }
+
+    private var fraction: String {
+        let p = eased ? "s.o" : "s.p"
+        switch shape {
+        case .curve: return "s.q"
+        case let .spring(spring): return Self.spring(spring, "(\(p) * \(LoomClockTime.number(duration)))")
+        default: return p
+        }
     }
 
     func value(_ component: Int, from: String, to: String) -> String {
@@ -378,20 +500,86 @@ final class LoomAnimationDriver {
         case .keyFrames:
             return width == 1 ? "\(name).v" : "\(name).v.\(["X", "Y", "Z", "W"][component])"
         case .discrete:
-            return discrete(component, p)
+            return discrete(eased ? "\(name).o" : "\(name).p", values.map { LoomClockTime.number($0[component]) })
         }
+    }
+
+    func transform(_ ends: [LoomTransform3D]) -> String {
+        if ends != self.ends {
+            self.ends = ends
+            compute("m", matrix(ends), as: .matrix)
+        }
+        return "\(name).m"
+    }
+
+    private func matrix(_ ends: [LoomTransform3D]) -> String {
+        switch shape {
+        case .keyFrames:
+            let skewed = values.contains { $0[6..<9].contains { $0 != 0 } }
+            let projected = values.contains { Array($0[9..<13]) != [0, 0, 0, 1] }
+            return LoomMatrixText.compose(
+                translation: "s.gt", scale: "s.gs",
+                skew: skewed ? ["s.gk.X", "s.gk.Y", "s.gk.Z"] : nil,
+                perspective: projected ? ["s.gw.X", "s.gw.Y", "s.gw.Z", "s.gw.W"] : nil,
+                rotation: "s.gr")
+        case .discrete:
+            for (index, end) in ends.enumerated() { try! properties.insertMatrix4x4("k\(index)", LoomVisualBacking.matrix(end)) }
+            return discrete(eased ? "s.o" : "s.p", ends.indices.map { "s.k\($0)" })
+        default:
+            compute("f", fraction)
+            guard ends.count == 2, let a = LoomDecomposedTransform(ends[0]), let b = LoomDecomposedTransform(ends[1]) else {
+                return "((s.f < 0.5) ? \(LoomMatrixText.literal(ends[0])) : \(LoomMatrixText.literal(ends[ends.count - 1])))"
+            }
+            func blend(_ x: Double, _ y: Double) -> String {
+                x == y ? LoomClockTime.number(x) : Self.blend(LoomClockTime.number(x), LoomClockTime.number(y), "s.f")
+            }
+            func part(_ name: String, _ kind: LoomExpressionKind, _ x: [Double], _ y: [Double]) -> String {
+                compute(name, "\(kind.type)(\(zip(x, y).map(blend).joined(separator: ", ")))", as: kind)
+                return "s.\(name)"
+            }
+            let skewed = a.skew != .zero || b.skew != .zero
+            let projected = a.perspective != SIMD4(0, 0, 0, 1) || b.perspective != SIMD4(0, 0, 0, 1)
+            let translation = part("mt", .vector3, [a.translation.x, a.translation.y, a.translation.z], [b.translation.x, b.translation.y, b.translation.z])
+            let scale = part("ms", .vector3, [a.scale.x, a.scale.y, a.scale.z], [b.scale.x, b.scale.y, b.scale.z])
+            let skew = skewed ? part("mk", .vector3, [a.skew.x, a.skew.y, a.skew.z], [b.skew.x, b.skew.y, b.skew.z]) : nil
+            let perspective = projected ? part("mw", .vector4, (0..<4).map { a.perspective[$0] }, (0..<4).map { b.perspective[$0] }) : nil
+            compute("mq", slerp(a.quaternion, b.quaternion), as: .quaternion)
+            return LoomMatrixText.compose(
+                translation: translation,
+                scale: scale,
+                skew: skew.map { s in ["X", "Y", "Z"].map { "\(s).\($0)" } },
+                perspective: perspective.map { p in ["X", "Y", "Z", "W"].map { "\(p).\($0)" } },
+                rotation: "s.mq")
+        }
+    }
+
+    private func slerp(_ from: SIMD4<Double>, _ to: SIMD4<Double>) -> String {
+        var target = to
+        var product = (from * target).sum()
+        if product < 0 {
+            target = -target
+            product = -product
+        }
+        product = min(product, 1)
+        guard product < 1 else { return LoomMatrixText.quaternion(from.x, from.y, from.z, from.w) }
+        let theta = LoomClockTime.number(acos(product))
+        let root = (1 - product * product).squareRoot()
+        compute("qa", "(Cos(s.f * \(theta)) - \(LoomClockTime.number(product / root)) * Sin(s.f * \(theta)))")
+        compute("qb", "(Sin(s.f * \(theta)) * \(LoomClockTime.number(1 / root)))")
+        let parts = (0..<4).map { "(\(LoomClockTime.number(from[$0])) * s.qa + \(LoomClockTime.number(target[$0])) * s.qb)" }
+        return "Quaternion(\(parts.joined(separator: ", ")))"
     }
 
     private static func blend(_ from: String, _ to: String, _ progress: String) -> String {
         "(\(from) + (\(to) - \(from)) * \(progress))"
     }
 
-    private func discrete(_ component: Int, _ p: String) -> String {
-        let n = values.count
-        var text = LoomClockTime.number(values[n - 1][component])
+    private func discrete(_ p: String, _ texts: [String]) -> String {
+        let n = texts.count
+        var text = texts[n - 1]
         for index in stride(from: n - 2, through: 0, by: -1) {
             let bound = keyTimes.map { $0[index + 1] } ?? Double(index + 1) / Double(n)
-            text = "((\(p) >= \(LoomClockTime.number(bound))) ?\(text) : \(LoomClockTime.number(values[index][component])))"
+            text = "((\(p) >= \(LoomClockTime.number(bound))) ? \(text) : \(texts[index]))"
         }
         return text
     }
@@ -410,13 +598,7 @@ final class LoomAnimationDriver {
     }
 
     func stop() {
-        try! properties.stopAnimation("p")
-        if condition != nil { try! properties.stopAnimation("on") }
-        if eased { try! properties.stopAnimation("o") }
-        switch shape {
-        case .curve: try! properties.stopAnimation("q")
-        case .keyFrames: try! properties.stopAnimation("v")
-        default: break
-        }
+        for property in animated { try! properties.stopAnimation(property) }
+        animated = []
     }
 }

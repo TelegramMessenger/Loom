@@ -32,7 +32,11 @@ struct LoomClockTime {
     }
 
     static func number(_ value: Double) -> String {
-        "(" + String(format: "%.9f", value) + ")"
+        var text = String(format: abs(value) >= 1 ? "%.6f" : "%.9f", value)
+        while text.last == "0" { text.removeLast() }
+        if text.last == "." { text.removeLast() }
+        if text == "-0" { text = "0" }
+        return text.first == "-" ? "(\(text))" : text
     }
 
     static func layer(_ layer: LoomCoreLayer, origin: Double) -> LoomClockTime? {

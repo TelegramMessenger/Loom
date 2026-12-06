@@ -99,6 +99,19 @@ class PixelTestCase: XCTestCase {
         return Image(pixels: pixels.count == 200 * 200 ? pixels : Array(repeating: 0, count: 200 * 200))
     }
 
+    func assertSame(_ animated: Image, _ still: Image, file: StaticString = #filePath, line: UInt = #line) {
+        for y in stride(from: 10, to: 200, by: 20) {
+            for color: Character in ["R", "G", "B"] {
+                let shown = animated.row(y, color), expected = still.row(y, color)
+                guard let expected else {
+                    XCTAssertNil(shown, "row \(y) \(color)", file: file, line: line)
+                    continue
+                }
+                assertSpan(shown, expected, within: 1, file: file, line: line)
+            }
+        }
+    }
+
     func assertSpan(_ span: ClosedRange<Int>?, _ expected: ClosedRange<Int>, within slack: Int = 0, file: StaticString = #filePath, line: UInt = #line) {
         guard let span else { return XCTFail("no pixels where \(expected) was expected", file: file, line: line) }
         XCTAssertLessThanOrEqual(abs(span.lowerBound - expected.lowerBound), slack, "\(span) against \(expected)", file: file, line: line)

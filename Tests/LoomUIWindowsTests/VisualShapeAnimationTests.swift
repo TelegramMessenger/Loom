@@ -27,19 +27,6 @@ final class VisualShapeAnimationTests: PixelTestCase {
         return linear(animation)
     }
 
-    private func assertSame(_ animated: Image, _ still: Image, file: StaticString = #filePath, line: UInt = #line) {
-        for y in stride(from: 10, to: 200, by: 20) {
-            for color: Character in ["R", "G", "B"] {
-                let shown = animated.row(y, color), expected = still.row(y, color)
-                guard let expected else {
-                    XCTAssertNil(shown, "row \(y) \(color)", file: file, line: line)
-                    continue
-                }
-                assertSpan(shown, expected, within: 1, file: file, line: line)
-            }
-        }
-    }
-
     func testBoundsSizeGrowsAboutTheAnchor() throws {
         let animated = try render(at: begin + 0.5) { root in
             let square = layer(CGRect(x: 90, y: 90, width: 20, height: 20), red)
