@@ -55,9 +55,9 @@ final class VisualBackingTests: XCTestCase {
         layer.backing as! LoomVisualBacking
     }
 
-    private func translation(_ layer: LoomCoreLayer) -> [Float] {
-        let m = backing(layer).visual.transformMatrix
-        return [m.m41, m.m42, m.m43]
+    private func offset(_ layer: LoomCoreLayer) -> [Float] {
+        let offset = backing(layer).visual.offset
+        return [offset.x, offset.y, offset.z]
     }
 
     func testGeometryReachesTheVisuals() {
@@ -68,14 +68,21 @@ final class VisualBackingTests: XCTestCase {
         root.addSublayer(child)
         _ = host(root)
         XCTAssertEqual(backing(child).visual.size, Vector2(x: 30, y: 40))
-        XCTAssertEqual(translation(child), [10, 20, 0])
-        XCTAssertEqual(translation(grandchild), [1, 2, 0])
+        XCTAssertEqual(backing(child).visual.anchorPoint, Vector2(x: 0.5, y: 0.5))
+        XCTAssertEqual(offset(child), [25, 40, 0])
+        XCTAssertEqual(offset(grandchild), [2.5, 4, 0])
         quiet { child.bounds.origin = CGPoint(x: 5, y: 5) }
-        XCTAssertEqual(translation(child), [10, 20, 0])
+        XCTAssertEqual(offset(child), [25, 40, 0])
+        XCTAssertEqual(backing(child).visual.transformMatrix, Matrix4x4(m11: 1, m12: 0, m13: 0, m14: 0, m21: 0, m22: 1, m23: 0, m24: 0, m31: 0, m32: 0, m33: 1, m34: 0, m41: 0, m42: 0, m43: 0, m44: 1))
         let space = backing(child).sublayerContainer!.transformMatrix
         XCTAssertEqual([space.m41, space.m42, space.m33], [-5, -5, 0])
-        quiet { grandchild.position = CGPoint(x: 50, y: 60) }
-        XCTAssertEqual(translation(grandchild), [48.5, 58, 0])
+        quiet {
+            grandchild.position = CGPoint(x: 50, y: 60)
+            grandchild.zPosition = 3
+            grandchild.anchorPoint = .zero
+        }
+        XCTAssertEqual(offset(grandchild), [50, 60, 3])
+        XCTAssertEqual(backing(grandchild).visual.anchorPoint, Vector2(x: 0, y: 0))
     }
 
     func testTheSublayerContainerFlattensAfterThePerspective() {
@@ -162,8 +169,8 @@ final class VisualBackingTests: XCTestCase {
         _ = host(root)
         LoomTransaction.setDisableActions(true)
         child.position = CGPoint(x: 20, y: 30)
-        XCTAssertEqual(translation(child), [0, 0, 0])
+        XCTAssertEqual(offset(child), [5, 5, 0])
         drain()
-        XCTAssertEqual(translation(child), [15, 25, 0])
+        XCTAssertEqual(offset(child), [20, 30, 0])
     }
 }

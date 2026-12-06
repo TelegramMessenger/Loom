@@ -12,6 +12,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var placed: [LoomVisualBacking] = []
     private var depth: CGFloat = 0
     private var clipped = false
+    private var shown: LoomLayerGeometry?
     private var background: CompositionColorBrush?
     private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
@@ -46,10 +47,24 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     private func place(_ layer: LoomCoreLayer) {
         let geometry = layer.layerGeometry
-        let bounds = geometry.bounds
-        visual.size = Vector2(x: Float(bounds.size.width), y: Float(bounds.size.height))
-        visual.transformMatrix = Self.matrix(geometry.localMatrix.translatedBy(x: bounds.origin.x, y: bounds.origin.y, z: 0))
-        if let container { container.transformMatrix = Self.matrix(Self.sublayerSpace(geometry)) }
+        let old = shown
+        shown = geometry
+        if old?.bounds.size != geometry.bounds.size {
+            visual.size = Vector2(x: Float(geometry.bounds.size.width), y: Float(geometry.bounds.size.height))
+        }
+        if old?.anchorPoint != geometry.anchorPoint {
+            visual.anchorPoint = Vector2(x: Float(geometry.anchorPoint.x), y: Float(geometry.anchorPoint.y))
+        }
+        if old?.position != geometry.position || old?.zPosition != geometry.zPosition {
+            visual.offset = Vector3(x: Float(geometry.position.x), y: Float(geometry.position.y), z: Float(geometry.zPosition))
+        }
+        let own = Self.ownTransform(geometry)
+        if old.map(Self.ownTransform) != own {
+            visual.transformMatrix = Self.matrix(own)
+        }
+        if let container, old.map(Self.sublayerSpace) != Self.sublayerSpace(geometry) {
+            container.transformMatrix = Self.matrix(Self.sublayerSpace(geometry))
+        }
         guard let parent = layer.superlayer, let owner, owner === parent.backing as? LoomVisualBacking else { return }
         let moved = Self.depth(of: layer, under: parent)
         if moved != depth {
@@ -137,6 +152,21 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     var sublayerContainer: ContainerVisual? { container }
+
+    static func ownTransform(_ geometry: LoomLayerGeometry) -> LoomTransform3D {
+        let size = geometry.bounds.size
+        var m = LoomTransform3D.identity
+        if !geometry.transform.isIdentity || geometry.anchorPointZ != 0 {
+            let x = geometry.anchorPoint.x * size.width, y = geometry.anchorPoint.y * size.height
+            m = geometry.transform
+                .translatedBy(x: -x, y: -y, z: -geometry.anchorPointZ)
+                .concatenating(LoomTransform3D(translationX: x, y: y, z: 0))
+        }
+        guard geometry.isGeometryFlipped else { return m }
+        var flip = LoomTransform3D(scaleX: 1, y: -1, z: 1)
+        flip.m42 = size.height
+        return flip.concatenating(m)
+    }
 
     static func sublayerSpace(_ geometry: LoomLayerGeometry) -> LoomTransform3D {
         let origin = geometry.bounds.origin

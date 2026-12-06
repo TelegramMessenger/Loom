@@ -165,6 +165,30 @@ final class VisualPixelTests: XCTestCase {
         assertSpan(image.row(100, "G"), 80...179)
     }
 
+    func testAFlippedParentPlacesItsChildFromTheBottom() throws {
+        let image = try render { root in
+            let parent = layer(root.bounds)
+            parent.isGeometryFlipped = true
+            parent.addSublayer(layer(CGRect(x: 10, y: 10, width: 50, height: 20), red))
+            root.addSublayer(parent)
+        }
+        assertSpan(image.column(30, "R"), 170...189)
+        assertSpan(image.row(180, "R"), 10...59)
+    }
+
+    func testATransformTurnsAboutTheAnchorPoint() throws {
+        let image = try render { root in
+            let child = LoomCoreLayer()
+            child.anchorPoint = .zero
+            child.frame = CGRect(x: 20, y: 30, width: 40, height: 20)
+            child.backgroundColor = red
+            child.transform = LoomTransform3D(scaleX: 2, y: 3, z: 1)
+            root.addSublayer(child)
+        }
+        assertSpan(image.row(50, "R"), 20...99)
+        assertSpan(image.column(50, "R"), 30...89)
+    }
+
     func testCrossingPlanesAreNotSplit() throws {
         let image = try render { root in
             let parent = layer(root.bounds)
