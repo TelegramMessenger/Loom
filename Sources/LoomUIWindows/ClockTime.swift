@@ -20,7 +20,7 @@ struct LoomClockTime {
         case let .constant(value):
             return Self.number(value)
         case let .affine(scale, shift):
-            let t = scale == 1 ? "clock.t" : "clock.t * \(Self.number(scale))"
+            let t = scale == 1 ? LoomCompositionClock.media : "\(LoomCompositionClock.media) * \(Self.number(scale))"
             return shift == 0 ? "(\(t))" : "(\(t) + \(Self.number(shift)))"
         case let .expression(text):
             return text

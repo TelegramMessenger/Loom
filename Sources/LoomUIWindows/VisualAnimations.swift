@@ -34,6 +34,7 @@ final class LoomVisualAnimations {
         var z = LoomAnimatedChannel(Double(geometry.zPosition))
         let previous = used
         used = []
+        thread.clock.keepAnchored()
         if let time = LoomClockTime.layer(layer, origin: thread.clock.origin) {
             for animation in layer.committedAnimations {
                 collect(animation, time, &opacity, &x, &y, &z)
