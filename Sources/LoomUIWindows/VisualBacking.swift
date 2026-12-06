@@ -16,6 +16,10 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var fillClip: LoomRoundedClip?
     private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
+    private var picture: SpriteVisual?
+    private var pictureBrush: CompositionSurfaceBrush?
+    private var canvas: Canvas?
+    private var pictured: LoomCoreImage?
     private(set) var stroke: CompositionSpriteShape?
     private(set) var edgeGeometry: CompositionRoundedRectangleGeometry?
     private(set) var edgeColor: CompositionColorBrush?
@@ -46,7 +50,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .animations]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -71,6 +75,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
+        if changes.contains(.contents) || changes.contains(.look) { show(layer) } else if picture != nil, changes.contains(.geometry) { lay(layer) }
         if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
         if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
@@ -238,7 +243,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         created.clip = visual.clip
         visual.brush = nil
         visual.clip = nil
-        for child in [fill, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, picture, container, edge].compactMap({ $0 as Visual? }) {
             try! visual.children.remove(child)
             try! created.children.insertAtTop(child)
         }
@@ -262,7 +267,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         visual.clip = body.clip
         body.brush = nil
         body.clip = nil
-        for child in [fill, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, picture, container, edge].compactMap({ $0 as Visual? }) {
             try! body.children.remove(child)
             try! visual.children.insertAtTop(child)
         }
@@ -271,6 +276,66 @@ final class LoomVisualBacking: LoomLayerBacking {
         shadedLayer = nil
         Self.shadedCount -= 1
         outlineObjects += 1
+    }
+
+    private func show(_ layer: LoomCoreLayer) {
+        guard let image = layer.contents as? LoomCoreImage else { return unshow() }
+        if pictured !== image {
+            guard let pixels = image.premultipliedBGRA() else { return unshow() }
+            let target = canvas ?? (try! thread.graphics.createCanvas()!)
+            try! target.uploadPixels(pixels, Int32(image.width), Int32(image.height), Int32(image.width * 4))
+            canvas = target
+            pictured = image
+        }
+        if picture == nil {
+            let compositor = thread.compositor
+            let sprite = try! compositor.createSpriteVisual()!
+            let brush = try! compositor.createSurfaceBrush(canvas!.surface)!
+            brush.stretch = .fill
+            sprite.brush = brush
+            if let fill {
+                try! content.children.insertAbove(sprite, fill)
+            } else {
+                try! content.children.insertAtBottom(sprite)
+            }
+            picture = sprite
+            pictureBrush = brush
+        }
+        lay(layer)
+    }
+
+    private func lay(_ layer: LoomCoreLayer) {
+        guard let picture, let image = pictured else { return }
+        let gravity = layer.contentsGravity
+        if gravity == .resize {
+            picture.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+            picture.size = Vector2(x: 0, y: 0)
+            picture.offset = Vector3(x: 0, y: 0, z: 0)
+            return
+        }
+        let bounds = layer.bounds.size
+        let pixels = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
+        let size: CGSize
+        switch gravity {
+        case .resizeAspect, .resizeAspectFill:
+            let across = bounds.width / pixels.width, down = bounds.height / pixels.height
+            let k = gravity == .resizeAspect ? min(across, down) : max(across, down)
+            size = CGSize(width: pixels.width * k, height: pixels.height * k)
+        default:
+            let scale = layer.contentsScale > 0 ? layer.contentsScale : 1
+            size = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+        }
+        picture.relativeSizeAdjustment = Vector2(x: 0, y: 0)
+        picture.size = Vector2(x: Float(size.width), y: Float(size.height))
+        picture.offset = Vector3(x: Float((bounds.width - size.width) / 2), y: Float((bounds.height - size.height) / 2), z: 0)
+    }
+
+    private func unshow() {
+        if let picture { try! content.children.remove(picture) }
+        picture = nil
+        pictureBrush = nil
+        canvas = nil
+        pictured = nil
     }
 
     private func refill(_ rounded: Bool) {
