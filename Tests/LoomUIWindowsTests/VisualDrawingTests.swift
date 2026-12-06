@@ -147,6 +147,80 @@ final class VisualDrawingTests: PixelTestCase {
         XCTAssertEqual(try dashed([10, -5]), "20-119")
     }
 
+    private func gradientImage(_ paint: @escaping (LoomGraphicsContext) -> Void) throws -> Image {
+        try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 100, height: 100), paint))
+        }
+    }
+
+    private func assertPixel(_ image: Image, _ x: Int, _ y: Int, _ rgb: (Int, Int, Int), file: StaticString = #filePath, line: UInt = #line) {
+        let shown = (image.red(x, y), image.green(x, y), image.blue(x, y))
+        XCTAssertTrue(abs(shown.0 - rgb.0) <= 3 && abs(shown.1 - rgb.1) <= 3 && abs(shown.2 - rgb.2) <= 3, "(\(x), \(y)) is \(shown), not \(rgb)", file: file, line: line)
+    }
+
+    func testLinearGradientsMatchCoreGraphics() throws {
+        let space = LoomColorSpace(name: LoomColorSpace.sRGB)!
+        let redToBlue = LoomGradient(colorsSpace: space, colors: [red, blue], locations: [0, 1])!
+        for (options, left, right) in [(LoomCGGradientDrawingOptions(), (0, 0, 0), (0, 0, 0)), (.drawsBeforeStartLocation, (255, 0, 0), (0, 0, 0)), (.drawsAfterEndLocation, (0, 0, 0), (0, 0, 255))] {
+            let image = try gradientImage { ctx in
+                ctx.drawLinearGradient(redToBlue, start: CGPoint(x: 20, y: 0), end: CGPoint(x: 80, y: 0), options: options)
+            }
+            assertPixel(image, 10, 50, left)
+            assertPixel(image, 20, 50, (253, 0, 2))
+            assertPixel(image, 50, 50, (125, 0, 129))
+            assertPixel(image, 79, 50, (2, 0, 253))
+            assertPixel(image, 90, 50, right)
+        }
+        let fading = LoomGradient(colorsSpace: space, colors: [red, LoomCoreColor(srgbRed: 0, green: 1, blue: 0, alpha: 0)], locations: [0, 1])!
+        let faded = try gradientImage { ctx in
+            ctx.drawLinearGradient(fading, start: .zero, end: CGPoint(x: 100, y: 0), options: [])
+        }
+        assertPixel(faded, 50, 50, (63, 64, 0))
+        assertPixel(faded, 25, 50, (140, 49, 0))
+        let stretched = try gradientImage { ctx in
+            ctx.scaleBy(x: 2, y: 1)
+            ctx.drawLinearGradient(redToBlue, start: .zero, end: CGPoint(x: 25, y: 25), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        assertPixel(stretched, 25, 25, (60, 0, 195))
+        assertPixel(stretched, 40, 10, (96, 0, 158))
+        assertPixel(stretched, 0, 50, (0, 0, 255))
+        let inset = LoomGradient(colorsSpace: space, colors: [red, blue], locations: [0.25, 0.75])!
+        let three = LoomGradient(colorsSpace: space, colors: [red, green, blue], locations: nil)!
+        let placed = try gradientImage { ctx in
+            ctx.drawLinearGradient(inset, start: .zero, end: CGPoint(x: 100, y: 0), options: [])
+            ctx.clip(to: CGRect(x: 0, y: 80, width: 100, height: 20))
+            ctx.drawLinearGradient(three, start: CGPoint(x: 0, y: 80), end: CGPoint(x: 100, y: 80), options: [])
+        }
+        assertPixel(placed, 10, 50, (255, 0, 0))
+        assertPixel(placed, 50, 50, (125, 0, 130))
+        assertPixel(placed, 90, 50, (0, 0, 255))
+        assertPixel(placed, 50, 90, (0, 253, 2))
+    }
+
+    func testAStrokedPathClipsToTheStrokeAndClearZeroesWhateverTheAlpha() throws {
+        let image = try gradientImage { ctx in
+            ctx.saveGState()
+            ctx.setLineWidth(10)
+            ctx.addRect(CGRect(x: 20, y: 20, width: 60, height: 60))
+            ctx.replacePathWithStrokedPath()
+            XCTAssertEqual(ctx.boundingBoxOfPath, CGRect(x: 15, y: 15, width: 70, height: 70))
+            ctx.clip()
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            ctx.restoreGState()
+            ctx.setFillColor(self.green)
+            ctx.fill(CGRect(x: 0, y: 90, width: 100, height: 10))
+            ctx.setBlendMode(.clear)
+            ctx.setFillColor(LoomCoreColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5))
+            ctx.fill(CGRect(x: 0, y: 90, width: 50, height: 10))
+        }
+        assertPixel(image, 20, 50, (255, 0, 0))
+        assertPixel(image, 16, 50, (255, 0, 0))
+        assertPixel(image, 50, 50, (0, 0, 0))
+        assertPixel(image, 25, 95, (0, 0, 0))
+        assertPixel(image, 75, 95, (0, 255, 0))
+    }
+
     func testAClearLeavesTheContentsTransparent() throws {
         let image = try render { root in
             root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 100)) { ctx in

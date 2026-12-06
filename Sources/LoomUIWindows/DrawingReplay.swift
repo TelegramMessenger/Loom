@@ -10,7 +10,7 @@ enum LoomDrawingReplay {
         try! canvas.begin(Float(drawing.width), Float(drawing.height), 1)
         var blend: Int32 = 0
         func use(_ mode: LoomCGBlendMode) {
-            let wanted: Int32 = mode == .copy ? 1 : 0
+            let wanted: Int32 = mode == .copy || mode == .clear ? 1 : 0
             guard wanted != blend else { return }
             blend = wanted
             try! canvas.setBlend(wanted)
@@ -25,8 +25,13 @@ enum LoomDrawingReplay {
                 guard let color = color(paint) else { continue }
                 use(paint.blendMode)
                 self.stroke(path, stroke, color, flip, canvas, thread)
+            case let .linearGradient(gradient):
+                use(gradient.blendMode)
+                self.gradient(gradient, CGFloat(drawing.width), CGFloat(drawing.height), flip, canvas, thread)
             case let .clip(path, rule):
                 try! canvas.pushClip(builder(path, flip, thread), rule == .evenOdd)
+            case let .clipStroke(path, stroke):
+                if let outline = outline(path, stroke, flip, thread) { try! canvas.pushClip(outline, false) }
             case let .unclip(count):
                 for _ in 0..<count { try! canvas.popClip() }
             case let .clear(path):
@@ -38,6 +43,7 @@ enum LoomDrawingReplay {
     }
 
     private static func color(_ paint: LoomDrawingPaint) -> UWP.Color? {
+        if paint.blendMode == .clear { return UWP.Color(a: 0, r: 0, g: 0, b: 0) }
         guard let color = LoomVisualBacking.color(paint.color) else { return nil }
         let alpha = (CGFloat(color.a) * min(max(paint.alpha, 0), 1)).rounded()
         return UWP.Color(a: UInt8(alpha), r: color.r, g: color.g, b: color.b)
@@ -45,24 +51,33 @@ enum LoomDrawingReplay {
 
     private static func stroke(_ path: LoomPath, _ stroke: LoomDrawingStroke, _ color: UWP.Color, _ flip: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {
         let t = stroke.transform
-        let determinant = t.a * t.d - t.b * t.c
-        guard determinant != 0, stroke.width > 0 else { return }
-        let cap = stroke.cap.rawValue, join = stroke.join.rawValue
-        let miter = Float(stroke.miterLimit)
-        let pattern = dashes(stroke.dashes)
-        let turns = abs(t.a - t.d) < 1e-9 && abs(t.b + t.c) < 1e-9
-        let mirrors = abs(t.a + t.d) < 1e-9 && abs(t.b - t.c) < 1e-9
-        if turns || mirrors {
-            let scale = abs(determinant).squareRoot()
-            let width = Float(stroke.width * scale)
-            if pattern.isEmpty {
-                try! canvas.strokePath(builder(path, flip, thread), color, width, cap, join, miter)
-            } else {
-                let phase = Float(phaseInPattern(stroke.dashPhase, pattern) * scale)
-                try! canvas.strokeDashedPath(builder(path, flip, thread), color, width, cap, join, miter, pattern.map { Float($0 * scale) }, phase)
-            }
+        guard let scale = uniformScale(t) else {
+            if let outline = outline(path, stroke, flip, thread) { try! canvas.fillPath(outline, false, color) }
             return
         }
+        guard scale > 0, stroke.width > 0 else { return }
+        let width = Float(stroke.width * scale)
+        let cap = stroke.cap.rawValue, join = stroke.join.rawValue, miter = Float(stroke.miterLimit)
+        let pattern = dashes(stroke.dashes)
+        if pattern.isEmpty {
+            try! canvas.strokePath(builder(path, flip, thread), color, width, cap, join, miter)
+        } else {
+            let phase = Float(phaseInPattern(stroke.dashPhase, pattern) * scale)
+            try! canvas.strokeDashedPath(builder(path, flip, thread), color, width, cap, join, miter, pattern.map { Float($0 * scale) }, phase)
+        }
+    }
+
+    private static func uniformScale(_ t: CGAffineTransform) -> CGFloat? {
+        let turns = abs(t.a - t.d) < 1e-9 && abs(t.b + t.c) < 1e-9
+        let mirrors = abs(t.a + t.d) < 1e-9 && abs(t.b - t.c) < 1e-9
+        return turns || mirrors ? abs(t.a * t.d - t.b * t.c).squareRoot() : nil
+    }
+
+    private static func outline(_ path: LoomPath, _ stroke: LoomDrawingStroke, _ flip: CGAffineTransform, _ thread: LoomCompositionThread) -> PathBuilder? {
+        let t = stroke.transform
+        guard t.a * t.d - t.b * t.c != 0, stroke.width > 0 else { return nil }
+        let cap = stroke.cap.rawValue, join = stroke.join.rawValue, miter = Float(stroke.miterLimit)
+        let pattern = dashes(stroke.dashes)
         let widened = builder(path, t.inverted(), thread)
         if pattern.isEmpty {
             try! widened.widen(Float(stroke.width), cap, join, miter)
@@ -100,7 +115,40 @@ enum LoomDrawingReplay {
                 i += 1
             }
         }
-        try! canvas.fillPath(outline, false, color)
+        return outline
+    }
+
+    private static func gradient(_ drawn: LoomDrawingGradient, _ width: CGFloat, _ height: CGFloat, _ flip: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {
+        let start = drawn.start.applying(flip), end = drawn.end.applying(flip)
+        let dx = end.x - start.x, dy = end.y - start.y
+        let length = (dx * dx + dy * dy).squareRoot()
+        guard length > 0 else { return }
+        let ux = dx / length, uy = dy / length
+        let reach = 2 * (width + height + abs(start.x) + abs(start.y) + abs(end.x) + abs(end.y))
+        let before = drawn.options.contains(.drawsBeforeStartLocation) ? reach : 0
+        let after = drawn.options.contains(.drawsAfterEndLocation) ? reach : 0
+        let banded = before == 0 || after == 0
+        if banded {
+            let a = CGPoint(x: start.x - ux * before, y: start.y - uy * before)
+            let b = CGPoint(x: end.x + ux * after, y: end.y + uy * after)
+            let nx = -uy * reach, ny = ux * reach
+            let band = try! thread.graphics.createPathBuilder()!
+            try! band.moveTo(Float(a.x + nx), Float(a.y + ny))
+            try! band.lineTo(Float(b.x + nx), Float(b.y + ny))
+            try! band.lineTo(Float(b.x - nx), Float(b.y - ny))
+            try! band.lineTo(Float(a.x - nx), Float(a.y - ny))
+            try! band.close()
+            try! canvas.pushClip(band, false)
+        }
+        let alpha = min(max(drawn.alpha, 0), 1)
+        let clear = drawn.blendMode == .clear
+        for (color, location) in zip(drawn.gradient.colors, drawn.gradient.locations) {
+            guard var value = LoomVisualBacking.color(color) else { continue }
+            value.a = clear ? 0 : UInt8((CGFloat(value.a) * alpha).rounded())
+            try! canvas.addStop(Float(location), value)
+        }
+        try! canvas.fillLinearGradient(Float(start.x), Float(start.y), Float(end.x), Float(end.y))
+        if banded { try! canvas.popClip() }
     }
 
     private static func dashes(_ lengths: [CGFloat]) -> [CGFloat] {
