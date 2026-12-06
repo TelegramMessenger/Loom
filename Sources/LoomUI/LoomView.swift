@@ -5358,6 +5358,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    public override var mouseDownCanMoveWindow: Bool {
+        guard let window else { return super.mouseDownCanMoveWindow }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return hit(runtime.root, point, isInteractive) == nil && super.mouseDownCanMoveWindow
+    }
+
     public var onKeyboardFocus: ((Bool) -> Void)?
 
     public override func becomeFirstResponder() -> Bool {
