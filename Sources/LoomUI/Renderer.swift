@@ -1173,14 +1173,9 @@ final class Renderer {
             CATransaction.commit()
             self.exit(lifted.layer, kind: lifted.kind, owner: lifted.owner, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(lifted.layer)) ?? [])
         }
-        let afterMotion = rowMotionOrigins.isEmpty && lingeringMotionActive
         for (l, exit) in zip(tops, exits) {
             l.owner = nil
             let masks = retiringMasks.removeValue(forKey: ObjectIdentifier(l)) ?? []
-            if afterMotion, crossfade == nil {
-                Renderer.finishRetirement(l, masks: masks)
-                continue
-            }
             if crossfade == nil, let (kind, owner) = exit {
                 self.exit(l, kind: kind, owner: owner, masks: masks)
                 continue
@@ -2598,12 +2593,6 @@ final class Renderer {
         guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
               list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
         return i < origin.anchor ? origin.above : origin.below
-    }
-
-    private var lingeringMotionActive: Bool {
-        guard !lingeringMotions.isEmpty else { return false }
-        let now = CACurrentMediaTime()
-        return lingeringMotions.values.contains { now < $0.end }
     }
 
     private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
