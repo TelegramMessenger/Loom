@@ -237,6 +237,28 @@ final class VisualDrawingTests: PixelTestCase {
         XCTAssertNil(green.row(85, "R"))
     }
 
+    func testALineDrawsEachRunInItsInkOnOneBaseline() throws {
+        let font = LoomDirectWriteFont.systemFont(ofSize: 40)
+        let line = LoomTextLine(runs: [LoomTextRun(text: "L", style: LoomTextStyle(font: font, ink: .context)), LoomTextRun(text: "L", style: LoomTextStyle(font: font, ink: .color(green)))])
+        let image = try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 200)) { ctx in
+                ctx.setFillColor(self.red)
+                ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+                ctx.textPosition = CGPoint(x: 20, y: 100)
+                line.draw(in: ctx)
+                line.draw(in: ctx)
+            })
+        }
+        let red = try XCTUnwrap(image.row(97, "R")), green = try XCTUnwrap(image.row(97, "G"))
+        XCTAssertLessThan(red.lowerBound, green.lowerBound)
+        XCTAssertLessThan(red.upperBound, green.upperBound)
+        XCTAssertEqual(image.column(red.lowerBound + 2, "R")?.upperBound ?? 0, 99, accuracy: 1)
+        XCTAssertEqual(image.column(green.lowerBound + 2, "G")?.upperBound ?? 0, 99, accuracy: 1)
+        XCTAssertEqual(Double(green.lowerBound - red.lowerBound), Double(line.width) / 2, accuracy: 1, "\(red) \(green) \(line.width)")
+        XCTAssertEqual(image.name(red.lowerBound + Int(line.width.rounded()) + 1, 97), "R")
+        XCTAssertEqual(image.name(green.lowerBound + Int(line.width.rounded()) + 1, 97), "G")
+    }
+
     func testGlyphsAreClipped() throws {
         let line = textLine("L")
         let image = try text(line, at: CGPoint(x: 20, y: 100)) { ctx in
