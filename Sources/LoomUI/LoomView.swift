@@ -4482,7 +4482,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     private func resumeNavigations(_ resumes: [Resume]) {
         for r in resumes {
             let s = r.scroll, l = r.layer
-            let remaining = max(r.navigation.end - l.localTime, 0.15)
+            let remaining = r.navigation.end - l.localTime
             let target = resumeTarget(r)
             guard abs(target - s.scrollOffset.y) > 0.01 else {
                 s.sticksToBottom = r.navigation.bottom || s.scrollOffset.y >= s.maxScrollOffset - 0.5
@@ -4491,10 +4491,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             let old = s.scrollOffset.y
             let scale = max(1, l.contentsScale)
             let p0 = l.content.position.y
-            l.extendTrail(old, target, until: l.localTime + remaining + 0.05)
+            let animates = remaining > 0.001
+            if animates { l.extendTrail(old, target, until: r.navigation.end + 0.05) }
+            resumingNavigation = true
             navigateScroll(s, by: target - old)
+            resumingNavigation = false
             let p1 = (-target * scale).rounded() / scale
-            guard p0 != p1 else { continue }
+            guard animates, p0 != p1 else { continue }
             let a = CABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: CGPoint(x: 0, y: p0 - p1))
             a.toValue = NSValue(point: .zero)
@@ -4502,7 +4505,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             a.duration = remaining
             a.timingFunction = CAMediaTimingFunction(name: .easeOut)
             l.addResidual(a, from: old, to: target)
-            l.navigate(bottom: r.navigation.bottom, target: s.scrollOffset.y, duration: remaining, timing: r.navigation.timing)
+            l.navigation = ScrollLayer.Navigation(bottom: r.navigation.bottom, target: s.scrollOffset.y, end: r.navigation.end, timing: r.navigation.timing)
         }
     }
 
@@ -5031,6 +5034,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public var isApplyingScroll: Bool { applyingScrollDepth > 0 }
     private var applyingScrollDepth = 0
+    private var resumingNavigation = false
     public private(set) var scrollAppliedWithinListWindow = false
 
     func applyScroll(_ e: Element) {
@@ -5057,7 +5061,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             if e.kind == .scroll, !publishedGeometry, scrollWithinListWindow(e) {
                 scrollAppliedWithinListWindow = true
                 if hasTooltips { scrollMotionStep ? deferTooltipSync() : syncTooltips() }
-                if !scrollObservers.isEmpty { notifyScrollObservers(e, runtime: scrollRuntime) }
+                if !scrollObservers.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
                 return
             }
             listScrollWindow = nil
@@ -5163,7 +5167,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if coalescesListScrollUpdates, e.kind == .scroll, listWindowEligible, let window = listScrollOffsets(e) {
             listScrollWindow = (ObjectIdentifier(e), window)
         }
-        if !scrollObservers.isEmpty, e.kind == .scroll || (e.kind == .hscroll && !e.style.pager) { notifyScrollObservers(e, runtime: scrollRuntime) }
+        if !scrollObservers.isEmpty, !resumingNavigation, e.kind == .scroll || (e.kind == .hscroll && !e.style.pager) { notifyScrollObservers(e, runtime: scrollRuntime) }
     }
 
     static let glideRowsPerFrame = 4
