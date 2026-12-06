@@ -100,6 +100,19 @@ A drag past an edge marks the scroll as overscrolled, so the stretched offset su
 - Finding an unrealised row by key evaluates the `for`'s key expression once per item, starting from the last index found.
 - When the held row cannot reach its place because the content above or below is too short, the hold is rebased to where the row ended up, checked once the update has settled.
 
+## Morphing every row in one update
+
+A host that changes the height of every row at once (a compact/expanded switch) keeps one row at a chosen place and animates the rest:
+
+- `anchorNextUpdate(LoomScrollPosition(key:offset:), in: scroll)` holds that row at `offset` below the viewport top for the next update only. Unlike `setScrollPosition`, rows keep their motion: the offset correction becomes a row shift, so every row starts from where it is shown. The hold is released when the update ends.
+- `updateNow(movingRows: duration)` runs that update with an ease-out structural animation of `duration`:
+  - rows that already have layers get the usual additive position and height residuals;
+  - rows created in the update start from where the previous layout placed them (by index, when the row count did not change), so the list stays contiguous while it moves;
+  - rows that were visible before the update stay realised and rendered until the motion ends, so rows sliding out keep their content;
+  - created views appear at their final frames with no appear transition, and hosted views that leave are removed at once; exits declared with `.transition` still run.
+
+A running glide keeps its velocity: the correction shifts its origin like any anchor shift.
+
 ## Row height estimates and hints
 
 A lazy list estimates the height of a row it has not realised from the first row it measured, and corrects the offsets when the row is realised. Until some row is measured or hinted, a realisation round realises only the first row it needs, so a list of tall rows does not realise every row a default height would fit.

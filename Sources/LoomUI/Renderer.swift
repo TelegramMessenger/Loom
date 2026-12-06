@@ -45,6 +45,11 @@ struct LoomListRowCrossfade {
     let scrollShift: CGFloat
 }
 
+struct LoomRowMotionOrigin {
+    let offsets: [CGFloat]
+    let heights: [CGFloat]
+}
+
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -225,6 +230,8 @@ final class Renderer {
     }
     var compensateShifts = false
     var holdsRowPlacement = false
+    var quietAppears = false
+    var rowMotionOrigins: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
     var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
     private var pendingShift: CGFloat = 0
@@ -2159,6 +2166,9 @@ final class Renderer {
             }
             if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
             if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
+            if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
+                addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+            }
             if l.position != center {
                 LoomLayer.geometryGeneration &+= 1
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
@@ -2515,6 +2525,9 @@ final class Renderer {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
         if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
+        if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
+            addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+        }
         if l.position != center {
             l.position = center
             if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
@@ -2545,6 +2558,18 @@ final class Renderer {
         if created && !replaced && !initial && !reattaching && animation > 0 && !Renderer.realizedRow(e) { appear(e, l) }
         if created { bindTheme(l, .flat, keeping: []) }
         clearSubtree(e)
+    }
+
+    private func rowMotionOrigin(_ e: Element, center: CGPoint, size: CGSize) -> (center: CGPoint, size: CGSize)? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
+              list.rowCount == origin.offsets.count, i >= 0, i < origin.offsets.count, i < list.rowOffsets.count, i < list.rowHeightList.count else { return nil }
+        let dy = origin.offsets[i] - list.rowOffsets[i]
+        let height = list.rowHeightList[i]
+        guard row === e || abs(e.frame.height - height) < 0.5 else { return (CGPoint(x: center.x, y: center.y + dy), size) }
+        let dh = origin.heights[i] - height
+        return (CGPoint(x: center.x, y: center.y + dy + dh / 2), CGSize(width: size.width, height: max(0, size.height + dh)))
     }
 
     private func nestedWindowMoves(_ e: Element, _ visible: CGRect?) -> Bool {
@@ -2649,6 +2674,7 @@ final class Renderer {
     }
 
     private func appear(_ e: Element, _ l: LoomLayer) {
+        if quietAppears { return }
         if e.style.transition.isEmpty {
             var parent = e.parent
             while let element = parent {
