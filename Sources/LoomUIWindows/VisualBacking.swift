@@ -12,8 +12,10 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var placed: [LoomVisualBacking] = []
     private var depth: CGFloat = 0
     private var clipped = false
+    private var background: CompositionColorBrush?
+    private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .sublayers]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -38,6 +40,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.masksToBounds) { clip(layer.masksToBounds) }
+        if changes.contains(.look) { paint(layer.backgroundColor) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
     }
 
@@ -59,6 +62,29 @@ final class LoomVisualBacking: LoomLayerBacking {
         guard masks != clipped else { return }
         clipped = masks
         visual.clip = masks ? try! thread.compositor.createInsetClip() : nil
+    }
+
+    private func paint(_ color: LoomCGColor?) {
+        guard let value = color.flatMap(Self.color) else {
+            if background != nil {
+                visual.brush = nil
+                background = nil
+            }
+            return
+        }
+        if let background {
+            background.color = value
+        } else {
+            let brush = try! thread.compositor.createColorBrush(value)!
+            visual.brush = brush
+            background = brush
+        }
+    }
+
+    static func color(_ color: LoomCGColor) -> UWP.Color? {
+        guard let components = color.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components, components.count == 4 else { return nil }
+        func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
+        return UWP.Color(a: byte(components[3]), r: byte(components[0]), g: byte(components[1]), b: byte(components[2]))
     }
 
     private func arrange(_ layer: LoomCoreLayer) {
