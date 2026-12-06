@@ -42,6 +42,20 @@ public struct LoomTextLine {
     }
 
     public init(runs: [LoomTextRun]) {
+        let (layout, length) = Self.layout(runs)
+        self.init(native: try! layout.createLine(0, length)!, source: runs, inks: runs.map(\.style.ink))
+    }
+
+    init(native: TextLine, source: [LoomTextRun], inks: [LoomTextInk]) {
+        self.native = native
+        self.source = source
+        self.inks = inks
+        runs = try! native.runs()
+        glyphs = try! native.glyphs()
+        rightToLeft = native.isRightToLeft
+    }
+
+    static func layout(_ runs: [LoomTextRun]) -> (TextLayout, Int32) {
         let layout = try! FontSystem.createTextLayout(runs.map(\.text).joined())!
         var start: Int32 = 0
         for (tag, run) in runs.enumerated() {
@@ -51,12 +65,7 @@ public struct LoomTextLine {
             try! layout.addSpan(start, length, font.familyName, Float(font.pointSize), font.weight.directWrite, font.isItalic, font.monospacedDigits ? 1 : 0, 0, Int32(tag))
             start += length
         }
-        native = try! layout.createLine(0, start)!
-        self.runs = try! native.runs()
-        glyphs = try! native.glyphs()
-        inks = runs.map(\.style.ink)
-        source = runs
-        rightToLeft = native.isRightToLeft
+        return (layout, start)
     }
 
     public var range: NSRange { NSRange(location: Int(native.start), length: Int(native.length)) }
@@ -97,7 +106,7 @@ public struct LoomTextLine {
         let units = Array(source.map(\.text).joined().utf16)
         var whole = units.count
         while whole > 0, Self.isWhitespace(units, whole - 1) { whole -= 1 }
-        if trimmedWidth <= width { return LoomTextLine(runs: slice(0, whole)) }
+        if trimmedWidth <= width { return LoomTextLine(runs: Self.slice(source, 0, whole)) }
         guard token.width <= width else { return nil }
         let clusters = logicalClusters(count: units.count)
         let budget = width - token.width
@@ -121,19 +130,20 @@ public struct LoomTextLine {
         while prefixEnd > 0, Self.isWhitespace(units, prefixEnd - 1) { prefixEnd -= 1 }
         var suffixStart = tail < clusters.count ? clusters[tail].start : units.count
         while suffixStart < units.count, Self.isWhitespace(units, suffixStart) { suffixStart += 1 }
-        return LoomTextLine(runs: slice(0, prefixEnd) + token.source + slice(suffixStart, units.count))
+        return LoomTextLine(runs: Self.slice(source, 0, prefixEnd) + token.source + Self.slice(source, suffixStart, units.count))
     }
 
     private func logicalClusters(count: Int) -> [(start: Int, end: Int, width: CGFloat)] {
         var widths: [Int: CGFloat] = [:]
+        let first = Int(native.start)
         for g in stride(from: 0, to: glyphs.count, by: 5) {
-            widths[Int(glyphs[g + 3]), default: 0] += CGFloat(glyphs[g + 2])
+            widths[Int(glyphs[g + 3]) - first, default: 0] += CGFloat(glyphs[g + 2])
         }
         let starts = widths.keys.sorted()
         return starts.indices.map { i in (starts[i], i + 1 < starts.count ? starts[i + 1] : count, widths[starts[i]] ?? 0) }
     }
 
-    private func slice(_ lower: Int, _ upper: Int) -> [LoomTextRun] {
+    static func slice(_ source: [LoomTextRun], _ lower: Int, _ upper: Int) -> [LoomTextRun] {
         var result: [LoomTextRun] = []
         var offset = 0
         for run in source {
