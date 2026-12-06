@@ -153,6 +153,82 @@ final class VisualGradientTests: PixelTestCase {
         assertColor(cleared, 70, 70, (0, 255, 0))
     }
 
+    private func conic(_ configure: (LoomCoreGradientLayer) -> Void) -> LoomCoreGradientLayer {
+        gradient {
+            $0.frame = CGRect(x: 20, y: 20, width: 160, height: 80)
+            $0.type = .conic
+            $0.startPoint = CGPoint(x: 0.5, y: 0.5)
+            $0.endPoint = CGPoint(x: 1, y: 0.5)
+            configure($0)
+        }
+    }
+
+    func testAConicGradientTurnsInTheUnitSquare() throws {
+        let image = try render { root in root.addSublayer(conic { _ in }) }
+        assertColor(image, 120, 80, (210, 0, 45))
+        assertColor(image, 100, 90, (191, 1, 63))
+        assertColor(image, 80, 80, (173, 0, 82))
+        assertColor(image, 70, 60, (129, 0, 126))
+        assertColor(image, 80, 40, (83, 0, 172))
+        assertColor(image, 100, 30, (64, 0, 191))
+        assertColor(image, 120, 40, (44, 0, 211))
+        assertColor(image, 160, 95, (220, 0, 36))
+        assertColor(image, 21, 21, (96, 0, 158))
+        assertColor(image, 130, 58, (1, 0, 253), within: 8)
+        assertColor(image, 130, 62, (251, 0, 4), within: 8)
+        XCTAssertEqual(image.name(100, 101), ".")
+        XCTAssertEqual(image.name(181, 60), ".")
+    }
+
+    func testAConicGradientStartsTowardsTheEndPoint() throws {
+        let diagonal = try render { root in root.addSublayer(conic { $0.endPoint = CGPoint(x: 1, y: 1) }) }
+        assertColor(diagonal, 130, 60, (30, 0, 224))
+        assertColor(diagonal, 120, 80, (241, 0, 13))
+        assertColor(diagonal, 21, 21, (128, 0, 127))
+        assertColor(diagonal, 160, 95, (252, 0, 4))
+        let moved = try render { root in
+            root.addSublayer(conic {
+                $0.startPoint = CGPoint(x: 0.25, y: 0.5)
+                $0.endPoint = CGPoint(x: 0.25, y: 0)
+            })
+        }
+        assertColor(moved, 21, 21, (19, 0, 236))
+        assertColor(moved, 80, 40, (236, 0, 19))
+        assertColor(moved, 120, 40, (215, 0, 41))
+        assertColor(moved, 160, 95, (167, 0, 89))
+    }
+
+    func testAConicGradientTakesLocationsAndMoreColours() throws {
+        let located = try render { root in root.addSublayer(conic { $0.locations = [0.25, 0.75] }) }
+        assertColor(located, 120, 80, (255, 0, 0))
+        assertColor(located, 80, 80, (219, 0, 36))
+        assertColor(located, 70, 60, (130, 0, 125))
+        assertColor(located, 80, 40, (38, 0, 217))
+        assertColor(located, 100, 30, (1, 0, 255))
+        let three = try render { root in root.addSublayer(conic { $0.colors = [self.red, self.green, self.blue] }) }
+        assertColor(three, 100, 90, (128, 128, 0))
+        assertColor(three, 70, 60, (3, 252, 0))
+        assertColor(three, 100, 30, (0, 127, 128))
+        assertColor(three, 120, 80, (165, 90, 0))
+    }
+
+    func testAConicGradientRoundsAndTurnsBackIntoAnAxialOne() throws {
+        let rounded = try render { root in root.addSublayer(conic { $0.cornerRadius = 30 }) }
+        XCTAssertEqual(rounded.name(21, 21), ".")
+        assertColor(rounded, 100, 30, (64, 0, 191))
+        let axial = try render({ root in root.addSublayer(conic { _ in }) }, then: { root in
+            LoomTransaction.setDisableActions(true)
+            let layer = root.sublayers![0] as! LoomCoreGradientLayer
+            layer.frame = CGRect(x: 20, y: 20, width: 100, height: 100)
+            layer.type = .axial
+            layer.startPoint = CGPoint(x: 0.5, y: 0)
+            layer.endPoint = CGPoint(x: 0.5, y: 1)
+        })
+        assertColor(axial, 70, 20, (254, 0, 1))
+        assertColor(axial, 70, 70, (126, 0, 128))
+        XCTAssertEqual(axial.name(150, 60), ".")
+    }
+
     func testTheGradientFollowsTheShadowedBody() throws {
         let image = try render { root in
             root.addSublayer(gradient {

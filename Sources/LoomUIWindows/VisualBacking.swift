@@ -23,6 +23,15 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var radialBrush: CompositionRadialGradientBrush?
     private(set) var gradeStops: [CompositionColorGradientStop] = []
     private(set) var gradeModel: [Stop] = []
+    private var gradeInset: CompositionClip?
+    private var stretch: ContainerVisual?
+    private(set) var wheel: SpriteVisual?
+    private(set) var wheelSpan: CGFloat = 0
+    private var wheelCanvas: Canvas?
+    private var wheelStops: [Stop] = []
+    private var wheelPixels = 0
+    private static let wheelDensity: CGFloat = 2
+    private static let wheelLimit = 1024
     private(set) var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
@@ -94,7 +103,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
-        if let gradient = layer as? LoomCoreGradientLayer, changes.contains(.gradient) { grade(gradient) }
+        if let gradient = layer as? LoomCoreGradientLayer, changes.contains(.gradient) || wheel != nil && changes.contains(.geometry) { grade(gradient) }
         if let shape = layer as? LoomCoreShapeLayer, changes.contains(.shape) || drawn != nil && changes.contains(.geometry) { draw(shape) }
         if changes.contains(.contents) || changes.contains(.look) { show(layer) } else if picture != nil, changes.contains(.geometry) { lay(layer) }
         if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
@@ -328,9 +337,13 @@ final class LoomVisualBacking: LoomLayerBacking {
         lay(layer)
     }
 
-    struct Stop {
+    struct Stop: Equatable {
         let offset: Float
         let color: UWP.Color
+
+        static func == (a: Stop, b: Stop) -> Bool {
+            a.offset == b.offset && a.color.a == b.color.a && a.color.r == b.color.r && a.color.g == b.color.g && a.color.b == b.color.b
+        }
     }
 
     private static func stops(_ look: LoomGradientLook) -> [Stop] {
@@ -354,7 +367,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func grade(_ layer: LoomCoreGradientLayer) {
         let look = layer.gradientLook
         let stops = Self.stops(look)
-        guard !stops.isEmpty, look.type == .axial || look.type == .radial else { return ungrade() }
+        guard !stops.isEmpty, look.type == .axial || look.type == .radial || look.type == .conic else { return ungrade() }
         let compositor = thread.compositor
         if grade == nil {
             let sprite = try! compositor.createSpriteVisual()!
@@ -366,8 +379,22 @@ final class LoomVisualBacking: LoomLayerBacking {
             }
             grade = sprite
             outlineObjects += 1
-            clipGrade()
         }
+        if look.type == .conic {
+            if grade!.brush != nil {
+                grade!.brush = nil
+                linearBrush = nil
+                radialBrush = nil
+                gradeStops = []
+                outlineObjects += 1
+            }
+            spin(look, stops, layer.bounds.size)
+            gradeModel = stops
+            clipGrade()
+            return
+        }
+        if stretch != nil { unspin() }
+        clipGrade()
         let brush: CompositionGradientBrush
         if look.type == .radial {
             let radial = radialBrush ?? (try! compositor.createRadialGradientBrush()!)
@@ -408,11 +435,100 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
     }
 
+    private func spin(_ look: LoomGradientLook, _ stops: [Stop], _ size: CGSize) {
+        let compositor = thread.compositor
+        if stretch == nil {
+            let container = try! compositor.createContainerVisual()!
+            let sprite = try! compositor.createSpriteVisual()!
+            try! container.children.insertAtTop(sprite)
+            try! grade!.children.insertAtTop(container)
+            stretch = container
+            wheel = sprite
+            outlineObjects += 1
+        }
+        let start = look.startPoint
+        var reach: CGFloat = 0
+        for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 1)] {
+            reach = max(reach, ((corner.x - start.x) * (corner.x - start.x) + (corner.y - start.y) * (corner.y - start.y)).squareRoot())
+        }
+        let span = 2 * reach
+        let pixels = max(2, min(Self.wheelLimit, Int((span * max(size.width, size.height) * Self.wheelDensity).rounded(.up))))
+        if wheelStops != stops || wheelPixels != pixels {
+            let canvas = wheelCanvas ?? (try! thread.graphics.createCanvas()!)
+            try! canvas.uploadPixels(Self.conic(stops, pixels), Int32(pixels), Int32(pixels), Int32(pixels * 4))
+            if wheelCanvas == nil {
+                let brush = try! compositor.createSurfaceBrush(canvas.surface)!
+                brush.stretch = .fill
+                wheel!.brush = brush
+                wheelCanvas = canvas
+            }
+            wheelStops = stops
+            wheelPixels = pixels
+        }
+        stretch!.scale = Vector3(x: Float(size.width), y: Float(size.height), z: 1)
+        wheelSpan = span
+        wheel!.size = Vector2(x: Float(span), y: Float(span))
+        wheel!.centerPoint = Vector3(x: Float(span / 2), y: Float(span / 2), z: 0)
+        wheel!.offset = Vector3(x: Float(start.x - span / 2), y: Float(start.y - span / 2), z: 0)
+        wheel!.rotationAngle = Float(atan2(look.endPoint.y - start.y, look.endPoint.x - start.x))
+    }
+
+    private func unspin() {
+        guard let stretch, let grade else { return }
+        try! grade.children.remove(stretch)
+        self.stretch = nil
+        wheel = nil
+        wheelCanvas = nil
+        wheelStops = []
+        wheelPixels = 0
+        outlineObjects += 1
+    }
+
+    private static func conic(_ stops: [Stop], _ pixels: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
+        let half = Double(pixels) / 2
+        let turn = 2 * Double.pi
+        for y in 0..<pixels {
+            let dy = Double(y) + 0.5 - half
+            for x in 0..<pixels {
+                var angle = atan2(dy, Double(x) + 0.5 - half)
+                if angle < 0 { angle += turn }
+                let t = Float(angle / turn)
+                var upper = 0
+                while upper < stops.count, stops[upper].offset < t { upper += 1 }
+                let a: UWP.Color, b: UWP.Color, f: Float
+                if upper == 0 {
+                    (a, b, f) = (stops[0].color, stops[0].color, 0)
+                } else if upper == stops.count {
+                    (a, b, f) = (stops[upper - 1].color, stops[upper - 1].color, 0)
+                } else {
+                    let low = stops[upper - 1], high = stops[upper]
+                    let width = high.offset - low.offset
+                    (a, b, f) = (low.color, high.color, width > 0 ? (t - low.offset) / width : 1)
+                }
+                func mix(_ p: UInt8, _ q: UInt8) -> Float { Float(p) + (Float(q) - Float(p)) * f }
+                let alpha = mix(a.a, b.a)
+                let i = (y * pixels + x) * 4
+                bytes[i] = UInt8((mix(a.b, b.b) * alpha / 255).rounded())
+                bytes[i + 1] = UInt8((mix(a.g, b.g) * alpha / 255).rounded())
+                bytes[i + 2] = UInt8((mix(a.r, b.r) * alpha / 255).rounded())
+                bytes[i + 3] = UInt8(alpha.rounded())
+            }
+        }
+        return bytes
+    }
+
     private func ungrade() {
         guard let grade else { return }
         try! content.children.remove(grade)
         self.grade = nil
         gradeClip = nil
+        gradeInset = nil
+        stretch = nil
+        wheel = nil
+        wheelCanvas = nil
+        wheelStops = []
+        wheelPixels = 0
         linearBrush = nil
         radialBrush = nil
         gradeStops = []
@@ -423,13 +539,15 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func clipGrade() {
         guard let grade else { return }
         guard let shape = outlined, shape.rounded else {
-            if gradeClip != nil {
-                grade.clip = nil
+            if gradeClip != nil || (gradeInset != nil) != (stretch != nil) {
+                gradeInset = stretch != nil ? try! thread.compositor.createInsetClip() : nil
+                grade.clip = gradeInset
                 gradeClip = nil
                 outlineObjects += 1
             }
             return
         }
+        gradeInset = nil
         let whole = shape.corners.isSuperset(of: Self.allCorners)
         if gradeClip?.whole != whole {
             let clip = LoomRoundedClip(thread.compositor, whole: whole)

@@ -330,6 +330,13 @@ final class LoomVisualAnimations {
             } else if moves, let radial = backing.radialBrush {
                 wanted.append(("g.EllipseCenter", radial, "EllipseCenter", scratch.fit(points) { "Vector2(\($0[0]), \($0[1]))" }))
                 wanted.append(("g.EllipseRadius", radial, "EllipseRadius", scratch.fit(points) { "Vector2(Abs(\($0[2]) - \($0[0])), Abs(\($0[3]) - \($0[1])))" }))
+            } else if moves, let wheel = backing.wheel {
+                let half = LoomClockTime.number(Double(backing.wheelSpan / 2))
+                wanted.append(("g.RotationAngle", wheel, "RotationAngle", scratch.fit(points) { v in
+                    let dx = "(\(v[2]) - \(v[0]))", dy = "(\(v[3]) - \(v[1]))"
+                    return "(ACos(\(dx) / Max(Sqrt(\(dx) * \(dx) + \(dy) * \(dy)), 0.000001)) * (\(dy) < 0 ? -1 : 1))"
+                }))
+                wanted.append(("g.Offset", wheel, "Offset", scratch.fit(points) { "Vector3(\($0[0]) - \(half), \($0[1]) - \(half), 0)" }))
             }
             for (index, stop) in backing.gradeStops.enumerated() where index < gradient.colors.count {
                 let c = gradient.colors[index]

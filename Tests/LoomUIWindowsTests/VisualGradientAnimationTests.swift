@@ -92,6 +92,30 @@ final class VisualGradientAnimationTests: PixelTestCase {
         }
     }
 
+    func testAConicGradientsStartTurns() throws {
+        let conic: (LoomCoreGradientLayer) -> Void = {
+            $0.type = .conic
+            $0.startPoint = self.point(0.5, 0.5)
+            $0.endPoint = self.point(0.5, 1)
+        }
+        try compare(at: 0.5, model: conic) {
+            $0.add(self.basic("endPoint", self.point(1, 0.5), self.point(0.5, 1)), forKey: "e")
+        }
+        try compare(at: 0.5, model: conic) {
+            $0.add(self.basic("endPoint", self.point(1, 0.5), self.point(0, 0.4)), forKey: "e")
+        }
+    }
+
+    func testAConicGradientsCentreMoves() throws {
+        try compare(at: 0.5, model: {
+            $0.type = .conic
+            $0.startPoint = self.point(0.4, 0.5)
+            $0.endPoint = self.point(1, 0.5)
+        }) {
+            $0.add(self.basic("startPoint", self.point(0.6, 0.5), self.point(0.4, 0.5)), forKey: "s")
+        }
+    }
+
     func testKeyFramesRunThroughEachColour() throws {
         try compare(at: 0.75) {
             let frames = LoomKeyframeAnimation(keyPath: "colors")
