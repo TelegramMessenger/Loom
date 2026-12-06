@@ -158,6 +158,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         let offsets: [CGFloat]
         let heights: [CGFloat]
         let until: CFTimeInterval
+        let rows: [Value: Element]
     }
 
     private func captureRowMotion(duration: Double) -> [RowMotionSnapshot] {
@@ -165,8 +166,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         for fe in runtime.lazyForEaches {
             guard fe.rowCount > 0, fe.offsetsLaidOut, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount,
                   let (scroll, top) = verticalListTop(fe), let layer = scroll.renderObject as? ScrollLayer else { continue }
+            var rows: [Value: Element] = [:]
+            for row in fe.children where row.key != .null {
+                rows[row.key] = row
+            }
             snapshots.append(RowMotionSnapshot(scroll: scroll, list: fe, top: top, offset: scroll.scrollOffset.y, viewport: scroll.frame.height,
-                                               offsets: fe.rowOffsets, heights: fe.rowHeightList, until: layer.localTime + duration))
+                                               offsets: fe.rowOffsets, heights: fe.rowHeightList, until: layer.localTime + duration, rows: rows))
         }
         return snapshots
     }
@@ -187,13 +192,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             guard let i = anchor, i >= 0, i < m.offsets.count else { continue }
             let oldTop = m.top + m.offsets[i] - m.offset
             let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
-            let shrinks = fe.rowHeightList[i] < m.heights[i] - 0.5
-            var above = oldTop - newTop
-            if shrinks {
-                above = min(max(above, s.frame.height + s.scrollOffset.y - s.contentSize.height), s.scrollOffset.y)
+            let above = oldTop - newTop
+            let below = oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
+            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: i, above: above, below: below)
+            if abs(fe.rowHeightList[i] - m.heights[i]) > 0.5, let row = fe.children.first(where: { $0.locals.last?.asInt == i }), let old = m.rows[row.key] {
+                renderer.ghostRow(old, key: row.key)
             }
-            let below = shrinks ? above : oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
-            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: shrinks ? -1 : i, above: above, below: below)
             let y = s.scrollOffset.y
             layer.extendTrail(y + min(0, -above, -below), y + max(0, -above, -below), until: m.until)
         }
@@ -1481,6 +1485,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             renderer.lingeringMotions[list] = LoomRowMotionLinger(origin: origin, start: start, end: start + duration, curve: curve)
         }
         renderer.rowMotionOrigins.removeAll()
+        renderer.dropPendingGhosts()
+        renderer.applyGhostClips(for: duration)
         rowMotion = nil
     }
 

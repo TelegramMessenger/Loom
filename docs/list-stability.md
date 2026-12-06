@@ -108,7 +108,7 @@ A host that changes the height of every row at once (a compact/expanded switch) 
 - `updateNow(movingRows: duration)` runs that update with an ease-out structural animation of `duration`:
   - the anchor row (the held row, or the first row that was visible) morphs from its old frame to its new one;
   - every other row already has its final size and content and moves as part of one of two rigid blocks: rows above the anchor follow the anchor's top, rows below follow its bottom, so the list stays contiguous and no row stretches while it moves;
-  - when the anchor row shrinks, it takes its final height at once with its top where it was and every row moves with it as one block, so the rows below stay glued to its content instead of trailing an emptying box;
+  - when the anchor row's height changes, the renderer keeps a snapshot of its old content (one image of the row, taken before the update) above the new row: both are clipped by the anchor's animated frame, the snapshot fades out and the new content fades in, so the anchor morphs instead of cutting while the rows below stay glued to its animated bottom;
   - rows that the shifted blocks put inside the viewport at the start of the motion are realised for the whole motion, so nothing slides in empty;
   - created views appear at their final frames with no appear transition; rows and views that leave fade out in 0.04 s beneath the live rows and hosted views leave at once; exits declared with `.transition` still run.
 - The host only needs records for the rows that are visible at the start or the end of the motion: with the anchor's old and new frames it knows where each block starts.

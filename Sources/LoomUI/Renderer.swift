@@ -1107,7 +1107,106 @@ final class Renderer {
         return found
     }
 
-    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0) {
+    private var pendingGhosts: [Value: CALayer] = [:]
+    private var ghostClips: [CALayer] = []
+
+    func applyGhostClips(for duration: Double) {
+        let clips = ghostClips.filter { !$0.masksToBounds }
+        ghostClips.removeAll()
+        guard !clips.isEmpty else { return }
+        for l in clips { l.masksToBounds = true }
+        let held = clips.map { GhostClip(layer: $0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            for clip in held { clip.layer?.masksToBounds = false }
+        }
+    }
+
+    private struct GhostClip {
+        weak var layer: CALayer?
+    }
+
+    func ghostRow(_ row: Element, key: Value) {
+        guard key != .null, pendingGhosts[key] == nil else { return }
+        var tops: [LoomLayer] = []
+        func collect(_ x: Element) {
+            if let l = x.renderObject as? LoomLayer, l.superlayer != nil { tops.append(l); return }
+            x.children.forEach(collect)
+        }
+        collect(row)
+        guard tops.count == 1, let top = tops.first, let host = top.superlayer, let ghost = snapshot(top) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.insertSublayer(ghost, above: top)
+        ghost.contentsGravity = ghost.contentsAreFlipped() ? .bottom : .top
+        CATransaction.commit()
+        pendingGhosts[key] = ghost
+        retire(row, ghost: true)
+    }
+
+    private func snapshot(_ l: CALayer) -> CALayer? {
+        let size = l.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let scale = max(1, hostView?.window?.backingScaleFactor ?? 2)
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard width * height <= Renderer.ghostPixelLimit, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        if l.contentsAreFlipped() {
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.scaleBy(x: scale, y: scale)
+        l.render(in: context)
+        guard let image = context.makeImage() else { return nil }
+        let ghost = CALayer()
+        ghost.contents = image
+        ghost.contentsScale = scale
+        ghost.frame = l.frame
+        ghost.zPosition = 1
+        ghost.masksToBounds = true
+        return ghost
+    }
+
+    private static let ghostPixelLimit = 2048 * 2048
+
+    func dropPendingGhosts() {
+        for ghost in pendingGhosts.values { ghost.removeFromSuperlayer() }
+        pendingGhosts.removeAll()
+    }
+
+    private static func ghostFade(from: Float, to: Float, start: Double, end: Double, duration: Double) -> CAAnimation {
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [from, from, to, to]
+        fade.keyTimes = [0, NSNumber(value: start), NSNumber(value: end), 1]
+        fade.duration = duration
+        fade.calculationMode = .linear
+        return fade
+    }
+
+    private func ghostRowKey(_ e: Element) -> Value {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        return row.parent?.isLazy == true ? row.key : .null
+    }
+
+    private func morphGhost(_ ghost: CALayer, into l: CALayer, from: CGPoint, oldSize: CGSize, to center: CGPoint, size: CGSize) {
+        let grows = size.height > oldSize.height
+        if grows { ghostClips.append(l) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.bounds = CGRect(origin: .zero, size: size)
+        ghost.position = center
+        addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
+        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, start: grows ? 0 : 0.45, end: grows ? 0.2 : 1, duration: animation), forKey: "ghostRetire")
+        ghost.opacity = 0
+        l.add(Renderer.ghostFade(from: 0, to: l.opacity, start: grows ? 0.08 : 0.3, end: grows ? 0.4 : 0.75, duration: animation), forKey: "ghostAppear")
+        CATransaction.commit()
+        CATransaction.commit()
+    }
+
+    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: Bool = false) {
         let own = Renderer.ownFade(e)
         let fades = animation > 0 || own != nil
         var tops: [LoomLayer] = []
@@ -1119,7 +1218,7 @@ final class Renderer {
         let exits: [(Substring, Element)?] = tops.map { l in
             Renderer.exitOwner(l.owner, root: e).flatMap { o in Renderer.exitKind(o).map { ($0, o) } }
         }
-        let blurredExits = crossfade == nil && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
+        let blurredExits = crossfade == nil && !ghost && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
         let liftedLayers = Set(blurredExits.map { ObjectIdentifier($0.layer) })
         var retiringMasks: [ObjectIdentifier: RetiringMasks] = [:]
         func unbind(_ x: Element, under parent: ObjectIdentifier? = nil) {
@@ -1161,6 +1260,13 @@ final class Renderer {
             }
         }
         unbind(e)
+        if ghost {
+            for l in tops {
+                l.owner = nil
+                Renderer.finishRetirement(l, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(l)) ?? [])
+            }
+            return
+        }
         for lifted in blurredExits {
             guard let host = lifted.top.superlayer else { continue }
             CATransaction.begin()
@@ -2184,7 +2290,11 @@ final class Renderer {
                 if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
                 if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
                 if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
-                    addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+                    let from = CGPoint(x: origin.center.x, y: origin.center.y + shift)
+                    addResidual(l, from: from, to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+                    if !pendingGhosts.isEmpty, let ghost = pendingGhosts.removeValue(forKey: ghostRowKey(e)) {
+                        morphGhost(ghost, into: l, from: from, oldSize: origin.size, to: center, size: box.size)
+                    }
                 } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
                     addLateResidual(l, dy: late.shift, linger: late.linger)
                 }
@@ -2550,7 +2660,11 @@ final class Renderer {
             if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
             if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
             if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
-                addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+                let from = CGPoint(x: origin.center.x, y: origin.center.y + shift)
+                addResidual(l, from: from, to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+                if !pendingGhosts.isEmpty, let ghost = pendingGhosts.removeValue(forKey: ghostRowKey(e)) {
+                    morphGhost(ghost, into: l, from: from, oldSize: origin.size, to: center, size: frame.size)
+                }
             } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
                 addLateResidual(l, dy: late.shift, linger: late.linger)
             }
