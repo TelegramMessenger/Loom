@@ -17,6 +17,11 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
     private var picture: SpriteVisual?
+    private var grade: SpriteVisual?
+    private var gradeClip: LoomRoundedClip?
+    private(set) var linearBrush: CompositionLinearGradientBrush?
+    private(set) var radialBrush: CompositionRadialGradientBrush?
+    private var gradeStops: [CompositionColorGradientStop] = []
     private(set) var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
@@ -63,7 +68,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .animations]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .gradient, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -88,6 +93,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
+        if let gradient = layer as? LoomCoreGradientLayer, changes.contains(.gradient) { grade(gradient) }
         if let shape = layer as? LoomCoreShapeLayer, changes.contains(.shape) || drawn != nil && changes.contains(.geometry) { draw(shape) }
         if changes.contains(.contents) || changes.contains(.look) { show(layer) } else if picture != nil, changes.contains(.geometry) { lay(layer) }
         if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
@@ -208,6 +214,7 @@ final class LoomVisualBacking: LoomLayerBacking {
             outlineObjects += 1
         }
         fillClip?.place(shape.size, shape.radius, shape.corners)
+        clipGrade()
         let roundedMask = shape.masks && shape.rounded
         if shape.masks != (old?.masks ?? false) || roundedMask != (maskClip != nil) || roundedMask && maskClip?.whole != whole {
             maskClip = roundedMask ? LoomRoundedClip(thread.compositor, whole: whole) : nil
@@ -258,7 +265,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         created.clip = visual.clip
         visual.brush = nil
         visual.clip = nil
-        for child in [fill, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, grade, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
             try! visual.children.remove(child)
             try! created.children.insertAtTop(child)
         }
@@ -282,7 +289,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         visual.clip = body.clip
         body.brush = nil
         body.clip = nil
-        for child in [fill, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, grade, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
             try! body.children.remove(child)
             try! visual.children.insertAtTop(child)
         }
@@ -308,8 +315,8 @@ final class LoomVisualBacking: LoomLayerBacking {
             let brush = try! compositor.createSurfaceBrush(canvas!.surface)!
             brush.stretch = .fill
             sprite.brush = brush
-            if let fill {
-                try! content.children.insertAbove(sprite, fill)
+            if let below = grade ?? fill {
+                try! content.children.insertAbove(sprite, below)
             } else {
                 try! content.children.insertAtBottom(sprite)
             }
@@ -317,6 +324,115 @@ final class LoomVisualBacking: LoomLayerBacking {
             pictureBrush = brush
         }
         lay(layer)
+    }
+
+    private struct Stop {
+        let offset: Float
+        let color: UWP.Color
+    }
+
+    private static func stops(_ look: LoomGradientLook) -> [Stop] {
+        guard let colors = look.colors, !colors.isEmpty else { return [] }
+        if colors.count == 1 { return [Stop(offset: 0, color: UWP.Color(a: 255, r: 0, g: 0, b: 0))] }
+        var stops: [Stop] = []
+        stops.reserveCapacity(colors.count)
+        for (i, item) in colors.enumerated() {
+            guard let value = (item as? LoomCGColor).flatMap(color) else { return [] }
+            let offset: Double
+            if let locations = look.locations {
+                offset = i < locations.count ? locations[i].doubleValue : 1
+            } else {
+                offset = Double(i) / Double(colors.count - 1)
+            }
+            stops.append(Stop(offset: Float(offset), color: value))
+        }
+        return stops
+    }
+
+    private func grade(_ layer: LoomCoreGradientLayer) {
+        let look = layer.gradientLook
+        let stops = Self.stops(look)
+        guard !stops.isEmpty, look.type == .axial || look.type == .radial else { return ungrade() }
+        let compositor = thread.compositor
+        if grade == nil {
+            let sprite = try! compositor.createSpriteVisual()!
+            sprite.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+            if let fill {
+                try! content.children.insertAbove(sprite, fill)
+            } else {
+                try! content.children.insertAtBottom(sprite)
+            }
+            grade = sprite
+            outlineObjects += 1
+            clipGrade()
+        }
+        let brush: CompositionGradientBrush
+        if look.type == .radial {
+            let radial = radialBrush ?? (try! compositor.createRadialGradientBrush()!)
+            radial.ellipseCenter = Vector2(x: Float(look.startPoint.x), y: Float(look.startPoint.y))
+            radial.ellipseRadius = Vector2(x: Float(abs(look.endPoint.x - look.startPoint.x)), y: Float(abs(look.endPoint.y - look.startPoint.y)))
+            brush = radial
+            if radialBrush == nil {
+                radialBrush = radial
+                linearBrush = nil
+                gradeStops = []
+            }
+        } else {
+            let linear = linearBrush ?? (try! compositor.createLinearGradientBrush()!)
+            linear.startPoint = Vector2(x: Float(look.startPoint.x), y: Float(look.startPoint.y))
+            linear.endPoint = Vector2(x: Float(look.endPoint.x), y: Float(look.endPoint.y))
+            brush = linear
+            if linearBrush == nil {
+                linearBrush = linear
+                radialBrush = nil
+                gradeStops = []
+            }
+        }
+        if gradeStops.count == stops.count {
+            for (stop, wanted) in zip(gradeStops, stops) {
+                stop.offset = wanted.offset
+                stop.color = wanted.color
+            }
+        } else {
+            brush.colorStops.clear()
+            gradeStops = stops.map { try! compositor.createColorGradientStop($0.offset, $0.color)! }
+            for stop in gradeStops { brush.colorStops.append(stop) }
+        }
+        if grade!.brush !== brush {
+            grade!.brush = brush
+            outlineObjects += 1
+        }
+    }
+
+    private func ungrade() {
+        guard let grade else { return }
+        try! content.children.remove(grade)
+        self.grade = nil
+        gradeClip = nil
+        linearBrush = nil
+        radialBrush = nil
+        gradeStops = []
+        outlineObjects += 1
+    }
+
+    private func clipGrade() {
+        guard let grade else { return }
+        guard let shape = outlined, shape.rounded else {
+            if gradeClip != nil {
+                grade.clip = nil
+                gradeClip = nil
+                outlineObjects += 1
+            }
+            return
+        }
+        let whole = shape.corners.isSuperset(of: Self.allCorners)
+        if gradeClip?.whole != whole {
+            let clip = LoomRoundedClip(thread.compositor, whole: whole)
+            grade.clip = clip.clip
+            gradeClip = clip
+            outlineObjects += 1
+        }
+        gradeClip!.place(shape.size, shape.radius, shape.corners)
     }
 
     private func lay(_ layer: LoomCoreLayer) {
