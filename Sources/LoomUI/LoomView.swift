@@ -1491,6 +1491,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         rowMotion = nil
     }
 
+    public func updateNow(quietAppears: Bool) {
+        guard quietAppears, committed else {
+            updateNow()
+            return
+        }
+        let wasQuiet = renderer.quietAppears
+        renderer.quietAppears = true
+        updateNow()
+        renderer.quietAppears = wasQuiet
+    }
+
     public func updateNow(preservingScrollOffsetOf scroll: Element) {
         scrollOffsetsToPreserve.insert(ObjectIdentifier(scroll))
         updateNow()
