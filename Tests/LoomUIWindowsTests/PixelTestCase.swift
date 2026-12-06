@@ -43,6 +43,14 @@ class PixelTestCase: XCTestCase {
             Int((pixels[y * 200 + x] >> 16) & 255)
         }
 
+        func green(_ x: Int, _ y: Int) -> Int {
+            Int((pixels[y * 200 + x] >> 8) & 255)
+        }
+
+        func blue(_ x: Int, _ y: Int) -> Int {
+            Int(pixels[y * 200 + x] & 255)
+        }
+
         func name(_ x: Int, _ y: Int) -> Character {
             let p = pixels[y * 200 + x]
             let r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255

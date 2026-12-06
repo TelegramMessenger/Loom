@@ -13,7 +13,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var depth: CGFloat = 0
     private var clipped = false
     private var shown: LoomLayerGeometry?
-    private var background: CompositionColorBrush?
+    private(set) var background: CompositionColorBrush?
     private var animations: LoomVisualAnimations?
     private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
@@ -54,7 +54,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func animate(_ layer: LoomCoreLayer, _ changes: LoomLayerChanges) {
         if animations == nil {
             guard changes.contains(.animations) || changes.contains(.timing), !layer.committedAnimations.isEmpty else { return }
-            animations = LoomVisualAnimations(visual: visual, thread: thread)
+            animations = LoomVisualAnimations(backing: self, thread: thread)
         }
         animations!.update(layer, changes)
         if animations!.isIdle { animations = nil }
