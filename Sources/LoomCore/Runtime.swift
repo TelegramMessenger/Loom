@@ -6099,7 +6099,8 @@ public final class LoomRuntime {
                     middle[key] = bucket
                     kept.append((row, i, j))
                     middleRows[j - p] = row
-                    middleHeights[j - p] = e.rowHeights[i]
+                    let hinted = rowHeightHint != nil && !LazyEdit.same(row.locals[itemSlot], items[j]) ? hintedHeight(e, items[j]) : 0
+                    middleHeights[j - p] = hinted > 0 ? hinted : e.rowHeights[i]
                 }
             }
         }
