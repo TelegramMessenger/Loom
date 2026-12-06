@@ -2380,27 +2380,29 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return found
     }
 
+    static var beep: () -> Void = { NSSound.beep() }
+
     public func shake(id: String, silent: Bool = false) {
         if scheduled { update(force: false) }
         guard let e = textInputElement(id: id) else {
-            shakeElement(id: id)
+            shakeElement(id: id, silent: silent)
             return
         }
         if let input = materializedInput(e) {
             if e.kind == .timePicker, let layer = e.renderObject as? CALayer { LoomView.addShake(to: layer) }
             if silent { input.shake(silent: true) } else { input.shake() }
         } else if !silent {
-            NSSound.beep()
+            LoomView.beep()
         }
     }
 
-    private func shakeElement(id: String) {
-        guard let layer = element(id: id)?.renderObject as? CALayer else {
-            NSSound.beep()
-            return
+    private func shakeElement(id: String, silent: Bool) {
+        if let layer = element(id: id)?.renderObject as? CALayer {
+            LoomView.addShake(to: layer)
         }
-        LoomView.addShake(to: layer)
-        NSSound.beep()
+        if !silent {
+            LoomView.beep()
+        }
     }
 
     public func shakeWhole(id: String) {
