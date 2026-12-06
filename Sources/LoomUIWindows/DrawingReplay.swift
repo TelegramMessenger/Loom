@@ -49,15 +49,26 @@ enum LoomDrawingReplay {
         guard determinant != 0, stroke.width > 0 else { return }
         let cap = stroke.cap.rawValue, join = stroke.join.rawValue
         let miter = Float(stroke.miterLimit)
+        let pattern = dashes(stroke.dashes)
         let turns = abs(t.a - t.d) < 1e-9 && abs(t.b + t.c) < 1e-9
         let mirrors = abs(t.a + t.d) < 1e-9 && abs(t.b - t.c) < 1e-9
         if turns || mirrors {
-            let width = Float(stroke.width * abs(determinant).squareRoot())
-            try! canvas.strokePath(builder(path, flip, thread), color, width, cap, join, miter)
+            let scale = abs(determinant).squareRoot()
+            let width = Float(stroke.width * scale)
+            if pattern.isEmpty {
+                try! canvas.strokePath(builder(path, flip, thread), color, width, cap, join, miter)
+            } else {
+                let phase = Float(phaseInPattern(stroke.dashPhase, pattern) * scale)
+                try! canvas.strokeDashedPath(builder(path, flip, thread), color, width, cap, join, miter, pattern.map { Float($0 * scale) }, phase)
+            }
             return
         }
         let widened = builder(path, t.inverted(), thread)
-        try! widened.widen(Float(stroke.width), cap, join, miter)
+        if pattern.isEmpty {
+            try! widened.widen(Float(stroke.width), cap, join, miter)
+        } else {
+            try! widened.widenDashed(Float(stroke.width), cap, join, miter, pattern.map { Float($0) }, Float(phaseInPattern(stroke.dashPhase, pattern)))
+        }
         let outline = try! thread.graphics.createPathBuilder()!
         let back = t.concatenating(flip)
         let commands = try! widened.commands()
@@ -90,6 +101,17 @@ enum LoomDrawingReplay {
             }
         }
         try! canvas.fillPath(outline, false, color)
+    }
+
+    private static func dashes(_ lengths: [CGFloat]) -> [CGFloat] {
+        guard !lengths.isEmpty, lengths.allSatisfy({ $0 >= 0 }), lengths.contains(where: { $0 > 0 }) else { return [] }
+        return lengths.count % 2 == 0 ? lengths : lengths + lengths
+    }
+
+    private static func phaseInPattern(_ phase: CGFloat, _ pattern: [CGFloat]) -> CGFloat {
+        let total = pattern.reduce(0, +)
+        let wrapped = phase.truncatingRemainder(dividingBy: total)
+        return wrapped < 0 ? wrapped + total : wrapped
     }
 
     private static func clear(_ path: LoomPath, _ flip: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {

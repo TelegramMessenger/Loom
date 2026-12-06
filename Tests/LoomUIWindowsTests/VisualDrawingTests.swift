@@ -107,6 +107,46 @@ final class VisualDrawingTests: PixelTestCase {
         XCTAssertEqual(beveled.name(180, 104), ".")
     }
 
+    private func dashed(_ lengths: [CGFloat], phase: CGFloat = 0, cap: LoomLineCap = .butt, scale: CGFloat = 1) throws -> String {
+        let image = try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 200)) { ctx in
+                ctx.scaleBy(x: scale, y: 1)
+                ctx.setStrokeColor(self.red)
+                ctx.setLineWidth(4)
+                ctx.setLineCap(cap)
+                ctx.setLineDash(phase: phase, lengths: lengths)
+                ctx.move(to: CGPoint(x: 20 / scale, y: 10))
+                ctx.addLine(to: CGPoint(x: 120 / scale, y: 10))
+                ctx.strokePath()
+            })
+        }
+        var runs: [String] = []
+        var start = -1
+        for x in 0...200 {
+            let on = x < 200 && image.name(x, 10) == "R"
+            if on && start < 0 { start = x }
+            if !on && start >= 0 {
+                runs.append("\(start)-\(x - 1)")
+                start = -1
+            }
+        }
+        return runs.joined(separator: " ")
+    }
+
+    func testDashesMatchCoreGraphics() throws {
+        XCTAssertEqual(try dashed([10, 5]), "20-29 35-44 50-59 65-74 80-89 95-104 110-119")
+        XCTAssertEqual(try dashed([10, 5], phase: 3), "20-26 32-41 47-56 62-71 77-86 92-101 107-116")
+        XCTAssertEqual(try dashed([10, 5], phase: -3), "23-32 38-47 53-62 68-77 83-92 98-107 113-119")
+        XCTAssertEqual(try dashed([10]), "20-29 40-49 60-69 80-89 100-109")
+        XCTAssertEqual(try dashed([10], phase: 10), "30-39 50-59 70-79 90-99 110-119")
+        XCTAssertEqual(try dashed([10], phase: 25), "20-24 35-44 55-64 75-84 95-104 115-119")
+        XCTAssertEqual(try dashed([10, 5, 3]), "20-29 35-37 48-52 56-65 71-73 84-88 92-101 107-109")
+        XCTAssertEqual(try dashed([10, 5], cap: .round), "18-31 33-46 48-61 63-76 78-91 93-106 108-121")
+        XCTAssertEqual(try dashed([10, 5], scale: 2), "20-39 50-69 80-99 110-119")
+        XCTAssertEqual(try dashed([0, 0]), "20-119")
+        XCTAssertEqual(try dashed([10, -5]), "20-119")
+    }
+
     func testAClearLeavesTheContentsTransparent() throws {
         let image = try render { root in
             root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 100)) { ctx in
