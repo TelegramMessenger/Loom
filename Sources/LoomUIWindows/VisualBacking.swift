@@ -17,7 +17,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
     private var picture: SpriteVisual?
-    private var drawn: Drawn?
+    private(set) var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
     private var pictured: LoomCoreImage?
@@ -35,7 +35,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var animations: LoomVisualAnimations?
     private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
-    private struct Drawn {
+    struct Drawn {
         let visual: ShapeVisual
         let fill: CompositionSpriteShape
         let stroke: CompositionSpriteShape
@@ -174,6 +174,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     func reshape(_ layer: LoomCoreLayer) {
         outline(layer, force: true)
         shadow(layer)
+        if let shape = layer as? LoomCoreShapeLayer { draw(shape) }
     }
 
     private func outline(_ layer: LoomCoreLayer, force: Bool = false) {
@@ -358,7 +359,10 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func draw(_ layer: LoomCoreShapeLayer) {
         let look = layer.shapeLook
         guard let path = look.path, !path.isEmpty, look.fillColor != nil || look.strokeColor != nil && look.lineWidth > 0 else {
-            if let drawn { try! content.children.remove(drawn.visual) }
+            if let drawn {
+                try! content.children.remove(drawn.visual)
+                outlineObjects += 1
+            }
             drawn = nil
             return
         }
@@ -379,6 +383,7 @@ final class LoomVisualBacking: LoomLayerBacking {
                 try! content.children.insertAtBottom(visual)
             }
             drawn = Drawn(visual: visual, fill: fill, stroke: stroke, fillGeometry: fillGeometry, strokeGeometry: strokeGeometry)
+            outlineObjects += 1
         }
         let evenOdd = look.fillRule == .evenOdd
         if drawn!.path != path || drawn!.evenOdd != evenOdd {
@@ -394,10 +399,12 @@ final class LoomVisualBacking: LoomLayerBacking {
             } else {
                 drawn!.fillBrush = try! compositor.createColorBrush(color)!
                 drawn!.fill.fillBrush = drawn!.fillBrush
+                outlineObjects += 1
             }
         } else if drawn!.fillBrush != nil {
             drawn!.fill.fillBrush = nil
             drawn!.fillBrush = nil
+            outlineObjects += 1
         }
         if let color = look.strokeColor.flatMap(Self.color) {
             if let brush = drawn!.strokeBrush {
@@ -405,10 +412,12 @@ final class LoomVisualBacking: LoomLayerBacking {
             } else {
                 drawn!.strokeBrush = try! compositor.createColorBrush(color)!
                 drawn!.stroke.strokeBrush = drawn!.strokeBrush
+                outlineObjects += 1
             }
         } else if drawn!.strokeBrush != nil {
             drawn!.stroke.strokeBrush = nil
             drawn!.strokeBrush = nil
+            outlineObjects += 1
         }
         let parts = drawn!
         parts.stroke.strokeThickness = Float(look.lineWidth)

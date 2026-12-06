@@ -22,6 +22,41 @@ final class LoomVisualAnimations {
     private var reshapes = false
     private let scratch: LoomExpressionScratch
 
+    private struct ShapeChannels {
+        var strokeStart: LoomAnimatedChannel
+        var strokeEnd: LoomAnimatedChannel
+        var lineWidth: LoomAnimatedChannel
+        var miterLimit: LoomAnimatedChannel
+        var dashPhase: LoomAnimatedChannel
+        var fillModel: LoomColorValue?
+        var fill: [LoomAnimatedChannel]?
+        var strokeModel: LoomColorValue?
+        var stroke: [LoomAnimatedChannel]?
+
+        init(_ layer: LoomCoreShapeLayer) {
+            let look = layer.shapeLook
+            strokeStart = LoomAnimatedChannel(Double(look.strokeStart))
+            strokeEnd = LoomAnimatedChannel(Double(look.strokeEnd))
+            lineWidth = LoomAnimatedChannel(Double(look.lineWidth))
+            miterLimit = LoomAnimatedChannel(Double(look.miterLimit))
+            dashPhase = LoomAnimatedChannel(Double(look.lineDashPhase))
+            fillModel = look.fillColor.flatMap(LoomPresented.color)
+            fill = fillModel.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+            strokeModel = look.strokeColor.flatMap(LoomPresented.color)
+            stroke = strokeModel.map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+        }
+
+        mutating func settle(_ scratch: LoomExpressionScratch) {
+            strokeStart.settle(scratch)
+            strokeEnd.settle(scratch)
+            lineWidth.settle(scratch)
+            miterLimit.settle(scratch)
+            dashPhase.settle(scratch)
+            if fill != nil { for index in fill!.indices { fill![index].settle(scratch) } }
+            if stroke != nil { for index in stroke!.indices { stroke![index].settle(scratch) } }
+        }
+    }
+
     private struct Channels {
         var opacity: LoomAnimatedChannel
         var x: LoomAnimatedChannel
@@ -41,6 +76,7 @@ final class LoomVisualAnimations {
         var shadowOffset: [LoomAnimatedChannel]
         var shadowModel: LoomColorValue?
         var shadowColor: [LoomAnimatedChannel]?
+        var shape: ShapeChannels?
 
         mutating func settle(_ scratch: LoomExpressionScratch) {
             opacity.settle(scratch)
@@ -59,6 +95,7 @@ final class LoomVisualAnimations {
             shadowRadius.settle(scratch)
             for index in shadowOffset.indices { shadowOffset[index].settle(scratch) }
             if shadowColor != nil { for index in shadowColor!.indices { shadowColor![index].settle(scratch) } }
+            shape?.settle(scratch)
         }
     }
 
@@ -76,7 +113,7 @@ final class LoomVisualAnimations {
             || changes.contains(.geometry) && (offsetText != nil || sizeText != nil || originText != nil || transformText != nil || anchorText != nil)
             || changes.contains(.sublayers) && reshapes
             || changes.contains(.look) && colorText != nil
-            || !lookTexts.isEmpty && (changes.contains(.look) || changes.contains(.masksToBounds) || changes.contains(.geometry) || backing.outlineObjects != outlineObjects) else { return }
+            || !lookTexts.isEmpty && (changes.contains(.look) || changes.contains(.shape) || changes.contains(.masksToBounds) || changes.contains(.geometry) || backing.outlineObjects != outlineObjects) else { return }
         rebuild(layer)
     }
 
@@ -102,7 +139,8 @@ final class LoomVisualAnimations {
             shadowRadius: LoomAnimatedChannel(Double(layer.shadowRadius)),
             shadowOffset: [layer.shadowOffset.width, layer.shadowOffset.height].map { LoomAnimatedChannel(Double($0)) },
             shadowModel: layer.shadowColor.flatMap(LoomPresented.color),
-            shadowColor: layer.shadowColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) }
+            shadowColor: layer.shadowColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
+            shape: (layer as? LoomCoreShapeLayer).map(ShapeChannels.init)
         )
         let previous = used
         used = []
@@ -230,6 +268,21 @@ final class LoomVisualAnimations {
                 let m = shade.margins
                 let (dx, dy) = (LoomClockTime.number(Double(m.left + m.right)), LoomClockTime.number(Double(m.top + m.bottom)))
                 wanted.append(("s.SourceSize", shade.surface, "SourceSize", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }))
+            }
+        }
+        if let shape = channels.shape, let drawn = backing.drawn {
+            func scalar(_ key: String, _ channel: LoomAnimatedChannel, _ target: CompositionObject, _ property: String, _ build: @escaping (String) -> String) {
+                guard channel.animated else { return }
+                wanted.append((key, target, property, scratch.fit([(channel.text, .scalar)]) { build($0[0]) }))
+            }
+            scalar("p.TrimStart", shape.strokeStart, drawn.strokeGeometry, "TrimStart") { "Clamp(\($0), 0, 1)" }
+            scalar("p.TrimEnd", shape.strokeEnd, drawn.strokeGeometry, "TrimEnd") { "Clamp(\($0), 0, 1)" }
+            scalar("p.StrokeThickness", shape.lineWidth, drawn.stroke, "StrokeThickness") { "Max(\($0), 0)" }
+            scalar("p.StrokeMiterLimit", shape.miterLimit, drawn.stroke, "StrokeMiterLimit") { "Max(\($0), 1)" }
+            scalar("p.StrokeDashOffset", shape.dashPhase, drawn.stroke, "StrokeDashOffset") { $0 }
+            for (key, brush, color) in [("p.Fill", drawn.fillBrush, shape.fill), ("p.Stroke", drawn.strokeBrush, shape.stroke)] {
+                guard let brush, let c = color, c.contains(where: \.animated) else { continue }
+                wanted.append((key, brush, "Color", scratch.fit(c.map { ($0.text, .scalar) }) { "ColorRGB(\(Self.byte($0[3])), \(Self.byte($0[0])), \(Self.byte($0[1])), \(Self.byte($0[2])))" }))
             }
         }
         var texts: [String: String] = [:]
@@ -384,6 +437,28 @@ final class LoomVisualAnimations {
             let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
             guard let driver = drive(property, leaf.model, values, time) else { return }
             for index in 0..<4 { channels.borderColor![index].apply(driver, leaf, index, values) }
+        case "strokeStart", "strokeEnd", "lineWidth", "miterLimit", "lineDashPhase":
+            guard channels.shape != nil else { return }
+            switch path {
+            case "strokeStart": scalar(property, time, &channels.shape!.strokeStart, component: false)
+            case "strokeEnd": scalar(property, time, &channels.shape!.strokeEnd, component: false)
+            case "lineWidth": scalar(property, time, &channels.shape!.lineWidth, component: false)
+            case "miterLimit": scalar(property, time, &channels.shape!.miterLimit, component: false)
+            default: scalar(property, time, &channels.shape!.dashPhase, component: false)
+            }
+        case "fillColor", "strokeColor":
+            let fill = path == "fillColor"
+            guard let shape = channels.shape, let model = fill ? shape.fillModel : shape.strokeModel, (fill ? shape.fill : shape.stroke) != nil,
+                  let leaf = LoomPresented.leaf(property, running: model, decode: LoomPresented.color) else { return }
+            let values = leaf.model.values.map { [$0.red, $0.green, $0.blue, $0.alpha] }
+            guard let driver = drive(property, leaf.model, values, time) else { return }
+            for index in 0..<4 {
+                if fill {
+                    channels.shape!.fill![index].apply(driver, leaf, index, values)
+                } else {
+                    channels.shape!.stroke![index].apply(driver, leaf, index, values)
+                }
+            }
         default:
             break
         }
