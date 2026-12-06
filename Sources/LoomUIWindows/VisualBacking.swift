@@ -14,9 +14,10 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var clipped = false
     private var shown: LoomLayerGeometry?
     private var background: CompositionColorBrush?
+    private var animations: LoomVisualAnimations?
     private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -43,6 +44,24 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.masksToBounds) { clip(layer.masksToBounds) }
         if changes.contains(.look) { paint(layer.backgroundColor) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
+        animate(layer, changes)
+        if changes.contains(.timing) {
+            for sublayer in layer.sublayers ?? [] { (sublayer.backing as? LoomVisualBacking)?.retime(sublayer) }
+        }
+    }
+
+    private func animate(_ layer: LoomCoreLayer, _ changes: LoomLayerChanges) {
+        if animations == nil {
+            guard changes.contains(.animations) || changes.contains(.timing), !layer.committedAnimations.isEmpty else { return }
+            animations = LoomVisualAnimations(visual: visual, thread: thread)
+        }
+        animations!.update(layer, changes)
+        if animations!.isIdle { animations = nil }
+    }
+
+    private func retime(_ layer: LoomCoreLayer) {
+        animate(layer, .timing)
+        for sublayer in layer.sublayers ?? [] { (sublayer.backing as? LoomVisualBacking)?.retime(sublayer) }
     }
 
     private func place(_ layer: LoomCoreLayer) {

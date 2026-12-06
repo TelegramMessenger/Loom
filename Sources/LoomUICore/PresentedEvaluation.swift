@@ -193,6 +193,18 @@ package enum LoomPresented {
         return m
     }
 
+    package struct Leaf<V: LoomAnimatable> {
+        package let model: LoomAnimationModel<V>
+        package let runningFrom: Bool
+        package let runningTo: Bool
+    }
+
+    package static func leaf<V: LoomAnimatable>(_ a: LoomCAPropertyAnimation, running: V, decode: (Any?) -> V?) -> Leaf<V>? {
+        let basic = a as? LoomCABasicAnimation
+        guard let model = built(a, running: running, decode: decode) else { return nil }
+        return Leaf(model: model, runningFrom: basic != nil && basic?.fromValue == nil, runningTo: basic != nil && basic?.toValue == nil)
+    }
+
     package static func timing(_ a: LoomCAAnimation) -> LoomMediaTiming {
         var t = LoomMediaTiming(begin: a.beginTime, duration: a.duration == 0 ? 0.25 : a.duration)
         t.speed = Double(a.speed)

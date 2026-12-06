@@ -206,6 +206,10 @@ package struct LoomMediaTiming: Hashable {
             clamped = active
             atEnd = true
         }
+        return cycled(clamped, atEnd: atEnd)
+    }
+
+    package func cycled(_ clamped: Double, atEnd: Bool) -> Double {
         let cycle = autoreverses ? 2 * duration : duration
         var local = (clamped + timeOffset).truncatingRemainder(dividingBy: cycle)
         if local < 0 { local += cycle }
