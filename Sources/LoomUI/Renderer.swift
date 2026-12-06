@@ -53,6 +53,13 @@ struct LoomRowMotionOrigin {
     let below: CGFloat
 }
 
+struct LoomRowMotionLinger {
+    let origin: LoomRowMotionOrigin
+    let start: CFTimeInterval
+    let end: CFTimeInterval
+    let curve: LoomCurve
+}
+
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -236,6 +243,7 @@ final class Renderer {
     var quietAppears = false
     static let quietRetire: Double = 0.04
     var rowMotionOrigins: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
+    var lingeringMotions: [ObjectIdentifier: LoomRowMotionLinger] = [:]
     var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
     private var pendingShift: CGFloat = 0
@@ -2176,6 +2184,8 @@ final class Renderer {
                 if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
                 if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
                     addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+                } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
+                    addLateResidual(l, dy: late.shift, linger: late.linger)
                 }
             }
             if l.position != center {
@@ -2539,6 +2549,8 @@ final class Renderer {
             if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
             if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
                 addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+            } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
+                addLateResidual(l, dy: late.shift, linger: late.linger)
             }
         }
         if l.position != center {
@@ -2579,6 +2591,22 @@ final class Renderer {
         guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
               list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
         return i < origin.anchor ? origin.above : origin.below
+    }
+
+    private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let linger = lingeringMotions[ObjectIdentifier(list)], CACurrentMediaTime() < linger.end,
+              let i = row.locals.last?.asInt, list.rowCount == linger.origin.offsets.count, i != linger.origin.anchor else { return nil }
+        return (i < linger.origin.anchor ? linger.origin.above : linger.origin.below, linger)
+    }
+
+    private func addLateResidual(_ l: CALayer, dy: CGFloat, linger: LoomRowMotionLinger) {
+        guard abs(dy) > 0.001 else { return }
+        let animation = linger.curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: dy)), to: NSValue(point: .zero), additive: true)
+        animation.beginTime = l.convertTime(linger.start, from: nil)
+        slideSerial &+= 1
+        l.add(animation, forKey: Renderer.residualPrefix + String(slideSerial))
     }
 
     private func rowMotionOrigin(_ e: Element, center: CGPoint, size: CGSize) -> (center: CGPoint, size: CGSize)? {

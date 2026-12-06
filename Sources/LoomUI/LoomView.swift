@@ -188,7 +188,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             let oldTop = m.top + m.offsets[i] - m.offset
             let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
             let shrinks = fe.rowHeightList[i] < m.heights[i] - 0.5
-            let above = oldTop - newTop
+            var above = oldTop - newTop
+            if shrinks {
+                above = min(max(above, s.frame.height + s.scrollOffset.y - s.contentSize.height), s.scrollOffset.y)
+            }
             let below = shrinks ? above : oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
             blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: shrinks ? -1 : i, above: above, below: below)
             let y = s.scrollOffset.y
@@ -1467,9 +1470,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             return
         }
         rowMotion = duration
+        renderer.lingeringMotions.removeAll()
         renderer.quietAppears = true
         update(force: false, animation: duration, curve: nil)
         renderer.quietAppears = false
+        let start = CACurrentMediaTime()
+        let curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
+        for (list, origin) in renderer.rowMotionOrigins {
+            renderer.lingeringMotions[list] = LoomRowMotionLinger(origin: origin, start: start, end: start + duration, curve: curve)
+        }
         renderer.rowMotionOrigins.removeAll()
         rowMotion = nil
     }
