@@ -50,9 +50,9 @@ public final class LoomDirectWriteFont: Hashable {
         self.face = face
     }
 
-    private convenience init(family: String, size: CGFloat, weight: Weight, monospacedDigits: Bool = false) {
-        let face = try! FontSystem.createFontFace(family, weight.directWrite, false)!
-        self.init(family: family, size: size, weight: weight, italic: false, monospacedDigits: monospacedDigits, face: face)
+    private convenience init(family: String, size: CGFloat, weight: Weight, italic: Bool = false, monospacedDigits: Bool = false) {
+        let face = try! FontSystem.createFontFace(family, weight.directWrite, italic)!
+        self.init(family: family, size: size, weight: weight, italic: italic, monospacedDigits: monospacedDigits, face: face)
     }
 
     public convenience init?(name: String, size: CGFloat) {
@@ -74,6 +74,21 @@ public final class LoomDirectWriteFont: Hashable {
 
     public static func monospacedSystemFont(ofSize size: CGFloat, weight: Weight) -> LoomDirectWriteFont {
         LoomDirectWriteFont(family: "Consolas", size: size, weight: weight)
+    }
+
+    public func withItalic() -> LoomDirectWriteFont {
+        LoomDirectWriteFont(family: familyName, size: pointSize, weight: weight, italic: true, monospacedDigits: monospacedDigits)
+    }
+
+    public func withDesign(_ design: String) -> LoomDirectWriteFont? {
+        let family: String
+        switch design {
+        case "monospaced": family = "Consolas"
+        case "serif": family = "Cambria"
+        default: return nil
+        }
+        let font = LoomDirectWriteFont(family: family, size: pointSize, weight: weight, italic: isItalic, monospacedDigits: monospacedDigits)
+        return font.face.exists ? font : nil
     }
 
     public var ascent: CGFloat { metric(0) }

@@ -27,6 +27,28 @@ final class TextLineTests: XCTestCase {
         XCTAssertNotEqual(LoomDirectWriteFont.monospacedDigitSystemFont(ofSize: 20, weight: .regular), font)
     }
 
+    func testItalicAndDesignVariantsKeepTheSizeAndWeight() {
+        let bold = LoomDirectWriteFont.systemFont(ofSize: 20, weight: .bold)
+        let italic = bold.withItalic()
+        XCTAssertTrue(italic.isItalic)
+        XCTAssertEqual(italic.familyName, "Segoe UI")
+        XCTAssertEqual(italic.pointSize, 20)
+        XCTAssertEqual(italic.weight, .bold)
+        XCTAssertNotEqual(italic, bold)
+        XCTAssertNotEqual(line("abcdefghij", italic).width, line("abcdefghij", bold).width, "the layout takes the italic face")
+        let mono = italic.withDesign("monospaced")
+        XCTAssertEqual(mono?.familyName, "Consolas")
+        XCTAssertEqual(mono?.weight, .bold)
+        XCTAssertEqual(mono?.isItalic, true)
+        XCTAssertEqual(mono?.pointSize, 20)
+        if let mono {
+            XCTAssertEqual(line("iiii", mono).width, line("MMMM", mono).width, accuracy: 0.001)
+        }
+        XCTAssertEqual(font.withDesign("serif")?.familyName, "Cambria")
+        XCTAssertNil(font.withDesign("rounded"))
+        XCTAssertNil(font.withDesign("default"))
+    }
+
     func testFontMetricsScaleWithTheSize() {
         let big = LoomDirectWriteFont.systemFont(ofSize: 40)
         XCTAssertGreaterThan(font.ascent, font.capHeight)
