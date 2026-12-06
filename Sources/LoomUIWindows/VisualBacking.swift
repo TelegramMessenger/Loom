@@ -17,6 +17,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
     private var picture: SpriteVisual?
+    private var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
     private var pictured: LoomCoreImage?
@@ -34,6 +35,16 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var animations: LoomVisualAnimations?
     private static let sRGB = LoomColorSpace(name: LoomColorSpace.sRGB)!
 
+    private struct Drawn {
+        let visual: ShapeVisual
+        let fill: CompositionSpriteShape
+        let stroke: CompositionSpriteShape
+        let fillGeometry: CompositionPathGeometry
+        let strokeGeometry: CompositionPathGeometry
+        var path: LoomCGPath?
+        var evenOdd = false
+    }
+
     private struct Outline: Equatable {
         var size: CGSize
         var radius: CGFloat
@@ -50,7 +61,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .animations]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -75,6 +86,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
+        if let shape = layer as? LoomCoreShapeLayer, changes.contains(.shape) || drawn != nil && changes.contains(.geometry) { draw(shape) }
         if changes.contains(.contents) || changes.contains(.look) { show(layer) } else if picture != nil, changes.contains(.geometry) { lay(layer) }
         if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
         if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
@@ -243,7 +255,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         created.clip = visual.clip
         visual.brush = nil
         visual.clip = nil
-        for child in [fill, picture, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
             try! visual.children.remove(child)
             try! created.children.insertAtTop(child)
         }
@@ -267,7 +279,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         visual.clip = body.clip
         body.brush = nil
         body.clip = nil
-        for child in [fill, picture, container, edge].compactMap({ $0 as Visual? }) {
+        for child in [fill, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
             try! body.children.remove(child)
             try! visual.children.insertAtTop(child)
         }
@@ -339,6 +351,79 @@ final class LoomVisualBacking: LoomLayerBacking {
         default: down = 0.5
         }
         picture.offset = Vector3(x: Float((bounds.width - size.width) * across), y: Float((bounds.height - size.height) * down), z: 0)
+    }
+
+    private func draw(_ layer: LoomCoreShapeLayer) {
+        let look = layer.shapeLook
+        guard let path = look.path, !path.isEmpty, look.fillColor != nil || look.strokeColor != nil && look.lineWidth > 0 else {
+            if let drawn { try! content.children.remove(drawn.visual) }
+            drawn = nil
+            return
+        }
+        let compositor = thread.compositor
+        if drawn == nil {
+            let visual = try! compositor.createShapeVisual()!
+            let fill = try! compositor.createSpriteShape()!
+            let stroke = try! compositor.createSpriteShape()!
+            let fillGeometry = try! compositor.createPathGeometry()!
+            let strokeGeometry = try! compositor.createPathGeometry()!
+            fill.geometry = fillGeometry
+            stroke.geometry = strokeGeometry
+            visual.shapes.append(fill)
+            visual.shapes.append(stroke)
+            if let below = picture ?? self.fill {
+                try! content.children.insertAbove(visual, below)
+            } else {
+                try! content.children.insertAtBottom(visual)
+            }
+            drawn = Drawn(visual: visual, fill: fill, stroke: stroke, fillGeometry: fillGeometry, strokeGeometry: strokeGeometry)
+        }
+        let evenOdd = look.fillRule == .evenOdd
+        if drawn!.path != path || drawn!.evenOdd != evenOdd {
+            let built = Self.compositionPath(path, evenOdd: evenOdd, thread)
+            drawn!.fillGeometry.path = built
+            drawn!.strokeGeometry.path = built
+            drawn!.path = path
+            drawn!.evenOdd = evenOdd
+        }
+        let parts = drawn!
+        parts.fill.fillBrush = look.fillColor.flatMap(Self.color).map { try! compositor.createColorBrush($0)! }
+        parts.stroke.strokeBrush = look.strokeColor.flatMap(Self.color).map { try! compositor.createColorBrush($0)! }
+        parts.stroke.strokeThickness = Float(look.lineWidth)
+        parts.stroke.strokeMiterLimit = Float(max(look.miterLimit, 1))
+        let cap: CompositionStrokeCap = look.lineCap == .round ? .round : look.lineCap == .square ? .square : .flat
+        parts.stroke.strokeStartCap = cap
+        parts.stroke.strokeEndCap = cap
+        parts.stroke.strokeDashCap = cap
+        parts.stroke.strokeLineJoin = look.lineJoin == .round ? .round : look.lineJoin == .bevel ? .bevel : .miterOrBevel
+        let dashes = parts.stroke.strokeDashArray!
+        dashes.clear()
+        for dash in look.lineDashPattern ?? [] { dashes.append(Float(dash.doubleValue)) }
+        parts.stroke.strokeDashOffset = Float(look.lineDashPhase)
+        parts.strokeGeometry.trimStart = Float(min(max(look.strokeStart, 0), 1))
+        parts.strokeGeometry.trimEnd = Float(min(max(look.strokeEnd, 0), 1))
+        let box = path.boundingBoxOfPath
+        let margin = look.strokeColor == nil ? 1 : (look.lineWidth / 2) * max(look.miterLimit, 1.5) + 1
+        let reach = box.insetBy(dx: -margin, dy: -margin).integral
+        parts.visual.offset = Vector3(x: Float(reach.minX), y: Float(reach.minY), z: 0)
+        parts.visual.size = Vector2(x: Float(reach.width), y: Float(reach.height))
+        parts.fill.offset = Vector2(x: Float(-reach.minX), y: Float(-reach.minY))
+        parts.stroke.offset = parts.fill.offset
+    }
+
+    static func compositionPath(_ path: LoomCGPath, evenOdd: Bool, _ thread: LoomCompositionThread) -> CompositionPath {
+        let builder = try! thread.graphics.createPathBuilder()!
+        path.forEachElement { element in
+            let p = element.points
+            switch element.type {
+            case .moveToPoint: try! builder.moveTo(Float(p[0].x), Float(p[0].y))
+            case .addLineToPoint: try! builder.lineTo(Float(p[0].x), Float(p[0].y))
+            case .addQuadCurveToPoint: try! builder.quadTo(Float(p[0].x), Float(p[0].y), Float(p[1].x), Float(p[1].y))
+            case .addCurveToPoint: try! builder.cubicTo(Float(p[0].x), Float(p[0].y), Float(p[1].x), Float(p[1].y), Float(p[2].x), Float(p[2].y))
+            case .closeSubpath: try! builder.close()
+            }
+        }
+        return try! builder.build(evenOdd)!
     }
 
     private func unshow() {
@@ -625,18 +710,7 @@ final class LoomShade {
             outline = (holder, visual, shape)
             surface.sourceVisual = holder
         }
-        let builder = try! thread.graphics.createPathBuilder()!
-        next.forEachElement { element in
-            let p = element.points.map { (Float($0.x), Float($0.y)) }
-            switch element.type {
-            case .moveToPoint: try! builder.moveTo(p[0].0, p[0].1)
-            case .addLineToPoint: try! builder.lineTo(p[0].0, p[0].1)
-            case .addQuadCurveToPoint: try! builder.quadTo(p[0].0, p[0].1, p[1].0, p[1].1)
-            case .addCurveToPoint: try! builder.cubicTo(p[0].0, p[0].1, p[1].0, p[1].1, p[2].0, p[2].1)
-            case .closeSubpath: try! builder.close()
-            }
-        }
-        outline!.shape.geometry = try! compositor.createPathGeometry(builder.build(false))
+        outline!.shape.geometry = try! compositor.createPathGeometry(LoomVisualBacking.compositionPath(next, evenOdd: false, thread))
         return true
     }
 
