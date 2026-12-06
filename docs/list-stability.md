@@ -106,10 +106,11 @@ A host that changes the height of every row at once (a compact/expanded switch) 
 
 - `anchorNextUpdate(LoomScrollPosition(key:offset:), in: scroll)` holds that row at `offset` below the viewport top for the next update only. Unlike `setScrollPosition`, rows keep their motion: the offset correction becomes a row shift, so every row starts from where it is shown. The hold is released when the update ends.
 - `updateNow(movingRows: duration)` runs that update with an ease-out structural animation of `duration`:
-  - rows that already have layers get the usual additive position and height residuals;
-  - rows created in the update start from where the previous layout placed them (by index, when the row count did not change), so the list stays contiguous while it moves;
-  - rows that were visible before the update stay realised and rendered until the motion ends, so rows sliding out keep their content;
-  - created views appear at their final frames with no appear transition, and hosted views that leave are removed at once; exits declared with `.transition` still run.
+  - the anchor row (the held row, or the first row that was visible) morphs from its old frame to its new one;
+  - every other row already has its final size and content and moves as part of one of two rigid blocks: rows above the anchor follow the anchor's top, rows below follow its bottom, so the list stays contiguous and no row stretches while it moves;
+  - rows that the shifted blocks put inside the viewport at the start of the motion are realised for the whole motion, so nothing slides in empty;
+  - created views appear at their final frames with no appear transition; rows and views that leave fade out in 0.04 s beneath the live rows and hosted views leave at once; exits declared with `.transition` still run.
+- The host only needs records for the rows that are visible at the start or the end of the motion: with the anchor's old and new frames it knows where each block starts.
 
 A running glide keeps its velocity: the correction shifts its origin like any anchor shift.
 

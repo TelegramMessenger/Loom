@@ -171,22 +171,29 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return snapshots
     }
 
-    private func extendRowMotionTrails(_ snapshots: [RowMotionSnapshot]) {
+    private func rowMotionBlocks(_ snapshots: [RowMotionSnapshot]) -> [ObjectIdentifier: LoomRowMotionOrigin] {
+        var blocks: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
         for m in snapshots {
-            let fe = m.list
-            guard let layer = m.scroll.renderObject as? ScrollLayer, fe.rowCount == m.offsets.count, fe.rowOffsets.count == m.offsets.count, fe.rowHeightList.count == m.offsets.count else { continue }
-            let lo = m.offset - m.top, hi = lo + m.viewport
-            var first: Int?
-            var last = -1
-            for i in m.offsets.indices where m.offsets[i] < hi && m.offsets[i] + m.heights[i] > lo {
-                if first == nil { first = i }
-                last = i
+            let fe = m.list, s = m.scroll
+            guard let layer = s.renderObject as? ScrollLayer, fe.rowCount == m.offsets.count, fe.rowOffsets.count == m.offsets.count, fe.rowHeightList.count == m.offsets.count else { continue }
+            var anchor: Int?
+            if let held = heldScrolls[ObjectIdentifier(s)], held.movesRows {
+                anchor = held.index ?? runtime.lazyIndex(of: held.position.key, in: fe, hint: nil)
             }
-            guard let first else { continue }
-            let from = m.top + fe.rowOffsets[first]
-            let to = m.top + fe.rowOffsets[last] + fe.rowHeightList[last] - m.scroll.frame.height
-            layer.extendTrail(from, max(from, to), until: m.until)
+            if anchor == nil {
+                let lo = m.offset - m.top
+                anchor = m.offsets.indices.first { m.offsets[$0] + m.heights[$0] > lo }
+            }
+            guard let i = anchor, i >= 0, i < m.offsets.count else { continue }
+            let oldTop = m.top + m.offsets[i] - m.offset
+            let newTop = m.top + fe.rowOffsets[i] - s.scrollOffset.y
+            let above = oldTop - newTop
+            let below = oldTop + m.heights[i] - newTop - fe.rowHeightList[i]
+            blocks[ObjectIdentifier(fe)] = LoomRowMotionOrigin(offsets: m.offsets, heights: m.heights, anchor: i, above: above, below: below)
+            let y = s.scrollOffset.y
+            layer.extendTrail(y + min(0, -above, -below), y + max(0, -above, -below), until: m.until)
         }
+        return blocks
     }
 
     private struct HeldScroll {
@@ -1559,14 +1566,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             layoutShapingInParallel(CGSize(width: size.width, height: size.height))
             applyPins(pins, keep: true, excluding: movedRows)
             applyHeldPosition()
-            if !motion.isEmpty { extendRowMotionTrails(motion) }
+            if !motion.isEmpty { renderer.rowMotionOrigins = rowMotionBlocks(motion) }
             removed += settleLazyRows(excludingAnchors: preservedOffsets)
             settleAnchors.removeAll()
             runtime.endInsertions()
             if heldPosition != nil { rebaseHeldPosition() }
             if !heldScrolls.isEmpty { rebaseHeldScrolls() }
         }
-        if !motion.isEmpty { renderer.rowMotionOrigins = Dictionary(motion.map { (ObjectIdentifier($0.list), LoomRowMotionOrigin(offsets: $0.offsets, heights: $0.heights)) }, uniquingKeysWith: { first, _ in first }) }
         runtime.mergeLazyRowRemovals(into: &removed)
         if runtime.hasGeometryBindings {
             var passes = 0

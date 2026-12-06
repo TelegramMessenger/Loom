@@ -48,6 +48,9 @@ struct LoomListRowCrossfade {
 struct LoomRowMotionOrigin {
     let offsets: [CGFloat]
     let heights: [CGFloat]
+    let anchor: Int
+    let above: CGFloat
+    let below: CGFloat
 }
 
 final class Renderer {
@@ -231,6 +234,7 @@ final class Renderer {
     var compensateShifts = false
     var holdsRowPlacement = false
     var quietAppears = false
+    static let quietRetire: Double = 0.04
     var rowMotionOrigins: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
     var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
@@ -1182,7 +1186,8 @@ final class Renderer {
                 let linear = CABasicAnimation(keyPath: "opacity")
                 linear.fromValue = l.opacity
                 linear.toValue = 0
-                linear.duration = animation
+                linear.duration = quietAppears ? min(animation, Renderer.quietRetire) : animation
+                if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
             CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
@@ -2164,10 +2169,14 @@ final class Renderer {
                 l.position = CGPoint(x: l.position.x, y: l.position.y + shift)
                 CATransaction.commit()
             }
-            if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
-            if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
-            if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
-                addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+            if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
+                addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: box.size, newSize: box.size, curve: structuralCurve)
+            } else {
+                if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
+                if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
+                if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
+                    addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+                }
             }
             if l.position != center {
                 LoomLayer.geometryGeneration &+= 1
@@ -2523,10 +2532,14 @@ final class Renderer {
         let sizeChanged = oldSize != frame.size
         if sizeChanged { l.bounds = CGRect(origin: .zero, size: frame.size) }
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
-        if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
-        if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
-            addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+        if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
+            addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: frame.size, newSize: frame.size, curve: structuralCurve)
+        } else {
+            if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
+            if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
+            if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
+                addResidual(l, from: CGPoint(x: origin.center.x, y: origin.center.y + shift), to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+            }
         }
         if l.position != center {
             l.position = center
@@ -2558,6 +2571,14 @@ final class Renderer {
         if created && !replaced && !initial && !reattaching && animation > 0 && !Renderer.realizedRow(e) { appear(e, l) }
         if created { bindTheme(l, .flat, keeping: []) }
         clearSubtree(e)
+    }
+
+    private func rowBlockShift(_ e: Element) -> CGFloat? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
+              list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
+        return i < origin.anchor ? origin.above : origin.below
     }
 
     private func rowMotionOrigin(_ e: Element, center: CGPoint, size: CGSize) -> (center: CGPoint, size: CGSize)? {
