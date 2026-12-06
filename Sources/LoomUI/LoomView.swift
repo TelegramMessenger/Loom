@@ -216,6 +216,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
     public var routesKeys = false
+    public var routesShortcutKeys = false
     var geometryGeneration = -1
     var storedPacesHostedStartsWhileScrolling = false
     public var pacesHostedStartsWhileScrolling: Bool {
@@ -848,9 +849,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     @discardableResult
-    public func handle(_ name: String, _ arguments: [Value] = []) -> Bool {
+    public func handle(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
         handling += 1
-        let handled = runtime.handle(name, arguments)
+        let handled = runtime.handle(name, arguments, directInput: directInput)
         handling -= 1
         if handled { updateNow() }
         return handled
@@ -2329,11 +2330,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     @discardableResult
-    public func handleTaking(_ name: String, _ arguments: [Value] = []) -> Bool {
+    public func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
         guard runtime.document.handlers.contains(where: { $0.name == name }) else { return false }
         let outer = eventPassed
         eventPassed = false
-        let taken = handle(name, arguments) && !eventPassed
+        let taken = handle(name, arguments, directInput: directInput) && !eventPassed
         eventPassed = outer
         return taken
     }
@@ -2480,12 +2481,23 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         }
-        guard selector == #selector(NSResponder.insertNewline(_:)), let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
+        guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
+        let event = ownKeyEvent(NSApp.currentEvent)
+        if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
+           let name = LoomView.fieldKeyName(selector, event: event),
+           handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])],
+                        directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true) {
+            return true
+        }
+        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
         if !e.style.secretField.isEmpty {
             performSecretSubmit(e, (control as? NSTextField)?.stringValue ?? "")
             return true
         }
-        if let a = e.style.onTap { runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")]) }
+        if let a = e.style.onTap {
+            runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
+                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
+        }
         return true
     }
 

@@ -2861,13 +2861,13 @@ public final class LoomRuntime {
     }
 
     @discardableResult
-    public func handle(_ name: String, _ arguments: [Value] = []) -> Bool {
+    public func handle(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
         guard !isPreparingLazyRowResource, let h = document.handlers.first(where: { $0.name == name }) else { return false }
         #if DEBUG || LOOM_DIAGNOSTICS
         observeEvent(name, arguments, handled: true)
         #endif
         let args = Array(arguments.prefix(h.parameters)) + Array(repeating: Value.null, count: max(0, h.parameters - arguments.count))
-        perform(action: h.action, on: nil, arguments: args)
+        perform(action: h.action, on: nil, arguments: args, directInput: directInput)
         return true
     }
 
