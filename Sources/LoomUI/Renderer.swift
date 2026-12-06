@@ -1242,7 +1242,7 @@ final class Renderer {
         }
         for index in create where !rows.createdRange.contains(index)
             && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
-            guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
+            guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
         }
         let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
         let outside = max(0, keep.lowerBound - rows.renderedRange.lowerBound)
@@ -1360,7 +1360,7 @@ final class Renderer {
             let created = rows.createdRange
             for index in create where !created.contains(index)
                 && offsets[index] < bottom + createMargin && offsets[index] + heights[index] > top - createMargin {
-                guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
+                guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
             }
             let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
             let rendered = rows.renderedRange
@@ -1541,6 +1541,20 @@ final class Renderer {
     static func merge(_ a: Range<Int>, _ b: Range<Int>) -> Range<Int> {
         if a.isEmpty || a.upperBound < b.lowerBound || b.upperBound < a.lowerBound { return b }
         return Swift.min(a.lowerBound, b.lowerBound)..<Swift.max(a.upperBound, b.upperBound)
+    }
+
+    static func excluding(_ undrawn: [Int], from range: Range<Int>) -> Range<Int> {
+        var created = range
+        for i in undrawn where created.contains(i) {
+            let before = created.lowerBound..<i
+            let after = (i + 1)..<created.upperBound
+            created = before.count >= after.count ? before : after
+        }
+        return created
+    }
+
+    static func drawnRow(_ row: Element) -> Bool {
+        row.layoutChildren.allSatisfy { $0.style.hidden || $0.rendered }
     }
 
     private func trackCreated(_ e: Element, _ v: CGRect, revisit: Bool, crossVisible: Bool) {
@@ -1919,11 +1933,14 @@ final class Renderer {
                     }
                     leaving.append(contentsOf: subtract(create, previouslyCreated))
                     var visited = Set<Int>()
+                    var undrawn: [Int] = []
                     if e.touched {
                         for c in e.children where c.touched && c !== pin?.row {
                             walkedRows &+= 1
                             walk(c, host: host, offset: offset, forced: false, visible: v, revisit: true)
-                            if let i = c.locals.last?.asInt, leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
+                            guard let i = c.locals.last?.asInt else { continue }
+                            if leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
+                            if previouslyCreated.contains(i), !covered.contains(i), !Renderer.drawnRow(c) { undrawn.append(i) }
                         }
                         e.touched = false
                         e.dirty = []
@@ -1937,7 +1954,7 @@ final class Renderer {
                         }
                     }
                     e.renderedRange = rendered
-                    e.createdRange = Renderer.merge(previouslyCreated.clamped(to: Renderer.surelyCreated(keep, edge: edge)), covered)
+                    e.createdRange = Renderer.excluding(undrawn, from: Renderer.merge(previouslyCreated.clamped(to: Renderer.surelyCreated(keep, edge: edge)), covered))
                     trackCreated(e, v, revisit: samePin && sameRows, crossVisible: crossVisible)
                     if pin != nil || e.pinnedRow != nil { applyPin(e, pin, host: host, offset: offset, visible: v) }
                     return
