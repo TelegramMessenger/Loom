@@ -2270,6 +2270,39 @@ public final class TextSystem: TextMeasurer {
         return s.markdown == LoomRichMarkdown.mode && s.text.contains("||")
     }
 
+    public func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {
+        guard element.kind == .textField, !LoomMultilineField.applies(element),
+              let metrics = Self.fieldMetrics(cachedFont(element.effectiveFont)) else { return nil }
+        return (height - metrics.height) / 2 + metrics.baseline
+    }
+
+    private static let fieldMetricsLock = NSLock()
+    private static var fieldMetricsCache: [String: (height: CGFloat, baseline: CGFloat)] = [:]
+
+    static func fieldMetrics(_ font: NSFont) -> (height: CGFloat, baseline: CGFloat)? {
+        let key = font.fontName + "|" + String(Double(font.pointSize))
+        fieldMetricsLock.lock()
+        let cached = fieldMetricsCache[key]
+        fieldMetricsLock.unlock()
+        if let cached { return cached }
+        guard Thread.isMainThread else { return nil }
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = font
+        field.stringValue = "Hg"
+        let height = ceil(field.intrinsicContentSize.height)
+        field.frame = NSRect(x: 0, y: 0, width: 200, height: height)
+        let metrics = (height: height, baseline: field.firstBaselineOffsetFromTop)
+        fieldMetricsLock.lock()
+        if fieldMetricsCache.count > 64 { fieldMetricsCache.removeAll() }
+        fieldMetricsCache[key] = metrics
+        fieldMetricsLock.unlock()
+        return metrics
+    }
+
     public func firstBaseline(_ element: Element) -> CGFloat? {
         if let c = element.textLayout as? CounterBox { return c.baseline }
         return (element.textLayout as? TextBox)?.origins.first?.y

@@ -123,7 +123,7 @@ Space outside the view, like a CSS margin that never collapses. The measured siz
 
 ### align
 
-`align(.leading)` (`alignment`) for a stack's cross axis. `HStack(alignment: .firstBaseline)` lines up the first text baseline of every child; a view without text uses its bottom edge.
+`align(.leading)` (`alignment`) for a stack's cross axis. `HStack(alignment: .firstBaseline)` lines up the first text baseline of every child, including the text inside a one-line `TextField`, so a label and the field it introduces share a baseline at any font size; a view without text uses its bottom edge.
 
 ### alignSelf
 

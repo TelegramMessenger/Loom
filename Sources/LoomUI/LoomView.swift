@@ -1999,9 +1999,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 nativeStamps[id] = stamp
                 field.identifier = NSUserInterfaceItemIdentifier(String(UInt(bitPattern: id.hashValue)))
                 let font = appliedTheme.font(e.effectiveFont)
-                if field.placeholderAttributedString?.string != e.style.placeholder {
-                    field.placeholderAttributedString = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
-                }
+                let placeholder = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
+                if field.placeholderAttributedString != placeholder { field.placeholderAttributedString = placeholder }
                 field.font = font
                 field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
@@ -5477,6 +5476,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    public func hasControl(at point: CGPoint) -> Bool {
+        guard !isHidden, bounds.contains(point) else { return false }
+        if hit(runtime.root, point, isInteractive) != nil { return true }
+        var native = hitTest(superview.map { convert(point, to: $0) } ?? point)
+        while let view = native, view !== self {
+            if view is NSControl || view is NSText { return true }
+            native = view.superview
+        }
+        return false
+    }
 
     public override var mouseDownCanMoveWindow: Bool {
         guard let window else { return super.mouseDownCanMoveWindow }

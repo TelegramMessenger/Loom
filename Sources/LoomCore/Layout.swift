@@ -6,11 +6,13 @@ public protocol TextMeasurer: AnyObject {
     func imageSize(_ element: Element) -> CGSize
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
     func firstBaseline(_ element: Element) -> CGFloat?
+    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat?
 }
 
 public extension TextMeasurer {
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { nil }
     func firstBaseline(_ element: Element) -> CGFloat? { nil }
+    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? { nil }
 }
 
 public final class LayoutEngine {
@@ -301,6 +303,8 @@ public final class LayoutEngine {
         switch e.kind {
         case .text:
             return measurer.firstBaseline(e).map { $0 + top }
+        case .textField:
+            return measurer.fieldBaseline(e, height: size.height)
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
             guard let c = e.kind == .fits ? (e.fitsChoice < children.count ? children[e.fitsChoice] : nil) : children.first, let b = firstBaseline(c, c.measured, depth: depth + 1) else { return nil }
