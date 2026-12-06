@@ -101,6 +101,50 @@ final class VisualShadowTests: PixelTestCase {
         assertSpan(image.column(70, "B"), 120...129)
     }
 
+    private func rect(_ r: CGRect) -> LoomMutablePath {
+        let path = LoomMutablePath()
+        path.addRect(r)
+        return path
+    }
+
+    func testAShadowPathReplacesTheContentsShape() throws {
+        let image = try render { root in
+            let card = card {
+                $0.shadowOffset = .zero
+                $0.shadowPath = self.rect(CGRect(x: -20, y: 80, width: 40, height: 20))
+            }
+            card.addSublayer(layer(CGRect(x: 70, y: 10, width: 20, height: 20), green))
+            root.addSublayer(card)
+        }
+        assertSpan(image.row(130, "B"), 20...59)
+        assertSpan(image.column(30, "B"), 120...139)
+        XCTAssertNil(image.column(120, "B"))
+        XCTAssertNil(image.row(100, "B"))
+    }
+
+    func testAShadowPathIsInTheBoundsSpace() throws {
+        let image = try render { root in
+            let card = card {
+                $0.bounds.origin = CGPoint(x: 10, y: 10)
+                $0.shadowOffset = .zero
+                $0.shadowPath = self.rect(CGRect(x: 10, y: 90, width: 60, height: 20))
+            }
+            root.addSublayer(card)
+        }
+        assertSpan(image.column(70, "B"), 120...139)
+    }
+
+    func testAShadowPathCanBeCleared() throws {
+        let image = try render({ root in
+            root.addSublayer(card { $0.shadowPath = self.rect(CGRect(x: 0, y: 0, width: 10, height: 10)) })
+        }, then: { root in
+            LoomTransaction.setDisableActions(true)
+            root.sublayers![0].shadowPath = nil
+        })
+        assertSpan(image.column(70, "B"), 120...129)
+        assertSpan(image.row(125, "B"), 40...99)
+    }
+
     func testTurningTheShadowOffGivesBackThePlainLayer() throws {
         let image = try render({ root in
             let card = card { $0.cornerRadius = 10 }

@@ -227,6 +227,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
         if shade == nil { enshade(layer) }
         shade!.style(color, opacity: layer.shadowOpacity, radius: layer.shadowRadius, offset: layer.shadowOffset)
+        if shade!.trace(layer.shadowPath, thread) { shade!.measure(layer) }
     }
 
     private func enshade(_ layer: LoomCoreLayer) {
@@ -242,6 +243,7 @@ final class LoomVisualBacking: LoomLayerBacking {
             try! created.children.insertAtTop(child)
         }
         let made = LoomShade(compositor, content: created)
+        _ = made.trace(layer.shadowPath, thread)
         try! visual.children.insertAtTop(made.sprite)
         try! visual.children.insertAtTop(created)
         body = created
@@ -503,8 +505,12 @@ final class LoomShade {
     let shadow: DropShadow
     let surface: CompositionVisualSurface
     private(set) var margins = (left: CGFloat(0), top: CGFloat(0), right: CGFloat(0), bottom: CGFloat(0))
+    private let content: Visual
+    private var path: LoomPath?
+    private var outline: (holder: ContainerVisual, visual: ShapeVisual, shape: CompositionSpriteShape)?
 
     init(_ compositor: Compositor, content: Visual) {
+        self.content = content
         sprite = try! compositor.createSpriteVisual()!
         sprite.relativeSizeAdjustment = Vector2(x: 1, y: 1)
         sprite.brush = try! compositor.createColorBrush(UWP.Color(a: 0, r: 0, g: 0, b: 0))
@@ -524,10 +530,51 @@ final class LoomShade {
         shadow.offset = Vector3(x: Float(offset.width), y: Float(offset.height), z: 0)
     }
 
+    func trace(_ next: LoomPath?, _ thread: LoomCompositionThread) -> Bool {
+        guard next != path else { return false }
+        path = next
+        guard let next else {
+            outline = nil
+            surface.sourceVisual = content
+            return true
+        }
+        let compositor = thread.compositor
+        if outline == nil {
+            let holder = try! compositor.createContainerVisual()!
+            let visual = try! compositor.createShapeVisual()!
+            let shape = try! compositor.createSpriteShape()!
+            shape.fillBrush = try! compositor.createColorBrush(UWP.Color(a: 255, r: 0, g: 0, b: 0))
+            visual.shapes.append(shape)
+            try! holder.children.insertAtTop(visual)
+            outline = (holder, visual, shape)
+            surface.sourceVisual = holder
+        }
+        let builder = try! thread.graphics.createPathBuilder()!
+        next.forEachElement { element in
+            let p = element.points.map { (Float($0.x), Float($0.y)) }
+            switch element.type {
+            case .moveToPoint: try! builder.moveTo(p[0].0, p[0].1)
+            case .addLineToPoint: try! builder.lineTo(p[0].0, p[0].1)
+            case .addQuadCurveToPoint: try! builder.quadTo(p[0].0, p[0].1, p[1].0, p[1].1)
+            case .addCurveToPoint: try! builder.cubicTo(p[0].0, p[0].1, p[1].0, p[1].1, p[2].0, p[2].1)
+            case .closeSubpath: try! builder.close()
+            }
+        }
+        outline!.shape.geometry = try! compositor.createPathGeometry(builder.build(false))
+        return true
+    }
+
     func measure(_ layer: LoomCoreLayer) {
         let geometry = layer.layerGeometry
         let origin = geometry.bounds.origin
         var minX = origin.x, minY = origin.y, maxX = geometry.bounds.maxX, maxY = geometry.bounds.maxY
+        if let path, !path.isEmpty {
+            let box = path.boundingBoxOfPath
+            minX = min(minX, box.minX)
+            minY = min(minY, box.minY)
+            maxX = max(maxX, box.maxX)
+            maxY = max(maxY, box.maxY)
+        }
         func reach(_ layer: LoomCoreLayer, _ m: LoomTransform3D) {
             guard !layer.masksToBounds else { return }
             for sublayer in layer.sublayers ?? [] {
@@ -544,7 +591,7 @@ final class LoomShade {
                 reach(sublayer, inner)
             }
         }
-        reach(layer, .identity)
+        if path == nil { reach(layer, .identity) }
         let next = (
             left: (origin.x - minX).rounded(.up), top: (origin.y - minY).rounded(.up),
             right: (maxX - geometry.bounds.maxX).rounded(.up), bottom: (maxY - geometry.bounds.maxY).rounded(.up)
@@ -557,5 +604,10 @@ final class LoomShade {
             surface.sourceOffset = Vector2(x: Float(-next.left), y: Float(-next.top))
         }
         surface.sourceSize = Vector2(x: Float(size.width + next.left + next.right), y: Float(size.height + next.top + next.bottom))
+        if let outline {
+            outline.visual.offset = Vector3(x: Float(-next.left), y: Float(-next.top), z: 0)
+            outline.visual.size = Vector2(x: Float(size.width + next.left + next.right), y: Float(size.height + next.top + next.bottom))
+            outline.shape.offset = Vector2(x: Float(next.left - origin.x), y: Float(next.top - origin.y))
+        }
     }
 }
