@@ -7,6 +7,7 @@ public final class LoomVisualHost {
 
     public init(root: LoomCoreLayer, thread: LoomCompositionThread) {
         self.root = root
+        root.isGeometryFlipped = true
         root.isHostRoot = true
         visual = LoomVisualBacking.bind(root, on: thread).visual
     }

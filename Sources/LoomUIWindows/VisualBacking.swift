@@ -138,7 +138,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     private func place(_ layer: LoomCoreLayer) {
-        let geometry = layer.layerGeometry
+        let geometry = Self.shownGeometry(layer)
         let old = shown
         shown = geometry
         if old?.bounds.size != geometry.bounds.size {
@@ -848,6 +848,12 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     var sublayerContainer: ContainerVisual? { container }
+
+    static func shownGeometry(_ layer: LoomCoreLayer) -> LoomLayerGeometry {
+        var geometry = layer.layerGeometry
+        if layer.isHostRoot { geometry.isGeometryFlipped.toggle() }
+        return geometry
+    }
 
     static func ownTransform(_ geometry: LoomLayerGeometry) -> LoomTransform3D {
         let size = geometry.bounds.size

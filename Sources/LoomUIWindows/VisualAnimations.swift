@@ -152,7 +152,7 @@ final class LoomVisualAnimations {
     }
 
     func rebuild(_ layer: LoomCoreLayer) {
-        let geometry = layer.layerGeometry
+        let geometry = LoomVisualBacking.shownGeometry(layer)
         let bounds = geometry.bounds
         let model = layer.backgroundColor.flatMap(LoomPresented.color)
         var channels = Channels(

@@ -98,6 +98,34 @@ final class VisualPixelTests: PixelTestCase {
         assertSpan(image.row(180, "R"), 10...59)
     }
 
+    func testTheHostFlipsItsRootAsAFlippedViewDoes() throws {
+        var hosted: LoomCoreLayer?
+        var child: LoomCoreLayer?
+        let image = try render { root in
+            let made = layer(CGRect(x: 10, y: 10, width: 50, height: 20), red)
+            root.addSublayer(made)
+            hosted = root
+            child = made
+        }
+        XCTAssertEqual(hosted?.isGeometryFlipped, true)
+        XCTAssertEqual(child?.contentsAreFlipped(), true)
+        assertSpan(image.column(30, "R"), 10...29)
+        assertSpan(image.row(20, "R"), 10...59)
+    }
+
+    func testTheHostAbsorbsItsRootsFlipAndTurnsAnUnflippedRootUpright() throws {
+        let root = layer(CGRect(x: 0, y: 0, width: 200, height: 100))
+        let host = LoomVisualHost(root: root, thread: Self.thread)
+        LoomTransaction.flush()
+        XCTAssertEqual(host.visual.transformMatrix.m22, 1)
+        XCTAssertEqual(host.visual.transformMatrix.m42, 0)
+        LoomTransaction.setDisableActions(true)
+        root.isGeometryFlipped = false
+        LoomTransaction.flush()
+        XCTAssertEqual(host.visual.transformMatrix.m22, -1)
+        XCTAssertEqual(host.visual.transformMatrix.m42, 100)
+    }
+
     func testATransformTurnsAboutTheAnchorPoint() throws {
         let image = try render { root in
             let child = LoomCoreLayer()
