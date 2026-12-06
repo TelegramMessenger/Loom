@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import LoomGeometry
+import LoomGraphics
 @testable import LoomUICore
 @testable import LoomUIWindows
 
@@ -151,6 +152,98 @@ final class VisualDrawingTests: PixelTestCase {
         try render { root in
             root.addSublayer(painted(CGRect(x: 0, y: 0, width: 100, height: 100), paint))
         }
+    }
+
+    private func textLine(_ text: String) -> TextLine {
+        let length = Int32(text.utf16.count)
+        let layout = try! Self.thread.graphics.createTextLayout(text)!
+        try! layout.addSpan(0, length, "Segoe UI", 40, 400, false, 0, 0, 0)
+        return try! layout.createLine(0, length)!
+    }
+
+    private func text(_ line: TextLine, at position: CGPoint, flipped: Bool = true, color: LoomCoreColor? = nil, _ setUp: @escaping (LoomGraphicsContext) -> Void = { _ in }) throws -> Image {
+        try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 200)) { ctx in
+                ctx.setFillColor(self.red)
+                setUp(ctx)
+                ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: flipped ? -1 : 1, tx: 0, ty: 0)
+                ctx.textPosition = position
+                ctx.drawGlyphs(of: line, run: 0, start: 0, count: 0, color: color)
+            })
+        }
+    }
+
+    private func ink(_ image: Image) -> (x: ClosedRange<Int>, y: ClosedRange<Int>)? {
+        var minX = 200, maxX = -1, minY = 200, maxY = -1
+        for y in 0..<200 {
+            for x in 0..<200 where image.red(x, y) > 60 || image.green(x, y) > 60 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        return maxX < 0 ? nil : (minX...maxX, minY...maxY)
+    }
+
+    private func reach(_ image: Image, row y: Int) -> Int {
+        (0..<200).filter { image.red($0, y) > 128 }.count
+    }
+
+    func testGlyphsStandOnTheBaselineWhenTheTextMatrixUndoesTheFlip() throws {
+        let image = try text(textLine("L"), at: CGPoint(x: 20, y: 100))
+        let box = try XCTUnwrap(ink(image))
+        XCTAssertTrue((20...28).contains(box.x.lowerBound), "\(box)")
+        XCTAssertEqual(box.y.upperBound, 99, accuracy: 1, "\(box)")
+        XCTAssertEqual(box.y.lowerBound, 72, accuracy: 2, "\(box)")
+        XCTAssertGreaterThan(reach(image, row: box.y.upperBound - 1), 2 * reach(image, row: box.y.lowerBound + 4))
+    }
+
+    func testGlyphsHangUpsideDownWithoutTheTextMatrix() throws {
+        let image = try text(textLine("L"), at: CGPoint(x: 20, y: 100), flipped: false)
+        let box = try XCTUnwrap(ink(image))
+        XCTAssertEqual(box.y.lowerBound, 100, accuracy: 1, "\(box)")
+        XCTAssertEqual(box.y.upperBound, 127, accuracy: 2, "\(box)")
+        XCTAssertGreaterThan(reach(image, row: box.y.lowerBound + 1), 2 * reach(image, row: box.y.upperBound - 4))
+    }
+
+    func testGlyphsFollowTheTransformAndTheTextMatrix() throws {
+        let line = textLine("LL")
+        let plain = try XCTUnwrap(ink(try text(line, at: CGPoint(x: 20, y: 100))))
+        let scaled = try XCTUnwrap(ink(try text(line, at: CGPoint(x: 10, y: 50)) { ctx in ctx.scaleBy(x: 2, y: 2) }))
+        XCTAssertEqual(scaled.y.upperBound, 99, accuracy: 1, "\(scaled)")
+        XCTAssertEqual(Double(scaled.y.count), 2 * Double(plain.y.count), accuracy: 3, "\(plain) \(scaled)")
+        XCTAssertEqual(Double(scaled.x.count), 2 * Double(plain.x.count), accuracy: 3, "\(plain) \(scaled)")
+        let widened = try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 200, height: 200)) { ctx in
+                ctx.setFillColor(self.red)
+                ctx.textMatrix = CGAffineTransform(a: 2, b: 0, c: 0, d: -1, tx: 20, ty: 100)
+                ctx.drawGlyphs(of: line, run: 0, start: 0, count: 0, color: nil)
+            })
+        }
+        let wide = try XCTUnwrap(ink(widened))
+        XCTAssertEqual(Double(wide.x.count), 2 * Double(plain.x.count), accuracy: 3, "\(plain) \(wide)")
+        XCTAssertEqual(wide.y, plain.y)
+    }
+
+    func testGlyphsTakeTheFillColourAndAlphaUnlessTheyHaveTheirOwn() throws {
+        let line = textLine("L")
+        let faded = try text(line, at: CGPoint(x: 20, y: 100)) { ctx in ctx.setAlpha(0.5) }
+        let box = try XCTUnwrap(ink(faded))
+        let stem = (box.x.lowerBound...box.x.upperBound).map { faded.red($0, 85) }.max() ?? 0
+        XCTAssertEqual(stem, 128, accuracy: 3)
+        let green = try text(line, at: CGPoint(x: 20, y: 100), color: self.green)
+        XCTAssertNotNil(green.row(85, "G"))
+        XCTAssertNil(green.row(85, "R"))
+    }
+
+    func testGlyphsAreClipped() throws {
+        let line = textLine("L")
+        let image = try text(line, at: CGPoint(x: 20, y: 100)) { ctx in
+            ctx.clip(to: CGRect(x: 0, y: 0, width: 200, height: 90))
+        }
+        let box = try XCTUnwrap(ink(image))
+        XCTAssertEqual(box.y.upperBound, 89, "\(box)")
     }
 
     private func assertPixel(_ image: Image, _ x: Int, _ y: Int, _ rgb: (Int, Int, Int), file: StaticString = #filePath, line: UInt = #line) {

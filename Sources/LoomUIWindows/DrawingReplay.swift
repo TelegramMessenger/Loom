@@ -37,6 +37,11 @@ enum LoomDrawingReplay {
             case let .clear(path):
                 clear(path, flip, canvas, thread)
                 if blend != 0 { try! canvas.setBlend(blend) }
+            case let .glyphs(glyphs):
+                guard let line = glyphs.line as? TextLine, let color = color(glyphs.paint) else { continue }
+                use(glyphs.paint.blendMode)
+                let m = glyphs.transform.concatenating(flip)
+                try! canvas.drawRun(line, Int32(glyphs.run), Int32(glyphs.start), Int32(glyphs.count), Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty), color)
             }
         }
         try! canvas.end()
