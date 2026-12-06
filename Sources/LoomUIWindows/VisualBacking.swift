@@ -21,6 +21,10 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var edgeColor: CompositionColorBrush?
     private var outlined: Outline?
     private(set) var outlineObjects = 0
+    private var body: SpriteVisual?
+    private(set) var shade: LoomShade?
+    private weak var shadedLayer: LoomCoreLayer?
+    private static var shadedCount = 0
     private var shown: LoomLayerGeometry?
     private(set) var background: CompositionColorBrush?
     private var animations: LoomVisualAnimations?
@@ -67,8 +71,16 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.hidden) { visual.isVisible = !layer.isHidden }
         if changes.contains(.doubleSided) { visual.backfaceVisibility = layer.isDoubleSided ? .visible : .hidden }
         if changes.contains(.look) { paint(layer.backgroundColor) }
+        if changes.contains(.look) { shadow(layer) }
         if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
+        if Self.shadedCount > 0, changes.contains(.geometry) || changes.contains(.sublayers) || changes.contains(.masksToBounds) {
+            var backing: LoomVisualBacking? = self
+            while let current = backing {
+                if let shaded = current.shadedLayer { current.shade?.measure(shaded) }
+                backing = current.owner
+            }
+        }
         animate(layer, changes)
         if changes.contains(.timing) || changes.contains(.animations) && !layer.committedAnimations.isEmpty { thread.frames.needsAdvance() }
         if changes.contains(.timing) {
@@ -118,8 +130,10 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
     }
 
+    private var content: SpriteVisual { body ?? visual }
+
     private func paint(_ color: LoomCGColor?) {
-        let host = fill ?? visual
+        let host = fill ?? content
         guard let value = color.flatMap(Self.color) else {
             if background != nil {
                 host.brush = nil
@@ -176,14 +190,14 @@ final class LoomVisualBacking: LoomLayerBacking {
         let roundedMask = shape.masks && shape.rounded
         if shape.masks != (old?.masks ?? false) || roundedMask != (maskClip != nil) || roundedMask && maskClip?.whole != whole {
             maskClip = roundedMask ? LoomRoundedClip(thread.compositor, whole: whole) : nil
-            visual.clip = maskClip?.clip ?? (shape.masks ? try! thread.compositor.createInsetClip() : nil)
+            content.clip = maskClip?.clip ?? (shape.masks ? try! thread.compositor.createInsetClip() : nil)
             outlineObjects += 1
         }
         maskClip?.place(shape.size, shape.radius, shape.corners)
         if shape.edged, let color {
             frame(shape, color)
         } else if let edge {
-            try! visual.children.remove(edge)
+            try! content.children.remove(edge)
             self.edge = nil
             stroke = nil
             edgeGeometry = nil
@@ -202,22 +216,72 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
     }
 
+    private func shadow(_ layer: LoomCoreLayer) {
+        let color = layer.shadowOpacity > 0 ? layer.shadowColor.flatMap(Self.color) : nil
+        guard let color else {
+            if shade != nil { unshade() }
+            return
+        }
+        if shade == nil { enshade(layer) }
+        shade!.style(color, opacity: layer.shadowOpacity, radius: layer.shadowRadius, offset: layer.shadowOffset)
+    }
+
+    private func enshade(_ layer: LoomCoreLayer) {
+        let compositor = thread.compositor
+        let created = try! compositor.createSpriteVisual()!
+        created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+        created.brush = visual.brush
+        created.clip = visual.clip
+        visual.brush = nil
+        visual.clip = nil
+        for child in [fill, container, edge].compactMap({ $0 as Visual? }) {
+            try! visual.children.remove(child)
+            try! created.children.insertAtTop(child)
+        }
+        let made = LoomShade(compositor, content: created)
+        try! visual.children.insertAtTop(made.sprite)
+        try! visual.children.insertAtTop(created)
+        body = created
+        shade = made
+        shadedLayer = layer
+        Self.shadedCount += 1
+        made.measure(layer)
+    }
+
+    private func unshade() {
+        guard let body, let shade else { return }
+        try! visual.children.remove(shade.sprite)
+        try! visual.children.remove(body)
+        visual.brush = body.brush
+        visual.clip = body.clip
+        body.brush = nil
+        body.clip = nil
+        for child in [fill, container, edge].compactMap({ $0 as Visual? }) {
+            try! body.children.remove(child)
+            try! visual.children.insertAtTop(child)
+        }
+        self.body = nil
+        self.shade = nil
+        shadedLayer = nil
+        Self.shadedCount -= 1
+    }
+
     private func refill(_ rounded: Bool) {
         outlineObjects += 1
         if rounded {
             let created = try! thread.compositor.createSpriteVisual()!
             created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
-            try! visual.children.insertAtBottom(created)
+            try! content.children.insertAtBottom(created)
             fill = created
             if let background {
-                visual.brush = nil
+                content.brush = nil
                 created.brush = background
             }
         } else if let created = fill {
-            try! visual.children.remove(created)
+            try! content.children.remove(created)
             fill = nil
             fillClip = nil
-            if let background { visual.brush = background }
+            if let background { content.brush = background }
         }
     }
 
@@ -226,7 +290,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if edge == nil {
             let created = try! compositor.createShapeVisual()!
             created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
-            try! visual.children.insertAtTop(created)
+            try! content.children.insertAtTop(created)
             edge = created
             let brush = try! compositor.createColorBrush(color)!
             let sprite = try! compositor.createSpriteShape()!
@@ -337,9 +401,9 @@ final class LoomVisualBacking: LoomLayerBacking {
         let created = try! thread.compositor.createContainerVisual()!
         created.transformMatrix = Self.matrix(Self.sublayerSpace(layer.layerGeometry))
         if let edge {
-            try! visual.children.insertBelow(created, edge)
+            try! content.children.insertBelow(created, edge)
         } else {
-            try! visual.children.insertAtTop(created)
+            try! content.children.insertAtTop(created)
         }
         container = created
         return created
@@ -426,5 +490,67 @@ final class LoomRoundedClip {
         rectangle.topRightRadius = round(.layerMaxXMinYCorner)
         rectangle.bottomRightRadius = round(.layerMaxXMaxYCorner)
         rectangle.bottomLeftRadius = round(.layerMinXMaxYCorner)
+    }
+}
+
+final class LoomShade {
+    let sprite: SpriteVisual
+    let shadow: DropShadow
+    let surface: CompositionVisualSurface
+    private(set) var margins = (left: CGFloat(0), top: CGFloat(0), right: CGFloat(0), bottom: CGFloat(0))
+
+    init(_ compositor: Compositor, content: Visual) {
+        sprite = try! compositor.createSpriteVisual()!
+        sprite.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+        sprite.brush = try! compositor.createColorBrush(UWP.Color(a: 0, r: 0, g: 0, b: 0))
+        surface = try! compositor.createVisualSurface()!
+        surface.sourceVisual = content
+        let mask = try! compositor.createSurfaceBrush(surface)!
+        mask.stretch = .fill
+        shadow = try! compositor.createDropShadow()!
+        shadow.mask = mask
+        sprite.shadow = shadow
+    }
+
+    func style(_ color: UWP.Color, opacity: Float, radius: CGFloat, offset: CGSize) {
+        let alpha = UInt8((Float(color.a) * min(max(opacity, 0), 1)).rounded())
+        shadow.color = UWP.Color(a: alpha, r: color.r, g: color.g, b: color.b)
+        shadow.blurRadius = Float(max(radius, 0) * 3)
+        shadow.offset = Vector3(x: Float(offset.width), y: Float(offset.height), z: 0)
+    }
+
+    func measure(_ layer: LoomCoreLayer) {
+        let geometry = layer.layerGeometry
+        let origin = geometry.bounds.origin
+        var minX = origin.x, minY = origin.y, maxX = geometry.bounds.maxX, maxY = geometry.bounds.maxY
+        func reach(_ layer: LoomCoreLayer, _ m: LoomTransform3D) {
+            guard !layer.masksToBounds else { return }
+            for sublayer in layer.sublayers ?? [] {
+                let inner = sublayer.layerGeometry.matrix(under: layer.layerGeometry).concatenating(m)
+                let b = sublayer.layerGeometry.bounds
+                for corner in [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)] {
+                    let p = LoomLayerGeometry.convert(corner, by: inner)
+                    guard p.x.isFinite, p.y.isFinite else { continue }
+                    minX = min(minX, p.x)
+                    minY = min(minY, p.y)
+                    maxX = max(maxX, p.x)
+                    maxY = max(maxY, p.y)
+                }
+                reach(sublayer, inner)
+            }
+        }
+        reach(layer, .identity)
+        let next = (
+            left: (origin.x - minX).rounded(.up), top: (origin.y - minY).rounded(.up),
+            right: (maxX - geometry.bounds.maxX).rounded(.up), bottom: (maxY - geometry.bounds.maxY).rounded(.up)
+        )
+        let size = geometry.bounds.size
+        if next != margins {
+            margins = next
+            sprite.offset = Vector3(x: Float(-next.left), y: Float(-next.top), z: 0)
+            sprite.size = Vector2(x: Float(next.left + next.right), y: Float(next.top + next.bottom))
+            surface.sourceOffset = Vector2(x: Float(-next.left), y: Float(-next.top))
+        }
+        surface.sourceSize = Vector2(x: Float(size.width + next.left + next.right), y: Float(size.height + next.top + next.bottom))
     }
 }
