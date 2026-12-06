@@ -10,6 +10,7 @@ final class LoomCompositionClock {
     private(set) var step: Double = 0
     private(set) var rate: Double = 1
     private(set) var shift: Double = 0
+    private(set) var held: Double?
     private let compositor: Compositor
     private var probe: LoomClockProbe?
     private var marks: [Mark] = []
@@ -96,11 +97,9 @@ final class LoomCompositionClock {
         let frame = try! CompositorClock.frame()
         guard step > 0, frame.period > 0, frame.targetTime != 0 else { return }
         let origins = marks.compactMap { mark in mark.clock.map { Double(mark.frame) + 1 - $0 / step } }.sorted()
-        let frequency = Double(try! CompositorClock.frequency())
-        let media = LoomCACurrentMediaTime() - Double(try! CompositorClock.now()) / frequency
         self.step = step
         let frameOrigin = origins[origins.count / 2]
-        reference = Reference(clock: step * (Double(frame.id) - frameOrigin), media: Double(frame.targetTime) / frequency + media - origin)
+        reference = Reference(clock: step * (Double(frame.id) - frameOrigin), media: Self.media(atQPC: frame.targetTime) - origin)
         refine()
     }
 
@@ -118,8 +117,24 @@ final class LoomCompositionClock {
         try! properties.insertScalar("c", Float(shift))
     }
 
+    func media(of frame: CompositorFrame) -> Double {
+        if let held { return held }
+        return frame.targetTime != 0 ? Self.media(atQPC: frame.targetTime) : LoomCACurrentMediaTime()
+    }
+
+    static func media(atQPC time: Int64) -> Double {
+        let frequency = Double(try! CompositorClock.frequency())
+        return LoomCACurrentMediaTime() + Double(time - (try! CompositorClock.now())) / frequency
+    }
+
+    static func qpc(atMedia media: Double) -> Int64 {
+        let frequency = Double(try! CompositorClock.frequency())
+        return try! CompositorClock.now() + Int64(((media - LoomCACurrentMediaTime()) * frequency).rounded(.up))
+    }
+
     func hold(atMedia media: Double) {
         abandon()
+        held = media
         reference = nil
         rate = 1
         shift = 0

@@ -13,6 +13,7 @@ final class VisualBackingTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        _ = Self.thread
         savedSchedule = LoomTransaction.schedule
         LoomTransaction.schedule = { [unowned self] work in queue.append(work) }
     }

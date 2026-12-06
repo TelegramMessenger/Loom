@@ -45,6 +45,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if changes.contains(.look) { paint(layer.backgroundColor) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
         animate(layer, changes)
+        if changes.contains(.timing) || changes.contains(.animations) && !layer.committedAnimations.isEmpty { thread.frames.needsAdvance() }
         if changes.contains(.timing) {
             for sublayer in layer.sublayers ?? [] { (sublayer.backing as? LoomVisualBacking)?.retime(sublayer) }
         }
