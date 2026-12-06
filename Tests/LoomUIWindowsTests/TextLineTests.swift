@@ -89,6 +89,101 @@ final class TextLineTests: XCTestCase {
         XCTAssertEqual(right.upper, hebrew.width, accuracy: 1e-3)
     }
 
+    private let alef = "\u{05D0}", bet = "\u{05D1}", gimel = "\u{05D2}"
+
+    private func extent(_ line: LoomTextLine, _ index: Int) throws -> LoomTextExtent {
+        try XCTUnwrap(line.glyphExtent(from: index, to: index + 1))
+    }
+
+    private func assertCarets(_ line: LoomTextLine, _ index: Int, _ primary: CGFloat, _ secondary: CGFloat, file: StaticString = #filePath, line number: UInt = #line) {
+        let carets = line.carets(at: index)
+        XCTAssertEqual(carets.primary, primary, accuracy: 1e-3, "primary at \(index)", file: file, line: number)
+        XCTAssertEqual(carets.secondary, secondary, accuracy: 1e-3, "secondary at \(index)", file: file, line: number)
+        XCTAssertEqual(line.offset(at: index), carets.primary, file: file, line: number)
+    }
+
+    private func hit(_ line: LoomTextLine, _ x: CGFloat) -> Int {
+        line.index(at: CGPoint(x: x, y: 0))
+    }
+
+    func testLeftToRightCaretsAreGlyphEdges() throws {
+        let abc = line("abc")
+        let a = try extent(abc, 0), b = try extent(abc, 1)
+        assertCarets(abc, -1, 0, 0)
+        assertCarets(abc, 0, 0, 0)
+        assertCarets(abc, 1, a.upper, a.upper)
+        assertCarets(abc, 2, b.upper, b.upper)
+        assertCarets(abc, 3, abc.width, abc.width)
+        assertCarets(abc, 4, abc.width, abc.width)
+        XCTAssertEqual(hit(abc, -5), 0)
+        XCTAssertEqual(hit(abc, a.upper / 2 - 0.5), 0)
+        XCTAssertEqual(hit(abc, a.upper / 2 + 0.5), 1)
+        XCTAssertEqual(hit(abc, b.lower + 0.5), 1)
+        XCTAssertEqual(hit(abc, b.upper - 0.5), 2)
+        XCTAssertEqual(hit(abc, abc.width + 5), 3)
+    }
+
+    func testRightToLeftCaretsStartAtTheRight() throws {
+        let hebrew = line(alef + bet + gimel)
+        let first = try extent(hebrew, 0), second = try extent(hebrew, 1)
+        XCTAssertEqual(first.upper, hebrew.width, accuracy: 1e-3)
+        assertCarets(hebrew, 0, hebrew.width, hebrew.width)
+        assertCarets(hebrew, 1, first.lower, first.lower)
+        assertCarets(hebrew, 2, second.lower, second.lower)
+        assertCarets(hebrew, 3, 0, 0)
+        XCTAssertEqual(hit(hebrew, -5), 3)
+        XCTAssertEqual(hit(hebrew, hebrew.width + 5), 0)
+        XCTAssertEqual(hit(hebrew, first.upper - 0.5), 0)
+        XCTAssertEqual(hit(hebrew, first.lower + 0.5), 1)
+        XCTAssertEqual(hit(hebrew, second.upper - 0.5), 1)
+    }
+
+    func testALeftToRightParagraphPutsThePrimaryCaretAfterThePreviousCharacter() throws {
+        let mixed = line("ab" + alef + bet)
+        let b = try extent(mixed, 1), first = try extent(mixed, 2), second = try extent(mixed, 3)
+        XCTAssertEqual(b.upper, second.lower, accuracy: 1e-3)
+        XCTAssertEqual(first.upper, mixed.width, accuracy: 1e-3)
+        assertCarets(mixed, 2, b.upper, mixed.width)
+        assertCarets(mixed, 3, second.upper, second.upper)
+        assertCarets(mixed, 4, second.lower, mixed.width)
+        XCTAssertEqual(hit(mixed, second.lower + 0.5), 4)
+        XCTAssertEqual(hit(mixed, second.upper - 0.5), 3)
+        XCTAssertEqual(hit(mixed, first.upper - 0.5), 2)
+        XCTAssertEqual(hit(mixed, -5), 0)
+        XCTAssertEqual(hit(mixed, mixed.width + 5), 4)
+    }
+
+    func testARightToLeftParagraphStartsAtTheRightAndPutsThePrimaryCaretBeforeTheNextCharacter() throws {
+        let mixed = line(alef + bet + "ab")
+        let first = try extent(mixed, 0), second = try extent(mixed, 1), a = try extent(mixed, 2), b = try extent(mixed, 3)
+        XCTAssertEqual(a.lower, 0, accuracy: 1e-3)
+        XCTAssertEqual(first.upper, mixed.width, accuracy: 1e-3)
+        XCTAssertEqual(second.lower, b.upper, accuracy: 1e-3)
+        assertCarets(mixed, 0, mixed.width, mixed.width)
+        assertCarets(mixed, 2, 0, second.lower)
+        assertCarets(mixed, 3, a.upper, a.upper)
+        assertCarets(mixed, 4, 0, b.upper)
+        XCTAssertEqual(hit(mixed, -5), 4)
+        XCTAssertEqual(hit(mixed, mixed.width + 5), 0)
+        XCTAssertEqual(hit(mixed, 0.5), 2)
+        XCTAssertEqual(hit(mixed, b.upper - 0.5), 4)
+        XCTAssertEqual(hit(mixed, second.lower + 0.5), 2)
+    }
+
+    func testCaretsInsideAClusterGoToItsEnd() throws {
+        let accented = line("e\u{0301}x")
+        let x = try extent(accented, 2)
+        assertCarets(accented, 1, x.lower, x.lower)
+        assertCarets(accented, 2, x.lower, x.lower)
+        XCTAssertEqual(hit(accented, x.lower / 2 + 0.5), 2)
+        let emoji = line("a\u{1F600}b")
+        let face = try extent(emoji, 1)
+        assertCarets(emoji, 2, face.upper, face.upper)
+        assertCarets(emoji, 3, face.upper, face.upper)
+        XCTAssertEqual(hit(emoji, face.lower + 0.5), 1)
+        XCTAssertEqual(hit(emoji, face.upper - 0.5), 3)
+    }
+
     func testDrawingAdvancesThePositionAndRecordsARunEach() {
         let ctx = LoomGraphicsContext(width: 100, height: 50)
         ctx.textPosition = CGPoint(x: 5, y: 30)
