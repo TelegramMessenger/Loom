@@ -35,7 +35,9 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var drawn: Drawn?
     private var pictureBrush: CompositionSurfaceBrush?
     private var canvas: Canvas?
-    private var pictured: LoomCoreImage?
+    private var pictured: AnyObject?
+    private var picturedWidth = 0
+    private var picturedHeight = 0
     private(set) var stroke: CompositionSpriteShape?
     private(set) var edgeGeometry: CompositionRoundedRectangleGeometry?
     private(set) var edgeColor: CompositionColorBrush?
@@ -312,13 +314,28 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     private func show(_ layer: LoomCoreLayer) {
-        guard let image = layer.contents as? LoomCoreImage else { return unshow() }
-        if pictured !== image {
-            guard let pixels = image.premultipliedBGRA() else { return unshow() }
-            let target = canvas ?? (try! thread.graphics.createCanvas()!)
-            try! target.uploadPixels(pixels, Int32(image.width), Int32(image.height), Int32(image.width * 4))
-            canvas = target
-            pictured = image
+        let contents = layer.contents as AnyObject?
+        if let image = contents as? LoomCoreImage {
+            if pictured !== image {
+                guard let pixels = image.premultipliedBGRA() else { return unshow() }
+                let target = canvas ?? (try! thread.graphics.createCanvas()!)
+                try! target.uploadPixels(pixels, Int32(image.width), Int32(image.height), Int32(image.width * 4))
+                canvas = target
+                pictured = image
+                picturedWidth = image.width
+                picturedHeight = image.height
+            }
+        } else if let drawing = contents as? LoomDrawing {
+            if pictured !== drawing {
+                let target = canvas ?? (try! thread.graphics.createCanvas()!)
+                LoomDrawingReplay.draw(drawing, into: target, thread)
+                canvas = target
+                pictured = drawing
+                picturedWidth = drawing.width
+                picturedHeight = drawing.height
+            }
+        } else {
+            return unshow()
         }
         if picture == nil {
             let compositor = thread.compositor
@@ -559,7 +576,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     }
 
     private func lay(_ layer: LoomCoreLayer) {
-        guard let picture, let image = pictured else { return }
+        guard let picture, pictured != nil else { return }
         let gravity = layer.contentsGravity
         if gravity == .resize {
             picture.relativeSizeAdjustment = Vector2(x: 1, y: 1)
@@ -568,7 +585,7 @@ final class LoomVisualBacking: LoomLayerBacking {
             return
         }
         let bounds = layer.bounds.size
-        let pixels = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
+        let pixels = CGSize(width: CGFloat(picturedWidth), height: CGFloat(picturedHeight))
         let size: CGSize
         switch gravity {
         case .resizeAspect, .resizeAspectFill:
