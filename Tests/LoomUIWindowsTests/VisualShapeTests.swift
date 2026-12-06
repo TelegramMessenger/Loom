@@ -165,6 +165,36 @@ final class VisualShapeTests: PixelTestCase {
         XCTAssertEqual(image.name(110, 110), "G")
     }
 
+    func testColoursCanChangeAndGoAway() throws {
+        let image = try render({ root in
+            root.addSublayer(shape(CGRect(x: 0, y: 0, width: 200, height: 200)) {
+                $0.path = self.rect(CGRect(x: 20, y: 20, width: 60, height: 60))
+                $0.fillColor = self.red
+                $0.strokeColor = self.blue
+                $0.lineWidth = 10
+            })
+            root.addSublayer(shape(CGRect(x: 0, y: 0, width: 200, height: 200)) {
+                $0.path = self.rect(CGRect(x: 120, y: 20, width: 60, height: 60))
+                $0.fillColor = self.red
+                $0.strokeColor = self.blue
+                $0.lineWidth = 10
+            })
+        }, then: { root in
+            LoomTransaction.setDisableActions(true)
+            let first = root.sublayers![0] as! LoomCoreShapeLayer
+            first.fillColor = self.green
+            first.strokeColor = nil
+            let second = root.sublayers![1] as! LoomCoreShapeLayer
+            second.fillColor = nil
+            second.strokeColor = self.green
+        })
+        XCTAssertEqual(image.name(50, 50), "G")
+        XCTAssertEqual(image.name(22, 50), "G")
+        XCTAssertEqual(image.name(17, 50), ".")
+        XCTAssertEqual(image.name(150, 50), ".")
+        XCTAssertEqual(image.name(120, 50), "G")
+    }
+
     func testAPathCanChangeAndBeCleared() throws {
         let moved = try render({ root in
             root.addSublayer(shape(CGRect(x: 0, y: 0, width: 200, height: 200)) {

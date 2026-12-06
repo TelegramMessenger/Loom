@@ -43,6 +43,8 @@ final class LoomVisualBacking: LoomLayerBacking {
         let strokeGeometry: CompositionPathGeometry
         var path: LoomCGPath?
         var evenOdd = false
+        var fillBrush: CompositionColorBrush?
+        var strokeBrush: CompositionColorBrush?
     }
 
     private struct Outline: Equatable {
@@ -386,9 +388,29 @@ final class LoomVisualBacking: LoomLayerBacking {
             drawn!.path = path
             drawn!.evenOdd = evenOdd
         }
+        if let color = look.fillColor.flatMap(Self.color) {
+            if let brush = drawn!.fillBrush {
+                brush.color = color
+            } else {
+                drawn!.fillBrush = try! compositor.createColorBrush(color)!
+                drawn!.fill.fillBrush = drawn!.fillBrush
+            }
+        } else if drawn!.fillBrush != nil {
+            drawn!.fill.fillBrush = nil
+            drawn!.fillBrush = nil
+        }
+        if let color = look.strokeColor.flatMap(Self.color) {
+            if let brush = drawn!.strokeBrush {
+                brush.color = color
+            } else {
+                drawn!.strokeBrush = try! compositor.createColorBrush(color)!
+                drawn!.stroke.strokeBrush = drawn!.strokeBrush
+            }
+        } else if drawn!.strokeBrush != nil {
+            drawn!.stroke.strokeBrush = nil
+            drawn!.strokeBrush = nil
+        }
         let parts = drawn!
-        parts.fill.fillBrush = look.fillColor.flatMap(Self.color).map { try! compositor.createColorBrush($0)! }
-        parts.stroke.strokeBrush = look.strokeColor.flatMap(Self.color).map { try! compositor.createColorBrush($0)! }
         parts.stroke.strokeThickness = Float(look.lineWidth)
         parts.stroke.strokeMiterLimit = Float(max(look.miterLimit, 1))
         let cap: CompositionStrokeCap = look.lineCap == .round ? .round : look.lineCap == .square ? .square : .flat
