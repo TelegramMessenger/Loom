@@ -422,7 +422,11 @@ extension LoomPhysicsPlugin {
                 let mode = game.controllers[c].state.mode.name
                 if let k = s.sheet.clipIndex(mode), k != s.animator.clip {
                     let current = s.sheet.clips.indices.contains(s.animator.clip) ? s.sheet.clips[s.animator.clip] : nil
-                    if current?.loop != false || s.animator.finished { s.animator.play(k) }
+                    if current?.loop != false || s.animator.finished {
+                        s.animator.play(k)
+                        let sprite = s
+                        s.animator.start(s.sheet) { clip, name in queueSpriteEvent(sprite, clip, name) }
+                    }
                 }
             }
             guard s.playing else {

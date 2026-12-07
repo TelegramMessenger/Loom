@@ -34,7 +34,7 @@ final class GameCoreTests: XCTestCase {
     """)
     spritesheet hero(image: "heroArt", frame: 8, clips: [
         "idle": ["frames": [0], "fps": 0],
-        "run": ["frames": [0, 1], "fps": 10, "events": ["1": "step"]],
+        "run": ["frames": [0, 1], "fps": 10, "events": ["0": "run-start", "1": "step"]],
         "jump": ["frames": [1]],
         "fall": ["frames": [0]]
     ])
@@ -293,6 +293,26 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(p.game.sprites.count, 1)
         XCTAssertEqual(p.game.sprites[0].shown, 1)
         XCTAssertEqual(p.game.sprites[0].layer.contentsRect.width, 0.5, accuracy: 1e-6)
+    }
+
+    func testControllerClipFiresItsFirstFrameEventBeforeAdvancing() throws {
+        let (view, physics) = try view(platformerSource(extra: """
+        state events = []
+        on spriteEvent(name, id, clip) { events.append(name) }
+        """))
+        run(physics, frames: 40, hz: 60)
+        XCTAssertEqual(physics.game.controllers[0].state.mode, .idle)
+        XCTAssertEqual(view.runtime.value(of: "events"), .list([]))
+
+        physics.perform("p2d.input", [.string("hero"), .double(1), .bool(false)])
+        run(physics, frames: 3, hz: 60)
+        let sprite = physics.game.sprites[0]
+        XCTAssertEqual(sprite.sheet.clips[sprite.animator.clip].name, "run")
+        XCTAssertEqual(sprite.animator.index, 0)
+        XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("run-start")]))
+
+        run(physics, frames: 5, hz: 60)
+        XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("run-start"), .string("step")]))
     }
 
     func testCameraFollowDeadZoneBoundsShakeAndHitMapping() throws {
