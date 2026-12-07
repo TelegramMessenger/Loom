@@ -68,7 +68,7 @@ final class CodeMinimapView: NSView {
         let text = tv.string
         let dark = isDark
         renderedDark = dark
-        let lines = text.split(separator: "\n", maxSplits: Self.maximumLines, omittingEmptySubsequences: false)
+        let lines = text.split(maxSplits: Self.maximumLines, omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
         let maxLines = min(lines.count, Self.maximumLines)
         renderedLines = max(1, maxLines)
         let rowStep = 3
@@ -79,8 +79,8 @@ final class CodeMinimapView: NSView {
         guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: pw * 4,
                                   space: EditorDesign.sRGBColorSpace,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-        ctx.translateBy(x: 0, y: CGFloat(ph / scale))
+        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(ph) / CGFloat(height))
+        ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
         let palette = EditorPalette.current(dark: dark)
         let normalColor = palette.text.withAlphaComponent(0.32).cgColor
@@ -93,7 +93,6 @@ final class CodeMinimapView: NSView {
         for i in 0..<maxLines {
             let line = lines[i]
             let y = CGFloat(6 + i * rowStep)
-            if y + 2 > CGFloat(ph / scale) { break }
             let trimmed = line.drop { $0 == " " || $0 == "\t" }
             guard !trimmed.isEmpty else { continue }
             let indent = min(maxCols - 4, CGFloat(line.count - trimmed.count) * 0.65)
