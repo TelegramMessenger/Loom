@@ -17,7 +17,15 @@ public struct Dirty: OptionSet {
     public static let unpainted: Dirty = [.opacity, .transform, .moved]
 }
 
+private enum RevealRowLookup {
+    case candidate(LoomFieldSite)
+    case indexed([String: Int])
+    case unavailable
+}
+
 final class ScrollState {
+    fileprivate var revealRowLookup: RevealRowLookup?
+
     func setRowHeight(_ i: Int, _ h: CGFloat) {
         var list: [CGFloat] = []
         swap(&list, &rowHeights)
@@ -235,6 +243,11 @@ public final class Element {
         get { scroll?.scrollOffset ?? CGPoint.zero }
         set { scrollState.scrollOffset = newValue }
     }
+    fileprivate var revealRowLookup: RevealRowLookup? {
+        get { scroll?.revealRowLookup }
+        set { scrollState.revealRowLookup = newValue }
+    }
+
     public var lazyRows: [Element?]? {
         get { scroll?.lazyRows ?? nil }
         _modify {
@@ -444,6 +457,7 @@ public final class Element {
         set {
             if newValue == nil && scroll == nil { return }
             scrollState.displayOrder = newValue
+            scroll?.revealRowLookup = nil
         }
     }
     var revealed: (id: String?, width: CGFloat) {
@@ -532,6 +546,7 @@ public final class Element {
         swap(&list, &values)
         list[i] = v
         swap(&list, &values)
+        if kind == .forEach { scroll?.revealRowLookup = nil }
     }
     var selectorKeys: [(slot: Int, key: Value)] = []
     var deps = SlotSet()
@@ -5826,6 +5841,63 @@ public final class LoomRuntime {
         return template.deps.intersects(changed) && template.expressions.contains { affected(exprs[Int($0)], changed) }
     }
 
+    private func revealRowField(_ node: Node) -> LoomFieldSite? {
+        guard node.children.count == 1 else { return nil }
+        let row = nodes[Int(node.children[0])]
+        guard case let .expr(expression)? = row.prop(.id), exprs.indices.contains(Int(expression)),
+              case let .operand(.localField(slot, field)) = exprs[Int(expression)].fast,
+              slot == Int(node.locals) else { return nil }
+
+        var remaining = 128
+        func hasSingleID(_ node: Node, depth: Int) -> Bool {
+            guard remaining > 0, depth < 32, depth == 0 || node.prop(.id) == nil else { return false }
+            switch node.kind {
+            case .conditional, .forEach, .bind, .fits:
+                return false
+            default:
+                break
+            }
+            remaining -= 1
+            return node.children.allSatisfy { hasSingleID(nodes[Int($0)], depth: depth + 1) }
+        }
+        return hasSingleID(row, depth: 0) ? field : nil
+    }
+
+    private func makeRevealRowOffsets(_ items: [Value], field: LoomFieldSite) -> [String: Int]? {
+        var offsets: [String: Int] = [:]
+        offsets.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            guard case let .record(record) = item else { return nil }
+            let value = field.read(record)
+            switch value {
+            case .list, .record:
+                return nil
+            default:
+                break
+            }
+            guard offsets.updateValue(index, forKey: value.text) == nil else { return nil }
+        }
+        return offsets
+    }
+
+    private func revealRowOffsets(_ list: Element, _ node: Node, _ items: [Value]) -> [String: Int]? {
+        guard trust == .app, !running, !hasLazyRowResources, !hasFlushListOps, pendingListOps.isEmpty,
+              list.displayOrder == nil, (256...65_536).contains(items.count) else { return nil }
+        switch list.revealRowLookup {
+        case let .indexed(offsets):
+            return offsets
+        case let .candidate(field):
+            let offsets = makeRevealRowOffsets(items, field: field)
+            list.revealRowLookup = offsets.map(RevealRowLookup.indexed) ?? .unavailable
+            return offsets
+        case .unavailable:
+            return nil
+        case nil:
+            list.revealRowLookup = revealRowField(node).map(RevealRowLookup.candidate) ?? .unavailable
+            return nil
+        }
+    }
+
     public func realizeRow(withId id: String, in only: Element? = nil) -> Element? {
         guard !isPreparingLazyRowResource else { return nil }
         func carries(_ i: Int32, _ locals: [Value], depth: Int) -> Bool {
@@ -5857,6 +5929,10 @@ public final class LoomRuntime {
             let node = nodes[Int(fe.node)]
             let items = forEachItems(fe, node: node)
             guard items.count == rows.count else { continue }
+            if let offsets = revealRowOffsets(fe, node, items) {
+                if let index = offsets[id], rows[index] == nil { return realize(fe, row: index) }
+                continue
+            }
             var locals = rowLocals(fe, node: node, item: .null, index: 0)
             let itemSlot = locals.count - 2
             for i in 0..<items.count where rows[i] == nil {
