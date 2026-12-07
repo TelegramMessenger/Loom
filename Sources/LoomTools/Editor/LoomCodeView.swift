@@ -424,6 +424,11 @@ final class LoomCodeTextView: NSTextView {
         needsDisplay = true
     }
 
+    func refreshInlineImagePreviews() {
+        imagePreviewCache.removeAll()
+        needsDisplay = true
+    }
+
     @available(macOS 10.14, *)
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
