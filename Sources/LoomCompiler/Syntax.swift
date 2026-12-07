@@ -75,6 +75,22 @@ struct Lexer {
         i += 1
     }
 
+    private static func isIdentifierStart(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isLetter }
+        switch byte {
+        case UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
+        default: return false
+        }
+    }
+
+    private static func isIdentifierPart(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isLetter || character.isNumber }
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
+        default: return false
+        }
+    }
+
     mutating func tokens() throws -> [Token] {
         produced = []
         produced.reserveCapacity(chars.count / 3 + 1)
@@ -86,9 +102,9 @@ struct Lexer {
                 return produced
             }
             let c = chars[i]
-            if c.isLetter || c == "_" || c == "@" {
+            if Lexer.isIdentifierStart(c) {
                 var s = ""
-                while i < chars.count, chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "@" { s.append(chars[i]); advance() }
+                while i < chars.count, Lexer.isIdentifierPart(chars[i]) { s.append(chars[i]); advance() }
                 produced.append(Token(kind: .ident(s), loc: loc, end: u16))
             } else if c.isNumber {
                 var s = ""
