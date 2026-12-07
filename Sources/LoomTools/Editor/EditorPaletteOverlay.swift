@@ -174,6 +174,7 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
         guard !filtered.isEmpty else { return }
         selectedIndex = (selectedIndex + delta + filtered.count) % filtered.count
         syncList()
+        listHost.loomView.revealMinimalWhenReady(id: "pal.\(selectedIndex)", edge: delta < 0 ? "top" : "bottom")
     }
 
     @discardableResult
