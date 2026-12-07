@@ -11,6 +11,12 @@ public struct LoomThemeVocabulary {
 }
 
 extension Codegen {
+    struct ThemeLintSite: Hashable {
+        let module: Int
+        let offset: Int
+        let name: String
+    }
+
     static let themeColorKeys: Set<PropKey> = [.background, .foreground, .tint, .borderColor, .pressColor, .hoverColor, .hoverTint, .pressTint, .offTint, .disabledTint]
 
     mutating func lintTheme(_ key: PropKey, _ value: PropValue, _ e: ExprAST, scope: Scope, loc: Location) {
@@ -22,8 +28,10 @@ extension Codegen {
         let names: [String]
         if case let .constant(.string(s)) = value { names = [s] } else { names = Codegen.themeLeaves(e) }
         for name in names {
+            let site = ThemeLintSite(module: scope.module, offset: loc.offset, name: name)
+            if !lintedTheme.isEmpty && lintedTheme.contains(site) { continue }
             guard let message = isColor ? colorProblem(name) : fontProblem(name) else { continue }
-            guard lintedTheme.insert("\(scope.module):\(loc.offset):\(name)").inserted else { continue }
+            lintedTheme.insert(site)
             var warning = error(message, loc)
             warning.file = importedFile
             warning.strict = true
