@@ -75,7 +75,7 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 - **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (automatically adding `import <lib>` when needed).
 - **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats and returns the caret to the indentation on the same line in LF and CRLF documents, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
 
-The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other lines use a full highlight.
+The developer editor refreshes syntax colors from the full source when an edit touches an existing multiline comment or string. It highlights ordinary edited lines locally. The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other JSON lines use a full highlight.
 
 ## Preview
 
