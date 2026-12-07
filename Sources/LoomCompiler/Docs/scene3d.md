@@ -73,9 +73,9 @@ Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0])
 
 - `.ascii(.water | .grass | .glow | .plain | .hero | .standard)` on a `Mesh`, `Terrain`, `Voxels`, `Model` or `Panel3D` sets how its cells are drawn: hero cells (a quarter of the cell's samples is enough, so thin characters keep them) are brighter, denser and more saturated by `focus:` and never go quiet; water uses the `water` ramp, shimmers, sparkles and reflects the sky;
   grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels.
-  `exposure: 0.25…2` after the style brightens or tames the node in the glyphs only. A `Group` doesn't pass it to its children.
+  After the style: `exposure: 0.25…2` scales the node's brightness in the glyphs only, `fill: 0…1` paints its cells' background in its own colour, `edges: false` keeps only its silhouette, and `detail: 2` draws a small `.hero` or `.standard` node (up to 28 cells tall) in half-size cells. Up to 7 distinct exposure/fill/edges sets a frame. A `Group` doesn't pass these on.
 - `Panel3D(.layers)` panels are layers over the Metal view, so they stay sharp over an ASCII scene; `Panel3D(.texture)` panels are turned into glyphs like any mesh unless they carry `.ascii(.plain)`.
-- Cost: the scene renders at about one sample per point without multisampling, then four small passes (edges, cells, composition). At 1100 × 680 points on Apple silicon the GPU time is about 2.5 ms against 1.2 ms for the normal renderer, and the offscreen textures take 14 bytes per sample (8.6 MB there) inside the scene's drawable budget (24 / 96 / 256 MB).
+- Cost: one sample per point without multisampling, then small edge, cell and composition passes. At 1100 × 680 points on Apple silicon: about 2.5 ms of GPU against 1.2 ms normally, 14 bytes per sample (8.6 MB) inside the drawable budget (24 / 96 / 256 MB).
   A scene with `.water` or `.grass` nodes or `stars:` keeps its clock running while it's visible; otherwise it draws only when something changes. Hosts without Metal draw nothing, as for any `Scene3D`.
 
 ### Cameras

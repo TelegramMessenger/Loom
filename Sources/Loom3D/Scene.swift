@@ -138,8 +138,9 @@ public final class Node3D {
         return (part.lo, part.hi)
     }
     public internal(set) var asciiStyle: UInt8 = 0
-    var asciiExposure: UInt8 = 0
-    var asciiExposureBits: UInt32 { AsciiNodeStyle.exposureBits(asciiExposure) }
+    var asciiExposure: Float = 1
+    var asciiFill: Float = 0
+    var asciiEdges = true
     var tag: Int32 = -1
     public internal(set) var id = ""
     public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
@@ -625,7 +626,13 @@ public final class Scene3DModel {
         }
         n.moving = n.velocity != F3(0, 0, 0) || n.spin != F3(0, 0, 0)
         n.asciiStyle = AsciiNodeStyle.parse(r["ascii"])
-        n.asciiExposure = AsciiNodeStyle.exposureCode(r["asciiExposure"])
+        if Scene3DModel.float(r["asciiDetail"], 1) >= 2 {
+            if n.asciiStyle == AsciiNodeStyle.hero.rawValue { n.asciiStyle = AsciiNodeStyle.heroDetail.rawValue }
+            if n.asciiStyle == AsciiNodeStyle.standard.rawValue { n.asciiStyle = AsciiNodeStyle.standardDetail.rawValue }
+        }
+        n.asciiExposure = Scene3DModel.float(r["asciiExposure"], 1).clamped(0.25...2)
+        n.asciiFill = Scene3DModel.float(r["asciiFill"], 0).clamped(0...1)
+        n.asciiEdges = r["asciiEdges"]?.isTruthy ?? true
         if n.kind == .model, let rigSpec = RigSpec.parse(r) {
             if let rig = n.rig { rig.update(spec: rigSpec) } else { n.rig = CharacterRig3D(spec: rigSpec) }
             hasRigs = true

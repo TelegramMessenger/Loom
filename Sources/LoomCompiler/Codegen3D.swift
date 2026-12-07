@@ -13,6 +13,7 @@ extension Codegen {
     ]
     static let play3DLabels: Set<String> = ["clip", "loop", "blend", "speed", "time"]
     static let attach3DLabels: Set<String> = ["to", "joint"]
+    static let ascii3DNodeLabels: [String: String] = ["exposure": "asciiExposure", "detail": "asciiDetail", "fill": "asciiFill", "edges": "asciiEdges"]
     static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop", "additive"]
     static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt"]
     static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
@@ -281,12 +282,19 @@ extension Codegen {
             }
             if m.name == "ascii", only?.contains("ascii") ?? true {
                 var args = m.args
-                if let last = args.last, last.label == "exposure", case let .expr(exposure) = last.value {
-                    if case let .literal(v) = exposure, let d = v.asDouble, !(0.25...2).contains(d) { throw error(".ascii(exposure:) on a 3D node is 0.25…2", m.loc) }
-                    Self.setField("asciiExposure", exposure, in: &fields)
+                while let last = args.last, let label = last.label, Codegen.ascii3DNodeLabels[label] != nil, case let .expr(value) = last.value {
+                    if case let .literal(v) = value, let d = v.asDouble {
+                        switch label {
+                        case "exposure" where !(0.25...2).contains(d): throw error(".ascii(exposure:) on a 3D node is 0.25…2", m.loc)
+                        case "detail" where d != 1 && d != 2: throw error(".ascii(detail:) on a 3D node is 1 or 2 (half-size cells)", m.loc)
+                        case "fill" where !(0...1).contains(d): throw error(".ascii(fill:) on a 3D node is 0…1", m.loc)
+                        default: break
+                        }
+                    }
+                    Self.setField(Codegen.ascii3DNodeLabels[label] ?? label, value, in: &fields)
                     args.removeLast()
-                    if args.isEmpty { continue }
                 }
+                if args.isEmpty && m.args.count > 0 { continue }
                 guard args.count == 1, args[0].label == nil, case let .expr(e) = args[0].value else {
                     throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", ")), then an optional exposure:", m.loc)
                 }

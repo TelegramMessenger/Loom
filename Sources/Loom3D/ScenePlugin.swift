@@ -386,6 +386,26 @@ public final class LoomScenePlugin: LoomViewPlugin {
         needsDraw = true
     }
 
+    func asciiDetailRects() -> [SIMD4<Float>] {
+        var rects: [SIMD4<Float>] = []
+        for n in scene.nodes where n.hasBounds && n.shown && (n.asciiStyle == AsciiNodeStyle.heroDetail.rawValue || n.asciiStyle == AsciiNodeStyle.standardDetail.rawValue) {
+            var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
+            var visible = true
+            for corner in 0 ..< 8 {
+                let p = F3(corner & 1 == 0 ? n.lo.x : n.hi.x, corner & 2 == 0 ? n.lo.y : n.hi.y, corner & 4 == 0 ? n.lo.z : n.hi.z)
+                let c = viewProj * F4(p, 1)
+                guard c.w > 1e-3 else { visible = false; break }
+                let uv = SIMD2<Float>((c.x / c.w + 1) / 2, (1 - c.y / c.w) / 2)
+                lo = simd_min(lo, uv)
+                hi = simd_max(hi, uv)
+            }
+            guard visible, hi.x > 0, hi.y > 0, lo.x < 1, lo.y < 1 else { continue }
+            rects.append(SIMD4(lo.x, lo.y, hi.x, hi.y))
+            if rects.count >= 32 { break }
+        }
+        return rects
+    }
+
     static func wind(_ fields: Value) -> F3 {
         var total = F3.zero
         for item in (fields.asList ?? []).prefix(16) {
@@ -711,7 +731,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let ascii = config.ascii.map { AsciiFrame(config: $0, background: config.background, fogColor: config.fogColor ?? config.background, time: Float(scene.time), scale: Float(r.layer.contentsScale)) }
+        let ascii = (r.asciiUnavailable ? nil : config.ascii).map { AsciiFrame(config: $0, background: config.background, fogColor: config.fogColor ?? config.background, time: Float(scene.time), scale: Float(r.layer.contentsScale)) }
         guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes, ascii: ascii != nil) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }
@@ -722,6 +742,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if usesPanels { stats.panelTextureBytes = panelTextures.values.reduce(0) { $0 + $1.bytes } }
         var frame = ascii
         frame?.scale = Float(r.layer.contentsScale)
+        if frame != nil { frame?.fineRects = asciiDetailRects() }
         if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes) { stats.draws += 1 }
         let s = r.stats
         stats.nodes = scene.nodes.count

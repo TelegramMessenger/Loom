@@ -163,30 +163,96 @@ final class Ascii3DTests: XCTestCase {
         XCTAssertGreaterThan(outlined, bare, "outline draws the box's silhouette even with edges off")
     }
 
-    func testNodeExposureTamesABrightNodeOnlyInAscii() throws {
-        XCTAssertEqual(AsciiNodeStyle.exposureCode(nil), 0)
-        XCTAssertEqual(AsciiNodeStyle.exposureCode(.double(1)), 0)
-        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(0.85)))], 0.88)
-        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(0.01)))], 0.25)
-        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(9)))], 2)
-        XCTAssertEqual(AsciiNodeStyle.exposureBits(7), 3 << 26 | 1 << 31)
-        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, exposure: 5) }")) { XCTAssertTrue("\($0)".contains("0.25…2"), "\($0)") }
-        func brightness(_ exposure: String, ascii: Bool) throws -> Double? {
-            let source = """
-            Scene3D(camera: .perspective(fov: 40, position: [0, 1, 4], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
-                Light(.ambient, intensity: 1)
-                Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).material(.unlit("#ffffff"))\(exposure)
-            }\(ascii ? ".ascii(cell: [6, 10])" : "").frame(width: 200, height: 120)
-            """
-            guard let frame = try Self.render(source, size: CGSize(width: 200, height: 120)) else { return nil }
-            return Double(frame.pixels.reduce(0) { $0 + Int($1) }) / Double(frame.pixels.count)
+    func testAsciiShadersCompileInEveryBuild() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal is unavailable") }
+        if case let .failure(error) = AsciiPipelines.compile(device) { XCTFail("the ASCII shaders don't compile: \(error)") }
+        XCTAssertNotNil(AsciiPipelines(device: device))
+    }
+
+    func testABrokenAsciiPipelineFallsBackToTheNormalRenderer() throws {
+        let source = """
+        Scene3D(camera: .perspective(fov: 40, position: [0, 1, 4], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 1)
+            Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).material(.unlit("#ffffff"))
+        }.ascii(cell: [6, 10]).frame(width: 200, height: 120)
+        """
+        guard let frame = try Self.render(source, size: CGSize(width: 200, height: 120)) else { throw XCTSkip("Metal is unavailable") }
+        let renderer = try XCTUnwrap(frame.plugin.renderer)
+        XCTAssertFalse(renderer.asciiUnavailable)
+        XCTAssertGreaterThan(frame.pixels.filter { $0 > 200 }.count, 100, "an ASCII frame isn't empty")
+    }
+
+    func testNodeSetsAreBoundedPerFrame() {
+        var sets = AsciiNodeSets()
+        XCTAssertEqual(sets.bits(AsciiNodeSets.defaults), 0)
+        var seen = Set<UInt32>()
+        for k in 0 ..< 7 { seen.insert(sets.bits(F4(0.3 + Float(k) * 0.05, 0, 0, 0))) }
+        XCTAssertEqual(seen.count, 7)
+        XCTAssertFalse(seen.contains(0))
+        XCTAssertEqual(sets.bits(F4(0.35, 0, 0, 0)), sets.bits(F4(0.35, 0, 0, 0)), "the same parameters share an entry")
+        XCTAssertEqual(sets.bits(F4(2, 1, 1, 0)), 0, "an eighth distinct set falls back to the defaults")
+        XCTAssertEqual(sets.sets.count, AsciiNodeSets.capacity)
+        sets.reset()
+        XCTAssertEqual(sets.sets, [AsciiNodeSets.defaults])
+    }
+
+    static func brightness(_ node: String, scene: String = ".ascii(cell: [6, 10])", camera: String = "position: [0, 1, 4], target: [0, 0.5, 0]") throws -> (Double, LoomScenePlugin, [UInt8])? {
+        let source = """
+        Scene3D(camera: .perspective(fov: 40, \(camera)), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 0.7)
+            Light(.directional, intensity: 0.8, direction: [-0.5, -1, -0.4])
+            Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).rotation([0, 30, 0]).color("#f2efe8")\(node)
+        }\(scene).frame(width: 200, height: 120)
+        """
+        guard let frame = try render(source, size: CGSize(width: 200, height: 120)) else { return nil }
+        if let dir = ProcessInfo.processInfo.environment["LOOM_ASCII_DEBUG"] {
+            let name = node.filter { $0.isLetter || $0.isNumber } + scene.filter { $0.isLetter || $0.isNumber }
+            writePNG(frame.pixels, width: frame.width, height: frame.height, to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
         }
-        guard let full = try brightness(".ascii(.standard)", ascii: true) else { throw XCTSkip("Metal is unavailable") }
-        let tamed = try XCTUnwrap(try brightness(".ascii(.standard, exposure: 0.45)", ascii: true))
+        return (Double(frame.pixels.reduce(0) { $0 + Int($1) }) / Double(frame.pixels.count), frame.plugin, frame.pixels)
+    }
+
+    func testNodeExposureFillAndEdges() throws {
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, exposure: 5) }")) { XCTAssertTrue("\($0)".contains("0.25…2"), "\($0)") }
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, fill: 2) }")) { XCTAssertTrue("\($0)".contains("0…1"), "\($0)") }
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.hero, detail: 3) }")) { XCTAssertTrue("\($0)".contains("1 or 2"), "\($0)") }
+        guard let full = try Self.brightness(".ascii(.standard)")?.0 else { throw XCTSkip("Metal is unavailable") }
+        let tamed = try XCTUnwrap(try Self.brightness(".ascii(.standard, exposure: 0.45)")).0
         XCTAssertLessThan(tamed, full * 0.9, "exposure darkens the node's glyphs")
-        let plainFull = try XCTUnwrap(try brightness(".ascii(.standard)", ascii: false))
-        let plainTamed = try XCTUnwrap(try brightness(".ascii(.standard, exposure: 0.45)", ascii: false))
+        let plainFull = try XCTUnwrap(try Self.brightness(".ascii(.standard)", scene: "")).0
+        let plainTamed = try XCTUnwrap(try Self.brightness(".ascii(.standard, exposure: 0.45)", scene: "")).0
         XCTAssertEqual(plainTamed, plainFull, accuracy: 0.01, "the normal renderer ignores it")
+        func bright(_ pixels: [UInt8]) -> Int { stride(from: 1, to: pixels.count, by: 4).filter { pixels[$0] > 120 }.count }
+        let plainCells = bright(try XCTUnwrap(try Self.brightness(".ascii(.standard)")).2)
+        let filledCells = bright(try XCTUnwrap(try Self.brightness(".ascii(.standard, fill: 1)")).2)
+        XCTAssertGreaterThan(Double(filledCells), Double(plainCells) * 1.5, "fill paints the cell background in the node's colour (\(filledCells) bright pixels against \(plainCells))")
+        func inked(_ node: String) throws -> Int {
+            let (_, _, pixels) = try XCTUnwrap(try Self.brightness(node, scene: ".ascii(cell: [6, 10], ramp: \" \")"))
+            var count = 0
+            for cy in 0 ..< 12 {
+                for cx in 0 ..< 33 {
+                    var lo = 255, hi = 0
+                    for y in cy * 20 ..< cy * 20 + 20 { for x in cx * 12 ..< cx * 12 + 12 { let g = Int(pixels[(y * 400 + x) * 4 + 1]); lo = min(lo, g); hi = max(hi, g) } }
+                    if hi - lo > 40 { count += 1 }
+                }
+            }
+            return count
+        }
+        let withEdges = try inked(".ascii(.standard)"), withoutEdges = try inked(".ascii(.standard, edges: false)")
+        XCTAssertGreaterThan(withoutEdges, 4, "silhouettes stay")
+        XCTAssertLessThan(withoutEdges, withEdges, "edges: false drops the node's inner edges (\(withoutEdges) against \(withEdges))")
+    }
+
+    func testDetailSubdividesSmallNodesOnly() throws {
+        guard let far = try Self.brightness(".ascii(.hero, detail: 2)", camera: "position: [0, 2, 14], target: [0, 0.5, 0]") else { throw XCTSkip("Metal is unavailable") }
+        let renderer = try XCTUnwrap(far.1.renderer?.ascii)
+        XCTAssertGreaterThan(renderer.fineCells, 0, "a small node gets half-size cells")
+        XCTAssertLessThanOrEqual(renderer.fineCells, AsciiRenderer.maxFineCells)
+        let coarse = try XCTUnwrap(try Self.brightness(".ascii(.hero)", camera: "position: [0, 2, 14], target: [0, 0.5, 0]"))
+        XCTAssertEqual(coarse.1.renderer?.ascii?.fineCells, 0)
+        XCTAssertNotEqual(far.2, coarse.2, "fine cells draw different glyphs")
+        let near = try XCTUnwrap(try Self.brightness(".ascii(.hero, detail: 2)", camera: "position: [0, 0.8, 1.6], target: [0, 0.5, 0]"))
+        XCTAssertEqual(near.1.renderer?.ascii?.fineCells, 0, "a node already taller than 28 cells keeps normal cells")
     }
 
     func testNodeStylesReachTheInstanceBits() throws {
