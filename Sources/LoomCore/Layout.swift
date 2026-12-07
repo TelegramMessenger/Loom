@@ -644,9 +644,12 @@ public final class LayoutEngine {
 
     private func reveal(_ e: Element, maxX: CGFloat) {
         let id = e.style.text
-        guard !id.isEmpty else { return }
         let content = e.contentSize.width
         let last = e.revealed
+        if id.isEmpty {
+            if let lastID = last.id, !lastID.isEmpty { e.revealed = (id, content) }
+            return
+        }
         guard last.id != id || last.width != content else { return }
         let viewport = e.frame.width
         guard viewport > 0, let target = LayoutEngine.descendant(of: e, id: id) else { return }

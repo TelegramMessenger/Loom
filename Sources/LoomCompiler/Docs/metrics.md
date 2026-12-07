@@ -66,6 +66,7 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 
 `ScrollView(.horizontal)` (also `axis: "horizontal"`) lays its direct children out left to right with no scroller and no bounce; over it the mouse wheel and vertical trackpad deltas move it sideways instead of scrolling the enclosing list, as long as its content is wider than it.
 `reveal:` names the child (by `.id`) to keep visible: on the first layout, when the value changes and when the content width changes, a child that isn't fully visible is centred (a child that ends in the left half leaves the offset at 0).
+An empty `reveal:` value clears the target and keeps the current offset. Setting the previous id again requests a new reveal.
 `justify: .center` instead always centres the child (`midX - width / 2`, clamped), and every reveal after the first animates with a spring (mass 3, stiffness 1000, damping 500, 0.35 s); a `matchedGeometry` move inside the strip during that spring moves in viewport space, as if the moving view were outside the scroll view.
 `ScrollView(.horizontal, wheel: "horizontal")` (the `stripWheel` property; `"horizontal"` is the only value `wheel:` accepts) takes a wheel or trackpad gesture only when it starts more horizontal than vertical (a mouse wheel only with a horizontal delta), so a strip wider than its row under the pointer does not block the vertical scroll of the list around it;
 a horizontal gesture scrolls the strip by its horizontal delta.
