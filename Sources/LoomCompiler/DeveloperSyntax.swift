@@ -76,6 +76,14 @@ public struct LoomFixtureError: Error, CustomStringConvertible {
 public struct LoomFixtureExpression {
     fileprivate let expression: ExprAST
 
+    package static func parse(_ source: String) throws -> Self {
+        var lexer = Lexer(source)
+        var parser = Parser(try lexer.tokens())
+        let expression = try parser.expr()
+        guard parser.tok.kind == .eof else { throw parser.error("unexpected token after test expression") }
+        return Self(expression: expression)
+    }
+
     public func evaluate(resolve: (String, [Value]) throws -> Value) throws -> Value {
         try Self.evaluate(expression, resolve: resolve)
     }

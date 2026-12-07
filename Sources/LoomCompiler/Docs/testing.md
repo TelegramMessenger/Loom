@@ -152,6 +152,7 @@ vstack #root (0, 0, 400×640)
 - Top-level fields and the `default` scenario are the base; a named scenario merges its `state` into it and overrides its size, theme and library scripts. Each scenario starts fresh.
 - `actions` run before a shot, a tree or `loomc run`. Each action is one command with positional arguments: `{"tap": "id"}`, `{"focus": "id"}`, `{"key": "down"}`, `{"menu": "id"}`, `{"type": ["id", "text"]}`, `{"select": ["tabs", 1]}`, `{"swipe": ["row-id", "option-id"]}`, `{"move": ["row-id", 2]}`, `{"scroll": 180}`, `{"advance": 25}`, `{"set": {"slot": value}}`,
   `{"handle": "name"}` or `{"handle": {"name": "move", "args": [2, 5]}}`, and `expect`, `expectEvent`, `expectCall`. `loomc check` reports an action it cannot run.
+  `{"expect": "element(\"title\").text == \"Ready\""}` evaluates a test expression against the view after the preceding actions. `loomc check` validates its syntax. Replaying a scenario fails when its expectation is false. Use `{"expect": true}` or `{"expect": false}` for a literal result.
 - Host libraries are mocked under `"libraries"`, keyed `"lib.fn"`: a plain value or `{"value": …}`; a source publishes later values with `"publish": [{"value": …, "delayMs": 25}]`;
   `{"reply": {"handler": "$event", "args": [true], "delayMs": 25}}` runs a handler; `{"error": …}` fails an async call; `"sequence": […]` consumes one script per call. Mocking a host library needs `--profile <dir>` or `--library <manifest.json>`.
 

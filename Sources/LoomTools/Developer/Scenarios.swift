@@ -42,6 +42,9 @@ public struct LoomScenario {
         case "tap", "focus", "key", "menu": shape = value.asString != nil
         case "type", "swipe", "select", "move": shape = value.asList?.count == 2
         case "scroll", "advance": shape = value.asDouble != nil || value.asList?.first?.asDouble != nil
+        case "expect":
+            if case let .string(source) = value { _ = try LoomFixtureExpression.parse(source) }
+            shape = true
         default: shape = true
         }
         guard shape else {

@@ -342,7 +342,9 @@ final class LoomDeveloperSession {
                 throw LoomToolError("each scenario action must contain one command")
             }
             let args: FixtureArgs
-            if name == "set", let values = value.fixtureFields {
+            if name == "expect", case let .string(source) = value {
+                args = FixtureArgs(name, [try expectationValue(LoomFixtureExpression.parse(source))])
+            } else if name == "set", let values = value.fixtureFields {
                 args = FixtureArgs(name, named: values)
             } else if name == "handle", let fields = value.fixtureFields {
                 guard let handler = fields["name"], Set(fields.keys).isSubset(of: ["name", "args"]) else {
@@ -362,12 +364,20 @@ final class LoomDeveloperSession {
     }
 
     func execute(_ step: LoomFixtureStep) throws {
-        let args = try FixtureArgs(step, resolve: resolve)
-        if args.name == "expect", args.positional.count == 1, args.named.isEmpty, !args.positional[0].isTruthy, let expression = step.arguments.first?.expression {
-            let reason = (try? expression.failure(resolve: resolve)) ?? "\(expression.source) is \(args.positional[0].text)"
+        if step.name == "expect", step.arguments.count == 1, let argument = step.arguments.first, argument.label == nil {
+            try execute(FixtureArgs(step.name, [expectationValue(argument.expression)]))
+        } else {
+            try execute(FixtureArgs(step, resolve: resolve))
+        }
+    }
+
+    private func expectationValue(_ expression: LoomFixtureExpression) throws -> Value {
+        let value = try expression.evaluate(resolve: resolve)
+        if !value.isTruthy {
+            let reason = (try? expression.failure(resolve: resolve)) ?? "\(expression.source) is \(value.text)"
             throw LoomToolError("expectation failed: \(reason)")
         }
-        try execute(args)
+        return value
     }
 
     private func execute(_ args: FixtureArgs) throws {
