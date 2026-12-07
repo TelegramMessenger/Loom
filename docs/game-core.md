@@ -122,6 +122,7 @@ Physics(layers: ["player", "enemy", "ground", "coin"]) {
 
 - The camera moves the container's content with one `sublayerTransform` (pixel-snapped, no per-body work); taps, hover and drags map back through it (`LoomViewPlugin.contentTransform(for:)`), so `on tap(x, y)` and `p2d.pointQuery` get world coordinates.
 - `smoothing:` is the time constant in seconds (0 snaps). `deadZone:` is a box around the centre the target moves in freely. `lookAhead:` leads the camera by velocity × seconds. `bounds:` (default the `world:` size) keeps the view inside the level; a level smaller than the view centres. `.fixed(at: [x, y])` holds a point.
+- Set `camera:` to `nil` to restore the container's original drawing and input coordinates.
 - `p2d.cameraShake(amount)` adds trauma 0…1 that decays at `shakeDecay` per second; the offset is smooth noise seeded by `Physics(seed:)`, so a replay shakes the same way. `p2d.camera()` returns the visible rectangle.
 - The rig (`LoomCameraRig`) steps on fixed physics steps and is interpolated like bodies; results don't depend on the frame rate.
 

@@ -348,6 +348,38 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(Double(p.game.cameraShown.x), 900, accuracy: 0.6)
     }
 
+    func testTurningOffTheCameraRestoresTheUntransformedView() throws {
+        let (view, physics) = try view("""
+        import p2d
+        state cameraOn = true
+        Physics(bounds: false, camera: cameraOn ? .fixed(at: [140, 50], zoom: 2) : nil) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 135, y: 45).id("target").onTap { }
+        }.frame(width: 200, height: 100)
+        """, size: CGSize(width: 200, height: 100))
+        run(physics, frames: 2, hz: 60)
+        let container = try XCTUnwrap(physics.container)
+        let layer = try XCTUnwrap(container.renderObject as? CALayer)
+        func target(at x: CGFloat) -> String? {
+            view.hit(view.runtime.root, CGPoint(x: x, y: 50)) { $0.style.onTap != nil }?.0.style.id
+        }
+
+        XCTAssertEqual(layer.sublayerTransform.m11, 2)
+        XCTAssertEqual(target(at: 100), "target")
+        view.runtime.set("cameraOn", .bool(false))
+        view.updateNow()
+        let transform = layer.sublayerTransform
+        XCTAssertTrue(CATransform3DIsIdentity(transform), "scale = \(transform.m11), x translation = \(transform.m41)")
+        XCTAssertNil(physics.contentTransform(for: container))
+        XCTAssertEqual(target(at: 140), "target")
+        XCTAssertNil(target(at: 100))
+
+        view.runtime.set("cameraOn", .bool(true))
+        view.updateNow()
+        run(physics, frames: 2, hz: 60)
+        XCTAssertEqual(layer.sublayerTransform.m11, 2)
+        XCTAssertEqual(target(at: 100), "target")
+    }
+
     func testTileEditsRefreshAlreadyComputedPaths() throws {
         let source = GameCoreTests.art + #"""
         import p2d
