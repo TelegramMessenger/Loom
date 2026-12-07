@@ -3640,6 +3640,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     func setSlider(_ e: Element, _ value: Double) {
+        guard !e.style.disabled else { return }
         if e.style.binding != nil {
             runtime.writeBinding(e, .double(value))
         } else if let a = e.style.onChange {

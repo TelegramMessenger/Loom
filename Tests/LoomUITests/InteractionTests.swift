@@ -52,6 +52,55 @@ final class InteractionTests: XCTestCase {
             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
     }
 
+    private let volumeSlider = """
+    state volume = 50
+    state locked = false
+    VStack { Slider(value: $volume, min: 0, max: 100, step: 5).frame(width: 200).disabled(locked).id("volume") }
+    """
+
+    func testFocusedSliderStopsChangingWhenDisabled() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView(volumeSlider, window: window)
+        let slider = try XCTUnwrap(view.element(id: "volume"))
+        let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}",
+            isARepeat: false, keyCode: 124))
+        view.focus(slider)
+        view.keyDown(with: right)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, 55)
+
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(slider.style.disabled)
+        view.keyDown(with: right)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, 55)
+    }
+
+    func testDraggingSliderStopsChangingWhenDisabled() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView(volumeSlider, window: window)
+        let slider = try XCTUnwrap(view.element(id: "volume"))
+        let frame = view.renderedFrame(slider)
+        let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
+        let end = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
+        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
+        view.updateNow()
+        let held = try XCTUnwrap(view.runtime.value(of: "volume")?.asDouble)
+        XCTAssertLessThan(held, 50)
+
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(slider.style.disabled)
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: end))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
+    }
+
     func testTextDragKeepsTheRasterWhileTheSelectedRangeStaysTheSame() throws {
         let window = window()
         defer { window.close() }

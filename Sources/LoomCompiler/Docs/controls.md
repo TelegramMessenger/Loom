@@ -84,6 +84,8 @@ A switch, 44x24. The bound form writes the slot. The plain-value form shows `val
 
 A continuous value. The arrow keys move a focused slider by `step` (default a twentieth of the range). The plain-value form shows `v`, writes nothing and runs `onChange` with `newValue` on every change, so the action can quantise or refuse it. Seek bars, scrubbers and vertical volume sliders are styles of the same view (`lineWidth:`, `knob:`, `vertical:`, `.linear([…])`; the `metrics` topic).
 
+When a slider becomes disabled, arrow keys and any drag in progress stop changing its value.
+
 ### StepSlider
 
 `StepSlider(value: index, steps: ["Off", "On"], markers: [11, 15])`
