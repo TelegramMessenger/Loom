@@ -34,6 +34,8 @@ Scaffolding a screen and looking up developer CLI documentation (including `docs
 
 When a generated component name matches a built-in view, `loomc new component` adds `Component` to the declaration and preview call. For example, `loomc new component text` puts `TextComponent` in `text.loom`.
 
+`loomc docs grep` limits result text to 4,000 UTF-8 bytes, including any truncation notice. Truncation keeps characters intact.
+
 Lower-level commands:
 
 | Command | What it runs |

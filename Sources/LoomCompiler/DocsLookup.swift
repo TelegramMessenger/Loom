@@ -263,10 +263,17 @@ extension LoomDocs {
     }
 
     static func clip(_ text: String, _ limit: Int) -> String {
+        guard limit > 0 else { return "" }
         guard text.utf8.count > limit else { return text }
-        var cut = text.prefix(limit)
-        if let nl = cut.lastIndex(of: "\n") { cut = cut[..<nl] }
-        return cut + "\n\n… cut at \(limit) bytes; read the whole topic with `loomc docs <topic>`"
+        let notice = "\n\n… cut at \(limit) bytes; read the whole topic with `loomc docs <topic>`"
+        let suffix = notice.utf8.count < limit ? notice : ""
+        var remaining = limit - suffix.utf8.count
+        var cut = text.prefix { character in
+            remaining -= character.utf8.count
+            return remaining >= 0
+        }
+        if let newline = cut.lastIndex(where: \.isNewline) { cut = cut[..<newline] }
+        return cut + suffix
     }
 }
 
