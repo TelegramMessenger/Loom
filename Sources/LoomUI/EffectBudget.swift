@@ -37,7 +37,7 @@ public struct LoomEffectBudget: Equatable {
         self.continuous = continuous
     }
 
-    public static let plugin = LoomEffectBudget(bodies: 300, joints: 100, particles: 300, runSeconds: 2, framesPerSecond: 30,
+    public static let plugin = LoomEffectBudget(bodies: 300, joints: 100, particles: 300, runSeconds: 2, framesPerSecond: 60,
                                                 frameMilliseconds: 4, slowFramesToStop: 8, stepsPerFrame: 4, stepHz: 120,
                                                 emitters: 4, emitterSeconds: 0.5, emitterLifetime: 2, emitterParticles: 300)
 
@@ -82,7 +82,7 @@ public struct LoomContinuousBudget: Equatable {
         self.spriteFrames = spriteFrames
     }
 
-    public static let plugin = LoomContinuousBudget(movingBodies: 64, staticBodies: 256, framesPerSecond: 30, stepHz: 60, stepsPerFrame: 2,
+    public static let plugin = LoomContinuousBudget(movingBodies: 64, staticBodies: 256, framesPerSecond: 60, stepHz: 60, stepsPerFrame: 2,
                                                     cpuMillisecondsPerSecond: 40, overBudgetSecondsToPause: 3, idleSeconds: 60,
                                                     sprites: 64, spritePixels: 256 * 256, spriteFrames: 64)
 
