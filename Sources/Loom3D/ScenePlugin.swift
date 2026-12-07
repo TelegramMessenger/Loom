@@ -439,7 +439,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -676,6 +676,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
             pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
         }
         uniforms.pushers = pushers
+        let flatWind = F3(scene.wind.x, 0, scene.wind.z)
+        let windStrength = simd_length(flatWind)
+        let windDir = windStrength > 1e-3 ? simd_normalize(flatWind) : F3(0.94, 0, 0.34)
+        uniforms.wind = F4(windDir.x, windDir.z, windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1, 0)
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
         uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), Float(occluders))

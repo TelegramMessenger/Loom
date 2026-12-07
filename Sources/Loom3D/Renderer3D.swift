@@ -87,6 +87,7 @@ struct Uniforms3D {
     var pushers = SIMD16<Float>()
     var camRight = F4(1, 0, 0, 0)
     var camUp = F4(0, 1, 0, 0)
+    var wind = F4.zero
 }
 
 public struct Frame3DStats {
@@ -486,7 +487,7 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp;
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp; float4 wind;
     };
 
     static float loom3dShadowAt(float3 world, float3 N, constant U &u, depth2d<float> shadowMap, sampler ss) {
@@ -737,7 +738,23 @@ final class Metal3D {
         return mix(sharp, saturate(a * 1.25), saturate(texels - 1.5));
     }
 
-    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke) {
+    static float loom3dGust(float3 world, constant U &u) {
+        if (u.wind.z <= 0.0) { return 0.0; }
+        float phase = dot(world.xz, u.wind.xy) * 0.8;
+        return u.wind.z * saturate(0.55 + 0.3 * sin(u.clock.x * 1.3 - phase) + 0.15 * sin(u.clock.x * 2.9 - phase * 1.7 + world.x * 0.3));
+    }
+
+    static uint loom3dGlyphPick(uint h, uint count) {
+        return min(((h & 0xffffu) * count) >> 16, count - 1u);
+    }
+
+    static uint loom3dPick(uint h, int slot, uint count) {
+        uint x = h ^ (uint(slot) * 0x9e3779b9u);
+        x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15;
+        return loom3dGlyphPick(x, count);
+    }
+
+    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke, float3 world, float speed, constant U &u) {
         float3 an = abs(ln);
         float2 plane;
         if (an.y >= an.x && an.y >= an.z) {
@@ -752,9 +769,28 @@ final class Metal3D {
         float2 cell = floor(q);
         uint h = loom3dHash2(int2(cell));
         uint count = clamp(uint(g.countSparseInk.x), 1u, 16u);
-        uint k = min(((h & 0xffffu) * count) >> 16, count - 1u);
-        uint code = (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
-        float ink = float((h >> 16) & 255u) / 255.0 < g.countSparseInk.y ? 0.0 : loom3dGlyphInk(atlas, gs, q - cell, code, uint(g.countSparseInk.w) & 3u, dx, dy);
+        uint weight = uint(g.countSparseInk.w) & 3u;
+        uint k = loom3dGlyphPick(h, count);
+        float ink = 0.0;
+        if (float((h >> 16) & 255u) / 255.0 >= g.countSparseInk.y) {
+            if (g.live.w > 0.5) {
+                float rate = g.live.x + g.live.y * speed + g.live.z * loom3dGust(world, u);
+                float clock = u.clock.x * rate + float((h >> 8) & 255u) / 255.0;
+                float slot = floor(clock);
+                int s = int(fmod(slot, 65536.0));
+                uint now = loom3dPick(h, s, count);
+                uint before = loom3dPick(h, s - 1, count);
+                float fade = clamp(rate * 0.06, 0.0, 0.5);
+                float t = clock - slot;
+                ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[now >> 2] >> ((now & 3u) * 8u)) & 255u, weight, dx, dy);
+                if (t < fade && before != now) {
+                    float old = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[before >> 2] >> ((before & 3u) * 8u)) & 255u, weight, dx, dy);
+                    ink = mix(old, ink, t / fade);
+                }
+            } else {
+                ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u, weight, dx, dy);
+            }
+        }
         float grain = 1.0 + (float(h >> 24) / 255.0 - 0.5) * g.cellFillGrain.w;
         inkOut = ink;
         stroke = base * grain;
@@ -854,7 +890,7 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             float ink = 0.0;
             float3 stroke = base;
-            float3 albedo = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke);
+            float3 albedo = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u);
             float3 lit = loom3dShade(loom3dFromGlyph(in), albedo, in.color.a, u, shadowMap, ss);
             return float4(loom3dInkFloor(lit, stroke, ink, g, in.world, u), 1.0);
         }
@@ -879,7 +915,9 @@ final class Metal3D {
     struct Card { float x, y, z, height; uint color; uint glyph; };
     struct GO { float4 position [[position]]; float3 world; float4 color; float4 lightPos; float2 uv; uint glyph [[flat]]; uint params [[flat]]; };
 
-    vertex GO loom3dGrassVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device Card *cards [[buffer(0)]], constant Inst &i [[buffer(1)]], constant U &u [[buffer(2)]]) {
+    struct GrassLive { float4 rates; uint4 codes; };
+
+    vertex GO loom3dGrassVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device Card *cards [[buffer(0)]], constant Inst &i [[buffer(1)]], constant U &u [[buffer(2)]], constant GrassLive &live [[buffer(3)]]) {
         Card c = cards[iid];
         uint corner = vid % 6u;
         float2 k = float2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : 0.0, corner == 2u || corner == 4u || corner == 5u ? 1.0 : 0.0);
@@ -913,7 +951,16 @@ final class Metal3D {
         o.color = unpack_unorm4x8_to_float(c.color) * unpack_unorm4x8_to_float(i.color);
         o.lightPos = u.lightViewProj * float4(world, 1.0);
         o.uv = float2(k.x, 1.0 - k.y);
-        o.glyph = (c.glyph & 255u) | (min(i.boneCount, 2u) << 8);
+        uint code = c.glyph & 255u;
+        if (live.rates.w > 0.5) {
+            uint count = clamp(uint(live.rates.w), 1u, 16u);
+            uint h = loom3dHash2(int2(int(iid), int(c.glyph >> 24)));
+            float rate = live.rates.x + live.rates.z * loom3dGust(root, u) + live.rates.y * min(length(bend) + lower, 2.0);
+            int s = int(fmod(floor(u.clock.x * rate + float((h >> 8) & 255u) / 255.0), 65536.0));
+            uint k = loom3dPick(h, s, count);
+            code = (live.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
+        }
+        o.glyph = code | (min(i.boneCount, 2u) << 8);
         o.params = i.params;
         return o;
     }
@@ -1002,7 +1049,7 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs, shadowMap, ss), 1); }
             float ink = 0.0;
             float3 stroke = albedo;
-            albedo = loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke);
+            albedo = loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, u);
             return float4(loom3dInkFloor(loom3dShade(v, albedo, base.a, u, shadowMap, ss), stroke, ink, g, v.world, u), 1);
         }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
@@ -1114,7 +1161,7 @@ final class Metal3D {
         bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
-            base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke);
+            base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u);
         }
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
@@ -1226,7 +1273,7 @@ final class SceneRenderer {
 
     static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8, glyphIndex: Int? = nil) -> UInt32 {
         let glyph = glyphIndex ?? n.glyphIndex
-        if material == 3 { return glyph >= 0 ? 3 | UInt32(glyph) << 8 : 1 | 128 << 8 }
+        if material == 3 { return glyph >= 0 ? 3 | UInt32(glyph) << 8 | UInt32(min(255, max(0, (n.liveSpeed * 20).rounded()))) << 16 : 1 | 128 << 8 }
         return UInt32(material) | UInt32(roughness) << 8 | UInt32(metalness) << 16
     }
     private var shadowFringe: [Node3D] = []
@@ -1727,7 +1774,9 @@ final class SceneRenderer {
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
                 var instance = Instance3D(m: M3D.identity, color: 0xFFFF_FFFF, params: 1, boneOffset: Float(0).bitPattern, boneCount: 1)
+                var still = GrassLiveGPU()
                 enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
+                enc.setVertexBytes(&still, length: MemoryLayout<GrassLiveGPU>.stride, index: 3)
                 let chunk = 4000 / MemoryLayout<GrassCard>.stride
                 var start = 0
                 while start < dustCards.count {
@@ -1749,8 +1798,10 @@ final class SceneRenderer {
                 for n in visibleGrass {
                     guard let grass = n.grass, let cards = grass.gpu(metal.device) else { continue }
                     var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern, boneCount: UInt32(grass.weight))
+                    var live = GrassLiveGPU(rates: grass.live.enabled ? F4(grass.live.rate, grass.live.motion, grass.live.wind, Float(grass.glyphCount)) : .zero, codes: grass.liveCodes)
                     enc.setVertexBuffer(cards, offset: 0, index: 0)
                     enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
+                    enc.setVertexBytes(&live, length: MemoryLayout<GrassLiveGPU>.stride, index: 3)
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: grass.cards.count)
                     calls += 1
                 }

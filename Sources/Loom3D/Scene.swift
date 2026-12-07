@@ -117,6 +117,8 @@ public final class Node3D {
     var grass: GlyphGrass3D?
     var swaySpec: SwaySpec3D?
     var sway = SwayState3D()
+    var liveSpeed: Float = 0
+    var lastLivePosition: F3?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
     var size = F3(1, 1, 1)
@@ -259,6 +261,8 @@ public final class Scene3DModel {
     private(set) var glyphTableVersion = 0
     var rippleIds: [String] = []
     var swayNodes: [Node3D] = []
+    var liveNodes: [Node3D] = []
+    public internal(set) var shimmering = false
     var grassPushers: [(id: String, radius: Float)] = []
     public internal(set) var swaying = false
     var viewPlanes: [F4] = []
@@ -897,6 +901,8 @@ public final class Scene3DModel {
         glyphTable.removeAll(keepingCapacity: true)
         rippleIds.removeAll(keepingCapacity: true)
         swayNodes.removeAll(keepingCapacity: true)
+        liveNodes.removeAll(keepingCapacity: true)
+        shimmering = false
         grassPushers.removeAll(keepingCapacity: true)
         swayingGrass = false
         hasWater = false
@@ -913,6 +919,8 @@ public final class Scene3DModel {
             n.glyphMaterialSlots.removeAll(keepingCapacity: true)
             if let g = n.glyph, n.material == 3 {
                 if g.water { hasWater = true }
+                if g.live.enabled || g.variants.contains(where: { $0.glyph.live.enabled }) { liveNodes.append(n) }
+                if g.live.rate > 0 || g.variants.contains(where: { $0.glyph.live.rate > 0 }) { shimmering = true }
                 for id in g.ripples where rippleIds.count < GlyphMaterial3D.maxRipples && !rippleIds.contains(id) { rippleIds.append(id) }
                 n.glyphIndex = slot(g)
                 if !g.variants.isEmpty, let asset = n.modelAsset {
@@ -920,6 +928,7 @@ public final class Scene3DModel {
                 }
             }
             if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
+            if n.kind == .grass, let g = n.grass, g.live.rate > 0, !g.cards.isEmpty { shimmering = true }
             if n.kind == .grass, let g = n.grass {
                 for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
             }
@@ -1156,6 +1165,7 @@ public final class Scene3DModel {
             visibilityDirty = false
         }
         stepSway(dt)
+        stepLive(dt)
         nodes.withUnsafeBufferPointer { all in
             if !hasCrossAttachments, let nodesWithoutTerrainChunks {
                 nodesWithoutTerrainChunks.withUnsafeBufferPointer { updateNodes($0, in: all) }
@@ -1177,6 +1187,18 @@ public final class Scene3DModel {
             if simd_dot(n, c) + p.w + simd_dot(simd_abs(n), e) < -margin { return false }
         }
         return true
+    }
+
+    func stepLive(_ dt: Float) {
+        guard !liveNodes.isEmpty, dt > 0 else { return }
+        for n in liveNodes {
+            let p = n.worldPosition
+            var speed = n.lastLivePosition.map { simd_length(p - $0) / dt } ?? 0
+            if n.kind == .model, let player = n.animPlayer, player.isActive, n.modelAsset?.skeleton != nil { speed += 1 }
+            if n.swaySpec != nil { speed += simd_length(n.sway.velocity) * 2 }
+            n.liveSpeed += (min(speed, 12) - n.liveSpeed) * min(1, dt * 8)
+            n.lastLivePosition = p
+        }
     }
 
     func stepSway(_ dt: Float) {

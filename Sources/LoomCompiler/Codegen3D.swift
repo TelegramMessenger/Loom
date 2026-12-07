@@ -28,11 +28,20 @@ extension Codegen {
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
-    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor"]
-    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
+    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
+    static let liveGlyphLabels: Set<String> = ["rate", "motion", "wind"]
+
+    func liveGlyphs(_ e: ExprAST, _ subject: String, _ loc: Location) throws {
+        guard case let .record(fields) = e else { return }
+        for (key, value) in fields {
+            guard Codegen.liveGlyphLabels.contains(key) else { throw error("\(subject)(live:) is true, false or [\"rate\": 0.15, \"motion\": 1, \"wind\": 1]", loc) }
+            if case let .literal(v) = value, let d = v.asDouble, !(0...20).contains(d) { throw error("\(subject)(live: [\"\(key)\": …]) is 0…20 re-rolls a second", loc) }
+        }
+    }
     static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
     static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
-    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius"]
+    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius", "live"]
     static let sway3DLabels: Set<String> = ["wind", "push", "radius", "stiffness", "damping", "amount", "kick"]
 
     static func printableGlyphs(_ s: String) -> Bool {
@@ -49,6 +58,7 @@ extension Codegen {
             }
             var value = value
             if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
+            if label == "live" { try liveGlyphs(value, ".glyphs", loc) }
             if label == "alphabets", case let .record(entries) = value {
                 guard entries.count <= 16 else { throw error(".glyphs(alphabets:) maps up to 16 material names", loc) }
                 for (material, entry) in entries {
@@ -100,6 +110,7 @@ extension Codegen {
                 default: break
                 }
             }
+            if label == "live" { try liveGlyphs(e, "GlyphGrass", loc) }
             fields.append((label, e))
         }
         return .record(fields)

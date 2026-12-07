@@ -22,6 +22,8 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
   `inkFloor: 0…1` keeps strokes at least that share of their own colour in shade and at night (no glow; the fill stays lit normally).
   `weight: "bold"` or `"heavy"` draws thicker strokes that cover more of the surface; the fill between them is lit like the strokes, so it is darker in shade.
 - `alphabets: ["skin": "skin", "hair": "/\\|", "trousers": ["alphabet": "=+", "scale": 0.5]]` picks the alphabet (and optionally `scale`, `fill`, `ink`, `grain`, `weight`) per glTF material of a `Model`, matched by name without case or a Blender `.001` suffix; other materials use `alphabet:`. It works for skinned models and `.part`.
+- `live: true` (or `["rate": 0.15, "motion": 1, "wind": 1]`) lets cells re-roll their glyph: `rate` times a second at rest (each cell at its own moment, so it sparkles), plus `motion` times the node's speed (a walking character's strokes flow) and `wind` times the gust strength, with a short crossfade.
+  Off by default; only a resting `rate` keeps the scene clock running. `GlyphGrass(live:)` does the same per card.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
 - The atlas is sampled with mipmaps and sharpened when magnified, so glyphs stay crisp close up and fade to their average far away. Up to 64 distinct glyph materials a scene; more draw as `.lambert`. Under `.ascii(…)` they shade as `.lambert`.
 

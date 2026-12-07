@@ -296,6 +296,43 @@ final class GlyphMaterialTests: XCTestCase {
         XCTAssertLessThan(raisedFill, brightFloored / 4, "the fill between strokes stays dark: no glow")
     }
 
+    func testLiveGlyphsReRollOverTimeAndWithMotion() throws {
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#fff\", live: true)) GlyphGrass(area: [4, 4], live: [\"rate\": 2, \"wind\": 1]) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#fff\", live: [\"speed\": 1])) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#fff\", live: [\"rate\": 50])) }.frame(height: 100)"))
+        XCTAssertEqual(GlyphMaterial3D(LoomRecord(["live": .bool(true)])).gpu.live, F4(0.15, 1, 1, 1))
+        XCTAssertEqual(GlyphMaterial3D(LoomRecord([:])).gpu.live.w, 0, "live is off by default")
+        func frame(_ material: String, at time: Double) throws -> [UInt8]? {
+            try Ascii3DTests.render(Self.box(at: 0, material: material), size: CGSize(width: 240, height: 180), time: time)?.pixels
+        }
+        let still = ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3)"
+        let alive = ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3, live: [\"rate\": 3, \"motion\": 0, \"wind\": 0])"
+        guard let a0 = try frame(still, at: 0), let a1 = try frame(still, at: 2.5), let b0 = try frame(alive, at: 0), let b1 = try frame(alive, at: 2.5) else { throw XCTSkip("Metal unavailable") }
+        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int { stride(from: 0, to: x.count, by: 4).filter { abs(Int(x[$0]) - Int(y[$0])) + abs(Int(x[$0 + 1]) - Int(y[$0 + 1])) > 60 }.count }
+        XCTAssertEqual(changed(a0, a1), 0, "without live the glyphs never change")
+        XCTAssertGreaterThan(changed(b0, b1), 200, "live cells re-roll their glyphs over time")
+        XCTAssertLessThan(changed(b0, b1), b0.count / 4 / 3, "only the strokes change, the box stays put")
+
+        let (view, p) = try SwayTests().scene("""
+            Mesh(.box).position([x, 0.5, 0]).material(.glyphs("#ffffff", live: ["rate": 0, "motion": 2])).id("runner")
+            Mesh(.box).position([0, 0.5, -3]).material(.glyphs("#ffffff", live: ["rate": 0.5])).id("idle")
+        """, states: "state x = 0.0")
+        let runner = try XCTUnwrap(p.scene.node("runner"))
+        for k in 1...20 {
+            view.runtime.set("x", .double(Double(k) * 0.05))
+            view.updateNow()
+            p.tick(1 / 60)
+        }
+        XCTAssertGreaterThan(runner.liveSpeed, 1.5, "a moving node reads its speed")
+        let params = SceneRenderer.surfaceParams(runner, material: 3, roughness: 0, metalness: 0)
+        XCTAssertGreaterThan((params >> 16) & 255, 30, "the speed reaches the shader")
+        XCTAssertTrue(p.scene.shimmering, "an idle rate keeps the clock")
+        XCTAssertTrue(p.wantsClock)
+        let (_, calm) = try SwayTests().scene("Mesh(.box).material(.glyphs(\"#fff\", live: [\"rate\": 0, \"motion\": 1]))")
+        calm.scene.rebuildBatches()
+        XCTAssertFalse(calm.scene.shimmering, "motion-only glyphs don't keep the clock at rest")
+    }
+
     static func box(at x: Double, material: String) -> String {
         """
         Scene3D(camera: .perspective(fov: 30, position: [\(x + 2.2), 2.4, 4.2], target: [\(x), 0.6, 0]), background: "#000000", shadows: false) {

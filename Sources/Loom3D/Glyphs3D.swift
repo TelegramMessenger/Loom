@@ -24,6 +24,7 @@ struct GlyphMaterial3D: Hashable {
     var weight = 0
     var inkFloor: Float = 0
     var cutout: Float = 0
+    var live = LiveGlyphs3D()
     var variants: [Variant] = []
 
     struct Variant: Hashable {
@@ -83,6 +84,7 @@ struct GlyphMaterial3D: Hashable {
         weight = Self.weights[record?["weight"]?.asString ?? "regular"] ?? 0
         inkFloor = Scene3DModel.float(record?["inkFloor"], 0).clamped(0...1)
         cutout = Scene3DModel.float(record?["cutout"], 0).clamped(0...1)
+        live = LiveGlyphs3D(record?["live"])
         if let record, case let .record(map)? = record["alphabets"] {
             var base: [String: Value] = [:]
             for key in record.keys where key != "alphabets" && key != "case" { base[key] = record[key] }
@@ -125,8 +127,30 @@ struct GlyphMaterial3D: Hashable {
         for (k, g) in glyphs.prefix(Self.maxGlyphs).enumerated() {
             codes[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8)
         }
-        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes, extra: F4(cutout, inkFloor, 0, 0))
+        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes, extra: F4(cutout, inkFloor, 0, 0), live: live.gpu)
     }
+}
+
+struct LiveGlyphs3D: Hashable {
+    var rate: Float = 0
+    var motion: Float = 0
+    var wind: Float = 0
+
+    init() {}
+
+    init(_ value: Value?) {
+        guard let value, value != .null, value != .bool(false) else { return }
+        rate = 0.15
+        motion = 1
+        wind = 1
+        guard case let .record(r) = value else { return }
+        rate = Scene3DModel.float(r["rate"], rate).clamped(0...20)
+        motion = Scene3DModel.float(r["motion"], motion).clamped(0...20)
+        wind = Scene3DModel.float(r["wind"], wind).clamped(0...20)
+    }
+
+    var enabled: Bool { rate > 0 || motion > 0 || wind > 0 }
+    var gpu: F4 { F4(rate, motion, wind, enabled ? 1 : 0) }
 }
 
 final class GlyphAtlas3D {
@@ -241,6 +265,9 @@ final class GlyphGrass3D {
     let weight: Int
     let push: [String]
     let pushRadius: Float
+    let live: LiveGlyphs3D
+    let liveCodes: SIMD4<UInt32>
+    let glyphCount: Int
     private var buffer: MTLBuffer?
 
     static func cardBudget(_ trust: LoomTrust) -> Int {
@@ -264,10 +291,15 @@ final class GlyphGrass3D {
         weight = GlyphMaterial3D.weights[r["weight"]?.asString ?? "regular"] ?? 0
         push = (r["push"]?.asList ?? []).compactMap { $0.asString }.filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(200)) }
         pushRadius = Scene3DModel.float(r["pushRadius"], 1).clamped(0.1...10)
+        live = LiveGlyphs3D(r["live"])
         let patches = Scene3DModel.float(r["patches"], 0.35).clamped(0...0.95)
         let seed = UInt32(truncatingIfNeeded: Int(Scene3DModel.float(r["seed"], 1)))
         var glyphs = GlyphMaterial3D.printable(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
         if glyphs.isEmpty { glyphs = Array(Self.defaultGlyphs.utf8) }
+        var packed = SIMD4<UInt32>(repeating: 0)
+        for (k, g) in glyphs.prefix(16).enumerated() { packed[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8) }
+        liveCodes = packed
+        glyphCount = min(16, glyphs.count)
         var colors = (r["colors"]?.asList ?? []).prefix(8).map { Scene3DModel.color($0, 0xFF5F_8A4A) }
         if colors.isEmpty { colors = Self.defaultColors.map { Scene3DModel.color(.int(Int($0)), 0xFF5F_8A4A) } }
         let holes: [F3] = (r["holes"]?.asList ?? []).prefix(Self.maxShapes).compactMap { v in
@@ -452,4 +484,9 @@ struct SwayState3D {
         let angle = simd_length(tilt)
         if angle > Self.maxTilt { tilt *= Self.maxTilt / angle }
     }
+}
+
+struct GrassLiveGPU {
+    var rates = F4.zero
+    var codes = SIMD4<UInt32>(repeating: 0)
 }
