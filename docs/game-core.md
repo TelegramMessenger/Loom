@@ -98,7 +98,7 @@ Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paus
 
 - `Physics(timeScale:)` and `Scene3D(timeScale:)` scale game time 0…8 (0 stops it); `paused:` stops the loop. Frames longer than 0.1 s are clamped; a frame that would need more steps than the cap (4 × ⌈timeScale⌉, at most 16) drops the rest (the game slows down instead of spiralling).
 - `on fixedTick(dt)` runs before physics steps at `tickHz:` (default 60; capped at 15 / 30 / 60 per second for untrusted / user / app documents in 2D, 30 / 60 / unlimited in 3D), on game time, so game logic is as deterministic as the physics. `on tick(dt)` still runs once per displayed frame.
-- `p2d.time()` and `g3d.fixedTime()` read the fixed-step game time.
+- `p2d.time()` and `g3d.fixedTime()` read the fixed-step game time. Changing `Physics(hz:)` during play keeps elapsed time and uses the new step duration for subsequent steps.
 - The clock runs while a body is awake, a platformer is present, a `fixedTick` handler exists, a sprite plays, or the camera is still moving; a still world costs nothing per frame.
 
 ## Collision layers
