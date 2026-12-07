@@ -74,7 +74,7 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 ## Rules and pitfalls
 
 - The host must call `LoomAudio.install()`; without it `.sound`, `.audio` and `audio.*` do nothing.
-- `.audio(...)` configures the whole document; use it once.
+- Use `.audio(...)` once to configure the whole document. Attach it to the outermost view for music or mixer settings alone so the engine can read it without walking the view tree. Documents with `.sound(...)` also scan for emitters.
 - A one-shot `.sound` plays when the view appears and whenever `trigger` changes; it does not replay on re-render. A looping `.sound` plays while `playing` is true.
 - Trust limits clamp silently: untrusted documents get 4 voices, volume at most 0.5, 8 emitters, built-in sounds only and no music; voices past the limit steal the oldest voice of the same sound, then the oldest overall. `.audio(voices:)` can only lower the limit.
 - Package sounds need the `audio` permission; without it a plugin's audio calls and modifiers fail validation.

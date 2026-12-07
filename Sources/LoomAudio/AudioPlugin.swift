@@ -152,13 +152,14 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         renderPass &+= 1
         var foundConfig: Element?
         var sounded: [Element] = []
-        if hasSoundProps || hasAudioProps {
-            view.runtime.root.forEachDescendant { e in
+        let root: Element = view.runtime.root
+        if hasAudioProps, root.style.audio != .null { foundConfig = root }
+        if hasSoundProps || (hasAudioProps && foundConfig == nil) {
+            root.forEachDescendant { e in
                 if self.hasAudioProps, foundConfig == nil, e.style.audio != .null { foundConfig = e }
                 if self.hasSoundProps, e.style.sound != .null { sounded.append(e) }
             }
-            if hasAudioProps, view.runtime.root.style.audio != .null { foundConfig = view.runtime.root }
-            if hasSoundProps, view.runtime.root.style.sound != .null { sounded.append(view.runtime.root) }
+            if hasSoundProps, root.style.sound != .null { sounded.append(root) }
         }
         configElement = foundConfig
         let value = foundConfig?.style.audio ?? .null
