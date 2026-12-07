@@ -3,6 +3,7 @@ import LoomCore
 struct Parser {
     var tokens: [Token]
     var p = 0
+    let recordsViewSpans: Bool
     var spans: [Int: Int] = [:]
     var imports: Set<String> = []
     var moduleAliases: Set<String> = []
@@ -16,7 +17,10 @@ struct Parser {
         guard depth <= Parser.maxDepth else { throw error("nesting deeper than \(Parser.maxDepth) levels") }
     }
 
-    init(_ tokens: [Token]) { self.tokens = tokens }
+    init(_ tokens: [Token], recordsViewSpans: Bool = false) {
+        self.tokens = tokens
+        self.recordsViewSpans = recordsViewSpans
+    }
 
     var tok: Token { tokens[p] }
     var loc: Location { tok.loc }
@@ -452,7 +456,7 @@ struct Parser {
             }
         }
         let modifiers = try modifierList()
-        spans[l.offset] = tokens[p - 1].end
+        if recordsViewSpans { spans[l.offset] = tokens[p - 1].end }
         return .call(name: name, args: args, children: children, trailingAction: trailing, modifiers: modifiers, loc: l)
     }
 

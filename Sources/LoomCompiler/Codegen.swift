@@ -5,8 +5,8 @@ public enum LoomCompiler {
     static let preludeBase = 1 << 40
 
     public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings).document
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
     public struct PreparedPrelude {
@@ -39,32 +39,32 @@ public enum LoomCompiler {
     }
 
     public static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings).document
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
     package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, theme: theme, warnings: warnings,
-                                 localizationReferences: localizationReferences).document
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, theme: theme, warnings: warnings,
+                            includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
     public static func compileWithSourceMap(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, warnings: warnings)
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true)
     }
 
     public static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, warnings: warnings)
+        try compileDocument(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true)
     }
 
-    private static func compileWithSourceMap(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
         var lexer = Lexer(source)
         let tokens = try lexer.tokens()
-        var parser = Parser(tokens)
+        var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         var graph: ModuleGraph?
         if !file.moduleImports.isEmpty {
@@ -90,7 +90,7 @@ public enum LoomCompiler {
                 graph = linked
             }
         }
-        var gen = Codegen(file: file)
+        var gen = Codegen(file: file, includesSourceMap: includesSourceMap)
         gen.preludeComponents = preludeComponents
         gen.modules = graph
         gen.libraries = libraries ?? LoomLibraries.standard
@@ -111,7 +111,7 @@ public enum LoomCompiler {
         if let warnings = warnings { gen.warnings.forEach(warnings) }
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
-        for (node, start) in gen.sourceMap {
+        for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
         }
         return (document, map)
@@ -201,7 +201,7 @@ struct Codegen {
     private var indexedActionCount = 0
     var slots: [String: Int32] = [:]
     var expansionDepth = 0
-    var sourceMap: [Int32: Int] = [:]
+    var sourceMap: [Int32: Int]?
     var callSites: [Int] = []
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -268,7 +268,10 @@ struct Codegen {
         return Int32(functions.count - 1)
     }
 
-    init(file: FileAST) { self.file = file }
+    init(file: FileAST, includesSourceMap: Bool) {
+        self.file = file
+        self.sourceMap = includesSourceMap ? [:] : nil
+    }
 
     static let literalChunk = 64
 
@@ -702,7 +705,11 @@ struct Codegen {
             }
             return [node]
         case let .call(name, args, children, trailing, modifiers, loc):
-            let site = loc.offset < LoomCompiler.preludeBase ? loc.offset : callSites.last
+            let site: Int? = if sourceMap != nil {
+                loc.offset < LoomCompiler.preludeBase ? loc.offset : callSites.last
+            } else {
+                nil
+            }
             let linked = modules?.symbol(name, module: scope.module) ?? name
             let fromPrelude = scope.module != 0 && file.components[linked] == nil
             if let comp = fromPrelude ? modules?.prelude[name] : file.components[linked] {
@@ -713,12 +720,12 @@ struct Codegen {
                 let out = try expand(comp, args: args, children: children, modifiers: modifiers, scope: scope, loc: loc, module: modules?.origins[linked] ?? 0)
                 if let site = site {
                     callSites.removeLast()
-                    for o in out where sourceMap[o] == nil { sourceMap[o] = site }
+                    for o in out where sourceMap?[o] == nil { sourceMap?[o] = site }
                 }
                 return out
             }
             if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
-                if let site = site { for o in out { sourceMap[o] = site } }
+                if let site = site { for o in out { sourceMap?[o] = site } }
                 return out
             }
             guard var kind = NodeKind.named(name) else { throw error("unknown view \(name)", loc) }
@@ -876,7 +883,7 @@ struct Codegen {
             try checkSecretText(kind, props, loc)
             try checkScrollInsets(kind, props, loc)
             var index = add(Node(kind: kind, props: dedupe(props), children: childIdx))
-            if let site = site { sourceMap[index] = site }
+            if let site = site { sourceMap?[index] = site }
             if lintsUnscrolledLists, kind == .list {
                 let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
                 if loc.offset < LoomCompiler.preludeBase || importedFile != nil {
