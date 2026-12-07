@@ -964,9 +964,11 @@ public final class LoomRuntime {
     public let hasGeometryBindings: Bool
     public let hasBlocksPaging: Bool
     public let hasSwallowsScroll: Bool
+    public let hasInvertExemptions: Bool
     private var scrollTargetBranches = Set<Int32>()
     var storedScrollTargetGeneration = 0
     var storedRealizedTooltipCount = 0
+    var storedInvertExemptionElements: [ObjectIdentifier: Element] = [:]
     package private(set) var scrollTargetGeneration: Int {
         get { storedScrollTargetGeneration }
         set { storedScrollTargetGeneration = newValue }
@@ -975,6 +977,7 @@ public final class LoomRuntime {
         get { storedRealizedTooltipCount }
         set { storedRealizedTooltipCount = newValue }
     }
+    package var invertExemptionElements: [ObjectIdentifier: Element] { storedInvertExemptionElements }
     private var isBuildingInitialTree = true
     public private(set) var slots: [Value]
     private var storedRoot: Element?
@@ -1748,7 +1751,7 @@ public final class LoomRuntime {
         scan: for p in node.props {
             guard case .constant = p.value else { break }
             switch p.key {
-            case .loadMore, .tooltip, .binding, .svg, .scrollBinding, .geometryBinding: break scan
+            case .loadMore, .tooltip, .binding, .svg, .scrollBinding, .geometryBinding, .ignoresInvertColors: break scan
             case .condition, .items, .key: break
             default: applied += 1
             }
@@ -2057,6 +2060,7 @@ public final class LoomRuntime {
         var hasBlocksPaging = false
         var hasSwallowsScroll = false
         var hasAttachmentTemplates = false
+        var hasInvertExemptions = false
         for node in document.nodes {
             for p in node.props {
                 switch p.key {
@@ -2065,6 +2069,7 @@ public final class LoomRuntime {
                 case .blocksPaging: hasBlocksPaging = true
                 case .swallowsScroll: hasSwallowsScroll = true
                 case .attach: hasAttachmentTemplates = true
+                case .ignoresInvertColors: hasInvertExemptions = true
                 default: break
                 }
             }
@@ -2074,6 +2079,7 @@ public final class LoomRuntime {
         self.hasBlocksPaging = hasBlocksPaging
         self.hasSwallowsScroll = hasSwallowsScroll
         self.hasAttachmentTemplates = hasAttachmentTemplates
+        self.hasInvertExemptions = hasInvertExemptions
         self.environment = environment
         self.slots = document.state.map { initialState[$0.name] ?? $0.initial }
         if trust < .app { resetSlotLimits() }
@@ -4513,6 +4519,19 @@ public final class LoomRuntime {
         if wasEmpty != text.isEmpty { realizedTooltipCount += wasEmpty ? 1 : -1 }
     }
 
+    private func updateIgnoresInvertColors(_ e: Element, _ value: Value) {
+        let wasExempt = e.storedStyle.ignoresInvertColors
+        let exempt = value.isTruthy
+        e.updateStyle { $0.ignoresInvertColors = exempt }
+        if wasExempt != exempt {
+            let id = ObjectIdentifier(e)
+            var elements: [ObjectIdentifier: Element] = [:]
+            swap(&elements, &storedInvertExemptionElements)
+            elements[id] = exempt ? e : nil
+            swap(&elements, &storedInvertExemptionElements)
+        }
+    }
+
     @inline(__always)
     private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, hiddenChanged: inout Bool) {
             if !initial && e.values[i] == v { return }
@@ -4525,6 +4544,9 @@ public final class LoomRuntime {
                 e.updateStyle { $0.apply(key, v) }
             case .tooltip:
                 updateTooltip(e, v)
+                if !initial { dirty.formUnion(.paint) }
+            case .ignoresInvertColors:
+                updateIgnoresInvertColors(e, v)
                 if !initial { dirty.formUnion(.paint) }
             case .condition, .items, .key:
                 return
@@ -4751,6 +4773,9 @@ public final class LoomRuntime {
             case .tooltip:
                 updateTooltip(e, v)
                 if !initial { dirty.formUnion(.paint) }
+            case .ignoresInvertColors:
+                updateIgnoresInvertColors(e, v)
+                if !initial { dirty.formUnion(.paint) }
             case .condition, .items, .key:
                 continue
             case .binding:
@@ -4908,6 +4933,12 @@ public final class LoomRuntime {
 
     private func unregisterSubtree(_ e: Element) {
         if realizedTooltipCount > 0 && !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
+        if !storedInvertExemptionElements.isEmpty && e.storedStyle.ignoresInvertColors {
+            var elements: [ObjectIdentifier: Element] = [:]
+            swap(&elements, &storedInvertExemptionElements)
+            elements[ObjectIdentifier(e)] = nil
+            swap(&elements, &storedInvertExemptionElements)
+        }
         var keys: [(slot: Int, key: Value)] = []
         swap(&keys, &e.selectorKeys)
         for k in keys { selectors[k.slot]?[k.key]?[ObjectIdentifier(e)] = nil }

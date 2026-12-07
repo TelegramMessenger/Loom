@@ -155,6 +155,7 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
 
     func revealFocused(rowProxy: Bool?) {
         guard !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
+        if view.handleAccessibilityFocus(element) { return }
         if rowProxy == true {
             if view.isOffscreenAccessibilityRowProxy(element) { view.reveal(element, allScrollAncestors: true) }
         } else {
@@ -200,17 +201,24 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
     }
 
     func showMenu() -> Bool {
-        guard mountedRowProxy != false, let view = view, let element = element else { return false }
+        guard mountedRowProxy != false, let view = view, let element = element, view.automaticShowMenuAction else { return false }
         if isActionlessGroupRowProxy {
             return isVirtualRowProxy ? view.prepareAccessibilityRowAction(element) : !isDetachedVisibleRowProxy
         }
         return view.openMenuForAccessibility(element)
     }
 
-    func scrollPage(down: Bool, completion: ((Bool) -> Void)? = nil) {
-        guard let view, let element else { return }
+    @discardableResult
+    func scrollPage(down: Bool, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard let view, let element else { return false }
+        if let handler = view.accessibilityScrollHandler {
+            let handled = handler(element, down ? .up : .down)
+            completion?(handled)
+            return handled
+        }
         let page = Self.pageHeight(element)
         view.scroll(element, toOffset: element.scrollOffset.y + (down ? page : -page), animated: true, completion: completion)
+        return true
     }
 
     static func pageHeight(_ e: Element) -> CGFloat { max(1, e.frame.height - 24) }
@@ -225,6 +233,7 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
         guard mountedRowProxy != false, let view = view, let element = element else { return false }
         switch operation {
         case .showMenu:
+            guard view.automaticShowMenuAction else { return false }
             return isActionlessGroupRowProxy || (link == nil && view.menuTarget(element) != nil)
         case .step:
             return link == nil && element.kind == .slider && (element.style.binding != nil || element.style.onChange != nil)
@@ -299,7 +308,7 @@ extension LoomView {
         }
     }
 
-    func text(of e: Element) -> String {
+    func text(of e: Element, verbatim: Bool = false) -> String {
         let raw: String
         if !e.style.secretText.isEmpty {
             raw = LoomView.isVoiceOverRunning ? textSystem.secretText(for: e.style.secretText) ?? "" : ""
@@ -308,7 +317,7 @@ extension LoomView {
         } else {
             raw = TextSystem.hasMarkup(e) ? TextSystem.markup(e).string : e.style.text
         }
-        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return verbatim ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func label(for e: Element) -> String {
@@ -320,13 +329,14 @@ extension LoomView {
         let explicitLabel = e.style.accessibilityLabel
         let explicitHelp = e.style.accessibilityHelp.isEmpty ? nil : e.style.accessibilityHelp
         let role = accessibilityRole(for: e) ?? .group
+        let verbatim = e.style.accessibilityVerbatim
         switch e.kind {
         case .text:
             if e.style.accessibilityRole == "staticTextValue" {
-                let value = e.style.accessibilityValue.asString ?? text(of: e)
+                let value = e.style.accessibilityValue.asString ?? text(of: e, verbatim: verbatim)
                 return LoomAccessibilityInfo(role: role, label: explicitLabel, value: value, help: explicitHelp, enabled: enabled)
             }
-            let t = explicitLabel.isEmpty ? text(of: e) : explicitLabel
+            let t = explicitLabel.isEmpty ? text(of: e, verbatim: verbatim) : explicitLabel
             return LoomAccessibilityInfo(role: role, label: t, value: role == .staticText ? t : nil, help: explicitHelp, enabled: enabled)
         case .toggle:
             return LoomAccessibilityInfo(role: role, label: explicitLabel, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
@@ -390,7 +400,7 @@ extension LoomView {
                     continue
                 }
                 if c.kind == .text {
-                    let t = text(of: c)
+                    let t = text(of: c, verbatim: verbatim || c.style.accessibilityVerbatim)
                     if !t.isEmpty { parts.append(t) }
                     continue
                 }
@@ -413,12 +423,14 @@ extension LoomView {
             let spoken = explicitValue.asString ?? extras.joined(separator: ", ")
             if !spoken.isEmpty { label = label.isEmpty ? spoken : "\(label), \(spoken)" }
         } else if explicitValue != .null {
-            let t = LoomView.trimmingChevron(explicitValue.text)
+            let raw = explicitValue.text
+            let t = verbatim ? raw : LoomView.trimmingChevron(raw)
             value = t.isEmpty ? nil : t
         } else if !extras.isEmpty {
-            value = LoomView.trimmingChevron(extras.joined(separator: ", "))
+            let raw = extras.joined(separator: ", ")
+            value = verbatim ? raw : LoomView.trimmingChevron(raw)
         }
-        label = LoomView.trimmingChevron(label)
+        if !verbatim { label = LoomView.trimmingChevron(label) }
         if !prefix.isEmpty { label = "\(prefix), \(label)" }
         return LoomAccessibilityInfo(role: finalRole, label: label, value: value, help: explicitHelp ?? (help.isEmpty ? nil : help), enabled: enabled)
     }
@@ -483,12 +495,33 @@ extension LoomView {
         return true
     }
 
+    func accessibilityExposureRect(for element: Element, band: CGFloat) -> CGRect {
+        var region: CGRect?
+        var parent = element.layoutParent
+        while let ancestor = parent {
+            if ancestor.kind == .scroll {
+                let expanded = rect(of: ancestor).insetBy(dx: 0, dy: -band)
+                region = region.map { $0.intersection(expanded) } ?? expanded
+            } else if ancestor.kind == .hscroll {
+                let expanded = rect(of: ancestor).insetBy(dx: -band, dy: 0)
+                region = region.map { $0.intersection(expanded) } ?? expanded
+            }
+            parent = ancestor.layoutParent
+        }
+        return region ?? bounds.insetBy(dx: -band, dy: -band)
+    }
+
     func screenFrame(_ e: Element, clipped: Bool, includesOffscreen: Bool = false, relativeRect: CGRect? = nil) -> CGRect {
         guard let window = window else { return .zero }
         let elementFrame = rect(of: e)
         guard !elementFrame.isEmpty else { return .zero }
         let frame = relativeRect?.offsetBy(dx: elementFrame.minX, dy: elementFrame.minY) ?? elementFrame
         guard !frame.isEmpty else { return .zero }
+        if let band = validAccessibilityExposureBand, !wantsAccessibilityRowProxy(e) {
+            let exposure = accessibilityExposureRect(for: e, band: band)
+            guard !exposure.isNull && !exposure.isEmpty && frame.intersects(exposure) else { return .zero }
+            return window.convertToScreen(convert(frame, to: nil))
+        }
         var visible = frame.intersection(bounds)
         if relativeRect != nil || wantsAccessibilityRowProxy(e) {
             var parent = e.layoutParent
@@ -656,15 +689,35 @@ extension LoomView {
         #endif
         let pagers = runtime.hasPagers
         let proxyPolicy = trust == .app ? accessibilityRowProxyPolicy?() : nil
-        func collect(_ elements: [Element], parent: LoomAccessibilityElement?) -> [Any] {
+        let exposureBand = validAccessibilityExposureBand
+        let usesDuplicatePrefix = accessibilityDuplicatePrefix
+        func scrollExposureBand(_ e: Element, inheriting current: CGRect?) -> CGRect? {
+            guard let band = exposureBand else { return nil }
+            let expanded: CGRect
+            if e.kind == .scroll {
+                expanded = rect(of: e).insetBy(dx: 0, dy: -band)
+            } else if e.kind == .hscroll {
+                expanded = rect(of: e).insetBy(dx: -band, dy: 0)
+            } else {
+                return current
+            }
+            return current.map { $0.intersection(expanded) } ?? expanded
+        }
+        func withinExposureBand(_ e: Element, _ band: CGRect?) -> Bool {
+            guard let band else { return true }
+            let frame = rect(of: e)
+            return !frame.isEmpty && !band.isNull && !band.isEmpty && frame.intersects(band)
+        }
+        func collect(_ elements: [Element], parent: LoomAccessibilityElement?, band: CGRect?) -> [Any] {
             var out: [Any] = []
             var leaves: [(LoomAccessibilityElement, Int)] = []
-            func visit(_ e: Element) {
+            func visit(_ e: Element, band: CGRect?) {
                 #if DEBUG
                 if signpost != nil { visited += 1 }
                 #endif
                 if e.style.hidden || e.style.accessibilityRole == "none" { return }
                 if e.kind == .segments, e.style.overlapping, let layer = e.renderObject as? SegmentsLayer {
+                    guard withinExposureBand(e, band) else { return }
                     let owner = (parent as AnyObject?) ?? segmentAccessibilityParent ?? self
                     out.append(contentsOf: layer.accessibilityItems(view: self, element: e, parent: owner))
                     return
@@ -675,11 +728,13 @@ extension LoomView {
                 if voiceOver == nil && (sensitive || (canCache && !e.style.secretText.isEmpty)) { voiceOver = Self.isVoiceOverRunning }
                 if sensitive && voiceOver == false { return }
                 if let native = nativeView(for: e) {
+                    guard withinExposureBand(e, band) else { return }
                     if canCache || registerNative != nil { nativeElements.append((native, e)) }
                     out.append(native)
                     return
                 }
                 if e.kind == .scroll, e.style.accessibilityRole.isEmpty, e.maxScrollOffset > 0 {
+                    guard withinExposureBand(e, band) else { return }
                     let id = ObjectIdentifier(e)
                     let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
                     let ax: LoomAccessibilityElement
@@ -689,11 +744,12 @@ extension LoomView {
                     ax.element = e
                     live[id] = ax
                     if (ax.accessibilityParent() as AnyObject?) !== accessibleParent { ax.setAccessibilityParent(accessibleParent) }
-                    ax.groupChildren = collect(e.children, parent: ax)
+                    ax.groupChildren = collect(e.children, parent: ax, band: scrollExposureBand(e, inheriting: band))
                     out.append(ax)
                     return
                 }
                 if let role = accessibilityRole(for: e) {
+                    if proxy == nil, !withinExposureBand(e, band) { return }
                     let id = ObjectIdentifier(e)
                     let cached = accessibilityNodes[id]
                     let accessibleParent: AnyObject = (parent as AnyObject?) ?? self
@@ -725,19 +781,21 @@ extension LoomView {
                     }
                     ax.prefix = ""
                     let exposesChildren = LoomView.hasAccessibilityChildren(role: e.style.accessibilityRole) && !ax.isVirtualRowProxy
-                    ax.groupChildren = exposesChildren ? collect(e.children, parent: ax) : nil
+                    let childBand = scrollExposureBand(e, inheriting: band)
+                    ax.groupChildren = exposesChildren ? collect(e.children, parent: ax, band: childBand) : nil
                     if role != .staticText && role != .link && role != .group { leaves.append((ax, out.count)) }
                     out.append(ax)
                     return
                 }
+                let childBand = scrollExposureBand(e, inheriting: band)
                 if pagers, e.isPager {
-                    for page in e.layoutChildren where page.rendered { visit(page) }
+                    for page in e.layoutChildren where page.rendered { visit(page, band: childBand) }
                     return
                 }
-                for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
+                for c in e.children where e.hostsChosenAlternative(c) { visit(c, band: childBand) }
             }
-            elements.forEach(visit)
-            guard leaves.count > 1 else { return out }
+            for element in elements { visit(element, band: band) }
+            guard usesDuplicatePrefix, leaves.count > 1 else { return out }
             var labels: [String] = []
             var counts: [String: Int] = [:]
             for (ax, _) in leaves {
@@ -753,7 +811,7 @@ extension LoomView {
             }
             return out
         }
-        let out = collect([runtime.root], parent: nil)
+        let out = collect([runtime.root], parent: nil, band: nil)
         accessibilityNodes = live
         if canCache, LoomAccessibilityTurn.expiresInCurrentTurn(self) {
             accessibilityCollection = LoomAccessibilityCollection(children: out, native: nativeElements, voiceOver: voiceOver,

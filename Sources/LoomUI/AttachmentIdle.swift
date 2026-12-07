@@ -129,6 +129,10 @@ extension LoomView {
 extension LoomAttachmentLayer {
     static let opacityKey = "loom.attach.opacity"
 
+    private var followsLiftedRow: Bool {
+        (superlayer?.superlayer?.superlayer as? ScrollLayer)?.attachmentView?.liftedContentFollowsRow == true
+    }
+
     func updateVisibility(from previous: LoomAttachmentState?, idle: LoomAttachmentIdleSpec?) {
         guard let state else { return }
         guard let idle, idle.drivesOpacity else {
@@ -147,6 +151,10 @@ extension LoomAttachmentLayer {
     }
 
     private func setVisibility(_ opacity: Float, duration: CFTimeInterval) {
+        if followsLiftedRow {
+            setFollowVisibility(opacity, duration: duration)
+            return
+        }
         applyVisibility(to: self, opacity: opacity, duration: duration) { self.opacity = opacity }
         for member in members.values {
             guard member.element != nil, let view = member.control?.view, let layer = view.backingLayer else { continue }
@@ -157,6 +165,7 @@ extension LoomAttachmentLayer {
     func syncVisibility(to view: LoomPlatformView) {
         guard drivesVisibility else { return }
         view.alphaValue = CGFloat(opacity)
+        if followsLiftedRow, let layer = view.backingLayer, layer.opacity != opacity { layer.opacity = opacity }
     }
 
     private func applyVisibility(to layer: CALayer, opacity: Float, duration: CFTimeInterval, setModel: () -> Void) {
@@ -168,6 +177,40 @@ extension LoomAttachmentLayer {
         animation.fromValue = NSNumber(value: from)
         animation.toValue = NSNumber(value: opacity)
         animation.duration = duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(animation, forKey: Self.opacityKey)
+    }
+
+    private func setFollowVisibility(_ opacity: Float, duration: CFTimeInterval) {
+        applyFollowVisibility(to: self, from: self.opacity, to: opacity, duration: duration) { self.opacity = opacity }
+        var visited: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        for member in members.values {
+            guard member.element != nil, let view = member.control?.view, let layer = view.backingLayer,
+                  visited.insert(ObjectIdentifier(layer)).inserted else { continue }
+            applyFollowVisibility(to: layer, from: Float(view.alphaValue), to: opacity, duration: duration) {
+                view.alphaValue = CGFloat(opacity)
+                if layer.opacity != opacity { layer.opacity = opacity }
+            }
+        }
+    }
+
+    private func applyFollowVisibility(to layer: CALayer, from current: Float, to opacity: Float, duration: CFTimeInterval, setModel: () -> Void) {
+        let presented = layer.presentation()?.opacity
+        let from: Float
+        if let presented, presented != opacity || layer.animation(forKey: Self.passOpacityKey) != nil {
+            from = presented
+        } else {
+            from = current
+        }
+        layer.removeAnimation(forKey: Self.opacityKey)
+        setModel()
+        guard duration > 0, from != opacity else { return }
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = NSNumber(value: from)
+        animation.toValue = NSNumber(value: opacity)
+        animation.duration = duration
+        animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+        animation.fillMode = .backwards
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(animation, forKey: Self.opacityKey)
     }

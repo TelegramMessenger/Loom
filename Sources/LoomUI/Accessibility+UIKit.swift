@@ -2,6 +2,20 @@
 import LoomPlatform
 import LoomCore
 
+extension LoomAccessibilityScrollDirection {
+    init?(_ direction: UIAccessibilityScrollDirection) {
+        switch direction {
+        case .up: self = .up
+        case .down: self = .down
+        case .left: self = .left
+        case .right: self = .right
+        case .next: self = .next
+        case .previous: self = .previous
+        @unknown default: return nil
+        }
+    }
+}
+
 extension LoomAccessibilityRole {
     var traits: UIAccessibilityTraits {
         switch self {
@@ -51,7 +65,12 @@ extension LoomAccessibilityElement {
         get {
             guard let info, !LoomView.isState(info.role) else { return nil }
             switch info.value {
-            case let text as String: return text == label ? nil : text
+            case let text as String:
+                if link == nil, let element, element.style.accessibilityVerbatim,
+                   element.kind != .text || element.style.accessibilityValue != .null {
+                    return text
+                }
+                return text == label ? nil : text
             case let number as NSNumber: return NumberFormatter.localizedString(from: number, number: .decimal)
             default: return nil
             }
@@ -67,6 +86,10 @@ extension LoomAccessibilityElement {
     override var accessibilityTraits: UIAccessibilityTraits {
         get {
             guard let info else { return super.accessibilityTraits }
+            if !scrollArea, link == nil, let view, let element,
+               let raw = view.resolvedAccessibilityTraitsRaw(for: element) {
+                return UIAccessibilityTraits(rawValue: raw)
+            }
             var traits = info.role.traits
             if allows(.step) { traits.insert(.adjustable) }
             let on = LoomView.isState(info.role) && (info.value as? NSNumber)?.boolValue == true
@@ -95,7 +118,12 @@ extension LoomAccessibilityElement {
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        guard scrollArea, view != nil, let element, direction == .up || direction == .down else { return false }
+        guard scrollArea, let view, let element else { return false }
+        if let handler = view.accessibilityScrollHandler {
+            guard let neutral = LoomAccessibilityScrollDirection(direction) else { return false }
+            return handler(element, neutral)
+        }
+        guard direction == .up || direction == .down else { return false }
         let down = direction == .up
         guard down ? element.scrollOffset.y < element.maxScrollOffset : element.scrollOffset.y > 0 else { return false }
         scrollPage(down: down) { [weak self] _ in

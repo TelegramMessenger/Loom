@@ -5,6 +5,8 @@ final class LoomMediaScrollContainer: LoomPlatformView {
     final class Document: LoomPlatformView {
         weak var overlay: LoomPlatformView?
         var raised: LoomScrollRaisedView?
+        var attachmentRaised: LoomScrollRaisedView?
+        var followsRowOrder = false
         private var placingMedia = false
         private var restacking = false
 
@@ -22,6 +24,14 @@ final class LoomMediaScrollContainer: LoomPlatformView {
                 if attachments == nil { attachments = NSHashTable<LoomPlatformView>.weakObjects() }
                 attachments?.add(view)
             }
+            if followsRowOrder {
+                if let ceiling = attachment ? attachmentMediaCeiling : rowMediaCeiling {
+                    autoreleasepool { addSubview(view, positioned: .below, relativeTo: ceiling) }
+                } else {
+                    autoreleasepool { addSubview(view) }
+                }
+                return
+            }
             if attachment, let overlay, overlay.superview === self {
                 autoreleasepool { addSubview(view, positioned: .below, relativeTo: overlay) }
             } else if !attachment, let attachments, let first = subviews.first(where: { attachments.contains($0) }) {
@@ -36,25 +46,64 @@ final class LoomMediaScrollContainer: LoomPlatformView {
         }
 
         func raisedLayer(owner: LoomView, scroll: Element) -> CALayer {
+            raisedView(owner: owner, scroll: scroll, attachment: false).content
+        }
+
+        func raisedView(owner: LoomView, scroll: Element, attachment: Bool = false) -> LoomScrollRaisedView {
+            if attachment {
+                if let attachmentRaised, attachmentRaised.superview === self {
+                    attachmentRaised.scroll = scroll
+                    return attachmentRaised
+                }
+                let v = attachmentRaised ?? LoomScrollRaisedView(frame: bounds)
+                v.isAttachment = true
+                v.owner = owner
+                v.scroll = scroll
+                v.fit(bounds)
+                attachmentRaised = v
+                if let ceiling = raisedCeiling {
+                    addSubview(v, positioned: .below, relativeTo: ceiling)
+                } else {
+                    addSubview(v)
+                }
+                return v
+            }
             if let raised, raised.superview === self {
                 raised.scroll = scroll
-                return raised.content
+                return raised
             }
             let v = raised ?? LoomScrollRaisedView(frame: bounds)
+            v.isAttachment = false
             v.owner = owner
             v.scroll = scroll
             v.fit(bounds)
             raised = v
-            if let ceiling = raisedCeiling {
+            if let ceiling = rowRaisedOrderCeiling {
                 addSubview(v, positioned: .below, relativeTo: ceiling)
             } else {
                 addSubview(v)
             }
-            return v.content
+            return v
+        }
+
+        private var rowMediaCeiling: LoomPlatformView? {
+            subviews.first { $0 === raised || attachments?.contains($0) == true || $0 === attachmentRaised || ($0 === overlay && overlay != nil) || $0 is LoomRaisedView }
+        }
+
+        private var attachmentMediaCeiling: LoomPlatformView? {
+            subviews.first { $0 === attachmentRaised || ($0 === overlay && overlay != nil) || $0 is LoomRaisedView }
+        }
+
+        private var rowRaisedCeiling: LoomPlatformView? {
+            subviews.first { attachments?.contains($0) == true || $0 === attachmentRaised || ($0 === overlay && overlay != nil) || $0 is LoomRaisedView }
         }
 
         private var raisedCeiling: LoomPlatformView? {
             subviews.first { $0 is LoomRaisedView || ($0 === overlay && overlay != nil) }
+        }
+
+        private var rowRaisedOrderCeiling: LoomPlatformView? {
+            followsRowOrder ? rowRaisedCeiling : raisedCeiling
         }
 
         func follow(_ content: CALayer) {
@@ -62,17 +111,24 @@ final class LoomMediaScrollContainer: LoomPlatformView {
             guard frame != followed else { return }
             frame = followed
             raised?.fit(bounds)
+            attachmentRaised?.fit(bounds)
         }
 
-        func pruneRaised(live: Bool) {
-            guard let v = raised, !live, (v.content.sublayers ?? []).isEmpty else { return }
-            v.removeFromSuperview()
-            raised = nil
+        func pruneRaised(live: Bool, attachmentLive: Bool = false) {
+            if let v = raised, !live, (v.content.sublayers ?? []).isEmpty {
+                v.removeFromSuperview()
+                raised = nil
+            }
+            if let v = attachmentRaised, !attachmentLive, (v.content.sublayers ?? []).isEmpty, v.subviews.isEmpty {
+                v.removeFromSuperview()
+                attachmentRaised = nil
+            }
         }
 
         override func didAddSubview(_ subview: LoomPlatformView) {
             super.didAddSubview(subview)
-            guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
+            guard !placingMedia, !restacking, overlay != nil || raised != nil || attachmentRaised != nil,
+                  subview !== raised, subview !== attachmentRaised, !(subview is LoomRaisedView) else { return }
             restacking = true
             defer { restacking = false }
             if let overlay, overlay.superview === self {
@@ -84,8 +140,17 @@ final class LoomMediaScrollContainer: LoomPlatformView {
                     addSubview(overlay, positioned: .above, relativeTo: nil)
                 }
             }
+            if let attachmentRaised, attachmentRaised.superview === self {
+                if let ceiling = raisedCeiling {
+                    if let i = subviews.firstIndex(of: attachmentRaised), let j = subviews.firstIndex(of: ceiling), i != j - 1 {
+                        addSubview(attachmentRaised, positioned: .below, relativeTo: ceiling)
+                    }
+                } else if subviews.last !== attachmentRaised {
+                    addSubview(attachmentRaised, positioned: .above, relativeTo: nil)
+                }
+            }
             guard let raised, raised.superview === self else { return }
-            if let ceiling = raisedCeiling {
+            if let ceiling = rowRaisedOrderCeiling {
                 guard let i = subviews.firstIndex(of: raised), let j = subviews.firstIndex(of: ceiling), i != j - 1 else { return }
                 addSubview(raised, positioned: .below, relativeTo: ceiling)
             } else if subviews.last !== raised {
@@ -111,6 +176,7 @@ final class LoomMediaScrollContainer: LoomPlatformView {
         if self.frame != frame { self.frame = frame }
         document.follow(content)
         document.raised?.fit(document.bounds)
+        document.attachmentRaised?.fit(document.bounds)
     }
 }
 
@@ -149,6 +215,7 @@ extension LoomView {
             container = c
         } else {
             container = LoomMediaScrollContainer(frame: .zero)
+            container.document.followsRowOrder = liftedContentFollowsRow
             mediaContainers[id] = container
             addSubview(container)
             installMediaScrollOverlay(in: container)
@@ -157,26 +224,29 @@ extension LoomView {
         return container
     }
 
-    func scrollRaisedLayerHost(_ x: Element) -> CALayer? {
+    func scrollRaisedLayerHost(_ x: Element, attachment: Bool = false) -> LoomScrollRaisedView? {
         guard x.kind == .scroll, let s = x.renderObject as? ScrollLayer, !s.horizontal, s.superlayer != nil else { return nil }
         guard mediaFollowsScroll || hostedViewsFollowScroll else { return nil }
         let container = mediaContainer(scroll: x, layer: s)
         container.place(frame: mediaContainerFrame(x), content: s.content)
         applyContainerScale(container, scroll: x)
-        return container.document.raisedLayer(owner: self, scroll: x)
+        return container.document.raisedView(owner: self, scroll: x, attachment: attachment)
     }
 
     func syncScrollRaised(animation: Double) {
         renderer.syncScrollRaised(animation: animation)
         for container in mediaContainers.values {
-            guard let raised = container.document.raised else { continue }
-            let scroll = raised.scroll
-            let live = scroll.map { s in renderer.scrollRaised.values.contains { $0.scroll === s } } ?? false
-            if live, let scroll, let layer = scroll.renderObject as? ScrollLayer, layer.superlayer != nil {
+            let raised = container.document.raised
+            let attachmentRaised = container.document.attachmentRaised
+            guard raised != nil || attachmentRaised != nil else { continue }
+            let scroll = raised?.scroll ?? attachmentRaised?.scroll
+            let live = scroll.map { s in renderer.scrollRaised.values.contains { $0.scroll === s && !$0.isAttachment } } ?? false
+            let attachmentLive = scroll.map { s in renderer.scrollRaised.values.contains { $0.scroll === s && $0.isAttachment } } ?? false
+            if (live || attachmentLive), let scroll, let layer = scroll.renderObject as? ScrollLayer, layer.superlayer != nil {
                 container.place(frame: mediaContainerFrame(scroll), content: layer.content)
                 applyContainerScale(container, scroll: scroll)
             }
-            container.document.pruneRaised(live: live)
+            container.document.pruneRaised(live: live, attachmentLive: attachmentLive)
         }
     }
 

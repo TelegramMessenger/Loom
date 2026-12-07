@@ -172,7 +172,7 @@ final class Renderer {
     var loweredHost: (() -> CALayer?)?
     var raisedScrollHost: ((Element) -> CALayer?)?
     var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
-    var scrollRaisedHost: ((Element) -> CALayer?)?
+    var scrollRaisedHost: ((Element, Bool) -> LoomScrollRaisedView?)?
     var overMedia: [ObjectIdentifier: LoomOverMediaMark] = [:] { didSet { noteRaisedRoutes() } }
     private var routesRaised = false
 
@@ -181,6 +181,7 @@ final class Renderer {
     }
     var overMediaPrune = 256
     var liftsOverMedia = false
+    var liftedContentFollowsRow = false
     let followHub = LoomFollowHub()
     let pausedLayers = NSHashTable<CALayer>.weakObjects()
     var collectsCreated = false
@@ -1375,7 +1376,7 @@ final class Renderer {
         if let ghost {
             for layer in tops {
                 layer.owner = nil
-                ghost.adopt(layer)
+                if !(liftedContentFollowsRow && ghost.ownsRaised(layer)) { ghost.adopt(layer) }
             }
             let masks = retiringMasks
             ghost.fade {
@@ -2199,6 +2200,7 @@ final class Renderer {
         let wasReattaching = reattaching
         attachmentRoot = element
         reattaching = true
+        markAttachmentOverMedia(element)
         walk(element, host: layer, offset: .zero, forced: fresh, visible: nil)
         reattaching = wasReattaching
         attachmentRoot = oldRoot
@@ -2209,7 +2211,7 @@ final class Renderer {
         if !e.dirty.isSubset(of: .moved) { observeBlendingGlassChange(e) }
         if let activePresentation {
             let foreground = activePresentation.foreground
-            if e.style.aboveNatives || (overMedia[ObjectIdentifier(e)]?.element === e && Renderer.staysOverMedia(e)),
+            if e.style.aboveNatives || (overMedia[ObjectIdentifier(e)]?.element === e && Renderer.staysOverMedia(e, followsRow: liftedContentFollowsRow)),
                !Renderer.reaches(host, foreground) {
                 let local = foreground.convert(offset, from: host)
                 walk(e, host: foreground, offset: local, forced: forced, visible: nil, revisit: revisit)
@@ -2827,7 +2829,7 @@ final class Renderer {
         while let parent = current.parent {
             if current.style.aboveNatives, !raised.isEmpty, raised[ObjectIdentifier(current)]?.layer === host { return .first }
             if current.style.belowNatives, !lowered.isEmpty, lowered[ObjectIdentifier(current)]?.layer === host { return .first }
-            if !scrollRaised.isEmpty, scrollRaised[ObjectIdentifier(current)]?.layer === host { return .first }
+            if !scrollRaised.isEmpty, scrollRaised[ObjectIdentifier(current)]?.hostLayer === host { return .first }
             if parent.isLazy {
                 for level in walked {
                     for s in level.siblings[(level.index + 1)...] {

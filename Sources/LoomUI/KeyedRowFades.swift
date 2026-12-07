@@ -113,6 +113,43 @@ final class LoomKeyedRowGhost {
         return true
     }
 
+    func ownsRaised(_ child: CALayer) -> Bool {
+        guard let foreground = nativeHost?.foreground else { return false }
+        return Renderer.reaches(child, foreground)
+    }
+
+    func adoptRaised(_ anchor: LoomRaisedAnchor, in document: LoomMediaScrollContainer.Document?, opacity: Float? = nil) -> Bool {
+        guard let document, anchor.layer.superlayer != nil else { return false }
+        let host: LoomPresentationHost
+        if let nativeHost {
+            host = nativeHost
+        } else {
+            host = LoomPresentationHost(frame: document.bounds)
+            #if os(iOS)
+            host.accessibilityElementsHidden = true
+            #else
+            host.setAccessibilityChildren([])
+            #endif
+            host.backingLayer?.allowsGroupOpacity = true
+            document.addMedia(host, attachment: anchor.isAttachment)
+            self.nativeHost = host
+        }
+        if host.foreground.frame != host.bounds { host.foreground.frame = host.bounds }
+        let target = anchor.layer
+        let presented = target.presentation()
+        let alpha = opacity ?? Self.sampleOpacity(target, at: clock)
+        let position = presented?.position ?? target.position
+        let bounds = presented?.bounds ?? target.bounds
+        let transform = presented?.transform ?? target.transform
+        target.removeAllAnimations()
+        target.position = position
+        target.bounds = bounds
+        target.transform = transform
+        target.opacity = alpha
+        host.foreground.addSublayer(target)
+        return true
+    }
+
     func syncNativePosition() {
         guard let host = nativeHost, host.frame.origin != layer.position else { return }
         host.setFrameOrigin(layer.position)
@@ -191,6 +228,16 @@ extension LoomView {
                       !(control is LoomHostFramedControl), ghost.adopt(control, in: document) else { return }
                 releaseKeyedRowNative(element)
             }
+            if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty {
+                row.forEachDescendant { element in
+                    guard element.attachmentSpec == nil else { return }
+                    let id = ObjectIdentifier(element)
+                    guard let anchor = renderer.scrollRaised[id], anchor.scroll === scroll, !anchor.isAttachment else { return }
+                    if ghost.adoptRaised(anchor, in: document) {
+                        renderer.scrollRaised[id] = nil
+                    }
+                }
+            }
             ghosts[rowID] = ghost
             keyedRowGhosts.append(ghost)
         }
@@ -204,6 +251,11 @@ extension LoomView {
             LoomKeyedRowGhost.insert(layer, curve: curve, at: now)
         }
         func visit(_ element: Element, insideLayer: Bool = false) {
+            if liftedContentFollowsRow, element.attachmentSpec != nil { return }
+            if liftedContentFollowsRow, let anchor = renderer.scrollRaised[ObjectIdentifier(element)], !anchor.isAttachment {
+                fade(anchor.layer)
+                return
+            }
             let layer = element.renderObject as? CALayer
             if !insideLayer, let layer { fade(layer) }
             if element.kind == .media, let view = nativeControl(for: element)?.view, let backing = view.backingLayer { fade(backing) }

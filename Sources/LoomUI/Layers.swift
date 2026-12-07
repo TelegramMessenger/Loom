@@ -37,6 +37,7 @@ class LoomLayer: CALayer {
     var groupBackground: CGColor?
     var drawnBox: LoomDrawnBox?
     final var followStamps: [String: LoomFollowStamp] = [:]
+    final var liftStamps: [String: LoomLiftStamp]?
     final var followHub: LoomFollowHub?
     var hosted: LoomHostedLayer?
     final private(set) var appliedGravity: CALayerContentsGravity?
@@ -110,20 +111,26 @@ class LoomLayer: CALayer {
         guard let key else { return }
         animatedImageMask?.follow(anim, forKey: key)
         noteFollowable(anim, forKey: key)
+        if LoomLiftTracking.tracks(followHub) { noteLiftAnimation(anim, forKey: key) }
     }
 
     override func removeAnimation(forKey key: String) {
         let followed = forgetFollowable(forKey: key)
+        let lifted = liftStamps?.removeValue(forKey: key)
         super.removeAnimation(forKey: key)
         animatedImageMask?.removeAnimation(forKey: key)
         if followed { followHub?.note(self) }
+        if let lifted { LoomLiftTracking.renderer(for: followHub)?.dropLiftMirrors(of: self, key: key, serial: lifted.stamp.serial) }
     }
 
     override func removeAllAnimations() {
         let followed = forgetAllFollowable()
+        let lifted = liftStamps?.isEmpty == false
+        if liftStamps != nil { liftStamps = nil }
         super.removeAllAnimations()
         animatedImageMask?.removeAllAnimations()
         if followed { followHub?.note(self) }
+        if lifted { LoomLiftTracking.renderer(for: followHub)?.dropLiftMirrors(of: self, key: nil, serial: nil) }
     }
 
     override var opacity: Float {
@@ -191,7 +198,9 @@ class LoomLayer: CALayer {
         guard let curve = curve else { return NSNull() }
         if geometryOnly && event != "position" && event != "bounds" { return NSNull() }
         if pixelSteps, event == "transform" || event == "position", let action = pixelStepAction(forKey: event, curve: curve) { return action }
-        return curvedAction(forKey: event, curve: curve)
+        let action = curvedAction(forKey: event, curve: curve)
+        if LoomLiftTracking.tracks(followHub), let animation = action as? CAAnimation { return LoomLiftAddAction(animation) }
+        return action
     }
 
     var shader: LoomShaderState?

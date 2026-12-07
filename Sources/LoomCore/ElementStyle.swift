@@ -50,6 +50,8 @@ public struct ElementStyle {
     public var accessibilityHelp: String { element.storedStyle.accessibilityHelp }
     public var accessibilityUnclippedFrame: Bool { element.storedStyle.accessibilityUnclippedFrame }
     public var accessibilitySelected: Bool? { element.storedStyle.accessibilitySelected }
+    public var accessibilityVerbatim: Bool { element.storedStyle.accessibilityVerbatim }
+    public var ignoresInvertColors: Bool { element.storedStyle.ignoresInvertColors }
     public var animationCurve: LoomCurve? { element.storedStyle.animationCurve }
     public var animationAppear: String { element.storedStyle.animationAppear }
     public var keyframes: LoomKeyframes? { element.storedStyle.keyframes }

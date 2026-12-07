@@ -1721,7 +1721,7 @@ struct Codegen {
                 case "scale": key = label == "x" ? .scaleX : (label == "y" ? .scaleY : nil)
                 case "font": key = label == "size" ? .fontSize : (label == "weight" ? .fontWeight : PropKey.named(label))
                 case "border": key = label == "width" ? .borderWidth : (label == "color" ? .borderColor : (label == "dash" ? .dash : nil))
-                case "accessibility": key = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame][label]
+                case "accessibility": key = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame, "verbatim": .accessibilityVerbatim][label]
                 case "counter": key = ["mode": .counter, "count": .counterCount, "kerned": .counterKerned, "reversed": .counterReversed][label]
                 default: key = PropKey.named(label)
                 }

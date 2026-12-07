@@ -411,6 +411,14 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
         get { access?.v.accessibilitySelected }
         set { mutateAccess { $0.accessibilitySelected = newValue } }
     }
+    var accessibilityVerbatim: Bool {
+        get { access?.v.accessibilityVerbatim ?? false }
+        set { mutateAccess { $0.accessibilityVerbatim = newValue } }
+    }
+    var ignoresInvertColors: Bool {
+        get { access?.v.ignoresInvertColors ?? false }
+        set { mutateAccess { $0.ignoresInvertColors = newValue } }
+    }
     var animationCurve: LoomCurve? {
         get { motion?.v.animationCurve ?? nil }
         set { mutateMotion { $0.animationCurve = newValue } }
@@ -1252,6 +1260,8 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     @usableFromInline var onAccessibilityAction: Int32? = nil
     @usableFromInline var onAccessibilityPress: Int32? = nil
     @usableFromInline var accessibilityUnclippedFrame = false
+    @usableFromInline var accessibilityVerbatim = false
+    @usableFromInline var ignoresInvertColors = false
     @usableFromInline static let defaults = RareAccess()
 }
 
@@ -1502,6 +1512,14 @@ public struct Style: Hashable {
     public var accessibilitySelected: Bool? {
         get { rare?.v.access?.v.accessibilitySelected }
         set { mutateRare { $0.accessibilitySelected = newValue } }
+    }
+    public var accessibilityVerbatim: Bool {
+        get { rare?.v.access?.v.accessibilityVerbatim ?? false }
+        set { mutateRare { $0.accessibilityVerbatim = newValue } }
+    }
+    public var ignoresInvertColors: Bool {
+        get { rare?.v.access?.v.ignoresInvertColors ?? false }
+        set { mutateRare { $0.ignoresInvertColors = newValue } }
     }
     public var animationCurve: LoomCurve? {
         get { rare?.v.motion?.v.animationCurve ?? nil }
@@ -2236,6 +2254,7 @@ public struct Style: Hashable {
         if let m = b.v.motion, m.v.colorCurve != nil || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || !m.v.matchedGeometry.isEmpty || m.v.zIndex != 0 { return true }
         if let f = b.v.fx, !f.v.contentTransition.isEmpty || b.v.hasPhysics { return true }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.onReveal != nil && c.v.reveal != .null { return true }
+        if let a = b.v.access, a.v.ignoresInvertColors { return true }
         return hasEffects
     }
     public var stepCount: Int { steps.asList?.count ?? 0 }
@@ -2461,6 +2480,8 @@ public struct Style: Hashable {
         case .accessibilityHelp: accessibilityHelp = v.text
         case .accessibilitySelected: accessibilitySelected = v == .null ? nil : v.isTruthy
         case .accessibilityUnclippedFrame: accessibilityUnclippedFrame = v.isTruthy
+        case .accessibilityVerbatim: accessibilityVerbatim = v.isTruthy
+        case .ignoresInvertColors: ignoresInvertColors = v.isTruthy
         case .keyframes: keyframes = LoomKeyframes.parse(v)
         case .matchedGeometry: matchedGeometry = v.text
         case .transition:

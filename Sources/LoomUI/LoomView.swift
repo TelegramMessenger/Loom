@@ -868,6 +868,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityNodes: [ObjectIdentifier: LoomAccessibilityElement] = [:]
     var accessibilityCollection: LoomAccessibilityCollection?
+    var accessibilityHooks: LoomAccessibilityHostHooksState?
     private var prefetchingAccessibilityRows = false
     var canCacheAccessibilityCollection: Bool {
         !updating && !isApplyingScroll && !prefetchingAccessibilityRows && !hasPendingUpdate &&
@@ -1226,7 +1227,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         configurePagerFrameRate()
         renderer.raisedHost = { [weak self] in self?.raisedLayerHost() }
         renderer.loweredHost = { [weak self] in self?.belowLayerHost() }
-        renderer.scrollRaisedHost = { [weak self] in self?.scrollRaisedLayerHost($0) }
+        renderer.scrollRaisedHost = { [weak self] scroll, attachment in self?.scrollRaisedLayerHost(scroll, attachment: attachment) }
         textMenu = native?.textMenu
         copyText = native?.copyText
         copyAttributedText = native?.copyAttributedText
@@ -1754,7 +1755,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             scroll.keepRetiringEdgeSlack(false)
             scroll.retireEdgeSlack()
         }
-        for pass in anchoredPasses { parkDepartingAttachments(pass) }
+        for pass in anchoredPasses {
+            parkDepartingAttachments(pass)
+            if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { adoptDepartingAttachmentRaised(pass) }
+        }
         recordShifts(pins)
         for hold in transactionAnchors.values { hold.scroll.clearExplicitBottomAnchor() }
         transactionAnchors.removeAll(keepingCapacity: true)
@@ -1805,6 +1809,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             renderer.keyedRowGhosts.removeAll()
             renderer.holdsRowPlacement = false
             heldPositionMoved = false
+            if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { renderer.syncScrollRaisedMotion() }
         }
         installAnchoredViewportPasses(anchoredPasses)
         if shiftingCarousel {
@@ -1825,6 +1830,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             animateAnchoredAttachments(pass, previousIDs: previousAttachmentIDs[ObjectIdentifier(pass.scroll)] ?? [])
             animateAnchoredBlock(pass)
         }
+        if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { renderer.syncScrollRaisedMotion() }
         if let rowFadeCurve {
             let insertions = anchoredPasses.isEmpty ? result.rowFadeInsertions : result.rowFadeInsertions.filter { usesRegularRowFades($0.list) }
             fadeInsertedKeyedRows(insertions, curve: rowFadeCurve, at: rowFadeTime)
@@ -1840,7 +1846,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
-        if structural && !accessibilityNodes.isEmpty { postAccessibilityLayoutChange() }
+        finishAccessibilityUpdate(structural: structural)
         let t3 = CACurrentMediaTime()
         metrics.lastFlush = (t1 - t0) * 1000
         metrics.lastLayout = (t2 - t1) * 1000
@@ -1983,7 +1989,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         defer { nativeOrder = nil }
         var representatives: [ObjectIdentifier: Element] = [:]
-        if !renderer.scrollRaised.isEmpty || mediaContainers.values.contains(where: { $0.document.raised != nil }) { syncScrollRaised(animation: animation) }
+        if !renderer.scrollRaised.isEmpty || mediaContainers.values.contains(where: { $0.document.raised != nil || $0.document.attachmentRaised != nil }) { syncScrollRaised(animation: animation) }
         if !pressedGlass.isEmpty { dropReleasedGlass() }
         for (id, e) in dirtyControls ?? renderer.controls where renderer.nativeKinds.contains(e.kind) {
             if renderer.lifted != nil, renderer.isLifted(e) {
@@ -2180,6 +2186,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 for attachment in scroll.attachments.values {
                     attachment.members = attachment.members.filter {
                         guard let element = $0.value.element else { return false }
+                        if liftedContentFollowsRow, $0.key.first == LoomAttachmentRaisedProxy.keyPrefix {
+                            return renderer.scrollRaised[ObjectIdentifier(element)]?.attachmentProxy === $0.value.control
+                        }
                         return liveNative.contains(ObjectIdentifier(element))
                     }
                 }
@@ -3138,6 +3147,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             if let l = e.renderObject as? CALayer {
                 LoomView.pressScale(l, e.style.pressScale, on)
                 if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
+                if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { renderer.syncScrollRaisedMotion() }
                 return
             }
         }
@@ -3145,12 +3155,14 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         let dim = Float(e.style.pressOpacity)
         guard let (l, base) = pressTarget(e) else {
             for c in e.children { setPressedChildren(c, on) }
+            if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { renderer.syncScrollRaisedMotion() }
             return
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(on ? 0.05 : 0.2)
         l.opacity = on ? base * dim : base
         CATransaction.commit()
+        if liftedContentFollowsRow, !renderer.scrollRaised.isEmpty { renderer.syncScrollRaisedMotion() }
     }
 
     private func beginGlassPress(_ e: Element, _ p: CGPoint) {
@@ -4118,6 +4130,18 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         didSet {
             guard oldValue != liftsContentOverMedia else { return }
             renderer.liftsOverMedia = liftsContentOverMedia && LoomOverMediaMark.enabled
+            renderer.overMedia.removeAll()
+            guard committed else { return }
+            renderer.detach(runtime.root)
+            update(force: true)
+        }
+    }
+    public var liftedContentFollowsRow = false {
+        didSet {
+            guard oldValue != liftedContentFollowsRow else { return }
+            renderer.liftedContentFollowsRow = liftedContentFollowsRow
+            LoomLiftTracking.setTracking(liftedContentFollowsRow, renderer: renderer)
+            for container in mediaContainers.values { container.document.followsRowOrder = liftedContentFollowsRow }
             renderer.overMedia.removeAll()
             guard committed else { return }
             renderer.detach(runtime.root)

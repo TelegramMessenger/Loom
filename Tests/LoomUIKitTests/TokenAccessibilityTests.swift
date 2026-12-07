@@ -35,7 +35,7 @@ final class TokenAccessibilityTests: XCTestCase {
     func testTokenElementsKeepTheirIdentityAcrossReads() throws {
         let view = tokens(3)
         let first = tokenElements(view)
-        XCTAssertEqual(first.map(\.accessibilityLabel), ["Recipient 1", "Recipient 2", "Recipient 3"])
+        XCTAssertEqual(first.map { $0.accessibilityLabel }, ["Recipient 1", "Recipient 2", "Recipient 3"])
         XCTAssertTrue((view.accessibilityElements?.last as AnyObject?) === view.input)
         let second = tokenElements(view)
         XCTAssertEqual(second.count, 3)
@@ -45,7 +45,7 @@ final class TokenAccessibilityTests: XCTestCase {
         XCTAssertEqual(first[0].accessibilityTraits, .button)
         view.removeTokens([2], animated: false)
         let remaining = tokenElements(view)
-        XCTAssertEqual(remaining.map(\.accessibilityLabel), ["Recipient 1", "Recipient 3"])
+        XCTAssertEqual(remaining.map { $0.accessibilityLabel }, ["Recipient 1", "Recipient 3"])
         XCTAssertTrue(remaining[0] === first[0])
         XCTAssertTrue(remaining[1] === first[2])
     }
