@@ -164,7 +164,7 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 ### SVG support
 
 `Svg(…)` takes a constant: inline SVG text (starting with `<`) or a file name. The compiler finds files next to the `.loom` source (`loomc`) or through the host's resolver (by default the host's main bundle); names must be relative and must not contain `..`.
-The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once.
+The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once. A one-axis `frame` (also a percentage) keeps the drawing's aspect ratio.
 
 - **Drawn:** `path` (the whole path grammar;
   arcs become cubic curves), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,

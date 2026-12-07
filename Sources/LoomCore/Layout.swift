@@ -181,7 +181,7 @@ public final class LayoutEngine {
         if let h = maxHeight, h.isFinite { inner.height = min(inner.height, h) }
         inner.width = max(0, inner.width - padding.horizontal)
         inner.height = max(0, inner.height - padding.vertical)
-        let content = arrange(e, inner, place: false)
+        let content = e.kind == .svg ? svgSize(e, inner, width: width, height: height) : arrange(e, inner, place: false)
         var w = content.width + padding.horizontal
         var h = content.height + padding.vertical
         if let fw = width { w = fw.isFinite ? fw : (p.width.isFinite ? p.width : w) } else if maxWidth == .infinity, p.width.isFinite { w = max(w, p.width) }
@@ -194,6 +194,19 @@ public final class LayoutEngine {
         if let m = e.storedStyle.minHeight { h = max(h, m) }
         if let m = maxHeight, m.isFinite { h = min(h, m) }
         return CGSize(width: max(0, w), height: max(0, h))
+    }
+
+    private func svgSize(_ e: Element, _ inner: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
+        guard let vector = e.storedStyle.vector else { return .zero }
+        let natural = vector.size
+        let ratio = natural.height > 0 ? natural.width / natural.height : 1
+        if width?.isFinite == true, height == nil, inner.width.isFinite {
+            return CGSize(width: inner.width, height: ratio > 0 ? inner.width / ratio : natural.height)
+        }
+        if height?.isFinite == true, width == nil, inner.height.isFinite {
+            return CGSize(width: inner.height * ratio, height: inner.height)
+        }
+        return natural
     }
 
     @inline(__always)
@@ -470,17 +483,10 @@ public final class LayoutEngine {
             return measurer.measureText(e, maxWidth: inner.width)
         case .image:
             return measurer.imageSize(e)
-        case .svg:
-            guard let v = e.storedStyle.vector else { return .zero }
-            let natural = v.size
-            let ratio = natural.height > 0 ? natural.width / natural.height : 1
-            if let w = e.storedStyle.width, w.isFinite, e.storedStyle.height == nil, inner.width.isFinite { return CGSize(width: inner.width, height: ratio > 0 ? inner.width / ratio : natural.height) }
-            if let h = e.storedStyle.height, h.isFinite, e.storedStyle.width == nil, inner.height.isFinite { return CGSize(width: inner.height * ratio, height: inner.height) }
-            return natural
         case .media:
             if e.storedStyle.height == nil, let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
             return .zero
-        case .spacer:
+        case .spacer, .svg:
             return .zero
         case .divider:
             let horizontal = e.layoutParent?.kind != .hstack
