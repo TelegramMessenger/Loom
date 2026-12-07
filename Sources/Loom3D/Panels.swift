@@ -57,7 +57,7 @@ extension LoomScenePlugin {
             guard f.width > 0, f.height > 0 else { continue }
             let units = n.panelWidth > 0 ? n.panelWidth / Float(f.width) : 1 / LoomScenePlugin.defaultPointsPerUnit
             let corners = viewProj * n.world
-            var visible = n.visible && size.width > 0 && size.height > 0
+            var visible = n.shown && size.width > 0 && size.height > 0
             let hw = Float(f.width) / 2 * units, hh = Float(f.height) / 2 * units
             for (x, y) in [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)] where (corners * F4(x, y, 0, 1)).w <= 1e-3 { visible = false }
             let centre = n.worldPosition
@@ -206,7 +206,7 @@ extension LoomScenePlugin {
 
     func panelDraws(scale backing: CGFloat) -> [PanelDraw] {
         guard let r = renderer, let view else { return [] }
-        let textured = scene.panels.filter { $0.panelMode == 1 && $0.visible }
+        let textured = scene.panels.filter { $0.panelMode == 1 && $0.shown }
         if textured.isEmpty {
             if !panelTextures.isEmpty { panelTextures.removeAll() }
             return []

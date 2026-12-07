@@ -1,0 +1,164 @@
+import XCTest
+import AppKit
+import simd
+@testable import Loom3D
+@testable import LoomUI
+import LoomCompiler
+import LoomCore
+
+final class SceneVisibilityAndPanelTests: XCTestCase {
+    override func setUp() {
+        Loom3D.install()
+    }
+
+    func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 300)) throws -> LoomView {
+        let doc = try LoomCompiler.compile(source)
+        let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)
+        v.startSources()
+        v.updateNow()
+        return v
+    }
+
+    func panelNode(_ p: LoomScenePlugin, _ text: String) -> Node3D? {
+        p.scene.panels.first { n in
+            var found = false
+            n.element?.forEachDescendant { if $0.kind == .text, $0.style.text == text { found = true } }
+            return found
+        }
+    }
+
+    static let walkingPanels = """
+    state x = 0.0
+    state bubble = false
+    Scene3D(camera: .perspective(fov: 40, position: [0, 6, 12], target: [0, 0, 0]), shadows: false) {
+        Light(.ambient, intensity: 0.6)
+        Mesh(.plane).size([20, 1, 20])
+        Mesh(.box).size(0.4).position([x, 1.7, 0]).id("marker")
+        Panel3D(.layers, width: 2, depth: .front) {
+            VStack(spacing: 1) {
+                if bubble { Text("wan!").padding(4) }
+                Text("REDO").padding(4)
+            }
+        }.position([x, 1.7, 0])
+        Panel3D(.texture, width: 2) { Text("TEX").padding(4) }.position([x, 3, 1])
+        Group {
+            Panel3D(.layers, width: 2) { Text("NESTED").padding(4) }.position([x, 0, 0])
+        }.position([0, 2, -1])
+    }.frame(width: 400, height: 300)
+    """
+
+    func testPanelsFollowTheirPositionEveryUpdate() throws {
+        let v = try view(SceneVisibilityAndPanelTests.walkingPanels)
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        for step in 1...6 {
+            let x = Double(step) * 0.75
+            v.runtime.set("x", .double(x))
+            if step == 3 { v.runtime.set("bubble", .bool(true)) }
+            v.updateNow()
+            p.render(dt: 0)
+            let marker = try XCTUnwrap(p.scene.node("marker"))
+            let layers = try XCTUnwrap(panelNode(p, "REDO"))
+            let texture = try XCTUnwrap(panelNode(p, "TEX"))
+            let nested = try XCTUnwrap(panelNode(p, "NESTED"))
+            XCTAssertEqual(nested.worldPosition.x, Float(x), accuracy: 1e-4, "a panel inside a group moves with its position at step \(step)")
+            XCTAssertEqual(nested.worldPosition.y, 2, accuracy: 1e-4)
+            XCTAssertEqual(marker.worldPosition.x, Float(x), accuracy: 1e-4)
+            XCTAssertEqual(layers.worldPosition.x, Float(x), accuracy: 1e-4, "a .layers panel moves with its position at step \(step)")
+            XCTAssertEqual(texture.worldPosition.x, Float(x), accuracy: 1e-4, "a .texture panel moves with its position at step \(step)")
+        }
+    }
+
+    func testPanelLayerIsProjectedAtItsNode() throws {
+        let v = try view(SceneVisibilityAndPanelTests.walkingPanels)
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        v.runtime.set("x", .double(2.5))
+        v.updateNow()
+        p.render(dt: 0)
+        let layers = try XCTUnwrap(panelNode(p, "REDO"))
+        let e = try XCTUnwrap(layers.element)
+        let placement = try XCTUnwrap(p.placements[ObjectIdentifier(e)])
+        let m = placement.transform
+        let f = e.frame
+        let w = Float(p.size.width), h = Float(p.size.height)
+        let clip = p.viewProj * F4(2.5, 1.7, 0, 1)
+        let expected = SIMD2<Float>((clip.x / clip.w + 1) * w / 2, (1 - clip.y / clip.w) * h / 2)
+        let centre = SIMD2<Float>(Float(m.m41 / m.m44) + Float(f.midX), Float(m.m42 / m.m44) + Float(f.midY))
+        XCTAssertEqual(centre.x, expected.x, accuracy: 0.5)
+        XCTAssertEqual(centre.y, expected.y, accuracy: 0.5)
+    }
+
+    static let hiddenGroup = """
+    state shown = false
+    state fade = 0.0
+    Scene3D(camera: .perspective(fov: 40, position: [0, 6, 12], target: [0, 0, 0]), shadows: false) {
+        Light(.ambient, intensity: 0.6)
+        Mesh(.box).position([-3, 0.5, 0]).id("always")
+        Group {
+            Mesh(.sphere).position([0, 0.5, 0]).id("ball")
+            Group {
+                Mesh(.box).position([2, 0.5, 0]).id("deep")
+                Light(.point, intensity: 2).position([2, 2, 0]).id("lamp")
+            }
+            Panel3D(.layers, width: 2) { Text("HIDDEN").padding(4) }.position([0, 2, 0])
+            Panel3D(.texture, width: 2) { Text("HIDDENTEX").padding(4) }.position([0, 3, 0])
+        }.visible(shown).id("group")
+    }.frame(width: 400, height: 300)
+    """
+
+    func testInvisibleGroupHidesEveryDescendant() throws {
+        let v = try view(SceneVisibilityAndPanelTests.hiddenGroup)
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        let ball = try XCTUnwrap(p.scene.node("ball"))
+        let deep = try XCTUnwrap(p.scene.node("deep"))
+        let lamp = try XCTUnwrap(p.scene.node("lamp"))
+        XCTAssertFalse(ball.hasBounds, "a mesh inside an invisible group isn't drawn")
+        XCTAssertFalse(deep.hasBounds, "a mesh in a nested group inside an invisible group isn't drawn")
+        XCTAssertFalse(lamp.shown, "a light inside an invisible group doesn't light the scene")
+        XCTAssertTrue(try XCTUnwrap(p.scene.node("always")).hasBounds)
+        XCTAssertNil(p.scene.pick(origin: F3(0, 5, 0), direction: F3(0, -1, 0)), "hidden nodes can't be picked")
+        XCTAssertNil(p.scene.pick(origin: F3(2, 5, 0), direction: F3(0, -1, 0)))
+        let hiddenLayers = try XCTUnwrap(panelNode(p, "HIDDEN"))
+        let hiddenTexture = try XCTUnwrap(panelNode(p, "HIDDENTEX"))
+        XCTAssertFalse(hiddenLayers.shown)
+        XCTAssertFalse(hiddenTexture.shown)
+        let layerElement = try XCTUnwrap(hiddenLayers.element)
+        XCTAssertEqual(p.placements[ObjectIdentifier(layerElement)]?.visible, false, "a .layers panel in an invisible group is hidden")
+        XCTAssertEqual(p.placements[ObjectIdentifier(layerElement)]?.hittable, false, "and can't be clicked")
+        XCTAssertEqual((layerElement.renderObject as? CALayer)?.isHidden, true)
+
+        v.runtime.set("shown", .bool(true))
+        v.updateNow()
+        p.render(dt: 0)
+        XCTAssertTrue(ball.hasBounds)
+        XCTAssertTrue(deep.hasBounds)
+        XCTAssertTrue(lamp.shown)
+        XCTAssertEqual(p.scene.pick(origin: F3(0, 5, 0), direction: F3(0, -1, 0))?.id, "ball")
+        XCTAssertEqual(p.placements[ObjectIdentifier(layerElement)]?.visible, true)
+        XCTAssertTrue(hiddenTexture.shown)
+
+        v.runtime.set("shown", .bool(false))
+        v.updateNow()
+        p.render(dt: 0)
+        XCTAssertFalse(ball.hasBounds, "hiding the group again without a structural change hides its children")
+        XCTAssertFalse(deep.hasBounds)
+        XCTAssertNil(p.scene.pick(origin: F3(0, 5, 0), direction: F3(0, -1, 0)))
+    }
+
+    func testGroupWithOnlyHiddenChildrenHasNoBounds() throws {
+        let v = try view("""
+        state shown = false
+        Scene3D(camera: .perspective(fov: 40, position: [0, 6, 12], target: [0, 0, 0]), shadows: false) {
+            Group {
+                Mesh(.box).position([0, 0.5, 0]).id("child")
+            }.position([1, 0, 0]).visible(shown).id("parent")
+        }.frame(width: 400, height: 300)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        XCTAssertFalse(try XCTUnwrap(p.scene.node("child")).hasBounds)
+        XCTAssertFalse(try XCTUnwrap(p.scene.node("parent")).hasBounds, "a group with only hidden children has no bounds")
+    }
+}

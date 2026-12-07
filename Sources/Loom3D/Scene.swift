@@ -124,6 +124,7 @@ public final class Node3D {
     var wrapLo: Float = 0, wrapHi: Float = 0
     var moving = false
     var castShadow = true, receiveShadow = true, visible = true
+    public internal(set) var shown = true
     public internal(set) var asciiStyle: UInt8 = 0
     var tag: Int32 = -1
     public internal(set) var id = ""
@@ -629,8 +630,10 @@ public final class Scene3DModel {
         var changed = false
         var structural = structureDirty
         func walk(_ e: Element) {
-            for c in e.children where c.touched {
-                if !c.dirty.isDisjoint(with: [.children, .created]) || c.style.hidden { structural = true }
+            for c in e.children {
+                let panel = c.style.panel3d != .null
+                guard c.touched || panel else { continue }
+                if c.touched, !c.dirty.isDisjoint(with: [.children, .created]) || c.style.hidden { structural = true }
                 let v = c.style.node3d
                 if v != .null {
                     if let n = existing(c) {
@@ -648,7 +651,7 @@ public final class Scene3DModel {
                         structural = true
                     }
                 }
-                if c.style.panel3d != .null { continue }
+                if panel { continue }
                 walk(c)
                 c.touched = false
                 c.dirty = []
@@ -830,7 +833,7 @@ public final class Scene3DModel {
                     if let mesh = n.deformedMesh {
                         n.lo = mesh.lo
                         n.hi = mesh.hi
-                        n.hasBounds = n.visible && mesh.triangles > 0
+                        n.hasBounds = n.shown && mesh.triangles > 0
                         n.instance = matrix_identity_float4x4
                         n.world = M3D.trs(n.bodyPos, .zero, F3(repeating: 1))
                         continue
@@ -839,7 +842,7 @@ public final class Scene3DModel {
                     n.localMatrix = local
                     n.world = local
                     n.hasBounds = false
-                    if let m = n.mesh, n.visible {
+                    if let m = n.mesh, n.shown {
                         let s = n.size
                         var inst = local
                         inst.columns.0 *= s.x
@@ -848,7 +851,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                    } else if n.kind == .model, let asset = n.modelAsset, n.shown {
                         var inst = local
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -890,7 +893,7 @@ public final class Scene3DModel {
                     n.world = local
                 }
                 n.hasBounds = false
-                if let m = n.mesh, n.visible {
+                if let m = n.mesh, n.shown {
                     let s = n.size
                     var inst = n.world
                     inst.columns.0 *= s.x
@@ -899,7 +902,7 @@ public final class Scene3DModel {
                     n.instance = inst
                     (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                     n.hasBounds = true
-                } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                } else if n.kind == .model, let asset = n.modelAsset, n.shown {
                     var inst = n.world
                     if n.size != F3(1, 1, 1) {
                         inst.columns.0 *= n.size.x
@@ -932,7 +935,7 @@ public final class Scene3DModel {
                     } else {
                         continue
                     }
-                    if let m = n.mesh, n.visible {
+                    if let m = n.mesh, n.shown {
                         let s = n.size
                         var inst = n.world
                         inst.columns.0 *= s.x
@@ -941,7 +944,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                    } else if n.kind == .model, let asset = n.modelAsset, n.shown {
                         var inst = n.world
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -970,6 +973,7 @@ public final class Scene3DModel {
                 i -= 1
             }
         }
+        propagateVisibility()
         nodes.withUnsafeBufferPointer { all in
             if !hasCrossAttachments, let nodesWithoutTerrainChunks {
                 nodesWithoutTerrainChunks.withUnsafeBufferPointer { updateNodes($0, in: all) }
@@ -980,6 +984,12 @@ public final class Scene3DModel {
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim
+    }
+
+    func propagateVisibility() {
+        for n in nodes {
+            n.shown = n.visible && (n.parent < 0 || n.parent >= nodes.count || nodes[n.parent].shown)
+        }
     }
 
     func navigationNodes() -> [Node3D] {
@@ -998,7 +1008,7 @@ public final class Scene3DModel {
         guard abs(margin) <= 1e6, let a = node(id), a.hasBounds, let t = tags[tag] else { return nil }
         let m = F3(margin, 0, margin)
         let alo = a.lo + m, ahi = a.hi - m
-        for n in nodes where n.tag == t && n.hasBounds && n !== a && n.visible {
+        for n in nodes where n.tag == t && n.hasBounds && n !== a && n.shown {
             if alo.x < n.hi.x && ahi.x > n.lo.x && alo.y < n.hi.y && ahi.y > n.lo.y && alo.z < n.hi.z && ahi.z > n.lo.z {
                 return idOf(n)
             }
@@ -1019,7 +1029,7 @@ public final class Scene3DModel {
         guard abs(o.x) <= 1e9, abs(o.y) <= 1e9, abs(o.z) <= 1e9,
               abs(d.x) <= 1e6, abs(d.y) <= 1e6, abs(d.z) <= 1e6 else { return nil }
         var best: (Float, Node3D)?
-        for n in nodes where n.hasBounds && (n.mesh != nil || n.modelAsset != nil) && n.visible {
+        for n in nodes where n.hasBounds && (n.mesh != nil || n.modelAsset != nil) && n.shown {
             if n.parent >= 0, nodes[n.parent].kind == .terrain { continue }
             guard M3D.rayBox(o, d, n.lo, n.hi) != nil else { continue }
             let localLo: F3
@@ -1036,7 +1046,7 @@ public final class Scene3DModel {
             guard let t = M3D.rayBox(F3(lo4.x, lo4.y, lo4.z), F3(ld4.x, ld4.y, ld4.z), localLo, localHi) else { continue }
             if best.map({ t < $0.0 }) ?? true { best = (t, n) }
         }
-        for n in terrains where n.visible {
+        for n in terrains where n.shown {
             guard let terrain = n.terrain, terrain.grid.samples != nil else { continue }
             let inv = n.terrainMatrix.inverse
             let origin = inv * F4(o, 1), dir = inv * F4(d, 0)
