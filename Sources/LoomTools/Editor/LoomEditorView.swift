@@ -109,6 +109,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private let stateTable = NSTableView()
     private let stateEmpty = EmptyHintView(icon: "slider.horizontal.3", title: "No state slots", subtitle: "Declare state count = 0 to inspect and edit live values here.")
+    private lazy var eventClock: DateFormatter = {
+        let clock = DateFormatter()
+        clock.locale = .autoupdatingCurrent
+        clock.timeZone = .autoupdatingCurrent
+        clock.dateFormat = "HH:mm:ss.SSS"
+        return clock
+    }()
     let eventsView = NSTextView()
     private let eventsEmpty = EmptyHintView(icon: "bolt", title: "No events emitted", subtitle: "Interact with the preview or call emit(\"name\") inside an action.")
     let journalView = NSTextView()
@@ -2212,10 +2219,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func logEvent(_ name: String, _ args: [Value]) {
         onEvent?(name, args)
         eventCount += 1
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss.SSS"
         let redactor = preview?.runtime.redactor()
-        let line = "\(formatter.string(from: Date()))  \(name)(\(args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))\n"
+        let line = "\(eventClock.string(from: Date()))  \(name)(\(args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))\n"
         let storage = eventsView.textStorage!
         storage.append(NSAttributedString(string: line, attributes: [.font: NSFont.loomMonospaced(ofSize: 11.5, weight: .regular), .foregroundColor: EditorDesign.text(dark: isDark)]))
         if storage.length > 40_000 { storage.deleteCharacters(in: NSRange(location: 0, length: storage.length - 30_000)) }
