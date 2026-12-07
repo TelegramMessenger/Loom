@@ -228,8 +228,9 @@ public struct LoomDeveloperCommand {
         }
         let type = name.split(whereSeparator: { ".-_".contains($0) }).map { $0.prefix(1).uppercased() + String($0.dropFirst()) }.joined()
         let symbol = type.first?.isNumber == true ? "Loom" + type : type
+        let componentName = LoomSyntax.views.contains(symbol) ? "\(symbol)Component" : symbol
         let body = "Text(label).id(\"title\")"
-        let view = kind == "component" ? "component \(symbol)(label) { \(body) }\n\(symbol)(label: label)" : "VStack { \(body) }.id(\"root\")"
+        let view = kind == "component" ? "component \(componentName)(label) { \(body) }\n\(componentName)(label: label)" : "VStack { \(body) }.id(\"root\")"
         var files = [
             ("\(name).loom", "state label = \"Preview\"\n\(kind == "plugin" ? "meta plugin = \"\(name)\"\n" : "")\(view)\n"),
             ("\(name).test.loom", "test \"renders the fixture\" { expect(element(\"title\").visible); expect(element(\"title\").text == \"Example\") }\n"),
