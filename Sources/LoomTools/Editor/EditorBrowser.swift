@@ -163,6 +163,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         editor = nil
         requested = nil
         active = nil
+        updateSidebarFocus(false)
     }
 
     private func build() {
@@ -499,9 +500,13 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     public func setSidebarVisible(_ visible: Bool, animated: Bool = false) {
+        setSidebarVisible(visible, animated: animated, savePreference: sidebarBeforeFocus == nil)
+    }
+
+    private func setSidebarVisible(_ visible: Bool, animated: Bool, savePreference: Bool) {
         guard isSidebarVisible != visible || sidebarEffect.isHidden == visible else { return }
         isSidebarVisible = visible
-        layoutStore.sidebarCollapsed = !visible
+        if savePreference { layoutStore.sidebarCollapsed = !visible }
         let target: CGFloat = visible ? layoutStore.sidebarWidth : 0
         let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && (window?.isVisible == true) && (window?.canBecomeKey == true)
         placingSplit = true
@@ -786,16 +791,20 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         view.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
         view.onOpenQuickOpen = { [weak self] in self?.openQuickOpen() }
         view.onCloseTab = { [weak self] in self?.closeActiveTab() }
-        view.onFocusModeChange = { [weak self] focused in
-            guard let self else { return }
-            if focused {
-                self.sidebarBeforeFocus = self.isSidebarVisible
-                self.setSidebarVisible(false, animated: false)
-            } else if let prev = self.sidebarBeforeFocus {
-                self.sidebarBeforeFocus = nil
-                self.setSidebarVisible(prev, animated: false)
-            }
+        view.onFocusModeChange = { [weak self, weak view] focused in
+            guard let self, let view, self.editor === view else { return }
+            self.updateSidebarFocus(focused)
             self.syncTabsBar()
+        }
+    }
+
+    private func updateSidebarFocus(_ focused: Bool) {
+        if focused {
+            sidebarBeforeFocus = sidebarBeforeFocus ?? isSidebarVisible
+            setSidebarVisible(false, animated: false, savePreference: false)
+        } else if let wasVisible = sidebarBeforeFocus {
+            sidebarBeforeFocus = nil
+            setSidebarVisible(wasVisible, animated: false, savePreference: false)
         }
     }
 
@@ -816,6 +825,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             let focusCode = window?.firstResponder !== list && !searchField.isResponder
             editor?.setBrowserActive(false)
             editor = view
+            updateSidebarFocus(view.isFocusMode)
             view.setSidebarState(visible: isSidebarVisible, available: true)
             view.setBrowserActive(true, focusCode: focusCode)
         }
@@ -826,6 +836,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         if let editor, warm[index] === editor {
             editor.setBrowserActive(false)
             self.editor = nil
+            updateSidebarFocus(false)
         }
         editorLRU.removeAll { $0 == index }
         originalSources[index] = nil

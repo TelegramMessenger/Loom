@@ -914,9 +914,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func setBottomPanelVisible(_ visible: Bool, animated: Bool = false) {
+        setBottomPanelVisible(visible, animated: animated, savePreference: !isFocusMode)
+    }
+
+    private func setBottomPanelVisible(_ visible: Bool, animated: Bool, savePreference: Bool) {
         guard isBottomPanelVisible != visible || bottomPanel.isHidden == visible else { return }
         isBottomPanelVisible = visible
-        layoutStore.bottomPanelCollapsed = !visible
+        if savePreference { layoutStore.bottomPanelCollapsed = !visible }
         guard let workspace = workspaceSplit else {
             bottomPanel.isHidden = !visible
             syncChromeBars()
@@ -1004,7 +1008,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             if libraryBrowserVisible { setLibraryBrowserVisible(false) }
         } else if let snap = focusSnapshot {
             focusSnapshot = nil
-            setBottomPanelVisible(snap.bottom, animated: false)
+            setBottomPanelVisible(snap.bottom, animated: false, savePreference: false)
             if snap.library { setLibraryBrowserVisible(true) }
         }
         onFocusModeChange?(on)
