@@ -16,22 +16,24 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 
 ### Glyph materials
 
-- `.material(.glyphs(color, alphabet: "stone", scale: 1, fill:, ink: 1.35, grain: 0.3))` on a `Mesh`, `Model`, `Terrain` or `Voxels` draws the surface as glyphs from a monospaced atlas, one per cell of about 0.105 × 0.15 units times `scale`.
+- `.material(.glyphs(color, alphabet: "stone", scale: 1, fill:, ink: 1.35, grain: 0.3, weight: "regular"))` on a `Mesh`, `Model`, `Terrain` or `Voxels` draws the surface as glyphs from a monospaced atlas, one per cell of about 0.105 × 0.15 units times `scale`.
   Each cell takes a glyph by hash; the albedo is `color × grain × mix(fill, ink, glyph)`, so a small continuous `fill` keeps the silhouette and `ink` lifts strokes on dark colours, and the light, shadows and fog shade it like any surface.
 - Alphabets: `"stone"` `# o + :`, `"foliage"` `/ \ Y` (larger cells, some left empty), `"cloth"` `= +` and `"metal"` `= #` (smaller cells), `"soil"` `. , : ' ~`, `"wood"` `= - |`, `"skin"` (sparse dots, brighter fill), or up to 16 ASCII characters of your own; repeat one to weight it, and a space leaves the cell dark.
+  `weight: "bold"` or `"heavy"` draws thicker strokes that cover more of the surface; the fill between them is lit like the strokes, so it is darker in shade.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
 - The atlas is sampled with mipmaps and sharpened when magnified, so glyphs stay crisp close up and fade to their average far away. Up to 64 distinct glyph materials a scene; more draw as `.lambert`. Under `.ascii(…)` they shade as `.lambert`.
 
 ### Water and vignette
 
-- `.material(.water(color, alphabet: "-", scale: 1, ink: 1, ripples: ["id"]))` on a flat `Mesh`, `Terrain` or `Model` is dark water that reflects the directional and point lights as tight highlights, with a fresnel tint of the fog colour, sparse drifting glyph marks, glints and expanding rings around up to four nodes named in `ripples`. It keeps the scene clock running while visible.
+- `.material(.water(color, alphabet: "-", scale: 1, ink: 1, ripples: ["id"]))` on a flat `Mesh`, `Terrain` or `Model` is dark water that reflects the directional and point lights as streaks of `-` and `=` strokes along the view (quantised per glyph cell, no halo), shaded by the shadow map,
+  with a fresnel tint of the fog colour, sparse drifting glyph marks, glints and expanding rings around up to four nodes named in `ripples`. It keeps the scene clock running while visible.
 - `Scene3D(…, vignette: 0…1)` darkens the corners of a scene drawn without `.ascii` (one full-screen multiply after the scene; `.ascii(vignette:)` does the same for ASCII frames).
 
 ### GlyphGrass
 
-- `GlyphGrass(area: [w, d], density: 8, glyphs: "/\\|", colors: [...], height: 0.35, sway: 1, patches: 0.35, seed: 1, holes: [[x, z, r]], paths: [[x0, z0, x1, z1, width]])` scatters glyph cards over a `w × d` area centred on the node (cards per square unit).
+- `GlyphGrass(area: [w, d], density: 8, glyphs: "/\\|", colors: [...], height: 0.35, sway: 1, patches: 0.35, seed: 1, holes: [[x, z, r]], paths: [[x0, z0, x1, z1, width]], weight: "regular")` scatters glyph cards over a `w × d` area centred on the node (cards per square unit).
   Each card is rooted on the node's plane, faces the camera, takes a glyph and a colour by hash and sways in the vertex shader. `patches` clears that share of the area in soft noise patches; `holes` and `paths` keep circles and strips clear.
-- The node's transform places and scales the field, `.color()` tints it, `.visible(false)` hides it and `.receiveShadow(false)` ignores shadows; cards cast no shadows and aren't picked. A swaying field keeps the scene clock running while it is visible.
+- The node's transform places and scales the field, `.color()` tints it, `.visible(false)` hides it and `.receiveShadow(false)` ignores shadows (cards in shade darken); cards cast no shadows and aren't picked. A swaying field keeps the scene clock running while it is visible.
 - Limits: up to 20 000, 80 000 or 250 000 cards a scene (untrusted, user, app documents); cards past it are dropped. Each card is two triangles drawn from one instanced call per field.
 
 ### ASCII rendering

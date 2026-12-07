@@ -9,6 +9,7 @@ struct RigFootIK: Equatable {
     var align = true
     var events = true
     var tilt: Float = 35
+    var dust: UInt32?
 }
 
 struct RigLookAt: Equatable {
@@ -84,6 +85,7 @@ struct RigSpec: Equatable {
             ik.maxStep = float(f["maxStep"], 0.45, 0...5)
             if let a = f["align"] { ik.align = a.isTruthy }
             if let e = f["events"] { ik.events = e.isTruthy }
+            if let d = f["dust"], d != .null, d != .bool(false) { ik.dust = Scene3DModel.color(d, 0xFF8A_B4C9) }
             ik.tilt = float(f["tilt"], 35, 0...80)
             if !ik.feet.isEmpty { spec.footIK = ik }
         }
@@ -293,6 +295,7 @@ final class CharacterRig3D {
     var lookTarget: F3?
     var probe: ((_ x: Float, _ z: Float, _ top: Float, _ bottom: Float) -> GroundHit?)?
     private(set) var active = false
+    var footsteps: [F3] = []
     private(set) var lastSolveCost = 0
 
     init(spec: RigSpec) { self.spec = spec }
@@ -615,8 +618,9 @@ final class CharacterRig3D {
                 setGlobalRotation(player, leg.foot, simd_normalize(tilt * footRotations[i]))
                 player.composeGlobals()
             }
-            if ik.events {
-                let height = RigMath.point(instance, RigMath.translation(player.globalPose[leg.foot])).y
+            if ik.events || ik.dust != nil {
+                let footWorld = RigMath.point(instance, RigMath.translation(player.globalPose[leg.foot]))
+                let height = footWorld.y
                 let ground = RigMath.point(instance, F3(animated[i].x, 0, animated[i].z)).y + leg.offset
                 let rest = abs(RigMath.direction(instance, F3(0, leg.ankle, 0)).y)
                 let lift = height - ground - rest
@@ -625,8 +629,11 @@ final class CharacterRig3D {
                     if lift > threshold * 2 { legs[i].contact = false }
                 } else if lift < threshold {
                     legs[i].contact = true
-                    if moving && dt > 0 && player.pendingEvents.count < 16 {
+                    if moving && dt > 0 && ik.events && player.pendingEvents.count < 16 {
                         player.pendingEvents.append(("footstep", leg.name))
+                    }
+                    if moving && dt > 0 && ik.dust != nil && footsteps.count < 8 {
+                        footsteps.append(F3(footWorld.x, ground, footWorld.z))
                     }
                 }
             }

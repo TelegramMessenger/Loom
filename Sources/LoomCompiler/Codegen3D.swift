@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -15,7 +15,7 @@ extension Codegen {
     static let attach3DLabels: Set<String> = ["to", "joint"]
     static let ascii3DNodeLabels: [String: String] = ["exposure": "asciiExposure", "detail": "asciiDetail", "fill": "asciiFill", "edges": "asciiEdges", "tint": "asciiTint", "tintMix": "asciiTintMix"]
     static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop", "additive"]
-    static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt"]
+    static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt", "dust"]
     static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
     static let springBones3DLabels: Set<String> = ["joints", "stiffness", "damping", "gravity", "wind"]
     static let locomotion3DLabels: Set<String> = ["walk", "run", "idle", "speeds", "lean", "face", "turn", "blend"]
@@ -28,9 +28,10 @@ extension Codegen {
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
-    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "fill", "grain", "ink"]
-    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples"]
-    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "fill", "grain", "ink", "weight"]
+    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
+    static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
+    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight"]
 
     static func printableGlyphs(_ s: String) -> Bool {
         !s.isEmpty && s.unicodeScalars.count <= 16 && s.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 127 } && s.contains { $0 != " " }
@@ -45,7 +46,7 @@ extension Codegen {
                 throw error(name == "water" ? ".water takes a color, then alphabet:, scale:, ink: and ripples: [ids]" : ".glyphs takes a color, then alphabet:, scale:, fill:, ink: and grain:", loc)
             }
             var value = value
-            if label == "alphabet", case let .enumCase(name) = value { value = .literal(.string(name)) }
+            if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
             if case let .literal(v) = value {
                 switch label {
                 case "alphabet":
@@ -56,6 +57,7 @@ extension Codegen {
                 case "fill": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(fill:) is 0…1", loc) }
                 case "grain": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(grain:) is 0…1", loc) }
                 case "ink": guard let d = v.asDouble, (0.5...4).contains(d) else { throw error(".\(name)(ink:) is 0.5…4", loc) }
+                case "weight": guard let w = v.asString, Codegen.glyphWeights.contains(w) else { throw error(".\(name)(weight:) is \"regular\", \"bold\" or \"heavy\"", loc) }
                 default: break
                 }
             }
@@ -77,6 +79,7 @@ extension Codegen {
                 case "sway": guard let d = v.asDouble, (0...4).contains(d) else { throw error("GlyphGrass(sway:) is 0…4", loc) }
                 case "patches": guard let d = v.asDouble, (0...0.95).contains(d) else { throw error("GlyphGrass(patches:) is 0…0.95", loc) }
                 case "glyphs": guard let g = v.asString, Codegen.printableGlyphs(g) else { throw error("GlyphGrass(glyphs:) is up to 16 ASCII characters", loc) }
+                case "weight": guard let w = v.asString, Codegen.glyphWeights.contains(w) else { throw error("GlyphGrass(weight:) is \"regular\", \"bold\" or \"heavy\"", loc) }
                 default: break
                 }
             }

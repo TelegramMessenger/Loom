@@ -29,6 +29,8 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 - `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view. It needs a size (`.frame`, or the space its stack gives it).
   Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `GlyphGrass`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
+- Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, filtered over 3 × 3 taps and offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
+  Skinned models also darken the ground at their feet and block point lights as soft capsules (`contactShadows: false` turns that off).
 
 ### Glyph looks
 
@@ -82,6 +84,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 }
 ```
 - `.footIK(feet, weight:, maxStep: 0.45, align: true, tilt: 35, events: true)`: each foot (parent shin, grandparent thigh) lands on the Terrain, Mesh or Voxels under it (static, at least 0.25 wide), the hips follow the lower foot within `maxStep`, feet tilt to the slope, and a foot touching down sends `footstep` (third value: the foot) to `on animationEvent`.
+  `dust: "#c9b48a"` also kicks up a small puff of glyphs at each footstep, drawn by the engine with no document work.
 - `.lookAt(target: [x, y, z] | "id", joints: ["head", "neck"], eyes:, weight:, limits: [70, 40], smoothing: 0.15)`: the listed joints share the turn, head first; yaw and pitch stop at `limits` (degrees) and a target far behind fades out.
 - `.springBones(chain, stiffness: 0.6, damping: 0.2, gravity: 0.6, wind: [x, y, z] | true)`: the chain lags behind motion and sways; `true` takes the scene's `.wind` fields. Up to 4 chains of 12 joints, fixed 120 Hz steps.
 - `.locomotion(walk:, run:, idle:, speeds: [walk, run], lean: 1, face: false, turn: 10, blend: 0.25)`: the node's real speed picks idle or walk and blends run in phase; `speeds` are the speeds the clips were made for, so planted feet don't slide. The body leans into turns; `face: true` turns it to its motion. A playing clip other than these wins.

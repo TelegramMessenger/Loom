@@ -80,7 +80,7 @@ final class GlyphMaterialTests: XCTestCase {
             resources = metal.glyphResources(wait: false)
         }
         let ready = try XCTUnwrap(resources)
-        XCTAssertEqual(ready.atlas.texture.arrayLength, GlyphAtlas3D.count)
+        XCTAssertEqual(ready.atlas.texture.arrayLength, GlyphAtlas3D.count * GlyphAtlas3D.weights)
         XCTAssertGreaterThan(ready.atlas.texture.mipmapLevelCount, 4)
         XCTAssertNotNil(ready.pipelines?.grass)
         XCTAssertNotNil(ready.grassGBuffer)
@@ -115,12 +115,114 @@ final class GlyphMaterialTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(brighter, 40, "the lantern and glints show on the water")
+        var lo = SIMD2(Int.max, Int.max), hi = SIMD2(Int.min, Int.min), mid = 0, bright = 0
+        for y in 0..<water.height {
+            for x in 0..<water.width {
+                let i = (y * water.width + x) * 4
+                guard Int(water.pixels[i + 2]) > Int(water.pixels[i]) + 60 else { continue }
+                let w = luma(water.pixels, x, y, water.width), l = luma(lambert.pixels, x, y, lambert.width)
+                guard w > l + 250 else { if w > l + 90 { mid += 1 }; continue }
+                bright += 1
+                lo = SIMD2(min(lo.x, x), min(lo.y, y))
+                hi = SIMD2(max(hi.x, x), max(hi.y, y))
+            }
+        }
+        XCTAssertGreaterThan(bright, 20)
+        XCTAssertGreaterThan(hi.y - lo.y, (hi.x - lo.x) * 2, "the lantern's reflection is a streak along the view")
+        XCTAssertLessThan(mid, bright * 2, "strokes, not a soft halo")
         XCTAssertGreaterThan(varied.count, 6, "waves, marks and rings vary the surface")
         XCTAssertTrue(water.plugin.wantsClock, "water keeps the scene clock running")
         XCTAssertEqual(water.plugin.scene.rippleIds, ["hero"])
         let w = lambert.width, h = lambert.height
         XCTAssertLessThan(luma(shaded.pixels, 2, 2, w), luma(lambert.pixels, 2, 2, w) * 3 / 4, "corners darken")
         XCTAssertEqual(Double(luma(shaded.pixels, w / 2, h / 2, w)), Double(luma(lambert.pixels, w / 2, h / 2, w)), accuracy: 3, "the centre keeps its colour")
+    }
+
+    func testBoldAndHeavyAtlasSlicesCoverMore() throws {
+        guard let metal = Metal3D.shared(), let atlas = metal.glyphResources(wait: true)?.atlas else { throw XCTSkip("Metal unavailable") }
+        XCTAssertEqual(atlas.texture.arrayLength, GlyphAtlas3D.count * GlyphAtlas3D.weights)
+        func coverage(_ slice: Int) -> Int {
+            var pixels = [UInt8](repeating: 0, count: GlyphAtlas3D.slot.x * GlyphAtlas3D.slot.y)
+            atlas.texture.getBytes(&pixels, bytesPerRow: GlyphAtlas3D.slot.x, bytesPerImage: pixels.count, from: MTLRegionMake2D(0, 0, GlyphAtlas3D.slot.x, GlyphAtlas3D.slot.y), mipmapLevel: 0, slice: slice)
+            return pixels.reduce(0) { $0 + Int($1) }
+        }
+        let hash = Int(Character("#").asciiValue!) - 33
+        let regular = coverage(hash), bold = coverage(hash + GlyphAtlas3D.count), heavy = coverage(hash + 2 * GlyphAtlas3D.count)
+        XCTAssertGreaterThan(bold, regular * 11 / 10)
+        XCTAssertGreaterThan(heavy, bold)
+        XCTAssertEqual(GlyphMaterial3D(LoomRecord(["weight": .string("heavy")])).gpu.countSparseInk.w, 2)
+        XCTAssertEqual(GlyphMaterial3D(water: LoomRecord(["weight": .string("bold")])).gpu.countSparseInk.w, 5)
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", weight: \"heavy\")) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", weight: \"thin\")) }.frame(height: 100)"))
+    }
+
+    func testShadowStrengthAmbientAndContactShadowsDarkenShade() throws {
+        DemoRig3D.register(named: "rig.glb")
+        func scene(_ extra: String) -> String {
+            """
+            Scene3D(camera: .perspective(fov: 40, position: [0, 9, 9], target: [0, 0, 0]), background: "#000000"\(extra)) {
+                Light(.ambient, intensity: 0.5)
+                Light(.directional, intensity: 1, direction: [1, -1, 0])
+                Mesh(.plane).size([30, 1, 30]).color("#707070")
+                Mesh(.box).size([2, 2, 2]).position([-3, 1, 0]).color("#707070")
+                Model("rig.glb").play("idle").speed(0).position([3, 0, 0]).id("hero")
+            }.frame(width: 240, height: 180)
+            """
+        }
+        guard let plain = try Ascii3DTests.render(scene(", contactShadows: false"), size: CGSize(width: 240, height: 180)),
+              let strong = try Ascii3DTests.render(scene(", shadowStrength: 1, shadowAmbient: 0.3"), size: CGSize(width: 240, height: 180)),
+              let contact = try Ascii3DTests.render(scene(""), size: CGSize(width: 240, height: 180)) else {
+            throw XCTSkip("Metal unavailable")
+        }
+        func luma(_ f: (pixels: [UInt8], width: Int, height: Int, plugin: LoomScenePlugin, cpuMs: Double), _ world: F3) -> Int {
+            let c = f.plugin.viewProj * F4(world, 1)
+            let x = Int((c.x / c.w + 1) / 2 * Float(f.width)), y = Int((1 - c.y / c.w) / 2 * Float(f.height))
+            let i = (y * f.width + x) * 4
+            return Int(f.pixels[i]) + Int(f.pixels[i + 1]) + Int(f.pixels[i + 2])
+        }
+        let shade = F3(-1.1, 0, 0.3), open = F3(0, 0, 3), foot = F3(2.72, 0, 0.1)
+        XCTAssertLessThan(luma(plain, shade), luma(plain, open) * 9 / 10, "the box shadows the ground behind it")
+        XCTAssertLessThan(luma(strong, shade) * 10, luma(plain, shade) * 6, "full strength and less ambient make the shade clearly darker")
+        XCTAssertEqual(Double(luma(strong, open)), Double(luma(plain, open)), accuracy: 6, "lit ground keeps its colour")
+        XCTAssertGreaterThan(strong.plugin.uniforms.clock.w, 0.5, "the skinned model is a contact occluder")
+        XCTAssertLessThan(luma(contact, foot), luma(plain, foot) * 19 / 20, "the ground at the character's feet darkens")
+        XCTAssertEqual(plain.plugin.uniforms.clock.w, 0)
+    }
+
+    func testFootstepDustPuffsWithoutDocumentWork() throws {
+        DemoRig3D.register(named: "rig.glb")
+        let doc = try LoomCompiler.compile("""
+        state x = 0.0
+        state events = 0
+        on animationEvent(name, id, foot) { events += 1 }
+        Scene3D(camera: .perspective(fov: 40, position: [0, 4, 8], target: [0, 0, 0]), background: "#000") {
+            Model("rig.glb").position([x, 0, 0]).play("idle").locomotion(walk: "walk", idle: "idle").footIK(["foot_L", "foot_R"], events: false, dust: "#c9b48a").id("hero")
+            Mesh(.box).size([40, 0.2, 40]).position([0, -0.1, 0])
+        }.frame(width: 300, height: 200)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        var x = 0.0
+        var cards: [GrassCard] = []
+        var peak = 0
+        for _ in 0 ..< 150 {
+            x += 1.2 / 60
+            view.runtime.set("x", .double(x))
+            view.updateNow()
+            p.tick(1 / 60)
+            p.scene.dust.cards(at: p.scene.time, into: &cards)
+            peak = max(peak, cards.count)
+        }
+        XCTAssertGreaterThanOrEqual(p.scene.dust.particles.count, 3 * DustPuffs3D.perPuff, "each footstep leaves a puff")
+        XCTAssertGreaterThan(peak, 0)
+        XCTAssertEqual(view.runtime.value(of: "events")?.asInt, 0, "dust needs no document events")
+        XCTAssertTrue(cards.allSatisfy { DustPuffs3D.glyphs.contains(UInt8($0.glyph & 255)) && $0.height < 0.25 })
+        for _ in 0 ..< 120 { p.tick(1 / 60) }
+        p.scene.dust.cards(at: p.scene.time, into: &cards)
+        XCTAssertTrue(cards.isEmpty, "puffs fade out")
+        XCTAssertFalse(p.scene.dust.alive(at: p.scene.time))
     }
 
     static func box(at x: Double, material: String) -> String {

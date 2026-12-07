@@ -82,6 +82,8 @@ struct Uniforms3D {
     var pointColor: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var clock = F4.zero
     var ripples: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
+    var shadow = F4(0, 0.0015, 0.65, 1)
+    var occluders = SIMD64<Float>()
 }
 
 public struct Frame3DStats {
@@ -481,8 +483,67 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4];
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16];
     };
+
+    static float loom3dShadowAt(float3 world, float3 N, constant U &u, depth2d<float> shadowMap, sampler ss) {
+        float4 lp = u.lightViewProj * float4(world + N * u.shadow.x * 1.5, 1.0);
+        float3 p = lp.xyz / lp.w;
+        float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        if (any(uv <= float2(0.0)) || any(uv >= float2(1.0)) || p.z >= 1.0) { return 1.0; }
+        float2 t = float2(1.0 / u.fog.w);
+        float z = p.z - u.shadow.y;
+        float sum = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) { sum += shadowMap.sample_compare(ss, uv + float2(x, y) * t, z); }
+        }
+        float2 edge = min(uv, 1.0 - uv);
+        return mix(1.0, sum / 9.0, saturate(min(edge.x, edge.y) * 24.0));
+    }
+
+    static float loom3dCapsuleOcclusion(float3 p, float3 n, constant U &u) {
+        float keep = 1.0;
+        int count = int(u.clock.w);
+        for (int k = 0; k < count; k++) {
+            float3 a = u.occluders[2 * k].xyz, b = u.occluders[2 * k + 1].xyz;
+            float r = u.occluders[2 * k].w;
+            float3 ba = b - a;
+            float reach = length(ba) * 0.5 + r * 5.0;
+            float3 m = p - (a + b) * 0.5;
+            if (dot(m, m) > reach * reach) { continue; }
+            float h = saturate(dot(p - a, ba) / max(dot(ba, ba), 1e-6));
+            float3 d = a + ba * h - p;
+            float l = length(d);
+            if (l < 1e-4 || l > r * 6.0) { continue; }
+            keep *= 1.0 - saturate(max(dot(n, d / l), 0.0) * min(r * r / (l * l), 1.0)) * 0.8;
+        }
+        return keep;
+    }
+
+    static float loom3dCapsuleShadow(float3 p, float3 dir, float reach, constant U &u) {
+        float lightKeep = 1.0;
+        int count = int(u.clock.w);
+        for (int k = 0; k < count; k++) {
+            float3 a = u.occluders[2 * k].xyz, b = u.occluders[2 * k + 1].xyz;
+            float r = u.occluders[2 * k].w;
+            float3 ba = b - a, oa = p - a;
+            float span = length(ba) * 0.5 + r * 12.0;
+            float3 m = p - (a + b) * 0.5;
+            if (dot(m, m) > span * span) { continue; }
+            float baba = dot(ba, ba), bard = dot(ba, dir), baoa = dot(ba, oa), rdoa = dot(dir, oa);
+            float denom = baba - bard * bard;
+            float s = denom > 1e-6 ? saturate((baoa - rdoa * bard) / denom) : 0.0;
+            float3 oc = p - (a + ba * s);
+            float bb = dot(oc, dir);
+            float c = dot(oc, oc) - r * r;
+            float h = bb * bb - c;
+            float t = -bb - sqrt(max(h, 0.0));
+            if (t <= 0.0 || t > reach) { continue; }
+            float d = sqrt(max(0.0, r * r - h)) - r;
+            lightKeep *= smoothstep(0.0, 1.0, 2.5 * 3.0 * d / t);
+        }
+        return lightKeep;
+    }
     struct VO { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; };
 
     struct TerrainV { float height; char4 n; uchar4 c; };
@@ -588,26 +649,20 @@ final class Metal3D {
             float3 L = -u.lightDir.xyz;
             float ndl = max(dot(N, L), 0.0);
             float sh = 1.0;
-            if (u.lightDir.w > 0.5 && (in.params & 8u) != 0u && ndl > 0.0) {
-                float3 p = in.lightPos.xyz / in.lightPos.w;
-                float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-                if (all(uv > float2(0.0)) && all(uv < float2(1.0)) && p.z < 1.0) {
-                    float bias = 0.0015;
-                    float2 t = float2(1.0 / u.fog.w);
-                    sh = 0.25 * (shadowMap.sample_compare(ss, uv + float2(-0.5, -0.5) * t, p.z - bias)
-                               + shadowMap.sample_compare(ss, uv + float2(0.5, -0.5) * t, p.z - bias)
-                               + shadowMap.sample_compare(ss, uv + float2(-0.5, 0.5) * t, p.z - bias)
-                               + shadowMap.sample_compare(ss, uv + float2(0.5, 0.5) * t, p.z - bias));
-                }
-            }
+            bool receives = u.lightDir.w > 0.5 && (in.params & 8u) != 0u;
+            if (receives && ndl > 0.0) { sh = loom3dShadowAt(in.world, N, u, shadowMap, ss); }
+            float ambientKeep = receives ? mix(u.shadow.w, 1.0, sh * smoothstep(0.0, 0.2, ndl)) : 1.0;
+            float contact = u.clock.w > 0.5 ? loom3dCapsuleOcclusion(in.world, N, u) : 1.0;
             float hemi = 0.8 + 0.2 * N.y;
-            float3 lit = u.ambient.rgb * hemi * ao + u.lightColor.rgb * ndl * mix(0.35, 1.0, sh) * mix(0.75, 1.0, ao);
+            float3 lit = u.ambient.rgb * hemi * ao * ambientKeep * contact + u.lightColor.rgb * ndl * mix(1.0 - u.shadow.z, 1.0, sh) * mix(0.75, 1.0, ao);
             int count = int(u.ambient.w);
             for (int k = 0; k < count; k++) {
                 float3 d = u.pointPos[k].xyz - in.world;
                 float dist = length(d);
                 float att = saturate(1.0 - dist / u.pointPos[k].w);
-                lit += u.pointColor[k].rgb * max(dot(N, d / max(dist, 1e-4)), 0.0) * att * att;
+                float diffuse = max(dot(N, d / max(dist, 1e-4)), 0.0) * att * att;
+                if (diffuse > 0.0 && u.clock.w > 0.5 && (in.params & 8u) != 0u) { diffuse *= loom3dCapsuleShadow(in.world, d / max(dist, 1e-4), dist, u) * contact; }
+                lit += u.pointColor[k].rgb * diffuse;
             }
             col = base * lit;
             if (mat == 2u) {
@@ -660,9 +715,9 @@ final class Metal3D {
         return h;
     }
 
-    static float loom3dGlyphInk(texture2d_array<float> atlas, sampler gs, float2 uv, uint code, float2 dx, float2 dy) {
+    static float loom3dGlyphInk(texture2d_array<float> atlas, sampler gs, float2 uv, uint code, uint weight, float2 dx, float2 dy) {
         if (code <= 32u || code >= 127u) { return 0.0; }
-        float a = atlas.sample(gs, uv, code - 33u, gradient2d(dx, dy)).r;
+        float a = atlas.sample(gs, uv, code - 33u + min(weight, 2u) * 94u, gradient2d(dx, dy)).r;
         float texels = max(length(dx * loom3dGlyphSlot), length(dy * loom3dGlyphSlot));
         float sharp = saturate((a - 0.45) * 1.6 / clamp(texels, 0.04, 1.0) + 0.5);
         return mix(sharp, saturate(a * 1.25), saturate(texels - 1.5));
@@ -685,47 +740,65 @@ final class Metal3D {
         uint count = clamp(uint(g.countSparseInk.x), 1u, 16u);
         uint k = min(((h & 0xffffu) * count) >> 16, count - 1u);
         uint code = (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
-        float ink = float((h >> 16) & 255u) / 255.0 < g.countSparseInk.y ? 0.0 : loom3dGlyphInk(atlas, gs, q - cell, code, dx, dy);
+        float ink = float((h >> 16) & 255u) / 255.0 < g.countSparseInk.y ? 0.0 : loom3dGlyphInk(atlas, gs, q - cell, code, uint(g.countSparseInk.w) & 3u, dx, dy);
         float grain = 1.0 + (float(h >> 24) / 255.0 - 0.5) * g.cellFillGrain.w;
         return base * grain * mix(g.cellFillGrain.z, g.countSparseInk.z, ink);
     }
 
-    static float3 loom3dWater(float3 world, float3 base, GlyphMat g, constant U &u, texture2d_array<float> atlas, sampler gs) {
+    static float loom3dStreak(float3 r, float3 l, float jitter) {
+        float2 rh = r.xz, lh = l.xz;
+        float lateral = dot(rh, rh) > 1e-6 && dot(lh, lh) > 1e-6 ? 1.0 - dot(normalize(rh), normalize(lh)) : 1.0;
+        float vertical = r.y - l.y + jitter;
+        return exp(-lateral / 0.0012) * exp(-(vertical * vertical) / 0.05);
+    }
+
+    static float3 loom3dWater(float3 world, float3 base, GlyphMat g, constant U &u, texture2d_array<float> atlas, sampler gs, depth2d<float> shadowMap, sampler ss) {
         float t = u.clock.x;
-        float3 n = normalize(float3(cos(world.x * 2.3 + t * 0.9) * 0.035 + cos(world.z * 5.1 + t * 1.7) * 0.015, 1.0, cos(world.z * 2.9 - t * 1.1) * 0.035));
+        uint weight = uint(g.countSparseInk.w) & 3u;
         float3 v = normalize(u.camPos.xyz - world);
-        float3 r = reflect(-v, n);
-        float fresnel = pow(1.0 - saturate(dot(n, v)), 4.0);
-        float3 col = base * (u.ambient.rgb * 0.5 + 0.08) + u.fogColor.rgb * fresnel * 0.3;
-        col += u.lightColor.rgb * pow(max(dot(r, -u.lightDir.xyz), 0.0), 180.0) * 1.6;
-        int count = int(u.ambient.w);
-        for (int k = 0; k < count; k++) {
-            float3 d = u.pointPos[k].xyz - world;
-            float dist = length(d);
-            float att = saturate(1.0 - dist / (u.pointPos[k].w * 2.0));
-            float3 toLight = d / max(dist, 1e-4);
-            float facing = max(dot(r, toLight), 0.0);
-            col += u.pointColor[k].rgb * (pow(facing, 400.0) * 2.4 + pow(facing, 60.0) * 0.12) * att;
-        }
-        float2 q = (world.xz + float2(t * 0.12, 0.0)) / max(g.cellFillGrain.xy, float2(1e-3));
+        float sh = u.lightDir.w > 0.5 ? loom3dShadowAt(world, float3(0.0, 1.0, 0.0), u, shadowMap, ss) : 1.0;
+        float ambientKeep = u.lightDir.w > 0.5 ? mix(u.shadow.w, 1.0, sh) : 1.0;
+        float fresnel = pow(1.0 - saturate(v.y), 4.0);
+        float3 col = (base * (u.ambient.rgb * 0.5 + 0.08) + u.fogColor.rgb * fresnel * 0.3) * ambientKeep;
+        float2 drift = float2(t * 0.12, 0.0);
+        float2 size = max(g.cellFillGrain.xy, float2(1e-3));
+        float2 q = (world.xz + drift) / size;
         float2 dx = dfdx(q), dy = dfdy(q);
         float2 cell = floor(q);
+        float2 centre = (cell + 0.5) * size - drift;
+        float3 cw = float3(centre.x, world.y, centre.y);
+        float3 cv = normalize(u.camPos.xyz - cw);
+        float3 r = float3(-cv.x, cv.y, -cv.z);
         uint h = loom3dHash2(int2(cell));
+        float jitter = (float(h >> 24) / 255.0 - 0.5) * 0.06;
+        float3 glow = u.lightColor.rgb * loom3dStreak(r, -u.lightDir.xyz, jitter) * sh;
+        int count = int(u.ambient.w);
+        for (int k = 0; k < count; k++) {
+            float3 d = u.pointPos[k].xyz - cw;
+            float dist = length(d);
+            float att = saturate(1.0 - dist / (u.pointPos[k].w * 2.5));
+            glow += u.pointColor[k].rgb * loom3dStreak(r, d / max(dist, 1e-4), jitter) * att;
+        }
+        float level = max(glow.r, max(glow.g, glow.b));
         uint glyphCount = clamp(uint(g.countSparseInk.x), 1u, 16u);
         uint k = min(((h & 0xffffu) * glyphCount) >> 16, glyphCount - 1u);
-        float ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u, dx, dy);
-        float waves = sin(world.z * 14.0 + sin(world.x * 3.0 + t) * 1.2 + t * 1.1);
-        float glints = pow(max(0.0, waves), 28.0) * 0.5;
-        float marks = step(0.65, sin(world.z * 3.0 + world.x * 0.9 + t * 0.3));
-        float rings = 0.0;
-        int ripples = int(u.clock.z);
-        for (int i = 0; i < ripples; i++) {
-            float dist = length(world.xz - u.ripples[i].xz);
-            rings += pow(max(0.0, sin(dist * 20.0 - t * 3.5)), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
+        uint code = level > 0.55 ? 61u : (level > 0.18 ? 45u : (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u);
+        float ink = loom3dGlyphInk(atlas, gs, q - cell, code, weight, dx, dy);
+        if (level > 0.18) {
+            col += glow / max(level, 1e-4) * ink * (level > 0.55 ? 1.4 : 0.8);
+        } else {
+            float waves = sin(world.z * 14.0 + sin(world.x * 3.0 + t) * 1.2 + t * 1.1);
+            float glints = pow(max(0.0, waves), 28.0) * 0.5 * sh;
+            float marks = step(0.65, sin(world.z * 3.0 + world.x * 0.9 + t * 0.3));
+            float rings = 0.0;
+            int ripples = int(u.clock.z);
+            for (int i = 0; i < ripples; i++) {
+                float dist = length(world.xz - u.ripples[i].xz);
+                rings += pow(max(0.0, sin(dist * 20.0 - t * 3.5)), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
+            }
+            float3 tint = mix(base, float3(1.0), 0.35) + u.lightColor.rgb * 0.15;
+            col += tint * ink * (marks * 0.25 * g.countSparseInk.z + glints + saturate(rings) * 0.9) * ambientKeep;
         }
-        float3 tint = mix(base, float3(1.0), 0.35) + u.lightColor.rgb * 0.15;
-        col += tint * ink * (marks * 0.25 * g.countSparseInk.z + glints + rings * 0.9);
-        col += tint * rings * 0.18;
         if (u.fog.z > 0.5) {
             float f = saturate((distance(u.camPos.xyz, world) - u.fog.x) / max(u.fog.y - u.fog.x, 1e-3));
             col = mix(col, u.fogColor.rgb, f);
@@ -762,7 +835,7 @@ final class Metal3D {
         float3 base = in.color.rgb;
         if ((in.params & 3u) == 3u) {
             GlyphMat g = glyphs[(in.params >> 8) & 63u];
-            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs), 1.0); }
+            if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs);
         }
         return float4(loom3dShade(loom3dFromGlyph(in), base, in.color.a, u, shadowMap, ss), 1.0);
@@ -807,13 +880,13 @@ final class Metal3D {
         o.color = unpack_unorm4x8_to_float(c.color) * unpack_unorm4x8_to_float(i.color);
         o.lightPos = u.lightViewProj * float4(world, 1.0);
         o.uv = float2(k.x, 1.0 - k.y);
-        o.glyph = c.glyph & 255u;
+        o.glyph = (c.glyph & 255u) | (min(i.boneCount, 2u) << 8);
         o.params = i.params;
         return o;
     }
 
     static float4 loom3dGrassColor(GO in, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d_array<float> atlas, sampler gs) {
-        float ink = loom3dGlyphInk(atlas, gs, in.uv, in.glyph, dfdx(in.uv), dfdy(in.uv));
+        float ink = loom3dGlyphInk(atlas, gs, in.uv, in.glyph & 255u, in.glyph >> 8, dfdx(in.uv), dfdy(in.uv));
         if (ink < 0.4) { discard_fragment(); }
         VO v;
         v.position = in.position; v.world = in.world; v.normal = float3(0.0, 1.0, 0.0); v.color = in.color; v.lightPos = in.lightPos; v.params = in.params;
@@ -893,7 +966,7 @@ final class Metal3D {
         float3 albedo = base.rgb;
         if ((v.params & 3u) == 3u) {
             GlyphMat g = glyphs[(v.params >> 8) & 63u];
-            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs), 1); }
+            if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs, shadowMap, ss), 1); }
             albedo = loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs);
         }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
@@ -1001,7 +1074,7 @@ final class Metal3D {
         if ((in.params & 16u) != 0u) { base *= albedo.sample(ms, in.uv).rgb; }
         if ((in.params & 3u) == 3u) {
             GlyphMat g = glyphs[(in.params >> 8) & 63u];
-            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs), 1.0); }
+            if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs);
         }
         VO v = loom3dFromGlyph(in);
@@ -1098,6 +1171,7 @@ final class SceneRenderer {
     private var visiblePrimitives: [Node3D] = []
     private var visibleGrass: [Node3D] = []
     private(set) var glyphsPending = false
+    private var dustCards: [GrassCard] = []
     private var glyphUpload = [GlyphGPU](repeating: GlyphGPU(), count: GlyphMaterial3D.maxPerScene)
 
     static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8) -> UInt32 {
@@ -1109,7 +1183,7 @@ final class SceneRenderer {
     private var modelBatches: [ModelBatch] = []
     private var modelAssetDraws: [ModelAssetDraw] = []
     private var modelAssetDrawIndex: [ObjectIdentifier: Int] = [:]
-    static let uniformBytes = 512
+    static let uniformBytes = 1024
     static let instanceStride = MemoryLayout<Instance3D>.stride
     static let boneStride = MemoryLayout<M4>.stride
     private static let maxModelInstances = 65_536
@@ -1525,7 +1599,8 @@ final class SceneRenderer {
         }
         let mainPipeline = pipes?.main ?? metal.main
         let vignette = asciiRenderer == nil && uniforms.clock.y > 0
-        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty || vignette
+        scene.dust.cards(at: scene.time, into: &dustCards)
+        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty || vignette || !dustCards.isEmpty
         let glyphResources = wantsGlyphs ? metal.glyphResources(wait: snapshot != nil) : nil
         glyphsPending = wantsGlyphs && glyphResources == nil && !metal.glyphsUnavailable
         let glyphSet = pipes == nil ? glyphResources?.pipelines : nil
@@ -1594,6 +1669,26 @@ final class SceneRenderer {
                     calls += 1
                 }
             }
+            if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
+                enc.setRenderPipelineState(dustPipeline)
+                enc.setDepthStencilState(metal.depthLess)
+                enc.setCullMode(.none)
+                enc.setVertexBuffer(buffer, offset: 0, index: 2)
+                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
+                enc.setFragmentTexture(shadowMap, index: 0)
+                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                var instance = Instance3D(m: M3D.identity, color: 0xFFFF_FFFF, params: 1, boneOffset: Float(0).bitPattern, boneCount: 1)
+                enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
+                let chunk = 4000 / MemoryLayout<GrassCard>.stride
+                var start = 0
+                while start < dustCards.count {
+                    let part = Array(dustCards[start..<min(dustCards.count, start + chunk)])
+                    enc.setVertexBytes(part, length: part.count * MemoryLayout<GrassCard>.stride, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: part.count)
+                    calls += 1
+                    start += chunk
+                }
+            }
             if !visibleGrass.isEmpty, atlas != nil, let grassPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
                 enc.setRenderPipelineState(grassPipeline)
                 enc.setDepthStencilState(metal.depthLess)
@@ -1604,7 +1699,7 @@ final class SceneRenderer {
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
                 for n in visibleGrass {
                     guard let grass = n.grass, let cards = grass.gpu(metal.device) else { continue }
-                    var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern)
+                    var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern, boneCount: UInt32(grass.weight))
                     enc.setVertexBuffer(cards, offset: 0, index: 0)
                     enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: grass.cards.count)

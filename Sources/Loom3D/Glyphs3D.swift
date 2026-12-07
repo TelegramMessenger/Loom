@@ -19,6 +19,9 @@ struct GlyphMaterial3D: Hashable {
     var ink: Float
     var water = false
     var ripples: [String] = []
+    var weight = 0
+
+    static let weights = ["regular": 0, "bold": 1, "heavy": 2]
 
     struct Alphabet {
         let glyphs: String
@@ -56,6 +59,7 @@ struct GlyphMaterial3D: Hashable {
         grain = Scene3DModel.float(record?["grain"], 0.3).clamped(0...1)
         sparse = preset?.sparse ?? 0
         ink = Scene3DModel.float(record?["ink"], 1.35).clamped(0.5...4)
+        weight = Self.weights[record?["weight"]?.asString ?? "regular"] ?? 0
     }
 
     init(water record: LoomRecord?) {
@@ -79,7 +83,7 @@ struct GlyphMaterial3D: Hashable {
         for (k, g) in glyphs.prefix(Self.maxGlyphs).enumerated() {
             codes[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8)
         }
-        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, water ? 1 : 0), codes: codes)
+        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes)
     }
 }
 
@@ -87,6 +91,7 @@ final class GlyphAtlas3D {
     static let slot = SIMD2<Int>(40, 64)
     static let first: UInt8 = 33
     static let count = 94
+    static let weights = 3
     let texture: MTLTexture
     let sampler: MTLSamplerState
 
@@ -98,7 +103,7 @@ final class GlyphAtlas3D {
         d.pixelFormat = .r8Unorm
         d.width = w
         d.height = h
-        d.arrayLength = Self.count
+        d.arrayLength = Self.count * Self.weights
         d.mipmapLevelCount = levels
         d.usage = .shaderRead
         d.storageMode = .managed
@@ -113,7 +118,14 @@ final class GlyphAtlas3D {
         guard let sampler = device.makeSamplerState(descriptor: s) else { return nil }
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        let probe = AsciiGlyphAtlas.font(size: 10, bold: false)
+        func font(size: CGFloat, weight: Int) -> CTFont {
+            if #available(macOS 10.15, *) {
+                let w: NSFont.Weight = weight == 0 ? .medium : (weight == 1 ? .bold : .heavy)
+                return NSFont.monospacedSystemFont(ofSize: size, weight: w) as CTFont
+            }
+            return CTFontCreateWithName((weight == 0 ? "Menlo-Regular" : "Menlo-Bold") as CFString, size, nil)
+        }
+        let probe = font(size: 10, weight: 0)
         var probeGlyph: [CGGlyph] = [0]
         var advances: [CGSize] = [.zero]
         _ = CTFontGetGlyphsForCharacters(probe, Array("M".utf16), &probeGlyph, 1)
@@ -121,21 +133,22 @@ final class GlyphAtlas3D {
         let advanceEm = max(0.4, advances[0].width / 10)
         let lineEm = max(0.8, (CTFontGetAscent(probe) + CTFontGetDescent(probe)) / 10)
         let size = max(1, min(CGFloat(w) * 0.86 / advanceEm, CGFloat(h) * 0.94 / lineEm))
-        let font = AsciiGlyphAtlas.font(size: size, bold: false)
-        let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
-        let baseline = ((CGFloat(h) - ascent - descent) / 2 + descent).rounded()
         context.setShouldAntialias(true)
         context.setShouldSmoothFonts(false)
-        for layer in 0..<Self.count {
+        let fonts = (0..<Self.weights).map { font(size: size, weight: $0) }
+        let baselines = fonts.map { ((CGFloat(h) - CTFontGetAscent($0) - CTFontGetDescent($0)) / 2 + CTFontGetDescent($0)).rounded() }
+        for slice in 0..<(Self.count * Self.weights) {
+            let layer = slice % Self.count
+            let face = fonts[slice / Self.count], baseline = baselines[slice / Self.count]
             context.setFillColor(gray: 0, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: w, height: h))
             context.setFillColor(gray: 1, alpha: 1)
             let units = Array(String(UnicodeScalar(Self.first + UInt8(layer))).utf16)
             var glyph: [CGGlyph] = [0]
-            if CTFontGetGlyphsForCharacters(font, units, &glyph, 1) {
+            if CTFontGetGlyphsForCharacters(face, units, &glyph, 1) {
                 var advance: [CGSize] = [.zero]
-                CTFontGetAdvancesForGlyphs(font, .horizontal, glyph, &advance, 1)
-                CTFontDrawGlyphs(font, glyph, [CGPoint(x: (CGFloat(w) - advance[0].width) / 2, y: baseline)], 1, context)
+                CTFontGetAdvancesForGlyphs(face, .horizontal, glyph, &advance, 1)
+                CTFontDrawGlyphs(face, glyph, [CGPoint(x: (CGFloat(w) - advance[0].width) / 2, y: baseline)], 1, context)
             }
             guard let image = context.makeImage(), let data = image.dataProvider?.data as Data?, image.bytesPerRow >= w, data.count >= image.bytesPerRow * h else { return nil }
             var pixels = [UInt8](repeating: 0, count: w * h)
@@ -144,7 +157,7 @@ final class GlyphAtlas3D {
             }
             var lw = w, lh = h
             for level in 0..<levels {
-                texture.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, slice: layer, withBytes: pixels, bytesPerRow: lw, bytesPerImage: lw * lh)
+                texture.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, slice: slice, withBytes: pixels, bytesPerRow: lw, bytesPerImage: lw * lh)
                 guard level + 1 < levels else { break }
                 let nw = max(1, lw / 2), nh = max(1, lh / 2)
                 var next = [UInt8](repeating: 0, count: nw * nh)
@@ -183,6 +196,7 @@ final class GlyphGrass3D {
     let lo: F3
     let hi: F3
     let sway: Float
+    let weight: Int
     private var buffer: MTLBuffer?
 
     static func cardBudget(_ trust: LoomTrust) -> Int {
@@ -203,6 +217,7 @@ final class GlyphGrass3D {
         let density = Scene3DModel.float(r["density"], 8).clamped(0...400)
         let height = Scene3DModel.float(r["height"], 0.35).clamped(0.02...10)
         sway = Scene3DModel.float(r["sway"], 1).clamped(0...4)
+        weight = GlyphMaterial3D.weights[r["weight"]?.asString ?? "regular"] ?? 0
         let patches = Scene3DModel.float(r["patches"], 0.35).clamped(0...0.95)
         let seed = UInt32(truncatingIfNeeded: Int(Scene3DModel.float(r["seed"], 1)))
         var glyphs = GlyphMaterial3D.printable(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
@@ -272,5 +287,64 @@ final class GlyphGrass3D {
         guard !cards.isEmpty else { return nil }
         buffer = device.makeBuffer(bytes: cards, length: cards.count * MemoryLayout<GrassCard>.stride, options: .storageModeShared)
         return buffer
+    }
+}
+
+final class DustPuffs3D {
+    struct Particle {
+        var origin: F3
+        var velocity: F3
+        var born: Double
+        var life: Float
+        var size: Float
+        var glyph: UInt8
+        var color: UInt32
+    }
+
+    static let capacity = 384
+    static let perPuff = 6
+    static let glyphs = Array(".:'o*~".utf8)
+    private(set) var particles: [Particle] = []
+    private var next = 0
+    private var spawned: UInt32 = 0
+    private(set) var lastDeath: Double = -1
+
+    func spawn(at point: F3, color: UInt32, time: Double) {
+        for k in 0..<Self.perPuff {
+            spawned &+= 1
+            var h = spawned &* 0x9E37_79B9
+            h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12
+            func unit(_ shift: UInt32) -> Float { Float((h >> shift) & 0xFF) / 255 }
+            let angle = (Float(k) + unit(0) * 0.8) * (2 * .pi / Float(Self.perPuff))
+            let speed = 0.35 + unit(8) * 0.35
+            let p = Particle(origin: point + F3(cos(angle), 0, sin(angle)) * 0.06,
+                             velocity: F3(cos(angle) * speed, 0.45 + unit(16) * 0.35, sin(angle) * speed),
+                             born: time, life: 0.45 + unit(24) * 0.3, size: 0.13 + unit(4) * 0.08,
+                             glyph: Self.glyphs[Int(h % UInt32(Self.glyphs.count))], color: color)
+            if particles.count < Self.capacity {
+                particles.append(p)
+            } else {
+                particles[next] = p
+                next = (next + 1) % Self.capacity
+            }
+            lastDeath = max(lastDeath, time + Double(p.life))
+        }
+    }
+
+    func alive(at time: Double) -> Bool { !particles.isEmpty && time < lastDeath }
+
+    func cards(at time: Double, into out: inout [GrassCard]) {
+        out.removeAll(keepingCapacity: true)
+        guard alive(at: time) else { return }
+        for p in particles {
+            let t = Float(time - p.born)
+            guard t >= 0, t < p.life else { continue }
+            let k = t / p.life
+            let size = p.size * (1 - k * k)
+            guard size > 0.015 else { continue }
+            let spread = (1 - exp(-3 * t)) / 3
+            let pos = p.origin + F3(p.velocity.x * spread, p.velocity.y * t - 0.9 * t * t, p.velocity.z * spread)
+            out.append(GrassCard(x: pos.x, y: max(p.origin.y, pos.y) - size * 0.3, z: pos.z, height: size, color: p.color, glyph: UInt32(p.glyph)))
+        }
     }
 }

@@ -108,6 +108,9 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var seed: UInt64 = 1
         var ascii: Ascii3DConfig? = nil
         var vignette: Float = 0
+        var shadowStrength: Float = 0.65
+        var shadowAmbient: Float = 1
+        var contactShadows = true
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -372,6 +375,9 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.paused = r["paused"]?.isTruthy ?? false
             c.ascii = Ascii3DConfig(r["ascii"])
             c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.shadowStrength = Scene3DModel.float(r["shadowStrength"], 0.65).clamped(0...1)
+            c.shadowAmbient = Scene3DModel.float(r["shadowAmbient"], 1).clamped(0...1)
+            c.contactShadows = r["contactShadows"]?.isTruthy ?? true
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -428,7 +434,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -656,7 +662,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
             ripples += 1
         }
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), 0)
+        let occluders = config.contactShadows ? contactOccluders(around: target) : 0
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), Float(occluders))
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
         var hasAmbient = false
@@ -697,16 +704,67 @@ public final class LoomScenePlugin: LoomViewPlugin {
             uniforms.fog = F4(0, 0, 0, Float(LoomScenePlugin.shadowMapSize))
         }
         if shadowsOn {
-            let radius: Float = cam.ortho ? cam.size * 0.75 * max(1, aspect) + 2 : dist * tan(cam.fov * .pi / 360) * 1.6 * max(1, aspect) + 3
-            let texel = radius * 2 / Float(LoomScenePlugin.shadowMapSize)
-            var lv = M3D.lookAt(eye: target - dir * radius * 2, target: target)
-            let c = lv * F4(target, 1)
-            let sx = (c.x / texel).rounded() * texel - c.x, sy = (c.y / texel).rounded() * texel - c.y
-            lv.columns.3.x += sx
-            lv.columns.3.y += sy
-            uniforms.lightViewProj = M3D.ortho(halfWidth: radius, halfHeight: radius, near: 0.1, far: radius * 4 + 20) * lv
+            let reach = config.fog.map { $0.1 } ?? (cam.ortho ? dist * 4 + 100 : dist * 3 + 20)
+            let fit = LoomScenePlugin.shadowFit(dir: dir, inverseViewProj: viewProj.inverse, reach: min(reach, dist * 3 + 40), size: Float(LoomScenePlugin.shadowMapSize))
+            uniforms.lightViewProj = fit.matrix
+            uniforms.shadow = F4(fit.texel, fit.bias, config.shadowStrength, config.shadowAmbient)
+        } else {
+            uniforms.shadow = F4(0, 0, config.shadowStrength, 1)
         }
     }
+
+    static func shadowFit(dir: F3, inverseViewProj inv: M4, reach: Float, size: Float) -> (matrix: M4, texel: Float, bias: Float) {
+        let rotation = M3D.lookAt(eye: -dir, target: .zero)
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for (x, y) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1), (0, 0), (0, -1), (0, 1)] {
+            let a = inv * F4(x, y, 0, 1), b = inv * F4(x, y, 1, 1)
+            guard abs(a.w) > 1e-9, abs(b.w) > 1e-9 else { continue }
+            let o = F3(a.x, a.y, a.z) / a.w, f = F3(b.x, b.y, b.z) / b.w
+            let span = simd_length(f - o)
+            guard span > 1e-6, span.isFinite else { continue }
+            let d = (f - o) / span
+            var t = min(reach, span)
+            if d.y < -1e-4, o.y > 0 { t = min(t, -o.y / d.y) }
+            for lift in [Float(-0.5), 4] {
+                let p = rotation * F4(o + d * max(0, t) + F3(0, lift, 0), 1)
+                lo = simd_min(lo, F3(p.x, p.y, p.z))
+                hi = simd_max(hi, F3(p.x, p.y, p.z))
+            }
+        }
+        guard lo.x <= hi.x, lo.y <= hi.y else { return (M3D.identity, 0, 0.0015) }
+        let raw = max(hi.x - lo.x, hi.y - lo.y) * 0.5 + 1
+        let extent = min(4096, pow(1.15, (log(max(raw, 1)) / log(1.15)).rounded(.up)))
+        let texel = extent * 2 / size
+        let cx = ((lo.x + hi.x) / 2 / texel).rounded() * texel, cy = ((lo.y + hi.y) / 2 / texel).rounded() * texel
+        var view = rotation
+        view.columns.3.x -= cx
+        view.columns.3.y -= cy
+        let near = -(hi.z + 80), far = -(lo.z - 2)
+        return (M3D.ortho(halfWidth: extent, halfHeight: extent, near: near, far: far) * view, texel, texel * 0.6 / max(far - near, 1))
+    }
+
+    func contactOccluders(around target: F3) -> Int {
+        var found: [(Float, F3, F3, Float)] = []
+        for n in scene.authoredNodes where n.kind == .model && n.shown && n.hasBounds && n.castShadow {
+            guard let skeleton = n.modelAsset?.skeleton, !skeleton.joints.isEmpty else { continue }
+            let w = min(n.hi.x - n.lo.x, n.hi.z - n.lo.z), h = n.hi.y - n.lo.y
+            guard w > 0.01, h > 0.01 else { continue }
+            let r = min(w * 0.35, h * 0.45)
+            let cx = (n.lo.x + n.hi.x) / 2, cz = (n.lo.z + n.hi.z) / 2
+            let a = F3(cx, n.lo.y + r, cz), b = F3(cx, max(n.lo.y + r, n.hi.y - r), cz)
+            found.append((simd_length(F3(cx, target.y, cz) - target), a, b, r))
+        }
+        found.sort { $0.0 < $1.0 }
+        var values = SIMD64<Float>()
+        for (k, o) in found.prefix(Self.maxContactOccluders).enumerated() {
+            values[k * 8 + 0] = o.1.x; values[k * 8 + 1] = o.1.y; values[k * 8 + 2] = o.1.z; values[k * 8 + 3] = o.3
+            values[k * 8 + 4] = o.2.x; values[k * 8 + 5] = o.2.y; values[k * 8 + 6] = o.2.z
+        }
+        uniforms.occluders = values
+        return min(found.count, Self.maxContactOccluders)
+    }
+
+    static let maxContactOccluders = 4
 
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
         guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }

@@ -254,6 +254,7 @@ public final class Scene3DModel {
     var batchesDirty = true
     var glyphTable: [GlyphGPU] = []
     var rippleIds: [String] = []
+    let dust = DustPuffs3D()
     var hasWater = false
     var swayingGrass = false
     var ids: [String: Int] = [:]
@@ -1167,6 +1168,12 @@ public final class Scene3DModel {
             }
             rig.step(node: n, player: player, dt: dt, docClip: Scene3DModel.playClipName(n.playSpec))
             rig.probe = nil
+            if !rig.footsteps.isEmpty {
+                if let color = rig.spec.footIK?.dust {
+                    for step in rig.footsteps { dust.spawn(at: step, color: color, time: time) }
+                }
+                rig.footsteps.removeAll(keepingCapacity: true)
+            }
             if rig.active { animatingModels = true }
             if !player.pendingEvents.isEmpty {
                 let nid = idOf(n)
