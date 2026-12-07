@@ -144,10 +144,18 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
         default:
             text = label(e)
         }
-        let field = NSTextField(labelWithString: text)
-        field.font = NSFont.loomMonospaced(ofSize: 11, weight: tableColumn?.identifier.rawValue == "element" ? .medium : .regular)
-        field.lineBreakMode = .byTruncatingTail
-        if tableColumn?.identifier.rawValue == "flags" || (e.style.hidden || !e.rendered) { field.textColor = .secondaryLabelColor }
+        let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("element")
+        let field: NSTextField
+        if let reused = outlineView.makeView(withIdentifier: identifier, owner: self) as? NSTextField {
+            field = reused
+        } else {
+            field = NSTextField(labelWithString: "")
+            field.identifier = identifier
+            field.font = NSFont.loomMonospaced(ofSize: 11, weight: identifier.rawValue == "element" ? .medium : .regular)
+            field.lineBreakMode = .byTruncatingTail
+        }
+        field.stringValue = text
+        field.textColor = identifier.rawValue == "flags" || e.style.hidden || !e.rendered ? .secondaryLabelColor : .labelColor
         return field
     }
 
