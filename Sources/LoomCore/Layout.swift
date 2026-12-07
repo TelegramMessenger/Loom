@@ -1329,24 +1329,22 @@ public final class LayoutEngine {
         let spacing = e.storedStyle.spacing ?? 8
         let width = inner.width.isFinite ? inner.width : CGFloat(n) * 80
         let colW = max(0, (width - spacing * CGFloat(n - 1)) / CGFloat(n))
+        let proposal = CGSize(width: colW, height: .infinity)
         var y: CGFloat = 0
         var row = 0
         while row * n < children.count {
             let slice = children[(row * n)..<min(children.count, row * n + n)]
-            var h: CGFloat = 0
-            var sizes: [CGSize] = []
+            var rowHeight: CGFloat = 0
             for c in slice {
-                let s = size(c, CGSize(width: colW, height: .infinity))
-                sizes.append(s)
-                h = max(h, s.height)
+                rowHeight = max(rowHeight, size(c, proposal).height)
             }
             if place {
                 for (k, c) in slice.enumerated() {
                     let x = CGFloat(k) * (colW + spacing)
-                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: colW, height: c.storedStyle.maxHeight == .infinity ? h : max(sizes[k].height, h)))
+                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: colW, height: rowHeight))
                 }
             }
-            y += h + spacing
+            y += rowHeight + spacing
             row += 1
         }
         return CGSize(width: width, height: max(0, y - spacing))
