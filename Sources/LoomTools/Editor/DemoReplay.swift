@@ -79,7 +79,8 @@ final class DemoReplay {
 
     func append(_ step: Step) {
         guard recording, steps.count < 500 else { return }
-        if case let .scroll(id, delta) = step, case let .scroll(lastID, lastDelta) = steps.last, lastID == id {
+        if case let .scroll(id, delta) = step, case let .scroll(lastID, lastDelta) = steps.last,
+           lastID == id, lastDelta.sign == delta.sign {
             steps[steps.count - 1] = .scroll(id, lastDelta + delta)
         } else if case let .set(slot, value) = step, case let .set(previous, _) = steps.last, previous == slot {
             steps[steps.count - 1] = .set(slot, value)
