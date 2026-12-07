@@ -36,6 +36,8 @@ A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `Lo
 
 The editor reuses its local-time formatter when appending timestamped events to the Events tab.
 
+Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.

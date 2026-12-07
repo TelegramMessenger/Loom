@@ -247,11 +247,10 @@ extension LoomView {
               let clip = findClip(in: layer, viewport: true) else { return [] }
         let presented = layer.presentation() ?? layer
         let destination = root.presentation() ?? root
-        return findRects(match, entry: entry).compactMap {
-            let rect = $0.intersection(clip)
-            guard !rect.isEmpty, !rect.isNull else { return nil }
-            return presented.convert(rect, to: destination).intersection(bounds)
-        }.filter { !$0.isEmpty && !$0.isNull }
+        return clippedFindRects(match, entry: entry, clip: clip).compactMap {
+            let rect = presented.convert($0, to: destination).intersection(bounds)
+            return rect.isNull || rect.isEmpty ? nil : rect
+        }
     }
 
     @discardableResult
@@ -290,15 +289,16 @@ extension LoomView {
         defer { CATransaction.commit() }
         var paths: [ObjectIdentifier: (CALayer, CGMutablePath, CGMutablePath)] = [:]
         for match in matches {
-            guard let entry = findEntry(match), let layer = entry.layer, !rects(for: match).isEmpty else { continue }
+            guard let entry = findEntry(match), let layer = entry.layer, let root = self.layer,
+                  let clip = findClip(in: layer, viewport: true) else { continue }
+            let rects = clippedFindRects(match, entry: entry, clip: clip)
+            let presented = layer.presentation() ?? layer
+            let destination = root.presentation() ?? root
+            guard rects.contains(where: { !presented.convert($0, to: destination).intersection(bounds).isEmpty }) else { continue }
             let key = ObjectIdentifier(layer)
             let pathsForLayer = paths[key] ?? (layer, CGMutablePath(), CGMutablePath())
             let path = match == selected ? pathsForLayer.2 : pathsForLayer.1
-            guard let clip = findClip(in: layer, viewport: true) else { continue }
-            for rect in findRects(match, entry: entry) {
-                let clipped = rect.intersection(clip)
-                if !clipped.isEmpty, !clipped.isNull { path.addRect(clipped) }
-            }
+            for rect in rects { path.addRect(rect) }
             paths[key] = pathsForLayer
         }
         for (_, (layer, normal, active)) in paths {
@@ -343,6 +343,13 @@ extension LoomView {
             guard flat.generation == entry.flatGeneration, flat.displayedGeneration == flat.generation else { return nil }
         } else { return nil }
         return findClip(in: layer, viewport: false) == nil ? nil : entry
+    }
+
+    private func clippedFindRects(_ match: LoomRenderedTextMatch, entry: LoomRenderedTextState.Entry, clip: CGRect) -> [CGRect] {
+        findRects(match, entry: entry).compactMap {
+            let rect = $0.intersection(clip)
+            return rect.isEmpty || rect.isNull ? nil : rect
+        }
     }
 
     private func findRects(_ match: LoomRenderedTextMatch, entry: LoomRenderedTextState.Entry) -> [CGRect] {
