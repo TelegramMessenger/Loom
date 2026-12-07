@@ -174,7 +174,7 @@ Sprite("heroSheet", clip: state, flip: facing < 0, speed: 1, playing: true, scal
 ```
 
 - `frame:` is the cell size (a number or `[w, h]`); `columns:` defaults to the image width / frame width for `pixels` atlases. Each clip has `frames:` (cell indexes, row-major), `fps:` (0 holds), `loop:` (default true), `next:` (clip to switch to when a non-looping clip ends) and `events:` (frame position → event name).
-- `on spriteEvent(name, id, clip)` fires when a frame with an event shows; `on spriteEnd(id, clip)` when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
+- `on spriteEvent(name, id, clip)` fires when a clip enters a marked frame, including frame 0 when a platformer changes clips. `on spriteEnd(id, clip)` fires when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
 - A sprite that is a `.body(.platformer)` with no `clip:` picks `idle`, `run`, `jump` or `fall` from the controller state and flips with its facing.
 - Frames advance on game time (paused and slowed with the loop) and draw by changing one layer's `contentsRect`; atlases are decoded once per document.
 
