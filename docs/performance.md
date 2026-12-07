@@ -42,6 +42,8 @@ The editor reuses its local-time formatter when appending timestamped events to 
 
 Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.
 
+Reloading a live view reuses prepared graphics paths, gradients and clips for SVG drawings with identical vector data.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
