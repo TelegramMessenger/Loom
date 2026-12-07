@@ -347,7 +347,7 @@ public enum LoomCompletion {
                 if callName == "Span" {
                     return LoomCompletionIndex.rank(index.spanModifiers, partial: partial)
                 }
-                if ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "Panel3D"].contains(callName) || scope == .scene3D {
+                if ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Panel3D"].contains(callName) || scope == .scene3D {
                     return LoomCompletionIndex.rank(index.modifiers3D, partial: partial)
                 }
                 if callName.first?.isLowercase == true && index.modifierDocs[callName] == nil && (Builtin.named(callName) != nil || EachOp.named(callName) != nil) {

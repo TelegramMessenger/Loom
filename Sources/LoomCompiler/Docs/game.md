@@ -56,3 +56,29 @@ In `pixels` data `.` is a transparent pixel and whitespace is ignored. `tilemap`
 - Under an effect budget (Telegram plugins) a sprite draws only `pixels` art declared in the document, at most 65536 pixels and 64 frames per sheet, 262144 pixels of sheets and 64 sprites per view; an image atlas or anything over the caps isn't shown. Tilemaps aren't available there.
 - Tiles: `p2d.tile(x, y, layer?)`, `p2d.setTile(x, y, tile, layer?)` (tile numbers as `p2d.tile` returns them: legend index + 1, 0 for empty), `p2d.objects(type?)`, `p2d.path(x1, y1, x2, y2, diagonal?)`; tile triggers run `on sensor(triggerName, id)`.
 - 3D navmesh: `.navmesh()` on scene nodes; `g3d.navPath(x1, y1, z1, x2, y2, z2)`, `g3d.navNearest(x, y, z)`, `g3d.navigate(id, x, y, z, speed?)`, `on arrive3d(id)`.
+
+### NavGrid
+
+`NavGrid("farm", origin: [x, z], size: [w, d], cell: 0.5, blocked: […], open: […])` inside a `Scene3D` is an invisible walking grid over the ground in world x and z: `origin` is its corner with the smallest x and z (default `[0, 0]`), `cell` defaults to 0.5.
+Characters find routes on it with `g3d.path`, so a layout the player changes at runtime is followed at once, with no waypoint graph to maintain.
+
+- Shapes: `[x, z, r]` circles, `[x, z, w, d]` boxes and `[x, z, w, d, degrees]` boxes turned about y like `.rotation([0, degrees, 0])`, or records `["x":, "z":, "r":]` and `["x":, "z":, "w":, "d":, "rot":]`. `open:` shapes cut back through `blocked:` ones, like a bridge over a pond.
+- Updates: bind `blocked:` to state. When it changes, only the cells around the added, moved or removed shapes are rebuilt (a few hundred cells per item), and queries see the new layout from the next frame.
+- `g3d.path(grid, from, to, radius?)` returns smoothed `[x, z]` waypoints starting at `from` that keep `radius` (default 0, at most 4 cells) away from blocked shapes: A* over the cells, then straight lines wherever they stay clear.
+  When `to` is blocked or cut off, the route ends at the nearest point it can reach; a `from` inside a shape first steps out to the nearest free cell. `nil` when nothing near `from` is free.
+- `g3d.reachable(grid, from, to, radius?)` tells whether `to` is free and connected to `from`. `g3d.nearestFree(grid, point, radius?)` is the point itself when the agent fits there, otherwise the centre of the nearest free cell. Both suit a build mode's placement preview.
+- Points are `[x, z]` or `[x, y, z]` (so `g3d.position(id)` works); points outside the grid are clamped to its edge, and the edge itself isn't a wall. The same layout and arguments always give the same route.
+- Limits: under the add-on budget a grid has at most 65,536 cells (256 × 256) and 512 shapes (262,144 cells and 4,096 shapes in user documents), a search expands at most 20,000 cells, and a scene answers about 120 grid queries a second; the rest return `nil`.
+
+```loom
+import g3d
+state route = []
+on tap3d(id, x, y, z) { route = g3d.path("yard", [-8, -8], [x, z], 0.3) ?? [] }
+Scene3D(camera: .perspective(position: [0, 14, 14])) {
+    NavGrid("yard", origin: [-10, -10], size: [20, 20], blocked: [[2, 0, 1.2], [-3, 2, 4, 1, 30]])
+    Mesh(.plane).size([20, 1, 20])
+    Mesh(.cylinder).position([2, 0.5, 0]).size([2.4, 1, 2.4])
+    Mesh(.box).position([-3, 0.5, 2]).rotation([0, 30, 0]).size([4, 1, 1])
+    for p in slice(route, 0, 32) { Mesh(.sphere).position([p[0], 0.1, p[1]]).size([0.2, 0.2, 0.2]) }
+}.frame(height: 240)
+```

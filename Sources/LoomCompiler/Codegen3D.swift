@@ -280,6 +280,8 @@ extension Codegen {
         case "GlyphGrass":
             Self.setField("kind", .literal(.string("grass")), in: &fields)
             Self.setField("grass", try glyphGrass(args, loc), in: &fields)
+        case "NavGrid":
+            return try navGridNode(args, children, trailing, modifiers, scope, loc)
         case "Group":
             Self.setField("kind", .literal(.string("group")), in: &fields)
             guard args.isEmpty else { throw error("Group takes no arguments inside Scene3D", loc) }
@@ -305,7 +307,7 @@ extension Codegen {
             return try panel3DNode(fields: fields, panel: panel, children, trailing, modifiers, scope, loc)
         default:
             guard in3D else { return nil }
-            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
+            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
         }
         guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
         let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")

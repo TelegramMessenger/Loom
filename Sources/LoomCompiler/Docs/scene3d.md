@@ -105,6 +105,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
   It holds while a button is down or a drag, pinch or rotate is on, and while `.hoverPaused(true)` is on the scene (for a document's own camera glide), then rechecks.
   Only interactive content in a `Panel3D` (a button, a toggle, an `onTap`) takes the pointer from the scene; plain labels and decals let hover and taps through, and `.hoverable(false)` on a `Panel3D` lets everything through.
 - Queries (`import g3d`, pure, for actions): `g3d.position(id)` is the world position at this frame; `g3d.hit(id, tag, margin?)` is the id of the first node with `.tag(tag)` whose world box overlaps the box of `id` (shrunk by `margin` in x and z, so a raft under a standing node still counts); `g3d.pick(x, y)` is the node under a point of the scene; `g3d.time()` is the scene clock.
+  Walking routes around a layout that changes at runtime: `NavGrid` with `g3d.path`, `g3d.reachable` and `g3d.nearestFree` (`loom docs game NavGrid`).
 
 ### Panel3D
 
