@@ -261,7 +261,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var run = BoundedRun()
     var live = ContinuousRun()
     var focusObservers: [NSObjectProtocol] = []
-    var isFocused: (LoomView) -> Bool = LoomPhysicsPlugin.focused
+    @_spi(Benchmark) public var isFocused: (LoomView) -> Bool = LoomPhysicsPlugin.focused
     var movingCount = 0
     var steerCount = 0
     weak var owner: LoomPhysicsPlugin?
@@ -846,7 +846,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     func admitRun(_ view: LoomView) -> Bool {
         guard view.effectBudget != nil else { return true }
-        if config.continuous { return admitContinuous(view) }
+        if config.continuous { return admitContinuous(view, fromFrame: false) }
         if run.active && !runGate.isFresh(userActions) { return true }
         guard runGate.take(userActions) else {
             stats.refusedRuns = runGate.refused
@@ -884,8 +884,9 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return window.isKeyWindow
     }
 
-    func admitContinuous(_ view: LoomView) -> Bool {
-        guard isFocused(view) else {
+    func admitContinuous(_ view: LoomView, fromFrame: Bool) -> Bool {
+        observeFocus(view)
+        guard isFocused(view) || !fromFrame && view.window == nil else {
             pauseContinuous(.focus)
             return false
         }
@@ -902,7 +903,6 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             stats.pause = ""
             stats.frozen = false
         }
-        observeFocus(view)
         return true
     }
 
@@ -928,15 +928,13 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             self.startIfNeeded()
         }
         let sleep: (Notification) -> Void = { [weak self] _ in
-            guard let self, let view = self.view, self.config.continuous, self.stopFrames != nil, !self.isFocused(view) else { return }
+            guard let self, let view = self.view, view.window != nil, self.config.continuous, self.stopFrames != nil, !self.isFocused(view) else { return }
             self.pauseContinuous(.focus)
         }
         focusObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: wake))
         focusObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: sleep))
-        if let window = view.window {
-            focusObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: wake))
-            focusObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: sleep))
-        }
+        focusObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main, using: wake))
+        focusObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main, using: sleep))
     }
 
     func dropFocusObservers() {
@@ -986,7 +984,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     public func tick(_ dt: Double) {
         guard let view, !config.paused else { endAllLetters(); stop(); return }
         if config.continuous {
-            if !(live.active && live.paused == nil && isFocused(view)), !admitRun(view) {
+            if !(live.active && live.paused == nil && isFocused(view)), !admitContinuous(view, fromFrame: true) {
                 stop()
                 return
             }

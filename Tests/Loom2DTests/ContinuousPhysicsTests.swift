@@ -1,6 +1,6 @@
 import XCTest
 import AppKit
-@testable import Loom2D
+@_spi(Benchmark) @testable import Loom2D
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -85,12 +85,22 @@ final class ContinuousPhysicsTests: XCTestCase {
         XCTAssertFalse(p.stats.running, "another app or window in front stops the clock")
         XCTAssertEqual(p.stats.pause, "focus")
         XCTAssertEqual(p.world.position(p.bodies[0].id).x, x, "nothing steps while the page isn't focused")
-        p.startIfNeeded()
-        XCTAssertFalse(p.stats.running)
+        p.tick(1 / 30)
+        XCTAssertEqual(p.world.position(p.bodies[0].id).x, x)
         focused = true
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         XCTAssertTrue(p.stats.running, "focus coming back resumes the game without a click")
         XCTAssertEqual(p.stats.pause, "")
+    }
+
+    func testAPageWithoutAWindowYetSubscribesButNeverStepsUnfocused() throws {
+        let (_, p) = try game(walker, focused: false)
+        p.perform("p2d.velocity", [.string("cow"), .int(20), .int(0)])
+        XCTAssertTrue(p.stats.running, "a page that isn't in a window yet waits for the frame clock, which runs only on screen")
+        let x = p.world.position(p.bodies[0].id).x
+        p.tick(1 / 30)
+        XCTAssertEqual(p.world.position(p.bodies[0].id).x, x, "a frame without focus doesn't step")
+        XCTAssertEqual(p.stats.pause, "focus")
     }
 
     func testContinuousPausesAfterIdleTimeAndResumesOnUserInput() throws {
