@@ -119,6 +119,8 @@ public final class Node3D {
     var fromPos = F3(0, 0, 0), fromRot = F3(0, 0, 0), fromScl = F3(1, 1, 1)
     var tweenStart: Double = -1
     var tweenDuration: Double = 0
+    var tweenCurve: LoomCurve?
+    var tweenEnd: Double = -1
     var velocity = F3(0, 0, 0)
     var spin = F3(0, 0, 0)
     var wrapLo: Float = 0, wrapHi: Float = 0
@@ -542,11 +544,17 @@ public final class Scene3DModel {
         let scl = Scene3DModel.vec(r["scale"], F3(1, 1, 1))
         let duration = e.style.animationCurve?.duration ?? e.style.animation
         if !initial, duration > 0, pos != n.pos || rot != n.rot || scl != n.scl {
+            let curve = Scene3DModel.tweenCurve(e.style.animationCurve)
+            var start = time
+            if let curve, curve.isLinear, n.tweenStart < 0, n.tweenEnd >= 0, time >= n.tweenEnd, time - n.tweenEnd < min(0.25, curve.duration) {
+                start = n.tweenEnd
+            }
             n.fromPos = n.shownPos
             n.fromRot = n.shownRot
             n.fromScl = n.shownScl
-            n.tweenStart = time
-            n.tweenDuration = min(duration, 10)
+            n.tweenStart = start
+            n.tweenDuration = curve.map { $0.delay + $0.duration } ?? min(duration, 10)
+            n.tweenCurve = curve
         } else if initial || duration <= 0 {
             n.shownPos = pos; n.shownRot = rot; n.shownScl = scl
             n.tweenStart = -1
@@ -791,6 +799,14 @@ public final class Scene3DModel {
         batchesDirty = false
     }
 
+    static func tweenCurve(_ curve: LoomCurve?) -> LoomCurve? {
+        guard var curve, curve.duration > 0 else { return nil }
+        if case .timing("default") = curve.kind { return nil }
+        curve.duration = min(curve.duration, 10)
+        curve.delay = max(0, min(curve.delay, 10))
+        return curve
+    }
+
     @inline(__always)
     static func ease(_ t: Double) -> Float {
         let x = Float(max(0, min(1, t)))
@@ -816,12 +832,14 @@ public final class Scene3DModel {
             for i in 0..<count {
                 let n = active[i]
                 if n.tweenStart >= 0 {
-                    let p = n.tweenDuration > 0 ? (time - n.tweenStart) / n.tweenDuration : 1
+                    let elapsed = time - n.tweenStart
+                    let p = n.tweenDuration > 0 ? elapsed / n.tweenDuration : 1
                     if p >= 1 {
                         n.shownPos = n.pos; n.shownRot = n.rot; n.shownScl = n.scl
+                        n.tweenEnd = n.tweenStart + n.tweenDuration
                         n.tweenStart = -1
                     } else {
-                        let k = Scene3DModel.ease(p)
+                        let k = n.tweenCurve.map { Float($0.progress(at: elapsed)) } ?? Scene3DModel.ease(p)
                         n.shownPos = n.fromPos + (n.pos - n.fromPos) * k
                         n.shownRot = n.fromRot + (n.rot - n.fromRot) * k
                         n.shownScl = n.fromScl + (n.scl - n.fromScl) * k

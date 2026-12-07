@@ -132,6 +132,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 ### Motion, handlers and queries
 
 - Motion: state drives every value, so a node moves when its state changes, and `.animation(seconds)` on it tweens position, rotation and scale to the new value (eased in and out) instead of jumping.
+  `.animation(duration:, curve: "linear")`, the named curves, `cubicBezier` and springs time it like in 2D. A new value mid-tween starts from where the node is; a linear leg that arrives as the last one ended continues at the same speed.
   `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no work in the document: its position at scene time `t` is `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
 - Handlers: `on tick(dt)` runs every frame while the scene is visible (at most 30 times per second in untrusted documents and 60 in user documents; `dt` in seconds); `on key(code, down)` as in Physics (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, letters; with one parameter only key downs);
   `on tap3d(id, x, y, z)` for a click on a node (the id of the node or of its nearest ancestor with one, and the world point) or on the ground plane `y = 0` (`id` `""`). A click in the scene focuses it for keys.

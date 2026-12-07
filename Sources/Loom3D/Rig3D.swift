@@ -265,7 +265,9 @@ final class CharacterRig3D {
     static let maxSpringSteps = 8
 
     private(set) var velocity = F3.zero
-    private var lastPosition: F3?
+    private var framePosition: F3?
+    private var previousFramePosition: F3?
+    private var previousFrameDt: Float = 0
     private(set) var speed: Float = 0
     private var lastSpeed: Float = 0
     private var acceleration: Float = 0
@@ -415,12 +417,15 @@ final class CharacterRig3D {
         let yaw = nodeYaw()
         if dt > 0 {
             var measured = F3.zero
-            if let last = lastPosition, simd_length(position - last) < max(5, loco.speeds.y * dt * 4) {
-                measured = (position - last) / dt
+            if let a = previousFramePosition, let b = framePosition, previousFrameDt > 0,
+               simd_length(b - a) < max(5, loco.speeds.y * previousFrameDt * 4) {
+                measured = (b - a) / previousFrameDt
             }
+            previousFramePosition = framePosition
+            previousFrameDt = dt
+            framePosition = position
             measured.y = 0
             velocity += (measured - velocity) * RigMath.approach(dt, rate: 10)
-            lastPosition = position
             let newSpeed = simd_length(SIMD2<Float>(velocity.x, velocity.z))
             acceleration += ((newSpeed - lastSpeed) / dt - acceleration) * RigMath.approach(dt, rate: 6)
             lastSpeed = newSpeed
@@ -429,8 +434,8 @@ final class CharacterRig3D {
                 let rate = RigMath.wrap(yaw - lastNodeYaw) / dt
                 turnRate += (max(-20, min(20, rate)) - turnRate) * RigMath.approach(dt, rate: 8)
             }
-        } else if lastPosition == nil {
-            lastPosition = position
+        } else {
+            framePosition = position
         }
         lastNodeYaw = yaw
         let walkSpeed = loco.speeds.x, runSpeed = loco.speeds.y
