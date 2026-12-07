@@ -2007,6 +2007,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             let updatedField = created || !resizeOnly || nativeStamps[id] != stamp
             if updatedField {
                 nativeStamps[id] = stamp
+                let enabled = !e.style.disabled
+                if field.isEnabled != enabled {
+                    if !enabled, field.currentEditor() != nil { _ = field.abortEditing() }
+                    field.isEnabled = enabled
+                }
                 field.identifier = NSUserInterfaceItemIdentifier(String(UInt(bitPattern: id.hashValue)))
                 let font = appliedTheme.font(e.effectiveFont)
                 let placeholder = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
@@ -2308,7 +2313,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let input = materializedInput(e), let responder = input.responder {
             return window?.makeFirstResponder(responder) ?? false
         }
-        if let field = textField(for: e) { return window?.makeFirstResponder(field) ?? false }
+        if let field = textField(for: e), field.isEnabled { return window?.makeFirstResponder(field) ?? false }
         return false
     }
 
