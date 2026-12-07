@@ -2,6 +2,33 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testLexerRecognizesASCIIAndUnicodeIdentifiers() throws {
+        let names = ["@Mixed9", "_first", "Ångstrom₂", "cafe\u{301}_2", "京３", "allCAPS"]
+        var lexer = Lexer(names.joined(separator: " "))
+        XCTAssertEqual(try lexer.tokens().map(\.kind), names.map(TokenKind.ident) + [.eof])
+
+        var separated = Lexer("9abc _tail+next")
+        XCTAssertEqual(try separated.tokens().map(\.kind), [
+            .number(9, isInt: true), .ident("abc"), .ident("_tail"), .symbol("+"), .ident("next"), .eof,
+        ])
+    }
+
+    func testLexerKeepsUTF16OffsetsAndGraphemeColumnsAcrossLineEndings() throws {
+        let source = "Text(\"e\u{301}👩🏽‍💻\")\r\nText(\"é\")\n\tText(\"β\")\rText(\"A\")"
+        var lexer = Lexer(source)
+        let tokens = try lexer.tokens()
+        let calls = tokens.filter { $0.kind == .ident("Text") }
+        XCTAssertEqual(calls.map(\.loc.line), [1, 2, 3, 3])
+        XCTAssertEqual(calls.map(\.loc.column), [1, 1, 2, 12])
+
+        let text = source as NSString
+        let values = tokens.compactMap { token -> NSRange? in
+            guard case .string = token.kind else { return nil }
+            return NSRange(location: token.loc.offset, length: token.end - token.loc.offset)
+        }
+        XCTAssertEqual(values, ["\"e\u{301}👩🏽‍💻\"", "\"é\"", "\"β\"", "\"A\""].map { text.range(of: $0) })
+    }
+
     func testComponentsParsesDeclarationsAndParameters() {
         let source = """
         component Header
