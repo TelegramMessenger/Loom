@@ -44,11 +44,16 @@ final class LoomLayerScrollMotion {
 
     static let idleHold: CFTimeInterval = 0.1
     static let gestureHold: CFTimeInterval = 0.5
+    static let rateHoldKey = "loom.gesture.rate"
+    static let rateHoldSpan: CFTimeInterval = 1
+    static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
 
     private(set) weak var view: LoomView?
     private var states: [ObjectIdentifier: State] = [:]
     private var stopFrames: (() -> Void)?
     private var framesPrimed = false
+    private weak var rateHold: ScrollLayer?
+    private var rateHoldEnd: CFTimeInterval = 0
     private var lastDirectStep: CFTimeInterval = 0
     weak var latched: Element?
     private var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
@@ -71,10 +76,15 @@ final class LoomLayerScrollMotion {
 
     deinit {
         stopFrames?()
+        releaseGestureRate()
         for s in states.values { s.liveEnd?.cancel() }
     }
 
     var isMoving: Bool { stopFrames != nil }
+
+    var holdsRate: Bool { rateHold?.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil }
+
+    private var framesTicking: Bool { stopFrames != nil && framesPrimed }
 
     func state(_ e: Element) -> State {
         let id = ObjectIdentifier(e)
@@ -112,8 +122,12 @@ final class LoomLayerScrollMotion {
 
     private func deferredToFrames(_ event: NSEvent) -> Bool {
         guard let view else { return false }
-        let steady = event.phase.isEmpty || event.phase == .changed
+        let steady = event.phase.isEmpty || event.phase == .changed || (event.phase == .began && event.hasPreciseScrollingDeltas && defersGestureStart)
         return steady && view.canDeferToFrames
+    }
+
+    private var defersGestureStart: Bool {
+        LoomLayerScrollMotion.holdsGestureRate && framesTicking
     }
 
     private func wheelStep(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
@@ -152,12 +166,20 @@ final class LoomLayerScrollMotion {
             latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
         }
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
+        let lifted = phase.contains(.ended) || phase.contains(.cancelled)
+        let touchDown = phase.contains(.mayBegin) || phase.contains(.began)
+        let deferredStart = phase == .began && view.canDeferToFrames && defersGestureStart
+        if touchDown, !lifted { holdGestureRate(e) }
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
         lastInput = CACurrentMediaTime()
         let sample = event.loomTrackpadSample
         if phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
+            if LoomLayerScrollMotion.holdsGestureRate, view.canDeferToFrames {
+                tracking = true
+                startFrames()
+            }
             return true
         }
         if phase.contains(.began) || trackpad == nil || trackpadElement !== e {
@@ -170,8 +192,7 @@ final class LoomLayerScrollMotion {
             lastDirectStep = CACurrentMediaTime()
             beginLive(s, e)
         }
-        let lifted = phase.contains(.ended) || phase.contains(.cancelled)
-        if phase == .changed, view.canDeferToFrames, !stepsDirectly(gesture: true) {
+        if deferredStart || (phase == .changed && view.canDeferToFrames && !stepsDirectly(gesture: true)) {
             trackpadDirty = true
             startFrames()
             return true
@@ -179,6 +200,7 @@ final class LoomLayerScrollMotion {
         synchronizeTrackpad(e)
         if lifted {
             tracking = false
+            releaseGestureRate()
             releaseTrackpad(e, s)
         }
         if tracking || gliding, view.canDeferToFrames { startFrames() }
@@ -270,9 +292,39 @@ final class LoomLayerScrollMotion {
         if !active, pending == nil, !trackpadDirty, CACurrentMediaTime() - lastInput > hold {
             tracking = false
             gliding = false
+            releaseGestureRate()
             stopFrames?()
             stopFrames = nil
+        } else if tracking, let e = trackpadElement, e.rendered {
+            holdGestureRate(e)
         }
+    }
+
+    func holdGestureRate(_ e: Element) {
+        guard LoomLayerScrollMotion.holdsGestureRate, #available(macOS 12.0, *), let view, let layer = e.renderObject as? ScrollLayer else { return }
+        let now = CACurrentMediaTime()
+        if rateHold === layer, now < rateHoldEnd - LoomLayerScrollMotion.rateHoldSpan / 2, layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil { return }
+        guard let range = LoomFrameClock.fastRange(screenRate: Float(view.window?.screen?.loomMaximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) else {
+            releaseGestureRate()
+            return
+        }
+        if rateHold !== layer { releaseGestureRate() }
+        let a = CABasicAnimation(keyPath: "position")
+        a.fromValue = NSValue(point: .zero)
+        a.toValue = NSValue(point: .zero)
+        a.isAdditive = true
+        a.duration = LoomLayerScrollMotion.rateHoldSpan
+        a.preferredFrameRateRange = range
+        layer.add(a, forKey: LoomLayerScrollMotion.rateHoldKey)
+        rateHold = layer
+        rateHoldEnd = now + LoomLayerScrollMotion.rateHoldSpan
+    }
+
+    func releaseGestureRate() {
+        guard let layer = rateHold else { return }
+        rateHold = nil
+        rateHoldEnd = 0
+        if layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil { layer.removeAnimation(forKey: LoomLayerScrollMotion.rateHoldKey) }
     }
 
     private func beginLive(_ s: State, _ e: Element) {
