@@ -10,6 +10,7 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
     }
     var onSelect: ((Element?) -> Void)?
     private(set) var selected: Element?
+    private weak var initialExpansionRoot: Element?
     private var visible = false
     private var pending = false
     private var revealing = false
@@ -64,7 +65,8 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
         guard visible else { return }
         let keep = selected
         outline.reloadData()
-        if let root = preview?.runtime.root {
+        if let root = preview?.runtime.root, root !== initialExpansionRoot {
+            initialExpansionRoot = root
             outline.expandItem(root)
             for c in root.children { outline.expandItem(c) }
         }
