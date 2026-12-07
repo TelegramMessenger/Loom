@@ -29,6 +29,8 @@ Type checking a fully populated record literal validates each supplied field onc
 
 The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
 
+Building the documentation search index reuses the stem of recurring ASCII words across its sections. The temporary cache holds up to 4,096 words of at most 64 bytes and is released after each index build.
+
 A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
 
 ## Lazy lists
