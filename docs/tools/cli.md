@@ -32,6 +32,8 @@ On its own, `loomc` runs the engine's profile: no prelude components, only engin
 
 Scaffolding a screen and looking up developer CLI documentation (including `docs --json` and `docs cli`) do not load the host localization catalog or build the runtime library registry.
 
+`loomc docs grep` limits result text to 4,000 UTF-8 bytes, including any truncation notice. Truncation keeps characters intact.
+
 Lower-level commands:
 
 | Command | What it runs |
