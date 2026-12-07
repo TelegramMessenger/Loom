@@ -134,6 +134,8 @@ final class Renderer {
     private var animatesEverything = false
     var tracking = false
     var trust: LoomTrust = .untrusted
+    var effectBudget: LoomEffectBudget?
+    var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?
     var sprites: [ObjectIdentifier: Element] = [:]
     var hostedLayers: LoomHostedLayerFactory?

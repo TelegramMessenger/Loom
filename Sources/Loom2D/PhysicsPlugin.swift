@@ -60,6 +60,10 @@ public struct LoomPhysicsStats {
     public var ticks = 0
     public var readBacks = 0
     public var drawableWaitMs: Double = 0
+    public var runs = 0
+    public var refusedRuns = 0
+    public var runSeconds: Double = 0
+    public var frozen = false
 }
 
 public final class LoomPhysicsPlugin: LoomViewPlugin {
@@ -101,6 +105,15 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     struct Drive {
         var destination: V2
         var steps: Int
+    }
+
+    struct BoundedRun {
+        var active = false
+        var seconds: Double = 0
+        var frames = 0
+        var steps = 0
+        var milliseconds: Double = 0
+        var slowFrames = 0
     }
 
     struct JointRecord {
@@ -214,6 +227,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var letterHosts: [ObjectIdentifier: LetterHost] = [:]
     var letterSets: [LetterSet] = []
     let game = LoomGame2D()
+    var run = BoundedRun()
+    var runGate = LoomUserActionGate(runsPerAction: 1)
+    var pointerActions: UInt64 = 0
+    var appliedBudget: LoomEffectBudget?
     static let frameBudgetMs: [LoomTrust: Double] = [.untrusted: 4, .user: 8, .app: 12]
     static let slowFramesToPause = 30
     public private(set) var stats = LoomPhysicsStats()
@@ -279,7 +296,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             return
         }
         container = c
-        if c.style.physics != configValue {
+        if c.style.physics != configValue || appliedBudget != view.effectBudget {
             let pausedAnimations = config.pauseAnimations
             applyConfig(c.style.physics, trust: view.trust)
             if pausedAnimations && !config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: nil) }
@@ -382,6 +399,12 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     func applyConfig(_ v: Value, trust: LoomTrust) {
         configValue = v
+        if appliedBudget != view?.effectBudget {
+            appliedBudget = view?.effectBudget
+            stop()
+            run = BoundedRun()
+            if appliedBudget != nil { removeAll() }
+        }
         var c = Config()
         fields = []
         eventPairs = []
@@ -405,6 +428,12 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             if let k = r["inertia"]?.asDouble, k.isFinite { c.inertia = Float(max(0, min(1, k))) }
         }
         c.maxBodies = min(c.maxBodies, Loom2D.maxBodies[trust] ?? 200)
+        if let budget = view?.effectBudget {
+            c.maxBodies = min(c.maxBodies, budget.bodies)
+            c.displayHz = c.displayHz > 0 ? min(c.displayHz, budget.framesPerSecond) : budget.framesPerSecond
+            c.hz = min(c.hz, Float(budget.stepHz))
+            c.substeps = min(c.substeps, 4)
+        }
         let rescale = c.scale != config.scale
         if c.displayHz != config.displayHz { stop() }
         let oldWorld = game.worldSize
@@ -628,6 +657,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let gaming = game.wantsClock
         guard stopFrames == nil, !config.paused, let view, !bodies.isEmpty || mouseJoint >= 0 || live || ticking || lettering || deformablesAwake || gaming else { return }
         guard !world.isSleeping || mouseJoint >= 0 || live || ticking || lettering || driveCount > 0 || deformablesAwake || !pendingPhysicsNotes.isEmpty || gaming else { return }
+        guard admitRun(view) else { return }
         accumulator = 0
         deformableTime = 0
         stats.running = true
@@ -640,10 +670,51 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         stats.running = false
     }
 
+    var userActions: UInt64 { (view?.userActions ?? 0) &+ pointerActions }
+
+    func admitRun(_ view: LoomView) -> Bool {
+        guard view.effectBudget != nil else { return true }
+        if run.active && !runGate.isFresh(userActions) { return true }
+        guard runGate.take(userActions) else {
+            stats.refusedRuns = runGate.refused
+            return false
+        }
+        run = BoundedRun(active: true)
+        stats.runs = runGate.granted
+        stats.runSeconds = 0
+        stats.frozen = false
+        return true
+    }
+
+    func accountRun(_ budget: LoomEffectBudget, dt: Double, steps: Int, ms: Double) -> Bool {
+        run.seconds += min(max(dt, 0), 0.25)
+        run.frames += 1
+        run.steps += steps
+        run.milliseconds += ms
+        run.slowFrames = ms > budget.frameMilliseconds ? run.slowFrames + 1 : 0
+        stats.runSeconds = run.seconds
+        guard run.seconds >= budget.runSeconds || run.frames >= budget.runFrames || run.steps >= budget.runSteps
+                || run.milliseconds >= budget.runMilliseconds || run.slowFrames >= budget.slowFramesToStop else { return false }
+        freezeRun()
+        return true
+    }
+
+    func freezeRun() {
+        run.active = false
+        stats.frozen = true
+        endAllLetters()
+        stop()
+        releaseParticles()
+    }
+
     var uptimeNanoseconds: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
 
     public func tick(_ dt: Double) {
         guard let view, !config.paused else { endAllLetters(); stop(); return }
+        if view.effectBudget != nil, !run.active || runGate.isFresh(userActions), !admitRun(view) {
+            stop()
+            return
+        }
         let t0 = uptimeNanoseconds()
         let h = 1 / Double(game.clock.hz)
         clock += min(max(dt, 0), 0.25)
@@ -718,7 +789,9 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         stats.lastFrameMs = ms
         stats.maxFrameMs = max(stats.maxFrameMs, ms)
         stats.totalFrameMs += ms
-        if overBudget(ms, trust: view.trust) { return }
+        if let budget = view.effectBudget {
+            if accountRun(budget, dt: dt, steps: steps, ms: ms) { return }
+        } else if overBudget(ms, trust: view.trust) { return }
         for (a, b, speed) in begins {
             _ = view.handle("collide", [.string(a), .string(b), .double(Double(speed))])
         }
@@ -788,9 +861,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     // MARK: particles
 
-    func emit(_ n: Int, _ make: (Int) -> (x: Float, y: Float, vx: Float, vy: Float)) {
+    func emit(_ n: Int, colors: [UInt32] = [], _ make: (Int) -> (x: Float, y: Float, vx: Float, vy: Float)) {
         guard let view, let c = container, let host = c.renderObject as? CALayer else { return }
-        let limit = Loom2D.maxParticles[view.trust] ?? 300
+        if view.effectBudget != nil, !admitRun(view) { return }
+        let limit = min(Loom2D.maxParticles[view.trust] ?? 300, view.effectBudget?.particles ?? .max)
         let p = particles ?? P2Particles(limit: limit)
         particles = p
         if particleRenderer == nil {
@@ -805,9 +879,22 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             host.addSublayer(r.layer)
             CATransaction.commit()
         }
-        p.spawn(n, colors: [], random: { self.random() }, make)
+        p.spawn(n, colors: colors, random: { self.random() }, make)
         stats.particles = p.count
         startIfNeeded()
+    }
+
+    func pieceColors(_ value: Value) -> [UInt32] {
+        guard let view, let list = value.asList else { return [] }
+        let theme = view.theme
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return list.prefix(8).compactMap { item in
+            guard let ref = ColorRef(item), let color = theme.colorOrNil(ref),
+                  let rgb = color.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+                  rgb.count >= 3 else { return nil }
+            func byte(_ c: CGFloat) -> UInt32 { UInt32(max(0, min(255, (c * 255).rounded()))) }
+            return byte(rgb[0]) << 16 | byte(rgb[1]) << 8 | byte(rgb[2])
+        }
     }
 
     func stepParticles(_ p: P2Particles, _ dt: Float) {
@@ -843,6 +930,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         guard let q = local(p, view) else { return false }
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         let wp = V2(Float(q.x), Float(q.y)) / config.scale
+        pointerActions &+= 1
         dragSamples = (q, CACurrentMediaTime(), q, CACurrentMediaTime())
         let point = SIMD3(Float(q.x), Float(q.y), 0)
         if let model = hitDeformable(point), model.drag, let e = model.element {
@@ -891,6 +979,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         guard let c = container, let l = c.renderObject as? CALayer else { return true }
         let q = contentPoint(l.convert(p, from: view.contentLayer))
         if hypot(q.x - press.start.x, q.y - press.start.y) > 4 { pressed?.moved = true }
+        pointerActions &+= 1
         if let s = dragSamples { dragSamples = (s.2, s.3, q, CACurrentMediaTime()) }
         if let grab = grabbedDeformable { grab.model.body.updateGrab(SIMD3(Float(q.x), Float(q.y), 0) + grab.offset) }
         if mouseJoint >= 0 {
@@ -906,6 +995,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool {
         guard let press = pressed else { return false }
         pressed = nil
+        pointerActions &+= 1
         grabbedDeformable?.model.body.updateGrab(nil)
         grabbedDeformable = nil
         if handlers.contains("drop"), press.moved, let c = container, let l = c.renderObject as? CALayer {
@@ -1036,7 +1126,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             guard let x = num(0), let y = num(1) else { return }
             let n = Int(max(1, min(num(2) ?? 80, 6000)))
             let power = max(0, min(num(3) ?? 900, 5000))
-            emit(n) { _ in
+            emit(n, colors: pieceColors(args.count > 4 ? args[4] : .null)) { _ in
                 let a = -Float.pi / 2 + (self.random() - 0.5) * 1.8
                 let v = power * (0.45 + self.random() * 0.55)
                 return (x, y, cos(a) * v, sin(a) * v)
@@ -1064,6 +1154,10 @@ extension LoomPhysicsPlugin {
         return V2(Float(max(-20_000, min(20_000, x))), Float(max(-20_000, min(20_000, y))))
     }
 
+    var jointLimit: Int {
+        min(Loom2D.maxJointsPerWorld[view?.trust ?? .untrusted] ?? 100, view?.effectBudget?.joints ?? .max)
+    }
+
     func syncJoints() -> Bool {
         if !records.isEmpty {
             for k in records.indices where !records[k].anchorId.isEmpty && records[k].target < 0 {
@@ -1078,7 +1172,7 @@ extension LoomPhysicsPlugin {
         pendingJoints = false
         var byId: [String: Int32] = [:]
         for b in bodies where !b.element.style.id.isEmpty { byId[b.element.style.id] = b.id }
-        let limit = Loom2D.maxJointsPerWorld[view?.trust ?? .untrusted] ?? 100
+        let limit = jointLimit
         var built = false
         for i in bodies.indices where !bodies[i].jointsBuilt {
             guard case let .list(items) = bodies[i].joint else { bodies[i].jointsBuilt = true; continue }
@@ -1161,7 +1255,7 @@ extension LoomPhysicsPlugin {
     func build(owner b: Body, _ r: LoomRecord, target: Int32, anchorId: String, slot: Int) -> Bool {
         let s = config.scale
         let kind = r["kind"]?.asString ?? "spring"
-        let limit = Loom2D.maxJointsPerWorld[view?.trust ?? .untrusted] ?? 100
+        let limit = jointLimit
         let B = b.id
         let xfB = world.transform(B)
         let at = (vec(r["at"]) ?? .zero) / s

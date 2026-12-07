@@ -154,7 +154,10 @@ Only direct children (through `if`/`for`) are considered; the first flagged one 
 ### Particle details
 
 - `particles(birthRate:, lifetime:, lifetimeRange:, velocity:, velocityRange:, direction: -90, emissionRange:, spin:, spinRange:, scale:, scaleRange:, scaleSpeed:, alphaSpeed:, alphaRange:, xAcceleration:, yAcceleration:, color:, colorRange:, image:, size: 8, x: 0.5, y: 0.5, width: 1, height: 1, shape: "point"/"line"/"rectangle"/"circle", mode:
-  "volume"/"outline"/"surface"/"points", renderMode: "unordered"/"additive"/"oldestFirst"/"oldestLast", cells: [[…], …])` emits particles from the view (angles in degrees, `x`/`y`/`width`/`height` as fractions of the frame, no `image` = a soft dot). `cells` gives several particle kinds, each a record of the same keys.
+  "volume"/"outline"/"surface"/"points", renderMode: "unordered"/"additive"/"oldestFirst"/"oldestLast", cells: [[…], …], duration:)` emits particles from the view (angles in degrees, `x`/`y`/`width`/`height` as fractions of the frame, no `image` = a soft dot). `cells` gives several particle kinds, each a record of the same keys.
+  `duration: seconds` makes the emitter one-shot: it emits for that long when it appears or its options change, and its particles live out their lifetime.
+  In a view with an effect budget (plugins) every Core Animation emitter is one-shot: at most 0.5 s of emission, 300 particles per burst, lifetime plus lifetimeRange at most 2 s,
+  and up to 4 bursts per user action (the first 4 of a newly shown view are free), so a timer can't keep one going.
   With `engine: "spritekit"` on a `Particles` node, also `colors: […]`, `scales: […]`, `alphas: […]` with `times: […]` (keyframed over a particle's life), `count` (particles to emit, 0 = endless), `rangeX`/`rangeY` and `field: "vortex"/"noise"/"turbulence"/"radialGravity"/"drag"/"gravity"` with `strength`.
 
 `particles(style: "spoiler", revealed: r)` is hidden-media dust: an emitter with its behaviours and wandering attractors over the view's bounds plus 20 pt on every side (clip the media to keep it inside), birth rate 0.02 per square point. Its non-transparent children (pills over the media) cut holes in the dust with their own corner radius, recomputed after every layout.

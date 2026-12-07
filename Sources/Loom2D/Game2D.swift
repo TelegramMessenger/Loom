@@ -126,8 +126,9 @@ extension LoomPhysicsPlugin {
         g.layerNames = (r?["layers"]?.asList ?? []).prefix(29).compactMap { $0.asString }
         g.clock.setHz(Int(config.hz.rounded()))
         let timeScale = r?["timeScale"]?.asDouble ?? 1
-        g.clock.setTimeScale(view?.trust == .untrusted ? min(1, timeScale) : timeScale)
-        g.clock.maxSteps = min(16, LoomPhysicsPlugin.maxStepsPerFrame * max(1, Int(g.clock.timeScale.rounded(.up))))
+        let bounded = view?.trust == .untrusted || view?.effectBudget != nil
+        g.clock.setTimeScale(bounded ? min(1, timeScale) : timeScale)
+        g.clock.maxSteps = min(view?.effectBudget?.stepsPerFrame ?? 16, LoomPhysicsPlugin.maxStepsPerFrame * max(1, Int(g.clock.timeScale.rounded(.up))))
         let cap = Loom2D.maxTicksPerSecond[view?.trust ?? .untrusted] ?? 15
         let wanted = min(r?["tickHz"]?.asDouble ?? 60, cap)
         g.tickEvery = LoomFixedClock.ticksEvery(hz: g.clock.hz, tickHz: wanted)

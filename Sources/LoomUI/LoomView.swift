@@ -124,6 +124,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             if detach || (hostedTextChanged && committed) { update(force: true) }
         }
     }
+    public var effectBudget: LoomEffectBudget? {
+        didSet {
+            guard effectBudget != oldValue else { return }
+            renderer.effectBudget = effectBudget
+            guard committed else { return }
+            renderer.detach(runtime.root)
+            update(force: true)
+        }
+    }
+    public var userActions: UInt64 { runtime.userActions }
     var storedOnScroll: ((Element) -> Void)?
     public var onScroll: ((Element) -> Void)? {
         get { storedOnScroll }

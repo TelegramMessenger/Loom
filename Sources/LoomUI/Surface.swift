@@ -273,7 +273,7 @@ extension Renderer {
 
     private func applyEmitter(_ l: LoomLayer, _ e: Element) {
         let v = e.style.particles
-        let spriteKit = e.kind == .particles && (e.style.image.hasSuffix(".sks") || LoomSurfaceValues.field(v, "engine")?.text == "spritekit")
+        let spriteKit = effectBudget == nil && e.kind == .particles && (e.style.image.hasSuffix(".sks") || LoomSurfaceValues.field(v, "engine")?.text == "spritekit")
         guard (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
                 em.removeFromSuperlayer()
@@ -315,13 +315,42 @@ extension Renderer {
         var specs: [Value] = [v]
         if case let .list(list)? = LoomSurfaceValues.field(v, "cells"), !list.isEmpty { specs = list }
         let cells = specs.map { cell($0, defaults: v, e) }
-        let live = cells.reduce(Float(0)) { $0 + $1.birthRate * max($1.lifetime, 0.01) }
-        if live > limits.particles {
-            let k = limits.particles / live
+        if let budget = effectBudget {
+            let longest = Float(budget.emitterLifetime)
+            for c in cells {
+                c.lifetime = min(max(c.lifetime, 0), longest)
+                c.lifetimeRange = min(max(c.lifetimeRange, 0), longest - c.lifetime)
+            }
+        }
+        let asked = LoomSurfaceValues.field(v, "duration")?.asDouble.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let seconds = effectBudget.map { min(asked ?? $0.emitterSeconds, $0.emitterSeconds) } ?? asked.map { min($0, limits.duration) }
+        let live = cells.reduce(Float(0)) { $0 + $1.birthRate * max(seconds.map { Float($0) } ?? $1.lifetime, 0.01) }
+        let cap = effectBudget.map { min(limits.particles, $0.emitterParticles) } ?? limits.particles
+        if live > cap {
+            let k = cap / live
             for c in cells { c.birthRate *= k }
         }
         emitter.emitterCells = cells
         emitter.beginTime = CACurrentMediaTime()
+        burst(emitter, seconds: seconds)
+    }
+
+    static let burstKey = "loom.burst"
+
+    private func burst(_ emitter: LoomEmitterLayer, seconds: Double?) {
+        emitter.removeAnimation(forKey: Renderer.burstKey)
+        guard let seconds else {
+            emitter.birthRate = 1
+            return
+        }
+        emitter.birthRate = 0
+        if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
+        let a = CABasicAnimation(keyPath: "birthRate")
+        a.fromValue = 1
+        a.toValue = 1
+        a.duration = max(0.02, seconds)
+        a.isRemovedOnCompletion = true
+        emitter.add(a, forKey: Renderer.burstKey)
     }
 
     private func applyMediaDust(_ l: LoomLayer, _ surface: LoomSurface, mode: LoomMediaDustLayer.Mode, revealed: Bool) {
