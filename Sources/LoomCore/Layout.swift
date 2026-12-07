@@ -299,12 +299,14 @@ public final class LayoutEngine {
 
     private func firstBaseline(_ e: Element, _ size: CGSize, depth: Int) -> CGFloat? {
         guard depth < 16 else { return nil }
-        let top = e.storedStyle.padding.top + (e.storedStyle.layoutBox?.margin?.top ?? 0)
+        let margin = e.storedStyle.margin
+        let top = e.storedStyle.padding.top + (margin?.top ?? 0)
         switch e.kind {
         case .text:
             return measurer.firstBaseline(e).map { $0 + top }
         case .textField:
-            return measurer.fieldBaseline(e, height: size.height)
+            let frameHeight = max(0, size.height - (margin?.vertical ?? 0))
+            return measurer.fieldBaseline(e, height: frameHeight).map { $0 + (margin?.top ?? 0) }
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
             guard let c = e.kind == .fits ? (e.fitsChoice < children.count ? children[e.fitsChoice] : nil) : children.first, let b = firstBaseline(c, c.measured, depth: depth + 1) else { return nil }
