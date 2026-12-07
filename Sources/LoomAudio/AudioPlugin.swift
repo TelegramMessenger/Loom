@@ -366,7 +366,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         }
     }
 
-    func resolve(_ name: String, _ completion: @escaping (LoomAudioClip?) -> Void) {
+    func resolve(_ name: String, smallHostPayloadOnly: Bool = false, _ completion: @escaping (LoomAudioClip?) -> Void) {
         guard (1...200).contains(name.utf8.count), !name.contains("/"), !name.contains("\\"), !name.hasPrefix("."), !missing.contains(name) else {
             completion(nil)
             return
@@ -382,7 +382,10 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         guard trust != .untrusted else { return done(nil) }
         if let source = view?.sounds {
             guard source.audioAllowed else { return completion(nil) }
-            guard let data = source.audioPayloadData(named: name) else { return done(nil) }
+            guard let data = source.audioPayloadData(named: name) else {
+                return smallHostPayloadOnly ? completion(nil) : done(nil)
+            }
+            if smallHostPayloadOnly && data.count > LoomAudioLibrary.syncBuildBytes { return completion(nil) }
             LoomAudioLibrary.load(scope: source.audioAssetScope, name: name, data: data, limits: LoomAudioLibrary.limits(for: trust), completion: done)
             return
         }
@@ -504,11 +507,15 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         switch name {
         case "audio.duration":
             var found: LoomAudioClip?
-            if LoomAudioSynth.isBuiltin(text), !LoomAudioSynth.isLarge(text) || LoomAudioLibrary.cached(scope: "builtin", name: text) != nil {
-                resolve(text) { found = $0 }
+            if LoomAudioSynth.isBuiltin(text) {
+                if !LoomAudioSynth.isLarge(text) || LoomAudioLibrary.cached(scope: "builtin", name: text) != nil {
+                    resolve(text) { found = $0 }
+                }
             } else if let source = view?.sounds {
                 found = LoomAudioLibrary.cached(scope: source.audioAssetScope, name: text)
-                if found == nil, let data = source.audioPayloadData(named: text), data.count <= LoomAudioLibrary.syncBuildBytes { resolve(text) { found = $0 } }
+                if found == nil {
+                    resolve(text, smallHostPayloadOnly: true) { found = $0 }
+                }
             } else if trust == .app {
                 found = LoomAudioLibrary.registeredClip(text) ?? LoomAudioLibrary.cached(scope: "app", name: text)
             }
