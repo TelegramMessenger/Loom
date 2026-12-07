@@ -344,6 +344,36 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("run-start"), .string("step")]))
     }
 
+    func testPlatformerActionsKeepTheirTargetsAfterRemovingAndAddingControllers() throws {
+        let (view, physics) = try view("""
+        import p2d
+        state runners = range(3)
+        Physics(gravity: [0, 0], bounds: false) {
+            for i in runners key i {
+                Rect().frame(width: 8, height: 8).offset(x: 20 + i * 24, y: 20)
+                    .body(.platformer, keys: false).id("runner-\\(i)")
+            }
+        }.frame(width: 100, height: 100)
+        """)
+        func velocity(_ id: String) -> Double? {
+            physics.query("p2d.controller", [.string(id)]).asRecord?["vx"]?.asDouble
+        }
+
+        XCTAssertEqual(velocity("runner-2"), 0)
+        view.runtime.set("runners", .list([.int(0), .int(2)]))
+        view.updateNow()
+        XCTAssertNil(velocity("runner-1"))
+        physics.perform("p2d.velocity", [.string("runner-2"), .int(42), .int(0)])
+        XCTAssertEqual(velocity("runner-2"), 42)
+        XCTAssertEqual(velocity("runner-0"), 0)
+
+        view.runtime.set("runners", .list([.int(0), .int(2), .int(1)]))
+        view.updateNow()
+        physics.perform("p2d.velocity", [.string("runner-1"), .int(-30), .int(0)])
+        XCTAssertEqual(velocity("runner-1"), -30)
+        XCTAssertEqual(velocity("runner-2"), 42)
+    }
+
     func testCameraFollowDeadZoneBoundsShakeAndHitMapping() throws {
         let source = """
         import p2d

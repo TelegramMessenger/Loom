@@ -743,7 +743,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if b.dynamic { movingCount -= 1 }
         stats.movingBodies = movingCount
         if !records.isEmpty { dropJoints(touching: b.id) }
-        if !game.controllers.isEmpty { removeController(b.id) }
+        if !game.controllers.isEmpty { game.removeController(b.id) }
         world.destroyBody(b.id)
         index[ObjectIdentifier(b.element)] = nil
         byBody[b.id] = nil

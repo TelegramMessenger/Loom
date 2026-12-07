@@ -88,6 +88,7 @@ final class LoomGame2D {
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
     var cameraZoomShown: CGFloat = 1
     var controllers: [Controller] = []
+    private var controllerIndices: [Int32: Int] = [:]
     var sprites: [Sprite] = []
     var spriteIndex: [ObjectIdentifier: Int] = [:]
     var tilemaps: [Tilemap] = []
@@ -111,7 +112,24 @@ final class LoomGame2D {
     }
 
     func controllerIndex(_ body: Int32) -> Int? {
-        controllers.firstIndex { $0.body == body }
+        controllerIndices[body]
+    }
+
+    func setController(_ controller: Controller) {
+        if let index = controllerIndices[controller.body] {
+            controllers[index] = controller
+        } else {
+            controllerIndices[controller.body] = controllers.count
+            controllers.append(controller)
+        }
+    }
+
+    func removeController(_ body: Int32) {
+        guard let index = controllerIndices.removeValue(forKey: body) else { return }
+        controllers.remove(at: index)
+        for shifted in index..<controllers.count {
+            controllerIndices[controllers[shifted].body] = shifted
+        }
     }
 }
 
@@ -298,11 +316,7 @@ extension LoomPhysicsPlugin {
                                       jumpHeight: LoomPhysicsPlugin.float(r["jumpHeight"], 80, 0...20_000) / s,
                                       category: game.bits(r["layer"]) ?? LoomPhysicsMaterial.bits(r["category"], default: 1),
                                       mask: game.bits(r["collidesWith"]) ?? LoomPhysicsMaterial.bits(r["mask"], default: .max))
-        if let i = game.controllerIndex(body) { game.controllers[i] = c } else { game.controllers.append(c) }
-    }
-
-    func removeController(_ body: Int32) {
-        if let i = game.controllerIndex(body) { game.controllers.remove(at: i) }
+        game.setController(c)
     }
 
     func keyInput() -> LoomPlatformerInput {
