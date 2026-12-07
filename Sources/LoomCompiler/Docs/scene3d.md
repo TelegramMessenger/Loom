@@ -122,7 +122,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 - Physics limits by trust (untrusted / user / app): 200 / 1000 / 16000 bodies and 100 / 1000 / 8000 joints; hulls of 32 / 64 points; sizes, densities (0.001…1000), friction (0…10), restitution (0…1; 1.5 for user and app documents) and speeds are clamped, and non-finite values are ignored.
   A world whose steps take longer than its budget (2 / 4 / 8 ms) 60 times in a row is paused, as is a scene over its frame budget.
 - Cost: nodes with the same mesh and material are one instanced draw; nodes outside the camera are culled; the scene draws only while it is visible and something moves, tweens, follows or ticks, and once after each change otherwise. Limits by trust (untrusted / user / app): 500 / 5000 / 20000 nodes, 100k / 1M / 4M triangles and 24 / 96 / 256 MB of drawables.
-  A scene over its frame budget (4 / 8 / 12 ms) for 30 frames in a row is paused.
+  A scene over its frame budget (4 / 8 / 12 ms, 16 × in Debug builds) for 30 frames in a row is paused; a paused scene still places `Panel3D` views that appear or change, so they never sit flat at the scene's origin.
 
 ### Terrain
 

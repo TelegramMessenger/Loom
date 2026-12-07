@@ -411,7 +411,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
         } else {
             stop()
-            if needsDraw && slowFrames < Self.slowFramesToPause { render(dt: 0) }
+            if needsDraw && slowFrames < Self.slowFramesToPause {
+                render(dt: 0)
+            } else if needsDraw && usesPanels {
+                placePausedPanels()
+            }
         }
     }
 
@@ -450,7 +454,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         stats.lastFrameMs = ms
         stats.maxFrameMs = max(stats.maxFrameMs, ms)
         stats.totalFrameMs += ms
-        if ms > scene.limits.frameBudgetMs {
+        if ms > scene.limits.frameBudgetMs * LoomScenePlugin.unoptimizedSlowdown {
             slowFrames += 1
             if slowFrames >= LoomScenePlugin.slowFramesToPause {
                 config.paused = true
@@ -666,6 +670,20 @@ public final class LoomScenePlugin: LoomViewPlugin {
         defer { still.removeFromSuperlayer() }
         return capture()
     }
+
+    func placePausedPanels() {
+        guard container != nil, size.width >= 1, size.height >= 1 else { return }
+        needsDraw = false
+        scene.update()
+        updateCamera(dt: 0)
+        placePanels()
+    }
+
+    #if DEBUG
+    static let unoptimizedSlowdown: Double = 16
+    #else
+    static let unoptimizedSlowdown: Double = 1
+    #endif
 
     func render(dt: Double, updated: Bool = false, snapshot: MTLTexture? = nil) {
         needsDraw = false
