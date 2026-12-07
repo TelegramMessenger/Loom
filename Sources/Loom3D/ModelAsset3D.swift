@@ -73,8 +73,10 @@ public struct ModelMaterial3D {
     public let materialKind: UInt8
     public let textureIndex: Int
     public let isDoubleSided: Bool
+    public let glyphKey: String
 
     init(_ material: ModelPreviewPayload.Material) {
+        glyphKey = GlyphMaterial3D.materialKey(material.name)
         color = material.color
         let r = UInt32(max(0, min(255, Int((material.color.x * 255).rounded()))))
         let g = UInt32(max(0, min(255, Int((material.color.y * 255).rounded()))))

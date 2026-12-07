@@ -3,6 +3,7 @@ import Metal
 import simd
 import XCTest
 @testable import Loom3D
+import LoomModelPayload
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -223,6 +224,51 @@ final class GlyphMaterialTests: XCTestCase {
         p.scene.dust.cards(at: p.scene.time, into: &cards)
         XCTAssertTrue(cards.isEmpty, "puffs fade out")
         XCTAssertFalse(p.scene.dust.alive(at: p.scene.time))
+    }
+
+    func testAlphabetsFollowGLTFMaterialNames() throws {
+        var payload = ModelPartTests.payload()
+        payload.materials[0].name = "Skin.001"
+        payload.materials[1].name = "Trousers"
+        let decoded = try ModelPreviewPayload.decode(payload.encoded(), limits: .standard)
+        XCTAssertEqual(decoded.materials.map(\.name), ["Skin.001", "Trousers"], "names survive the payload")
+        XCTAssertEqual(GlyphMaterial3D.materialKey("Skin.001"), "skin")
+        XCTAssertEqual(GlyphMaterial3D.materialKey(" Leather.12 "), "leather")
+        XCTAssertEqual(GlyphMaterial3D.materialKey("v1.5a"), "v1.5a")
+        ModelLibrary.register(name: "named.glb", payload: decoded)
+        let doc = try LoomCompiler.compile("""
+        Scene3D(background: "#000") {
+            Model("named.glb").material(.glyphs("#ffffff", alphabets: ["skin": "skin", "TROUSERS": ["alphabet": "=+", "scale": 0.5, "weight": "bold"]], alphabet: "stone")).id("whole")
+            Model("named.glb").part("entry.b").material(.glyphs("#ffffff", alphabets: ["trousers": "#"])).id("part")
+            Model("named.glb").material(.glyphs("#ffffff", alphabet: "cloth")).id("plain")
+        }.frame(width: 200, height: 100)
+        """)
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Model(\"named.glb\").material(.glyphs(\"#fff\", alphabets: [\"skin\": [\"glow\": 1]])) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Model(\"named.glb\").material(.glyphs(\"#fff\", alphabets: [\"skin\": \"ж\"])) }.frame(height: 100)"))
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        view.startSources()
+        view.updateNow()
+        let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene
+        scene.rebuildBatches()
+        let whole = try XCTUnwrap(scene.node("whole")), part = try XCTUnwrap(scene.node("part")), plain = try XCTUnwrap(scene.node("plain"))
+        XCTAssertEqual(whole.glyphMaterialSlots.count, 2)
+        let skin = scene.glyphTable[whole.glyphMaterialSlots[0]], trousers = scene.glyphTable[whole.glyphMaterialSlots[1]], base = scene.glyphTable[whole.glyphIndex]
+        func glyphs(_ g: GlyphGPU) -> [UInt8] { (0 ..< Int(g.countSparseInk.x)).map { UInt8((g.codes[$0 >> 2] >> UInt32(($0 & 3) * 8)) & 255) } }
+        XCTAssertEqual(glyphs(skin), Array("::..o".utf8))
+        XCTAssertEqual(glyphs(trousers), Array("=+".utf8))
+        XCTAssertEqual(trousers.cellFillGrain.x, GlyphMaterial3D.baseCell.x * 0.5, accuracy: 1e-6)
+        XCTAssertEqual(trousers.countSparseInk.w, 1, "the variant's own weight")
+        XCTAssertEqual(glyphs(base), Array("##ooo+++::".utf8), "the default alphabet stays for the node")
+        XCTAssertEqual(glyphs(scene.glyphTable[part.glyphMaterialSlots[1]]), Array("#".utf8), "a .part maps by the same names")
+        XCTAssertEqual(part.glyphMaterialSlots[0], part.glyphIndex, "unmapped materials fall back to the default alphabet")
+        XCTAssertTrue(plain.glyphMaterialSlots.isEmpty)
+        guard let frame = try Ascii3DTests.render("""
+            Scene3D(camera: .perspective(fov: 40, position: [0, 3, 6], target: [0, 0.5, 0]), background: "#000", shadows: false) {
+                Light(.ambient, intensity: 0.8)
+                Model("named.glb").material(.glyphs("#ffffff", alphabets: ["skin": "skin", "trousers": "=+"], ink: 2))
+            }.frame(width: 240, height: 180)
+            """, size: CGSize(width: 240, height: 180)) else { throw XCTSkip("Metal unavailable") }
+        XCTAssertGreaterThan(frame.pixels.enumerated().filter { $0.offset % 4 != 3 && $0.element > 120 }.count, 100, "a two-material model draws with both alphabets")
     }
 
     static func box(at x: Double, material: String) -> String {

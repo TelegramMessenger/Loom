@@ -66,14 +66,16 @@ public struct ModelPreviewPayload: Equatable {
         public var texture: Int32
         public var lighting: Lighting
         public var isDoubleSided: Bool
+        public var name: String
 
-        public init(color: SIMD4<Float>, metalness: Float, roughness: Float, texture: Int32, lighting: Lighting, isDoubleSided: Bool) {
+        public init(color: SIMD4<Float>, metalness: Float, roughness: Float, texture: Int32, lighting: Lighting, isDoubleSided: Bool, name: String = "") {
             self.color = color
             self.metalness = metalness
             self.roughness = roughness
             self.texture = texture
             self.lighting = lighting
             self.isDoubleSided = isDoubleSided
+            self.name = name
         }
     }
 
@@ -192,6 +194,7 @@ public struct ModelPreviewPayload: Equatable {
     public static let version: UInt32 = 1
     public static let versionSkinned: UInt32 = 2
     private static let doubleSidedFlag: UInt32 = 1
+    private static let namedFlag: UInt32 = 2
     private static let normalsFlag: UInt32 = 1
     private static let texcoordsFlag: UInt32 = 2
     private static let skinFlag: UInt32 = 4
@@ -200,7 +203,7 @@ public struct ModelPreviewPayload: Equatable {
     private static let trackScaleFlag: UInt32 = 4
 
     public var requiresVersion2: Bool {
-        if skeleton != nil || !animations.isEmpty {
+        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) {
             return true
         }
         return meshes.contains { !$0.jointIndices.isEmpty || !$0.jointWeights.isEmpty }
@@ -222,6 +225,9 @@ public struct ModelPreviewPayload: Equatable {
             return add(product)
         }
         guard addMul(materials.count, 36) else { return nil }
+        for material in materials where !material.name.isEmpty {
+            guard add(4), add(material.name.utf8.count) else { return nil }
+        }
         for texture in textures {
             guard add(8), add(texture.pixels.count) else { return nil }
         }
@@ -546,7 +552,9 @@ public struct ModelPreviewPayload: Equatable {
             writer.floats([material.color.x, material.color.y, material.color.z, material.color.w, material.metalness, material.roughness])
             writer.u32(UInt32(bitPattern: material.texture))
             writer.u32(material.lighting.rawValue)
-            writer.u32(material.isDoubleSided ? ModelPreviewPayload.doubleSidedFlag : 0)
+            let named = useV2 && !material.name.isEmpty
+            writer.u32((material.isDoubleSided ? ModelPreviewPayload.doubleSidedFlag : 0) | (named ? ModelPreviewPayload.namedFlag : 0))
+            if named { writer.string(material.name) }
         }
         for texture in textures {
             writer.u32(UInt32(texture.width))
@@ -682,10 +690,11 @@ public struct ModelPreviewPayload: Equatable {
                 throw ModelPreviewPayloadError.malformed
             }
             let flags = try reader.u32()
-            guard flags & ~doubleSidedFlag == 0 else {
+            guard flags & ~(isV2 ? doubleSidedFlag | namedFlag : doubleSidedFlag) == 0 else {
                 throw ModelPreviewPayloadError.malformed
             }
-            materials.append(Material(color: SIMD4(values[0], values[1], values[2], values[3]), metalness: values[4], roughness: values[5], texture: texture, lighting: lighting, isDoubleSided: flags & doubleSidedFlag != 0))
+            let name = flags & namedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
+            materials.append(Material(color: SIMD4(values[0], values[1], values[2], values[3]), metalness: values[4], roughness: values[5], texture: texture, lighting: lighting, isDoubleSided: flags & doubleSidedFlag != 0, name: name))
         }
 
         var textures: [Texture] = []

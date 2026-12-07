@@ -28,7 +28,8 @@ extension Codegen {
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
-    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "fill", "grain", "ink", "weight"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight"]
+    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight"]
     static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
     static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
     static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight"]
@@ -47,6 +48,20 @@ extension Codegen {
             }
             var value = value
             if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
+            if label == "alphabets", case let .record(entries) = value {
+                guard entries.count <= 16 else { throw error(".glyphs(alphabets:) maps up to 16 material names", loc) }
+                for (material, entry) in entries {
+                    if case let .literal(v) = entry, let a = v.asString {
+                        guard Codegen.glyphAlphabets.contains(a) || Codegen.printableGlyphs(a) else {
+                            throw error(".glyphs(alphabets:) for \"\(material)\" is an alphabet name or up to 16 ASCII characters", loc)
+                        }
+                    } else if case let .record(fields) = entry {
+                        for (key, _) in fields where !Codegen.glyphVariantLabels.contains(key) {
+                            throw error(".glyphs(alphabets:) for \"\(material)\" takes \(Codegen.glyphVariantLabels.sorted().joined(separator: ", "))", loc)
+                        }
+                    }
+                }
+            }
             if case let .literal(v) = value {
                 switch label {
                 case "alphabet":

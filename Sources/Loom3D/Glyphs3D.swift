@@ -20,6 +20,23 @@ struct GlyphMaterial3D: Hashable {
     var water = false
     var ripples: [String] = []
     var weight = 0
+    var variants: [Variant] = []
+
+    struct Variant: Hashable {
+        var key: String
+        var glyph: GlyphMaterial3D
+    }
+
+    static let maxVariants = 16
+
+    static func materialKey(_ name: String) -> String {
+        var key = name.lowercased().trimmingCharacters(in: .whitespaces)
+        if let dot = key.lastIndex(of: "."), key.index(after: dot) < key.endIndex,
+           key[key.index(after: dot)...].allSatisfy({ $0.isASCII && $0.isNumber }) {
+            key = String(key[..<dot])
+        }
+        return key
+    }
 
     static let weights = ["regular": 0, "bold": 1, "heavy": 2]
 
@@ -60,6 +77,25 @@ struct GlyphMaterial3D: Hashable {
         sparse = preset?.sparse ?? 0
         ink = Scene3DModel.float(record?["ink"], 1.35).clamped(0.5...4)
         weight = Self.weights[record?["weight"]?.asString ?? "regular"] ?? 0
+        if let record, case let .record(map)? = record["alphabets"] {
+            var base: [String: Value] = [:]
+            for key in record.keys where key != "alphabets" && key != "case" { base[key] = record[key] }
+            for name in map.keys.sorted().prefix(Self.maxVariants) {
+                var fields = base
+                if case let .record(over)? = map[name] {
+                    for key in over.keys { fields[key] = over[key] }
+                } else if let alphabet = map[name]?.asString {
+                    fields["alphabet"] = .string(alphabet)
+                } else {
+                    continue
+                }
+                variants.append(Variant(key: Self.materialKey(name), glyph: GlyphMaterial3D(LoomRecord(fields))))
+            }
+        }
+    }
+
+    func glyph(forMaterial key: String) -> GlyphMaterial3D? {
+        variants.first { $0.key == key }?.glyph
     }
 
     init(water record: LoomRecord?) {

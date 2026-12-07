@@ -463,7 +463,8 @@ struct GLTFDocument {
         let unlit = extensions["KHR_materials_unlit"] != nil
         metal = min(1, max(0, metal))
         rough = min(1, max(0, rough))
-        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false)
+        let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
+        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name)
     }
 
     private func imageIndex(forTexture ti: Int) -> Int? {

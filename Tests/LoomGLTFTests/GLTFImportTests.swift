@@ -116,6 +116,19 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(resolutions, 2)
     }
 
+    func testMaterialNamesReachThePayload() throws {
+        var w = triangleWriter()
+        w.materials = [["name": "Scarf.002"], ["name": "bad/name"]]
+        let primitive = try XCTUnwrap((w.meshes[0]["primitives"] as? [[String: Any]])?.first)
+        var first = primitive, second = primitive
+        first["material"] = 0
+        second["material"] = 1
+        w.meshes[0]["primitives"] = [first, second]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        XCTAssertEqual(payload.materials.map(\.name), ["Scarf.002", "bad_name"])
+        XCTAssertEqual(try ModelPreviewPayload.decode(payload.encoded(), limits: .standard).materials.map(\.name), ["Scarf.002", "bad_name"])
+    }
+
     func testEmbeddedGLTFMatchesGLB() throws {
         let a = try GLTFImporter.payload(from: Self.demo)
         let b = try GLTFImporter.payload(from: DemoGLTF3D.gltf())

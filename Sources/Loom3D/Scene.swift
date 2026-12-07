@@ -113,6 +113,7 @@ public final class Node3D {
     var material: UInt8 = 1
     var glyph: GlyphMaterial3D?
     var glyphIndex = -1
+    var glyphMaterialSlots: [Int] = []
     var grass: GlyphGrass3D?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
@@ -886,17 +887,22 @@ public final class Scene3DModel {
         swayingGrass = false
         hasWater = false
         var glyphSlots: [GlyphMaterial3D: Int] = [:]
+        func slot(_ g: GlyphMaterial3D) -> Int {
+            if let slot = glyphSlots[g] { return slot }
+            guard glyphTable.count < GlyphMaterial3D.maxPerScene else { return -1 }
+            glyphSlots[g] = glyphTable.count
+            glyphTable.append(g.gpu)
+            return glyphTable.count - 1
+        }
         for n in nodes {
             n.glyphIndex = -1
+            n.glyphMaterialSlots.removeAll(keepingCapacity: true)
             if let g = n.glyph, n.material == 3 {
                 if g.water { hasWater = true }
                 for id in g.ripples where rippleIds.count < GlyphMaterial3D.maxRipples && !rippleIds.contains(id) { rippleIds.append(id) }
-                if let slot = glyphSlots[g] {
-                    n.glyphIndex = slot
-                } else if glyphTable.count < GlyphMaterial3D.maxPerScene {
-                    n.glyphIndex = glyphTable.count
-                    glyphSlots[g] = glyphTable.count
-                    glyphTable.append(g.gpu)
+                n.glyphIndex = slot(g)
+                if !g.variants.isEmpty, let asset = n.modelAsset {
+                    n.glyphMaterialSlots = asset.materials.map { m in g.glyph(forMaterial: m.glyphKey).map(slot) ?? n.glyphIndex }
                 }
             }
             if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }

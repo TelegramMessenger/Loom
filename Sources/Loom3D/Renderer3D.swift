@@ -1174,8 +1174,9 @@ final class SceneRenderer {
     private var dustCards: [GrassCard] = []
     private var glyphUpload = [GlyphGPU](repeating: GlyphGPU(), count: GlyphMaterial3D.maxPerScene)
 
-    static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8) -> UInt32 {
-        if material == 3 { return n.glyphIndex >= 0 ? 3 | UInt32(n.glyphIndex) << 8 : 1 | 128 << 8 }
+    static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8, glyphIndex: Int? = nil) -> UInt32 {
+        let glyph = glyphIndex ?? n.glyphIndex
+        if material == 3 { return glyph >= 0 ? 3 | UInt32(glyph) << 8 : 1 | 128 << 8 }
         return UInt32(material) | UInt32(roughness) << 8 | UInt32(metalness) << 16
     }
     private var shadowFringe: [Node3D] = []
@@ -1504,8 +1505,9 @@ final class SceneRenderer {
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
                 let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
-                if matKind == 3 && n.glyphIndex >= 0 { modelGlyphs = true }
-                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
+                let glyphIndex = n.glyphMaterialSlots.indices.contains(batch.submesh.materialIndex) ? n.glyphMaterialSlots[batch.submesh.materialIndex] : n.glyphIndex
+                if matKind == 3 && glyphIndex >= 0 { modelGlyphs = true }
+                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal, glyphIndex: glyphIndex) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
