@@ -75,6 +75,32 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(doc.vectors.count, 1)
     }
 
+    func testRepeatedDrawingsKeepWarningsAndReadTheCurrentResource() throws {
+        let repeated = #"<svg viewBox="0 0 4 4"><rect width="4" height="4"/><text>Caption</text></svg>"#
+        let changed = #"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#
+        var drawings = [repeated, repeated, changed].makeIterator()
+        var requestedNames: [String] = []
+        var warnings: [CompileError] = []
+        let source = """
+        VStack {
+            Svg("badge.svg")
+            Svg("badge.svg")
+            Svg("badge.svg")
+        }
+        """
+        let document = try LoomCompiler.compile(source, resources: { name in
+            requestedNames.append(name)
+            return drawings.next()
+        }, warnings: { warnings.append($0) })
+
+        XCTAssertEqual(requestedNames, Array(repeating: "badge.svg", count: 3))
+        XCTAssertEqual(document.vectors.map { $0.content.width }, [4, 8])
+        XCTAssertEqual(document.nodes.filter { $0.kind == .svg }.map { $0.prop(.svg) },
+                       [.constant(.int(0)), .constant(.int(0)), .constant(.int(1))])
+        XCTAssertEqual(warnings.map(\.line), [2, 3])
+        XCTAssertTrue(warnings.allSatisfy { $0.message.contains("text") })
+    }
+
     func testRawTripleQuotedStrings() throws {
         let doc = try LoomCompiler.compile("Text(\"\"\"\nsay \"hi\" \\(x) \\n\"\"\")")
         guard case let .constant(v)? = doc.nodes[Int(doc.root)].prop(.text) else { return XCTFail() }

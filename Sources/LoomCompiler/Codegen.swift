@@ -222,6 +222,7 @@ struct Codegen {
     var resources: ((String) -> String?)?
     var vectors: [LoomVector] = []
     var vectorIndex: [UInt64: Int] = [:]
+    private var lastSVG: (source: String, index: Int, warnings: [String])?
     var warnings: [CompileError] = []
     var lintEagerRepeats = false
     var dynamicRepeatWarnings: [Int32: CompileError] = [:]
@@ -1224,6 +1225,10 @@ struct Codegen {
             guard let loaded = resources?(text) ?? LoomSVG.bundleResource(text) else { throw error("Svg file \(text) not found", loc) }
             source = loaded
         }
+        if let lastSVG, source.utf8.elementsEqual(lastSVG.source.utf8) {
+            for warning in lastSVG.warnings { warnings.append(error("svg: \(warning)", loc)) }
+            return lastSVG.index
+        }
         let compiled: (vector: LoomVector, warnings: [String])
         do {
             compiled = try LoomSVG.compile(source, limits: VectorLimits.of(trust))
@@ -1231,11 +1236,17 @@ struct Codegen {
             throw error("\(e)", loc)
         }
         for w in compiled.warnings { warnings.append(error("svg: \(w)", loc)) }
-        if let i = vectorIndex[compiled.vector.digest], vectors[i] == compiled.vector { return i }
-        guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
-        vectors.append(compiled.vector)
-        vectorIndex[compiled.vector.digest] = vectors.count - 1
-        return vectors.count - 1
+        let index: Int
+        if let existing = vectorIndex[compiled.vector.digest], vectors[existing] == compiled.vector {
+            index = existing
+        } else {
+            guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
+            index = vectors.count
+            vectors.append(compiled.vector)
+            vectorIndex[compiled.vector.digest] = index
+        }
+        lastSVG = source.utf8.count <= 64 * 1024 ? (source, index, compiled.warnings) : nil
+        return index
     }
 
     static func isBinding(_ e: ExprAST, _ scope: Scope) -> Bool {
