@@ -253,6 +253,8 @@ public final class Scene3DModel {
     var nextTerrainMesh = 0
     var batchesDirty = true
     var glyphTable: [GlyphGPU] = []
+    var rippleIds: [String] = []
+    var hasWater = false
     var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
@@ -633,8 +635,8 @@ public final class Scene3DModel {
         if let m = r["material"] {
             if case let .record(mr) = m {
                 let kind = mr["case"]?.asString ?? "lambert"
-                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : (kind == "glyphs" ? 3 : 1))
-                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr) : nil
+                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : (kind == "glyphs" || kind == "water" ? 3 : 1))
+                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr) : (kind == "water" ? GlyphMaterial3D(water: mr) : nil)
                 if let c = mr["_0"] ?? mr["color"] {
                     n.color = Scene3DModel.color(c, n.color)
                     n.hasColorOverride = true
@@ -642,8 +644,8 @@ public final class Scene3DModel {
                 n.roughness = UInt8(max(0, min(1, Scene3DModel.float(mr["roughness"], 0.5))) * 255)
                 n.metalness = UInt8(max(0, min(1, Scene3DModel.float(mr["metalness"], 0))) * 255)
             } else if let s = m.asString {
-                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : (s == "glyphs" ? 3 : 1))
-                n.glyph = s == "glyphs" ? GlyphMaterial3D(nil) : nil
+                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : (s == "glyphs" || s == "water" ? 3 : 1))
+                n.glyph = s == "glyphs" ? GlyphMaterial3D(nil) : (s == "water" ? GlyphMaterial3D(water: nil) : nil)
             }
         }
         if let mv = r["move"] {
@@ -879,11 +881,15 @@ public final class Scene3DModel {
         batches.removeAll(keepingCapacity: true)
         batchIndex.removeAll(keepingCapacity: true)
         glyphTable.removeAll(keepingCapacity: true)
+        rippleIds.removeAll(keepingCapacity: true)
         swayingGrass = false
+        hasWater = false
         var glyphSlots: [GlyphMaterial3D: Int] = [:]
         for n in nodes {
             n.glyphIndex = -1
             if let g = n.glyph, n.material == 3 {
+                if g.water { hasWater = true }
+                for id in g.ripples where rippleIds.count < GlyphMaterial3D.maxRipples && !rippleIds.contains(id) { rippleIds.append(id) }
                 if let slot = glyphSlots[g] {
                     n.glyphIndex = slot
                 } else if glyphTable.count < GlyphMaterial3D.maxPerScene {

@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -29,6 +29,7 @@ extension Codegen {
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
     static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "fill", "grain", "ink"]
+    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples"]
     static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths"]
 
     static func printableGlyphs(_ s: String) -> Bool {
@@ -36,12 +37,12 @@ extension Codegen {
     }
 
     func material3D(_ expr: ExprAST, _ loc: Location) throws -> ExprAST {
-        guard case let .record(fields) = expr, let kind = fields.first(where: { $0.0 == "case" }), case .literal(.string("glyphs")) = kind.1 else { return expr }
+        guard case let .record(fields) = expr, let kind = fields.first(where: { $0.0 == "case" }), case let .literal(.string(name)) = kind.1, name == "glyphs" || name == "water" else { return expr }
         var out: [(String, ExprAST)] = []
         for (label, value) in fields {
             if label == "case" { out.append((label, value)); continue }
-            guard Codegen.glyphMaterialLabels.contains(label) else {
-                throw error(".glyphs takes a color, then alphabet:, scale:, fill:, ink: and grain:", loc)
+            guard (name == "water" ? Codegen.waterMaterialLabels : Codegen.glyphMaterialLabels).contains(label) else {
+                throw error(name == "water" ? ".water takes a color, then alphabet:, scale:, ink: and ripples: [ids]" : ".glyphs takes a color, then alphabet:, scale:, fill:, ink: and grain:", loc)
             }
             var value = value
             if label == "alphabet", case let .enumCase(name) = value { value = .literal(.string(name)) }
@@ -51,10 +52,10 @@ extension Codegen {
                     guard let a = v.asString, Codegen.glyphAlphabets.contains(a) || Codegen.printableGlyphs(a) else {
                         throw error(".glyphs(alphabet:) is \(Codegen.glyphAlphabets.sorted().map { "\"" + $0 + "\"" }.joined(separator: ", ")) or up to 16 ASCII characters (spaces leave cells blank)", loc)
                     }
-                case "scale": guard let d = v.asDouble, (0.05...20).contains(d) else { throw error(".glyphs(scale:) is 0.05…20", loc) }
+                case "scale": guard let d = v.asDouble, (0.05...20).contains(d) else { throw error(".\(name)(scale:) is 0.05…20", loc) }
                 case "fill": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(fill:) is 0…1", loc) }
                 case "grain": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(grain:) is 0…1", loc) }
-                case "ink": guard let d = v.asDouble, (0.5...4).contains(d) else { throw error(".glyphs(ink:) is 0.5…4", loc) }
+                case "ink": guard let d = v.asDouble, (0.5...4).contains(d) else { throw error(".\(name)(ink:) is 0.5…4", loc) }
                 default: break
                 }
             }

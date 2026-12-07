@@ -87,6 +87,42 @@ final class GlyphMaterialTests: XCTestCase {
         XCTAssertFalse(metal.glyphsUnavailable)
     }
 
+    func testWaterReflectsLightsAndTheVignetteDarkensTheCorners() throws {
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\", vignette: 0.45) { Mesh(.plane).material(.water(\"#0c2030\", ripples: [\"hero\"])) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.plane).material(.water(\"#0c2030\", fill: 0.1)) }.frame(height: 100)"))
+        func pond(_ water: String, vignette: Double = 0) -> String {
+            """
+            Scene3D(camera: .perspective(fov: 40, position: [0, 4, 8], target: [0, 0, 0]), background: "#202020", shadows: false, vignette: \(vignette)) {
+                Light(.ambient, intensity: 0.3)
+                Light(.point, color: "#ffb060", intensity: 3, range: 6).position([0, 1.2, -3])
+                Mesh(.plane).size([20, 1, 20]).material(\(water))
+                Mesh(.box).size(0.3).position([1.5, 0.15, 1]).color("#ffffff").id("hero")
+            }.frame(width: 240, height: 180)
+            """
+        }
+        guard let lambert = try Ascii3DTests.render(pond(".lambert(\"#0c2030\")"), size: CGSize(width: 240, height: 180), time: 1),
+              let water = try Ascii3DTests.render(pond(".water(\"#0c2030\", ripples: [\"hero\"])"), size: CGSize(width: 240, height: 180), time: 1),
+              let shaded = try Ascii3DTests.render(pond(".lambert(\"#0c2030\")", vignette: 0.6), size: CGSize(width: 240, height: 180), time: 1) else {
+            throw XCTSkip("Metal unavailable")
+        }
+        func luma(_ p: [UInt8], _ x: Int, _ y: Int, _ w: Int) -> Int { let i = (y * w + x) * 4; return Int(p[i]) + Int(p[i + 1]) + Int(p[i + 2]) }
+        var brighter = 0, varied = Set<Int>()
+        for y in stride(from: lambert.height / 2, to: lambert.height, by: 2) {
+            for x in stride(from: 0, to: lambert.width, by: 2) {
+                let w = luma(water.pixels, x, y, water.width)
+                if w > luma(lambert.pixels, x, y, lambert.width) + 60 { brighter += 1 }
+                varied.insert(w / 16)
+            }
+        }
+        XCTAssertGreaterThan(brighter, 40, "the lantern and glints show on the water")
+        XCTAssertGreaterThan(varied.count, 6, "waves, marks and rings vary the surface")
+        XCTAssertTrue(water.plugin.wantsClock, "water keeps the scene clock running")
+        XCTAssertEqual(water.plugin.scene.rippleIds, ["hero"])
+        let w = lambert.width, h = lambert.height
+        XCTAssertLessThan(luma(shaded.pixels, 2, 2, w), luma(lambert.pixels, 2, 2, w) * 3 / 4, "corners darken")
+        XCTAssertEqual(Double(luma(shaded.pixels, w / 2, h / 2, w)), Double(luma(lambert.pixels, w / 2, h / 2, w)), accuracy: 3, "the centre keeps its colour")
+    }
+
     static func box(at x: Double, material: String) -> String {
         """
         Scene3D(camera: .perspective(fov: 30, position: [\(x + 2.2), 2.4, 4.2], target: [\(x), 0.6, 0]), background: "#000000", shadows: false) {

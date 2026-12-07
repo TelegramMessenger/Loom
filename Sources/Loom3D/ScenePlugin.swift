@@ -107,6 +107,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var fieldSpec = Value.null
         var seed: UInt64 = 1
         var ascii: Ascii3DConfig? = nil
+        var vignette: Float = 0
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -368,6 +369,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.shadows = r["shadows"]?.isTruthy ?? true
             c.paused = r["paused"]?.isTruthy ?? false
             c.ascii = Ascii3DConfig(r["ascii"])
+            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -424,7 +426,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -640,7 +642,19 @@ public final class LoomScenePlugin: LoomViewPlugin {
         for i in 0..<6 { planes[i] = p[i] }
         uniforms.viewProj = viewProj
         uniforms.camPos = F4(position, 1)
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), 0, 0, 0)
+        var ripples = 0
+        for id in scene.rippleIds {
+            guard let n = scene.node(id), n.shown else { continue }
+            let p = F4(n.worldPosition, 1)
+            switch ripples {
+            case 0: uniforms.ripples.0 = p
+            case 1: uniforms.ripples.1 = p
+            case 2: uniforms.ripples.2 = p
+            default: uniforms.ripples.3 = p
+            }
+            ripples += 1
+        }
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), 0)
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
         var hasAmbient = false

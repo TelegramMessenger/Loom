@@ -17,6 +17,8 @@ struct GlyphMaterial3D: Hashable {
     var grain: Float
     var sparse: Float
     var ink: Float
+    var water = false
+    var ripples: [String] = []
 
     struct Alphabet {
         let glyphs: String
@@ -56,12 +58,28 @@ struct GlyphMaterial3D: Hashable {
         ink = Scene3DModel.float(record?["ink"], 1.35).clamped(0.5...4)
     }
 
+    init(water record: LoomRecord?) {
+        self.init(record.map { r -> LoomRecord in
+            var fields: [String: Value] = [:]
+            for key in r.keys { fields[key] = r[key] }
+            if fields["alphabet"] == nil { fields["alphabet"] = .string("-") }
+            if fields["ink"] == nil { fields["ink"] = .double(1) }
+            return LoomRecord(fields)
+        } ?? LoomRecord(["alphabet": .string("-"), "ink": .double(1)]))
+        water = true
+        cell = SIMD2<Float>(0.18, 0.22) * Scene3DModel.float(record?["scale"], 1).clamped(0.05...20)
+        sparse = 0
+        ripples = (record?["ripples"]?.asList ?? []).compactMap { $0.asString }.filter { !$0.isEmpty }.prefix(Self.maxRipples).map { String($0.prefix(200)) }
+    }
+
+    static let maxRipples = 4
+
     var gpu: GlyphGPU {
         var codes = SIMD4<UInt32>(repeating: 0)
         for (k, g) in glyphs.prefix(Self.maxGlyphs).enumerated() {
             codes[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8)
         }
-        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, 0), codes: codes)
+        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, water ? 1 : 0), codes: codes)
     }
 }
 

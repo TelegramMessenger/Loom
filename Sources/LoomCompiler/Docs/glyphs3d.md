@@ -3,11 +3,13 @@
 Two ways to draw a `Scene3D` in characters: `.ascii(…)` on the scene turns every frame into a grid of character cells; glyph materials and `GlyphGrass` put glyphs on the surfaces in world space, lit, shadowed and fogged like any mesh, with no screen grid. Read [scene3d](scene3d.md) first.
 
 ```loom
-Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]), background: "#05070b", fog: [8, 30]) {
+Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]), background: "#05070b", fog: [8, 30], vignette: 0.45) {
     Light(.ambient, intensity: 0.25)
     Light(.directional, intensity: 0.9, direction: [-0.5, -1, -0.3])
     Mesh(.plane).size([30, 1, 30]).material(.glyphs("#3a3428", alphabet: "soil", scale: 1.4))
-    Mesh(.box).size([3, 2, 1]).position([0, 1, 0]).material(.glyphs("#8c8070", alphabet: "stone"))
+    Mesh(.box).size([3, 2, 1]).position([0, 1, -3]).material(.glyphs("#8c8070", alphabet: "stone"))
+    Mesh(.cylinder).size([6, 0.02, 4]).position([0, 0.03, 1]).material(.water("#06121c", ripples: ["hero"]))
+    Mesh(.box).size([0.4, 1, 0.4]).position([1.5, 0.5, 2]).material(.glyphs("#c0b0a0", alphabet: "cloth")).id("hero")
     GlyphGrass(area: [24, 24], density: 10, colors: ["#4a8a5f", "#6fa36a"], holes: [[0, 0, 3]], paths: [[-12, 4, 12, 6, 1.6]])
 }.frame(height: 420)
 ```
@@ -19,6 +21,11 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 - Alphabets: `"stone"` `# o + :`, `"foliage"` `/ \ Y` (larger cells, some left empty), `"cloth"` `= +` and `"metal"` `= #` (smaller cells), `"soil"` `. , : ' ~`, `"wood"` `= - |`, `"skin"` (sparse dots, brighter fill), or up to 16 ASCII characters of your own; repeat one to weight it, and a space leaves the cell dark.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
 - The atlas is sampled with mipmaps and sharpened when magnified, so glyphs stay crisp close up and fade to their average far away. Up to 64 distinct glyph materials a scene; more draw as `.lambert`. Under `.ascii(…)` they shade as `.lambert`.
+
+### Water and vignette
+
+- `.material(.water(color, alphabet: "-", scale: 1, ink: 1, ripples: ["id"]))` on a flat `Mesh`, `Terrain` or `Model` is dark water that reflects the directional and point lights as tight highlights, with a fresnel tint of the fog colour, sparse drifting glyph marks, glints and expanding rings around up to four nodes named in `ripples`. It keeps the scene clock running while visible.
+- `Scene3D(…, vignette: 0…1)` darkens the corners of a scene drawn without `.ascii` (one full-screen multiply after the scene; `.ascii(vignette:)` does the same for ASCII frames).
 
 ### GlyphGrass
 

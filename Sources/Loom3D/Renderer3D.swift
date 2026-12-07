@@ -81,6 +81,7 @@ struct Uniforms3D {
     var pointPos: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var pointColor: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var clock = F4.zero
+    var ripples: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
 }
 
 public struct Frame3DStats {
@@ -98,6 +99,7 @@ struct GlyphResources {
     let atlas: GlyphAtlas3D
     let pipelines: GlyphPipelineSet?
     let grassGBuffer: MTLRenderPipelineState?
+    let vignette: MTLRenderPipelineState?
 }
 
 struct GlyphPipelineSet {
@@ -176,6 +178,12 @@ final class Metal3D {
 
     private var clearShadowPipeline: MTLRenderPipelineState?
     var shadowClear: MTLRenderPipelineState? { terrainPipelineLock.withLock { clearShadowPipeline } }
+    lazy var ignoreDepth: MTLDepthStencilState? = {
+        let descriptor = MTLDepthStencilDescriptor()
+        descriptor.depthCompareFunction = .always
+        descriptor.isDepthWriteEnabled = false
+        return device.makeDepthStencilState(descriptor: descriptor)
+    }()
     lazy var overwriteDepth: MTLDepthStencilState? = {
         let descriptor = MTLDepthStencilDescriptor()
         descriptor.depthCompareFunction = .always
@@ -310,7 +318,22 @@ final class Metal3D {
                              terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentGlyph"), grass: make("loom3dGrassVertex", "loom3dGrassFragment"))
         }
         if pipelines == nil { NSLog("Loom3D: the glyph material shaders don't compile, so glyph materials draw as lambert") }
-        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true))
+        var vignette: MTLRenderPipelineState?
+        if let v = library.makeFunction(name: "loom3dVignetteVertex"), let f = library.makeFunction(name: "loom3dVignetteFragment") {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = v
+            d.fragmentFunction = f
+            d.colorAttachments[0].pixelFormat = .bgra8Unorm
+            d.colorAttachments[0].isBlendingEnabled = true
+            d.colorAttachments[0].sourceRGBBlendFactor = .zero
+            d.colorAttachments[0].destinationRGBBlendFactor = .sourceColor
+            d.colorAttachments[0].sourceAlphaBlendFactor = .zero
+            d.colorAttachments[0].destinationAlphaBlendFactor = .one
+            d.depthAttachmentPixelFormat = .depth32Float
+            d.rasterSampleCount = Metal3D.sampleCount
+            vignette = try? device.makeRenderPipelineState(descriptor: d)
+        }
+        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette)
     }
     lazy var linearSampler: MTLSamplerState? = {
         let d = MTLSamplerDescriptor()
@@ -458,7 +481,7 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock;
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4];
     };
     struct VO { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; };
 
@@ -667,6 +690,49 @@ final class Metal3D {
         return base * grain * mix(g.cellFillGrain.z, g.countSparseInk.z, ink);
     }
 
+    static float3 loom3dWater(float3 world, float3 base, GlyphMat g, constant U &u, texture2d_array<float> atlas, sampler gs) {
+        float t = u.clock.x;
+        float3 n = normalize(float3(cos(world.x * 2.3 + t * 0.9) * 0.035 + cos(world.z * 5.1 + t * 1.7) * 0.015, 1.0, cos(world.z * 2.9 - t * 1.1) * 0.035));
+        float3 v = normalize(u.camPos.xyz - world);
+        float3 r = reflect(-v, n);
+        float fresnel = pow(1.0 - saturate(dot(n, v)), 4.0);
+        float3 col = base * (u.ambient.rgb * 0.5 + 0.08) + u.fogColor.rgb * fresnel * 0.3;
+        col += u.lightColor.rgb * pow(max(dot(r, -u.lightDir.xyz), 0.0), 180.0) * 1.6;
+        int count = int(u.ambient.w);
+        for (int k = 0; k < count; k++) {
+            float3 d = u.pointPos[k].xyz - world;
+            float dist = length(d);
+            float att = saturate(1.0 - dist / (u.pointPos[k].w * 2.0));
+            float3 toLight = d / max(dist, 1e-4);
+            float facing = max(dot(r, toLight), 0.0);
+            col += u.pointColor[k].rgb * (pow(facing, 400.0) * 2.4 + pow(facing, 60.0) * 0.12) * att;
+        }
+        float2 q = (world.xz + float2(t * 0.12, 0.0)) / max(g.cellFillGrain.xy, float2(1e-3));
+        float2 dx = dfdx(q), dy = dfdy(q);
+        float2 cell = floor(q);
+        uint h = loom3dHash2(int2(cell));
+        uint glyphCount = clamp(uint(g.countSparseInk.x), 1u, 16u);
+        uint k = min(((h & 0xffffu) * glyphCount) >> 16, glyphCount - 1u);
+        float ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u, dx, dy);
+        float waves = sin(world.z * 14.0 + sin(world.x * 3.0 + t) * 1.2 + t * 1.1);
+        float glints = pow(max(0.0, waves), 28.0) * 0.5;
+        float marks = step(0.65, sin(world.z * 3.0 + world.x * 0.9 + t * 0.3));
+        float rings = 0.0;
+        int ripples = int(u.clock.z);
+        for (int i = 0; i < ripples; i++) {
+            float dist = length(world.xz - u.ripples[i].xz);
+            rings += pow(max(0.0, sin(dist * 20.0 - t * 3.5)), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
+        }
+        float3 tint = mix(base, float3(1.0), 0.35) + u.lightColor.rgb * 0.15;
+        col += tint * ink * (marks * 0.25 * g.countSparseInk.z + glints + rings * 0.9);
+        col += tint * rings * 0.18;
+        if (u.fog.z > 0.5) {
+            float f = saturate((distance(u.camPos.xyz, world) - u.fog.x) / max(u.fog.y - u.fog.x, 1e-3));
+            col = mix(col, u.fogColor.rgb, f);
+        }
+        return col;
+    }
+
     struct VOG { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float3 local; float3 localNormal; float2 uv; };
 
     static VO loom3dFromGlyph(VOG in) {
@@ -694,8 +760,27 @@ final class Metal3D {
     fragment float4 loom3dFragmentGlyph(VOG in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]],
             constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
         float3 base = in.color.rgb;
-        if ((in.params & 3u) == 3u) { base = loom3dGlyphAlbedo(base, in.local, in.localNormal, glyphs[(in.params >> 8) & 63u], atlas, gs); }
+        if ((in.params & 3u) == 3u) {
+            GlyphMat g = glyphs[(in.params >> 8) & 63u];
+            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs), 1.0); }
+            base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs);
+        }
         return float4(loom3dShade(loom3dFromGlyph(in), base, in.color.a, u, shadowMap, ss), 1.0);
+    }
+
+    struct VignetteOut { float4 position [[position]]; float2 uv; };
+
+    vertex VignetteOut loom3dVignetteVertex(uint vid [[vertex_id]]) {
+        VignetteOut o;
+        float2 p = float2(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0);
+        o.position = float4(p, 0.0, 1.0);
+        o.uv = p * 0.5 + 0.5;
+        return o;
+    }
+
+    fragment float4 loom3dVignetteFragment(VignetteOut in [[stage_in]], constant U &u [[buffer(0)]]) {
+        float k = 1.0 - smoothstep(0.3, 0.79, length((in.uv - 0.5) * float2(1.0, 1.12))) * u.clock.y;
+        return float4(k, k, k, 1.0);
     }
 
     struct Card { float x, y, z, height; uint color; uint glyph; };
@@ -806,7 +891,11 @@ final class Metal3D {
         float3 local, localNormal;
         float4 base = loom3dTerrainSurface(in, primitive, weight, u, verts, instances, v, local, localNormal);
         float3 albedo = base.rgb;
-        if ((v.params & 3u) == 3u) { albedo = loom3dGlyphAlbedo(albedo, local, localNormal, glyphs[(v.params >> 8) & 63u], atlas, gs); }
+        if ((v.params & 3u) == 3u) {
+            GlyphMat g = glyphs[(v.params >> 8) & 63u];
+            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs), 1); }
+            albedo = loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs);
+        }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
     }
 
@@ -910,7 +999,11 @@ final class Metal3D {
             constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
         float3 base = in.color.rgb;
         if ((in.params & 16u) != 0u) { base *= albedo.sample(ms, in.uv).rgb; }
-        if ((in.params & 3u) == 3u) { base = loom3dGlyphAlbedo(base, in.local, in.localNormal, glyphs[(in.params >> 8) & 63u], atlas, gs); }
+        if ((in.params & 3u) == 3u) {
+            GlyphMat g = glyphs[(in.params >> 8) & 63u];
+            if (g.countSparseInk.w > 0.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs), 1.0); }
+            base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs);
+        }
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
         return float4(loom3dShade(v, base, 1.0, u, shadowMap, ss), 1.0);
@@ -1431,7 +1524,8 @@ final class SceneRenderer {
             scenePass = pass
         }
         let mainPipeline = pipes?.main ?? metal.main
-        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty
+        let vignette = asciiRenderer == nil && uniforms.clock.y > 0
+        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty || vignette
         let glyphResources = wantsGlyphs ? metal.glyphResources(wait: snapshot != nil) : nil
         glyphsPending = wantsGlyphs && glyphResources == nil && !metal.glyphsUnavailable
         let glyphSet = pipes == nil ? glyphResources?.pipelines : nil
@@ -1534,6 +1628,14 @@ final class SceneRenderer {
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: 0, instanceCount: 1)
                     calls += 1
                 }
+            }
+            if vignette, let pipeline = glyphResources?.vignette, let depth = metal.ignoreDepth {
+                enc.setRenderPipelineState(pipeline)
+                enc.setDepthStencilState(depth)
+                enc.setCullMode(.none)
+                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                calls += 1
             }
             enc.endEncoding()
         }

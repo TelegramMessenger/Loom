@@ -495,7 +495,7 @@ public enum LoomCompletion {
         } else if call == "Light" {
             return rankValues(["directional", "ambient", "point"], detail: "light kind", partial: partial)
         } else if call == "material" {
-            let mats = ["lambert", "unlit", "pbr", "glyphs"].map { m -> LoomCompletionIndex.IndexedItem in
+            let mats = ["lambert", "unlit", "pbr", "glyphs", "water"].map { m -> LoomCompletionIndex.IndexedItem in
                 let e = LoomDocEntry(name: m, qualifiedName: ".\(m)", category: "3D Material", kind: .value, signature: ".\(m)(...)", summary: "3D shading material .\(m).")
                 return .init(LoomCompletionItem(label: m, insert: m + "(", detail: "material", kind: .value, signature: e.signature, summary: e.summary, doc: e))
             }
