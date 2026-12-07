@@ -133,6 +133,57 @@ final class HitOffsetTests: XCTestCase {
         XCTAssertNil(view.hit(view.runtime.root, CGPoint(x: 40, y: 10)) { $0.style.hoverColor != nil }, Self.behaviors[1])
     }
 
+    func testThemeSwitchKeepsPointerBackgroundsInTheNewPalette() throws {
+        let view = try makeView("""
+        state taps = 0
+        ZStack(alignment: .topLeading) {
+            HStack { Text("Send") }.frame(width: 80, height: 36).background("#663399")
+                .hoverColor(.accent).pressColor(.red).onTap { taps += 1 }.id("themed")
+            HStack { Text("Cancel") }.frame(width: 80, height: 36).offset(x: 90)
+                .background(.surface).hoverColor("#008844").id("literal")
+            HStack { Text("Help") }.frame(width: 80, height: 36).offset(x: 180)
+                .background(.surface).pressColor(.green).onTap { taps += 1 }.id("pressOnly")
+        }.fillWidth().fillHeight()
+        """)
+        func color(_ id: String) throws -> CGColor? {
+            let item = try XCTUnwrap(view.element(id: id))
+            return try XCTUnwrap(item.renderObject as? CALayer).backgroundColor
+        }
+        let point = CGPoint(x: 40, y: 18)
+        view.mouseMoved(with: try event(.mouseMoved, view, point))
+        XCTAssertEqual(try color("themed"), LoomTheme.light.colors["accent"])
+        let originalRenders = view.renderPasses
+        view.theme = .dark
+        XCTAssertEqual(try color("themed"), LoomTheme.dark.colors["accent"])
+        XCTAssertEqual(try color("pressOnly"), LoomTheme.dark.colors["surface"])
+        XCTAssertEqual(view.renderPasses, originalRenders)
+
+        view.mouseDown(with: try event(.leftMouseDown, view, point))
+        XCTAssertEqual(try color("themed"), LoomTheme.dark.colors["red"])
+        view.theme = .light
+        XCTAssertEqual(try color("themed"), LoomTheme.light.colors["red"])
+        view.mouseUp(with: try event(.leftMouseUp, view, point))
+        XCTAssertEqual(try color("themed"), LoomTheme.light.colors["accent"])
+        XCTAssertEqual(int(view, "taps"), 1)
+
+        view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 130, y: 18)))
+        let literal = LoomTheme.rgb(0x008844)
+        XCTAssertEqual(try color("literal"), literal)
+        view.theme = .dark
+        XCTAssertEqual(try color("literal"), literal)
+        XCTAssertEqual(try color("themed"), LoomTheme.rgb(0x663399))
+        XCTAssertEqual(try color("pressOnly"), LoomTheme.dark.colors["surface"])
+
+        let pressOnlyPoint = CGPoint(x: 220, y: 18)
+        view.mouseMoved(with: try event(.mouseMoved, view, pressOnlyPoint))
+        view.mouseDown(with: try event(.leftMouseDown, view, pressOnlyPoint))
+        XCTAssertEqual(try color("pressOnly"), LoomTheme.dark.colors["green"])
+        view.theme = .light
+        XCTAssertEqual(try color("pressOnly"), LoomTheme.light.colors["green"])
+        view.mouseUp(with: try event(.leftMouseUp, view, pressOnlyPoint))
+        XCTAssertEqual(try color("pressOnly"), LoomTheme.light.colors["surface"])
+    }
+
     func testHoldAndMenuStartWhereTheViewIsDrawn() throws {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
         let window = PointerWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
