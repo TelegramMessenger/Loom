@@ -57,15 +57,16 @@ public struct LoomCompletionItem: Equatable {
 
 private final class LoomDocumentSymbolCache {
     private let lock = NSLock()
-    private var entry: DocumentSymbols?
+    private var entry: (symbols: DocumentSymbols, tokens: CompletionTokenSnapshot)?
 
     func symbols(for source: String) -> DocumentSymbols {
         lock.lock()
         defer { lock.unlock() }
 
-        if let entry, entry.source.utf8.elementsEqual(source.utf8) { return entry }
-        let symbols = DocumentSymbols.scan(source)
-        entry = symbols
+        if let entry, entry.symbols.source.utf8.elementsEqual(source.utf8) { return entry.symbols }
+        let tokens = CompletionTokenSnapshot.scan(source, previousSource: entry?.symbols.source, previous: entry?.tokens)
+        let symbols = DocumentSymbols.scan(source, tokens: tokens.tokens)
+        entry = (symbols, tokens)
         return symbols
     }
 }
