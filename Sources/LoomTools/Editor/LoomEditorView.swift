@@ -2358,15 +2358,16 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         guard config.compilesSource else { return }
         let formatted = LoomFormatter.format(codeView.string)
         guard formatted != codeView.string else { return }
-        let ns = codeView.string as NSString
-        let caret = codeView.selectedRange().location
-        let lineIndex = ns.substring(to: min(caret, ns.length)).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
-        codeView.insertText(formatted, replacementRange: NSRange(location: 0, length: ns.length))
-        let lines = formatted.components(separatedBy: "\n")
-        var location = 0
-        for line in lines.prefix(min(lineIndex, lines.count)) { location += (line as NSString).length + 1 }
-        if lineIndex < lines.count { location += lines[lineIndex].prefix { $0 == " " }.count }
-        codeView.setSelectedRange(NSRange(location: min(location, (formatted as NSString).length), length: 0))
+        let line = codeView.lineIndex.line(forOffset: codeView.selectedRange().location)
+        codeView.insertText(formatted, replacementRange: NSRange(location: 0, length: (codeView.string as NSString).length))
+        let text = codeView.string as NSString
+        var location = codeView.lineIndex.offset(forLine: line)
+        if line > codeView.lineIndex.lineCount {
+            location = text.length
+        } else {
+            while location < text.length && text.character(at: location) == 32 { location += 1 }
+        }
+        codeView.setSelectedRange(NSRange(location: location, length: 0))
     }
 
     private func toggleLibraryBrowser() {

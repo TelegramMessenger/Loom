@@ -73,7 +73,7 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 - **Signature help.** While typing arguments, both the status bar and a floating signature popover highlight the active parameter (positional or labelled) with its type and summary.
 - **Hover docs & jump.** Hovering over any identifier in code opens a floating documentation popover showing the full entry (signature, kind, trust/permission, summary, parameters, return shape, example or prelude definition). ⌘-click or ⌥-click jumps to a document-local declaration (`state`, `component`, `func`, `type`, `enum`) or opens the symbol's entry in the Library Browser.
 - **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (automatically adding `import <lib>` when needed).
-- **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
+- **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats and returns the caret to the indentation on the same line in LF and CRLF documents, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
 
 The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other lines use a full highlight.
 
