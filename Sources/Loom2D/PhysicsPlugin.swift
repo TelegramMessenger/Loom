@@ -1532,20 +1532,30 @@ extension LoomPhysicsPlugin {
 
     var drivesKeys: Bool { game.controllers.contains { $0.keys } }
 
+    var containerOnScreen: Bool {
+        guard let view, let c = container, let root = view.runtime.root else { return false }
+        return isAttached(c, root)
+    }
+
     public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+        guard containerOnScreen else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
         let driving = drivesKeys
         guard handlers.contains("key") || handlers.contains("keyUp") || driving else { return false }
-        if event.isARepeat { return handlers.contains("key") || driving }
-        keysDown.insert(event.keyCode)
+        if event.isARepeat { return keysDown.contains(event.keyCode) }
         if driving {
+            keysDown.insert(event.keyCode)
             game.heldKeys.insert(LoomPhysicsPlugin.keyName(event))
             startIfNeeded()
         }
-        guard handlers.contains("key") else { return driving }
-        _ = view.handle("key", [.string(LoomPhysicsPlugin.keyName(event)), .bool(true)])
+        guard handlers.contains("key") else {
+            if !driving, handlers.contains("keyUp") { keysDown.insert(event.keyCode) }
+            return driving
+        }
+        let taken = view.handleTaking("key", [.string(LoomPhysicsPlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys)
+        if taken { keysDown.insert(event.keyCode) }
         startIfNeeded()
-        return true
+        return taken || driving
     }
 
     public func keyUp(_ view: LoomView, event: NSEvent) -> Bool {

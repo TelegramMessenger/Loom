@@ -804,13 +804,20 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+        guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
         guard handlers.contains("key") else { return false }
-        if event.isARepeat { return true }
+        if event.isARepeat { return keysDown.contains(event.keyCode) }
+        guard view.handleTaking("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys) else { return false }
         keysDown.insert(event.keyCode)
-        _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)])
         schedule()
         return true
+    }
+
+    static func contains(_ root: Element, _ e: Element) -> Bool {
+        var p: Element? = e
+        while let x = p, x !== root { p = x.parent }
+        return p != nil
     }
 
     public func keyUp(_ view: LoomView, event: NSEvent) -> Bool {
