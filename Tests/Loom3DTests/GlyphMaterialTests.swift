@@ -1,0 +1,170 @@
+import AppKit
+import Metal
+import simd
+import XCTest
+@testable import Loom3D
+import LoomCompiler
+import LoomCore
+import LoomUI
+
+final class GlyphMaterialTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        Loom3D.install()
+    }
+
+    func testCompilerChecksGlyphMaterialsAndGrass() throws {
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: \"stone\", scale: 2, fill: 0.1, grain: 0.4)) }.frame(height: 100)"))
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: .foliage)) }.frame(height: 100)"))
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: \"#o+ \")) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: \"ж\")) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", scale: 0)) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", glow: 1)) }.frame(height: 100)"))
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { GlyphGrass(area: [10, 10], density: 12, glyphs: \"/|\", holes: [[0, 0, 2]], paths: [[-5, 0, 5, 0, 1]]).position([0, 0.1, 0]) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { GlyphGrass(area: [10, 10], density: 1000) }.frame(height: 100)"))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { GlyphGrass(area: [10, 10], wind: 2) }.frame(height: 100)"))
+    }
+
+    func testGlyphMaterialsShareOneTableEntryPerDistinctLook() throws {
+        let doc = try LoomCompiler.compile("""
+        Scene3D(background: "#000") {
+            Mesh(.box).material(.glyphs("#a08060", alphabet: "stone"))
+            Mesh(.sphere).position([2, 0, 0]).material(.glyphs("#405060", alphabet: "stone"))
+            Mesh(.box).position([4, 0, 0]).material(.glyphs("#a08060", alphabet: "wood", scale: 2))
+            Mesh(.box).position([6, 0, 0]).color("#ffffff")
+        }.frame(width: 200, height: 100)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        view.startSources()
+        view.updateNow()
+        let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene
+        scene.rebuildBatches()
+        XCTAssertEqual(scene.glyphTable.count, 2, "a colour change keeps the glyph entry")
+        let indices = scene.nodes.filter { $0.kind == .mesh }.map(\.glyphIndex)
+        XCTAssertEqual(indices, [0, 0, 1, -1])
+        let wood = GlyphMaterial3D(LoomRecord(["alphabet": .string("wood"), "scale": .double(2)]))
+        XCTAssertEqual(wood.cell.x, GlyphMaterial3D.baseCell.x * 2, accuracy: 1e-6)
+        XCTAssertEqual(wood.cell.y, GlyphMaterial3D.baseCell.y * 2, accuracy: 1e-6)
+        let custom = GlyphMaterial3D(LoomRecord(["alphabet": .string("ab\u{1F600}c"), "fill": .double(3)]))
+        XCTAssertEqual(custom.glyphs, Array("abc".utf8))
+        XCTAssertEqual(custom.fill, 1)
+    }
+
+    func testGrassKeepsHolesAndPathsClearAndStaysWithinItsBudget() {
+        let spec = Value.record([
+            "area": .list([.double(20), .double(20)]), "density": .double(16), "patches": .double(0),
+            "holes": .list([.list([.double(4), .double(4), .double(2)])]),
+            "paths": .list([.list([.double(-10), .double(-5), .double(10), .double(-5), .double(2)])]),
+        ])
+        let grass = GlyphGrass3D(spec: spec, budget: 1_000_000)
+        XCTAssertGreaterThan(grass.cards.count, 20 * 20 * 16 * 8 / 10)
+        for card in grass.cards {
+            XCTAssertGreaterThan(simd_length(SIMD2(card.x - 4, card.z - 4)), 2 * 0.85 - 1e-4)
+            XCTAssertGreaterThan(abs(card.z + 5), 1 * 0.85 - 1e-4)
+            XCTAssertTrue([UInt32(47), 92, 124].contains(card.glyph & 255))
+        }
+        XCTAssertEqual(GlyphGrass3D(spec: spec, budget: 1_000_000).cards.map(\.x), grass.cards.map(\.x), "the same seed gives the same field")
+        XCTAssertEqual(GlyphGrass3D(spec: spec, budget: 500).cards.count, 500)
+        let patchy = GlyphGrass3D(spec: .record(["area": .list([.double(20), .double(20)]), "density": .double(16), "patches": .double(0.5)]), budget: 1_000_000)
+        XCTAssertLessThan(patchy.cards.count, grass.cards.count * 3 / 4)
+        XCTAssertGreaterThan(patchy.cards.count, grass.cards.count / 5)
+        XCTAssertEqual(GlyphGrass3D.cardBudget(.untrusted), 20_000)
+    }
+
+    func testGlyphResourcesAreBuiltOffTheMainThread() throws {
+        guard let metal = Metal3D.shared() else { throw XCTSkip("Metal unavailable") }
+        let deadline = Date().addingTimeInterval(10)
+        var resources = metal.glyphResources(wait: false)
+        while resources == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            resources = metal.glyphResources(wait: false)
+        }
+        let ready = try XCTUnwrap(resources)
+        XCTAssertEqual(ready.atlas.texture.arrayLength, GlyphAtlas3D.count)
+        XCTAssertGreaterThan(ready.atlas.texture.mipmapLevelCount, 4)
+        XCTAssertNotNil(ready.pipelines?.grass)
+        XCTAssertNotNil(ready.grassGBuffer)
+        XCTAssertFalse(metal.glyphsUnavailable)
+    }
+
+    static func box(at x: Double, material: String) -> String {
+        """
+        Scene3D(camera: .perspective(fov: 30, position: [\(x + 2.2), 2.4, 4.2], target: [\(x), 0.6, 0]), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 0.5)
+            Light(.directional, intensity: 0.9, direction: [-0.4, -1, -0.6], shadow: false)
+            Mesh(.box).size([1.6, 1.2, 1.6]).position([\(x), 0.6, 0]).material(\(material))
+        }.frame(width: 240, height: 180)
+        """
+    }
+
+    func testGlyphMaterialDrawsDarkCellsWithBrightStrokesFixedToTheObject() throws {
+        guard let lambert = try Ascii3DTests.render(Self.box(at: 0, material: ".lambert(\"#d0b080\")"), size: CGSize(width: 240, height: 180)),
+              let glyphs = try Ascii3DTests.render(Self.box(at: 0, material: ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3)"), size: CGSize(width: 240, height: 180)),
+              let moved = try Ascii3DTests.render(Self.box(at: 7.3, material: ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3)"), size: CGSize(width: 240, height: 180)) else {
+            throw XCTSkip("Metal unavailable")
+        }
+        func luma(_ p: [UInt8], _ i: Int) -> Int { Int(p[i * 4]) + Int(p[i * 4 + 1]) + Int(p[i * 4 + 2]) }
+        let count = lambert.width * lambert.height
+        var covered = 0, lambertSum = 0, glyphSum = 0, bright = 0, dark = 0, differing = 0
+        for i in 0..<count where luma(lambert.pixels, i) > 30 {
+            covered += 1
+            lambertSum += luma(lambert.pixels, i)
+            let g = luma(glyphs.pixels, i)
+            glyphSum += g
+            if g > luma(lambert.pixels, i) * 11 / 10 { bright += 1 }
+            if g * 4 < luma(lambert.pixels, i) { dark += 1 }
+            if abs(g - luma(moved.pixels, i)) > 24 { differing += 1 }
+        }
+        XCTAssertGreaterThan(covered, count / 6)
+        XCTAssertLessThan(glyphSum, lambertSum * 3 / 4, "cells between strokes keep only the small fill")
+        XCTAssertGreaterThan(bright, covered / 40, "strokes are brighter than plain shading")
+        XCTAssertGreaterThan(dark, covered / 3)
+        XCTAssertLessThan(differing, covered / 50, "moving the box and the camera together keeps every glyph in place")
+    }
+
+    func testGrassAndGlyphTerrainDraw() throws {
+        let source = """
+        Scene3D(camera: .perspective(fov: 40, position: [0, 6, 9], target: [0, 0, 0]), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 0.6)
+            Light(.directional, intensity: 0.8, direction: [-0.3, -1, -0.4])
+            GlyphGrass(area: [14, 14], density: 30, colors: ["#30ff60"], height: 0.5, patches: 0, sway: 0, holes: [[0, 0, 3.5]])
+        }.frame(width: 240, height: 180)
+        """
+        guard let frame = try Ascii3DTests.render(source, size: CGSize(width: 240, height: 180)) else { throw XCTSkip("Metal unavailable") }
+        func green(_ x: Int, _ y: Int, _ r: Int) -> Int {
+            var n = 0
+            guard x >= r, y >= r, x + r <= frame.width, y + r <= frame.height else { XCTFail("\(x), \(y) is outside the frame"); return 0 }
+            for yy in (y - r)..<(y + r) {
+                for xx in (x - r)..<(x + r) {
+                    let i = (yy * frame.width + xx) * 4
+                    if Int(frame.pixels[i + 1]) > Int(frame.pixels[i + 2]) + 40 && frame.pixels[i + 1] > 60 { n += 1 }
+                }
+            }
+            return n
+        }
+        let centre = frame.plugin.viewProj * F4(0, 0, 0, 1)
+        let cx = Int((centre.x / centre.w + 1) / 2 * Float(frame.width)), cy = Int((1 - centre.y / centre.w) / 2 * Float(frame.height))
+        let near = frame.plugin.viewProj * F4(0, 0, -5.5, 1)
+        let nx = Int((near.x / near.w + 1) / 2 * Float(frame.width)), ny = Int((1 - near.y / near.w) / 2 * Float(frame.height))
+        XCTAssertGreaterThan(green(nx, ny, 20), 120, "the field is drawn")
+        XCTAssertLessThan(green(cx, cy + 10, 12), 10, "the hole stays clear")
+        XCTAssertEqual(frame.plugin.scene.swayingGrass, false)
+        let terrain = """
+        Scene3D(camera: .perspective(fov: 40, position: [0, 9, 12], target: [0, 0, 0]), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 0.5)
+            Light(.directional, intensity: 0.9, direction: [-0.3, -1, -0.4])
+            Terrain(size: [16, 16], cell: 1, height: .noise(seed: 3, amplitude: 1.5, scale: 6, octaves: 2)).material(.glyphs("#c0a070", alphabet: "soil", scale: 2))
+        }.frame(width: 240, height: 180)
+        """
+        guard let ground = try Ascii3DTests.render(terrain, size: CGSize(width: 240, height: 180)) else { throw XCTSkip("Metal unavailable") }
+        var lit = 0, ink = 0
+        for i in 0..<(ground.width * ground.height) {
+            let l = Int(ground.pixels[i * 4]) + Int(ground.pixels[i * 4 + 1]) + Int(ground.pixels[i * 4 + 2])
+            if l > 12 { lit += 1 }
+            if l > 200 { ink += 1 }
+        }
+        XCTAssertGreaterThan(lit, ground.width * ground.height / 4)
+        XCTAssertGreaterThan(ink, lit / 60, "terrain shows glyph strokes")
+        XCTAssertLessThan(ink, lit / 2)
+    }
+}

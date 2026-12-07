@@ -3,7 +3,7 @@ import LoomCore
 
 extension LoomDocs {
     public static let referencePages = ["state", "language", "layout", "lists", "overlays", "input", "accessibility", "controls", "views", "text", "theme", "surface", "animation", "stdlib"]
-    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting", "hosting-surfaces"]
+    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "glyphs3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting", "hosting-surfaces"]
 
     public static var languageReference: String {
         referencePages.compactMap { page($0) }.joined(separator: "\n\n")
@@ -103,7 +103,7 @@ extension LoomDocs {
         return clip(found.map { "\($0.topic) topic\n\n\($0.text)" }.joined(separator: "\n\n"), limit)
     }
 
-    static let secondaryPages: Set<String> = ["recipes", "screen-recipes", "agents", "shaders", "specialised", "physics", "scene3d", "game", "audio"]
+    static let secondaryPages: Set<String> = ["recipes", "screen-recipes", "agents", "shaders", "specialised", "physics", "scene3d", "glyphs3d", "game", "audio"]
 
     static func words(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)

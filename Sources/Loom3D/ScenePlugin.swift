@@ -424,7 +424,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -640,6 +640,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         for i in 0..<6 { planes[i] = p[i] }
         uniforms.viewProj = viewProj
         uniforms.camPos = F4(position, 1)
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), 0, 0, 0)
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
         var hasAmbient = false
@@ -753,6 +754,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
             frame?.fineLevel = level
         }
         if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes) { stats.draws += 1 }
+        if r.glyphsPending, stopFrames == nil, snapshot == nil {
+            needsDraw = true
+            schedule()
+        }
         let s = r.stats
         stats.nodes = scene.nodes.count
         stats.drawCalls = s.drawCalls

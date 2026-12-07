@@ -86,7 +86,7 @@ public enum MeshLibrary {
 }
 
 public final class Node3D {
-    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain }
+    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass }
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
@@ -111,6 +111,9 @@ public final class Node3D {
     var needsJointWorld = false
     var color: UInt32 = 0xFFFF_FFFF
     var material: UInt8 = 1
+    var glyph: GlyphMaterial3D?
+    var glyphIndex = -1
+    var grass: GlyphGrass3D?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
     var size = F3(1, 1, 1)
@@ -212,6 +215,7 @@ struct BatchKey: Hashable {
 
 struct Batch {
     let mesh: MeshEntry
+    var material: UInt8 = 1
     var mainCount = 0
     var shadowDirty = false
     var count = 0
@@ -248,6 +252,8 @@ public final class Scene3DModel {
     public internal(set) var hasTerrainWork = false
     var nextTerrainMesh = 0
     var batchesDirty = true
+    var glyphTable: [GlyphGPU] = []
+    var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
     var structureDirty = true
@@ -467,7 +473,7 @@ public final class Scene3DModel {
             return
         }
         let oldPos = n.pos, oldRot = n.rot, oldScl = n.scl, oldSize = n.size
-        let oldMesh = n.mesh, oldMaterial = n.material
+        let oldMesh = n.mesh, oldMaterial = n.material, oldGlyph = n.glyph
         let oldAttachJoint = n.attachJoint, oldAttachTarget = n.attachTargetId
         if n.terrain != nil && r["kind"]?.asString != "terrain" {
             n.terrain = nil
@@ -537,6 +543,17 @@ public final class Scene3DModel {
             if partName != n.partName || assetChanged {
                 n.partName = partName
                 resolvePart(n)
+            }
+        case "grass":
+            n.kind = .grass
+            n.mesh = nil
+            n.modelAsset = nil
+            n.animPlayer = nil
+            n.modelName = ""
+            let grassSpec = r["grass"] ?? .null
+            if n.grass?.spec != grassSpec {
+                n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust))
+                batchesDirty = true
             }
         case "light":
             n.kind = .light
@@ -609,13 +626,15 @@ public final class Scene3DModel {
         n.hasColorOverride = r["color"] != nil
         n.color = Scene3DModel.color(r["color"], 0xFFFF_FFFF)
         n.material = 1
+        n.glyph = nil
         n.roughness = 128
         n.metalness = 0
         n.hasMaterialOverride = r["material"] != nil
         if let m = r["material"] {
             if case let .record(mr) = m {
                 let kind = mr["case"]?.asString ?? "lambert"
-                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : 1)
+                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : (kind == "glyphs" ? 3 : 1))
+                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr) : nil
                 if let c = mr["_0"] ?? mr["color"] {
                     n.color = Scene3DModel.color(c, n.color)
                     n.hasColorOverride = true
@@ -623,7 +642,8 @@ public final class Scene3DModel {
                 n.roughness = UInt8(max(0, min(1, Scene3DModel.float(mr["roughness"], 0.5))) * 255)
                 n.metalness = UInt8(max(0, min(1, Scene3DModel.float(mr["metalness"], 0))) * 255)
             } else if let s = m.asString {
-                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : 1)
+                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : (s == "glyphs" ? 3 : 1))
+                n.glyph = s == "glyphs" ? GlyphMaterial3D(nil) : nil
             }
         }
         if let mv = r["move"] {
@@ -709,7 +729,8 @@ public final class Scene3DModel {
             if !initial && (pos != oldPos || rot != oldRot) { n.poseDirty = true; bodiesChanged = true }
             if !initial && (scl != oldScl || n.size != oldSize) { n.bodyDirty = true; bodiesChanged = true }
         }
-        if oldMesh !== n.mesh || oldMaterial != n.material { batchesDirty = true }
+        if oldMesh !== n.mesh || oldMaterial != n.material || oldGlyph != n.glyph { batchesDirty = true }
+        if n.kind != .grass { n.grass = nil }
     }
 
     func sync(_ root: Element) -> Bool {
@@ -857,7 +878,21 @@ public final class Scene3DModel {
     func rebuildBatches() {
         batches.removeAll(keepingCapacity: true)
         batchIndex.removeAll(keepingCapacity: true)
+        glyphTable.removeAll(keepingCapacity: true)
+        swayingGrass = false
+        var glyphSlots: [GlyphMaterial3D: Int] = [:]
         for n in nodes {
+            n.glyphIndex = -1
+            if let g = n.glyph, n.material == 3 {
+                if let slot = glyphSlots[g] {
+                    n.glyphIndex = slot
+                } else if glyphTable.count < GlyphMaterial3D.maxPerScene {
+                    n.glyphIndex = glyphTable.count
+                    glyphSlots[g] = glyphTable.count
+                    glyphTable.append(g.gpu)
+                }
+            }
+            if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material)
@@ -866,7 +901,7 @@ public final class Scene3DModel {
             } else {
                 n.batch = batches.count
                 batchIndex[key] = batches.count
-                batches.append(Batch(mesh: drawMesh))
+                batches.append(Batch(mesh: drawMesh, material: n.material))
             }
         }
         batchesDirty = false
@@ -1020,6 +1055,10 @@ public final class Scene3DModel {
                     if n.needsJointWorld { n.ensurePoseEvaluated() }
                 } else if n.kind == .terrain, !hasCrossAttachments {
                     n.terrain?.updateBounds(of: n)
+                } else if n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
+                    n.instance = n.world
+                    (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
+                    n.hasBounds = true
                 }
             }
             if hasCrossAttachments {

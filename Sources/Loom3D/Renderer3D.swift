@@ -80,6 +80,7 @@ struct Uniforms3D {
     var fog = F4(0, 0, 0, 0)
     var pointPos: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var pointColor: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
+    var clock = F4.zero
 }
 
 public struct Frame3DStats {
@@ -91,6 +92,19 @@ public struct Frame3DStats {
     public var gpuMs: Double = 0
     public var drawableBytes = 0
     public var drawableWaitMs: Double = 0
+}
+
+struct GlyphResources {
+    let atlas: GlyphAtlas3D
+    let pipelines: GlyphPipelineSet?
+    let grassGBuffer: MTLRenderPipelineState?
+}
+
+struct GlyphPipelineSet {
+    let main: MTLRenderPipelineState
+    let model: MTLRenderPipelineState?
+    let terrain: MTLRenderPipelineState?
+    let grass: MTLRenderPipelineState?
 }
 
 struct ScenePipelineSet {
@@ -245,6 +259,59 @@ final class Metal3D {
         return ScenePipelineSet(main: main, terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentG"),
                                 panel: make("loom3dPanelVertex", "loom3dPanelFragmentG", blend: true), model: make("loom3dModelVertex", "loom3dModelFragmentG"))
     }()
+    private let glyphLock = NSLock()
+    private var glyphBuilt: GlyphResources?
+    private var glyphBuilding = false
+    private var glyphFailed = false
+    var glyphsUnavailable: Bool { glyphLock.withLock { glyphFailed } }
+
+    func glyphResources(wait: Bool) -> GlyphResources? {
+        if let ready = glyphLock.withLock({ glyphBuilt }) { return ready }
+        if wait {
+            let built = makeGlyphResources()
+            return glyphLock.withLock {
+                if glyphBuilt == nil { glyphBuilt = built }
+                if built == nil { glyphFailed = true }
+                return glyphBuilt
+            }
+        }
+        let starts = glyphLock.withLock { () -> Bool in
+            guard !glyphBuilding, !glyphFailed else { return false }
+            glyphBuilding = true
+            return true
+        }
+        if starts {
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let built = makeGlyphResources()
+                glyphLock.withLock {
+                    if glyphBuilt == nil { glyphBuilt = built }
+                    if built == nil { glyphFailed = true }
+                    glyphBuilding = false
+                }
+            }
+        }
+        return nil
+    }
+
+    private func makeGlyphResources() -> GlyphResources? {
+        guard let atlas = GlyphAtlas3D(device: device) else { return nil }
+        func make(_ vertex: String, _ fragment: String, gbuffer: Bool = false) -> MTLRenderPipelineState? {
+            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = v
+            d.fragmentFunction = f
+            d.colorAttachments[0].pixelFormat = .bgra8Unorm
+            if gbuffer { d.colorAttachments[1].pixelFormat = .rgba8Unorm } else { d.rasterSampleCount = Metal3D.sampleCount }
+            d.depthAttachmentPixelFormat = .depth32Float
+            return try? device.makeRenderPipelineState(descriptor: d)
+        }
+        let pipelines = make("loom3dVertexGlyph", "loom3dFragmentGlyph").map {
+            GlyphPipelineSet(main: $0, model: make("loom3dModelVertexGlyph", "loom3dModelFragmentGlyph"),
+                             terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentGlyph"), grass: make("loom3dGrassVertex", "loom3dGrassFragment"))
+        }
+        if pipelines == nil { NSLog("Loom3D: the glyph material shaders don't compile, so glyph materials draw as lambert") }
+        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true))
+    }
     lazy var linearSampler: MTLSamplerState? = {
         let d = MTLSamplerDescriptor()
         d.minFilter = .linear
@@ -391,7 +458,7 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4];
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock;
     };
     struct VO { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; };
 
@@ -561,6 +628,124 @@ final class Metal3D {
         return o;
     }
 
+    struct GlyphMat { float4 cellFillGrain; float4 countSparseInk; uint4 codes; };
+    constant float2 loom3dGlyphSlot = float2(40.0, 64.0);
+
+    static uint loom3dHash2(int2 c) {
+        uint h = uint(c.x) * 0x8da6b343u + uint(c.y) * 0xd8163841u;
+        h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+        return h;
+    }
+
+    static float loom3dGlyphInk(texture2d_array<float> atlas, sampler gs, float2 uv, uint code, float2 dx, float2 dy) {
+        if (code <= 32u || code >= 127u) { return 0.0; }
+        float a = atlas.sample(gs, uv, code - 33u, gradient2d(dx, dy)).r;
+        float texels = max(length(dx * loom3dGlyphSlot), length(dy * loom3dGlyphSlot));
+        float sharp = saturate((a - 0.45) * 1.6 / clamp(texels, 0.04, 1.0) + 0.5);
+        return mix(sharp, saturate(a * 1.25), saturate(texels - 1.5));
+    }
+
+    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs) {
+        float3 an = abs(ln);
+        float2 plane;
+        if (an.y >= an.x && an.y >= an.z) {
+            plane = float2(lp.x, ln.y >= 0.0 ? lp.z : -lp.z);
+        } else if (an.x >= an.z) {
+            plane = float2(ln.x >= 0.0 ? -lp.z : lp.z, -lp.y);
+        } else {
+            plane = float2(ln.z >= 0.0 ? lp.x : -lp.x, -lp.y);
+        }
+        float2 q = plane / max(g.cellFillGrain.xy, float2(1e-3));
+        float2 dx = dfdx(q), dy = dfdy(q);
+        float2 cell = floor(q);
+        uint h = loom3dHash2(int2(cell));
+        uint count = clamp(uint(g.countSparseInk.x), 1u, 16u);
+        uint k = min(((h & 0xffffu) * count) >> 16, count - 1u);
+        uint code = (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
+        float ink = float((h >> 16) & 255u) / 255.0 < g.countSparseInk.y ? 0.0 : loom3dGlyphInk(atlas, gs, q - cell, code, dx, dy);
+        float grain = 1.0 + (float(h >> 24) / 255.0 - 0.5) * g.cellFillGrain.w;
+        return base * grain * mix(g.cellFillGrain.z, g.countSparseInk.z, ink);
+    }
+
+    struct VOG { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float3 local; float3 localNormal; float2 uv; };
+
+    static VO loom3dFromGlyph(VOG in) {
+        VO v;
+        v.position = in.position; v.world = in.world; v.normal = in.normal; v.color = in.color; v.lightPos = in.lightPos; v.params = in.params;
+        return v;
+    }
+
+    static float3 loom3dInstanceScale(Inst i) {
+        return float3(length(i.m[0].xyz), length(i.m[1].xyz), length(i.m[2].xyz));
+    }
+
+    vertex VOG loom3dVertexGlyph(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device V *original [[buffer(3)]]) {
+        Inst i = inst[iid];
+        V v = sceneVertex(verts, original, i, vid);
+        VO b = loom3dMake(v, i, u);
+        VOG o;
+        o.position = b.position; o.world = b.world; o.normal = b.normal; o.color = b.color; o.lightPos = b.lightPos; o.params = b.params;
+        o.local = float3(v.p) * loom3dInstanceScale(i);
+        o.localNormal = float3(v.n.xyz) / 127.0;
+        o.uv = float2(0.0);
+        return o;
+    }
+
+    fragment float4 loom3dFragmentGlyph(VOG in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]],
+            constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        float3 base = in.color.rgb;
+        if ((in.params & 3u) == 3u) { base = loom3dGlyphAlbedo(base, in.local, in.localNormal, glyphs[(in.params >> 8) & 63u], atlas, gs); }
+        return float4(loom3dShade(loom3dFromGlyph(in), base, in.color.a, u, shadowMap, ss), 1.0);
+    }
+
+    struct Card { float x, y, z, height; uint color; uint glyph; };
+    struct GO { float4 position [[position]]; float3 world; float4 color; float4 lightPos; float2 uv; uint glyph [[flat]]; uint params [[flat]]; };
+
+    vertex GO loom3dGrassVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device Card *cards [[buffer(0)]], constant Inst &i [[buffer(1)]], constant U &u [[buffer(2)]]) {
+        Card c = cards[iid];
+        uint corner = vid % 6u;
+        float2 k = float2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : 0.0, corner == 2u || corner == 4u || corner == 5u ? 1.0 : 0.0);
+        float3 root = (i.m * float4(c.x, c.y, c.z, 1.0)).xyz;
+        float scale = length(i.m[1].xyz);
+        float h = c.height * scale;
+        float3 toCamera = u.camPos.xyz - root;
+        float3 viewDir = length(toCamera) > 1e-4 ? normalize(toCamera) : float3(0.0, 0.0, 1.0);
+        float3 right = cross(float3(0.0, 1.0, 0.0), viewDir);
+        right = length(right) > 1e-3 ? normalize(right) : float3(1.0, 0.0, 0.0);
+        float3 up = normalize(cross(viewDir, right));
+        float phase = float(c.glyph >> 24) / 255.0 * 6.2831;
+        float sway = sin(u.clock.x * 1.05 + root.x * 0.7 + root.z * 0.4 + phase) * k.y * h * 0.12 * as_type<float>(i.boneOffset);
+        float3 world = root + right * ((k.x - 0.5) * h * 0.625 + sway) + up * (k.y * h);
+        GO o;
+        o.position = u.viewProj * float4(world, 1.0);
+        o.world = world;
+        o.color = unpack_unorm4x8_to_float(c.color) * unpack_unorm4x8_to_float(i.color);
+        o.lightPos = u.lightViewProj * float4(world, 1.0);
+        o.uv = float2(k.x, 1.0 - k.y);
+        o.glyph = c.glyph & 255u;
+        o.params = i.params;
+        return o;
+    }
+
+    static float4 loom3dGrassColor(GO in, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d_array<float> atlas, sampler gs) {
+        float ink = loom3dGlyphInk(atlas, gs, in.uv, in.glyph, dfdx(in.uv), dfdy(in.uv));
+        if (ink < 0.4) { discard_fragment(); }
+        VO v;
+        v.position = in.position; v.world = in.world; v.normal = float3(0.0, 1.0, 0.0); v.color = in.color; v.lightPos = in.lightPos; v.params = in.params;
+        return float4(loom3dShade(v, in.color.rgb * (0.7 + (1.0 - in.uv.y) * 0.4), 1.0, u, shadowMap, ss), 1.0);
+    }
+
+    fragment float4 loom3dGrassFragment(GO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        return loom3dGrassColor(in, u, shadowMap, ss, atlas, gs);
+    }
+
+    fragment GOut loom3dGrassFragmentG(GO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        GOut o;
+        o.color = loom3dGrassColor(in, u, shadowMap, ss, atlas, gs);
+        o.g = loom3dGBuffer(in.world, float3(0.0, 1.0, 0.0), in.params, u);
+        return o;
+    }
+
     #ifdef TERRAIN_BARYCENTRICS
     struct TerrainOut {
         float4 position [[position]];
@@ -575,7 +760,7 @@ final class Metal3D {
         return o;
     }
 
-    static float4 loom3dTerrainColor(TerrainOut in, uint primitive, float3 weight, constant U &u, const device V *verts, const device Inst *instances, depth2d<float> shadowMap, sampler ss, thread VO &v) {
+    static float4 loom3dTerrainSurface(TerrainOut in, uint primitive, float3 weight, constant U &u, const device V *verts, const device Inst *instances, thread VO &v, thread float3 &local, thread float3 &localNormal) {
         Inst i = instances[in.instance];
         uint x = (primitive / 512) * 8 + (primitive % 16) / 2, z = primitive / 16 % 32;
         uint base = z * 33 + x;
@@ -602,7 +787,27 @@ final class Metal3D {
         }
         v.lightPos = u.lightViewProj * float4(v.world, 1);
         v.params = i.params;
-        return float4(loom3dShade(v, vc.rgb * unpack_unorm4x8_to_float(i.color).rgb, vc.a, u, shadowMap, ss), 1);
+        local = p * sqrt(s2);
+        localNormal = n;
+        return float4(vc.rgb * unpack_unorm4x8_to_float(i.color).rgb, vc.a);
+    }
+
+    static float4 loom3dTerrainColor(TerrainOut in, uint primitive, float3 weight, constant U &u, const device V *verts, const device Inst *instances, depth2d<float> shadowMap, sampler ss, thread VO &v) {
+        float3 local, localNormal;
+        float4 base = loom3dTerrainSurface(in, primitive, weight, u, verts, instances, v, local, localNormal);
+        return float4(loom3dShade(v, base.rgb, base.a, u, shadowMap, ss), 1);
+    }
+
+    fragment float4 loom3dTerrainFragmentGlyph(TerrainOut in [[stage_in]], uint primitive [[primitive_id]],
+            float3 weight [[barycentric_coord]],
+            constant U &u [[buffer(0)]], const device V *verts [[buffer(1)]], const device Inst *instances [[buffer(2)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]],
+            constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        VO v;
+        float3 local, localNormal;
+        float4 base = loom3dTerrainSurface(in, primitive, weight, u, verts, instances, v, local, localNormal);
+        float3 albedo = base.rgb;
+        if ((v.params & 3u) == 3u) { albedo = loom3dGlyphAlbedo(albedo, local, localNormal, glyphs[(v.params >> 8) & 63u], atlas, gs); }
+        return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
     }
 
     fragment float4 loom3dTerrainFragment(TerrainOut in [[stage_in]], uint primitive [[primitive_id]],
@@ -664,9 +869,7 @@ final class Metal3D {
              + bones[i.boneOffset + min(uint(v.joints.w), maxJ)] * v.weights.w;
     }
 
-    vertex PO loom3dModelVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
-        ModelV v = verts[vid];
-        Inst i = inst[iid];
+    static PO loom3dModelMake(ModelV v, Inst i, constant U &u, const device float4x4 *bones) {
         float3 lp = v.posU.xyz;
         float3 ln = v.normV.xyz;
         if (i.boneCount > 0u) {
@@ -686,6 +889,31 @@ final class Metal3D {
         o.params = i.params;
         o.uv = float2(v.posU.w, 1.0 - v.normV.w);
         return o;
+    }
+
+    vertex PO loom3dModelVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
+        return loom3dModelMake(verts[vid], inst[iid], u, bones);
+    }
+
+    vertex VOG loom3dModelVertexGlyph(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
+        ModelV v = verts[vid];
+        Inst i = inst[iid];
+        PO p = loom3dModelMake(v, i, u, bones);
+        VOG o;
+        o.position = p.position; o.world = p.world; o.normal = p.normal; o.color = p.color; o.lightPos = p.lightPos; o.params = p.params; o.uv = p.uv;
+        o.local = v.posU.xyz * loom3dInstanceScale(i);
+        o.localNormal = v.normV.xyz;
+        return o;
+    }
+
+    fragment float4 loom3dModelFragmentGlyph(VOG in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]],
+            constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        float3 base = in.color.rgb;
+        if ((in.params & 16u) != 0u) { base *= albedo.sample(ms, in.uv).rgb; }
+        if ((in.params & 3u) == 3u) { base = loom3dGlyphAlbedo(base, in.local, in.localNormal, glyphs[(in.params >> 8) & 63u], atlas, gs); }
+        VO v = loom3dFromGlyph(in);
+        v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
+        return float4(loom3dShade(v, base, 1.0, u, shadowMap, ss), 1.0);
     }
 
     vertex float4 loom3dModelShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
@@ -775,6 +1003,14 @@ final class SceneRenderer {
         return asciiSets.bits(F4(n.asciiExposure, n.asciiFill, n.asciiEdges ? 0 : 1, n.asciiDetail), tint: n.asciiTint)
     }
     private var visiblePrimitives: [Node3D] = []
+    private var visibleGrass: [Node3D] = []
+    private(set) var glyphsPending = false
+    private var glyphUpload = [GlyphGPU](repeating: GlyphGPU(), count: GlyphMaterial3D.maxPerScene)
+
+    static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8) -> UInt32 {
+        if material == 3 { return n.glyphIndex >= 0 ? 3 | UInt32(n.glyphIndex) << 8 : 1 | 128 << 8 }
+        return UInt32(material) | UInt32(roughness) << 8 | UInt32(metalness) << 16
+    }
     private var shadowFringe: [Node3D] = []
     private var visibleModels: [(node: Node3D, assetDraw: Int, instance: Int)] = []
     private var modelBatches: [ModelBatch] = []
@@ -918,6 +1154,7 @@ final class SceneRenderer {
         }
         if scene.batchesDirty { scene.rebuildBatches(); terrainShadows.invalidate() }
         visiblePrimitives.removeAll(keepingCapacity: true)
+        visibleGrass.removeAll(keepingCapacity: true)
         shadowFringe.removeAll(keepingCapacity: true)
         visibleModels.removeAll(keepingCapacity: true)
         modelBatches.removeAll(keepingCapacity: true)
@@ -928,6 +1165,8 @@ final class SceneRenderer {
         var fringeTriangles = 0
         var totalModelInstances = 0
         var totalBones = 0
+        var grassCards = 0
+        let grassBudget = GlyphGrass3D.cardBudget(scene.trust)
         let batchCount = scene.batches.count
         for b in 0..<batchCount {
             scene.batches[b].count = 0
@@ -1002,6 +1241,10 @@ final class SceneRenderer {
                     }
                     visibleModels.append((n, draw, modelAssetDraws[draw].count))
                     modelAssetDraws[draw].count += 1
+                } else if n.kind == .grass, let grass = n.grass {
+                    guard M3D.boxVisible(pp, n.lo, n.hi, margin: 0), grass.cards.count <= grassBudget - grassCards else { culled += 1; continue }
+                    grassCards += grass.cards.count
+                    visibleGrass.append(n)
                 }
             }
         }
@@ -1048,7 +1291,7 @@ final class SceneRenderer {
         func writeInstance(_ n: Node3D) {
             let k = scene.batches[n.batch].start + scene.batches[n.batch].count
             scene.batches[n.batch].count += 1
-            let params = UInt32(n.material) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.metalness) << 16 | UInt32(n.asciiStyle) << 28 | asciiBits(n)
+            let params = Self.surfaceParams(n, material: n.material, roughness: n.roughness, metalness: n.metalness) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n)
             let flags = n.meshFlags
             let identity: UInt32 = flags & 64 != 0 && simd_equal(n.instance, M3D.identity) ? 128 : 0
             out[k] = Instance3D(m: n.instance, color: n.color, params: params | flags | identity, boneOffset: n.meshOffset)
@@ -1060,6 +1303,7 @@ final class SceneRenderer {
         let boneOut = boneBuffer?.contents().bindMemory(to: M4.self, capacity: max(1, boneCapacity))
         var boneCursor: UInt32 = 0
         var placedModels = 0
+        var modelGlyphs = false
         for entry in visibleModels {
             let n = entry.node
             guard let asset = n.modelAsset else { continue }
@@ -1093,7 +1337,8 @@ final class SceneRenderer {
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
                 let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
-                let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16 | UInt32(n.asciiStyle) << 28 | asciiBits(n)
+                if matKind == 3 && n.glyphIndex >= 0 { modelGlyphs = true }
+                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
@@ -1186,7 +1431,20 @@ final class SceneRenderer {
             scenePass = pass
         }
         let mainPipeline = pipes?.main ?? metal.main
+        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty
+        let glyphResources = wantsGlyphs ? metal.glyphResources(wait: snapshot != nil) : nil
+        glyphsPending = wantsGlyphs && glyphResources == nil && !metal.glyphsUnavailable
+        let glyphSet = pipes == nil ? glyphResources?.pipelines : nil
+        let atlas = glyphResources?.atlas
         if let enc = commands.makeRenderCommandEncoder(descriptor: scenePass) {
+            if let atlas {
+                enc.setFragmentTexture(atlas.texture, index: 2)
+                enc.setFragmentSamplerState(atlas.sampler, index: 2)
+                if glyphSet != nil {
+                    for (k, g) in scene.glyphTable.prefix(glyphUpload.count).enumerated() { glyphUpload[k] = g }
+                    enc.setFragmentBytes(glyphUpload, length: glyphUpload.count * MemoryLayout<GlyphGPU>.stride, index: 3)
+                }
+            }
             if placed > 0 {
                 enc.setRenderPipelineState(mainPipeline)
                 enc.setDepthStencilState(metal.depthLess)
@@ -1198,13 +1456,16 @@ final class SceneRenderer {
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
                 let terrainPipeline = scene.terrains.isEmpty ? nil : pipes.map { $0.terrain } ?? metal.terrainMain
-                var drawingTerrain = false
+                var current: MTLRenderPipelineState = mainPipeline
                 for b in scene.batches where b.mainCount > 0 {
                     let needsTerrain = b.mesh.sharedTerrainIndices && b.mesh.terrainBase == nil && terrainPipeline != nil
-                    if needsTerrain != drawingTerrain {
-                        drawingTerrain = needsTerrain
-                        enc.setRenderPipelineState(drawingTerrain ? terrainPipeline! : mainPipeline)
+                    let glyphs = atlas != nil && b.material == 3 ? glyphSet : nil
+                    let wanted: MTLRenderPipelineState = needsTerrain ? (glyphs?.terrain ?? terrainPipeline!) : (glyphs?.main ?? mainPipeline)
+                    if wanted !== current {
+                        current = wanted
+                        enc.setRenderPipelineState(wanted)
                     }
+                    let drawingTerrain = needsTerrain
                     guard let g = metal.gpu(b.mesh) else { continue }
                     if let original = b.mesh.terrainBase { enc.setVertexBuffer(original.buffer, offset: 0, index: 3) }
                     if drawingTerrain {
@@ -1217,7 +1478,7 @@ final class SceneRenderer {
                     calls += 1
                 }
             }
-            if placedModels > 0, let mMain = pipes.map({ $0.model }) ?? metal.modelMain, let sampler = metal.repeatSampler {
+            if placedModels > 0, let mMain = (modelGlyphs && atlas != nil ? glyphSet?.model : nil) ?? pipes.map({ $0.model }) ?? metal.modelMain, let sampler = metal.repeatSampler {
                 enc.setRenderPipelineState(mMain)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setFrontFacing(.counterClockwise)
@@ -1236,6 +1497,23 @@ final class SceneRenderer {
                     let tex = b.texture.flatMap { metal.gpu($0) } ?? fallbackTex
                     enc.setFragmentTexture(tex, index: 1)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
+                    calls += 1
+                }
+            }
+            if !visibleGrass.isEmpty, atlas != nil, let grassPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
+                enc.setRenderPipelineState(grassPipeline)
+                enc.setDepthStencilState(metal.depthLess)
+                enc.setCullMode(.none)
+                enc.setVertexBuffer(buffer, offset: 0, index: 2)
+                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
+                enc.setFragmentTexture(shadowMap, index: 0)
+                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                for n in visibleGrass {
+                    guard let grass = n.grass, let cards = grass.gpu(metal.device) else { continue }
+                    var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern)
+                    enc.setVertexBuffer(cards, offset: 0, index: 0)
+                    enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: grass.cards.count)
                     calls += 1
                 }
             }
@@ -1276,7 +1554,7 @@ final class SceneRenderer {
         stats.drawCalls = calls
         stats.instances = placed + placedModels
         stats.culled = culled
-        stats.triangles = triangles - fringeTriangles
+        stats.triangles = triangles - fringeTriangles + grassCards * 2
         stats.gpuMs = lastGPUMs
         return true
     }
