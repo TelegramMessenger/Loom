@@ -5631,6 +5631,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             updateChartHover(p)
             if !renderer.scrolls.isEmpty { layerScrollMotion.hover(at: p) }
         }
+        for plugin in plugins { plugin.mouseMoved(self, at: p) }
     }
 
     public override func mouseEntered(with event: NSEvent) {
@@ -5644,6 +5645,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         updateHover(nil)
         updateChartHover(nil)
         layerScroll?.hover(at: nil)
+        for plugin in plugins { plugin.mouseMoved(self, at: nil) }
     }
 
     func applyChartRange(_ e: Element, _ range: ClosedRange<Double>, dragging: Bool = false) {

@@ -139,7 +139,8 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
   `.animation(duration:, curve: "linear")`, the named curves, `cubicBezier` and springs time it like in 2D. A new value mid-tween starts from where the node is; a linear leg that arrives as the last one ended continues at the same speed.
   `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no work in the document: its position at scene time `t` is `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
 - Handlers: `on tick(dt)` runs every frame while the scene is visible (at most 30 times per second in untrusted documents and 60 in user documents; `dt` in seconds); `on key(code, down)` as in Physics (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, letters; with one parameter only key downs);
-  `on tap3d(id, x, y, z)` for a click on a node (the id of the node or of its nearest ancestor with one, and the world point) or on the ground plane `y = 0` (`id` `""`). A click in the scene focuses it for keys.
+  `on tap3d(id, x, y, z)` for a click on a node (its id or its nearest ancestor's, and the world point) or on the ground `y = 0` (`id` `""`); clicks on interactive views above the scene go to them. A click focuses the scene for keys.
+  `on hover3d(id, x, y, z)` runs only when the node under the pointer changes (`""` off nodes, over views or on exit); `.hoverable(false)` skips a node.
 - Queries (`import g3d`, pure, for actions): `g3d.position(id)` is the world position at this frame; `g3d.hit(id, tag, margin?)` is the id of the first node with `.tag(tag)` whose world box overlaps the box of `id` (shrunk by `margin` in x and z, so a raft under a standing node still counts); `g3d.pick(x, y)` is the node under a point of the scene; `g3d.time()` is the scene clock.
 
 ### Panel3D
@@ -229,9 +230,9 @@ A terrain has collision when it carries `.body3d()` or `.body3d(.static)`; both 
 In a handler, `g3d.height(x, z, id)` returns the world surface elevation and `g3d.normal(x, z, id)` its geometric unit normal. Without an id they query the first admitted terrain. Both return `nil` outside it. `g3d.sculpt(id, x, z, radius, amount)` raises or lowers samples under a circular brush with smooth falloff.
 The scene keeps edits across position or material changes and clears them when the arguments inside `Terrain(...)` change.
 
-- On large procedural or authored grids the scene prepares the heights in the background before its first simulation tick. Surface queries return `nil` while those heights are pending. Once the terrain is ready its whole collider is active, even where visual chunks are still loading.
+- Large grids prepare their heights in the background before the first tick; surface queries return `nil` until then. A ready terrain's whole collider is active, even where chunks still load.
 - Queries and collision see a sculpt immediately; the affected visual chunks redraw over the following frames.
 - `tap3d` delivers the surface point. `g3d.pick(x, y)` returns the hit id, and `g3d.pick(x, y, true)` a record with `id`, `x`, `y` and `z`.
 
-Limits: untrusted, user and app documents allow up to 128, 256 and 512 cells per axis, with one extra grid sample per axis. The combined terrain cell budget per scene is the square of that side limit. Spacing and step are 0.01…100, elevations −1024…1024, amplitude 0…1024, noise scale 0.01…65536, the seed a signed 32-bit integer, octaves 1…8, and there are up to 16 colour stops.
+Limits: 128, 256 or 512 cells per axis (untrusted, user, app) plus one sample, and that side squared per scene. Spacing and step 0.01…100, elevations −1024…1024, amplitude 0…1024, noise scale 0.01…65536, a signed 32-bit seed, octaves 1…8, up to 16 colour stops.
 The compiler checks literal inputs; runtime values use the same bounds and finite defaults. Visible chunk triangles count against the scene's triangle budget.

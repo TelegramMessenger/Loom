@@ -71,6 +71,66 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1)
     }
 
+    func testHover3DRunsOnlyWhenTheHoveredNodeChanges() throws {
+        let doc = try LoomCompiler.compile("""
+        state seen = ""
+        on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+        ZStack(alignment: .topLeading) {
+            Scene3D(camera: .ortho(size: 8, position: [0, 10, 0.01], target: [0, 0, 0]), shadows: false) {
+                Mesh(.plane).size([20, 1, 20]).hoverable(false)
+                Mesh(.box).size([2, 1, 2]).position([-2, 0.5, 0]).id("a")
+                Mesh(.box).size([2, 1, 2]).position([2, 0.5, 0]).id("b")
+                Group { Mesh(.box).size([1, 1, 1]).position([0, 0.5, 3]).id("ghost") }.hoverable(false)
+            }.frame(width: 400, height: 300)
+            Button("Menu") { }.frame(width: 120, height: 60).offset(x: 10, y: 230)
+        }.frame(width: 400, height: 300)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        func screen(_ x: Float, _ z: Float) -> CGPoint {
+            let c = p.viewProj * F4(x, 0.5, z, 1)
+            return CGPoint(x: CGFloat((c.x / c.w + 1) / 2) * 400, y: CGFloat((1 - c.y / c.w) / 2) * 300)
+        }
+        func move(_ point: CGPoint?) {
+            if let point {
+                let event = NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+                view.mouseMoved(with: event)
+            } else {
+                let event = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+                view.mouseExited(with: event)
+            }
+            view.updateNow()
+        }
+        func seen() -> [String] {
+            let log = view.runtime.value(of: "seen")?.asString ?? ""
+            return log.split(separator: "]", omittingEmptySubsequences: true).map { String($0.dropFirst()) }
+        }
+        let a = screen(-2, 0), b = screen(2, 0)
+        move(a)
+        move(CGPoint(x: a.x + 3, y: a.y + 2))
+        move(CGPoint(x: a.x - 2, y: a.y + 1))
+        XCTAssertEqual(seen(), ["a"], "moving within one node updates the document once")
+        move(b)
+        XCTAssertEqual(seen(), ["a", "b"])
+        move(screen(-6, -3))
+        XCTAssertEqual(seen(), ["a", "b", ""], "a non-hoverable ground reads as nothing")
+        move(screen(0, 3))
+        XCTAssertEqual(seen(), ["a", "b", ""], "a node in a non-hoverable group stays silent")
+        move(a)
+        move(CGPoint(x: 70, y: 260))
+        XCTAssertEqual(seen(), ["a", "b", "", "a", ""], "a button above the scene hides what is behind it")
+        move(a)
+        move(nil)
+        XCTAssertEqual(seen(), ["a", "b", "", "a", "", "a", ""], "leaving the view clears the hover")
+    }
+
     static let walkingPanels = """
     state x = 0.0
     state bubble = false

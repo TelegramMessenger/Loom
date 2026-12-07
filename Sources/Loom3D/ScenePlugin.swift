@@ -127,6 +127,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var animationEventParameters = 1
     var ticking = false
     var asciiAnimating = false
+    var hoverPoint: CGPoint?
+    var hoveredId = ""
     var lastTick: Double = 0
     var slowFrames = 0
     var needsDraw = true
@@ -730,6 +732,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if !updated { scene.update() }
         updateCamera(dt: dt)
         if usesPanels { placePanels() }
+        if hoverPoint != nil, let view, handlers.contains("hover3d") { updateHover(view, deferred: true) }
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -858,6 +861,32 @@ public final class LoomScenePlugin: LoomViewPlugin {
         }
         schedule()
         return true
+    }
+
+    public func mouseMoved(_ view: LoomView, at point: CGPoint?) {
+        guard handlers.contains("hover3d") else { return }
+        hoverPoint = point
+        updateHover(view)
+    }
+
+    func hoverTarget(_ view: LoomView) -> (id: String, point: F3) {
+        guard let p = hoverPoint, let q = local(p, view) else { return ("", .zero) }
+        if usesPanels, panelTarget(view, at: p) != nil { return ("", .zero) }
+        if coveredByInteractiveElement(view, at: p) { return ("", .zero) }
+        guard let (o, d) = ray(q), let hit = scene.pick(origin: o, direction: d, hovering: true), !hit.id.isEmpty else { return ("", .zero) }
+        return hit
+    }
+
+    func updateHover(_ view: LoomView, deferred: Bool = false) {
+        let target = hoverTarget(view)
+        guard target.id != hoveredId else { return }
+        hoveredId = target.id
+        let args: [Value] = [.string(target.id), r3(target.point.x), r3(target.point.y), r3(target.point.z)]
+        if deferred {
+            DispatchQueue.main.async { [weak view] in _ = view?.handle("hover3d", args) }
+        } else {
+            _ = view.handle("hover3d", args)
+        }
     }
 
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {

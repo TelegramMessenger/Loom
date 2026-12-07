@@ -142,6 +142,7 @@ public final class Node3D {
     var asciiFill: Float = 0
     var asciiEdges = true
     var asciiDetail: Float = 1
+    var hoverable = true
     var asciiTint = F4.zero
     var tag: Int32 = -1
     public internal(set) var id = ""
@@ -668,6 +669,7 @@ public final class Scene3DModel {
         n.castShadow = r["castShadow"]?.isTruthy ?? true
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
+        n.hoverable = r["hoverable"]?.isTruthy ?? true
         let navmesh = r["navmesh"]?.isTruthy ?? false
         if n.navmesh != navmesh {
             n.navmesh = navmesh
@@ -1210,12 +1212,22 @@ public final class Scene3DModel {
         return ""
     }
 
-    public func pick(origin o: F3, direction d: F3) -> (id: String, point: F3)? {
+    func hoverable(_ n: Node3D) -> Bool {
+        var cursor: Node3D? = n
+        while let c = cursor {
+            if !c.hoverable { return false }
+            cursor = c.parent >= 0 && c.parent < nodes.count ? nodes[c.parent] : nil
+        }
+        return true
+    }
+
+    public func pick(origin o: F3, direction d: F3, hovering: Bool = false) -> (id: String, point: F3)? {
         guard abs(o.x) <= 1e9, abs(o.y) <= 1e9, abs(o.z) <= 1e9,
               abs(d.x) <= 1e6, abs(d.y) <= 1e6, abs(d.z) <= 1e6 else { return nil }
         var best: (Float, Node3D)?
         for n in nodes where n.hasBounds && (n.mesh != nil || n.modelAsset != nil) && n.shown {
             if n.parent >= 0, nodes[n.parent].kind == .terrain { continue }
+            if hovering, !hoverable(n) { continue }
             guard M3D.rayBox(o, d, n.lo, n.hi) != nil else { continue }
             let localLo: F3
             let localHi: F3
@@ -1231,7 +1243,7 @@ public final class Scene3DModel {
             guard let t = M3D.rayBox(F3(lo4.x, lo4.y, lo4.z), F3(ld4.x, ld4.y, ld4.z), localLo, localHi) else { continue }
             if best.map({ t < $0.0 }) ?? true { best = (t, n) }
         }
-        for n in terrains where n.shown {
+        for n in terrains where n.shown && (!hovering || hoverable(n)) {
             guard let terrain = n.terrain, terrain.grid.samples != nil else { continue }
             let inv = n.terrainMatrix.inverse
             let origin = inv * F4(o, 1), dir = inv * F4(d, 0)
