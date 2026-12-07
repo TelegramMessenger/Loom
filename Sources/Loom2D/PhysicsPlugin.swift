@@ -686,15 +686,22 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return true
     }
 
+    #if DEBUG
+    static let unoptimizedSlowdown: Double = 16
+    #else
+    static let unoptimizedSlowdown: Double = 1
+    #endif
+
     func accountRun(_ budget: LoomEffectBudget, dt: Double, steps: Int, ms: Double) -> Bool {
+        let slowdown = LoomPhysicsPlugin.unoptimizedSlowdown
         run.seconds += min(max(dt, 0), 0.25)
         run.frames += 1
         run.steps += steps
         run.milliseconds += ms
-        run.slowFrames = ms > budget.frameMilliseconds ? run.slowFrames + 1 : 0
+        run.slowFrames = ms > budget.frameMilliseconds * slowdown ? run.slowFrames + 1 : 0
         stats.runSeconds = run.seconds
         guard run.seconds >= budget.runSeconds || run.frames >= budget.runFrames || run.steps >= budget.runSteps
-                || run.milliseconds >= budget.runMilliseconds || run.slowFrames >= budget.slowFramesToStop else { return false }
+                || run.milliseconds >= budget.runMilliseconds * slowdown || run.slowFrames >= budget.slowFramesToStop else { return false }
         freezeRun()
         return true
     }

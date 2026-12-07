@@ -100,7 +100,7 @@ final class BoundedPhysicsTests: XCTestCase {
         let (_, p) = try bounded(falling)
         var now: UInt64 = 1_000_000_000
         p.uptimeNanoseconds = {
-            now &+= 5_000_000
+            now &+= UInt64((LoomEffectBudget.plugin.frameMilliseconds * LoomPhysicsPlugin.unoptimizedSlowdown + 1) * 1_000_000)
             return now
         }
         for _ in 0..<(LoomEffectBudget.plugin.slowFramesToStop - 1) { p.tick(1 / 30.0) }
