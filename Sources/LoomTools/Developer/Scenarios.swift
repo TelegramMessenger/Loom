@@ -322,9 +322,8 @@ final class LoomMockSession {
                 libraries.implementAsync(name) { [weak self] arguments, call in
                     guard let self else { return }
                     let response = self.response(name, arguments, scripted)
-                    let failure = scripted?.fixtureFields?["error"]
                     self.schedule(0) {
-                        if let failure { call.fail(failure) } else { call.reply(response?.value ?? .null) }
+                        if let failure = response?.failure { call.fail(failure) } else { call.reply(response?.value ?? .null) }
                     }
                 }
             default:
@@ -336,6 +335,7 @@ final class LoomMockSession {
 
     private struct Response {
         var value: Value?
+        var failure: Value?
         var replies: [[String: Value]] = []
         var publications: [[String: Value]] = []
     }
@@ -356,12 +356,14 @@ final class LoomMockSession {
             value = replies[index]
             cursors[name] = index + 1
         }
-        guard let fields = value.fixtureFields, fields.keys.contains(where: { ["value", "reply", "replies", "publish"].contains($0) }) else {
-            return Response(value: value)
+        let fields = value.fixtureFields
+        let failure = fields?["error"]
+        guard let fields, fields.keys.contains(where: { ["value", "reply", "replies", "publish"].contains($0) }) else {
+            return Response(value: value, failure: failure)
         }
         var replies = fields["replies"]?.asList?.compactMap(\.fixtureFields) ?? []
         if let reply = fields["reply"]?.fixtureFields { replies.insert(reply, at: 0) }
-        return Response(value: fields["value"], replies: replies, publications: fields["publish"]?.asList?.compactMap(\.fixtureFields) ?? [])
+        return Response(value: fields["value"], failure: failure, replies: replies, publications: fields["publish"]?.asList?.compactMap(\.fixtureFields) ?? [])
     }
 
     private func delay(_ value: Value?, _ name: String) -> Double? {

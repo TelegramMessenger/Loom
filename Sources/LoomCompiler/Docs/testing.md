@@ -154,6 +154,7 @@ vstack #root (0, 0, 400×640)
   `{"handle": "name"}` or `{"handle": {"name": "move", "args": [2, 5]}}`, and `expect`, `expectEvent`, `expectCall`. `loomc check` reports an action it cannot run.
 - Host libraries are mocked under `"libraries"`, keyed `"lib.fn"`: a plain value or `{"value": …}`; a source publishes later values with `"publish": [{"value": …, "delayMs": 25}]`;
   `{"reply": {"handler": "$event", "args": [true], "delayMs": 25}}` runs a handler; `{"error": …}` fails an async call; `"sequence": […]` consumes one script per call. Mocking a host library needs `--profile <dir>` or `--library <manifest.json>`.
+  For an async function, `{"sequence": [{"value": "ready"}, {"error": "offline"}]}` replies to the first call and sends the second to its `catch` block.
 
 A Loom mock file uses blocks with the same fields:
 
