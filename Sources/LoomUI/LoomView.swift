@@ -594,6 +594,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         CATransaction.setDisableActions(true)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         let result = renderer.recolor()
+        let press = renderer.pressTarget
+        if let hovered {
+            applyStateBackground(hovered, pressed: press === hovered, animated: false)
+        }
+        if let press, press !== hovered, press.style.pressColor != nil {
+            applyStateBackground(press, pressed: true, animated: false)
+        }
         recolorNatives()
         CATransaction.commit()
         themeStats.boundLayers += result.layers
@@ -2793,14 +2800,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    private func applyStateBackground(_ e: Element, pressed on: Bool) {
+    private func applyStateBackground(_ e: Element, pressed on: Bool, animated: Bool = true) {
         guard let l = e.renderObject as? CALayer else { return }
         let color = renderer.stateBackground(e, pressed: on, hovered: hovered === e)
         guard l.backgroundColor != color else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         l.backgroundColor = color
-        if e.style.animation > 0 {
+        if animated, e.style.animation > 0 {
             let a = CABasicAnimation(keyPath: "backgroundColor")
             a.duration = e.style.animation
             a.timingFunction = CAMediaTimingFunction(name: .easeOut)
