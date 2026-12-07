@@ -60,21 +60,19 @@ public final class LoomDeveloperTools {
                 let cases = blocks.filter { test in filter.map { $0.isEmpty || test.name.localizedCaseInsensitiveContains($0) } ?? true }
                 if cases.isEmpty { continue }
                 let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
-                let manifest = screen.deletingPathExtension().appendingPathExtension("libraries.json")
-                if FileManager.default.fileExists(atPath: manifest.path) {
-                    let library = try LoomLibraryManifest.load(manifest)
-                    if registry.libraries[library.name] == nil { registry.declare(library) }
-                }
+                let registry = try fixtureRegistry(for: screen)
                 let doc: Document
                 do {
-                    doc = try compile(screen)
+                    doc = try compile(screen, registry: registry)
                 } catch let error as CompileError {
                     results.append(.init(file: error.file ?? screen.path, name: "\(file.lastPathComponent) did not run, the screen does not compile",
                                          scenario: selected, line: error.line, error: error.message))
                     continue
                 }
                 let scenarios = try LoomScenarioFile.load(beside: screen)
-                results += run(cases, file: file.path, selected: selected, scenarios: scenarios) { try self.makeSession(doc, scenario: $0) }
+                results += run(cases, file: file.path, selected: selected, scenarios: scenarios) {
+                    try self.makeSession(doc, scenario: $0, registry: registry)
+                }
             } catch {
                 results.append(.init(file: file.path, name: file.lastPathComponent, scenario: selected,
                                      line: (error as? CompileError)?.line ?? 1, error: String(describing: error)))
@@ -82,6 +80,16 @@ public final class LoomDeveloperTools {
         }
         guard !results.isEmpty else { throw LoomToolError("no tests matched \(filter ?? "the selection")") }
         return LoomTestReport(tests: results)
+    }
+
+    private func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
+        let manifest = screen.deletingPathExtension().appendingPathExtension("libraries.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else { return registry }
+        let library = try LoomLibraryManifest.load(manifest)
+        guard registry.libraries[library.name] == nil else { return registry }
+        let local = LoomLibraries().merged(with: registry)
+        local.declare(library)
+        return local
     }
 
     public func test(fixture file: URL, document: Document, registry: LoomLibraries, trust: LoomTrust = .app,
@@ -221,17 +229,18 @@ public final class LoomDeveloperTools {
         themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
     }
 
-    func compile(_ file: URL, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
+    func compile(_ file: URL, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
                  warnings: ((CompileError) -> Void)? = nil) throws -> Document {
         let source = try String(contentsOf: file, encoding: .utf8)
-        return try LoomCompiler.compile(source, prelude: prelude.get(), libraries: registry, trust: trust,
+        return try LoomCompiler.compile(source, prelude: prelude.get(), libraries: registry ?? self.registry, trust: trust,
                                         resources: LoomSVG.fileResolver(base: file.deletingLastPathComponent()),
                                         modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()),
                                         theme: themeVocabulary, warnings: warnings, localizationReferences: localizationReferences)
     }
 
-    func makeSession(_ document: Document, scenario: LoomScenario, diagnostics: LoomDiagnostics? = nil, recordCalls: Bool = true) throws -> LoomDeveloperSession {
-        return try LoomDeveloperSession(document, context: context(for: scenario), registry: registry, scenario: scenario,
+    func makeSession(_ document: Document, scenario: LoomScenario, registry: LoomLibraries? = nil,
+                     diagnostics: LoomDiagnostics? = nil, recordCalls: Bool = true) throws -> LoomDeveloperSession {
+        return try LoomDeveloperSession(document, context: context(for: scenario), registry: registry ?? self.registry, scenario: scenario,
                                         diagnostics: diagnostics, recordCalls: recordCalls, trust: trust)
     }
 
