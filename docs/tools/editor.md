@@ -94,6 +94,10 @@ Screenshots of the editor with its panes open:
 - [Command palette](screenshots/editor/editor-after-palette-day.png)
 - [Tests](screenshots/editor/editor-after-tests-day.png)
 
+## Local mockup images
+
+Debug mockups can refer to an image beside the mockup with `Image("mockup:photo.png")`. For local files with a filesystem generation identifier, the built-in source reuses the image across slots and viewport sizes while that file generation stays the same. Its image cache targets 16 MiB and 64 entries. Hosts that provide a decoder keep their own loading and cancellation behavior.
+
 ## Demo gallery
 
 The [Demo tools guide](demo.md) covers the developer toolbar, panes and fixtures.
