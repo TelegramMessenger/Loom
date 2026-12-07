@@ -65,6 +65,8 @@ A screenshot batch requires unique PNG names on the destination volume. If a sce
 
 `loomc test` uses a companion `<screen>.libraries.json` only for that screen’s fixtures. Declarations from the active profile and `--library` take precedence over a companion declaration of the same library.
 
+`loomc check` reports unknown test commands at the fixture line and requires `scenario(…)` or its alias `fixture(…)` to come first in a test. Use `loomc test` to execute the commands and evaluate expectations.
+
 ## Profile and journal in the editor
 
 Choose a scenario from the preview toolbar. **Live state** restores the editor's initial host state. **Profile → Measure preview** produces the same open, update, and scroll report as the CLI, at the current preview size. A profile uses the scenario's `update` patch, or changes the first eligible scalar slot if no patch is supplied. A zero scroll distance means there was no visible scrollable range. Diagnostics are collected in a separate pass from instruction counts and elapsed time. Element counts group repeated instances by ID or document node when an ID is absent. The memory delta is process physical footprint. Milliseconds and memory can vary with system load.

@@ -121,7 +121,7 @@ public final class LoomDeveloperTools {
             var scenario = selected
             do {
                 var steps = test.steps[...]
-                if let first = steps.first, ["scenario", "fixture"].contains(first.name) {
+                if let first = steps.first, LoomScenario.testSetupCommands.contains(first.name) {
                     line = first.line
                     let args = try FixtureArgs(first)
                     scenario = try args.string(0)
@@ -498,7 +498,7 @@ final class LoomDeveloperSession {
                 throw LoomToolError("\(args.name) \(name): expected \(expected), got \(matched.count)")
             }
         default:
-            throw LoomToolError("unknown test command \(args.name); commands: \(LoomScenario.testCommands.joined(separator: ", "))")
+            throw LoomToolError(LoomScenario.unknownTestCommand(args.name))
         }
         settle()
         try mocks.advance(0, settle: settle)
