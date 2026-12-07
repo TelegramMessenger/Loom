@@ -9,6 +9,10 @@ struct LoomDragGesture {
 }
 
 extension LoomView {
+    public func beginDragGesture(at p: CGPoint) {
+        gestureMouseDown(p)
+    }
+
     func gestureMouseDown(_ p: CGPoint) {
         dragGesture = nil
         guard let (e, grab) = hit(runtime.root, p, { $0.style.onDrag != nil && !$0.style.disabled }) else { return }

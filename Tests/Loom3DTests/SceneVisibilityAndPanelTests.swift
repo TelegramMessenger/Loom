@@ -71,6 +71,68 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1)
     }
 
+    func testTap3DFiresOnReleaseAndADragScrollsWithoutTapping() throws {
+        let doc = try LoomCompiler.compile("""
+        state taps = 0
+        state drags = 0
+        state ends = 0
+        on tap3d(id, x, y, z) { taps += 1 }
+        Scene3D(camera: .perspective(fov: 40, position: [0, 6, 8], target: [0, 0, 0]), shadows: false) {
+            Mesh(.plane).size([20, 1, 20]).id("ground")
+        }.onDrag { drags += 1
+            if ended { ends += 1 } }.frame(width: 400, height: 300)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        func send(_ type: NSEvent.EventType, _ point: CGPoint, flags: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            case .rightMouseDown: view.rightMouseDown(with: event)
+            case .rightMouseUp: view.rightMouseUp(with: event)
+            default: break
+            }
+            view.updateNow()
+        }
+        func value(_ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
+        let a = CGPoint(x: 200, y: 180)
+        send(.leftMouseDown, a)
+        XCTAssertEqual(value("taps"), 0, "pressing doesn't walk")
+        send(.leftMouseDragged, CGPoint(x: a.x + 2, y: a.y + 1))
+        send(.leftMouseUp, CGPoint(x: a.x + 2, y: a.y + 1))
+        XCTAssertEqual(value("taps"), 1, "a release within the slop taps")
+        XCTAssertEqual(value("drags"), 0)
+        send(.leftMouseDown, a)
+        send(.leftMouseDragged, CGPoint(x: a.x + 30, y: a.y))
+        send(.leftMouseDragged, CGPoint(x: a.x + 60, y: a.y + 10))
+        send(.leftMouseUp, CGPoint(x: a.x + 60, y: a.y + 10))
+        XCTAssertEqual(value("taps"), 1, "a drag never taps")
+        XCTAssertGreaterThanOrEqual(value("drags"), 2, "the drag reaches .onDrag")
+        XCTAssertEqual(value("ends"), 1)
+        send(.leftMouseDown, a)
+        send(.leftMouseDragged, CGPoint(x: a.x + 20, y: a.y))
+        send(.leftMouseDragged, a)
+        send(.leftMouseUp, a)
+        XCTAssertEqual(value("taps"), 1, "dragging away and back is still a drag")
+        send(.leftMouseDown, a, flags: .control)
+        send(.leftMouseUp, a, flags: .control)
+        send(.rightMouseDown, a)
+        send(.rightMouseUp, a)
+        XCTAssertEqual(value("taps"), 1, "control and right clicks don't tap")
+        send(.leftMouseDown, a)
+        send(.leftMouseUp, a)
+        XCTAssertEqual(value("taps"), 2)
+    }
+
     func testHover3DRunsOnlyWhenTheHoveredNodeChanges() throws {
         let doc = try LoomCompiler.compile("""
         state seen = ""

@@ -129,6 +129,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var ticking = false
     var asciiAnimating = false
     var hoverPoint: CGPoint?
+    var pendingTap: (point: CGPoint, travel: CGFloat)?
+    static let tapSlop: CGFloat = 4
     var hoveredId = ""
     var lastTick: Double = 0
     var slowFrames = 0
@@ -859,6 +861,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+        pendingTap = nil
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
         if coveredByInteractiveElement(view, at: p) { return false }
@@ -869,17 +872,23 @@ public final class LoomScenePlugin: LoomViewPlugin {
             schedule()
             return true
         }
-        guard handlers.contains("tap3d") else { return false }
+        guard handlers.contains("tap3d"), event.type == .leftMouseDown, !event.modifierFlags.contains(.control) else { return false }
+        pendingTap = (p, 0)
+        view.beginDragGesture(at: p)
+        return true
+    }
+
+    func tap(_ view: LoomView, at p: CGPoint) {
+        guard let q = local(p, view), let (o, d) = ray(q) else { return }
         if let hit = scene.pick(origin: o, direction: d) {
             _ = view.handle("tap3d", [.string(hit.id), r3(hit.point.x), r3(hit.point.y), r3(hit.point.z)])
         } else if abs(d.y) > 1e-5 {
             let t = -o.y / d.y
-            guard t > 0 else { return true }
+            guard t > 0 else { return }
             let g = o + d * t
             _ = view.handle("tap3d", [.string(""), r3(g.x), r3(0), r3(g.z)])
         }
         schedule()
-        return true
     }
 
     public func mouseMoved(_ view: LoomView, at point: CGPoint?) {
@@ -909,12 +918,20 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+        if let press = pendingTap {
+            let travel = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
+            pendingTap = travel > Self.tapSlop ? nil : (press.point, travel)
+        }
         guard let ph = physics, ph.grabbed != nil else { return false }
         if let q = local(point, view), let (origin, direction) = ray(q) { ph.moveGrab(origin: origin, direction: direction) }
         return true
     }
 
     public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
+        if let press = pendingTap {
+            pendingTap = nil
+            if hypot(point.x - press.point.x, point.y - press.point.y) <= Self.tapSlop { tap(view, at: press.point) }
+        }
         guard let ph = physics, ph.grabbed != nil else { return false }
         ph.endGrab()
         schedule()

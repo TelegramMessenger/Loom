@@ -143,6 +143,8 @@ final class TerrainSceneTests: XCTestCase {
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
             timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         XCTAssertTrue(plugin.mouseDown(view, at: location, event: event))
+        XCTAssertEqual(view.runtime.value(of: "clicked")?.asList?.count, 0, "a press alone doesn't tap")
+        _ = plugin.mouseUp(view, at: location)
         let clicked = try XCTUnwrap(view.runtime.value(of: "clicked")?.asList)
         XCTAssertEqual(clicked.first, .string("bank"))
         XCTAssertEqual(clicked.count, 4)
