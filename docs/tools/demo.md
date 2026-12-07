@@ -8,7 +8,7 @@ LoomEditorView.openDemo = {
 }
 ```
 
-The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name. The sidebar’s **Developer tools** section contains a working page for every pane. The sidebar filter also searches those descriptions.
+The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name. The sidebar’s **Developer tools** section contains a working page for every pane. The sidebar filter also searches those descriptions. Filtering keeps the existing sidebar rows when the matching pages and section visibility stay the same.
 
 | Pane | Demo page | Try it |
 |---|---|---|
