@@ -28,7 +28,7 @@ public struct LoomDeveloperCommand {
     \(program) find <visible text>
     \(program) docs [topic [heading|part] | name | search <english words> | <section id> [part] | grep <words>]
     Every command accepts --json and --repo <path>.
-    Check, test, shot, tree, profile and run accept --library <manifest.json>, --profile <dir> (a host profile written by
+    Check, test, shot, tree, profile and run accept repeatable --library <manifest.json>, --profile <dir> (a host profile written by
     loomc export-profile) and --trust <untrusted|user|app> (default app; plugins and widgets are checked at the trust their host gives them).
     """
     }
@@ -64,6 +64,7 @@ public struct LoomDeveloperCommand {
         guard let allowed = optionsByCommand[command] else { throw LoomToolError("unknown command \(command). Run \(program) help.") }
         var positionals: [String] = []
         var values: [String: String] = [:]
+        var libraryPaths: [String] = []
         var dark = false
         var args = input.dropFirst()
         while let arg = args.popFirst() {
@@ -72,7 +73,11 @@ public struct LoomDeveloperCommand {
                 guard values[arg] == nil, let value = args.popFirst(), !value.hasPrefix("--") else {
                     throw LoomToolError("\(arg) requires one value")
                 }
-                values[arg] = value
+                if arg == "--library" {
+                    libraryPaths.append(value)
+                } else {
+                    values[arg] = value
+                }
             } else if arg.hasPrefix("-") {
                 throw LoomToolError("unknown option \(arg) for \(program) \(command)")
             } else {
@@ -80,13 +85,13 @@ public struct LoomDeveloperCommand {
             }
         }
         let root = values["--repo"].map(local) ?? repository()
-        let library = try values["--library"].map { try LoomLibraryManifest.load(local($0)) }
+        let libraries = try libraryPaths.map { try LoomLibraryManifest.load(local($0)) }
         let profile = try values["--profile"].map { try LoomHostProfileFile.load(local($0)).with(tooling: LoomHostProfile.current.tooling) } ?? .current
         let trust = try values["--trust"].map { name in
             guard let trust = LoomTrust.allCases.first(where: { $0.name == name }) else { throw LoomToolError("--trust takes untrusted, user or app") }
             return trust
         } ?? .app
-        lazy var tools = LoomDeveloperTools(root: root, libraries: library.map { [$0] } ?? [], profile: profile, trust: trust)
+        lazy var tools = LoomDeveloperTools(root: root, libraries: libraries, profile: profile, trust: trust)
         let scenario = values["--scenario"]
         func result(_ message: String, _ payload: [String: Any], ok: Bool = true) -> Result {
             Result(ok: ok, message: message, payload: payload)

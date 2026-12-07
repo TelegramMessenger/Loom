@@ -57,6 +57,8 @@ A screen argument can be a filename, or with `--repo <path>` the id of a screen 
 | `--profile <dir>` | A host profile written by `loomc export-profile`: its prelude, libraries and strings. |
 | `--library <manifest.json>` | Extra library declarations, for offline mocks of host functions (`{"name", "summary", "functions": [{"name", "parameters", "optional", "kind", "access", "summary"}]}`; the [Devkit widget template](../../Devkit/Templates/widget) has one). |
 
+Repeat `--library <manifest.json>` to load separate libraries into the same developer command. The active profile takes precedence, followed by the first manifest for each library name.
+
 ## Tests, mock files and screenshots
 
 A screenshot batch requires unique PNG names on the destination volume. If a scenario named `checkout-dark` would share a filename with the automatic dark shot for `checkout`, rename one of the scenarios. The command reports the conflict before writing screenshots.

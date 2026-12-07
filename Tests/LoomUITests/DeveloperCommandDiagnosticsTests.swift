@@ -116,6 +116,43 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(result.error?.hasPrefix("unknown function Double. Numbers need no casts"), true)
     }
 
+    func testDeveloperCommandsAcceptSeveralExplicitLibraryManifests() throws {
+        let folder = try workspace()
+        try write("host.json", """
+        {"name": "host", "summary": "Host actions", "functions": [
+          {"name": "host.send", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Send"}
+        ]}
+        """, to: folder)
+        try write("stats.json", """
+        {"name": "stats", "summary": "Test metrics", "functions": [
+          {"name": "stats.record", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Record"}
+        ]}
+        """, to: folder)
+        try write("screen.loom", """
+        import host
+        import stats
+        Button("Send") { host.send(); stats.record() }.id("send")
+        """, to: folder)
+        try write("screen.test.loom", """
+        test "sends and records" { tap("send"); expectCall("host.send"); expectCall("stats.record") }
+        """, to: folder)
+
+        let command = LoomDeveloperCommand(currentDirectory: folder)
+        let options = ["--library", "host.json", "--library", "stats.json", "--trust", "untrusted"]
+        let checked = command.run(["check", "screen.loom"] + options)
+        XCTAssertTrue(checked.ok, checked.message)
+        let tested = command.run(["test", "screen.loom"] + options)
+        XCTAssertTrue(tested.ok, tested.message)
+        XCTAssertEqual(tested.payload["passed"] as? Int, 1)
+
+        let missing = command.run(["check", "screen.loom"] + options + ["--library"])
+        XCTAssertFalse(missing.ok)
+        XCTAssertEqual(missing.message, "--library requires one value")
+        let duplicate = command.run(["check", "screen.loom"] + options + ["--trust", "app"])
+        XCTAssertFalse(duplicate.ok)
+        XCTAssertEqual(duplicate.message, "--trust requires one value")
+    }
+
     func testDocsPreludeWithoutAHostProfileExplainsAndSucceeds() throws {
         let folder = try workspace()
         let result = LoomDeveloperCommand(currentDirectory: folder).run(["docs", "prelude", "--json"])
