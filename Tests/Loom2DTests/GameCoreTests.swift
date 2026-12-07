@@ -188,6 +188,35 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(position(p, "a").y, y)
     }
 
+    func testGameTimeRemainsContinuousWhenTheDocumentChangesPhysicsHz() throws {
+        let (view, physics) = try view("""
+        import p2d
+        state rate = 120
+        state ticks = 0
+        on fixedTick(dt) { ticks += 1 }
+        Physics(gravity: [0, 0], bounds: false, hz: rate) {
+            Circle().frame(width: 16, height: 16).body(.dynamic)
+        }.frame(width: 100, height: 100)
+        """)
+        func gameTime() throws -> Double { try XCTUnwrap(physics.query("p2d.time", []).asDouble) }
+
+        run(physics, frames: 60, hz: 60)
+        XCTAssertEqual(try gameTime(), 1, accuracy: 1e-6)
+        view.runtime.set("rate", .int(60))
+        view.updateNow()
+        XCTAssertEqual(physics.game.clock.hz, 60)
+        XCTAssertEqual(try gameTime(), 1, accuracy: 1e-6)
+        run(physics, frames: 30, hz: 60)
+        XCTAssertEqual(try gameTime(), 1.5, accuracy: 1e-6)
+
+        view.runtime.set("rate", .int(120))
+        view.updateNow()
+        XCTAssertEqual(physics.game.clock.hz, 120)
+        XCTAssertEqual(try gameTime(), 1.5, accuracy: 1e-6)
+        run(physics, frames: 30, hz: 60)
+        XCTAssertEqual(try gameTime(), 2, accuracy: 1e-6)
+    }
+
     func testCollisionLayersAndSensorMasks() throws {
         let source = """
         import p2d

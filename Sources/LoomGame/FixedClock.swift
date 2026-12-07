@@ -15,6 +15,8 @@ public struct LoomFixedClock: Equatable {
     public private(set) var steps: Int64 = 0
     public private(set) var dropped: Int64 = 0
     var carry: Double = 0
+    private var elapsedAtRateChange: Double = 0
+    private var stepsAtRateChange: Int64 = 0
 
     public init(hz: Int = 120, maxSteps: Int = 4) {
         self.hz = max(1, min(1000, hz))
@@ -22,12 +24,14 @@ public struct LoomFixedClock: Equatable {
     }
 
     public var dt: Double { 1 / Double(hz) }
-    public var time: Double { Double(steps) / Double(hz) }
+    public var time: Double { elapsedAtRateChange + Double(steps - stepsAtRateChange) / Double(hz) }
     public var alpha: Float { Float(Double(pending) / Double(Self.subticks)) }
 
     public mutating func setHz(_ value: Int) {
         let h = max(1, min(1000, value))
         guard h != hz else { return }
+        elapsedAtRateChange = time
+        stepsAtRateChange = steps
         hz = h
         pending = 0
         carry = 0
@@ -42,6 +46,8 @@ public struct LoomFixedClock: Equatable {
         carry = 0
         steps = 0
         dropped = 0
+        elapsedAtRateChange = 0
+        stepsAtRateChange = 0
     }
 
     public mutating func advance(_ frameSeconds: Double) -> Int {

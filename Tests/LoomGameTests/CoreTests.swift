@@ -123,6 +123,20 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(c.alpha, 0, accuracy: 1e-6)
     }
 
+    func testFixedClockResetClearsTimeFromEarlierStepRates() {
+        var clock = LoomFixedClock(hz: 120)
+        XCTAssertEqual(clock.advance(1 / 60), 2)
+        clock.setHz(60)
+        XCTAssertEqual(clock.advance(1 / 60), 1)
+        XCTAssertEqual(clock.time, 1 / 30, accuracy: 1e-12)
+
+        clock.reset()
+        XCTAssertEqual(clock.time, 0)
+        XCTAssertEqual(clock.steps, 0)
+        XCTAssertEqual(clock.advance(1 / 60), 1)
+        XCTAssertEqual(clock.time, 1 / 60, accuracy: 1e-12)
+    }
+
     func testCameraDeadZoneBoundsLookAheadAndShake() {
         var cam = LoomCameraRig()
         cam.smoothing = 0
