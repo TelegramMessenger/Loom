@@ -716,6 +716,8 @@ private struct ModelBatch {
     let submesh: ModelSubmesh3D
     let texture: ModelTexture3D?
     let material: ModelMaterial3D
+    var indexStart = 0
+    var indexCount = -1
     var doubleSided: Bool { material.isDoubleSided }
     var start = 0
     var count = 0
@@ -936,15 +938,18 @@ final class SceneRenderer {
                     visible += 1
                 } else if n.kind == .model, let asset = n.modelAsset {
                     if !M3D.boxVisible(pp, n.lo, n.hi, margin: margin) { culled += 1; continue }
-                    let t = asset.totalTriangles
+                    let part = n.partName.isEmpty ? nil : n.modelPart
+                    if !n.partName.isEmpty && part == nil { culled += 1; continue }
+                    let t = part?.triangles ?? asset.totalTriangles
+                    let pieces = part?.pieces.count ?? asset.submeshes.count
                     let jointCount = asset.skeleton?.joints.count ?? 0
                     guard t <= triangleCap - triangles,
-                          asset.submeshes.count <= Self.maxModelInstances - totalModelInstances,
+                          pieces <= Self.maxModelInstances - totalModelInstances,
                           jointCount <= Self.maxBoneMatrices - totalBones else { culled += 1; continue }
                     triangles += t
-                    totalModelInstances += asset.submeshes.count
+                    totalModelInstances += pieces
                     totalBones += jointCount
-                    let id = ObjectIdentifier(asset)
+                    let id = part.map { ObjectIdentifier($0) } ?? ObjectIdentifier(asset)
                     let draw: Int
                     if let index = modelAssetDrawIndex[id] {
                         draw = index
@@ -952,10 +957,19 @@ final class SceneRenderer {
                         draw = modelAssetDraws.count
                         modelAssetDrawIndex[id] = draw
                         let start = modelBatches.count
-                        for sub in asset.submeshes {
-                            let mat = asset.material(at: sub.materialIndex)
-                            let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
-                            modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat))
+                        if let part {
+                            for piece in part.pieces where piece.submesh < asset.submeshes.count {
+                                let sub = asset.submeshes[piece.submesh]
+                                let mat = asset.material(at: sub.materialIndex)
+                                let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
+                                modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat, indexStart: piece.indexStart, indexCount: piece.indexCount))
+                            }
+                        } else {
+                            for sub in asset.submeshes {
+                                let mat = asset.material(at: sub.materialIndex)
+                                let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
+                                modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat))
+                            }
                         }
                         modelAssetDraws.append(ModelAssetDraw(batches: start..<modelBatches.count))
                     }
@@ -1107,7 +1121,7 @@ final class SceneRenderer {
                         enc.setCullMode(b.doubleSided ? .none : .back)
                         enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                         enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
-                        enc.drawIndexedPrimitives(type: .triangle, indexCount: g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: 0, instanceCount: b.count)
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
                         calls += 1
                     }
                 }
@@ -1194,7 +1208,7 @@ final class SceneRenderer {
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
                     let tex = b.texture.flatMap { metal.gpu($0) } ?? fallbackTex
                     enc.setFragmentTexture(tex, index: 1)
-                    enc.drawIndexedPrimitives(type: .triangle, indexCount: g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: 0, instanceCount: b.count)
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
                     calls += 1
                 }
             }

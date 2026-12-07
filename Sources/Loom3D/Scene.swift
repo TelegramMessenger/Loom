@@ -128,6 +128,15 @@ public final class Node3D {
     var castShadow = true, receiveShadow = true, visible = true
     public internal(set) var shown = true
     var rig: CharacterRig3D?
+    var partName = ""
+    var modelPart: Model3DPart?
+
+    var modelBounds: (F3, F3)? {
+        guard let asset = modelAsset else { return nil }
+        if partName.isEmpty { return (asset.lo, asset.hi) }
+        guard let part = modelPart, !part.pieces.isEmpty else { return nil }
+        return (part.lo, part.hi)
+    }
     public internal(set) var asciiStyle: UInt8 = 0
     var asciiExposure: UInt8 = 0
     var asciiExposureBits: UInt32 { AsciiNodeStyle.exposureBits(asciiExposure) }
@@ -249,6 +258,22 @@ public final class Scene3DModel {
     var hasPendingModels = false
     var hasRigs = false
     var wind = F3.zero
+    public internal(set) var missingParts: [String] = []
+
+    func resolvePart(_ n: Node3D) {
+        guard !n.partName.isEmpty, let asset = n.modelAsset else {
+            n.modelPart = nil
+            return
+        }
+        n.modelPart = asset.part(named: n.partName)
+        if n.modelPart == nil {
+            let note = "\(n.modelName) has no part \(n.partName)"
+            if !missingParts.contains(note), missingParts.count < 16 {
+                missingParts.append(note)
+                NSLog("Loom3D: Model %@ has no part %@; nothing is drawn", n.modelName, n.partName)
+            }
+        }
+    }
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
@@ -347,6 +372,7 @@ public final class Scene3DModel {
         applyPlaySpec(n.playSpec, stop: n.stopSpec, to: player, force: true)
         if let t = n.timeSpec { player.setTime(t) }
         applyMix(n.mixSpec, to: player)
+        resolvePart(n)
     }
 
     private func applyMix(_ value: Value, to player: AnimationPlayer3D) {
@@ -491,6 +517,11 @@ public final class Scene3DModel {
                 if playChanged { applyPlaySpec(playVal, stop: stopVal, to: player, force: false) }
                 if timeChanged, let t = timeVal { player.setTime(t) }
                 if mixChanged { applyMix(mixVal, to: player) }
+            }
+            let partName = r["part"]?.asString.map { String($0.prefix(200)) } ?? ""
+            if partName != n.partName || assetChanged {
+                n.partName = partName
+                resolvePart(n)
             }
         case "light":
             n.kind = .light
@@ -883,7 +914,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.shown {
+                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                         var inst = local
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -891,7 +922,7 @@ public final class Scene3DModel {
                             inst.columns.2 *= n.size.z
                         }
                         n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                         n.hasBounds = true
                         if n.needsJointWorld { n.ensurePoseEvaluated() }
                     }
@@ -934,7 +965,7 @@ public final class Scene3DModel {
                     n.instance = inst
                     (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                     n.hasBounds = true
-                } else if n.kind == .model, let asset = n.modelAsset, n.shown {
+                } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                     var inst = n.world
                     if n.size != F3(1, 1, 1) {
                         inst.columns.0 *= n.size.x
@@ -942,7 +973,7 @@ public final class Scene3DModel {
                         inst.columns.2 *= n.size.z
                     }
                     n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                    (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                     n.hasBounds = true
                     if n.needsJointWorld { n.ensurePoseEvaluated() }
                 } else if n.kind == .terrain, !hasCrossAttachments {
@@ -976,7 +1007,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.shown {
+                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                         var inst = n.world
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -984,7 +1015,7 @@ public final class Scene3DModel {
                             inst.columns.2 *= n.size.z
                         }
                         n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                         n.hasBounds = true
                     }
                 }
@@ -1147,8 +1178,8 @@ public final class Scene3DModel {
             let localHi: F3
             if let m = n.deformedMesh ?? n.mesh {
                 localLo = m.lo; localHi = m.hi
-            } else if let a = n.modelAsset {
-                localLo = a.lo; localHi = a.hi
+            } else if let bounds = n.modelBounds {
+                localLo = bounds.0; localHi = bounds.1
             } else {
                 continue
             }

@@ -102,6 +102,30 @@ public struct ModelMaterial3D {
     ))
 }
 
+public final class Model3DPart {
+    public struct Piece: Equatable {
+        public let submesh: Int
+        public let indexStart: Int
+        public let indexCount: Int
+    }
+
+    public let name: String
+    public let joint: Int
+    public let pieces: [Piece]
+    public let triangles: Int
+    public let lo: F3
+    public let hi: F3
+
+    init(name: String, joint: Int, pieces: [Piece], triangles: Int, lo: F3, hi: F3) {
+        self.name = name
+        self.joint = joint
+        self.pieces = pieces
+        self.triangles = triangles
+        self.lo = lo
+        self.hi = hi
+    }
+}
+
 public final class ModelSubmesh3D {
     public let vertices: [ModelVertex3D]
     public let indices: [UInt32]
@@ -110,9 +134,10 @@ public final class ModelSubmesh3D {
     public let isSkinned: Bool
     public let lo: F3
     public let hi: F3
+    let rankOffsets: [Int32]
     var gpu: GPUSkinnedMesh?
 
-    init(_ mesh: ModelPreviewPayload.Mesh) {
+    init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2
@@ -168,7 +193,38 @@ public final class ModelSubmesh3D {
             verts.append(ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints))
         }
         self.vertices = verts
-        self.indices = mesh.indices
+        let triangleCount = mesh.indices.count / 3
+        if skinned, !ranks.isEmpty, triangleCount > 0, verts.count == count {
+            var triangleRank = [Int32](repeating: 0, count: triangleCount)
+            var counts = [Int32](repeating: 0, count: ranks.count + 1)
+            for t in 0 ..< triangleCount {
+                let v = verts[min(Int(mesh.indices[t * 3]), count - 1)]
+                var joint = Int(v.j0), best = v.w0
+                if v.w1 > best { best = v.w1; joint = Int(v.j1) }
+                if v.w2 > best { best = v.w2; joint = Int(v.j2) }
+                if v.w3 > best { joint = Int(v.j3) }
+                let r = joint < ranks.count ? ranks[joint] : Int32(ranks.count - 1)
+                triangleRank[t] = r
+                counts[Int(r) + 1] += 1
+            }
+            var offsets = [Int32](repeating: 0, count: ranks.count + 1)
+            for r in 0 ..< ranks.count { offsets[r + 1] = offsets[r] + counts[r + 1] }
+            var cursor = offsets
+            var sorted = [UInt32](repeating: 0, count: triangleCount * 3)
+            for t in 0 ..< triangleCount {
+                let r = Int(triangleRank[t])
+                let at = Int(cursor[r]) * 3
+                cursor[r] += 1
+                sorted[at] = mesh.indices[t * 3]
+                sorted[at + 1] = mesh.indices[t * 3 + 1]
+                sorted[at + 2] = mesh.indices[t * 3 + 2]
+            }
+            self.indices = sorted
+            self.rankOffsets = offsets
+        } else {
+            self.indices = mesh.indices
+            self.rankOffsets = []
+        }
         self.triangles = mesh.triangleCount
         self.materialIndex = Int(mesh.material)
         self.isSkinned = skinned
@@ -328,6 +384,44 @@ public final class Model3DAsset {
     public let hi: F3
     public let totalTriangles: Int
     public let byteCost: Int
+    let jointRank: [Int32]
+    let subtreeSize: [Int32]
+    private var partCache: [String: Model3DPart] = [:]
+    private var missingParts: Set<String> = []
+    private let partLock = NSLock()
+    static let maxCachedParts = 512
+
+    public func part(named name: String) -> Model3DPart? {
+        partLock.lock()
+        defer { partLock.unlock() }
+        if let cached = partCache[name] { return cached }
+        if missingParts.contains(name) { return nil }
+        guard let skel = skeleton, let joint = skel.jointIndex(named: name), joint < jointRank.count else {
+            if missingParts.count < Self.maxCachedParts { missingParts.insert(name) }
+            return nil
+        }
+        let first = Int(jointRank[joint]), last = first + Int(subtreeSize[joint])
+        var pieces: [Model3DPart.Piece] = []
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        var triangles = 0
+        for (i, sub) in submeshes.enumerated() where sub.rankOffsets.count > last {
+            let start = Int(sub.rankOffsets[first]), end = Int(sub.rankOffsets[last])
+            guard end > start else { continue }
+            pieces.append(Model3DPart.Piece(submesh: i, indexStart: start * 3, indexCount: (end - start) * 3))
+            triangles += end - start
+            for k in start * 3 ..< end * 3 {
+                let index = Int(sub.indices[k])
+                guard index < sub.vertices.count else { continue }
+                let v = sub.vertices[index]
+                let p = F3(v.px, v.py, v.pz)
+                lo = simd_min(lo, p)
+                hi = simd_max(hi, p)
+            }
+        }
+        let part = Model3DPart(name: name, joint: joint, pieces: pieces, triangles: triangles, lo: pieces.isEmpty ? .zero : lo, hi: pieces.isEmpty ? .zero : hi)
+        if partCache.count < Self.maxCachedParts { partCache[name] = part }
+        return part
+    }
 
     public convenience init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
         try payload.validate(limits: limits)
@@ -341,9 +435,35 @@ public final class Model3DAsset {
         self.id = id
         let mats = payload.materials.map { ModelMaterial3D($0) }
         let texs = payload.textures.map { ModelTexture3D($0) }
-        let subs = payload.meshes.map { ModelSubmesh3D($0) }
         let skel = payload.skeleton.map { Skeleton3D($0) }
         let jointCount = skel?.joints.count ?? 0
+        var ranks = [Int32](repeating: 0, count: jointCount)
+        var sizes = [Int32](repeating: 1, count: jointCount)
+        if let skel {
+            var children = [[Int]](repeating: [], count: jointCount)
+            var roots: [Int] = []
+            for (i, j) in skel.joints.enumerated() {
+                if j.parentIndex >= 0 && j.parentIndex < jointCount && j.parentIndex != i { children[j.parentIndex].append(i) } else { roots.append(i) }
+            }
+            var visited = [Bool](repeating: false, count: jointCount)
+            var order: [Int] = []
+            var stack = roots.reversed().map { $0 }
+            while let j = stack.popLast() {
+                guard !visited[j] else { continue }
+                visited[j] = true
+                order.append(j)
+                stack.append(contentsOf: children[j].reversed())
+            }
+            for j in 0 ..< jointCount where !visited[j] { order.append(j) }
+            for (r, j) in order.enumerated() { ranks[j] = Int32(r) }
+            for j in order.reversed() {
+                let p = skel.joints[j].parentIndex
+                if p >= 0, p < jointCount, p != j, visited[p] { sizes[p] += sizes[j] }
+            }
+        }
+        jointRank = ranks
+        subtreeSize = sizes
+        let subs = payload.meshes.map { ModelSubmesh3D($0, ranks: ranks) }
         var clipList: [AnimationClip3D] = []
         var clipMap: [String: Int] = [:]
         clipList.reserveCapacity(payload.animations.count)

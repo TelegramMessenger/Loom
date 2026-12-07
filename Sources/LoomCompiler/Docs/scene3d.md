@@ -109,7 +109,9 @@ Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0])
   - Layered blending: `.mix("run", weight: w, joint?: "chest", sync?:, loop?: true)` blends another clip over the playing one (up to 4 layers, applied in order; weight 0…1). Without `joint:` the layer follows the base clip's phase, so `.play("walk").mix("run", weight: speed)` is a locomotion blend;
     with `joint:` it moves only that joint's subtree and runs on its own clock, so `.mix("wave", joint: "chest")` waves while the legs keep walking. `sync:` overrides either default. Joints the layer clip doesn't animate keep the base pose; a changing `weight` costs nothing per frame.
   - Joint attachment: a `Model` may contain child 3D nodes (`Mesh`, `Group`, `Light`, `Model`, `Panel3D`) with `.attach("rightHand")` to follow a joint's animated world transform, or any sibling node may use `.attach(to: "hero", joint: "rightHand")`.
+  - Parts: `.part("crop.tomato.ripe")` draws only that node or joint with its children, in every pass, and pick and hit see only it; an unknown name draws nothing and is logged.
   - Animation events and queries: `on animationEvent(name)` (or `(name, id)` / `(name, id, clip)`) runs when playback crosses a keyframe event; `g3d.play(id, clip, loop?, blend?, speed?)`, `g3d.stop(id)`, `g3d.setSpeed(id, s)`, `g3d.setTime(id, t)`, `g3d.jointPosition(id, joint)`, `g3d.clips(id)` and `g3d.joints(id)` control or inspect models from actions.
+    `g3d.time()` reads the scene clock (rounded to 0.1 ms; it stops while the scene is paused or hidden, so it is not wall time).
 
 ### Character animation
 

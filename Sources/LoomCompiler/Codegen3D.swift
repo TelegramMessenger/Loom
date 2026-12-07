@@ -9,7 +9,7 @@ extension Codegen {
     static let node3DModifiers: [String: String] = [
         "position": "position", "rotation": "rotation", "scale": "scale", "size": "size", "material": "material", "color": "color",
         "move": "move", "tag": "tag", "castShadow": "castShadow", "shadow": "castShadow", "receiveShadow": "receiveShadow", "spin": "spin", "visible": "visible",
-        "speed": "speed", "time": "time", "events": "events", "navmesh": "navmesh",
+        "speed": "speed", "time": "time", "events": "events", "navmesh": "navmesh", "part": "part",
     ]
     static let play3DLabels: Set<String> = ["clip", "loop", "blend", "speed", "time"]
     static let attach3DLabels: Set<String> = ["to", "joint"]

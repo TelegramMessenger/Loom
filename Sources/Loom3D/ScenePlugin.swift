@@ -876,6 +876,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
                   let hit = scene.terrainSurface(node, x: x, z: z) else { return .null }
             if name == "g3d.height" { return .double(Double(hit.point.y)) }
             return .list([.double(Double(hit.normal.x)), .double(Double(hit.normal.y)), .double(Double(hit.normal.z))])
+        case "g3d.time":
+            return .double((scene.time * 10000).rounded() / 10000)
         case "g3d.keys":
             return .list(Set(heldKeyNames.values).sorted().map(Value.string))
         case "g3d.position":
