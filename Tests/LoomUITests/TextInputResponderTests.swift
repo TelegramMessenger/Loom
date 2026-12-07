@@ -5,6 +5,40 @@ import XCTest
 @testable import LoomUI
 
 final class TextInputResponderTests: XCTestCase {
+    func testFallbackTextFieldExposesItsDisabledStateToAppKit() throws {
+        let doc = try LoomCompiler.compile("""
+        state locked = true
+        state name = ""
+        VStack { TextField("Name", text: $name).disabled(locked).id("name") }
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "name"))
+        let field = try XCTUnwrap(view.textField(for: element))
+        XCTAssertTrue(element.style.disabled)
+        XCTAssertFalse(field.isEnabled)
+        XCTAssertFalse(field.isAccessibilityEnabled())
+        XCTAssertFalse(view.focusField(id: "name"))
+        _ = window.makeFirstResponder(nil)
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        XCTAssertTrue(field.isEnabled)
+        XCTAssertTrue(field.isAccessibilityEnabled())
+        XCTAssertTrue(view.focusField(id: "name"))
+        XCTAssertNotNil(field.currentEditor())
+
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(field.isAccessibilityEnabled())
+        XCTAssertNil(field.currentEditor())
+    }
+
     func testFirstTextInputResponderIsTheFirstFieldInDocumentOrder() throws {
         let doc = try LoomCompiler.compile("""
         state a = ""
