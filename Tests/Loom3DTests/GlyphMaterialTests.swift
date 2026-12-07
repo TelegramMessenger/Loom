@@ -271,6 +271,31 @@ final class GlyphMaterialTests: XCTestCase {
         XCTAssertGreaterThan(frame.pixels.enumerated().filter { $0.offset % 4 != 3 && $0.element > 120 }.count, 100, "a two-material model draws with both alphabets")
     }
 
+    func testInkFloorKeepsStrokesLegibleInTheDark() throws {
+        func night(_ floor: Double) -> String {
+            """
+            Scene3D(camera: .perspective(fov: 30, position: [2.2, 2.4, 4.2], target: [0, 0.6, 0]), background: "#000000", shadows: false) {
+                Light(.ambient, intensity: 0.03)
+                Mesh(.box).size([1.6, 1.2, 1.6]).position([0, 0.6, 0]).material(.glyphs("#e0c090", alphabet: "stone", scale: 3, inkFloor: \(floor)))
+            }.frame(width: 240, height: 180)
+            """
+        }
+        XCTAssertThrowsError(try LoomCompiler.compile(night(1.5)))
+        guard let dark = try Ascii3DTests.render(night(0), size: CGSize(width: 240, height: 180)),
+              let floored = try Ascii3DTests.render(night(0.6), size: CGSize(width: 240, height: 180)) else { throw XCTSkip("Metal unavailable") }
+        var brightDark = 0, brightFloored = 0, raisedFill = 0
+        for i in 0..<(dark.width * dark.height) {
+            let a = Int(dark.pixels[i * 4]) + Int(dark.pixels[i * 4 + 1]) + Int(dark.pixels[i * 4 + 2])
+            let b = Int(floored.pixels[i * 4]) + Int(floored.pixels[i * 4 + 1]) + Int(floored.pixels[i * 4 + 2])
+            if a > 240 { brightDark += 1 }
+            if b > 240 { brightFloored += 1 }
+            if b > a + 30 && b < 120 { raisedFill += 1 }
+        }
+        XCTAssertEqual(brightDark, 0, "without a floor the strokes vanish at night")
+        XCTAssertGreaterThan(brightFloored, 200, "the floor keeps strokes in their own colour")
+        XCTAssertLessThan(raisedFill, brightFloored / 4, "the fill between strokes stays dark: no glow")
+    }
+
     static func box(at x: Double, material: String) -> String {
         """
         Scene3D(camera: .perspective(fov: 30, position: [\(x + 2.2), 2.4, 4.2], target: [\(x), 0.6, 0]), background: "#000000", shadows: false) {

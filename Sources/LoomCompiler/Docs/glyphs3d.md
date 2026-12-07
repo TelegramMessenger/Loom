@@ -19,6 +19,7 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 - `.material(.glyphs(color, alphabet: "stone", scale: 1, fill:, ink: 1.35, grain: 0.3, weight: "regular"))` on a `Mesh`, `Model`, `Terrain` or `Voxels` draws the surface as glyphs from a monospaced atlas, one per cell of about 0.105 × 0.15 units times `scale`.
   Each cell takes a glyph by hash; the albedo is `color × grain × mix(fill, ink, glyph)`, so a small continuous `fill` keeps the silhouette and `ink` lifts strokes on dark colours, and the light, shadows and fog shade it like any surface.
 - Alphabets: `"stone"` `# o + :`, `"foliage"` `/ \ Y` (larger cells, some left empty), `"cloth"` `= +` and `"metal"` `= #` (smaller cells), `"soil"` `. , : ' ~`, `"wood"` `= - |`, `"skin"` (sparse dots, brighter fill), or up to 16 ASCII characters of your own; repeat one to weight it, and a space leaves the cell dark.
+  `inkFloor: 0…1` keeps strokes at least that share of their own colour in shade and at night (no glow; the fill stays lit normally).
   `weight: "bold"` or `"heavy"` draws thicker strokes that cover more of the surface; the fill between them is lit like the strokes, so it is darker in shade.
 - `alphabets: ["skin": "skin", "hair": "/\\|", "trousers": ["alphabet": "=+", "scale": 0.5]]` picks the alphabet (and optionally `scale`, `fill`, `ink`, `grain`, `weight`) per glTF material of a `Model`, matched by name without case or a Blender `.001` suffix; other materials use `alphabet:`. It works for skinned models and `.part`.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
@@ -33,7 +34,7 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 ### GlyphGrass
 
 - `GlyphGrass(area: [w, d], density: 8, glyphs: "/\\|", colors: [...], height: 0.35, sway: 1, patches: 0.35, seed: 1, holes: [[x, z, r]], paths: [[x0, z0, x1, z1, width]], weight: "regular")` scatters glyph cards over a `w × d` area centred on the node (cards per square unit).
-  Each card is rooted on the node's plane, faces the camera, takes a glyph and a colour by hash and sways in the vertex shader. `patches` clears that share of the area in soft noise patches; `holes` and `paths` keep circles and strips clear.
+  Each card is rooted on the node's plane, faces the camera, takes a glyph and a colour by hash and sways in the vertex shader; `push: ["farmer"]` (up to four ids per scene, `pushRadius: 1`) bends cards away from those nodes as they walk through. `patches` clears that share of the area in soft noise patches; `holes` and `paths` keep circles and strips clear.
 - The node's transform places and scales the field, `.color()` tints it, `.visible(false)` hides it and `.receiveShadow(false)` ignores shadows (cards in shade darken); cards cast no shadows and aren't picked. A swaying field keeps the scene clock running while it is visible.
 - Limits: up to 20 000, 80 000 or 250 000 cards a scene (untrusted, user, app documents); cards past it are dropped. Each card is two triangles drawn from one instanced call per field.
 

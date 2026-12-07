@@ -115,6 +115,8 @@ public final class Node3D {
     var glyphIndex = -1
     var glyphMaterialSlots: [Int] = []
     var grass: GlyphGrass3D?
+    var swaySpec: SwaySpec3D?
+    var sway = SwayState3D()
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
     var size = F3(1, 1, 1)
@@ -253,8 +255,14 @@ public final class Scene3DModel {
     public internal(set) var hasTerrainWork = false
     var nextTerrainMesh = 0
     var batchesDirty = true
-    var glyphTable: [GlyphGPU] = []
+    var glyphTable: [GlyphGPU] = [] { didSet { glyphTableVersion &+= 1 } }
+    private(set) var glyphTableVersion = 0
     var rippleIds: [String] = []
+    var swayNodes: [Node3D] = []
+    var grassPushers: [(id: String, radius: Float)] = []
+    public internal(set) var swaying = false
+    var viewPlanes: [F4] = []
+    static let maxSwayNodes = 2048
     let dust = DustPuffs3D()
     var hasWater = false
     var swayingGrass = false
@@ -694,6 +702,10 @@ public final class Scene3DModel {
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
         n.hoverable = r["hoverable"]?.isTruthy ?? true
+        let sway = SwaySpec3D(r["sway"])
+        if (sway == nil) != (n.swaySpec == nil) { batchesDirty = true }
+        n.swaySpec = sway
+        if sway == nil { n.sway = SwayState3D() }
         let navmesh = r["navmesh"]?.isTruthy ?? false
         if n.navmesh != navmesh {
             n.navmesh = navmesh
@@ -884,6 +896,8 @@ public final class Scene3DModel {
         batchIndex.removeAll(keepingCapacity: true)
         glyphTable.removeAll(keepingCapacity: true)
         rippleIds.removeAll(keepingCapacity: true)
+        swayNodes.removeAll(keepingCapacity: true)
+        grassPushers.removeAll(keepingCapacity: true)
         swayingGrass = false
         hasWater = false
         var glyphSlots: [GlyphMaterial3D: Int] = [:]
@@ -906,6 +920,10 @@ public final class Scene3DModel {
                 }
             }
             if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
+            if n.kind == .grass, let g = n.grass {
+                for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
+            }
+            if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material)
@@ -1032,7 +1050,10 @@ public final class Scene3DModel {
                         }
                     }
                 }
-                let local = M3D.trs(p, r, n.shownScl)
+                var local = M3D.trs(p, r, n.shownScl)
+                if n.swaySpec != nil, n.sway.active {
+                    local = M3D.trs(p, .zero, F3(1, 1, 1)) * n.sway.matrix * M3D.trs(.zero, r, n.shownScl)
+                }
                 n.localMatrix = local
                 if n.parent >= 0 {
                     if !n.attachJoint.isEmpty && n.attachTargetId.isEmpty,
@@ -1134,6 +1155,7 @@ public final class Scene3DModel {
             propagateVisibility()
             visibilityDirty = false
         }
+        stepSway(dt)
         nodes.withUnsafeBufferPointer { all in
             if !hasCrossAttachments, let nodesWithoutTerrainChunks {
                 nodesWithoutTerrainChunks.withUnsafeBufferPointer { updateNodes($0, in: all) }
@@ -1145,6 +1167,72 @@ public final class Scene3DModel {
         tweening = anyTween
         animatingModels = anyModelAnim
         if hasRigs { stepRigs(dt) }
+    }
+
+    static func visible(_ planes: [F4], _ lo: F3, _ hi: F3, margin: Float) -> Bool {
+        guard planes.count == 6 else { return true }
+        let c = (lo + hi) * 0.5, e = (hi - lo) * 0.5
+        for p in planes {
+            let n = F3(p.x, p.y, p.z)
+            if simd_dot(n, c) + p.w + simd_dot(simd_abs(n), e) < -margin { return false }
+        }
+        return true
+    }
+
+    func stepSway(_ dt: Float) {
+        swaying = false
+        guard !swayNodes.isEmpty, dt > 0 else { return }
+        let t = Float(time)
+        let flat = F3(wind.x, 0, wind.z)
+        let strength = simd_length(flat)
+        let dir = strength > 1e-3 ? simd_normalize(flat) : F3(0.94, 0, 0.34)
+        let gustScale = strength > 1e-3 ? min(2, 0.4 + strength * 0.3) : 1
+        var movers: [String: F3?] = [:]
+        func mover(_ id: String) -> F3? {
+            if let known = movers[id] { return known }
+            let p = node(id).flatMap { $0.shown ? $0.worldPosition : nil }
+            movers[id] = p
+            return p
+        }
+        for n in swayNodes where n.shown {
+            guard let spec = n.swaySpec else { continue }
+            let base = n.worldPosition
+            var target = SIMD2<Float>.zero
+            var pushed = false
+            for id in spec.push {
+                guard let m = mover(id) else { continue }
+                let d = SIMD2(base.x - m.x, base.z - m.z)
+                let dist = simd_length(d)
+                guard dist < spec.radius, dist > 1e-3 else { continue }
+                let k = 1 - dist / spec.radius
+                target += d / dist * (k * k * 0.6 * spec.amount)
+                pushed = true
+            }
+            if n.sway.kick != spec.kick {
+                if n.sway.kick != .null || n.sway.kicks > 0 {
+                    var h = n.id.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 } &+ n.sway.kicks &* 0x9E37_79B9
+                    h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12
+                    let angle = Float(h & 0xFFFF) / 65535 * 2 * .pi
+                    n.sway.velocity += SIMD2(cos(angle), sin(angle)) * (4 * spec.amount)
+                }
+                n.sway.kick = spec.kick
+                n.sway.kicks &+= 1
+            }
+            let settled = simd_length(n.sway.tilt) < 1e-3 && simd_length(n.sway.velocity) < 1e-3
+            if !spec.wind && !pushed && settled {
+                if n.sway.active { n.sway.active = false; n.sway.tilt = .zero; n.sway.velocity = .zero }
+                continue
+            }
+            if n.hasBounds, !Self.visible(viewPlanes, n.lo, n.hi, margin: 1), settled || spec.wind { continue }
+            if spec.wind {
+                let phase = (base.x * dir.x + base.z * dir.z) * 0.8
+                let gust = 0.55 + 0.3 * sin(t * 1.3 - phase) + 0.15 * sin(t * 2.9 - phase * 1.7 + base.x * 0.3)
+                target += SIMD2(dir.x, dir.z) * (gust * 0.07 * gustScale * spec.amount)
+            }
+            n.sway.step(target: target, spec: spec, dt: dt)
+            n.sway.active = true
+            swaying = true
+        }
     }
 
     static func playClipName(_ spec: Value) -> String? {

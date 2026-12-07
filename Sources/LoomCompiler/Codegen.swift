@@ -750,6 +750,11 @@ struct Codegen {
                 kind = try scrollAxis(&args, loc)
             }
             var modifiers = modifiers
+            if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "hoverPaused" }) {
+                let m = modifiers.remove(at: at)
+                guard m.args.count <= 1, m.args.first?.label == nil, !args.contains(where: { $0.label == "hoverPaused" }) else { throw error("Scene3D takes one .hoverPaused(bool)", m.loc) }
+                if case let .expr(e)? = m.args.first?.value { args.append(Arg(label: "hoverPaused", value: .expr(e))) } else { args.append(Arg(label: "hoverPaused", value: .expr(.literal(.bool(true))))) }
+            }
             if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "ascii" }) {
                 let m = modifiers.remove(at: at)
                 guard !modifiers.contains(where: { $0.name == "ascii" }), !args.contains(where: { $0.label == "ascii" }) else { throw error("Scene3D takes one .ascii(…)", m.loc) }

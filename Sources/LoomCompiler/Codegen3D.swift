@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -28,11 +28,12 @@ extension Codegen {
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
-    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight"]
-    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor"]
+    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor"]
     static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
     static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
-    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight"]
+    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius"]
+    static let sway3DLabels: Set<String> = ["wind", "push", "radius", "stiffness", "damping", "amount", "kick"]
 
     static func printableGlyphs(_ s: String) -> Bool {
         !s.isEmpty && s.unicodeScalars.count <= 16 && s.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 127 } && s.contains { $0 != " " }
@@ -72,6 +73,7 @@ extension Codegen {
                 case "fill": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(fill:) is 0…1", loc) }
                 case "grain": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(grain:) is 0…1", loc) }
                 case "ink": guard let d = v.asDouble, (0.5...4).contains(d) else { throw error(".\(name)(ink:) is 0.5…4", loc) }
+                case "inkFloor", "cutout": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".\(name)(\(label):) is 0…1", loc) }
                 case "weight": guard let w = v.asString, Codegen.glyphWeights.contains(w) else { throw error(".\(name)(weight:) is \"regular\", \"bold\" or \"heavy\"", loc) }
                 default: break
                 }
@@ -309,7 +311,7 @@ extension Codegen {
         return [add(Node(kind: (name == "Group" || name == "Model") ? .zstack : .rect, props: dedupe(props), children: childIdx))]
     }
 
-    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach", "ascii"]
+    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach", "ascii", "hoverable"]
 
     mutating func node3DModifiers(_ modifiers: [Modifier], _ input: [(String, ExprAST)], only: Set<String>? = nil, terrain: Bool = false) throws -> ([Modifier], [(String, ExprAST)]) {
         var fields = input
@@ -326,6 +328,26 @@ extension Codegen {
                 } else {
                     Self.setField(m.name, rig, in: &fields)
                 }
+                continue
+            }
+            if m.name == "sway", only == nil {
+                var record: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value, let label = a.label, Codegen.sway3DLabels.contains(label), !record.contains(where: { $0.0 == label }) else {
+                        throw error(".sway takes \(Codegen.sway3DLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc)
+                    }
+                    if case let .literal(v) = e, let d = v.asDouble {
+                        switch label {
+                        case "radius" where !(0.05...20).contains(d): throw error(".sway(radius:) is 0.05…20", m.loc)
+                        case "stiffness" where !(0.5...40).contains(d): throw error(".sway(stiffness:) is 0.5…40", m.loc)
+                        case "damping" where !(0...2).contains(d): throw error(".sway(damping:) is 0…2", m.loc)
+                        case "amount" where !(0...4).contains(d): throw error(".sway(amount:) is 0…4", m.loc)
+                        default: break
+                        }
+                    }
+                    record.append((label, e))
+                }
+                Self.setField("sway", .record(record), in: &fields)
                 continue
             }
             if m.name == "mix", only == nil {

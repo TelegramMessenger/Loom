@@ -103,10 +103,13 @@ extension LoomScenePlugin {
     }
 
     func panelTarget(_ view: LoomView, at p: CGPoint) -> Element? {
-        guard usesPanels, !placements.isEmpty, var e = view.interactiveElement(at: p) else { return nil }
-        while let parent = e.parent {
-            if e.style.panel3d != .null { return e }
-            e = parent
+        guard usesPanels, !placements.isEmpty, let hit = view.interactiveElement(at: p) else { return nil }
+        var cursor: Element? = hit
+        while let e = cursor, e !== container {
+            if e.style.panel3d != .null, case let .record(node) = e.style.node3d {
+                return node["hoverable"]?.isTruthy == false ? nil : e
+            }
+            cursor = e.parent
         }
         return nil
     }

@@ -111,6 +111,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var shadowStrength: Float = 0.65
         var shadowAmbient: Float = 1
         var contactShadows = true
+        var hoverPaused = false
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -133,6 +134,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var asciiAnimating = false
     var hoverPoint: CGPoint?
     var pendingTap: (point: CGPoint, travel: CGFloat)?
+    var pressing = false
     static let tapSlop: CGFloat = 4
     var hoveredId = ""
     var lastTick: Double = 0
@@ -231,12 +233,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
     deinit { stopFrames?() }
 
     public func transform(for element: Element) -> CATransform3D? {
-        guard !placements.isEmpty, element.style.panel3d != .null, let p = placements[ObjectIdentifier(element)] else { return nil }
+        guard element.style.panel3d != .null, element.style.node3d != .null else { return nil }
+        guard let p = placements[ObjectIdentifier(element)] else { return LoomScenePlugin.hiddenPanel }
         return p.texture ? LoomScenePlugin.hiddenPanel : p.transform
     }
 
     public func hitTransform(for element: Element) -> CATransform3D? {
-        guard !placements.isEmpty, element.style.panel3d != .null, let p = placements[ObjectIdentifier(element)] else { return nil }
+        guard element.style.panel3d != .null, element.style.node3d != .null else { return nil }
+        guard let p = placements[ObjectIdentifier(element)] else { return PanelPlacement.unreachable }
         return p.hittable ? p.transform : PanelPlacement.unreachable
     }
 
@@ -378,6 +382,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.shadowStrength = Scene3DModel.float(r["shadowStrength"], 0.65).clamped(0...1)
             c.shadowAmbient = Scene3DModel.float(r["shadowAmbient"], 1).clamped(0...1)
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
+            c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -434,7 +439,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -663,6 +668,16 @@ public final class LoomScenePlugin: LoomViewPlugin {
             ripples += 1
         }
         let occluders = config.contactShadows ? contactOccluders(around: target) : 0
+        scene.viewPlanes = Array(planes.prefix(6))
+        var pushers = SIMD16<Float>()
+        for (k, p) in scene.grassPushers.enumerated() {
+            guard let n = scene.node(p.id), n.shown else { continue }
+            let w = n.worldPosition
+            pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
+        }
+        uniforms.pushers = pushers
+        uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
+        uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
         uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), Float(occluders))
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
@@ -910,6 +925,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func coveredByInteractiveElement(_ view: LoomView, at p: CGPoint) -> Bool {
         guard let c = container, let top = view.interactiveElement(at: p), top !== c else { return false }
+        var inside: Element? = top
+        while let e = inside, e !== c {
+            if e.style.panel3d != .null, case let .record(node) = e.style.node3d, node["hoverable"]?.isTruthy == false { return false }
+            inside = e.parent
+        }
         var ancestor: Element? = c.parent
         while let a = ancestor {
             if a === top { return false }
@@ -923,6 +943,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
         if coveredByInteractiveElement(view, at: p) { return false }
+        pressing = true
         if handlers.contains("key"), view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         guard let (o, d) = ray(q) else { return false }
         if !config.paused, let ph = physics, ph.beginGrab(origin: o, direction: d) {
@@ -964,6 +985,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func updateHover(_ view: LoomView, deferred: Bool = false) {
+        if config.hoverPaused || pressing || view.pointerGestureActive { return }
         let target = hoverTarget(view)
         guard target.id != hoveredId else { return }
         hoveredId = target.id
@@ -986,6 +1008,15 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
+        if pressing {
+            pressing = false
+            if hoverPoint != nil, handlers.contains("hover3d") {
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view else { return }
+                    self.updateHover(view)
+                }
+            }
+        }
         if let press = pendingTap {
             pendingTap = nil
             if hypot(point.x - press.point.x, point.y - press.point.y) <= Self.tapSlop { tap(view, at: press.point) }

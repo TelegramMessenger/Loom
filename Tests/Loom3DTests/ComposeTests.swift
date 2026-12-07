@@ -264,7 +264,7 @@ final class ComposeTests: XCTestCase {
         let card = try XCTUnwrap(v.element(withId: "panel"))
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if let placed = v.renderer.layerFrameInRoot(toggle),
+            if let placed = v.renderer.layerFrameInRoot(toggle), placed.width > 1,
                ((card.renderObject as? CALayer)?.transform.m14 ?? 0) != 0,
                abs(native.frame.minX - placed.minX) <= 0.5,
                abs(native.frame.minY - placed.minY) <= 0.5 {

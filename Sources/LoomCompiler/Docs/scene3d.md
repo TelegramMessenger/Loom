@@ -92,12 +92,18 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 
 ### Motion, handlers and queries
 
+- `.sway(wind: true, push: ["farmer"], radius: 1.2, stiffness: 6, damping: 0.6, amount: 1, kick: value)` tilts a node (and its children) around its origin on a spring with a slight squash: it leans with the scene's wind (gusts travel across a field as a wave), bends away from the nodes in `push` within `radius` and springs back with overshoot,
+  and shakes once whenever `kick` changes (a counter for harvests or watering).
+  It runs in the engine with no document work, deterministically, for up to 2048 nodes a scene, skipping nodes outside the view; the clock runs only while something sways. 2000 swaying nodes cost about 0.11 ms of CPU a frame.
+
 - Motion: state drives every value, so a node moves when its state changes, and `.animation(seconds)` on it tweens position, rotation and scale to the new value (eased in and out) instead of jumping.
   `.animation(duration:, curve: "linear")`, the named curves, `cubicBezier` and springs time it like in 2D. A new value mid-tween starts from where the node is; a linear leg that arrives as the last one ended continues at the same speed.
   `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no work in the document: its position at scene time `t` is `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
 - Handlers: `on tick(dt)` runs every frame while the scene is visible (at most 30 times per second in untrusted documents and 60 in user documents; `dt` in seconds); `on key(code, down)` as in Physics (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, letters; with one parameter only key downs);
   `on tap3d(id, x, y, z)` for a click on a node (its id or its nearest ancestor's, and the world point) or on the ground `y = 0` (`id` `""`). It runs on release, when the pointer moved at most 4 points; a longer drag goes to the scene's `.onDrag` and never taps, and control or right clicks don't tap. Clicks on interactive views above the scene go to them. A click focuses the scene for keys.
   `on hover3d(id, x, y, z)` runs only when the node under the pointer changes (`""` off nodes, over views or on exit); `.hoverable(false)` skips a node.
+  It holds while a button is down or a drag, pinch or rotate is on, and while `.hoverPaused(true)` is on the scene (for a document's own camera glide), then rechecks.
+  Only interactive content in a `Panel3D` (a button, a toggle, an `onTap`) takes the pointer from the scene; plain labels and decals let hover and taps through, and `.hoverable(false)` on a `Panel3D` lets everything through.
 - Queries (`import g3d`, pure, for actions): `g3d.position(id)` is the world position at this frame; `g3d.hit(id, tag, margin?)` is the id of the first node with `.tag(tag)` whose world box overlaps the box of `id` (shrunk by `margin` in x and z, so a raft under a standing node still counts); `g3d.pick(x, y)` is the node under a point of the scene; `g3d.time()` is the scene clock.
 
 ### Panel3D

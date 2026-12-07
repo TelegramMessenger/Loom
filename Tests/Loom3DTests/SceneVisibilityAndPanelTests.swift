@@ -133,6 +133,156 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
         XCTAssertEqual(value("taps"), 2)
     }
 
+    func testHoverHoldsDuringADragAndWhilePaused() throws {
+        let doc = try LoomCompiler.compile("""
+        state seen = ""
+        state camX = 0.0
+        state paused = false
+        on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+        Scene3D(camera: .ortho(size: 8, position: [camX, 10, 0.01], target: [camX, 0, 0]), shadows: false) {
+            Mesh(.plane).size([60, 1, 60]).hoverable(false)
+            Mesh(.box).size([2, 1, 2]).position([-2, 0.5, 0]).id("a")
+            Mesh(.box).size([2, 1, 2]).position([2, 0.5, 0]).id("b")
+        }.hoverPaused(paused).onDrag { camX = 0 - dx / 50 }.frame(width: 400, height: 300)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        func send(_ type: NSEvent.EventType, _ point: CGPoint) {
+            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
+            switch type {
+            case .mouseMoved: view.mouseMoved(with: event)
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            default: break
+            }
+            view.updateNow()
+            p.render(dt: 0)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            view.updateNow()
+        }
+        func seen() -> String { view.runtime.value(of: "seen")?.asString ?? "" }
+        let c = p.viewProj * F4(-2, 0.5, 0, 1)
+        let a = CGPoint(x: CGFloat((c.x / c.w + 1) / 2) * 400, y: CGFloat((1 - c.y / c.w) / 2) * 300)
+        send(.mouseMoved, a)
+        XCTAssertEqual(seen(), "[a]")
+        send(.leftMouseDown, a)
+        for step in 1...8 { send(.leftMouseDragged, CGPoint(x: a.x - CGFloat(step) * 25, y: a.y)) }
+        XCTAssertNotEqual(view.runtime.value(of: "camX")?.asDouble ?? 0, 0, "the drag pans the camera")
+        XCTAssertEqual(seen(), "[a]", "nothing flickers while the scene slides under the cursor")
+        send(.leftMouseUp, CGPoint(x: a.x - 200, y: a.y))
+        XCTAssertEqual(seen(), "[a][b]", "the hover catches up once the drag ends")
+        view.runtime.set("paused", .bool(true))
+        view.runtime.set("camX", .double(0))
+        view.updateNow()
+        p.render(dt: 0)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        view.updateNow()
+        XCTAssertEqual(seen(), "[a][b]", ".hoverPaused(true) holds the hover while the document moves the camera")
+        view.runtime.set("paused", .bool(false))
+        view.updateNow()
+        p.render(dt: 0)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        view.updateNow()
+        XCTAssertEqual(seen(), "[a][b][a]", "releasing it rechecks")
+    }
+
+    func testNewPanelsStayHiddenUntilTheSceneHasPlacedThem() throws {
+        for mode in [".layers", ".texture"] {
+            let doc = try LoomCompiler.compile("""
+            state show = false
+            Scene3D(camera: .perspective(fov: 40, position: [0, 6, 8], target: [0, 0, 0]), shadows: false) {
+                Mesh(.plane).size([20, 1, 20])
+                Mesh(.box).position([0, 1, 0]).spin([0, 90, 0])
+                if show {
+                    Panel3D(\(mode), width: 2) { Text("ring").padding(8).background("#ffffff") }.position([3, 0.05, 1]).rotation([-90, 0, 0])
+                }
+            }.frame(width: 400, height: 300)
+            """)
+            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+            view.startSources()
+            view.updateNow()
+            let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+            p.render(dt: 0)
+            view.runtime.set("show", .bool(true))
+            view.updateNow()
+            var panel: Element?
+            view.runtime.root?.forEachDescendant { e in if panel == nil, e.style.panel3d != .null { panel = e } }
+            let layer = try XCTUnwrap(panel?.renderObject as? CALayer, mode)
+            XCTAssertFalse(!layer.isHidden && CATransform3DIsIdentity(layer.transform), "\(mode): a new panel never shows at its 2D frame before the scene places it")
+            XCTAssertNotNil(p.hitTransform(for: try XCTUnwrap(panel)))
+            p.render(dt: 0)
+            if mode == ".layers" { XCTAssertNotEqual(layer.transform.m11, 0, "placed in 3D on the scene's next frame") }
+        }
+    }
+
+    func testOnlyInteractivePanelContentBlocksScenePointerEvents() throws {
+        let doc = try LoomCompiler.compile("""
+        state seen = ""
+        state taps = ""
+        state pressed = 0
+        on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+        on tap3d(id, x, y, z) { taps = taps + "[" + id + "]" }
+        Scene3D(camera: .ortho(size: 8, position: [0, 10, 0.01], target: [0, 0, 0]), shadows: false) {
+            Mesh(.plane).size([40, 1, 40]).hoverable(false)
+            Mesh(.box).size([2, 1, 2]).position([-2.5, 0.5, 0]).id("bed")
+            Mesh(.box).size([2, 1, 2]).position([0, 0.5, 0]).id("well")
+            Mesh(.box).size([2, 1, 2]).position([2.5, 0.5, 0]).id("barn")
+            Panel3D(.layers, width: 1.6, depth: .front) { Text("Ann Lee").padding(6).background("#000000").foreground("#ffffff") }.position([-2.5, 1.2, 0]).rotation([-90, 0, 0])
+            Panel3D(.layers, width: 1.6, depth: .front) { Button("Sell") { pressed += 1 }.padding(6) }.position([0, 1.2, 0]).rotation([-90, 0, 0])
+            Panel3D(.layers, width: 1.6, depth: .front) { Button("Pass") { pressed += 10 }.padding(6) }.position([2.5, 1.2, 0]).rotation([-90, 0, 0]).hoverable(false)
+        }.frame(width: 400, height: 300)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        view.updateNow()
+        func send(_ type: NSEvent.EventType, _ point: CGPoint) {
+            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
+            switch type {
+            case .mouseMoved: view.mouseMoved(with: event)
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            default: break
+            }
+            view.updateNow()
+        }
+        func screen(_ x: Float) -> CGPoint {
+            let c = p.viewProj * F4(x, 1.2, 0, 1)
+            return CGPoint(x: CGFloat((c.x / c.w + 1) / 2) * 400, y: CGFloat((1 - c.y / c.w) / 2) * 300)
+        }
+        func value(_ name: String) -> String { view.runtime.value(of: name)?.asString ?? "" }
+        send(.mouseMoved, screen(-2.5))
+        XCTAssertEqual(value("seen"), "[bed]", "a plain-text plate doesn't hide the bed behind it")
+        send(.leftMouseDown, screen(-2.5))
+        send(.leftMouseUp, screen(-2.5))
+        XCTAssertEqual(value("taps"), "[bed]")
+        send(.mouseMoved, screen(0))
+        XCTAssertEqual(value("seen"), "[bed][]", "a button in a panel takes the pointer")
+        send(.leftMouseDown, screen(0))
+        send(.leftMouseUp, screen(0))
+        XCTAssertEqual(view.runtime.value(of: "pressed")?.asInt, 1)
+        XCTAssertEqual(value("taps"), "[bed]")
+        send(.mouseMoved, screen(2.5))
+        XCTAssertEqual(value("seen"), "[bed][][barn]", ".hoverable(false) on a panel lets the pointer through")
+        send(.leftMouseDown, screen(2.5))
+        send(.leftMouseUp, screen(2.5))
+        XCTAssertEqual(value("taps"), "[bed][barn]")
+    }
+
     func testHover3DRunsOnlyWhenTheHoveredNodeChanges() throws {
         let doc = try LoomCompiler.compile("""
         state seen = ""

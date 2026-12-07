@@ -8,6 +8,8 @@ struct GlyphGPU {
     var cellFillGrain = F4.zero
     var countSparseInk = F4.zero
     var codes = SIMD4<UInt32>(repeating: 0)
+    var extra = F4.zero
+    var live = F4.zero
 }
 
 struct GlyphMaterial3D: Hashable {
@@ -20,6 +22,8 @@ struct GlyphMaterial3D: Hashable {
     var water = false
     var ripples: [String] = []
     var weight = 0
+    var inkFloor: Float = 0
+    var cutout: Float = 0
     var variants: [Variant] = []
 
     struct Variant: Hashable {
@@ -77,6 +81,8 @@ struct GlyphMaterial3D: Hashable {
         sparse = preset?.sparse ?? 0
         ink = Scene3DModel.float(record?["ink"], 1.35).clamped(0.5...4)
         weight = Self.weights[record?["weight"]?.asString ?? "regular"] ?? 0
+        inkFloor = Scene3DModel.float(record?["inkFloor"], 0).clamped(0...1)
+        cutout = Scene3DModel.float(record?["cutout"], 0).clamped(0...1)
         if let record, case let .record(map)? = record["alphabets"] {
             var base: [String: Value] = [:]
             for key in record.keys where key != "alphabets" && key != "case" { base[key] = record[key] }
@@ -119,7 +125,7 @@ struct GlyphMaterial3D: Hashable {
         for (k, g) in glyphs.prefix(Self.maxGlyphs).enumerated() {
             codes[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8)
         }
-        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes)
+        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes, extra: F4(cutout, inkFloor, 0, 0))
     }
 }
 
@@ -233,6 +239,8 @@ final class GlyphGrass3D {
     let hi: F3
     let sway: Float
     let weight: Int
+    let push: [String]
+    let pushRadius: Float
     private var buffer: MTLBuffer?
 
     static func cardBudget(_ trust: LoomTrust) -> Int {
@@ -254,6 +262,8 @@ final class GlyphGrass3D {
         let height = Scene3DModel.float(r["height"], 0.35).clamped(0.02...10)
         sway = Scene3DModel.float(r["sway"], 1).clamped(0...4)
         weight = GlyphMaterial3D.weights[r["weight"]?.asString ?? "regular"] ?? 0
+        push = (r["push"]?.asList ?? []).compactMap { $0.asString }.filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(200)) }
+        pushRadius = Scene3DModel.float(r["pushRadius"], 1).clamped(0.1...10)
         let patches = Scene3DModel.float(r["patches"], 0.35).clamped(0...0.95)
         let seed = UInt32(truncatingIfNeeded: Int(Scene3DModel.float(r["seed"], 1)))
         var glyphs = GlyphMaterial3D.printable(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
@@ -382,5 +392,64 @@ final class DustPuffs3D {
             let pos = p.origin + F3(p.velocity.x * spread, p.velocity.y * t - 0.9 * t * t, p.velocity.z * spread)
             out.append(GrassCard(x: pos.x, y: max(p.origin.y, pos.y) - size * 0.3, z: pos.z, height: size, color: p.color, glyph: UInt32(p.glyph)))
         }
+    }
+}
+
+struct SwaySpec3D: Equatable {
+    var wind = true
+    var push: [String] = []
+    var radius: Float = 1.2
+    var stiffness: Float = 6
+    var damping: Float = 0.6
+    var amount: Float = 1
+    var kick: Value = .null
+
+    static let maxPush = 8
+
+    init?(_ value: Value?) {
+        guard let value, value != .null, value != .bool(false) else { return nil }
+        guard case let .record(r) = value else { return }
+        if let w = r["wind"] { wind = w.isTruthy }
+        push = (r["push"]?.asList ?? []).compactMap { $0.asString }.filter { !$0.isEmpty }.prefix(Self.maxPush).map { String($0.prefix(200)) }
+        radius = Scene3DModel.float(r["radius"], 1.2).clamped(0.05...20)
+        stiffness = Scene3DModel.float(r["stiffness"], 6).clamped(0.5...40)
+        damping = Scene3DModel.float(r["damping"], 0.6).clamped(0...2)
+        amount = Scene3DModel.float(r["amount"], 1).clamped(0...4)
+        kick = r["kick"] ?? .null
+    }
+}
+
+struct SwayState3D {
+    var tilt = SIMD2<Float>.zero
+    var velocity = SIMD2<Float>.zero
+    var kick: Value = .null
+    var kicks: UInt32 = 0
+    var active = false
+
+    static let maxTilt: Float = 1.2
+
+    var matrix: M4 {
+        let angle = simd_length(tilt)
+        guard angle > 1e-5 else { return M3D.identity }
+        let axis = simd_normalize(F3(tilt.y, 0, -tilt.x))
+        var m = M4(simd_quatf(angle: angle, axis: axis))
+        let squash = min(0.2, angle * 0.15)
+        m.columns.0 *= 1 + squash * 0.5
+        m.columns.1 *= 1 - squash
+        m.columns.2 *= 1 + squash * 0.5
+        return m
+    }
+
+    mutating func step(target: SIMD2<Float>, spec: SwaySpec3D, dt: Float) {
+        let steps = min(8, max(1, Int((dt * 120).rounded(.up))))
+        let h = dt / Float(steps)
+        let w = spec.stiffness
+        for _ in 0..<steps {
+            let a = (target - tilt) * (w * w) - velocity * (2 * spec.damping * w)
+            velocity += a * h
+            tilt += velocity * h
+        }
+        let angle = simd_length(tilt)
+        if angle > Self.maxTilt { tilt *= Self.maxTilt / angle }
     }
 }
