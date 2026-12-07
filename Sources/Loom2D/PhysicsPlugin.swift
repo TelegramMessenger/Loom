@@ -356,7 +356,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         func visit(_ e: Element) {
             for child in e.children {
                 guard found.count < limit else { return }
-                if child.style.physics != .null { found.append(child) } else { visit(child) }
+                if child.style.physics != .null { found.append(child) } else if child.kind != .scene3D { visit(child) }
             }
         }
         visit(root)

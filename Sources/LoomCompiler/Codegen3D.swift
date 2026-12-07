@@ -3,7 +3,7 @@ import LoomCore
 
 extension Codegen {
     static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii"]
-    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange"]
+    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
     static let node3DModifiers: [String: String] = [
@@ -13,7 +13,7 @@ extension Codegen {
     ]
     static let play3DLabels: Set<String> = ["clip", "loop", "blend", "speed", "time"]
     static let attach3DLabels: Set<String> = ["to", "joint"]
-    static let ascii3DNodeLabels: [String: String] = ["exposure": "asciiExposure", "detail": "asciiDetail", "fill": "asciiFill", "edges": "asciiEdges"]
+    static let ascii3DNodeLabels: [String: String] = ["exposure": "asciiExposure", "detail": "asciiDetail", "fill": "asciiFill", "edges": "asciiEdges", "tint": "asciiTint", "tintMix": "asciiTintMix"]
     static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop", "additive"]
     static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt"]
     static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
@@ -286,7 +286,8 @@ extension Codegen {
                     if case let .literal(v) = value, let d = v.asDouble {
                         switch label {
                         case "exposure" where !(0.25...2).contains(d): throw error(".ascii(exposure:) on a 3D node is 0.25…2", m.loc)
-                        case "detail" where d != 1 && d != 2: throw error(".ascii(detail:) on a 3D node is 1 or 2 (half-size cells)", m.loc)
+                        case "detail" where ![1, 2, 3, 4].contains(d): throw error(".ascii(detail:) on a 3D node is 1, 2, 3 or 4 (cells split 2, 3 or 4 ways)", m.loc)
+                        case "tintMix" where !(0...1).contains(d): throw error(".ascii(tintMix:) on a 3D node is 0…1", m.loc)
                         case "fill" where !(0...1).contains(d): throw error(".ascii(fill:) on a 3D node is 0…1", m.loc)
                         default: break
                         }

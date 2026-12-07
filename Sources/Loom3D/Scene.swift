@@ -141,6 +141,8 @@ public final class Node3D {
     var asciiExposure: Float = 1
     var asciiFill: Float = 0
     var asciiEdges = true
+    var asciiDetail: Float = 1
+    var asciiTint = F4.zero
     var tag: Int32 = -1
     public internal(set) var id = ""
     public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
@@ -259,6 +261,17 @@ public final class Scene3DModel {
     var hasPendingModels = false
     var hasRigs = false
     var wind = F3.zero
+    var visibilityDirty = true
+    var asciiStylesDirty = true
+    private var animatedAscii = false
+
+    var hasAnimatedAsciiNodes: Bool {
+        if asciiStylesDirty {
+            animatedAscii = nodes.contains { $0.asciiStyle == AsciiNodeStyle.water.rawValue || $0.asciiStyle == AsciiNodeStyle.grass.rawValue }
+            asciiStylesDirty = false
+        }
+        return animatedAscii
+    }
     public internal(set) var missingParts: [String] = []
 
     func resolvePart(_ n: Node3D) {
@@ -625,8 +638,19 @@ public final class Scene3DModel {
             n.wrapLo = 0; n.wrapHi = 0
         }
         n.moving = n.velocity != F3(0, 0, 0) || n.spin != F3(0, 0, 0)
+        let oldStyle = n.asciiStyle, oldVisible = n.visible
+        defer {
+            if n.asciiStyle != oldStyle { asciiStylesDirty = true }
+            if n.visible != oldVisible { visibilityDirty = true }
+        }
         n.asciiStyle = AsciiNodeStyle.parse(r["ascii"])
-        if Scene3DModel.float(r["asciiDetail"], 1) >= 2 {
+        n.asciiDetail = Scene3DModel.float(r["asciiDetail"], 1).rounded().clamped(1...4)
+        if let tint = r["asciiTint"] {
+            n.asciiTint = F4(AsciiColor.oklab(Scene3DModel.rgb(Scene3DModel.color(tint, 0xFFFF_FFFF))), Scene3DModel.float(r["asciiTintMix"], 0.7).clamped(0...1))
+        } else {
+            n.asciiTint = .zero
+        }
+        if n.asciiDetail >= 2 {
             if n.asciiStyle == AsciiNodeStyle.hero.rawValue { n.asciiStyle = AsciiNodeStyle.heroDetail.rawValue }
             if n.asciiStyle == AsciiNodeStyle.standard.rawValue { n.asciiStyle = AsciiNodeStyle.standardDetail.rawValue }
         }
@@ -690,10 +714,9 @@ public final class Scene3DModel {
         var changed = false
         var structural = structureDirty
         func walk(_ e: Element) {
-            for c in e.children {
+            for c in e.children where c.touched {
                 let panel = c.style.panel3d != .null
-                guard c.touched || panel else { continue }
-                if c.touched, !c.dirty.isDisjoint(with: [.children, .created]) || c.style.hidden { structural = true }
+                if !c.dirty.isDisjoint(with: [.children, .created]) || c.style.hidden { structural = true }
                 let v = c.style.node3d
                 if v != .null {
                     if let n = existing(c) {
@@ -718,6 +741,14 @@ public final class Scene3DModel {
             }
         }
         walk(root)
+        for n in panels {
+            guard let c = n.element, c.style.panel3d != .null else { continue }
+            let v = c.style.node3d
+            if v != .null, n.spec != v {
+                apply(n, v, element: c, initial: false)
+                changed = true
+            }
+        }
         if !structural {
             for n in authoredNodes where n.element == nil { structural = true; break }
         }
@@ -816,6 +847,8 @@ public final class Scene3DModel {
         }
         structureDirty = false
         batchesDirty = true
+        visibilityDirty = true
+        asciiStylesDirty = true
         if hasBodies { bodiesChanged = true }
     }
 
@@ -1043,7 +1076,10 @@ public final class Scene3DModel {
                 i -= 1
             }
         }
-        propagateVisibility()
+        if visibilityDirty {
+            propagateVisibility()
+            visibilityDirty = false
+        }
         nodes.withUnsafeBufferPointer { all in
             if !hasCrossAttachments, let nodesWithoutTerrainChunks {
                 nodesWithoutTerrainChunks.withUnsafeBufferPointer { updateNodes($0, in: all) }

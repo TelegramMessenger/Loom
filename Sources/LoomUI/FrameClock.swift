@@ -253,7 +253,15 @@ final class LoomFrameClock: NSObject {
         let end = CACurrentMediaTime()
         let native = Double(max(1, nativeRate))
         if let probe = LoomFramePacing.probe {
-            probe(LoomFrameSample(timestamp: timestamp, target: target, start: start, end: end, nativeRate: native, divisor: rateDivisor))
+            var sample = LoomFrameSample(timestamp: timestamp, target: target, start: start, end: end, nativeRate: native, divisor: rateDivisor)
+            sample.reason = "\(pacer.reason)"
+            sample.missedFrames = pacer.missedFrames
+            sample.overrunFrames = pacer.overrunFrames
+            sample.overdueFrames = pacer.overdueFrames
+            sample.hotFrames = pacer.hotFrames
+            sample.paced = paces
+            sample.capped = LoomFramePacing.systemCapped
+            probe(sample)
         }
         let work = end - start + extraWork
         extraWork = 0

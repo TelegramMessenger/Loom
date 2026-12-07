@@ -37,6 +37,8 @@ public struct Ascii3DConfig: Equatable {
     public var vignette: Float = 0
     public var animate = true
     public var bold = false
+    public var crisp = false
+    public var levels = 0
     public var quiet: Float = 0
     public var outline: Float = 0
     public var outlineColor: UInt32? = nil
@@ -88,6 +90,8 @@ public struct Ascii3DConfig: Equatable {
         vignette = Self.number(r["vignette"], vignette, 0...1)
         if let a = r["animate"] { animate = a.isTruthy }
         if let b = r["bold"] { bold = b.isTruthy }
+        if let c = r["crisp"] { crisp = c.isTruthy }
+        if let l = r["levels"]?.asDouble, l.isFinite { levels = l < 2 ? 0 : Int(Float(l).clamped(2...64)) }
         quiet = Self.number(r["quiet"], quiet, 0...1)
         (outline, outlineColor) = Self.outline(r["outline"])
         focus = Self.number(r["focus"], focus, 0...1)
@@ -326,7 +330,7 @@ final class AsciiPipelines {
     struct AU {
         float4 grid; float4 target; float4 sets0; float4 sets1; float4 sets2;
         float4 tone; float4 fog; float4 fogColor; float4 background; float4 view; float4 horizon;
-        float4 read0; float4 read1; float4 read2; float4 read3; float4 nodeSets[8]; float4 palette[16];
+        float4 read0; float4 read1; float4 read2; float4 read3; float4 fineRects[8]; float4 nodeSets[8]; float4 nodeTints[8]; float4 palette[16];
     };
 
     constant int SX = \(samplesX);
@@ -378,6 +382,12 @@ final class AsciiPipelines {
     }
 
     static float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+    static float3 quantize(float3 c, float levels) {
+        if (levels < 1.5) { return c; }
+        float steps = levels - 1.0;
+        return floor(saturate(c) * steps + 0.5) / steps;
+    }
 
     static int direction(float2 g) {
         float a = atan2(g.y, g.x);
@@ -435,7 +445,7 @@ final class AsciiPipelines {
     }
 
     static CellOut shadeCell(float2 cell, float2 grid, float2 cellPx, int sx, int sy, constant AU &u,
-                             texture2d<float> scene, texture2d<float> gbuf, texture2d<float> edges, sampler ls, thread float &fineShare) {
+                             texture2d<float> scene, texture2d<float> gbuf, texture2d<float> edges, sampler ls, bool fineCell, thread float &fineShare) {
         float2 inv = 1.0 / u.target.xy;
         float2 sceneSize = float2(scene.get_width(), scene.get_height());
         int2 sceneMax = int2(sceneSize) - 1;
@@ -448,6 +458,7 @@ final class AsciiPipelines {
         int votes[4] = {0, 0, 0, 0};
         int silhouette = 0;
         float fillSum = 0.0;
+        float4 tintSum = float4(0.0);
         float lumSum = 0.0, lumSquares = 0.0;
         for (int j = 0; j < sy; j++) {
             for (int i = 0; i < sx; i++) {
@@ -455,7 +466,10 @@ final class AsciiPipelines {
                 uint2 t = uint2(clamp(int2(at), int2(0), sceneMax));
                 float4 c = scene.read(t);
                 float4 g = gbuf.read(t);
-                float4 node = u.nodeSets[min(uint(g.b * 15.0 + 0.5) >> 1, 7u)];
+                uint setIndex = min(uint(g.b * 15.0 + 0.5) >> 1, 7u);
+                float4 node = u.nodeSets[setIndex];
+                float4 tint = u.nodeTints[setIndex];
+                tintSum += float4(tint.rgb * tint.a, tint.a);
                 c.rgb *= node.x;
                 fillSum += node.y;
                 uint code = uint(edges.read(t).r * 8.0 + 0.5);
@@ -631,6 +645,15 @@ final class AsciiPipelines {
             fgLab.x = mix(fgLab.x, bgFar.x + 0.16, 0.55 * far);
         }
 
+        if (!isSky && tintSum.w > 0.0) {
+            fgLab = mix(fgLab, tintSum.rgb / tintSum.w, min(1.0, tintSum.w / float(samples)));
+        }
+        if (fineCell && !isSky && silhouette > 0 && plain < 0.5) {
+            int dir = 0;
+            for (int k = 1; k < 4; k++) { if (votes[k] > votes[dir]) { dir = k; } }
+            glyph = int(u.sets0.y) + dir;
+            fgLab = float3(max(fgLab.x, 0.93), fgLab.yz * 0.4);
+        }
         int paletteCount = int(u.sets2.w);
         if (paletteCount > 0) {
             float bestDistance = 1.0e9;
@@ -661,9 +684,15 @@ final class AsciiPipelines {
                                    texture2d<float> edges [[texture(2)]], sampler ls [[sampler(0)]]) {
         float2 cell = floor(pos.xy);
         float fineShare = 0.0;
-        CellOut o = shadeCell(cell, u.grid.xy, u.grid.zw, SX, SY, u, scene, gbuf, edges, ls, fineShare);
-        float4 r = u.read3;
-        if (r.z > r.x && cell.x >= r.x && cell.x < r.z && cell.y >= r.y && cell.y < r.w && fineShare >= 0.5 && o.b.a < 0.75) { o.b.a = 0.5; }
+        CellOut o = shadeCell(cell, u.grid.xy, u.grid.zw, SX, SY, u, scene, gbuf, edges, ls, false, fineShare);
+        int rects = int(u.read3.y);
+        bool inside = false;
+        for (int i = 0; i < 8; i++) {
+            if (i >= rects) { break; }
+            float4 r = u.fineRects[i];
+            if (cell.x >= r.x && cell.x < r.z && cell.y >= r.y && cell.y < r.w) { inside = true; break; }
+        }
+        if (inside && fineShare >= 0.5 && o.b.a < 0.75) { o.b.a = 0.5; }
         return o;
     }
 
@@ -671,7 +700,8 @@ final class AsciiPipelines {
                                    texture2d<float> scene [[texture(0)]], texture2d<float> gbuf [[texture(1)]],
                                    texture2d<float> edges [[texture(2)]], texture2d<float> parent [[texture(3)]], sampler ls [[sampler(0)]]) {
         float2 sub = floor(pos.xy);
-        float flag = parent.read(uint2(sub * 0.5)).a;
+        float level = max(u.read3.x, 1.0);
+        float flag = parent.read(uint2(sub / level)).a;
         if (flag < 0.25 || flag > 0.75) {
             CellOut z;
             z.a = float4(0.0);
@@ -679,7 +709,8 @@ final class AsciiPipelines {
             return z;
         }
         float fineShare = 0.0;
-        return shadeCell(sub, u.grid.xy * 2.0, u.grid.zw * 0.5, SX / 2, SY / 2, u, scene, gbuf, edges, ls, fineShare);
+        int n = int(level);
+        return shadeCell(sub, u.grid.xy * level, u.grid.zw / level, max(1, SX / n), max(1, SY / n), u, scene, gbuf, edges, ls, true, fineShare);
     }
 
     fragment float4 loomAsciiCompose(float4 pos [[position]], constant AU &u [[buffer(0)]],
@@ -698,22 +729,25 @@ final class AsciiPipelines {
             uint2 gt = uint2(clamp(p / u.target.xy * gsize, float2(0.0), gsize - 1.0));
             color = scene.sample(ls, p / u.target.xy).rgb * u.nodeSets[min(uint(gbuf.read(gt).b * 15.0 + 0.5) >> 1, 7u)].x;
         } else if (mode > 0.25) {
-            uint2 halfCell = max(cellSize / 2u, uint2(1u));
-            uint2 sub = min(uint2(p) / halfCell, cell * 2u + 1u);
+            uint level = uint(max(u.read3.x, 1.0));
+            uint2 halfCell = max(cellSize / level, uint2(1u));
+            uint2 sub = min(uint2(p) / halfCell, cell * level + (level - 1u));
             float4 fa = fineA.read(sub);
             uint glyph = uint(fa.a * 255.0 + 0.5);
             uint2 local = min(uint2(p) - sub * halfCell, halfCell - 1u);
             float coverage = fineAtlas.read(uint2(glyph * halfCell.x + local.x, local.y)).r;
-            color = mix(fineB.read(sub).rgb, fa.rgb, coverage);
+            color = mix(quantize(fineB.read(sub).rgb, u.read3.w), quantize(fa.rgb, u.read3.w), coverage);
         } else {
-            float3 bg = cellB.sample(ls, p / (u.grid.zw * u.grid.xy)).rgb;
+            bool crisp = u.read3.z > 0.5;
+            float3 bg = crisp ? cellB.read(cell).rgb : cellB.sample(ls, p / (u.grid.zw * u.grid.xy)).rgb;
             uint glyph = uint(a.a * 255.0 + 0.5);
             uint2 local = uint2(p) - cell * cellSize;
             float coverage = atlas.read(uint2(glyph * cellSize.x + local.x, local.y)).r;
-            color = mix(bg, a.rgb, coverage);
+            color = mix(quantize(bg, u.read3.w), quantize(a.rgb, u.read3.w), coverage);
         }
         if (u.fog.w > 0.0) {
-            float2 q = p / u.view.xy * 2.0 - 1.0;
+            float2 at = u.read3.z > 0.5 ? (float2(cell) + 0.5) * float2(cellSize) : p;
+            float2 q = at / u.view.xy * 2.0 - 1.0;
             color *= 1.0 - u.fog.w * 0.45 * dot(q, q) * 0.5;
         }
         return float4(color, 1.0);
@@ -859,26 +893,31 @@ final class AsciiRenderer {
         return scenePass
     }
 
-    func fineRect(_ rects: [SIMD4<Float>], target: SIMD2<Int>) -> SIMD4<Float> {
-        guard !rects.isEmpty, cellPixels.x >= 4, cellPixels.y >= 4, grid.x > 0, grid.y > 0 else { return .zero }
+    static let maxFineRects = 8
+
+    func fineCellRects(_ rects: [SIMD4<Float>], target: SIMD2<Int>) -> [SIMD4<Float>] {
+        guard !rects.isEmpty, cellPixels.x >= 4, cellPixels.y >= 4, grid.x > 0, grid.y > 0 else { return [] }
         let cols = Float(grid.x), rows = Float(grid.y)
         let scale = SIMD2<Float>(Float(target.x) / Float(cellPixels.x), Float(target.y) / Float(cellPixels.y))
-        var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
+        var out: [SIMD4<Float>] = []
+        var area: Float = 0
         for r in rects.prefix(32) {
             guard r.x.isFinite, r.y.isFinite, r.z.isFinite, r.w.isFinite, r.z > r.x, r.w > r.y else { continue }
             let height = (r.w - r.y) * scale.y
             guard height > 0, height <= Self.maxFineHeight else { continue }
-            lo = simd_min(lo, SIMD2(r.x, r.y) * scale - 1)
-            hi = simd_max(hi, SIMD2(r.z, r.w) * scale + 1)
+            let lo = SIMD2(r.x, r.y) * scale - 1, hi = SIMD2(r.z, r.w) * scale + 1
+            let x0 = max(0, lo.x.rounded(.down)), y0 = max(0, lo.y.rounded(.down))
+            let x1 = min(cols, hi.x.rounded(.up)), y1 = min(rows, hi.y.rounded(.up))
+            guard x1 > x0, y1 > y0 else { continue }
+            let next = (x1 - x0) * (y1 - y0)
+            guard area + next <= Float(Self.maxFineCells), out.count < Self.maxFineRects else { continue }
+            area += next
+            out.append(SIMD4(x0, y0, x1, y1))
         }
-        guard hi.x > lo.x, hi.y > lo.y else { return .zero }
-        let x0 = max(0, lo.x.rounded(.down)), y0 = max(0, lo.y.rounded(.down))
-        let x1 = min(cols, hi.x.rounded(.up)), y1 = min(rows, hi.y.rounded(.up))
-        guard x1 > x0, y1 > y0, (x1 - x0) * (y1 - y0) <= Float(Self.maxFineCells) else { return .zero }
-        return SIMD4(x0, y0, x1, y1)
+        return out
     }
 
-    func uniforms(_ config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float, target: SIMD2<Int>, fine: SIMD4<Float> = .zero, nodeSets: [F4] = []) -> [F4] {
+    func uniforms(_ config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float, target: SIMD2<Int>, fine: [SIMD4<Float>] = [], fineLevel: Int = 1, nodeSets: [F4] = [], nodeTints: [F4] = []) -> [F4] {
         guard let set = atlas?.glyphs else { return [] }
         let samples = Float(AsciiPipelines.samplesX * AsciiPipelines.samplesY)
         let bg = Scene3DModel.rgb(config.background ?? background)
@@ -898,35 +937,42 @@ final class AsciiRenderer {
             F4(config.quiet, config.focus, config.groundDim, config.aerial),
             F4(config.outline, config.asciiAerialRange.x, config.asciiAerialRange.y, config.outlineColor == nil ? 0 : 1),
             F4(config.outlineColor.map { AsciiColor.oklab(Scene3DModel.rgb($0)) } ?? .zero, Float(set.quietStart)),
-            fine,
+            F4(Float(fine.isEmpty ? 1 : fineLevel), Float(min(fine.count, Self.maxFineRects)), config.crisp ? 1 : 0, Float(config.levels)),
         ]
+        let rects = fine.prefix(Self.maxFineRects)
+        u.append(contentsOf: rects)
+        u.append(contentsOf: Array(repeating: F4.zero, count: Self.maxFineRects - rects.count))
         let sets = nodeSets.prefix(AsciiNodeSets.capacity)
         u.append(contentsOf: sets)
         u.append(contentsOf: Array(repeating: AsciiNodeSets.defaults, count: AsciiNodeSets.capacity - sets.count))
+        let tints = nodeTints.prefix(AsciiNodeSets.capacity)
+        u.append(contentsOf: tints)
+        u.append(contentsOf: Array(repeating: F4.zero, count: AsciiNodeSets.capacity - tints.count))
         for c in config.palette.prefix(Ascii3DConfig.maxPalette) { u.append(F4(AsciiColor.oklab(Scene3DModel.rgb(c)), 0)) }
         while u.count < AsciiRenderer.uniformCount { u.append(.zero) }
         return u
     }
 
-    static let uniformCount = 15 + AsciiNodeSets.capacity + Ascii3DConfig.maxPalette
+    static let uniformCount = 15 + AsciiRenderer.maxFineRects + AsciiNodeSets.capacity * 2 + Ascii3DConfig.maxPalette
 
-    func encode(_ commands: MTLCommandBuffer, target: MTLTexture, config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float, fineRects: [SIMD4<Float>] = [], nodeSets: [F4] = []) -> Int {
+    func encode(_ commands: MTLCommandBuffer, target: MTLTexture, config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float, fineRects: [SIMD4<Float>] = [], fineLevel: Int = 2, nodeSets: [F4] = [], nodeTints: [F4] = []) -> Int {
         guard let sceneColor, let sceneG, let sceneDepth, let dogTexture, let edgeTexture, let cellA, let cellB, let atlas else { return 0 }
-        var fine = fineRect(fineRects, target: SIMD2(target.width, target.height))
-        if fine != .zero {
-            if fineA == nil || fineB == nil {
-                fineA = makeTexture(.rgba8Unorm, grid.x * 2, grid.y * 2, usage: [.renderTarget, .shaderRead])
-                fineB = makeTexture(.rgba8Unorm, grid.x * 2, grid.y * 2, usage: [.renderTarget, .shaderRead])
+        let level = max(2, min(4, fineLevel))
+        var fine = fineCellRects(fineRects, target: SIMD2(target.width, target.height))
+        if !fine.isEmpty {
+            if fineA == nil || fineB == nil || fineA?.width != grid.x * level || fineA?.height != grid.y * level {
+                fineA = makeTexture(.rgba8Unorm, grid.x * level, grid.y * level, usage: [.renderTarget, .shaderRead])
+                fineB = makeTexture(.rgba8Unorm, grid.x * level, grid.y * level, usage: [.renderTarget, .shaderRead])
             }
-            let slot = SIMD2(max(2, cellPixels.x / 2), max(2, cellPixels.y / 2))
+            let slot = SIMD2(max(2, cellPixels.x / level), max(2, cellPixels.y / level))
             if fineAtlas == nil || fineAtlasKey?.slot != slot || fineAtlasKey?.config.glyphKey != config.glyphKey {
                 fineAtlas = AsciiGlyphAtlas(device: device, slot: slot, config: config)
                 fineAtlasKey = (slot, config)
             }
-            if fineA == nil || fineB == nil || fineAtlas == nil { fine = .zero }
+            if fineA == nil || fineB == nil || fineAtlas == nil { fine = [] }
         }
-        fineCells = fine == .zero ? 0 : Int((fine.z - fine.x) * (fine.w - fine.y))
-        let u = uniforms(config, background: background, fogColor: fogColor, time: time, target: SIMD2(target.width, target.height), fine: fine, nodeSets: nodeSets)
+        fineCells = fine.reduce(0) { $0 + Int(($1.z - $1.x) * ($1.w - $1.y)) }
+        let u = uniforms(config, background: background, fogColor: fogColor, time: time, target: SIMD2(target.width, target.height), fine: fine, fineLevel: level, nodeSets: nodeSets, nodeTints: nodeTints)
         guard u.count == AsciiRenderer.uniformCount else { return 0 }
         let length = u.count * MemoryLayout<F4>.stride
         var calls = 0
@@ -968,12 +1014,14 @@ final class AsciiRenderer {
             enc.endEncoding()
             calls += 1
         }
-        if fine != .zero, let fineA, let fineB {
+        if !fine.isEmpty, let fineA, let fineB {
             finePass.colorAttachments[0].texture = fineA
             finePass.colorAttachments[1].texture = fineB
             if let enc = commands.makeRenderCommandEncoder(descriptor: finePass) {
-                let x = Int(fine.x) * 2, y = Int(fine.y) * 2
-                let w = min(Int(fine.z) * 2, fineA.width) - x, h = min(Int(fine.w) * 2, fineA.height) - y
+                let lo = fine.reduce(SIMD2<Float>(repeating: .greatestFiniteMagnitude)) { simd_min($0, SIMD2($1.x, $1.y)) }
+                let hi = fine.reduce(SIMD2<Float>(repeating: 0)) { simd_max($0, SIMD2($1.z, $1.w)) }
+                let x = Int(lo.x) * level, y = Int(lo.y) * level
+                let w = min(Int(hi.x) * level, fineA.width) - x, h = min(Int(hi.y) * level, fineA.height) - y
                 if w > 0, h > 0 {
                     enc.setScissorRect(MTLScissorRect(x: x, y: y, width: w, height: h))
                     enc.setRenderPipelineState(pipelines.fine)

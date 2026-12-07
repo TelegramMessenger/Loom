@@ -107,25 +107,32 @@ struct AsciiFrame {
     var time: Float
     var scale: Float
     var fineRects: [SIMD4<Float>] = []
+    var fineLevel = 2
 }
 
 struct AsciiNodeSets {
-    static let defaults = F4(1, 0, 0, 0)
+    static let defaults = F4(1, 0, 0, 1)
     static let capacity = 8
     private(set) var sets: [F4] = [AsciiNodeSets.defaults]
+    private(set) var tints: [F4] = [.zero]
 
-    mutating func bits(_ key: F4) -> UInt32 {
-        guard key != AsciiNodeSets.defaults else { return 0 }
-        var index = sets.firstIndex(of: key) ?? -1
+    mutating func bits(_ key: F4, tint: F4 = .zero) -> UInt32 {
+        guard key != AsciiNodeSets.defaults || tint != .zero else { return 0 }
+        var index = -1
+        for i in sets.indices where sets[i] == key && tints[i] == tint { index = i; break }
         if index < 0 {
             guard sets.count < AsciiNodeSets.capacity else { return 0 }
             index = sets.count
             sets.append(key)
+            tints.append(tint)
         }
         return UInt32(index & 3) << 26 | UInt32((index >> 2) & 1) << 31
     }
 
-    mutating func reset() { sets = [AsciiNodeSets.defaults] }
+    mutating func reset() {
+        sets = [AsciiNodeSets.defaults]
+        tints = [.zero]
+    }
 }
 
 final class Metal3D {
@@ -764,7 +771,8 @@ final class SceneRenderer {
     var asciiSets = AsciiNodeSets()
 
     func asciiBits(_ n: Node3D) -> UInt32 {
-        asciiSets.bits(F4(n.asciiExposure, n.asciiFill, n.asciiEdges ? 0 : 1, 0))
+        if n.asciiExposure == 1 && n.asciiFill == 0 && n.asciiEdges && n.asciiDetail == 1 && n.asciiTint.w == 0 { return 0 }
+        return asciiSets.bits(F4(n.asciiExposure, n.asciiFill, n.asciiEdges ? 0 : 1, n.asciiDetail), tint: n.asciiTint)
     }
     private var visiblePrimitives: [Node3D] = []
     private var shadowFringe: [Node3D] = []
@@ -1252,7 +1260,7 @@ final class SceneRenderer {
             enc.endEncoding()
         }
         if let asciiRenderer, let frame = asciiFrame {
-            calls += asciiRenderer.encode(commands, target: target, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time, fineRects: frame.fineRects, nodeSets: asciiSets.sets)
+            calls += asciiRenderer.encode(commands, target: target, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time, fineRects: frame.fineRects, fineLevel: frame.fineLevel, nodeSets: asciiSets.sets, nodeTints: asciiSets.tints)
         }
         let s = inFlight
         commands.addCompletedHandler { [weak self] cb in

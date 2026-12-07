@@ -32,6 +32,13 @@ public struct LoomFrameSample {
     public let end: CFTimeInterval
     public let nativeRate: Double
     public let divisor: Int
+    public var reason = "none"
+    public var missedFrames = 0
+    public var overrunFrames = 0
+    public var overdueFrames = 0
+    public var hotFrames = 0
+    public var paced = false
+    public var capped = false
 }
 
 struct LoomFramePacer {
@@ -82,6 +89,9 @@ struct LoomFramePacer {
     private(set) var trend: CFTimeInterval = 0
     private(set) var peak: CFTimeInterval = 0
     private var late: UInt64 = 0
+    private var missedBits: UInt64 = 0
+    private var overrunBits: UInt64 = 0
+    private var overdueBits: UInt64 = 0
     private var hot: UInt64 = 0
     private var observed = 0
     private var projectedRun = 0
@@ -96,6 +106,9 @@ struct LoomFramePacer {
 
     var halved: Bool { divisor > 1 }
     var lateFrames: Int { late.nonzeroBitCount }
+    var missedFrames: Int { missedBits.nonzeroBitCount }
+    var overrunFrames: Int { overrunBits.nonzeroBitCount }
+    var overdueFrames: Int { overdueBits.nonzeroBitCount }
     var hotFrames: Int { (hot & LoomFramePacer.hotWindow).nonzeroBitCount }
     var observedFrames: Int { observed }
     var probing: Bool { probe > 0 }
@@ -112,6 +125,9 @@ struct LoomFramePacer {
         let isLate = missed || work > period || end > timestamp + period
         let isHot = work > period * LoomFramePacer.hotLoad
         late = late << 1 | (isLate ? 1 : 0)
+        missedBits = missedBits << 1 | (missed ? 1 : 0)
+        overrunBits = overrunBits << 1 | (work > period ? 1 : 0)
+        overdueBits = overdueBits << 1 | (!missed && work <= period && end > timestamp + period ? 1 : 0)
         hot = hot << 1 | (isHot ? 1 : 0)
         if observed == 0 { warmSince = timestamp }
         if observed < LoomFramePacer.lateWindow { observed += 1 }
@@ -195,6 +211,9 @@ struct LoomFramePacer {
         steppedUp = false
         probe = 0
         late = 0
+        missedBits = 0
+        overrunBits = 0
+        overdueBits = 0
         hot = 0
         observed = 0
         trend = 0
@@ -206,6 +225,9 @@ struct LoomFramePacer {
 
     private mutating func forget() {
         late = 0
+        missedBits = 0
+        overrunBits = 0
+        overdueBits = 0
         hot = 0
         observed = 0
         level = 0

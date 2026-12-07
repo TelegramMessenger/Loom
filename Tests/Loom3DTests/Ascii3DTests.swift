@@ -196,12 +196,12 @@ final class Ascii3DTests: XCTestCase {
         XCTAssertEqual(sets.sets, [AsciiNodeSets.defaults])
     }
 
-    static func brightness(_ node: String, scene: String = ".ascii(cell: [6, 10])", camera: String = "position: [0, 1, 4], target: [0, 0.5, 0]") throws -> (Double, LoomScenePlugin, [UInt8])? {
+    static func brightness(_ node: String, scene: String = ".ascii(cell: [6, 10])", camera: String = "position: [0, 1, 4], target: [0, 0.5, 0]", color: String = "#f2efe8") throws -> (Double, LoomScenePlugin, [UInt8])? {
         let source = """
         Scene3D(camera: .perspective(fov: 40, \(camera)), background: "#000000", shadows: false) {
             Light(.ambient, intensity: 0.7)
             Light(.directional, intensity: 0.8, direction: [-0.5, -1, -0.4])
-            Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).rotation([0, 30, 0]).color("#f2efe8")\(node)
+            Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).rotation([0, 30, 0]).color("\(color)")\(node)
         }\(scene).frame(width: 200, height: 120)
         """
         guard let frame = try render(source, size: CGSize(width: 200, height: 120)) else { return nil }
@@ -215,7 +215,8 @@ final class Ascii3DTests: XCTestCase {
     func testNodeExposureFillAndEdges() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, exposure: 5) }")) { XCTAssertTrue("\($0)".contains("0.25…2"), "\($0)") }
         XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, fill: 2) }")) { XCTAssertTrue("\($0)".contains("0…1"), "\($0)") }
-        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.hero, detail: 3) }")) { XCTAssertTrue("\($0)".contains("1 or 2"), "\($0)") }
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.hero, detail: 5) }")) { XCTAssertTrue("\($0)".contains("1, 2, 3 or 4"), "\($0)") }
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.hero, tintMix: 2) }")) { XCTAssertTrue("\($0)".contains("tintMix"), "\($0)") }
         guard let full = try Self.brightness(".ascii(.standard)")?.0 else { throw XCTSkip("Metal is unavailable") }
         let tamed = try XCTUnwrap(try Self.brightness(".ascii(.standard, exposure: 0.45)")).0
         XCTAssertLessThan(tamed, full * 0.9, "exposure darkens the node's glyphs")
@@ -241,6 +242,62 @@ final class Ascii3DTests: XCTestCase {
         let withEdges = try inked(".ascii(.standard)"), withoutEdges = try inked(".ascii(.standard, edges: false)")
         XCTAssertGreaterThan(withoutEdges, 4, "silhouettes stay")
         XCTAssertLessThan(withoutEdges, withEdges, "edges: false drops the node's inner edges (\(withoutEdges) against \(withEdges))")
+    }
+
+    func testDetailFourWithTintDrawsTinyBrightGlyphs() throws {
+        let camera = "position: [0, 2, 14], target: [0, 0.5, 0]"
+        guard let two = try Self.brightness(".ascii(.hero, detail: 2)", camera: camera) else { throw XCTSkip("Metal is unavailable") }
+        let four = try XCTUnwrap(try Self.brightness(".ascii(.hero, detail: 4)", camera: camera, color: "#d04020"))
+        let renderer = try XCTUnwrap(four.1.renderer?.ascii)
+        XCTAssertGreaterThan(renderer.fineCells, 0)
+        XCTAssertNotEqual(two.2, four.2, "quarter-size cells draw other glyphs than half-size ones")
+        let tinted = try XCTUnwrap(try Self.brightness(".ascii(.hero, detail: 4, tint: \"#f2efe6\", tintMix: 1)", camera: camera, color: "#d04020"))
+        func chroma(_ pixels: [UInt8]) -> Double {
+            var total = 0.0, count = 0.0
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                let b = Double(pixels[i]), g = Double(pixels[i + 1]), r = Double(pixels[i + 2])
+                let hi = max(r, g, b)
+                guard hi > 90 else { continue }
+                total += (hi - min(r, g, b)) / hi
+                count += 1
+            }
+            return count > 0 ? total / count : 0
+        }
+        XCTAssertLessThan(chroma(tinted.2), chroma(four.2) * 0.8, "a near-white tint desaturates the node's glyphs")
+        var sets = AsciiNodeSets()
+        XCTAssertNotEqual(sets.bits(AsciiNodeSets.defaults, tint: F4(0.9, 0, 0, 0.7)), 0, "a tint alone needs its own entry")
+    }
+
+    func testCrispCellsAreFlatTilesAndLevelsQuantise() throws {
+        func cells(_ scene: String) throws -> (varying: Int, values: Set<UInt8>)? {
+            guard let frame = try Self.brightness(".ascii(.standard)", scene: scene) else { return nil }
+            var varying = 0
+            var values = Set<UInt8>()
+            for cy in 0 ..< 12 {
+                for cx in 0 ..< 33 {
+                    var lo = 255, hi = 0
+                    for y in cy * 20 ..< cy * 20 + 20 {
+                        for x in cx * 12 ..< cx * 12 + 12 {
+                            let g = frame.2[(y * 400 + x) * 4 + 1]
+                            lo = min(lo, Int(g)); hi = max(hi, Int(g))
+                            values.insert(g)
+                        }
+                    }
+                    if hi - lo > 1 { varying += 1 }
+                }
+            }
+            return (varying, values)
+        }
+        guard let smooth = try cells(".ascii(cell: [6, 10], ramp: \" \", edges: false)") else { throw XCTSkip("Metal is unavailable") }
+        XCTAssertGreaterThan(smooth.varying, 10, "by default backgrounds blend between cells")
+        let crisp = try XCTUnwrap(try cells(".ascii(cell: [6, 10], ramp: \" \", edges: false, crisp: true)"))
+        XCTAssertEqual(crisp.varying, 0, "crisp cells are one flat colour each")
+        let quantised = try XCTUnwrap(try cells(".ascii(cell: [6, 10], ramp: \" \", edges: false, crisp: true, levels: 4)"))
+        XCTAssertLessThanOrEqual(quantised.values.count, 4, "levels: 4 leaves four values per channel: \(quantised.values.sorted())")
+        let config = try XCTUnwrap(Ascii3DConfig(.record(LoomRecord(["crisp": .bool(true), "levels": .double(500)]))))
+        XCTAssertTrue(config.crisp)
+        XCTAssertEqual(config.levels, 64)
+        XCTAssertEqual(Ascii3DConfig(.record(LoomRecord(["levels": .double(1)])))?.levels, 0)
     }
 
     func testDetailSubdividesSmallNodesOnly() throws {

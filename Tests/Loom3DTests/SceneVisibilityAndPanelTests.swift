@@ -27,6 +27,50 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
         }
     }
 
+    func testClicksOnOverlaysAboveASceneReachTheOverlay() throws {
+        let doc = try LoomCompiler.compile("""
+        state taps = 0
+        state presses = 0
+        state hudTaps = 0
+        on tap3d(id, x, y, z) { taps += 1 }
+        ZStack(alignment: .topLeading) {
+            Scene3D(camera: .perspective(fov: 40, position: [0, 6, 8], target: [0, 0, 0]), shadows: false) {
+                Mesh(.plane).size([20, 1, 20])
+            }.frame(width: 400, height: 300)
+            Button("Hit") { presses += 1 }.frame(width: 80, height: 40).offset(x: 20, y: 20)
+            Text("HUD").frame(width: 80, height: 30).onTap { hudTaps += 1 }.offset(x: 300, y: 250)
+            Text("label").frame(width: 80, height: 30).offset(x: 200, y: 20)
+        }.frame(width: 400, height: 300)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        func click(_ point: CGPoint) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+            }
+            view.updateNow()
+        }
+        click(CGPoint(x: 60, y: 40))
+        XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1, "the button over the scene gets the click")
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+        click(CGPoint(x: 340, y: 265))
+        XCTAssertEqual(view.runtime.value(of: "hudTaps")?.asInt, 1, "an onTap overlay gets the click")
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
+        click(CGPoint(x: 240, y: 35))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1, "a plain label lets the click through to the scene")
+        click(CGPoint(x: 200, y: 160))
+        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 2, "an open spot taps the scene")
+        XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1)
+    }
+
     static let walkingPanels = """
     state x = 0.0
     state bubble = false

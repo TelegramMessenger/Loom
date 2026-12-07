@@ -262,7 +262,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if c.style.scene3d != configValue { applyConfig(c.style.scene3d) }
         attachLayer(c)
         if scene.sync(c) { needsDraw = true }
-        asciiAnimating = config.ascii.map { $0.animate && ($0.animatesWithoutNodes || scene.nodes.contains { $0.asciiStyle == AsciiNodeStyle.water.rawValue || $0.asciiStyle == AsciiNodeStyle.grass.rawValue }) } ?? false
+        asciiAnimating = config.ascii.map { $0.animate && ($0.animatesWithoutNodes || scene.hasAnimatedAsciiNodes) } ?? false
         if scene.hasTerrainWork {
             renderer?.metal.prepareTerrainPipeline()
         }
@@ -386,8 +386,9 @@ public final class LoomScenePlugin: LoomViewPlugin {
         needsDraw = true
     }
 
-    func asciiDetailRects() -> [SIMD4<Float>] {
+    func asciiDetailRects() -> ([SIMD4<Float>], Int) {
         var rects: [SIMD4<Float>] = []
+        var level = 2
         for n in scene.nodes where n.hasBounds && n.shown && (n.asciiStyle == AsciiNodeStyle.heroDetail.rawValue || n.asciiStyle == AsciiNodeStyle.standardDetail.rawValue) {
             var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
             var visible = true
@@ -401,9 +402,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
             guard visible, hi.x > 0, hi.y > 0, lo.x < 1, lo.y < 1 else { continue }
             rects.append(SIMD4(lo.x, lo.y, hi.x, hi.y))
+            level = max(level, Int(n.asciiDetail))
             if rects.count >= 32 { break }
         }
-        return rects
+        return (rects, level)
     }
 
     static func wind(_ fields: Value) -> F3 {
@@ -742,7 +744,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if usesPanels { stats.panelTextureBytes = panelTextures.values.reduce(0) { $0 + $1.bytes } }
         var frame = ascii
         frame?.scale = Float(r.layer.contentsScale)
-        if frame != nil { frame?.fineRects = asciiDetailRects() }
+        if frame != nil {
+            let (rects, level) = asciiDetailRects()
+            frame?.fineRects = rects
+            frame?.fineLevel = level
+        }
         if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes) { stats.draws += 1 }
         let s = r.stats
         stats.nodes = scene.nodes.count
@@ -820,9 +826,20 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return (o, d / l)
     }
 
+    func coveredByInteractiveElement(_ view: LoomView, at p: CGPoint) -> Bool {
+        guard let c = container, let top = view.interactiveElement(at: p), top !== c else { return false }
+        var ancestor: Element? = c.parent
+        while let a = ancestor {
+            if a === top { return false }
+            ancestor = a.parent
+        }
+        return true
+    }
+
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
+        if coveredByInteractiveElement(view, at: p) { return false }
         if handlers.contains("key"), view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         guard let (o, d) = ray(q) else { return false }
         if !config.paused, let ph = physics, ph.beginGrab(origin: o, direction: d) {
