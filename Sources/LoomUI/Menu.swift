@@ -1369,12 +1369,38 @@ public final class LoomMenuPresenter {
         LoomModalMorphContext.register(image: image, screenRect: level.window.convertToScreen(level.content.convert(rect, to: nil)))
     }
 
-    private func row(in level: Level, at screenPoint: NSPoint, highlight: Bool = false) -> Int? {
-        let p = level.content.convert(level.window.convertPoint(fromScreen: screenPoint), from: nil)
-        for i in level.entries.indices where level.entries[i].selectable {
-            if let e = level.content.element(id: "menu.\(i)"), level.content.rect(of: e).insetBy(dx: highlight ? 5 : 0, dy: highlight ? 1 : 0).contains(p) { return i }
+    static func pointerRows(in content: LoomView, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
+        var elements: [String: Element] = [:]
+        func collect(_ element: Element) {
+            let id = element.style.id
+            if id.hasPrefix("menu."), elements[id] == nil { elements[id] = element }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                collect(child)
+            }
         }
-        return nil
+        collect(content.runtime.root)
+
+        var hovered: Int?
+        var highlighted: Int?
+        for index in entries.indices where entries[index].selectable {
+            guard let element = elements["menu.\(index)"] else { continue }
+            let rect = content.rect(of: element)
+            if hovered == nil, rect.contains(point) { hovered = index }
+            if includingHighlight, highlighted == nil, rect.insetBy(dx: 5, dy: 1).contains(point) {
+                highlighted = index
+            }
+            if hovered != nil, !includingHighlight || highlighted != nil { break }
+        }
+        return (hovered, highlighted)
+    }
+
+    private func pointerRows(in level: Level, at screenPoint: NSPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
+        let point = level.content.convert(level.window.convertPoint(fromScreen: screenPoint), from: nil)
+        return Self.pointerRows(in: level.content, entries: level.entries, at: point, includingHighlight: includingHighlight)
+    }
+
+    private func row(in level: Level, at screenPoint: NSPoint) -> Int? {
+        pointerRows(in: level, at: screenPoint, includingHighlight: false).hovered
     }
 
     private func pointerMoved(in level: Level, event: NSEvent) {
@@ -1382,8 +1408,7 @@ public final class LoomMenuPresenter {
         hoverCloseTimer = nil
         let mouse = NSEvent.mouseLocation
         guard let index = levels.firstIndex(where: { $0 === level }) else { return }
-        let hovered = row(in: level, at: mouse)
-        let highlighted = row(in: level, at: mouse, highlight: true)
+        let (hovered, highlighted) = pointerRows(in: level, at: mouse, includingHighlight: true)
         let enabled = highlighted.flatMap { level.entries[$0].enabled ? $0 : nil }
         hover(level, enabled)
         arm(level, enabled)
