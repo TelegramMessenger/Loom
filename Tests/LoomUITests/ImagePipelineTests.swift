@@ -5,9 +5,9 @@ import XCTest
 import LoomCompiler
 
 final class ImagePipelineTests: XCTestCase {
-    private func photo(_ w: Int = 40, _ h: Int = 20) -> CGImage {
+    private func photo(_ w: Int = 40, _ h: Int = 20, color: NSColor = .red) -> CGImage {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.setFillColor(color.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()!
     }
@@ -87,6 +87,71 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(shown.first?.height, 10)
         XCTAssertEqual(shown.first?.dataProvider?.data as Data?, baked.dataProvider?.data as Data?)
         r?.cancel()
+    }
+
+    private func renderPhoto(_ pipeline: LoomImagePipeline) throws -> (LoomView, ImageLayer) {
+        _ = NSApplication.shared
+        let document = try LoomCompiler.compile(#"Image("photo:cover").frame(width: 20, height: 20)"#)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: pipeline)
+        view.updateNow()
+        var layer = view.runtime.root.renderObject as? ImageLayer
+        view.runtime.root.forEachDescendant { if let image = $0.renderObject as? ImageLayer { layer = image } }
+        return (view, try XCTUnwrap(layer))
+    }
+
+    private func renderedColor(_ layer: ImageLayer) -> NSColor? {
+        guard let image = layer.releasableImage else { return nil }
+        return NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: image.height / 2)?.usingColorSpace(.deviceRGB)
+    }
+
+    func testFinalImagesAreSharedOnlyWithinTheirPipeline() throws {
+        let red = photo(color: .red)
+        let blue = photo(color: .blue)
+        let first = LoomImagePipeline()
+        first.register("photo:", baking: { _, _, _, _, deliver in deliver(red, true); return nil })
+        let second = LoomImagePipeline()
+        second.register("photo:", baking: { _, _, _, _, deliver in deliver(blue, true); return nil })
+        let (firstView, firstLayer) = try renderPhoto(first)
+        defer { withExtendedLifetime(firstView) {} }
+        drain { self.renderedColor(firstLayer)?.redComponent == 1 }
+        XCTAssertEqual(renderedColor(firstLayer)?.redComponent, 1)
+
+        let (secondView, secondLayer) = try renderPhoto(second)
+        defer { withExtendedLifetime(secondView) {} }
+        drain { second.activeLoads == 0 }
+        XCTAssertEqual(renderedColor(secondLayer)?.blueComponent, 1)
+        XCTAssertEqual(second.loads, 1)
+
+        let (sharedView, sharedLayer) = try renderPhoto(first)
+        defer { withExtendedLifetime(sharedView) {} }
+        XCTAssertEqual(renderedColor(sharedLayer)?.redComponent, 1)
+        XCTAssertEqual(first.loads, 1)
+    }
+
+    func testPartialImagesAreSharedOnlyWithinTheirPipeline() throws {
+        let red = photo(color: .red)
+        let blue = photo(color: .blue)
+        let first = LoomImagePipeline()
+        first.register("photo:", baking: { _, _, _, _, deliver in deliver(red, false); return nil })
+        let second = LoomImagePipeline()
+        second.register("photo:", baking: { _, _, _, _, deliver in deliver(blue, true); return nil })
+        let (firstView, firstLayer) = try renderPhoto(first)
+        defer { withExtendedLifetime(firstView) {} }
+        drain { self.renderedColor(firstLayer)?.redComponent == 1 }
+        XCTAssertEqual(renderedColor(firstLayer)?.redComponent, 1)
+        XCTAssertEqual(first.activeLoads, 1)
+
+        let (sharedView, sharedLayer) = try renderPhoto(first)
+        defer { withExtendedLifetime(sharedView) {} }
+        XCTAssertEqual(renderedColor(sharedLayer)?.redComponent, 1)
+        XCTAssertEqual(first.loads, 1)
+
+        let (secondView, secondLayer) = try renderPhoto(second)
+        defer { withExtendedLifetime(secondView) {} }
+        XCTAssertNil(renderedColor(secondLayer))
+        drain { second.activeLoads == 0 }
+        XCTAssertEqual(renderedColor(secondLayer)?.blueComponent, 1)
+        XCTAssertEqual(renderedColor(firstLayer)?.redComponent, 1)
     }
 
     func testDeliveriesQueuedTogetherRunInOneMainBlock() {

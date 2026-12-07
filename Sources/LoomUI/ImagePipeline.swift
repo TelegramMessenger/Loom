@@ -12,6 +12,7 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 
     struct Key: Hashable {
+        let pipeline: ObjectIdentifier
         let name: String
         let width: CGFloat
         let height: CGFloat
@@ -175,14 +176,14 @@ public final class LoomImagePipeline: LoomImageSource {
     }
 
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-        let key = Key(name: name, width: size.width, height: size.height, scale: scale, options: options)
-        if let done = LoomImagePipeline.cache.get(key) {
+        let key = Key(pipeline: ObjectIdentifier(self), name: name, width: size.width, height: size.height, scale: scale, options: options)
+        if let done = LoomImagePipeline.cache.get(key, owner: self) {
             update(done, false)
             return nil
         }
         guard let loader = loaders.first(where: { name.hasPrefix($0.prefix) })?.loader else { return nil }
         var shown = false
-        if let stage = LoomImagePipeline.partial.get(key), let image = stage {
+        if let stage = LoomImagePipeline.partial.get(key, owner: self), let image = stage {
             update(image, false)
             shown = true
         }
@@ -338,12 +339,12 @@ public final class LoomImagePipeline: LoomImageSource {
     private func deliver(_ job: Job, _ image: CGImage?, final: Bool) {
         guard jobs[job.key] === job else { return }
         if final {
-            LoomImagePipeline.cache.set(job.key, image)
-            LoomImagePipeline.partial.set(job.key, nil)
+            LoomImagePipeline.cache.set(job.key, image, owner: self)
+            LoomImagePipeline.partial.set(job.key, nil, owner: self)
             jobs[job.key] = nil
             job.cancelLoad = nil
         } else if image != nil {
-            LoomImagePipeline.partial.set(job.key, image)
+            LoomImagePipeline.partial.set(job.key, image, owner: self)
         }
         guard image != nil || final else { return }
         for s in job.subscribers.values {
