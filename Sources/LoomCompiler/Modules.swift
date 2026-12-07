@@ -12,6 +12,51 @@ struct ModuleImport {
     let loc: Location
 }
 
+package final class ModuleParseCache {
+    private struct Entry {
+        let input: LoomModuleSource
+        let file: FileAST
+        let size: Int
+
+        func matches(_ input: LoomModuleSource) -> Bool {
+            self.input.id.utf8.elementsEqual(input.id.utf8)
+        }
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    package init() {}
+
+    func parse(_ input: LoomModuleSource, using parseModule: (String) throws -> FileAST = FileAST.parseModule) throws -> FileAST {
+        let sourceSize = input.text.utf8.count
+        let idSize = input.id.utf8.count
+        guard sourceSize <= 128 * 1024, idSize <= 1024 else { return try parseModule(input.text) }
+
+        lock.lock()
+        if let index = entries.firstIndex(where: { $0.matches(input) }),
+           entries[index].input.text.utf8.elementsEqual(input.text.utf8) {
+            let entry = entries.remove(at: index)
+            entries.append(entry)
+            lock.unlock()
+            return entry.file
+        }
+        lock.unlock()
+
+        let file = try parseModule(input.text)
+        let size = sourceSize + idSize
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll { $0.matches(input) }
+        var retainedBytes = entries.reduce(size) { $0 + $1.size }
+        while entries.count >= 16 || retainedBytes > 512 * 1024 {
+            retainedBytes -= entries.removeFirst().size
+        }
+        entries.append(Entry(input: input, file: file, size: size))
+        return file
+    }
+}
+
 struct ModuleGraph {
     static let sourceLimit = 1_048_576
     static let totalLimit = 4 * sourceLimit
@@ -61,6 +106,7 @@ struct ModuleGraph {
         var stack: [String] = []
         var loaded: [Int: (symbols: [String: String], types: [String: String])] = [:]
         var entry: FileAST
+        var parseModule: ((LoomModuleSource) throws -> FileAST)?
         var totalBytes = 0
         var edges = 0
 
@@ -225,7 +271,14 @@ struct ModuleGraph {
             graph.sources[id] = input.id
             stack.append(input.id)
             defer { stack.removeLast() }
-            let file = try builtinPath ? LoomBuiltinModules.parsed(input) : FileAST.parseModule(input.text)
+            let file: FileAST
+            if builtinPath {
+                file = try LoomBuiltinModules.parsed(input)
+            } else if let parseModule {
+                file = try parseModule(input)
+            } else {
+                file = try FileAST.parseModule(input.text)
+            }
             try connect(file, id: id, sourceID: input.id)
             return loaded[id] ?? ([:], [:])
         }
