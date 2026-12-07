@@ -17,27 +17,33 @@ final class LoomRevealMask: CAShapeLayer {
 }
 
 extension TextBox {
-    func revealPath(_ count: Int, origin o: CGPoint, bounds: CGRect) -> CGPath {
-        let path = CGMutablePath()
-        guard count > 0, !lines.isEmpty else { return path }
+    func revealPaths(_ counts: [Int], origin: CGPoint, bounds: CGRect) -> [CGPath] {
+        var bands: [(range: NSRange, rect: CGRect)] = []
         var top: CGFloat = 0
-        for i in 0..<lines.count {
-            let range = lineRange(i)
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            CTLineGetTypographicBounds(lines[i], &ascent, &descent, &leading)
-            let bottom = i == lines.count - 1 ? max(bounds.height, top) : o.y + origins[i].y + descent + max(2, leading)
-            let height = max(0, bottom - top)
-            if count >= range.location + range.length {
-                path.addRect(CGRect(x: 0, y: top, width: bounds.width, height: height))
-            } else {
-                if count > range.location {
-                    let x = o.x + origins[i].x + CTLineGetOffsetForStringIndex(lines[i], count, nil)
-                    path.addRect(CGRect(x: 0, y: top, width: max(0, x), height: height))
+        return counts.map { count in
+            let path = CGMutablePath()
+            guard count > 0 else { return path }
+            for i in lines.indices {
+                if i == bands.count {
+                    var descent: CGFloat = 0, leading: CGFloat = 0
+                    CTLineGetTypographicBounds(lines[i], nil, &descent, &leading)
+                    let bottom = i == lines.count - 1 ? max(bounds.height, top) : origin.y + origins[i].y + descent + max(2, leading)
+                    let rect = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
+                    bands.append((lineRange(i), rect))
+                    top = bottom
                 }
-                break
+                let (range, rect) = bands[i]
+                if count >= NSMaxRange(range) {
+                    path.addRect(rect)
+                } else {
+                    if count > range.location {
+                        let width = origin.x + origins[i].x + CTLineGetOffsetForStringIndex(lines[i], count, nil)
+                        path.addRect(CGRect(x: rect.origin.x, y: rect.origin.y, width: max(0, width), height: rect.height))
+                    }
+                    break
+                }
             }
-            top = bottom
+            return path
         }
-        return path
     }
 }
