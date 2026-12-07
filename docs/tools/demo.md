@@ -33,6 +33,12 @@ The locale control uses the host’s translations where available. RTL sets nati
 
 Snapshot comparison covers the Loom preview’s rendered layers. It skips pixel blocks that already match and reports the number of differing pixels and the largest channel difference. GPU-only and hosted surfaces may need a window capture. Recordings capture identified taps, scrolling, supported keys, and edits to identified nonsecure bound fields. They replay the interaction sequence from its recorded state. Consecutive scrolls in the same direction can be grouped, while a reversal stays separate so each direction reaches the correct offset at a scroll boundary. Timing-dependent workflows may need explicit scenario data and `advance()` in the exported test.
 
+## Catalog refresh
+
+On macOS 10.15 and later, the default Demo browser resolves the Loom-demo commit before downloading. It fetches manifests and referenced files from that commit and stores the revision and SHA-256 file digests with the staged installation. When the same commit is returned on a later refresh, the browser checks both manifests and all referenced files against the stored digests before reusing the catalog. A missing or changed file triggers a fresh download. A failed or cancelled download leaves the previous catalog available.
+
+If the commit lookup is unavailable, the browser uses the regular branch download. This is also the download path on earlier macOS versions and for custom download URLs. Set `LOOM_DEMOS_DIR` to read demos from a local checkout.
+
 ## Page switching
 
 The browser keeps the four most recently used editors warm, including their text selection, runtime, scroll position and rendered preview. It keeps up to 16 recent successful compilations per browser. Edits invalidate the compiled entry and retain the draft for the life of the window. A cold browser page compiles on a background worker while the current preview remains visible. The compiler reuses the parsed prelude when its source matches. An unsuccessful edit leaves the warm editor’s last working preview in place.
