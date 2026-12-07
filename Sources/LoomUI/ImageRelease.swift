@@ -4,6 +4,18 @@ enum LoomImageThumbnails {
     static let side = 24
     static let queue = DispatchQueue(label: "loom.image-thumbnails", qos: .utility)
 
+    static func makeBatch(_ images: [CGImage]) -> [CGImage?] {
+        guard images.count > 1 else { return images.map(make) }
+        var thumbnails: [ObjectIdentifier: CGImage?] = [:]
+        return images.map { image in
+            let identity = ObjectIdentifier(image)
+            if let cached = thumbnails[identity] { return cached }
+            let thumbnail = make(image)
+            thumbnails[identity] = .some(thumbnail)
+            return thumbnail
+        }
+    }
+
     static func make(_ image: CGImage) -> CGImage? {
         let width = image.width, height = image.height
         guard width > 0, height > 0 else { return nil }
@@ -69,7 +81,7 @@ extension LoomView {
         let images = shown.map(\.image)
         let finish: ([CGImage?]) -> Void = { [weak self] thumbnails in self?.finishImageRelease(generation: generation, thumbnails: thumbnails) }
         LoomImageThumbnails.queue.async {
-            let thumbnails = images.map(LoomImageThumbnails.make)
+            let thumbnails = LoomImageThumbnails.makeBatch(images)
             DispatchQueue.main.async { finish(thumbnails) }
         }
     }
