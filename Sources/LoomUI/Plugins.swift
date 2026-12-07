@@ -18,6 +18,7 @@ public protocol LoomViewPlugin: AnyObject {
     var transformOrder: Int { get }
     var ownsPose: Bool { get }
     var renderOrder: Int { get }
+    var blocksScrollFastPath: Bool { get }
 }
 
 public struct LoomPluginNeeds: OptionSet {
@@ -38,6 +39,7 @@ extension LoomViewPlugin {
     public var transformOrder: Int { 100 }
     public var ownsPose: Bool { false }
     public var renderOrder: Int { 100 }
+    public var blocksScrollFastPath: Bool { true }
 }
 
 public enum LoomPlugins {

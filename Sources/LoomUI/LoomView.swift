@@ -5133,7 +5133,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     private var listWindowEligible: Bool {
-        plugins.isEmpty && !renderer.tracksHostedGlass && !renderer.hasPlayableMedia
+        !plugins.contains(where: \.blocksScrollFastPath) && !renderer.tracksHostedGlass && !renderer.hasPlayableMedia
             && renderer.controls.isEmpty && tooltipTags.isEmpty && interactionHidden.isEmpty
     }
 
