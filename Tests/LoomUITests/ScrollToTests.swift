@@ -79,4 +79,37 @@ final class ScrollToTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(scroll.scrollOffset.y, before)
     }
+
+    func testHorizontalScrollActionsRespectAnimation() throws {
+        let view = try make("""
+        import scroll
+        ScrollView(.horizontal) {
+            HList { for i in range(12) key i { Text("Card").frame(width: 90, height: 74).id("card-\\(i)") } }
+        }.id("strip")
+        on center() { scroll.to("card-4", "center") }
+        on offset(animated) { scroll.toOffset("strip", 120, animated) }
+        """, width: 300, height: 90)
+        let strip = try XCTUnwrap(view.element(id: "strip"))
+        let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
+
+        view.handle("center")
+        view.updateNow()
+        XCTAssertEqual(strip.scrollOffset.x, 255)
+        let first = layer.content.animation(forKey: LoomView.revealKey) as? CABasicAnimation
+        XCTAssertEqual(first?.fromValue as? CGFloat, 0)
+        XCTAssertEqual(first?.toValue as? CGFloat, -255)
+
+        view.handle("offset", [.bool(false)])
+        view.updateNow()
+        XCTAssertEqual(strip.scrollOffset.x, 120)
+        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+
+        view.handle("center")
+        view.updateNow()
+        view.handle("offset", [.bool(true)])
+        view.updateNow()
+        XCTAssertEqual(strip.scrollOffset.x, 120)
+        let last = layer.content.animation(forKey: LoomView.revealKey) as? CABasicAnimation
+        XCTAssertEqual(last?.toValue as? CGFloat, -120)
+    }
 }
