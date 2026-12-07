@@ -88,6 +88,21 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(rt.root.style.widthPercent ?? 0, 0.1, accuracy: 0.0001)
     }
 
+    func testPercentLiteralsIgnoreCommentsBeforeTheDelimiter() throws {
+        let root = try layout("""
+        state proportion = 50% // Half the parent width.
+        ZStack {
+            Rect().frame(width: proportion, height: 20).id("half")
+            Rect().frame(width: 25% /* One quarter. */ /* Of the parent. */, height: 20).id("quarter")
+            Text(str(17% /* The right operand follows
+             this block comment. */ 5)).id("remainder")
+        }.frame(width: 200, height: 80)
+        """, CGSize(width: 200, height: 80))
+        XCTAssertEqual(find(root, "half").frame.width, 100)
+        XCTAssertEqual(find(root, "quarter").frame.width, 50)
+        XCTAssertEqual(find(root, "remainder").style.text, "2")
+    }
+
     func testAlignSelfOverridesTheStack() throws {
         let root = try layout("""
         VStack(alignment: .leading) {
