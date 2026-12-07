@@ -733,6 +733,12 @@ struct Codegen {
             if kind == .scroll {
                 kind = try scrollAxis(&args, loc)
             }
+            var modifiers = modifiers
+            if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "ascii" }) {
+                let m = modifiers.remove(at: at)
+                guard !modifiers.contains(where: { $0.name == "ascii" }), !args.contains(where: { $0.label == "ascii" }) else { throw error("Scene3D takes one .ascii(…)", m.loc) }
+                args.append(Arg(label: "ascii", value: .expr(try ascii3D(m))))
+            }
             var props: [Prop] = []
             var childIdx: [Int32] = []
             if name == "MetalView" { props.append(Prop(.shader, try shaderValue(args, fill: true, scope: scope, loc: loc))) }

@@ -93,6 +93,21 @@ public struct Frame3DStats {
     public var drawableWaitMs: Double = 0
 }
 
+struct ScenePipelineSet {
+    let main: MTLRenderPipelineState
+    let terrain: MTLRenderPipelineState?
+    let panel: MTLRenderPipelineState?
+    let model: MTLRenderPipelineState?
+}
+
+struct AsciiFrame {
+    var config: Ascii3DConfig
+    var background: UInt32
+    var fogColor: UInt32
+    var time: Float
+    var scale: Float
+}
+
 final class Metal3D {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -180,6 +195,28 @@ final class Metal3D {
         s.fragmentFunction = nil
         s.depthAttachmentPixelFormat = .depth32Float
         return try? device.makeRenderPipelineState(descriptor: s)
+    }()
+    lazy var gbufferPipelines: ScenePipelineSet? = {
+        func make(_ vertex: String, _ fragment: String, blend: Bool = false) -> MTLRenderPipelineState? {
+            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = v
+            d.fragmentFunction = f
+            d.colorAttachments[0].pixelFormat = .bgra8Unorm
+            d.colorAttachments[1].pixelFormat = .rgba8Unorm
+            if blend {
+                d.colorAttachments[0].isBlendingEnabled = true
+                d.colorAttachments[0].sourceRGBBlendFactor = .one
+                d.colorAttachments[0].sourceAlphaBlendFactor = .one
+                d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
+            d.depthAttachmentPixelFormat = .depth32Float
+            return try? device.makeRenderPipelineState(descriptor: d)
+        }
+        guard let main = make("loom3dVertex", "loom3dFragmentG") else { return nil }
+        return ScenePipelineSet(main: main, terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentG"),
+                                panel: make("loom3dPanelVertex", "loom3dPanelFragmentG", blend: true), model: make("loom3dModelVertex", "loom3dModelFragmentG"))
     }()
     lazy var linearSampler: MTLSamplerState? = {
         let d = MTLSamplerDescriptor()
@@ -480,6 +517,22 @@ final class Metal3D {
         return float4(loom3dShade(in, in.color.rgb, in.color.a, u, shadowMap, ss), 1.0);
     }
 
+    struct GOut { float4 color [[color(0)]]; float4 g [[color(1)]]; };
+
+    static float4 loom3dGBuffer(float3 world, float3 normal, uint params, constant U &u) {
+        float d = distance(u.camPos.xyz, world);
+        uint style = (params >> 28) & 7u;
+        float3 n = normal * rsqrt(max(dot(normal, normal), 1e-8));
+        return float4(d / (d + 8.0), float(min(style, 4u)) / 7.0, style == 3u ? 1.0 : 0.0, dot(n, float3(0.36, 0.8, 0.48)) * 0.5 + 0.5);
+    }
+
+    fragment GOut loom3dFragmentG(VO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
+        GOut o;
+        o.color = float4(loom3dShade(in, in.color.rgb, in.color.a, u, shadowMap, ss), 1.0);
+        o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
+        return o;
+    }
+
     #ifdef TERRAIN_BARYCENTRICS
     struct TerrainOut {
         float4 position [[position]];
@@ -494,9 +547,7 @@ final class Metal3D {
         return o;
     }
 
-    fragment float4 loom3dTerrainFragment(TerrainOut in [[stage_in]], uint primitive [[primitive_id]],
-            float3 weight [[barycentric_coord]],
-            constant U &u [[buffer(0)]], const device V *verts [[buffer(1)]], const device Inst *instances [[buffer(2)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
+    static float4 loom3dTerrainColor(TerrainOut in, uint primitive, float3 weight, constant U &u, const device V *verts, const device Inst *instances, depth2d<float> shadowMap, sampler ss, thread VO &v) {
         Inst i = instances[in.instance];
         uint x = (primitive / 512) * 8 + (primitive % 16) / 2, z = primitive / 16 % 32;
         uint base = z * 33 + x;
@@ -514,7 +565,6 @@ final class Metal3D {
         float4 vc = (float4(a.c) * weight.x + float4(b.c) * weight.y + float4(c.c) * weight.z) / 255.0;
         float3 c0 = i.m[0].xyz, c1 = i.m[1].xyz, c2 = i.m[2].xyz;
         float3 s2 = max(float3(dot(c0, c0), dot(c1, c1), dot(c2, c2)), float3(1e-8));
-        VO v;
         if ((i.params & 128u) != 0u) {
             v.world = p;
             v.normal = n;
@@ -525,6 +575,23 @@ final class Metal3D {
         v.lightPos = u.lightViewProj * float4(v.world, 1);
         v.params = i.params;
         return float4(loom3dShade(v, vc.rgb * unpack_unorm4x8_to_float(i.color).rgb, vc.a, u, shadowMap, ss), 1);
+    }
+
+    fragment float4 loom3dTerrainFragment(TerrainOut in [[stage_in]], uint primitive [[primitive_id]],
+            float3 weight [[barycentric_coord]],
+            constant U &u [[buffer(0)]], const device V *verts [[buffer(1)]], const device Inst *instances [[buffer(2)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
+        VO v;
+        return loom3dTerrainColor(in, primitive, weight, u, verts, instances, shadowMap, ss, v);
+    }
+
+    fragment GOut loom3dTerrainFragmentG(TerrainOut in [[stage_in]], uint primitive [[primitive_id]],
+            float3 weight [[barycentric_coord]],
+            constant U &u [[buffer(0)]], const device V *verts [[buffer(1)]], const device Inst *instances [[buffer(2)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
+        VO v;
+        GOut o;
+        o.color = loom3dTerrainColor(in, primitive, weight, u, verts, instances, shadowMap, ss, v);
+        o.g = loom3dGBuffer(v.world, v.normal, v.params, u);
+        return o;
     }
     #endif
 
@@ -539,13 +606,26 @@ final class Metal3D {
         return o;
     }
 
-    fragment float4 loom3dPanelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> panel [[texture(1)]], sampler ls [[sampler(1)]]) {
-        float4 t = panel.sample(ls, in.uv);
-        if (t.a < 0.004) { discard_fragment(); }
+    static float4 loom3dPanelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, float4 t) {
         VO v;
         v.position = in.position; v.world = in.world; v.normal = front ? in.normal : -in.normal; v.color = in.color; v.lightPos = in.lightPos; v.params = in.params;
         float3 col = loom3dShade(v, t.rgb / t.a * in.color.rgb, 1.0, u, shadowMap, ss);
         return float4(col * t.a, t.a);
+    }
+
+    fragment float4 loom3dPanelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> panel [[texture(1)]], sampler ls [[sampler(1)]]) {
+        float4 t = panel.sample(ls, in.uv);
+        if (t.a < 0.004) { discard_fragment(); }
+        return loom3dPanelColor(in, front, u, shadowMap, ss, t);
+    }
+
+    fragment GOut loom3dPanelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> panel [[texture(1)]], sampler ls [[sampler(1)]]) {
+        float4 t = panel.sample(ls, in.uv);
+        if (t.a < 0.004) { discard_fragment(); }
+        GOut o;
+        o.color = loom3dPanelColor(in, front, u, shadowMap, ss, t);
+        o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
+        return o;
     }
 
     static float4x4 loom3dSkinMatrix(ModelV v, Inst i, const device float4x4 *bones) {
@@ -592,7 +672,20 @@ final class Metal3D {
         return u.lightViewProj * (i.m * float4(lp, 1.0));
     }
 
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms);
+
     fragment float4 loom3dModelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
+        return loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms);
+    }
+
+    fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
+        GOut o;
+        o.color = loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms);
+        o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
+        return o;
+    }
+
+    static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms) {
         float3 base = in.color.rgb;
         if ((in.params & 16u) != 0u) {
             float4 t = albedo.sample(ms, in.uv);
@@ -677,11 +770,11 @@ final class SceneRenderer {
         shadowPass.depthAttachment.clearDepth = 1
     }
 
-    func resize(_ size: CGSize, scale: CGFloat, textureCap: Int) -> CGSize {
+    func resize(_ size: CGSize, scale: CGFloat, textureCap: Int, ascii: Bool = false) -> CGSize {
         guard size.width >= 1, size.width <= 16_384,
               size.height >= 1, size.height <= 16_384 else { return .zero }
         var s = scale.isFinite ? min(max(1, scale), 8) : 1
-        let perPixel = 4 * SceneRenderer.framesInFlight + (metal.memoryless ? 0 : 8 * Metal3D.sampleCount)
+        let perPixel = 4 * SceneRenderer.framesInFlight + (ascii ? 3 : metal.memoryless ? 0 : 8 * Metal3D.sampleCount)
         let bytes = Double(size.width * size.height) * Double(perPixel)
         let budget = Double(max(1 << 20, textureCap - shadowSize * shadowSize * 4))
         if bytes * Double(s * s) > budget { s = CGFloat((budget / bytes).squareRoot()) }
@@ -693,7 +786,10 @@ final class SceneRenderer {
             msaaColor = nil
             msaaDepth = nil
         }
-        if msaaColor == nil {
+        if ascii {
+            msaaColor = nil
+            msaaDepth = nil
+        } else if msaaColor == nil {
             let w = Int(drawable.width), h = Int(drawable.height)
             let c = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
             c.textureType = .type2DMultisample
@@ -757,8 +853,31 @@ final class SceneRenderer {
         return r | (g << 8) | (bl << 16) | (al << 24)
     }
 
-    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil) -> Bool {
+    private(set) var ascii: AsciiRenderer?
+    private var asciiFailed = false
+
+    private func prepareAscii(_ frame: AsciiFrame?, target: SIMD2<Int>, textureCap: Int) -> AsciiRenderer? {
+        guard let frame, !asciiFailed, metal.gbufferPipelines != nil else {
+            if frame == nil { ascii = nil }
+            return nil
+        }
+        if ascii == nil {
+            ascii = AsciiRenderer(metal: metal)
+            if ascii == nil { asciiFailed = true }
+        }
+        guard let a = ascii else { return nil }
+        let budget = max(1 << 20, textureCap - target.x * target.y * 4 * SceneRenderer.framesInFlight - shadowSize * shadowSize * 4)
+        return a.prepare(drawable: target, scale: frame.scale, config: frame.config, budget: budget) ? a : nil
+    }
+
+    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0) -> Bool {
         let nodes = scene.nodes
+        let targetSize = snapshot.map { SIMD2($0.width, $0.height) } ?? SIMD2(Int(layer.drawableSize.width), Int(layer.drawableSize.height))
+        let asciiRenderer = prepareAscii(asciiFrame, target: targetSize, textureCap: textureCap)
+        let pipes = asciiRenderer == nil ? nil : metal.gbufferPipelines
+        if let asciiRenderer, snapshot == nil {
+            stats.drawableBytes = targetSize.x * targetSize.y * 4 * SceneRenderer.framesInFlight + shadowSize * shadowSize * 4 + asciiRenderer.textureBytes
+        }
         if scene.batchesDirty { scene.rebuildBatches(); terrainShadows.invalidate() }
         visiblePrimitives.removeAll(keepingCapacity: true)
         shadowFringe.removeAll(keepingCapacity: true)
@@ -869,6 +988,9 @@ final class SceneRenderer {
             inFlight.signal()
             return false
         }
+        let cameraViewProj = uniforms.viewProj
+        if let asciiRenderer { uniforms.viewProj = asciiRenderer.projection(view: targetSize) * cameraViewProj }
+        defer { uniforms.viewProj = cameraViewProj }
         let base = buffer.contents()
         base.storeBytes(of: uniforms, as: Uniforms3D.self)
         let out = (base + SceneRenderer.uniformBytes).bindMemory(to: Instance3D.self, capacity: instanceCapacity)
@@ -876,7 +998,7 @@ final class SceneRenderer {
         func writeInstance(_ n: Node3D) {
             let k = scene.batches[n.batch].start + scene.batches[n.batch].count
             scene.batches[n.batch].count += 1
-            let params = UInt32(n.material) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.metalness) << 16
+            let params = UInt32(n.material) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.metalness) << 16 | UInt32(n.asciiStyle) << 28
             let flags = n.meshFlags
             let identity: UInt32 = flags & 64 != 0 && simd_equal(n.instance, M3D.identity) ? 128 : 0
             out[k] = Instance3D(m: n.instance, color: n.color, params: params | flags | identity, boneOffset: n.meshOffset)
@@ -921,7 +1043,7 @@ final class SceneRenderer {
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
                 let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
-                let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16
+                let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16 | UInt32(n.asciiStyle) << 28
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
@@ -1003,13 +1125,20 @@ final class SceneRenderer {
             stats.skipped += 1
             return false
         }
-        pass.colorAttachments[0].texture = msaaColor
-        pass.colorAttachments[0].resolveTexture = target
-        pass.colorAttachments[0].clearColor = clear
-        pass.depthAttachment.texture = msaaDepth
-        if let enc = commands.makeRenderCommandEncoder(descriptor: pass) {
+        let scenePass: MTLRenderPassDescriptor
+        if let asciiRenderer {
+            scenePass = asciiRenderer.configureScenePass(clear: clear)
+        } else {
+            pass.colorAttachments[0].texture = msaaColor
+            pass.colorAttachments[0].resolveTexture = target
+            pass.colorAttachments[0].clearColor = clear
+            pass.depthAttachment.texture = msaaDepth
+            scenePass = pass
+        }
+        let mainPipeline = pipes?.main ?? metal.main
+        if let enc = commands.makeRenderCommandEncoder(descriptor: scenePass) {
             if placed > 0 {
-                enc.setRenderPipelineState(metal.main)
+                enc.setRenderPipelineState(mainPipeline)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setCullMode(.back)
                 enc.setFrontFacing(.counterClockwise)
@@ -1018,13 +1147,13 @@ final class SceneRenderer {
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
-                let terrainPipeline = scene.terrains.isEmpty ? nil : metal.terrainMain
+                let terrainPipeline = scene.terrains.isEmpty ? nil : pipes.map { $0.terrain } ?? metal.terrainMain
                 var drawingTerrain = false
                 for b in scene.batches where b.mainCount > 0 {
                     let needsTerrain = b.mesh.sharedTerrainIndices && b.mesh.terrainBase == nil && terrainPipeline != nil
                     if needsTerrain != drawingTerrain {
                         drawingTerrain = needsTerrain
-                        enc.setRenderPipelineState(drawingTerrain ? terrainPipeline! : metal.main)
+                        enc.setRenderPipelineState(drawingTerrain ? terrainPipeline! : mainPipeline)
                     }
                     guard let g = metal.gpu(b.mesh) else { continue }
                     if let original = b.mesh.terrainBase { enc.setVertexBuffer(original.buffer, offset: 0, index: 3) }
@@ -1038,7 +1167,7 @@ final class SceneRenderer {
                     calls += 1
                 }
             }
-            if placedModels > 0, let mMain = metal.modelMain, let sampler = metal.repeatSampler {
+            if placedModels > 0, let mMain = pipes.map({ $0.model }) ?? metal.modelMain, let sampler = metal.repeatSampler {
                 enc.setRenderPipelineState(mMain)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setFrontFacing(.counterClockwise)
@@ -1060,7 +1189,7 @@ final class SceneRenderer {
                     calls += 1
                 }
             }
-            if let g = card, let pipeline = metal.panel {
+            if let g = card, let pipeline = pipes.map({ $0.panel }) ?? metal.panel {
                 enc.setRenderPipelineState(pipeline)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setCullMode(.none)
@@ -1079,6 +1208,9 @@ final class SceneRenderer {
                 }
             }
             enc.endEncoding()
+        }
+        if let asciiRenderer, let frame = asciiFrame {
+            calls += asciiRenderer.encode(commands, target: target, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time)
         }
         let s = inFlight
         commands.addCompletedHandler { [weak self] cb in

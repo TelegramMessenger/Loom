@@ -106,6 +106,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var fields: [LoomPhysicsField] = []
         var fieldSpec = Value.null
         var seed: UInt64 = 1
+        var ascii: Ascii3DConfig? = nil
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -125,6 +126,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var keyParameters = 1
     var animationEventParameters = 1
     var ticking = false
+    var asciiAnimating = false
     var lastTick: Double = 0
     var slowFrames = 0
     var needsDraw = true
@@ -260,6 +262,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if c.style.scene3d != configValue { applyConfig(c.style.scene3d) }
         attachLayer(c)
         if scene.sync(c) { needsDraw = true }
+        asciiAnimating = config.ascii.map { $0.animate && ($0.animatesWithoutNodes || scene.nodes.contains { $0.asciiStyle == AsciiNodeStyle.water.rawValue || $0.asciiStyle == AsciiNodeStyle.grass.rawValue }) } ?? false
         if scene.hasTerrainWork {
             renderer?.metal.prepareTerrainPipeline()
         }
@@ -362,6 +365,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if let seed = r["seed"]?.asDouble, seed.isFinite { c.seed = UInt64(max(1, min(abs(seed), 9_007_199_254_740_991))) }
             c.shadows = r["shadows"]?.isTruthy ?? true
             c.paused = r["paused"]?.isTruthy ?? false
+            c.ascii = Ascii3DConfig(r["ascii"])
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -383,7 +387,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating)
     }
 
     func syncPhysics() {
@@ -694,7 +698,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes) != .zero else { return }
+        let ascii = config.ascii.map { AsciiFrame(config: $0, background: config.background, fogColor: config.fogColor ?? config.background, time: Float(scene.time), scale: Float(r.layer.contentsScale)) }
+        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes, ascii: ascii != nil) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }
         let bg = panelsBehind ? 0 : config.background
@@ -702,7 +707,9 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let clear = MTLClearColor(red: Double(bg & 255) / 255 * a, green: Double((bg >> 8) & 255) / 255 * a, blue: Double((bg >> 16) & 255) / 255 * a, alpha: a)
         let panels = usesPanels ? panelDraws(scale: scale) : []
         if usesPanels { stats.panelTextureBytes = panelTextures.values.reduce(0) { $0 + $1.bytes } }
-        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot) { stats.draws += 1 }
+        var frame = ascii
+        frame?.scale = Float(r.layer.contentsScale)
+        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes) { stats.draws += 1 }
         let s = r.stats
         stats.nodes = scene.nodes.count
         stats.drawCalls = s.drawCalls

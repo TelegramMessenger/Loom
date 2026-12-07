@@ -124,6 +124,7 @@ public final class Node3D {
     var wrapLo: Float = 0, wrapHi: Float = 0
     var moving = false
     var castShadow = true, receiveShadow = true, visible = true
+    public internal(set) var asciiStyle: UInt8 = 0
     var tag: Int32 = -1
     public internal(set) var id = ""
     public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
@@ -578,6 +579,7 @@ public final class Scene3DModel {
             n.wrapLo = 0; n.wrapHi = 0
         }
         n.moving = n.velocity != F3(0, 0, 0) || n.spin != F3(0, 0, 0)
+        n.asciiStyle = AsciiNodeStyle.parse(r["ascii"])
         n.castShadow = r["castShadow"]?.isTruthy ?? true
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true

@@ -384,7 +384,7 @@ public enum LoomSyntax {
 
     public static let modifiers: [String] = {
         var names = Set(PropKey.allCases.map { String(describing: $0) })
-        names.formUnion(["padding", "frame", "font", "bold", "color", "fill", "border", "offset", "onTap", "onChange", "fillWidth", "fillHeight", "grow", "shadow", "cornerRadius", "opacity", "animation", "transition", "lineLimit", "lineBreak", "textAlign", "monospaced", "strikethrough", "underline", "hidden", "clip", "scale", "rotation", "accessibility", "priority", "disabled", "pressColor", "justify", "background", "foreground", "tint", "aspect", "glass", "letters", "body3d", "joint3d", "position", "size", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "play", "stop", "speed", "time", "attach", "events", "mix"])
+        names.formUnion(["padding", "frame", "font", "bold", "color", "fill", "border", "offset", "onTap", "onChange", "fillWidth", "fillHeight", "grow", "shadow", "cornerRadius", "opacity", "animation", "transition", "lineLimit", "lineBreak", "textAlign", "monospaced", "strikethrough", "underline", "hidden", "clip", "scale", "rotation", "accessibility", "priority", "disabled", "pressColor", "justify", "background", "foreground", "tint", "aspect", "glass", "letters", "body3d", "joint3d", "position", "size", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "play", "stop", "speed", "time", "attach", "events", "mix", "ascii"])
         names.subtract(["binding", "condition", "items", "key", "onTap", "physics", "scene3d", "node3d", "panel3d", "maskContent"])
         names.insert("onTap")
         return names.sorted()

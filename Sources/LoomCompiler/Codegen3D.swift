@@ -2,7 +2,9 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii"]
+    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold"]
+    static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
     static let node3DModifiers: [String: String] = [
         "position": "position", "rotation": "rotation", "scale": "scale", "size": "size", "material": "material", "color": "color",
@@ -50,6 +52,40 @@ extension Codegen {
             fields.append((label, e))
         }
         return Prop(.scene3d, try propValue(.record(fields), scope))
+    }
+
+    func ascii3D(_ m: Modifier) throws -> ExprAST {
+        var fields: [(String, ExprAST)] = []
+        for (i, a) in m.args.enumerated() {
+            guard case let .expr(e) = a.value else { throw error(".ascii takes values", m.loc) }
+            guard let label = a.label else {
+                guard i == 0 else { throw error(".ascii takes an optional on/off value first, then labelled options (\(Codegen.ascii3DLabels.sorted().joined(separator: ", ")))", m.loc) }
+                fields.append(("enabled", e))
+                continue
+            }
+            guard Codegen.ascii3DLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
+                throw error("unknown .ascii argument \(label) (\(Codegen.ascii3DLabels.sorted().joined(separator: ", ")))", m.loc)
+            }
+            switch (label, e) {
+            case ("cell", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(cell:) is [width, height] in points", m.loc) }
+                for item in items {
+                    if case let .literal(v) = item, let n = v.asDouble, !(4...48).contains(n) { throw error(".ascii(cell:) sides are 4…32 wide and 6…48 tall points", m.loc) }
+                }
+            case ("ramp", .literal(.string(let ramp))), ("water", .literal(.string(let ramp))), ("grass", .literal(.string(let ramp))):
+                guard !ramp.isEmpty, ramp.count <= (label == "ramp" ? 24 : 8) else { throw error(".ascii(\(label):) is 1…\(label == "ramp" ? 24 : 8) glyphs from darkest to brightest", m.loc) }
+            case ("edgeGlyphs", .literal(.string(let glyphs))):
+                guard glyphs.count == 4 else { throw error(".ascii(edgeGlyphs:) is 4 glyphs: vertical, rising, horizontal, falling (\"|/-\\\\\")", m.loc) }
+            case ("palette", .list(let colors)):
+                guard colors.count <= 16 else { throw error(".ascii(palette:) takes at most 16 colours", m.loc) }
+            case ("fog", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(fog:) is [near, far] in world units", m.loc) }
+            default:
+                break
+            }
+            fields.append((label, e))
+        }
+        return .record(fields)
     }
 
     private static func setField(_ key: String, _ value: ExprAST, in fields: inout [(String, ExprAST)]) {
@@ -187,7 +223,7 @@ extension Codegen {
         return [add(Node(kind: (name == "Group" || name == "Model") ? .zstack : .rect, props: dedupe(props), children: childIdx))]
     }
 
-    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach"]
+    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach", "ascii"]
 
     mutating func node3DModifiers(_ modifiers: [Modifier], _ input: [(String, ExprAST)], only: Set<String>? = nil, terrain: Bool = false) throws -> ([Modifier], [(String, ExprAST)]) {
         var fields = input
@@ -222,6 +258,18 @@ extension Codegen {
                     Self.setField("stop", e, in: &fields)
                 } else {
                     throw error(".stop takes no arguments or one boolean", m.loc)
+                }
+                continue
+            }
+            if m.name == "ascii", only?.contains("ascii") ?? true {
+                guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else {
+                    throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc)
+                }
+                if case let .enumCase(style) = e {
+                    guard Codegen.ascii3DStyles.contains(style) else { throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc) }
+                    Self.setField("ascii", .literal(.string(style)), in: &fields)
+                } else {
+                    Self.setField("ascii", e, in: &fields)
                 }
                 continue
             }

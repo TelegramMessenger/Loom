@@ -12,7 +12,7 @@ extension LoomGallery {
         ("Game core", gameCorePages),
         ("Loom2D", [loom2d, p2dJoints, p2dPicking, p2dStress, softBodies, ropesAndCloth, fluidsAndParticles, jointPlayground, fieldsAndBuoyancy]),
         ("Native + 2D", [loom2dNative, native2dControls, native2dWalls]),
-        ("Loom3D", [loom3d, g3dLighting, g3dMaterials, g3dModels, g3dGLTF, g3dJoints, g3dPicking, g3dCamera, g3dStress, softAndCloth3D, character3D, vehicleRagdoll3D, flight3D]),
+        ("Loom3D", [loom3d, asciiFarm, g3dLighting, g3dMaterials, g3dModels, g3dGLTF, g3dJoints, g3dPicking, g3dCamera, g3dStress, softAndCloth3D, character3D, vehicleRagdoll3D, flight3D]),
         ("Native + 3D", [loom3dNative, native3dViewer, native3dGlass, native3dPanels]),
         ("Audio", audioPages),
     ]

@@ -30,6 +30,42 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 - `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view. It needs a size (`.frame`, or the space its stack gives it).
   Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
 
+### ASCII rendering
+
+`.ascii(…)` on a `Scene3D` redraws every frame as SF Mono glyphs on the GPU. The scene is drawn into an offscreen colour, depth and material buffer at about one sample per point, then each character cell (6 × 10 points by default) takes one glyph from a CoreText atlas built at runtime, so the glyphs match the app font. The cell's average colour picks a glyph from `ramp` by OKLab lightness; difference-of-Gaussians, depth and normal edges (Sobel direction, a vote over the cell's 48 samples) pick `| / - \\` instead. The glyph takes the scene colour; the background is the same colour darkened by `shade` and blended smoothly between cells.
+
+```loom
+state night = 0.0
+Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0]), background: "#2a2440") {
+    Light(.ambient, color: "#9a88d0", intensity: 0.4)
+    Light(.directional, color: "#ffbe70", intensity: 1.4, direction: [-0.8, -0.5, -0.3])
+    Terrain(size: [48, 48], cell: 0.5, height: .noise(seed: 3, amplitude: 1.2, scale: 9), colors: [[0, "#3f8466"], [1, "#86b06e"]]).ascii(.grass)
+    Mesh(.cylinder).size([5, 0.05, 3.5]).position([-3, 0.3, 2]).material(.pbr("#1c6070", roughness: 0.1)).ascii(.water)
+    Mesh(.box).size([0.4, 0.4, 0.4]).position([2, 1.2, 0]).material(.unlit("#ffc46b")).ascii(.glow)
+    Light(.point, color: "#ff9d52", intensity: 2, range: 5).position([2, 1.2, 0])
+}.ascii(cell: [6, 10], hueShift: 0.4, fog: [20, 50], fogColor: "#5a4a70", horizon: "#f0bc9c", stars: night * 0.06)
+.frame(height: 400)
+```
+
+| Option | Meaning |
+|---|---|
+| first value | On or off; any state, so `.ascii(asciiMode)` switches live. |
+| `cell: [w, h]` | Cell size in points, 4…32 wide and 6…48 tall. Default `[6, 10]`. |
+| `ramp:` | Fill glyphs from dark to bright, 1…24. Default `" .:-=+*#%@"`. Glyphs SF Mono doesn't have are dropped, never drawn from a fallback font. |
+| `edges:`, `edgeGlyphs:`, `edgeThreshold:` | Edge glyphs on or off; the four glyphs for vertical, rising, horizontal and falling edges (default <code>"&#124;/-\\"</code>); the share of the cell's samples that must agree (0.15). |
+| `water:`, `grass:` | Glyph ramps for `.ascii(.water)` and `.ascii(.grass)` nodes (`" .-~=≈"`, `" .,;!&#124;"`). |
+| `palette:` | Up to 16 colours; glyph colours snap to the nearest one in OKLab, keeping some of the cell's lightness. |
+| `hueShift:` | 0…1: shadows turn towards blue-violet and highlights towards warm yellow in OKLCH. |
+| `fog: [near, far]`, `fogColor:` | Depth fog in world units towards a colour (default the scene's fog colour, else its background). |
+| `background:`, `horizon:` | Sky colour; with `horizon:` the sky is a gradient down to that colour and water reflects it. |
+| `stars:` | 0…0.25: the share of sky cells with a twinkling `·` `+` `*`. |
+| `shade:`, `exposure:`, `glow:`, `vignette:` | Background darkness (0.12), brightness before the ramp (1), strength of the halo around `.glow` nodes (1, 0…4), corner darkening (0…1). |
+| `animate:`, `bold:` | Water, grass and stars move with the scene clock (true); a heavier SF Mono weight (false). |
+
+- `.ascii(.water | .grass | .glow | .plain | .standard)` on a `Mesh`, `Terrain`, `Voxels`, `Model` or `Panel3D` sets how its cells are drawn: water uses the `water` ramp, shimmers, sparkles and reflects the sky; grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels. A `Group` doesn't pass it to its children.
+- `Panel3D(.layers)` panels are layers over the Metal view, so they stay sharp over an ASCII scene; `Panel3D(.texture)` panels are turned into glyphs like any mesh unless they carry `.ascii(.plain)`.
+- Cost: the scene renders at about one sample per point without multisampling, then four small passes (edges, cells, composition). At 1100 × 680 points on Apple silicon the GPU time is about 2.5 ms against 1.2 ms for the normal renderer, and the offscreen textures take 14 bytes per sample (8.6 MB there) inside the scene's drawable budget (24 / 96 / 256 MB). A scene with `.water` or `.grass` nodes or `stars:` keeps its clock running while it's visible; otherwise it draws only when something changes. Hosts without Metal draw nothing, as for any `Scene3D`.
+
 ### Cameras
 
 - Cameras: `.perspective(fov: 50, position: [0, 6, 10], target: [0, 0, 0])`, `.ortho(size: 10, position:, target:)` (`size` is the visible height in world units), `.follow("id", offset: [0, 7, 7], smoothing: 0.15, fov: 45)` (looks at the node with that id from `offset`, easing towards it with a time constant of `smoothing` seconds; `size:` makes it orthographic).

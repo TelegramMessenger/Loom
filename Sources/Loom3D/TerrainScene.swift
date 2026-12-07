@@ -291,7 +291,7 @@ extension Scene3DModel {
         if let first = terrain.chunks.first, first.kind != .mesh || first.parent != parent || first.id != n.id ||
             first.size != n.size || first.visible != n.visible || first.color != n.color || first.material != n.material ||
             first.roughness != n.roughness || first.metalness != n.metalness || first.castShadow != n.castShadow ||
-            first.receiveShadow != n.receiveShadow {
+            first.receiveShadow != n.receiveShadow || first.asciiStyle != n.asciiStyle {
             terrain.boundsTransform = nil
             for chunk in terrain.chunks {
                 chunk.kind = .mesh
@@ -305,6 +305,7 @@ extension Scene3DModel {
                 chunk.metalness = n.metalness
                 chunk.castShadow = n.castShadow
                 chunk.receiveShadow = n.receiveShadow
+                chunk.asciiStyle = n.asciiStyle
             }
         }
         out.append(contentsOf: terrain.chunks)
