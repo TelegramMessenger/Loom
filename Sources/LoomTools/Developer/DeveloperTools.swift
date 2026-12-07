@@ -229,10 +229,10 @@ public final class LoomDeveloperTools {
         themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
     }
 
-    func compile(_ file: URL, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
+    func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
                  warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        let source = try String(contentsOf: file, encoding: .utf8)
-        return try LoomCompiler.compile(source, prelude: prelude.get(), libraries: registry ?? self.registry, trust: trust,
+        let text = try source ?? String(contentsOf: file, encoding: .utf8)
+        return try LoomCompiler.compile(text, prelude: prelude.get(), libraries: registry ?? self.registry, trust: trust,
                                         resources: LoomSVG.fileResolver(base: file.deletingLastPathComponent()),
                                         modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()),
                                         theme: themeVocabulary, warnings: warnings, localizationReferences: localizationReferences)

@@ -384,11 +384,16 @@ public struct LoomDeveloperCommand {
                             issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
                         }
                     }
-                    let doc = try tools.compile(file, localizationReferences: tools.strings.isEmpty ? nil : checkLocalization) { warning in
-                        issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                    let source = try String(contentsOf: file, encoding: .utf8)
+                    do {
+                        let doc = try tools.compile(file, source: source, localizationReferences: tools.strings.isEmpty ? nil : checkLocalization) { warning in
+                            issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                        }
+                        previousScreen = (file.standardizedFileURL, doc)
+                        nodes += doc.nodes.count
+                    } catch let error as CompileError where error.message == "no views" {
+                        guard LoomCompiler.isModuleSource(source) else { throw error }
                     }
-                    previousScreen = (file.standardizedFileURL, doc)
-                    nodes += doc.nodes.count
                 }
                 checked += 1
             } catch let error as CompileError {
