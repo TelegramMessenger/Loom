@@ -364,6 +364,7 @@ extension LoomPhysicsPlugin {
             return true
         }
         guard let parsed = LoomGameValues.spriteSheet(r["sheet"]) else { return false }
+        if view?.effectBudget != nil, !admitsSprite(parsed.sheet, parsed.pixels) { return false }
         let atlas = registerAtlas(parsed.sheet.image, pixels: parsed.pixels)
         let layer = CALayer()
         layer.magnificationFilter = .nearest
@@ -375,6 +376,25 @@ extension LoomPhysicsPlugin {
         game.spriteIndex[key] = i
         updateSprite(i, r)
         attachSpriteLayer(i)
+        return true
+    }
+
+    func admitsSprite(_ sheet: LoomSpriteSheet, _ art: LoomPixelArt?) -> Bool {
+        let caps = view?.effectBudget?.continuous ?? LoomContinuousBudget.plugin
+        let all = worlds
+        let shown = all.reduce(0) { $0 + $1.game.sprites.count }
+        let frames = sheet.clips.reduce(0) { $0 + $1.frames.count }
+        guard let art, art.width * art.height <= caps.spritePixels, frames <= caps.spriteFrames, shown < caps.sprites else {
+            recordAdmissionFailure("Sprite", "Plugin sprites draw pixels art of at most \(caps.spritePixels) pixels and \(caps.spriteFrames) frames, \(caps.sprites) sprites at once")
+            return false
+        }
+        let key = "pixels:" + sheet.image + ":" + String(art.indices.count) + ":" + String(art.palette.count)
+        guard game.atlases[key] == nil else { return true }
+        let drawn = all.reduce(0) { total, w in total + w.game.atlases.values.reduce(0) { $0 + $1.width * $1.height } }
+        guard drawn + art.width * art.height <= caps.spritePixels * 4 else {
+            recordAdmissionFailure("Sprite", "Plugin sprite sheets hold at most \(caps.spritePixels * 4) pixels together")
+            return false
+        }
         return true
     }
 

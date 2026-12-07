@@ -211,4 +211,48 @@ final class ContinuousPhysicsTests: XCTestCase {
         XCTAssertEqual(p.secondaries.count, 0)
         XCTAssertEqual(p.bodies.count, 1)
     }
+
+    static let cowArt = """
+    pixels cowArt(palette: ["w": "#ffffff", "k": "#222222"], size: [8, 4], data: \"\"\"
+    wkkw wwww
+    wwww wkkw
+    kwwk kwwk
+    .ww. .ww.
+    \"\"\")
+    spritesheet cow(image: "cowArt", frame: 4, clips: ["idle": ["frames": [0]], "walk": ["frames": [0, 1], "fps": 8]])
+    """
+
+    func testPixelSpritesWalkWithTheirBodyUnderTheBudget() throws {
+        let (_, p) = try game("""
+        import p2d
+        \(ContinuousPhysicsTests.cowArt)
+        Physics(continuous: true, gravity: [0, 0]) {
+            Sprite("cow").frame(width: 16, height: 16).offset(x: 40, y: 40).body(.dynamic, fixedRotation: true).id("cow")
+        }.frame(width: 400, height: 400)
+        """)
+        XCTAssertEqual(p.game.sprites.count, 1)
+        XCTAssertNotNil(p.game.sprites[0].layer.contents, "the sheet is drawn from the document's pixels")
+        p.perform("p2d.steer", [.string("cow"), .int(20), .int(40), .int(60)])
+        run(p, seconds: 0.3)
+        XCTAssertEqual(p.game.sprites[0].sheet.clips[p.game.sprites[0].animator.clip].name, "walk", "a steered sprite plays walk")
+        XCTAssertTrue(p.game.sprites[0].layer.transform.m11 < 0, "and faces left")
+        run(p, seconds: 2)
+        XCTAssertEqual(p.game.sprites[0].sheet.clips[p.game.sprites[0].animator.clip].name, "idle", "and idle once it arrives")
+    }
+
+    func testPluginSpritesTakeOnlyPixelsArtAndAreCapped() throws {
+        let (_, atlas) = try game("""
+        spritesheet hero(image: "hero.png", frame: 16, columns: 4, clips: ["idle": ["frames": [0]]])
+        Physics(continuous: true) { Sprite("hero").frame(width: 16, height: 16) }.frame(width: 100, height: 100)
+        """)
+        XCTAssertEqual(atlas.game.sprites.count, 0, "an image atlas is bytes from outside the document")
+        let (_, crowd) = try game("""
+        \(ContinuousPhysicsTests.cowArt)
+        state herd = range(100)
+        Physics(continuous: true, gravity: [0, 0]) {
+            for i in herd key i { Sprite("cow").frame(width: 4, height: 4).offset(x: (i % 20) * 5, y: (i / 20) * 5) }
+        }.frame(width: 400, height: 400)
+        """)
+        XCTAssertEqual(crowd.game.sprites.count, LoomContinuousBudget.plugin.sprites)
+    }
 }
