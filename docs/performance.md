@@ -31,6 +31,8 @@ The compiler follows direct wrapper calls from known pure functions. Each wrappe
 
 A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
 
+Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
