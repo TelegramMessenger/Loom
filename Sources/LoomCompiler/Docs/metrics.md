@@ -166,6 +166,8 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 `Svg(…)` takes a constant: inline SVG text (starting with `<`) or a file name. The compiler finds files next to the `.loom` source (`loomc`) or through the host's resolver (by default the host's main bundle); names must be relative and must not contain `..`.
 The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once.
 
+When a `frame` sets a single finite axis, the other axis follows the drawing's intrinsic aspect ratio. This also applies when Loom resolves a percentage from the parent's proposed size.
+
 - **Drawn:** `path` (the whole path grammar;
   arcs become cubic curves), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
   `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `fill-rule`, `clip-rule`, `opacity`, `fill-opacity`, `stroke-opacity`, `color`/`currentColor`, `display`, `visibility`, `linearGradient` and `radialGradient` (`gradientUnits`, `gradientTransform`, `spreadMethod`, focal points, stops with `stop-opacity`, `href` inheritance),

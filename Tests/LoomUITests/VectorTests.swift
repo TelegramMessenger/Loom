@@ -30,6 +30,33 @@ final class VectorTests: XCTestCase {
 
     static let icon = ##"<svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="#ff0000"/></svg>"##
 
+    func testSvgPercentageFramePreservesTheAspectOnItsUnspecifiedAxis() throws {
+        let svg = ##"<svg width="40" height="20"><rect width="40" height="20" fill="#ff0000"/></svg>"##
+        let drawing = "Svg(\"\"\"\(svg)\"\"\")"
+        let (view, window) = try render("""
+        VStack(spacing: 0) {
+            ZStack { \(drawing).frame(width: 50%).id("width") }.frame(width: 200, height: 80)
+            ZStack { \(drawing).frame(height: 50%).id("height") }.frame(width: 200, height: 80)
+            ZStack { \(drawing).frame(width: 50%, height: 50%).id("both") }.frame(width: 200, height: 80)
+        }
+        """, size: CGSize(width: 200, height: 240))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        for (id, expectedSize) in [("width", CGSize(width: 100, height: 50)),
+                                   ("height", CGSize(width: 80, height: 40)),
+                                   ("both", CGSize(width: 100, height: 40))] {
+            let element = try XCTUnwrap(view.element(id: id))
+            XCTAssertEqual(element.frame.size, expectedSize, id)
+            let layer = try host(view, id: id)
+            XCTAssertEqual(layer.bounds.size, expectedSize, id)
+            let shape = try XCTUnwrap(layer.sublayers?.first as? CAShapeLayer)
+            let ink = try XCTUnwrap(shape.path).boundingBoxOfPath
+            XCTAssertEqual(ink.width, min(expectedSize.width, expectedSize.height * 2), accuracy: 0.01, id)
+            XCTAssertEqual(ink.height, expectedSize.height, accuracy: 0.01, id)
+        }
+    }
+
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
         let h = try host(view, id: "icon")
