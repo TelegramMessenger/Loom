@@ -150,19 +150,13 @@ final class PreviewCanvas: NSView {
         chromeHeader.isDarkAppearance = dark
         chromeHeader.frame = NSRect(x: 0, y: 0, width: scaledW, height: (headerHeight * zoom).rounded())
 
-        zoomLayerHost.frame = NSRect(x: 0, y: (headerHeight * zoom).rounded(), width: scaledW, height: (baseHeight * zoom).rounded())
-        preview?.frame = NSRect(x: 0, y: 0, width: baseWidth, height: baseHeight)
-        overlay?.frame = NSRect(x: 0, y: 0, width: baseWidth, height: baseHeight)
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let scaleTransform = CATransform3DMakeScale(zoom, zoom, 1)
-        preview?.layer?.anchorPoint = CGPoint(x: 0, y: 0)
-        preview?.layer?.position = .zero
-        preview?.layer?.transform = scaleTransform
-        overlay?.layer?.anchorPoint = CGPoint(x: 0, y: 0)
-        overlay?.layer?.position = .zero
-        overlay?.layer?.transform = scaleTransform
+        let scaledBodyHeight = (baseHeight * zoom).rounded()
+        zoomLayerHost.frame = NSRect(x: 0, y: (headerHeight * zoom).rounded(), width: scaledW, height: scaledBodyHeight)
+        zoomLayerHost.bounds = NSRect(x: 0, y: 0, width: scaledW / zoom, height: scaledBodyHeight / zoom)
+        preview?.frame = NSRect(x: 0, y: 0, width: baseWidth, height: baseHeight)
+        overlay?.frame = NSRect(x: 0, y: 0, width: baseWidth, height: baseHeight)
 
         let corner: CGFloat
         switch style {
@@ -181,7 +175,7 @@ final class PreviewCanvas: NSView {
         stageContainer.layer?.shadowRadius = style == .floatingPanel || style == .widget ? 18 : 10
         stageContainer.layer?.shadowOffset = CGSize(width: 0, height: -4)
 
-        zoomLayerHost.layer?.cornerRadius = headerHeight == 0 ? corner : 0
+        zoomLayerHost.layer?.cornerRadius = headerHeight == 0 ? corner / zoom : 0
         zoomLayerHost.layer?.masksToBounds = style != .none
         CATransaction.commit()
 
@@ -193,14 +187,12 @@ final class PreviewCanvas: NSView {
 
     func previewPoint(fromWindowPoint windowPoint: CGPoint) -> CGPoint? {
         guard let preview else { return nil }
-        let hostPoint = zoomLayerHost.convert(windowPoint, from: nil)
-        let unscaled = CGPoint(x: hostPoint.x / zoom, y: hostPoint.y / zoom)
-        return preview.bounds.contains(unscaled) ? unscaled : nil
+        let point = preview.convert(windowPoint, from: nil)
+        return preview.bounds.contains(point) ? point : nil
     }
 
     func windowRect(fromPreviewRect rect: CGRect) -> NSRect {
-        let scaled = NSRect(x: rect.minX * zoom, y: rect.minY * zoom, width: rect.width * zoom, height: rect.height * zoom)
-        return zoomLayerHost.convert(scaled, to: nil)
+        zoomLayerHost.convert(rect, to: nil)
     }
 
     override func draw(_ dirtyRect: NSRect) {
