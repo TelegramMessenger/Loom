@@ -173,7 +173,7 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     func move(_ delta: Int) {
         guard !filtered.isEmpty else { return }
         selectedIndex = (selectedIndex + delta + filtered.count) % filtered.count
-        syncList()
+        syncSelection()
         listHost.loomView.revealMinimalWhenReady(id: "pal.\(selectedIndex)", edge: delta < 0 ? "top" : "bottom")
     }
 
@@ -260,6 +260,10 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
             ]))
         }
         listHost.set("items", .list(items))
+        syncSelection()
+    }
+
+    private func syncSelection() {
         listHost.set("selectedIndex", .int(selectedIndex))
         listHost.flush()
     }
