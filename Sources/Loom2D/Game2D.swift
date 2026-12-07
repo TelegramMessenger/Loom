@@ -144,6 +144,12 @@ extension LoomPhysicsPlugin {
     func applyCameraConfig(_ v: Value?) {
         let g = game
         guard let v, v != .null else {
+            if g.camera != nil, let layer = container?.renderObject as? CALayer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.sublayerTransform = CATransform3DIdentity
+                CATransaction.commit()
+            }
             g.camera = nil
             return
         }
