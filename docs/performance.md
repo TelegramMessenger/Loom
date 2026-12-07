@@ -34,6 +34,8 @@ After the compiler emits a theme warning, repeated component expansions reuse th
 
 A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
 
+The editor reuses its local-time formatter when appending timestamped events to the Events tab.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
