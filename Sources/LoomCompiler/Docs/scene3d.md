@@ -72,7 +72,8 @@ Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0])
 | `aerial:`, `aerialRange: [near, far]` | 0…1 (0): far cells lose saturation and contrast and take sparser glyphs between `near` and `far` world units (default the `fog:` range, else 12…60). |
 
 - `.ascii(.water | .grass | .glow | .plain | .hero | .standard)` on a `Mesh`, `Terrain`, `Voxels`, `Model` or `Panel3D` sets how its cells are drawn: hero cells (a quarter of the cell's samples is enough, so thin characters keep them) are brighter, denser and more saturated by `focus:` and never go quiet; water uses the `water` ramp, shimmers, sparkles and reflects the sky;
-  grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels. A `Group` doesn't pass it to its children.
+  grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels.
+  `exposure: 0.25…2` after the style brightens or tames the node in the glyphs only. A `Group` doesn't pass it to its children.
 - `Panel3D(.layers)` panels are layers over the Metal view, so they stay sharp over an ASCII scene; `Panel3D(.texture)` panels are turned into glyphs like any mesh unless they carry `.ascii(.plain)`.
 - Cost: the scene renders at about one sample per point without multisampling, then four small passes (edges, cells, composition). At 1100 × 680 points on Apple silicon the GPU time is about 2.5 ms against 1.2 ms for the normal renderer, and the offscreen textures take 14 bytes per sample (8.6 MB there) inside the scene's drawable budget (24 / 96 / 256 MB).
   A scene with `.water` or `.grass` nodes or `stars:` keeps its clock running while it's visible; otherwise it draws only when something changes. Hosts without Metal draw nothing, as for any `Scene3D`.
@@ -109,6 +110,24 @@ Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0])
     with `joint:` it moves only that joint's subtree and runs on its own clock, so `.mix("wave", joint: "chest")` waves while the legs keep walking. `sync:` overrides either default. Joints the layer clip doesn't animate keep the base pose; a changing `weight` costs nothing per frame.
   - Joint attachment: a `Model` may contain child 3D nodes (`Mesh`, `Group`, `Light`, `Model`, `Panel3D`) with `.attach("rightHand")` to follow a joint's animated world transform, or any sibling node may use `.attach(to: "hero", joint: "rightHand")`.
   - Animation events and queries: `on animationEvent(name)` (or `(name, id)` / `(name, id, clip)`) runs when playback crosses a keyframe event; `g3d.play(id, clip, loop?, blend?, speed?)`, `g3d.stop(id)`, `g3d.setSpeed(id, s)`, `g3d.setTime(id, t)`, `g3d.jointPosition(id, joint)`, `g3d.clips(id)` and `g3d.joints(id)` control or inspect models from actions.
+
+### Character animation
+
+On a skinned `Model`, after its clips and before skinning, in the normal and ASCII renderers:
+```loom
+state x = 0.0
+Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
+    Model("farmer.glb").position([x, 0, 0]).play("idle")
+        .locomotion(walk: "walk", run: "jog", idle: "idle", speeds: [1.2, 2.8], face: true)
+        .footIK(["foot_L", "foot_R"]).lookAt(target: "dog", joints: ["head", "neck", "spine_3"])
+        .springBones(["scarf_1", "scarf_2", "scarf_3"], wind: [1, 0, 0.4]).mix("blink", additive: true).id("farmer")
+}
+```
+- `.footIK(feet, weight:, maxStep: 0.45, align: true, tilt: 35, events: true)`: each foot (parent shin, grandparent thigh) lands on the Terrain, Mesh or Voxels under it (static, at least 0.25 wide), the hips follow the lower foot within `maxStep`, feet tilt to the slope, and a foot touching down sends `footstep` (third value: the foot) to `on animationEvent`.
+- `.lookAt(target: [x, y, z] | "id", joints: ["head", "neck"], eyes:, weight:, limits: [70, 40], smoothing: 0.15)`: the listed joints share the turn, head first; yaw and pitch stop at `limits` (degrees) and a target far behind fades out.
+- `.springBones(chain, stiffness: 0.6, damping: 0.2, gravity: 0.6, wind: [x, y, z] | true)`: the chain lags behind motion and sways; `true` takes the scene's `.wind` fields. Up to 4 chains of 12 joints, fixed 120 Hz steps.
+- `.locomotion(walk:, run:, idle:, speeds: [walk, run], lean: 1, face: false, turn: 10, blend: 0.25)`: the node's real speed picks idle or walk and blends run in phase; `speeds` are the speeds the clips were made for, so planted feet don't slide. The body leans into turns; `face: true` turns it to its motion. A playing clip other than these wins.
+- `.mix(clip, additive: true)` adds the clip's motion relative to its first frame on its own clock.
 
 ### Motion, handlers and queries
 
