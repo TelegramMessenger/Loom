@@ -187,6 +187,14 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertTrue(lastPart.hasSuffix("Documentation line 80\n\n### Last heading\n"))
     }
 
+    func testPaginationReopensFencedCodeAcrossCRLFPageBreak() {
+        let lines = ["```loom", "alpha one", "bravo two", "```"]
+        let expected = ["```loom\nalpha one\n```", "```loom\nbravo two\n```"]
+        for separator in ["\n", "\r\n"] {
+            XCTAssertEqual(LoomDocIndex.pages(lines.joined(separator: separator), limit: 24), expected)
+        }
+    }
+
     func testRankedSearchKeepsTyposWithinTheEditLimit() {
         let index = LoomDocIndex([
             LoomDocSection(id: "topic/flower", title: "Chrysanthemum", kind: "topic", text: "Chrysanthemum description."),
