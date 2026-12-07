@@ -32,7 +32,7 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 | Shortcut | Action |
 |---|---|
 | `⌘P` | Quick Open (pages, plugins, projects) |
-| `⌘⇧P` | Command Palette (actions, panels, presets, themes). The arrow keys keep the selected command in view, including when wrapping between the first and last results. |
+| `⌘⇧P` | Command Palette (actions, panels, presets, themes). The arrow keys update the selection and keep it in view, including when wrapping between the first and last results. The list is rebuilt when the query changes. |
 | `⌘B` | Toggle workspace sidebar |
 | `⌘J` | Toggle bottom tools panel |
 | `⌘R` | Run tests |
