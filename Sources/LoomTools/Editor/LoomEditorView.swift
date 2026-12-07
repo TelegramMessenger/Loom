@@ -184,6 +184,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     var onSourceChange: ((String) -> Void)?
     private var focusedAppearance: Bool?
     private var highlightedSource = ""
+    private var multilineHighlightRanges: [NSRange]?
     var browserActive = true
     private var pendingLive: DispatchWorkItem?
     var slots: [StateSlot] = []
@@ -1632,21 +1633,32 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let ns = text as NSString
         focusedAppearance = isDark
         highlightedSource = text
+        multilineHighlightRanges = nil
         codeView.rebuildLineIndex()
-        let fullRange = NSRange(location: 0, length: ns.length)
         if tokens == nil && ns.length > 16_000 {
             let visible = visibleHighlightRange(in: ns)
             applyHighlight(ns.substring(with: visible), range: visible)
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.highlightRevision == revision, self.codeView.string == text else { return }
-                self.applyHighlight(text, range: fullRange)
+                self.applyFullHighlight(text)
             }
             pendingHighlight = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: work)
         } else {
-            applyHighlight(text, range: fullRange, tokens: tokens)
+            applyFullHighlight(text, tokens: tokens)
         }
         if isMinimapVisible { minimap.scheduleRender() }
+    }
+
+    private func applyFullHighlight(_ text: String, tokens: [LoomToken]? = nil) {
+        let source = text as NSString
+        let tokens = config.highlightsSyntax ? (tokens ?? LoomSyntax.tokens(text)) : []
+        multilineHighlightRanges = tokens.compactMap { token in
+            guard token.kind == .comment || token.kind == .string || token.kind == .interpolation else { return nil }
+            let firstLine = source.lineRange(for: NSRange(location: token.range.location, length: 0))
+            return NSMaxRange(token.range) > NSMaxRange(firstLine) ? token.range : nil
+        }
+        applyHighlight(text, range: NSRange(location: 0, length: source.length), tokens: tokens)
     }
 
     private func visibleHighlightRange(in ns: NSString) -> NSRange {
@@ -1680,7 +1692,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         ruler.errorLine = nil
         ruler.diagnosticLines = [:]
 
-        guard let edit, NSMaxRange(edit) <= old.length, edit.location <= text.length,
+        guard let edit, let multilineHighlightRanges, NSMaxRange(edit) <= old.length, edit.location <= text.length,
               edit.length + text.length >= old.length else {
             highlight()
             return
@@ -1693,11 +1705,18 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
         let touchesBlockDelimiter = before.contains("/*") || before.contains("*/") || before.contains("\"\"\"")
             || after.contains("/*") || after.contains("*/") || after.contains("\"\"\"")
-        if touchesBlockDelimiter {
+        if touchesBlockDelimiter || multilineHighlightRanges.contains(where: { NSIntersectionRange($0, oldLine).length > 0 }) {
             highlight()
             return
         }
 
+        let delta = text.length - old.length
+        if delta != 0, !multilineHighlightRanges.isEmpty {
+            self.multilineHighlightRanges = multilineHighlightRanges.map { range in
+                guard range.location >= NSMaxRange(oldLine) else { return range }
+                return NSRange(location: range.location + delta, length: range.length)
+            }
+        }
         if !codeView.lineIndex.applyEdit(range: edit, replacement: replacement, newLength: text.length) {
             codeView.rebuildLineIndex()
         }
