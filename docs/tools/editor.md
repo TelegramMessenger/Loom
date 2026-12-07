@@ -37,7 +37,7 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 | `⌘J` | Toggle bottom tools panel |
 | `⌘R` | Run tests |
 | `⌘K` | Open the host's assistant |
-| `⌘/` | Toggle line comment |
+| `⌘/` | Toggle line comments on selected nonblank lines, preserving their line endings |
 | `⌘⇧F` | Toggle focus mode |
 | `⌘⇧L` | Toggle Library Browser |
 | `⌘+` / `⌘-` / `⌘0` | Preview zoom in / out / 100% |
