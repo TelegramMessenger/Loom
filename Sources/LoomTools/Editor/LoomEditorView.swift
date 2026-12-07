@@ -2443,12 +2443,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func insertFromBrowser(_ doc: LoomDocEntry, missingImport: String?) {
         var caret = codeView.selectedRange()
         if let lib = missingImport, !lib.isEmpty {
-            let importLine = "import \(lib)\n"
-            let insertAt = importInsertionOffset(in: codeView.string)
-            codeView.insertText(importLine, replacementRange: NSRange(location: insertAt, length: 0))
-            if insertAt <= caret.location {
-                caret.location += (importLine as NSString).length
-            }
+            caret = codeView.insertLibraryImport(lib, preserving: caret)
         }
         window?.makeFirstResponder(codeView)
         codeView.insertSnippet(doc.insertTemplate ?? doc.qualifiedName, replacementRange: caret)
@@ -2459,24 +2454,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
     }
 
-    private func importInsertionOffset(in text: String) -> Int {
-        let ns = text as NSString
-        var offset = 0
-        var lastImportEnd = 0
-        var sawImport = false
-        while offset < ns.length {
-            let lineRange = ns.lineRange(for: NSRange(location: offset, length: 0))
-            let line = ns.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("import ") {
-                sawImport = true
-                lastImportEnd = NSMaxRange(lineRange)
-            } else if !line.isEmpty && !line.hasPrefix("//") {
-                break
-            }
-            offset = NSMaxRange(lineRange)
-        }
-        return sawImport ? lastImportEnd : 0
-    }
 
     @objc private func revertAction() {
         guard let source = config.revertSource?() else { return }

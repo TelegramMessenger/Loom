@@ -950,6 +950,35 @@ final class LoomCodeTextView: NSTextView {
         signaturePopover.hide()
     }
 
+    func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {
+        let source = string as NSString
+        var position = 0
+        var insertion = 0
+        var separator = "\n"
+        var needsLeadingSeparator = false
+        while position < source.length {
+            var end = 0
+            var contentsEnd = 0
+            source.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: position, length: 0))
+            let line = source.substring(with: NSRange(location: position, length: contentsEnd - position)).trimmingCharacters(in: .whitespaces)
+            if end > contentsEnd {
+                separator = source.substring(with: NSRange(location: contentsEnd, length: end - contentsEnd))
+            }
+            if line.hasPrefix("import ") {
+                insertion = end
+                needsLeadingSeparator = contentsEnd == end
+            } else if !line.isEmpty && !line.hasPrefix("//") {
+                break
+            }
+            position = end
+        }
+        let declaration = (needsLeadingSeparator ? separator : "") + "import " + library + separator
+        insertText(declaration, replacementRange: NSRange(location: insertion, length: 0))
+        var caret = selection
+        if insertion <= caret.location { caret.location += declaration.utf16.count }
+        return caret
+    }
+
     func insertSnippet(_ text: String, replacementRange: NSRange? = nil) {
         let range = replacementRange ?? selectedRange()
         popup.hide()
