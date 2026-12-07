@@ -44,6 +44,37 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertFalse(result.message.contains("a.screen.mock.json:"))
     }
 
+    func testCheckReportsUnknownCommandsAndMisplacedFixtureSelection() throws {
+        let folder = try workspace()
+        try write("screen.loom", "Text(\"Ready\")", to: folder)
+        try write("screen.test.loom", """
+        test "typo" {
+            exepct(true)
+        }
+        test "late selection" {
+            expect(true)
+            fixture("default")
+        }
+        """, to: folder)
+
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        let report = cli.run(["check", "screen.loom"])
+        XCTAssertFalse(report.ok)
+        XCTAssertEqual(report.payload["checked"] as? Int, 1)
+        let issues = try XCTUnwrap(report.payload["issues"] as? [[String: Any]])
+        XCTAssertEqual(issues.compactMap { $0["line"] as? Int }, [2, 6])
+        XCTAssertTrue(issues.allSatisfy { ($0["file"] as? String)?.hasSuffix("/screen.test.loom") == true })
+        XCTAssertTrue((issues.first?["message"] as? String)?.hasPrefix("unknown test command exepct") == true)
+        XCTAssertEqual(issues.last?["message"] as? String, "fixture must be the first step of a test")
+
+        try write("screen.test.loom", """
+        test "alias" { fixture("default"); expect(true) }
+        test "canonical" { scenario("default"); expect(true) }
+        """, to: folder)
+        XCTAssertTrue(cli.run(["check", "screen.loom"]).ok)
+        XCTAssertTrue(cli.run(["test", "screen.loom"]).ok)
+    }
+
     func testCheckReportsOnlyLiteralLocalizationReferencesInSourceOrder() throws {
         let folder = try workspace()
         try write("values.plist", "<plist version=\"1.0\"><dict><key>Known</key><string>Known value</string></dict></plist>", to: folder)

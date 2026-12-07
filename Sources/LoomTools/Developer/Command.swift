@@ -350,7 +350,13 @@ public struct LoomDeveloperCommand {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
                     let source = try String(contentsOf: file, encoding: .utf8)
-                    guard try !LoomFixtureBlock.parse(source, keyword: "test").isEmpty else { throw LoomToolError("expected at least one test") }
+                    let tests = try LoomFixtureBlock.parse(source, keyword: "test")
+                    guard !tests.isEmpty else { throw LoomToolError("expected at least one test") }
+                    let testIssues = checkTestCommands(tests, file: file)
+                    if !testIssues.isEmpty {
+                        issues += testIssues
+                        continue
+                    }
                 } else if file.lastPathComponent.hasSuffix(".mock.loom") || file.lastPathComponent.hasSuffix(".mock.json") {
                     let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
                     let doc: Document
@@ -404,6 +410,24 @@ public struct LoomDeveloperCommand {
         let summary = "Checked \(checked)/\(files.count) files\(counts), \(errors) errors, \(issues.count - errors - skipped) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
         return Result(ok: errors == 0, message: ([summary] + lines).joined(separator: "\n"),
                       payload: ["files": files.count, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)])
+    }
+
+    private func checkTestCommands(_ tests: [LoomFixtureBlock], file: URL) -> [CheckIssue] {
+        var issues: [CheckIssue] = []
+        for test in tests {
+            for (index, step) in test.steps.enumerated() {
+                let message: String
+                if LoomScenario.testSetupCommands.contains(step.name) {
+                    guard index != 0 else { continue }
+                    message = "\(step.name) must be the first step of a test"
+                } else {
+                    guard !LoomScenario.actionCommands.contains(step.name) else { continue }
+                    message = LoomScenario.unknownTestCommand(step.name)
+                }
+                issues.append(CheckIssue(file: file.path, line: step.line, severity: "error", message: message))
+            }
+        }
+        return issues
     }
 
     private func runShotAll(_ file: URL, folder: URL, tools: LoomDeveloperTools) throws -> Result {
