@@ -168,13 +168,40 @@ public final class LoomMockupImages: LoomImageSource {
     private let folder: LoomMockupFolder
     public typealias Decode = (URL, @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest
 
+    private struct FileStamp: Equatable {
+        private static let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey, .generationIdentifierKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let identifier: AnyHashable
+        let generation: AnyHashable
+
+        init?(_ url: URL) {
+            guard let values = try? url.resourceValues(forKeys: Self.keys), values.isRegularFile == true, values.isSymbolicLink != true,
+                  let identifier = values.fileResourceIdentifier as? AnyHashable,
+                  let generation = values.generationIdentifier as? AnyHashable else { return nil }
+            self.identifier = identifier
+            self.generation = generation
+        }
+    }
+
+    private final class CachedImage {
+        let stamp: FileStamp
+        let image: CGImage
+
+        init(stamp: FileStamp, image: CGImage) {
+            self.stamp = stamp
+            self.image = image
+        }
+    }
+
     private let fallback: LoomImageSource?
     private let decode: Decode?
+    private let images = NSCache<NSString, CachedImage>()
 
     public init(folder: LoomMockupFolder, fallback: LoomImageSource?, decode: Decode? = nil) {
         self.folder = folder
         self.fallback = fallback
         self.decode = decode
+        images.countLimit = 64
+        images.totalCostLimit = 16 << 20
     }
 
     public func url(_ name: String) -> URL? {
@@ -193,7 +220,22 @@ public final class LoomMockupImages: LoomImageSource {
         guard name.hasPrefix(Self.prefix) else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
         guard let url = url(name) else { update(nil, false); return nil }
         if let decode { return decode(url, update) }
+        let key = url.path as NSString
+        let stamp = FileStamp(url)
+        if let cached = images.object(forKey: key) {
+            if cached.stamp == stamp {
+                update(cached.image, false)
+                return nil
+            }
+            images.removeObject(forKey: key)
+        }
         let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        if let image, let stamp {
+            let bytes = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
+            if !bytes.overflow, bytes.partialValue <= images.totalCostLimit {
+                images.setObject(CachedImage(stamp: stamp, image: image), forKey: key, cost: bytes.partialValue)
+            }
+        }
         update(image, false)
         return nil
     }

@@ -20,7 +20,7 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 
 ## Window layout
 
-- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls.
+- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls. Clicks and Inspect follow the zoomed preview coordinates.
 - **Open tabs bar:** Loom-rendered tab strip at the top of the workspace (`⌘W` closes the active tab and immediately releases its `LoomEditorView`, `LoomView` and `LoomRuntime`).
 - **Collapsible bottom panel (`⌘J`):** unified Loom tab bar for **State**, **Events**, **Tree**, **Journal**, **Profile**, **Bytecode**, **Tests**, **Diagnostics**, **Tools** (Demo extras) and **Plugin** when the host gives the editor a panel (`setPluginPanel(_:)`).
 - **Assistant (`⌘K`):** hands the current selection or element to the host's assistant (`LoomEditorView.openAssistant`, `openAssistantWithContext`, or an editor's `onInvokeAssistant`); the editor has no assistant of its own. The button's tooltip is the host profile's `tooling.assistantTooltip`.
@@ -32,12 +32,12 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 | Shortcut | Action |
 |---|---|
 | `⌘P` | Quick Open (pages, plugins, projects) |
-| `⌘⇧P` | Command Palette (actions, panels, presets, themes). The arrow keys keep the selected command in view, including when wrapping between the first and last results. |
+| `⌘⇧P` | Command Palette (actions, panels, presets, themes). The arrow keys update the selection and keep it in view, including when wrapping between the first and last results. The list is rebuilt when the query changes. |
 | `⌘B` | Toggle workspace sidebar |
 | `⌘J` | Toggle bottom tools panel |
 | `⌘R` | Run tests |
 | `⌘K` | Open the host's assistant |
-| `⌘/` | Toggle line comment |
+| `⌘/` | Toggle line comments on selected nonblank lines, preserving their line endings |
 | `⌘⇧F` | Toggle focus mode |
 | `⌘⇧L` | Toggle Library Browser |
 | `⌘+` / `⌘-` / `⌘0` | Preview zoom in / out / 100% |
@@ -56,8 +56,8 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 
 ## Code
 
-- **Typography & syntax theme.** SF Mono 12.5 pt (19 pt line height) with Day and Night palettes, current-line highlight, accent gutter bar, bounded bracket matching (`() [] {}`), and an optional debounced code minimap with diagnostic ticks and viewport scrubbing. In host editors using `LoomCodeEditorView.changedLines`, deleting trailing lines marks the last surviving line.
-- **Diagnostics & inline previews.** Wavy error/warning squiggles, clickable gutter dots, inline diagnostic pills, hover cards for diagnostics and docs, inline color swatches next to theme color tokens (`.accent`, `.card`, …) and `#RRGGBB` literals, and inline image/SF Symbol thumbnails next to `Image("…")` / `RowIcon(name: "…")`. Click the status-bar badge or gutter dot to jump to the diagnostic, or apply available quick fixes in the Diagnostics tab.
+- **Typography & syntax theme.** SF Mono 12.5 pt (19 pt line height) with Day and Night palettes, current-line highlight, accent gutter bar, bounded bracket matching (`() [] {}`), and an optional debounced code minimap with diagnostic ticks and viewport scrubbing. The minimap fits the first 2,400 source lines into its bitmap. In host editors using `LoomCodeEditorView.changedLines`, deleting trailing lines marks the last surviving line.
+- **Diagnostics & inline previews.** Wavy error/warning squiggles, clickable gutter dots, inline diagnostic pills, hover cards for diagnostics and docs, inline color swatches next to theme color tokens (`.accent`, `.card`, …) and `#RRGGBB` literals, and inline image/SF Symbol thumbnails next to `Image("…")` / `RowIcon(name: "…")`. Inline theme images update when you switch Preview Theme. Click the status-bar badge or gutter dot to jump to the diagnostic, or apply available quick fixes in the Diagnostics tab.
 - The editor reuses the most recent document symbol scan for completion, signature help, hover and the library browser. After an edit, the lexer can resume from a checkpoint on an unchanged line boundary outside strings and comments. The editor rebuilds symbol scopes from the resulting token stream and keeps ranges aligned with the editor’s UTF-16 offsets. Lexing errors use the same line-by-line recovery as a fresh scan.
 - **Completion.** It appears while typing and on Esc or ⌃Space. Return or Tab accepts, ↑↓ move. Each row shows a kind badge (`pure`, `action`, `source`, `async`, `component`, `modifier`, `view`, `library`, `timer`, `type`, `field`, `enum`, `state`, `token`, `string`), typed signature with parameter labels, required trust/permission badge (`app`, `user`, `chats.read`, …) and a one-line summary, alongside a live documentation detail pane (full summary, parameters, return shape and example). Backed by a cached per-library-set index (`LoomCompletionIndex`) so queries over thousands of items complete in well under 16 ms. It is context-aware and respects document trust and imports:
   - `import …` suggests libraries permitted by the document's trust (`.untrusted`, `.user`, `.app`);
@@ -72,7 +72,7 @@ A host opens the editor with a configuration, and its `trust` decides what the p
   - l10n keys inside `l10n("…")`, image names inside `Image("…")` / `RowIcon(name: "…")`, and expressions inside `\(…)` string interpolation.
 - **Signature help.** While typing arguments, both the status bar and a floating signature popover highlight the active parameter (positional or labelled) with its type and summary.
 - **Hover docs & jump.** Hovering over any identifier in code opens a floating documentation popover showing the full entry (signature, kind, trust/permission, summary, parameters, return shape, example or prelude definition). ⌘-click or ⌥-click jumps to a document-local declaration (`state`, `component`, `func`, `type`, `enum`) or opens the symbol's entry in the Library Browser.
-- **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (automatically adding `import <lib>` when needed).
+- **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (adding a missing `import <lib>` on a separate line, including after an unterminated final import).
 - **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats and returns the caret to the indentation on the same line in LF and CRLF documents, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
 
 The developer editor refreshes syntax colors from the full source when an edit touches an existing multiline comment or string. It highlights ordinary edited lines locally. The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other JSON lines use a full highlight.
@@ -93,6 +93,10 @@ Screenshots of the editor with its panes open:
 - [Diagnostics](screenshots/editor/editor-after-diag-day.png)
 - [Command palette](screenshots/editor/editor-after-palette-day.png)
 - [Tests](screenshots/editor/editor-after-tests-day.png)
+
+## Local mockup images
+
+Debug mockups can refer to an image beside the mockup with `Image("mockup:photo.png")`. For local files with a filesystem generation identifier, the built-in source reuses the image across slots and viewport sizes while that file generation stays the same. Its image cache targets 16 MiB and 64 entries. Hosts that provide a decoder keep their own loading and cancellation behavior.
 
 ## Demo gallery
 
@@ -120,7 +124,7 @@ Gallery documents compile with app trust and the host's libraries. In a host the
 
 ## Tree
 
-The **Tree** tab (next to State and Events) shows the element tree of the preview: kind and `#id`, the frame in the preview, the number of Core Animation layers in the element's subtree, and flags (`hidden`, `culled` for an element that has no rendered layer now, `lazy n` for a lazy list). Selecting a node outlines it in purple in the preview and moves the caret to its code (the nearest element with source); picking an element in the preview (Inspect or ⌥-click) selects its node. It refreshes after each compile and, while the tab is shown, a quarter second after preview updates.
+The **Tree** tab (next to State and Events) shows the element tree of the preview: kind and `#id`, the frame in the preview, the number of Core Animation layers in the element's subtree, and flags (`hidden`, `culled` for an element that has no rendered layer now, `lazy n` for a lazy list). Selecting a node outlines it in purple in the preview and moves the caret to its code (the nearest element with source); picking an element in the preview (Inspect or ⌥-click) selects its node. It refreshes after each compile and, while the tab is shown, a quarter second after preview updates. The element tree opens its first levels for a new preview and preserves collapsed branches when the same preview refreshes. When scrolling a large tree, the outline reuses offscreen labels for newly visible rows.
 
 ## Saving
 

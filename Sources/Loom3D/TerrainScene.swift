@@ -161,6 +161,7 @@ final class TerrainInstance {
     var colliderShapes: [Int32] = []
     var colliderScale = F3.zero
     var boundsTransform: M4?
+    var boundsShown = true
     private var worldBounds: (F3, F3)?
 
     init(_ asset: TerrainAsset) {
@@ -226,14 +227,15 @@ final class TerrainInstance {
 
     func updateBounds(of owner: Node3D) {
         let transform = owner.terrainMatrix
-        if boundsTransform.map({ simd_equal($0, transform) }) != true {
+        if boundsTransform.map({ simd_equal($0, transform) }) != true || boundsShown != owner.shown {
             boundsTransform = transform
+            boundsShown = owner.shown
             worldBounds = nil
             for chunk in chunks {
                 chunk.terrainVisibility = .unknown
                 chunk.world = owner.world
                 chunk.instance = transform
-                chunk.hasBounds = chunk.visible && chunk.mesh != nil
+                chunk.hasBounds = owner.shown && chunk.visible && chunk.mesh != nil
                 guard chunk.hasBounds, let mesh = chunk.mesh else { continue }
                 (chunk.lo, chunk.hi) = M3D.transformBounds(transform, mesh.lo, mesh.hi)
                 if let (lo, hi) = worldBounds {

@@ -344,6 +344,36 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("run-start"), .string("step")]))
     }
 
+    func testPlatformerActionsKeepTheirTargetsAfterRemovingAndAddingControllers() throws {
+        let (view, physics) = try view("""
+        import p2d
+        state runners = range(3)
+        Physics(gravity: [0, 0], bounds: false) {
+            for i in runners key i {
+                Rect().frame(width: 8, height: 8).offset(x: 20 + i * 24, y: 20)
+                    .body(.platformer, keys: false).id("runner-\\(i)")
+            }
+        }.frame(width: 100, height: 100)
+        """)
+        func velocity(_ id: String) -> Double? {
+            physics.query("p2d.controller", [.string(id)]).asRecord?["vx"]?.asDouble
+        }
+
+        XCTAssertEqual(velocity("runner-2"), 0)
+        view.runtime.set("runners", .list([.int(0), .int(2)]))
+        view.updateNow()
+        XCTAssertNil(velocity("runner-1"))
+        physics.perform("p2d.velocity", [.string("runner-2"), .int(42), .int(0)])
+        XCTAssertEqual(velocity("runner-2"), 42)
+        XCTAssertEqual(velocity("runner-0"), 0)
+
+        view.runtime.set("runners", .list([.int(0), .int(2), .int(1)]))
+        view.updateNow()
+        physics.perform("p2d.velocity", [.string("runner-1"), .int(-30), .int(0)])
+        XCTAssertEqual(velocity("runner-1"), -30)
+        XCTAssertEqual(velocity("runner-2"), 42)
+    }
+
     func testCameraFollowDeadZoneBoundsShakeAndHitMapping() throws {
         let source = """
         import p2d
@@ -427,6 +457,41 @@ final class GameCoreTests: XCTestCase {
         p.perform("p2d.setTile", [.int(12), .int(4), .int(0)])
         XCTAssertEqual(p.query("p2d.path", args), original)
         withExtendedLifetime(v) {}
+    }
+
+    func testTilemapChunksDrawNormalAndVerticallyFlippedTiles() throws {
+        let gids = (["1"] + Array(repeating: "0", count: 32) + [String(LoomTilemap.flipVertical | 1)]).joined(separator: ",")
+        let source = """
+        import p2d
+        pixels bands(palette: ["r": "#ff0000", "b": "#0000ff"], size: [4, 4], data: "rrrr rrrr bbbb bbbb")
+        tilemap board(tiled: \"\"\"
+        {"width":17,"height":2,"tilewidth":4,"tileheight":4,"orientation":"orthogonal",
+         "tilesets":[{"firstgid":1,"image":"bands","imagewidth":4,"imageheight":4,"tilewidth":4,"tileheight":4,"columns":1,"tilecount":1}],
+         "layers":[{"type":"tilelayer","name":"ground","width":17,"height":2,"data":[\(gids)]}]}
+        \"\"\")
+        Physics(bounds: false) { Tilemap("board", collide: false) }.frame(width: 68, height: 8)
+        """
+        let (view, physics) = try view(source, size: CGSize(width: 68, height: 8))
+        let map = try XCTUnwrap(physics.game.tilemaps.first)
+        func bitmap(at index: Int) throws -> CGImage {
+            let contents = try XCTUnwrap(map.chunks[index]?.layer.contents)
+            return try XCTUnwrap(CFGetTypeID(contents as CFTypeRef) == CGImage.typeID ? contents as! CGImage : nil)
+        }
+        let first = try bitmap(at: 0)
+        let edge = try bitmap(at: 1)
+
+        func pixel(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+            let data = try XCTUnwrap(image.dataProvider?.data) as Data
+            let offset = y * image.bytesPerRow + x * 4
+            return Array(data[offset..<(offset + 4)])
+        }
+
+        XCTAssertEqual(try pixel(first, x: 1, y: 0), [255, 0, 0, 255])
+        XCTAssertEqual(try pixel(first, x: 1, y: 3), [0, 0, 255, 255])
+        XCTAssertEqual(try pixel(edge, x: 1, y: 4), [0, 0, 255, 255])
+        XCTAssertEqual(try pixel(edge, x: 1, y: 7), [255, 0, 0, 255])
+        XCTAssertEqual(try pixel(edge, x: 4, y: 7), [0, 0, 0, 0])
+        withExtendedLifetime(view) {}
     }
 
     func testTileEditsRefreshPathsAcrossCollidingLayers() throws {

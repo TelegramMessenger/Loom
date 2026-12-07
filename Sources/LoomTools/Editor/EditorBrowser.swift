@@ -950,11 +950,18 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     private func applySearchFilter(_ raw: String) {
+        let previousQuery = currentFilterQuery.lowercased()
         currentFilterQuery = raw
         let query = raw.lowercased()
+        guard query != previousQuery else { return }
+        let matches = items.indices.filter { query.isEmpty || items[$0].title.lowercased().contains(query) || items[$0].subtitle.lowercased().contains(query) || items[$0].section.lowercased().contains(query) }
+        let filterModeChanged = query.isEmpty != previousQuery.isEmpty
+        if filterModeChanged || matches.count != shown.count {
+            sidebarCount.stringValue = query.isEmpty ? "\(items.count)" : "\(matches.count)/\(items.count)"
+        }
+        guard matches != shown || (filterModeChanged && !collapsedSections.isEmpty) else { return }
         let current = requested
-        shown = items.indices.filter { query.isEmpty || items[$0].title.lowercased().contains(query) || items[$0].subtitle.lowercased().contains(query) || items[$0].section.lowercased().contains(query) }
-        sidebarCount.stringValue = query.isEmpty ? "\(items.count)" : "\(shown.count)/\(items.count)"
+        shown = matches
         emptySearchView.isHidden = !shown.isEmpty || items.isEmpty
         listScroll.isHidden = !emptySearchView.isHidden
         hoveredSidebarRow = nil

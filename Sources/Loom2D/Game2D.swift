@@ -88,6 +88,7 @@ final class LoomGame2D {
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
     var cameraZoomShown: CGFloat = 1
     var controllers: [Controller] = []
+    private var controllerIndices: [Int32: Int] = [:]
     var sprites: [Sprite] = []
     var spriteIndex: [ObjectIdentifier: Int] = [:]
     var tilemaps: [Tilemap] = []
@@ -111,7 +112,24 @@ final class LoomGame2D {
     }
 
     func controllerIndex(_ body: Int32) -> Int? {
-        controllers.firstIndex { $0.body == body }
+        controllerIndices[body]
+    }
+
+    func setController(_ controller: Controller) {
+        if let index = controllerIndices[controller.body] {
+            controllers[index] = controller
+        } else {
+            controllerIndices[controller.body] = controllers.count
+            controllers.append(controller)
+        }
+    }
+
+    func removeController(_ body: Int32) {
+        guard let index = controllerIndices.removeValue(forKey: body) else { return }
+        controllers.remove(at: index)
+        for shifted in index..<controllers.count {
+            controllerIndices[controllers[shifted].body] = shifted
+        }
     }
 }
 
@@ -298,11 +316,7 @@ extension LoomPhysicsPlugin {
                                       jumpHeight: LoomPhysicsPlugin.float(r["jumpHeight"], 80, 0...20_000) / s,
                                       category: game.bits(r["layer"]) ?? LoomPhysicsMaterial.bits(r["category"], default: 1),
                                       mask: game.bits(r["collidesWith"]) ?? LoomPhysicsMaterial.bits(r["mask"], default: .max))
-        if let i = game.controllerIndex(body) { game.controllers[i] = c } else { game.controllers.append(c) }
-    }
-
-    func removeController(_ body: Int32) {
-        if let i = game.controllerIndex(body) { game.controllers.remove(at: i) }
+        game.setController(c)
     }
 
     func keyInput() -> LoomPlatformerInput {
@@ -828,8 +842,6 @@ extension LoomPhysicsPlugin {
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .none
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: 1, y: -1)
         var any = false
         for layer in t.map.layers where layer.visible && layer.hasValidExtent && (t.draw?.contains(layer.name) ?? true) {
             ctx.setAlpha(CGFloat(layer.opacity))
@@ -843,17 +855,14 @@ extension LoomPhysicsPlugin {
                     guard gid != 0, let (k, local) = t.map.tileset(for: gid) else { continue }
                     let ts = t.map.tilesets[k]
                     guard k < t.atlasKeys.count, let img = crop(t.atlasKeys[k], ts, local) else { continue }
-                    let rect = CGRect(x: tx * tw, y: ty * th + th - ts.tileHeight, width: ts.tileWidth, height: ts.tileHeight)
+                    let rect = CGRect(x: tx * tw, y: h - (ty + 1) * th, width: ts.tileWidth, height: ts.tileHeight)
                     let flags = gid & (LoomTilemap.flipHorizontal | LoomTilemap.flipVertical | LoomTilemap.flipDiagonal)
                     if flags == 0 {
-                        ctx.saveGState()
-                        ctx.translateBy(x: rect.minX, y: rect.maxY)
-                        ctx.scaleBy(x: 1, y: -1)
-                        ctx.draw(img, in: CGRect(origin: .zero, size: rect.size))
-                        ctx.restoreGState()
+                        ctx.draw(img, in: rect)
                     } else {
                         ctx.saveGState()
                         ctx.translateBy(x: rect.midX, y: rect.midY)
+                        ctx.scaleBy(x: 1, y: -1)
                         var m = CGAffineTransform.identity
                         if flags & LoomTilemap.flipDiagonal != 0 { m = CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0) }
                         if flags & LoomTilemap.flipHorizontal != 0 { m = m.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }

@@ -145,35 +145,17 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     public func insert(_ template: String, importing library: String? = nil) {
         guard codeView.isEditable else { return }
         var caret = codeView.selectedRange()
-        if let library, !library.isEmpty, !LoomCodeEditorView.imports(codeView.string, library) {
-            let line = "import \(library)\n"
-            let offset = LoomCodeEditorView.importOffset(codeView.string)
-            codeView.insertText(line, replacementRange: NSRange(location: offset, length: 0))
-            if offset <= caret.location { caret.location += (line as NSString).length }
+        if let library, !library.isEmpty, !Self.imports(codeView.string, library) {
+            caret = codeView.insertLibraryImport(library, preserving: caret)
         }
         window?.makeFirstResponder(codeView)
         codeView.insertSnippet(template, replacementRange: caret)
     }
 
-    static func imports(_ text: String, _ library: String) -> Bool {
-        text.components(separatedBy: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "import \(library)" }
-    }
-
-    static func importOffset(_ text: String) -> Int {
-        let ns = text as NSString
-        var offset = 0
-        var end = 0
-        while offset < ns.length {
-            let range = ns.lineRange(for: NSRange(location: offset, length: 0))
-            let line = ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("import ") {
-                end = NSMaxRange(range)
-            } else if !line.isEmpty && !line.hasPrefix("//") {
-                break
-            }
-            offset = NSMaxRange(range)
+    private static func imports(_ source: String, _ library: String) -> Bool {
+        source.split(whereSeparator: { $0.isNewline }).contains { line in
+            line.trimmingCharacters(in: .whitespaces) == "import \(library)"
         }
-        return end
     }
 
     public func textDidChange(_ notification: Notification) {

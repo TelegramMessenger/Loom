@@ -199,6 +199,37 @@ final class ChartRendererTests: XCTestCase {
         }
     }
 
+    func testDenseLinesKeepTheSameExtremaWithMultipleVisibleSeries() throws {
+        let count = 320
+        var position = 0.0
+        var x: [Double] = []
+        for i in 0..<count {
+            position += i % 13 == 0 ? 0 : Double(1 + i % 7)
+            x.append(position)
+        }
+        let series = (0..<3).map { track in
+            ChartSeries(id: "y\(track)", name: "Series \(track)", color: nil, darkColor: nil, values: (0..<count).map { i in
+                Double((i * (11 + track * 9)) % 43)
+            })
+        }
+        let data = ChartData(x: x, series: series)
+        for type in [ChartType.line, .area, .step] {
+            for range in [0.0...1.0, 0.17...0.83] {
+                func input(_ weights: [Double]) -> ChartPlotInput {
+                    ChartPlotInput(data: data, type: type, size: CGSize(width: 23, height: 110), scale: 2,
+                                   range: range, left: 0...45, right: nil, weights: weights)
+                }
+                let geometry = ChartPlotGeometry()
+                let combined = geometry.makePaths(input([1, 0, 1]))
+                let independent = geometry.makePaths(input([1, 0, 0])) + geometry.makePaths(input([0, 0, 1]))
+                XCTAssertEqual(combined.map(\.seriesIndex), [0, 2])
+                XCTAssertEqual(combined.map(\.path), independent.map(\.path))
+                XCTAssertEqual(combined.map(\.underlay), independent.map(\.underlay))
+                XCTAssertEqual(combined.map(\.stroke), independent.map(\.stroke))
+            }
+        }
+    }
+
     func testPreviewDragUpdatesRangeWithZeroMiniPlotRedrawsAndZeroLayout() throws {
         let sample = sampleData()
         let source = """

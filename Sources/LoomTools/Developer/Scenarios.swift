@@ -27,6 +27,11 @@ public struct LoomScenario {
 
     static let testCommands = ["scenario", "set", "tap", "select", "menu", "type", "focus", "key", "scroll", "swipe", "move", "handle", "advance", "expect", "expectEvent", "expectCall"]
     static let actionCommands: Set<String> = Set(testCommands).subtracting(["scenario"])
+    static let testSetupCommands: Set<String> = ["scenario", "fixture"]
+
+    static func unknownTestCommand(_ name: String) -> String {
+        "unknown test command \(name); commands: \(testCommands.joined(separator: ", "))"
+    }
 
     private static func validateAction(_ action: Value) throws {
         guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {

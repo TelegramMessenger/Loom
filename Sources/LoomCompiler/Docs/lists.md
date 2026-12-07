@@ -103,6 +103,8 @@ A scroll container, vertical by default. A fling's momentum runs on the render s
 
 They animate unless the third argument is `false`, and run after the action's changes are laid out, so a row the action appends can be the target; a lazy row that is not created yet is created first. `scroll.to(id, "bottom")` on a `ScrollView(anchor: .bottom)` pins it again.
 
+Horizontal scroll actions use the strip's reveal spring. Passing `false` sets the position immediately, including when a reveal is already in progress.
+
     Button("Send") { rows.append(draft); scroll.to("thread", "bottom") }
 
 ### Pager

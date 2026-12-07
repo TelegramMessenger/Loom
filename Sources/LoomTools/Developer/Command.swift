@@ -28,7 +28,7 @@ public struct LoomDeveloperCommand {
     \(program) find <visible text>
     \(program) docs [topic [heading|part] | name | search <english words> | <section id> [part] | grep <words>]
     Every command accepts --json and --repo <path>.
-    Check, test, shot, tree, profile and run accept --library <manifest.json>, --profile <dir> (a host profile written by
+    Check, test, shot, tree, profile and run accept repeatable --library <manifest.json>, --profile <dir> (a host profile written by
     loomc export-profile) and --trust <untrusted|user|app> (default app; plugins and widgets are checked at the trust their host gives them).
     """
     }
@@ -64,6 +64,7 @@ public struct LoomDeveloperCommand {
         guard let allowed = optionsByCommand[command] else { throw LoomToolError("unknown command \(command). Run \(program) help.") }
         var positionals: [String] = []
         var values: [String: String] = [:]
+        var libraryPaths: [String] = []
         var dark = false
         var args = input.dropFirst()
         while let arg = args.popFirst() {
@@ -72,7 +73,11 @@ public struct LoomDeveloperCommand {
                 guard values[arg] == nil, let value = args.popFirst(), !value.hasPrefix("--") else {
                     throw LoomToolError("\(arg) requires one value")
                 }
-                values[arg] = value
+                if arg == "--library" {
+                    libraryPaths.append(value)
+                } else {
+                    values[arg] = value
+                }
             } else if arg.hasPrefix("-") {
                 throw LoomToolError("unknown option \(arg) for \(program) \(command)")
             } else {
@@ -80,13 +85,13 @@ public struct LoomDeveloperCommand {
             }
         }
         let root = values["--repo"].map(local) ?? repository()
-        let library = try values["--library"].map { try LoomLibraryManifest.load(local($0)) }
+        let libraries = try libraryPaths.map { try LoomLibraryManifest.load(local($0)) }
         let profile = try values["--profile"].map { try LoomHostProfileFile.load(local($0)).with(tooling: LoomHostProfile.current.tooling) } ?? .current
         let trust = try values["--trust"].map { name in
             guard let trust = LoomTrust.allCases.first(where: { $0.name == name }) else { throw LoomToolError("--trust takes untrusted, user or app") }
             return trust
         } ?? .app
-        lazy var tools = LoomDeveloperTools(root: root, libraries: library.map { [$0] } ?? [], profile: profile, trust: trust)
+        lazy var tools = LoomDeveloperTools(root: root, libraries: libraries, profile: profile, trust: trust)
         let scenario = values["--scenario"]
         func result(_ message: String, _ payload: [String: Any], ok: Bool = true) -> Result {
             Result(ok: ok, message: message, payload: payload)
@@ -350,7 +355,13 @@ public struct LoomDeveloperCommand {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
                     let source = try String(contentsOf: file, encoding: .utf8)
-                    guard try !LoomFixtureBlock.parse(source, keyword: "test").isEmpty else { throw LoomToolError("expected at least one test") }
+                    let tests = try LoomFixtureBlock.parse(source, keyword: "test")
+                    guard !tests.isEmpty else { throw LoomToolError("expected at least one test") }
+                    let testIssues = checkTestCommands(tests, file: file)
+                    if !testIssues.isEmpty {
+                        issues += testIssues
+                        continue
+                    }
                 } else if file.lastPathComponent.hasSuffix(".mock.loom") || file.lastPathComponent.hasSuffix(".mock.json") {
                     let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
                     let doc: Document
@@ -384,11 +395,16 @@ public struct LoomDeveloperCommand {
                             issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
                         }
                     }
-                    let doc = try tools.compile(file, localizationReferences: tools.strings.isEmpty ? nil : checkLocalization) { warning in
-                        issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                    let source = try String(contentsOf: file, encoding: .utf8)
+                    do {
+                        let doc = try tools.compile(file, source: source, localizationReferences: tools.strings.isEmpty ? nil : checkLocalization) { warning in
+                            issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
+                        }
+                        previousScreen = (file.standardizedFileURL, doc)
+                        nodes += doc.nodes.count
+                    } catch let error as CompileError where error.message == "no views" {
+                        guard LoomCompiler.isModuleSource(source) else { throw error }
                     }
-                    previousScreen = (file.standardizedFileURL, doc)
-                    nodes += doc.nodes.count
                 }
                 checked += 1
             } catch let error as CompileError {
@@ -404,6 +420,24 @@ public struct LoomDeveloperCommand {
         let summary = "Checked \(checked)/\(files.count) files\(counts), \(errors) errors, \(issues.count - errors - skipped) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
         return Result(ok: errors == 0, message: ([summary] + lines).joined(separator: "\n"),
                       payload: ["files": files.count, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)])
+    }
+
+    private func checkTestCommands(_ tests: [LoomFixtureBlock], file: URL) -> [CheckIssue] {
+        var issues: [CheckIssue] = []
+        for test in tests {
+            for (index, step) in test.steps.enumerated() {
+                let message: String
+                if LoomScenario.testSetupCommands.contains(step.name) {
+                    guard index != 0 else { continue }
+                    message = "\(step.name) must be the first step of a test"
+                } else {
+                    guard !LoomScenario.actionCommands.contains(step.name) else { continue }
+                    message = LoomScenario.unknownTestCommand(step.name)
+                }
+                issues.append(CheckIssue(file: file.path, line: step.line, severity: "error", message: message))
+            }
+        }
+        return issues
     }
 
     private func runShotAll(_ file: URL, folder: URL, tools: LoomDeveloperTools) throws -> Result {

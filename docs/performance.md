@@ -8,6 +8,7 @@ Loom is built so that the work an update, a scroll event or a theme switch does 
 - **Paint only what changed.** `opacity` and transform changes (`scale`, `rotation`, `offsetX`, `offsetY`) set only that layer property instead of repainting the layer. An element whose frame moved is repositioned, not repainted, and a layerless container passes a reposition to its children only when it moved itself, so a change inside a stack does not revisit its untouched siblings. Inherited font and colour changes reach text descendants only when the container's font or `foreground` value actually changed.
 - **Relayout boundaries.** A changed element inside a `VStack` row is re-measured under its old proposal first; when its size is unchanged it is re-placed in its old frame and the row's siblings are not visited. Texts, fixed-size elements and `ZStack`s of intrinsic children reuse their measured size for proposals that cannot change it, so a ticking label or badge in a long list re-places only itself.
 - **Shrinking a row.** When the children of an `HStack` do not fit, they shrink in `priority(n)` order: the pass sorts them once and counts the lower-priority siblings left by binary search, so it costs O(n log n) in the number of children for any mix of priorities.
+- **Eager grid rows.** `Grid` measures each cell and keeps one maximum height per row. Placement uses that height for every cell in the row.
 - **Scroll and size bindings.** `ScrollView(offset: $y)` and `.geometry($g)` write their slot only when the value changes, in the same update as the scroll or the layout; when the new value changes the layout, the view lays out again in that update (at most twice). After a layout, a `.geometry` value that flips back to its previous value within 0.25 s is not written again, so a layout that depends on its own size settles. Views without these bindings cost nothing.
 - **Selector index.** An expression like `selected == i` is indexed by the row's value. Changing `selected` touches two rows, not every row.
 - **Row scopes.** Each `for` row and each `let` owns one scope holding its locals. Every element under it shares that scope, so a changed item is written once per row, and a keyed reconcile updates rows in place.
@@ -16,6 +17,10 @@ Loom is built so that the work an update, a scroll event or a theme switch does 
 - **Shared static styles.** A node's leading constant modifiers (`Rect().fill(.surface).frame(width: 40, height: 40).cornerRadius(20)`, a stack's `spacing` and `padding`) are applied once into a shared style the second time the node is instantiated; later instances copy it and apply only the props after that prefix. The prefix stops at the first expression, binding or action, so source order is always respected. The shared style keeps colour tokens, so a theme switch recolours it like any other style. Writing constant modifiers before dynamic ones lets more of a repeated row share its style.
 
 ## Documents
+
+The lexer classifies ASCII identifier characters by byte value. Other graphemes use Unicode letter and number checks, and token locations retain their UTF-16 offsets and grapheme columns.
+
+Document-only compilation skips the source map. The compiler records view ranges and maps nodes to source when the editor or another caller uses `compileWithSourceMap`.
 
 The parser tracks function and handler names in separate sets while reading declarations. It keeps declarations in source order for code generation and reports duplicates at the original validation point.
 
@@ -29,7 +34,19 @@ Type checking a fully populated record literal validates each supplied field onc
 
 The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
 
+After the compiler emits a theme warning, repeated component expansions reuse the diagnostic decision for the same source location and token. Distinct tokens and source locations still produce their own warnings.
+
+Building the documentation search index reuses the stem of recurring ASCII words across its sections. The temporary cache holds up to 4,096 words of at most 64 bytes and is released after each index build.
+
 A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
+
+The editor reuses its local-time formatter when appending timestamped events to the Events tab.
+
+Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.
+
+Rendered text snapshots check single-unit UTF-16 clusters directly for object replacement markers and use the Unicode range search for longer clusters.
+
+Reloading a live view reuses prepared graphics paths, gradients and clips for SVG drawings with identical vector data.
 
 ## Lazy lists
 
@@ -102,7 +119,7 @@ Caches that hold memory while values keep changing are bounded and are emptied b
 
 Purging also drops the shared spinner frame sets and wallpaper stills and transitions. Layers that are already displaying an image keep it until their contents change.
 
-A `LoomView` that opts in with `imageReleaseDelay` (`nil` by default, from `LoomView.defaultImageReleaseDelay`, so nothing is dropped unless a screen asks) and has been out of its window, or hidden with an ancestor, for that many seconds drops the images its source delivered (`LoomImageSource`) and keeps a 24-pixel copy of each, made off the main thread. One timer runs per hidden view and showing the view again cancels it; a visible view never drops. On return, before the first frame, each image is asked for again: an image the source delivers inside `loadImage` (its cache) is back at once, otherwise the source's `thumbnailImage(_:size:scale:)`, or the 24-pixel copy, is shown and the full image cross-fades in when it arrives. An image loaded while the view is hidden is dropped again after the same delay. Flattened rows keep their bitmaps.
+A `LoomView` that opts in with `imageReleaseDelay` (`nil` by default, from `LoomView.defaultImageReleaseDelay`, so nothing is dropped unless a screen asks) and has been out of its window, or hidden with an ancestor, for that many seconds drops the images its source delivered (`LoomImageSource`) and keeps a 24-pixel copy of each distinct bitmap, made off the main thread. Layers showing the same bitmap share that copy. One timer runs per hidden view and showing the view again cancels it; a visible view never drops. On return, before the first frame, each image is asked for again: an image the source delivers inside `loadImage` (its cache) is back at once, otherwise the source's `thumbnailImage(_:size:scale:)`, or the 24-pixel copy, is shown and the full image cross-fades in when it arrives. An image loaded while the view is hidden is dropped again after the same delay. Flattened rows keep their bitmaps.
 
 A `Text` that shows a new string on every update fills the text caches up to their limits and stays there; it does not grow without bound. An animated `counter()` holds its leaving digits until their fade ends.
 

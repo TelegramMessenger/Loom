@@ -57,13 +57,19 @@ public enum LoomDocText {
     }
 
     public static func tokens(_ text: String) -> [(raw: String, stem: String)] {
+        tokens(text, stemming: stem)
+    }
+
+    static func tokens(_ text: String, stemming: (String) -> String) -> [(raw: String, stem: String)] {
         var out: [(raw: String, stem: String)] = []
         var current: [UInt8] = []
         var chain: [UInt8] = []
         var parts = 0
         var previousLower = false
         func emit(_ bytes: [UInt8]) {
-            if bytes.count >= 2, let word = String(bytes: bytes, encoding: .utf8) { out.append((word, stem(word))) }
+            guard bytes.count >= 2 else { return }
+            let word = String(decoding: bytes, as: UTF8.self)
+            out.append((word, stemming(word)))
         }
         func close(_ separator: UInt8) {
             if current.isEmpty {
@@ -251,18 +257,31 @@ public final class LoomDocIndex {
         var symbols: [Set<String>] = []
         var fields: [(names: Set<String>, title: Set<String>, keywords: Set<String>)] = []
         var forms: [String: String] = [:]
+        var stems: [String: String] = [:]
+        func cachedStem(_ word: String) -> String {
+            let length = word.utf8.count
+            guard length > 3, word.utf8.allSatisfy({ $0 < 0x80 }) else { return word }
+            if let cached = stems[word] { return cached }
+            let result = LoomDocText.stem(word)
+            if stems.count < 4096, length <= 64 { stems[word] = result }
+            return result
+        }
+        func words(_ text: String) -> [String] {
+            LoomDocText.tokens(text, stemming: cachedStem).map(\.stem)
+        }
         for section in unique {
             var counts: [String: Int] = [:]
-            let tokens = LoomDocText.tokens(section.text)
-            let body = tokens.map(\.stem)
-            for word in body { counts[word, default: 0] += 1 }
-            for token in tokens where token.raw.utf8.count >= 5 && token.raw != token.stem { forms[token.raw] = token.stem }
+            let tokens = LoomDocText.tokens(section.text, stemming: cachedStem)
+            for token in tokens {
+                counts[token.stem, default: 0] += 1
+                if token.raw.utf8.count >= 5 && token.raw != token.stem { forms[token.raw] = token.stem }
+            }
             bodies.append(counts)
-            lengths.append(Double(max(8, body.count)))
-            let names = LoomDocText.words(section.names + " " + section.id)
-            let title = LoomDocText.words(section.title)
+            lengths.append(Double(max(8, tokens.count)))
+            let names = words(section.names + " " + section.id)
+            let title = words(section.title)
             heads.append(names + title)
-            fields.append((Set(names), Set(title), Set(LoomDocText.words(section.keywords))))
+            fields.append((Set(names), Set(title), Set(words(section.keywords))))
             var exact = Set(LoomDocText.symbols(section.names))
             exact.insert(section.id.lowercased())
             if let leaf = section.id.split(separator: "/").last { exact.insert(leaf.lowercased()) }

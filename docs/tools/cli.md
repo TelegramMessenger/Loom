@@ -21,7 +21,7 @@ On its own, `loomc` runs the engine's profile: no prelude components, only engin
 | Command | What it runs |
 |---|---|
 | `loomc new screen demo.send` | Writes a document, test and mock JSON in the current directory, or in the folder of a path (`screens/demo.send`). `component` writes a reusable component with a preview. `plugin` also writes a Swift `LoomViewPlugin` skeleton with an `install` property for the host to call during startup. |
-| `loomc check [screen\|file\|dir]` | Compiles sources, reports compiler lint warnings, checks literal localization keys against the host's English strings when its profile has them, and validates sidecars. A directory is recursive. With no path and a `--repo`, it checks every screen of that repository. |
+| `loomc check [screen\|file\|dir]` | Compiles sources, reports compiler lint warnings, checks literal localization keys against the host's English strings when its profile has them, and validates sidecars. Valid viewless modules count as checked files and contribute zero view nodes. A directory is recursive. With no path and a `--repo`, it checks every screen of that repository. |
 | `loomc test <screen\|file\|dir> [--filter text] [--scenario name]` | Runs matching cases in isolated views. A directory is recursive. A file can be the test fixture or its screen. A filter is a case-insensitive substring of the test name. |
 | `loomc shot <screen> [--scenario name] [--dark] out.png` | Renders the view at 2× and writes the PNG. The report contains the path, dimensions, scenario and theme. `--all <dir>` instead renders the default and every scenario of the mock file in the light and dark themes into `<dir>` as `<screen>-<scenario>[-dark].png`. |
 | `loomc tree <screen> [--scenario name]` | Prints every element after the scenario's actions: kind, id, frame in viewport points and text, indented by depth, and `tappable` when a tap reaches it. With `--json`, the same as records. |
@@ -45,6 +45,8 @@ Lower-level commands:
 | `loomc tools` / `loomc tool <name> ['<json>']` | Lists the `loom_*` agent tools as JSON schemas, or runs one and prints its JSON result ([agents.md](../../Sources/LoomCompiler/Docs/agents.md)). `--repo <path>`, `--overrides <dir>` and `--out <dir>` set the repository, the overrides folder and where renders go. |
 | `loomc fuzz [--seconds N] [--seed S] [--targets …] [--out dir]` | Fuzzes the decoder, compiler, VM, runtime and payload parsers in child processes and saves the input of every crash or hang. `loomc fuzz-run <target> <seed> <iteration> 1` replays one case. |
 
+Pass `-o` once with a nonempty output path. Use a relative path such as `./-screen.loomb` for a filename that begins with a dash.
+
 Each `loomc tool` invocation discovers bundled screen IDs and paths once, on its first screen lookup. It reads source, bytecode, and override files when needed.
 
 When several screens match a localization query, `find` scans each shared package source directory once. Each screen lists references from its own package first, followed by references from the configured host source directories.
@@ -57,11 +59,17 @@ A screen argument can be a filename, or with `--repo <path>` the id of a screen 
 | `--profile <dir>` | A host profile written by `loomc export-profile`: its prelude, libraries and strings. |
 | `--library <manifest.json>` | Extra library declarations, for offline mocks of host functions (`{"name", "summary", "functions": [{"name", "parameters", "optional", "kind", "access", "summary"}]}`; the [Devkit widget template](../../Devkit/Templates/widget) has one). |
 
+Repeat `--library <manifest.json>` to load separate libraries into the same developer command. The active profile takes precedence, followed by the first manifest for each library name.
+
 ## Tests, mock files and screenshots
 
 A screenshot batch requires unique PNG names on the destination volume. If a scenario named `checkout-dark` would share a filename with the automatic dark shot for `checkout`, rename one of the scenarios. The command reports the conflict before writing screenshots.
 
 `loomc test` runs `<screen>.test.loom`; `loomc shot`, `loomc tree` and `loomc run` use the scenarios of `<screen>.mock.json`. The test commands (`tap`, `menu`, `key`, `scroll`, `swipe`, `move`, `advance`, …), what a test body may contain, the mock file format and what headless screenshots draw are in the `testing` topic: `loomc docs testing` ([testing.md](../../Sources/LoomCompiler/Docs/testing.md)). The [Devkit widget template](../../Devkit/Templates/widget) has a complete document with a test and a scenario file, and the [recipes](../../Sources/LoomCompiler/Docs/recipes) folder has three complete screens with tests and mock files.
+
+`loomc test` uses a companion `<screen>.libraries.json` only for that screen’s fixtures. Declarations from the active profile and `--library` take precedence over a companion declaration of the same library.
+
+`loomc check` reports unknown test commands at the fixture line and requires `scenario(…)` or its alias `fixture(…)` to come first in a test. Use `loomc test` to execute the commands and evaluate expectations.
 
 ## Profile and journal in the editor
 

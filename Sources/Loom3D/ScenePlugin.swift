@@ -607,7 +607,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var ambient = F3(0, 0, 0)
         var hasAmbient = false
         var points = 0
-        for n in scene.authoredNodes where n.kind == .light && n.visible {
+        for n in scene.authoredNodes where n.kind == .light && n.shown {
             switch n.lightKind {
             case .directional: if dirLight == nil { dirLight = n }
             case .ambient:

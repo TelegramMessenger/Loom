@@ -144,6 +144,31 @@ final class ImageReleaseTests: XCTestCase {
         XCTAssertTrue(shows(second, CachedImages.image("photo:2")))
     }
 
+    func testHiddenLayersShowingTheSameImageShareTheRestorationThumbnail() throws {
+        let images = CachedImages()
+        let (view, window) = try make(delay: 0, images: images)
+        view.runtime.set("name", .string("photo:2"))
+        view.updateNow()
+        let first = try layer(view), second = try layer(view, "second")
+        let original = CachedImages.image("photo:2")
+        XCTAssertTrue(shows(first, original))
+        XCTAssertTrue(shows(second, original))
+
+        window.contentView = nil
+        XCTAssertTrue(wait { first.released && second.released })
+        images.cached = []
+        window.contentView = view
+        let thumbnail = try XCTUnwrap(first.contents.map { $0 as AnyObject })
+        XCTAssertEqual(CFGetTypeID(thumbnail), CGImage.typeID)
+        XCTAssertEqual((thumbnail as! CGImage).width, LoomImageThumbnails.side)
+        XCTAssertTrue(thumbnail === second.contents.map { $0 as AnyObject })
+
+        XCTAssertEqual(images.pending.count, 2)
+        images.deliver()
+        XCTAssertTrue(shows(first, original))
+        XCTAssertTrue(shows(second, original))
+    }
+
     func testAnOnScreenViewKeepsItsImagesAndAHiddenOneDropsThem() throws {
         let images = CachedImages()
         let (view, _) = try make(delay: 0.05, images: images)

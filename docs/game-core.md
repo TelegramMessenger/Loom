@@ -159,7 +159,7 @@ tilemap castle(tiled: "castle.tmj")
 - `tiled:` imports a Tiled JSON map (`.tmj`/`.json` file next to the document, or the JSON inline): orthogonal tile layers (CSV, or base64 data uncompressed or zlib-compressed, flip flags), object layers, embedded tilesets with `collision`/`solid`/`oneWay` properties or a tile `type`, `trigger` properties and per-tile collision polygons and rectangles. gzip and zstd compression, infinite maps and external `.tsx` tilesets are rejected with an error. Parsing happens in the compiler (for plugins, the host's sandboxed compiler); the runtime only reads the compiled constant.
 - `Tilemap("level", scale: 2, layer: "ground", collidesWith: […], friction: 0.6, draw: ["back", "ground"], collide: true)` places the map inside `Physics`. Its frame is the map size × `scale`.
 - Colliders: solid tiles merge greedily into rectangles per 16 × 16 chunk, one-way tiles into thin strips, slopes and custom shapes into convex polygons; each chunk is one static body. `p2d.tile(x, y, layer?)` reads the tile under a point (legend index + 1, or the Tiled gid; 0 is empty) and `p2d.setTile(x, y, tile, layer?)` writes one in the same numbering, rebuilding only that chunk's colliders and bitmap.
-- Rendering: each visible 16 × 16 chunk is drawn once into one bitmap layer and cached; chunks outside the camera are culled, with at most 6 new chunks drawn per frame and at most 48 / 160 / 512 cached chunk bitmaps (untrusted / user / app).
+- Rendering: each visible 16 × 16 chunk is drawn once into one bitmap layer and cached; chunks outside the camera are culled, with at most 6 new chunks drawn per frame and at most 48 / 160 / 512 cached chunk bitmaps (untrusted / user / app). Unflipped tiles draw directly into their destination rectangles. Tiled flip flags use a per-tile orientation transform.
 - Limits: 4096 tiles per side, 1 M cells over all layers, 16 layers, 32 tilesets, 4096 objects, 8 MB of Tiled JSON.
 
 ## Sprites
@@ -267,6 +267,7 @@ The Loom Demo page Loom3D → Flight puts these together. Tests: `Tests/Loom3DTe
 
 - Game logic in `.loom` is interpreted, so per-entity math costs two to three orders of magnitude more than the same Swift; keep it to what the frame needs (a few hundred entities at 120 Hz). Small vector functions are inlined and their list literals folded away, element and field writes (`ents[i].x = …`, `append`, `remove`) edit the list in place in O(1), and `app` documents get 4M expression steps per evaluation.
 - Hot paths don't allocate: the clock, camera rig, sprite animator and platformer step are value types updated in place; `castBox` uses the world's query scratch; `LoomGridPathfinder` reuses its buffers; sprite and tile rendering only touch layers whose frame or chunk changed.
+- Sprite animation and facing look up platformer controllers by body ID. The body index supports lookups while the ordered controller array drives the simulation.
 - Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. Chunks on the same tilemap reuse the tileset collision lookup.
 - While building the navmesh, Loom groups polygons connected by portals. Routes between disconnected groups return before A* search.
 - A world with nothing awake, no platformer, no `fixedTick` handler, no playing sprite and a settled camera costs nothing per frame.

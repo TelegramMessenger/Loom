@@ -15,6 +15,21 @@ final class EditorMinimapTests: XCTestCase {
         XCTAssertNotEqual(try snapshot(visible, in: code, minimap: minimap), try snapshot("\n", in: code, minimap: minimap))
     }
 
+    func testRowsNearTheEndOfALongDocumentAppearInTheMinimap() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 68, height: 460)
+        let code = LoomCodeTextView(frame: frame)
+        let minimap = CodeMinimapView(frame: frame)
+        minimap.textView = code
+        var rows = Array(repeating: "", count: 2400)
+        let blank = try snapshot(rows.joined(separator: "\n"), in: code, minimap: minimap)
+        for i in 2200..<2240 { rows[i] = "Text(\"Near the end of the document\")" }
+        let marked = try snapshot(rows.joined(separator: "\n"), in: code, minimap: minimap)
+        XCTAssertNotEqual(blank, marked)
+        let windowsLines = try snapshot(rows.joined(separator: "\r\n"), in: code, minimap: minimap)
+        XCTAssertEqual(marked, windowsLines)
+    }
+
     private func snapshot(_ source: String, in code: LoomCodeTextView, minimap: CodeMinimapView) throws -> Data {
         code.string = source
         minimap.scheduleRender(immediate: true)

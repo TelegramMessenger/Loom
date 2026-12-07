@@ -594,6 +594,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         CATransaction.setDisableActions(true)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         let result = renderer.recolor()
+        let press = renderer.pressTarget
+        if let hovered {
+            applyStateBackground(hovered, pressed: press === hovered, animated: false)
+        }
+        if let press, press !== hovered, press.style.pressColor != nil {
+            applyStateBackground(press, pressed: true, animated: false)
+        }
         recolorNatives()
         CATransaction.commit()
         themeStats.boundLayers += result.layers
@@ -996,6 +1003,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         previewNative = context.makeNativeControl != nil ? context.previewNativeControl : nil
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
         retired.cancelPendingAwaits()
+        if let document { LoomVectorRender.carryPreparation(from: retired.document.vectors, to: document.vectors) }
         runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: state, lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements)
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
@@ -2010,6 +2018,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             let updatedField = created || !resizeOnly || nativeStamps[id] != stamp
             if updatedField {
                 nativeStamps[id] = stamp
+                let enabled = !e.style.disabled
+                if field.isEnabled != enabled {
+                    if !enabled, field.currentEditor() != nil { _ = field.abortEditing() }
+                    field.isEnabled = enabled
+                }
                 field.identifier = NSUserInterfaceItemIdentifier(String(UInt(bitPattern: id.hashValue)))
                 let font = appliedTheme.font(e.effectiveFont)
                 let placeholder = NSAttributedString(string: e.style.placeholder, attributes: [.font: font, .foregroundColor: NSColor(cgColor: appliedTheme.color(nil, default: "secondary")) ?? .gray])
@@ -2311,7 +2324,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let input = materializedInput(e), let responder = input.responder {
             return window?.makeFirstResponder(responder) ?? false
         }
-        if let field = textField(for: e) { return window?.makeFirstResponder(field) ?? false }
+        if let field = textField(for: e), field.isEnabled { return window?.makeFirstResponder(field) ?? false }
         return false
     }
 
@@ -2788,14 +2801,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    private func applyStateBackground(_ e: Element, pressed on: Bool) {
+    private func applyStateBackground(_ e: Element, pressed on: Bool, animated: Bool = true) {
         guard let l = e.renderObject as? CALayer else { return }
         let color = renderer.stateBackground(e, pressed: on, hovered: hovered === e)
         guard l.backgroundColor != color else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         l.backgroundColor = color
-        if e.style.animation > 0 {
+        if animated, e.style.animation > 0 {
             let a = CABasicAnimation(keyPath: "backgroundColor")
             a.duration = e.style.animation
             a.timingFunction = CAMediaTimingFunction(name: .easeOut)

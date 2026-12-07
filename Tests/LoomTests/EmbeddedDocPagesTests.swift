@@ -208,6 +208,14 @@ final class EmbeddedDocPagesTests: XCTestCase {
         }
     }
 
+    func testDocTokensPreserveCamelCaseHyphenChainsAndUTF8() {
+        let tokens = LoomDocText.tokens("PinnedHeaders bindings resizing twenty-four café cafe\u{301}")
+        let raw = ["pinned", "headers", "bindings", "resizing", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
+        let stems = ["pin", "header", "binding", "resiz", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
+        XCTAssertEqual(tokens.map { Array($0.raw.utf8) }, raw.map { Array($0.utf8) })
+        XCTAssertEqual(tokens.map { Array($0.stem.utf8) }, stems.map { Array($0.utf8) })
+    }
+
     func testRankedSearchFindsSectionsByMeaningAndReadsThemInBoundedParts() throws {
         let cases: [(String, String)] = [
             ("how to animate a list row", "animation"), ("keep scroll position at the bottom of a chat", "ScrollView"),

@@ -168,7 +168,7 @@ A swipe that starts farther in pages the `Pager`; while a row with `edge` is ope
 
 ### hoverColor, pressColor
 
-`hoverColor(.token)` and `pressColor(.token)`: the background while hovered and while pressed (rows use `.highlight`). With `animation(s)` the change animates.
+`hoverColor(.token)` and `pressColor(.token)` set the background while hovered and while pressed (rows use `.highlight`). A palette-only theme switch refreshes the active fill in place. With `animation(s)`, pointer-driven fill changes animate.
 
 ### pressOpacity, pressScale
 
