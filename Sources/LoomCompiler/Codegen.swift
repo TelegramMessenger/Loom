@@ -242,7 +242,7 @@ struct Codegen {
     var foldExceeded = false
     var themeVocabulary: LoomThemeVocabulary?
     var lintsTheme = false
-    var lintedTheme: Set<String> = []
+    var lintedTheme: Set<ThemeLintSite> = []
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
         let library = String(name.prefix { $0 != "." })

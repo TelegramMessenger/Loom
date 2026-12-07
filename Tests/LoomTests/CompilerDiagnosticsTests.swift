@@ -235,6 +235,43 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(found.map(\.message), [])
     }
 
+    func testThemeWarningsKeepDistinctTokensAndSourceLocations() throws {
+        let found = try warnings("""
+        component Label(token) {
+            Text("status").color(token)
+        }
+        VStack {
+            Label(token: .secondry)
+            Label(token: .accent)
+            Label(token: .bacground)
+            Label(token: .secondry)
+            Text("separate site").color(.secondry)
+        }
+        """, theme: theme)
+        XCTAssertEqual(found.map(\.line), [2, 2, 9])
+        XCTAssertEqual(found.map(\.message), [
+            "unknown colour token .secondry (did you mean .secondary?)",
+            "unknown colour token .bacground (did you mean .background?)",
+            "unknown colour token .secondry (did you mean .secondary?)",
+        ])
+        XCTAssertTrue(found.allSatisfy(\.strict))
+    }
+
+    func testThemeWarningsKeepDistinctModuleSites() throws {
+        let source = #"""
+        import left from "./left.loom"
+        import right from "./right.loom"
+        VStack { left.Badge(); left.Badge(); right.Badge() }
+        """#
+        var found: [CompileError] = []
+        _ = try LoomCompiler.compile(source, modules: { path, _ in
+            LoomModuleSource(id: path, text: #"export component Badge() { Text("Open").font(.hugeTitle) }"#)
+        }, theme: theme, warnings: { found.append($0) })
+        XCTAssertEqual(found.map(\.file), ["./left.loom", "./right.loom"])
+        XCTAssertEqual(found.map(\.line), [1, 1])
+        XCTAssertTrue(found.allSatisfy { $0.strict && $0.message.hasPrefix("unknown font style .hugeTitle") })
+    }
+
     func testMalformedHexIsReportedWithoutAVocabulary() throws {
         let found = try warnings("VStack {\n    Rect().fill(\"#12345\")\n    Text(\"x\").color(.anything).font(.anything)\n}", theme: nil)
         XCTAssertEqual(found.map(\.line), [2])
