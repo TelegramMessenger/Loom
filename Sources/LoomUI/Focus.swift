@@ -10,7 +10,11 @@ extension LoomView {
                 out.append(e)
                 if e.kind == .button || e.style.onTap != nil { return }
             }
-            e.children.forEach(visit)
+            if e.kind == .fits {
+                if let chosen = e.chosenAlternative { visit(chosen) }
+            } else {
+                e.children.forEach(visit)
+            }
         }
         visit(runtime.root)
         return out
