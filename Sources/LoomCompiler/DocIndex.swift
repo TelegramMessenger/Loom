@@ -429,11 +429,15 @@ public final class LoomDocIndex {
         return out
     }
 
+    private static func lines(of text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+    }
+
     public static func clip(_ text: String, _ limit: Int) -> String {
         guard text.utf8.count > limit else { return text }
         var used = 0
         var lines: [Substring] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in Self.lines(of: text) {
             used += line.utf8.count + 1
             if used > limit { break }
             lines.append(line)
@@ -447,7 +451,7 @@ public final class LoomDocIndex {
         var used = 0
         var fence = false
         var fenceOpener = ""
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in Self.lines(of: text) {
             let size = line.utf8.count + 1
             if used + size > limit, !current.isEmpty {
                 if fence { current.append("```") }
@@ -485,9 +489,9 @@ public final class LoomDocIndex {
         guard markdown.utf8.count > limit else { return markdown }
         var toc: [String] = []
         var fence = false
-        for line in markdown.components(separatedBy: "\n") {
+        for line in Self.lines(of: markdown) {
             if line.hasPrefix("```") { fence.toggle() }
-            guard !fence, let level = LoomDocs.headingLevel(line), level >= 2, level <= 3 else { continue }
+            guard !fence, let level = LoomDocs.headingLevel(String(line)), level >= 2, level <= 3 else { continue }
             toc.append(String(repeating: "  ", count: level - 2) + "- " + line.dropFirst(level + 1))
         }
         var tocText = toc.joined(separator: "\n")
