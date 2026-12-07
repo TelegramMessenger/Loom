@@ -48,6 +48,22 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertTrue(snapshot.matches("").isEmpty)
     }
 
+    func testLiteralReplacementSplitsFindableTextWithoutChangingUnicodeOffsets() throws {
+        let view = try text("""
+        Text("left\u{fffc}right").selectable()
+        Text("office café e\u{301} 😀").selectable()
+        """)
+        let snapshot = view.renderedTextSnapshot()
+        XCTAssertTrue(snapshot.isComplete)
+        XCTAssertEqual(snapshot.segments.map(\.text), ["left", "right", "office café e\u{301} 😀"])
+        XCTAssertEqual(snapshot.segments.prefix(2).map(\.sourceRange), [NSRange(location: 0, length: 4), NSRange(location: 5, length: 5)])
+        XCTAssertTrue(snapshot.matches("leftright").isEmpty)
+        XCTAssertTrue(snapshot.matches("\u{fffc}").isEmpty)
+        let emoji = try XCTUnwrap(snapshot.matches("😀").first)
+        XCTAssertEqual(emoji.range, NSRange(location: 15, length: 2))
+        XCTAssertFalse(view.rects(for: emoji).isEmpty)
+    }
+
     func testBidiUsesGlyphClustersNotEndpointRectangle() throws {
         let view = try text("Text(\"abc אבג def\").selectable()")
         let snapshot = view.renderedTextSnapshot()
