@@ -125,6 +125,8 @@ Space outside the view, like a CSS margin that never collapses. The measured siz
 
 `align(.leading)` (`alignment`) for a stack's cross axis. `HStack(alignment: .firstBaseline)` lines up the first text baseline of every child, including the text inside a one-line `TextField`, so a label and the field it introduces share a baseline at any font size; a view without text uses its bottom edge.
 
+A one-line `TextField` stays aligned with its label when its top and bottom margins differ.
+
 ### alignSelf
 
 `alignSelf(.trailing)` on a stack or `ZStack` child overrides the parent's alignment for that child: `VStack(alignment: .leading) { Text(message); Text(time).alignSelf(.trailing) }` keeps a bubble as wide as its widest text with the time at the trailing edge.
