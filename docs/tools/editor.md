@@ -20,7 +20,7 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 
 ## Window layout
 
-- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls.
+- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls. Clicks and Inspect follow the zoomed preview coordinates.
 - **Open tabs bar:** Loom-rendered tab strip at the top of the workspace (`⌘W` closes the active tab and immediately releases its `LoomEditorView`, `LoomView` and `LoomRuntime`).
 - **Collapsible bottom panel (`⌘J`):** unified Loom tab bar for **State**, **Events**, **Tree**, **Journal**, **Profile**, **Bytecode**, **Tests**, **Diagnostics**, **Tools** (Demo extras) and **Plugin** when the host gives the editor a panel (`setPluginPanel(_:)`).
 - **Assistant (`⌘K`):** hands the current selection or element to the host's assistant (`LoomEditorView.openAssistant`, `openAssistantWithContext`, or an editor's `onInvokeAssistant`); the editor has no assistant of its own. The button's tooltip is the host profile's `tooling.assistantTooltip`.
