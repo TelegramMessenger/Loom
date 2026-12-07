@@ -61,6 +61,27 @@ final class KeyRoutingTests: XCTestCase {
         XCTAssertEqual(slot(view, "log"), .list([.string("up")]))
         XCTAssertGreaterThan(slot(view, "v").asDouble ?? 0, 0.5)
     }
+
+    func testTabActivatesOnlyTheChosenViewThatFitsAlternative() throws {
+        let view = try make("""
+        state activated = []
+        VStack {
+            ViewThatFits {
+                Group {
+                    Button("Wide") { activated.append("wide") }.frame(minWidth: 480)
+                    Button("Narrow") { activated.append("narrow") }
+                }
+            }
+            Button("Next") { activated.append("next") }
+        }
+        """, width: 400)
+
+        for key in ["tab", "return", "tab", "return", "shift+tab", "space"] {
+            XCTAssertTrue(view.automationKey(key), key)
+        }
+        view.updateNow()
+        XCTAssertEqual(slot(view, "activated"), .list([.string("narrow"), .string("next"), .string("narrow")]))
+    }
 }
 
 final class ShortcutKeyRoutingTests: XCTestCase {
