@@ -51,6 +51,7 @@ final class ChartPlotGeometry {
 
     private var points: [CGPoint] = []
     private var sampleIndices: [Int] = []
+    private var columnRuns: [Range<Int>] = []
     private var bars: [[CGRect]] = []
     private var barPlot: BarPlot?
 
@@ -80,9 +81,18 @@ final class ChartPlotGeometry {
         case .line, .area, .step:
             let step = input.type == .step
             let stroke = input.preview || window.count > min(columns, Self.maximumOutlinedSamples)
+            let sharedColumns = data.series.count > 1 && window.count > columns
+                && input.weights.lazy.filter { $0 > 0.005 }.dropFirst().first != nil
+            if sharedColumns {
+                ChartMath.pixelColumnRuns(x: data.x, window: window, lowerX: lo, upperX: hi, columns: columns, into: &columnRuns)
+            }
             for (index, series) in data.series.enumerated() where input.weights[index] > 0.005 {
                 let range = index == 1 ? input.right ?? input.left : input.left
-                ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns, into: &sampleIndices)
+                if sharedColumns, !columnRuns.isEmpty, series.values.count >= window.upperBound {
+                    ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, into: &sampleIndices)
+                } else {
+                    ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns, into: &sampleIndices)
+                }
                 points.removeAll(keepingCapacity: true)
                 var previous = sampleIndices.first.map { data.x[$0] - data.stepInterval } ?? 0
                 for sample in sampleIndices {
