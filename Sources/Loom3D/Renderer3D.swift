@@ -88,6 +88,9 @@ struct Uniforms3D {
     var camRight = F4(1, 0, 0, 0)
     var camUp = F4(0, 1, 0, 0)
     var wind = F4.zero
+    var weather = F4(0, 0, 1, 0)
+    var clouds = F4.zero
+    var cloudDrift = F4.zero
 }
 
 public struct Frame3DStats {
@@ -106,6 +109,8 @@ struct GlyphResources {
     let pipelines: GlyphPipelineSet?
     let grassGBuffer: MTLRenderPipelineState?
     let vignette: MTLRenderPipelineState?
+    let particles: MTLRenderPipelineState?
+    let particlesGBuffer: MTLRenderPipelineState?
 }
 
 struct GlyphPipelineSet {
@@ -184,6 +189,14 @@ final class Metal3D {
 
     private var clearShadowPipeline: MTLRenderPipelineState?
     var shadowClear: MTLRenderPipelineState? { terrainPipelineLock.withLock { clearShadowPipeline } }
+    lazy var blankHeights: MTLTexture? = {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: 1, height: 1, mipmapped: false)
+        d.usage = .shaderRead
+        d.storageMode = .managed
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [Float(0)], bytesPerRow: 4)
+        return t
+    }()
     lazy var ignoreDepth: MTLDepthStencilState? = {
         let descriptor = MTLDepthStencilDescriptor()
         descriptor.depthCompareFunction = .always
@@ -339,7 +352,8 @@ final class Metal3D {
             d.rasterSampleCount = Metal3D.sampleCount
             vignette = try? device.makeRenderPipelineState(descriptor: d)
         }
-        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette)
+        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette,
+                              particles: make("loom3dParticlesVertex", "loom3dGrassFragment"), particlesGBuffer: make("loom3dParticlesVertex", "loom3dGrassFragmentG", gbuffer: true))
     }
     lazy var linearSampler: MTLSamplerState? = {
         let d = MTLSamplerDescriptor()
@@ -487,8 +501,34 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp; float4 wind;
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp; float4 wind; float4 weather; float4 clouds; float4 cloudDrift;
     };
+
+    static uint loom3dHashCell(int2 c) {
+        uint h = uint(c.x) * 0x8da6b343u + uint(c.y) * 0xd8163841u;
+        h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+        return h;
+    }
+
+    static float loom3dValueNoise(float2 p) {
+        float2 i = floor(p), f = fract(p);
+        float2 s = f * f * (3.0 - 2.0 * f);
+        int2 c = int2(i);
+        float a = float(loom3dHashCell(c) & 0xffffu) / 65535.0;
+        float b = float(loom3dHashCell(c + int2(1, 0)) & 0xffffu) / 65535.0;
+        float d = float(loom3dHashCell(c + int2(0, 1)) & 0xffffu) / 65535.0;
+        float e = float(loom3dHashCell(c + int2(1, 1)) & 0xffffu) / 65535.0;
+        return mix(mix(a, b, s.x), mix(d, e, s.x), s.y);
+    }
+
+    static float loom3dCloud(float3 world, constant U &u) {
+        if (u.clouds.x <= 0.0 || u.clouds.w <= 0.0) { return 1.0; }
+        float2 p = (world.xz + u.cloudDrift.xy) / max(u.clouds.y, 0.5);
+        float n = loom3dValueNoise(p) * 0.65 + loom3dValueNoise(p * 2.13 + 17.3) * 0.35;
+        float edge = mix(0.02, 0.3, u.clouds.z);
+        float mask = smoothstep(1.0 - u.clouds.x - edge, 1.0 - u.clouds.x + edge, n);
+        return 1.0 - u.clouds.w * mask;
+    }
 
     static float loom3dShadowAt(float3 world, float3 N, constant U &u, depth2d<float> shadowMap, sampler ss) {
         float4 lp = u.lightViewProj * float4(world + N * u.shadow.x * 1.5, 1.0);
@@ -658,7 +698,8 @@ final class Metal3D {
             float ambientKeep = receives ? mix(u.shadow.w, 1.0, sh * smoothstep(0.0, 0.2, ndl)) : 1.0;
             float contact = u.clock.w > 0.5 ? loom3dCapsuleOcclusion(in.world, N, u) : 1.0;
             float hemi = 0.8 + 0.2 * N.y;
-            float3 lit = u.ambient.rgb * hemi * ao * ambientKeep * contact + u.lightColor.rgb * ndl * mix(1.0 - u.shadow.z, 1.0, sh) * mix(0.75, 1.0, ao);
+            float cloud = loom3dCloud(in.world, u);
+            float3 lit = u.ambient.rgb * hemi * ao * ambientKeep * contact + u.lightColor.rgb * ndl * mix(1.0 - u.shadow.z, 1.0, sh) * mix(0.75, 1.0, ao) * cloud;
             int count = int(u.ambient.w);
             for (int k = 0; k < count; k++) {
                 float3 d = u.pointPos[k].xyz - in.world;
@@ -685,6 +726,9 @@ final class Metal3D {
             float d = distance(u.camPos.xyz, in.world);
             float f = saturate((d - u.fog.x) / max(u.fog.y - u.fog.x, 1e-3));
             col = mix(col, u.fogColor.rgb, f);
+        }
+        if (u.weather.x > 0.0) {
+            col = mix(col, u.fogColor.rgb, u.weather.x * 0.4 * exp(-max(in.world.y, 0.0) * 1.2));
         }
         return col;
     }
@@ -717,6 +761,22 @@ final class Metal3D {
         return saturate((distance(u.camPos.xyz, world) - u.fog.x) / max(u.fog.y - u.fog.x, 1e-3));
     }
 
+    static float3 loom3dWeathered(float3 albedo, float ink, float3 n, constant U &u) {
+        if (u.weather.y <= 0.0 && u.weather.w <= 0.0) { return albedo; }
+        float up = saturate(normalize(n).y * 1.5 - 0.3);
+        if (u.weather.y > 0.0) { albedo = mix(albedo, float3(0.92), u.weather.y * up * ink); }
+        if (u.weather.w > 0.0) { albedo *= 1.0 - 0.28 * u.weather.w * (0.4 + 0.6 * up); }
+        return albedo;
+    }
+
+    static float3 loom3dWetSheen(float3 lit, float3 world, float3 n, constant U &u) {
+        if (u.weather.w <= 0.0) { return lit; }
+        float3 N = normalize(n);
+        float3 V = normalize(u.camPos.xyz - world);
+        float spec = pow(max(dot(reflect(-V, N), -u.lightDir.xyz), 0.0), 40.0);
+        return lit + u.lightColor.rgb * spec * 0.3 * u.weather.w * saturate(N.y);
+    }
+
     static float3 loom3dInkFloor(float3 lit, float3 stroke, float ink, GlyphMat g, float3 world, constant U &u) {
         if (g.extra.y <= 0.0 || ink <= 0.0) { return lit; }
         float3 floorColor = mix(stroke * g.extra.y, u.fogColor.rgb, loom3dFogFactor(world, u));
@@ -741,7 +801,7 @@ final class Metal3D {
     static float loom3dGust(float3 world, constant U &u) {
         if (u.wind.z <= 0.0) { return 0.0; }
         float phase = dot(world.xz, u.wind.xy) * 0.8;
-        return u.wind.z * saturate(0.55 + 0.3 * sin(u.clock.x * 1.3 - phase) + 0.15 * sin(u.clock.x * 2.9 - phase * 1.7 + world.x * 0.3));
+        return u.wind.z * u.weather.z * saturate(0.55 + 0.3 * sin(u.clock.x * 1.3 - phase) + 0.15 * sin(u.clock.x * 2.9 - phase * 1.7 + world.x * 0.3));
     }
 
     static uint loom3dGlyphPick(uint h, uint count) {
@@ -823,7 +883,9 @@ final class Metal3D {
         float3 r = float3(-cv.x, cv.y, -cv.z);
         uint h = loom3dHash2(int2(cell));
         float jitter = (float(h >> 24) / 255.0 - 0.5) * 0.06;
-        float3 glow = u.lightColor.rgb * loom3dStreak(r, -u.lightDir.xyz, jitter) * sh;
+        float cloud = loom3dCloud(world, u);
+        col *= mix(1.0, 0.7, 1.0 - cloud);
+        float3 glow = u.lightColor.rgb * loom3dStreak(r, -u.lightDir.xyz, jitter) * sh * cloud;
         int count = int(u.ambient.w);
         for (int k = 0; k < count; k++) {
             float3 d = u.pointPos[k].xyz - cw;
@@ -847,6 +909,15 @@ final class Metal3D {
             for (int i = 0; i < ripples; i++) {
                 float dist = length(world.xz - u.ripples[i].xz);
                 rings += pow(max(0.0, sin(dist * 20.0 - t * 3.5)), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
+            }
+            if (u.wind.w > 0.0) {
+                float2 rcell = floor(world.xz / 0.7);
+                uint rh = loom3dHash2(int2(rcell) + int2(9001, 77));
+                float life = fract(t * 1.3 + float(rh & 0xffffu) / 65535.0);
+                float2 drop = (rcell + 0.25 + 0.5 * float2(float((rh >> 16) & 255u), float(rh >> 24)) / 255.0) * 0.7;
+                float gap = abs(length(world.xz - drop) - life * 0.3);
+                float live = float((rh >> 8) & 255u) / 255.0 < u.wind.w ? 1.0 : 0.0;
+                rings += saturate(1.0 - gap / 0.025) * (1.0 - life) * live;
             }
             float3 tint = mix(base, float3(1.0), 0.35) + u.lightColor.rgb * 0.15;
             col += tint * ink * (marks * 0.25 * g.countSparseInk.z + glints + saturate(rings) * 0.9) * ambientKeep;
@@ -890,8 +961,8 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             float ink = 0.0;
             float3 stroke = base;
-            float3 albedo = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u);
-            float3 lit = loom3dShade(loom3dFromGlyph(in), albedo, in.color.a, u, shadowMap, ss);
+            float3 albedo = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u), ink, in.normal, u);
+            float3 lit = loom3dWetSheen(loom3dShade(loom3dFromGlyph(in), albedo, in.color.a, u, shadowMap, ss), in.world, in.normal, u);
             return float4(loom3dInkFloor(lit, stroke, ink, g, in.world, u), 1.0);
         }
         return float4(loom3dShade(loom3dFromGlyph(in), base, in.color.a, u, shadowMap, ss), 1.0);
@@ -930,7 +1001,7 @@ final class Metal3D {
         right = length(right) > 1e-3 ? normalize(right) : float3(1.0, 0.0, 0.0);
         float3 up = normalize(cross(viewDir, right));
         float phase = float(c.glyph >> 24) / 255.0 * 6.2831;
-        float sway = sin(u.clock.x * 1.05 + root.x * 0.7 + root.z * 0.4 + phase) * k.y * h * 0.12 * as_type<float>(i.boneOffset);
+        float sway = sin(u.clock.x * 1.05 * u.weather.z + root.x * 0.7 + root.z * 0.4 + phase) * k.y * h * 0.12 * as_type<float>(i.boneOffset) * u.weather.z;
         float3 world = root + right * ((k.x - 0.5) * h * 0.625 + sway) + up * (k.y * h);
         float2 bend = float2(0.0);
         float lower = 0.0;
@@ -981,6 +1052,165 @@ final class Metal3D {
         GOut o;
         o.color = loom3dGrassColor(in, u, shadowMap, ss, atlas, gs);
         o.g = loom3dGBuffer(in.world, float3(0.0, 1.0, 0.0), in.params, u);
+        return o;
+    }
+
+    struct ParticleSpec {
+        float4 box; float4 boxSize; float4 velocityLow; float4 velocityHigh; float4 accel; float4 life; float4 size;
+        float4 colorStart; float4 colorEnd; float4 spin; float4 grid; float4 wind; uint4 codes; uint4 splashCodes; uint4 counts;
+    };
+
+    static float loom3dRand(uint h, uint salt) {
+        uint x = h ^ (salt * 0x9e3779b9u);
+        x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+        return float(x & 0xffffffu) / 16777216.0;
+    }
+
+    static float loom3dParticleGround(texture2d<float> heights, constant ParticleSpec &s, float2 xz) {
+        int2 c = clamp(int2(floor((xz - s.grid.xy) / max(s.grid.z, 1e-3))), int2(0), int2(47));
+        return heights.read(uint2(c)).r;
+    }
+
+    static uint loom3dCode(uint4 codes, uint count, float r) {
+        uint n = clamp(count, 1u, 16u);
+        uint k = min(uint(r * float(n)), n - 1u);
+        return (codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
+    }
+
+    static float3 loom3dParticleAt(constant ParticleSpec &s, float3 p0, float3 v0, float age, float wanderPhase) {
+        float k = s.velocityLow.w;
+        float3 a = s.accel.xyz;
+        float3 p = k > 1e-3 ? p0 + a / k * age + (v0 - a / k) * (1.0 - exp(-k * age)) / k : p0 + v0 * age + 0.5 * a * age * age;
+        if (s.accel.w > 0.0) {
+            p += float3(sin(age * 1.7 + wanderPhase), sin(age * 1.3 + wanderPhase * 1.9) * 0.6, sin(age * 1.1 + wanderPhase * 2.7)) * s.accel.w;
+        }
+        return p;
+    }
+
+    static float3 loom3dParticleVelocity(constant ParticleSpec &s, float3 v0, float age) {
+        float k = s.velocityLow.w;
+        float3 a = s.accel.xyz;
+        return k > 1e-3 ? a / k + (v0 - a / k) * exp(-k * age) : v0 + a * age;
+    }
+
+    static float3 loom3dParticleWrap(constant ParticleSpec &s, float3 p) {
+        float span = s.boxSize.w;
+        if (span <= 0.0) { return p; }
+        float2 xz = s.box.xz + (fract((p.xz - s.box.xz) / span + 0.5) - 0.5) * span;
+        return float3(xz.x, p.y, xz.y);
+    }
+
+    vertex GO loom3dParticlesVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant ParticleSpec &s [[buffer(1)]], constant U &u [[buffer(2)]], texture2d<float> heights [[texture(0)]]) {
+        GO o;
+        o.position = float4(0.0, 0.0, -2.0, 1.0);
+        o.world = float3(0.0); o.color = float4(0.0); o.lightPos = float4(0.0); o.uv = float2(0.0); o.glyph = 0u; o.params = 0u;
+        uint count = s.counts.y;
+        uint splashes = s.counts.z & 255u;
+        bool splash = iid >= count;
+        uint i = splash ? (iid - count) / max(splashes, 1u) : iid;
+        uint piece = splash ? (iid - count) % max(splashes, 1u) : 0u;
+        if (i >= count) { return o; }
+        uint h = loom3dHash2(int2(int(i), int(s.counts.w)));
+        float r[10];
+        for (uint k = 0; k < 10; k++) { r[k] = loom3dRand(h, k + 1u); }
+        float lifeSpan = mix(s.life.x, s.life.y, r[0]);
+        float cycle = max(lifeSpan, mix(s.life.z, s.life.w, r[1]));
+        float age = fract(u.clock.x / cycle + r[2]) * cycle;
+        float3 base;
+        if (s.boxSize.w > 0.0) {
+            base = float3(r[3] * s.boxSize.w, s.box.y + (r[4] - 0.5) * s.boxSize.y, r[5] * s.boxSize.w);
+        } else {
+            base = s.box.xyz + (float3(r[3], r[4], r[5]) - 0.5) * s.boxSize.xyz;
+        }
+        float3 v0 = mix(s.velocityLow.xyz, s.velocityHigh.xyz, float3(r[6], r[7], r[8])) + s.wind.xyz;
+        float phase = r[9] * 6.2831;
+        bool collide = s.grid.w > 0.5;
+        float hit = -1.0;
+        if (collide) {
+            float3 end = loom3dParticleWrap(s, loom3dParticleAt(s, base, v0, lifeSpan, phase));
+            if (end.y < loom3dParticleGround(heights, s, end.xz)) {
+                float lo = 0.0, hi = lifeSpan;
+                for (int k = 0; k < 10; k++) {
+                    float mid = (lo + hi) * 0.5;
+                    float3 q = loom3dParticleWrap(s, loom3dParticleAt(s, base, v0, mid, phase));
+                    if (q.y < loom3dParticleGround(heights, s, q.xz)) { hi = mid; } else { lo = mid; }
+                }
+                hit = hi;
+            }
+        }
+        float3 p;
+        float3 velocity;
+        float sizeNow;
+        float bright = 1.0;
+        uint code;
+        bool streak = s.size.z > 0.0;
+        float spin = 0.0;
+        if (!splash) {
+            if (age > lifeSpan) { return o; }
+            float shown = age;
+            float hop = 0.0;
+            if (hit >= 0.0 && age > hit) {
+                float since = age - hit;
+                if (s.colorEnd.w <= 0.0 || since > 0.35) { return o; }
+                shown = hit;
+                hop = s.colorEnd.w * 0.5 * sin(3.14159 * since / 0.35);
+                streak = false;
+            }
+            p = loom3dParticleWrap(s, loom3dParticleAt(s, base, v0, shown, phase));
+            p.y += hop;
+            velocity = loom3dParticleVelocity(s, v0, shown);
+            float t = saturate(age / lifeSpan);
+            sizeNow = mix(s.size.x, s.size.y, t);
+            code = loom3dCode(s.codes, s.counts.x, r[9]);
+            spin = mix(s.spin.x, s.spin.y, r[6]) * age;
+            o.color = float4(mix(s.colorStart.rgb, s.colorEnd.rgb, t), 1.0);
+        } else {
+            if (hit < 0.0) { return o; }
+            float since = age - hit;
+            if (since < 0.0 || since > s.spin.w) { return o; }
+            float3 q = loom3dParticleWrap(s, loom3dParticleAt(s, base, v0, hit, phase));
+            float angle = (float(piece) + r[4]) * 2.094;
+            float spread = since / s.spin.w;
+            p = float3(q.x + cos(angle) * spread * 0.12 * float(splashes > 1u), loom3dParticleGround(heights, s, q.xz) + 0.02 + spread * 0.04, q.z + sin(angle) * spread * 0.12 * float(splashes > 1u));
+            velocity = float3(0.0);
+            sizeNow = s.spin.z * (0.6 + 0.6 * spread);
+            code = loom3dCode(s.splashCodes, s.counts.z >> 8, loom3dRand(h, 20u + piece));
+            bright = 1.0 - spread * 0.6;
+            streak = false;
+            o.color = float4(s.colorStart.rgb, 1.0);
+        }
+        uint corner = vid % 6u;
+        float2 k = float2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : 0.0, corner == 2u || corner == 4u || corner == 5u ? 1.0 : 0.0);
+        float3 toCamera = u.camPos.xyz - p;
+        float dist = length(toCamera);
+        float far = saturate((dist - 3.0) / 25.0) * s.size.w;
+        float3 right = u.camRight.xyz, up = u.camUp.xyz;
+        float width = sizeNow, len = sizeNow;
+        float speed = length(velocity);
+        if (streak && speed > 1e-3) {
+            float3 axis = velocity / speed;
+            float3 side = cross(axis, toCamera / max(dist, 1e-4));
+            if (length(side) > 1e-3) {
+                right = normalize(side);
+                up = axis;
+                len = sizeNow + speed * s.size.z * (1.0 - 0.6 * far);
+            }
+        } else if (spin != 0.0) {
+            float c = cos(spin), sn = sin(spin);
+            float3 r0 = right;
+            right = r0 * c + up * sn;
+            up = up * c - r0 * sn;
+        }
+        bright *= 1.0 - 0.65 * far;
+        float3 world = p + right * ((k.x - 0.5) * width) + up * ((k.y - 0.5) * len);
+        o.position = u.viewProj * float4(world, 1.0);
+        o.world = world;
+        o.lightPos = u.lightViewProj * float4(world, 1.0);
+        o.color.rgb *= bright;
+        bool narrow = len > width * 2.5;
+        o.uv = float2(narrow ? 0.5 + (k.x - 0.5) * 0.35 : k.x, 1.0 - k.y);
+        o.glyph = code;
+        o.params = s.colorStart.w > 0.5 ? 1u : 0u;
         return o;
     }
 
@@ -1049,8 +1279,8 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs, shadowMap, ss), 1); }
             float ink = 0.0;
             float3 stroke = albedo;
-            albedo = loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, u);
-            return float4(loom3dInkFloor(loom3dShade(v, albedo, base.a, u, shadowMap, ss), stroke, ink, g, v.world, u), 1);
+            albedo = loom3dWeathered(loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, u), ink, v.normal, u);
+            return float4(loom3dInkFloor(loom3dWetSheen(loom3dShade(v, albedo, base.a, u, shadowMap, ss), v.world, v.normal, u), stroke, ink, g, v.world, u), 1);
         }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
     }
@@ -1161,11 +1391,12 @@ final class Metal3D {
         bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
-            base = loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u);
+            base = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u), ink, in.normal, u);
         }
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
         float3 lit = loom3dShade(v, base, 1.0, u, shadowMap, ss);
+        if (glyph) { lit = loom3dWetSheen(lit, in.world, v.normal, u); }
         return float4(glyph ? loom3dInkFloor(lit, stroke, ink, g, in.world, u) : lit, 1.0);
     }
 
@@ -1259,6 +1490,7 @@ final class SceneRenderer {
     private var visibleGrass: [Node3D] = []
     private(set) var glyphsPending = false
     private var dustCards: [GrassCard] = []
+    private let particleHeights = ParticleHeights3D()
     private var glyphBuffer: MTLBuffer?
     private var glyphBufferVersion = -1
 
@@ -1699,7 +1931,8 @@ final class SceneRenderer {
         let mainPipeline = pipes?.main ?? metal.main
         let vignette = asciiRenderer == nil && uniforms.clock.y > 0
         scene.dust.cards(at: scene.time, into: &dustCards)
-        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty || vignette || !dustCards.isEmpty
+        let systems = scene.particleNodes.filter { $0.shown && ($0.particles?.count ?? 0) > 0 }
+        let wantsGlyphs = !scene.glyphTable.isEmpty || !visibleGrass.isEmpty || vignette || !dustCards.isEmpty || !systems.isEmpty
         let glyphResources = wantsGlyphs ? metal.glyphResources(wait: snapshot != nil) : nil
         glyphsPending = wantsGlyphs && glyphResources == nil && !metal.glyphsUnavailable
         let glyphSet = pipes == nil ? glyphResources?.pipelines : nil
@@ -1803,6 +2036,31 @@ final class SceneRenderer {
                     enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
                     enc.setVertexBytes(&live, length: MemoryLayout<GrassLiveGPU>.stride, index: 3)
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: grass.cards.count)
+                    calls += 1
+                }
+            }
+            if !systems.isEmpty, atlas != nil, let particlePipeline = pipes != nil ? glyphResources?.particlesGBuffer : glyphResources?.particles {
+                enc.setRenderPipelineState(particlePipeline)
+                enc.setDepthStencilState(metal.depthLess)
+                enc.setCullMode(.none)
+                enc.setVertexBuffer(buffer, offset: 0, index: 2)
+                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
+                enc.setFragmentTexture(shadowMap, index: 0)
+                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                var budget = ParticlesSpec3D.budget(scene.trust)
+                let extent = systems.compactMap { $0.particles }.filter(\.collide).map { max($0.area.x, $0.area.z) / 2 }.max()
+                let target = scene.particleCentre
+                let heights = extent.flatMap { particleHeights.update(scene: scene, center: SIMD2(target.x, target.z), extent: $0, device: metal.device) }
+                for n in systems {
+                    guard let spec = n.particles else { continue }
+                    let count = min(spec.count, budget)
+                    guard count > 0 else { continue }
+                    budget -= count
+                    let centre = (spec.followCamera ? target : n.worldPosition) + spec.at
+                    var gpu = ParticlesGPU(spec, count: count, centre: centre, windVelocity: scene.sceneWindVelocity * scene.gust, heights: spec.collide && heights != nil ? particleHeights : nil)
+                    enc.setVertexBytes(&gpu, length: MemoryLayout<ParticlesGPU>.stride, index: 1)
+                    if let tex = heights ?? metal.blankHeights { enc.setVertexTexture(tex, index: 0) }
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count + (spec.hasSplashes ? count * spec.splashCount : 0))
                     calls += 1
                 }
             }

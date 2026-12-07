@@ -10,7 +10,7 @@ struct LoomDragGesture {
 
 extension LoomView {
     public var pointerGestureActive: Bool {
-        dragGesture?.active == true || magnifyTarget != nil || rotateTarget != nil || LoomView.primaryButtonDown()
+        dragGesture?.active == true || magnifyTarget != nil || rotateTarget != nil
     }
 
     public func beginDragGesture(at p: CGPoint) {

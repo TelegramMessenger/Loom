@@ -154,6 +154,14 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
         view.updateNow()
         let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         p.render(dt: 0)
+        func settle() {
+            view.updateNow()
+            p.render(dt: 0)
+            for _ in 0..<3 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+                view.updateNow()
+            }
+        }
         func send(_ type: NSEvent.EventType, _ point: CGPoint) {
             let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
             switch type {
@@ -163,35 +171,30 @@ final class SceneVisibilityAndPanelTests: XCTestCase {
             case .leftMouseUp: view.mouseUp(with: event)
             default: break
             }
-            view.updateNow()
-            p.render(dt: 0)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-            view.updateNow()
+            settle()
         }
         func seen() -> String { view.runtime.value(of: "seen")?.asString ?? "" }
+        func wait(for expected: String) -> String {
+            let deadline = Date().addingTimeInterval(2)
+            while seen() != expected, Date() < deadline { settle() }
+            return seen()
+        }
         let c = p.viewProj * F4(-2, 0.5, 0, 1)
         let a = CGPoint(x: CGFloat((c.x / c.w + 1) / 2) * 400, y: CGFloat((1 - c.y / c.w) / 2) * 300)
         send(.mouseMoved, a)
-        XCTAssertEqual(seen(), "[a]")
+        XCTAssertEqual(wait(for: "[a]"), "[a]")
         send(.leftMouseDown, a)
         for step in 1...8 { send(.leftMouseDragged, CGPoint(x: a.x - CGFloat(step) * 25, y: a.y)) }
         XCTAssertNotEqual(view.runtime.value(of: "camX")?.asDouble ?? 0, 0, "the drag pans the camera")
         XCTAssertEqual(seen(), "[a]", "nothing flickers while the scene slides under the cursor")
         send(.leftMouseUp, CGPoint(x: a.x - 200, y: a.y))
-        XCTAssertEqual(seen(), "[a][b]", "the hover catches up once the drag ends")
+        XCTAssertEqual(wait(for: "[a][b]"), "[a][b]", "the hover catches up once the drag ends")
         view.runtime.set("paused", .bool(true))
         view.runtime.set("camX", .double(0))
-        view.updateNow()
-        p.render(dt: 0)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        view.updateNow()
+        for _ in 0..<5 { settle() }
         XCTAssertEqual(seen(), "[a][b]", ".hoverPaused(true) holds the hover while the document moves the camera")
         view.runtime.set("paused", .bool(false))
-        view.updateNow()
-        p.render(dt: 0)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        view.updateNow()
-        XCTAssertEqual(seen(), "[a][b][a]", "releasing it rechecks")
+        XCTAssertEqual(wait(for: "[a][b][a]"), "[a][b][a]", "releasing it rechecks")
     }
 
     func testNewPanelsStayHiddenUntilTheSceneHasPlacedThem() throws {

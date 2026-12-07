@@ -252,7 +252,7 @@ final class LoomCompletionIndex {
             return IndexedItem(item)
         }
         self.views = viewItems
-        let names3D: Set<String> = ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Group", "Panel3D"]
+        let names3D: Set<String> = ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Group", "Panel3D"]
         self.views3D = viewItems.filter { names3D.contains($0.item.label) } + viewItems.filter { !names3D.contains($0.item.label) }
 
         let modItems = LoomDocCatalog.modifierEntries.map { entry -> IndexedItem in

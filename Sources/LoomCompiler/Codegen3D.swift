@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -42,6 +42,31 @@ extension Codegen {
     static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
     static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
     static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius", "live"]
+    static let particleLabels: Set<String> = ["count", "follow", "at", "area", "velocity", "gravity", "wind", "drag", "wander", "life", "cycle", "size", "stretch", "color", "glyphs", "spin", "collide", "bounce", "splash", "rings", "farFade", "lit", "seed"]
+
+    func particles3D(_ args: [Arg], _ loc: Location) throws -> ExprAST {
+        var fields: [(String, ExprAST)] = []
+        for a in args {
+            guard case let .expr(e) = a.value, let label = a.label, Codegen.particleLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
+                throw error("Particles3D takes \(Codegen.particleLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", loc)
+            }
+            if case let .literal(v) = e {
+                switch label {
+                case "count": guard let d = v.asDouble, (0...20000).contains(d) else { throw error("Particles3D(count:) is 0…20000 (trust budgets cap the scene at 3000, 8000 or 20000)", loc) }
+                case "follow": guard let f = v.asString, ["camera", "node"].contains(f) else { throw error("Particles3D(follow:) is \"camera\" or \"node\"", loc) }
+                case "glyphs": guard let g = v.asString, Codegen.printableGlyphs(g) else { throw error("Particles3D(glyphs:) is up to 16 ASCII characters", loc) }
+                case "stretch": guard let d = v.asDouble, (0...1).contains(d) else { throw error("Particles3D(stretch:) is 0…1 seconds of motion", loc) }
+                case "bounce", "rings", "farFade": guard let d = v.asDouble, (0...1).contains(d) else { throw error("Particles3D(\(label):) is 0…1", loc) }
+                case "wind": guard let d = v.asDouble, (0...4).contains(d) else { throw error("Particles3D(wind:) is 0…4 (share of the scene wind)", loc) }
+                case "drag": guard let d = v.asDouble, (0...20).contains(d) else { throw error("Particles3D(drag:) is 0…20", loc) }
+                default: break
+                }
+            }
+            fields.append((label, e))
+        }
+        return .record(fields)
+    }
+
     static let sway3DLabels: Set<String> = ["wind", "push", "radius", "stiffness", "damping", "amount", "kick"]
 
     static func printableGlyphs(_ s: String) -> Bool {
@@ -277,6 +302,9 @@ extension Codegen {
                 }
             }
             guard hasAsset else { throw error("Model(\"asset.usdz\") needs an asset name", loc) }
+        case "Particles3D":
+            Self.setField("kind", .literal(.string("particles")), in: &fields)
+            Self.setField("particles", try particles3D(args, loc), in: &fields)
         case "GlyphGrass":
             Self.setField("kind", .literal(.string("grass")), in: &fields)
             Self.setField("grass", try glyphGrass(args, loc), in: &fields)
@@ -307,7 +335,7 @@ extension Codegen {
             return try panel3DNode(fields: fields, panel: panel, children, trailing, modifiers, scope, loc)
         default:
             guard in3D else { return nil }
-            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
+            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
         }
         guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
         let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")

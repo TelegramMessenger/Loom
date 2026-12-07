@@ -40,6 +40,20 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 - The node's transform places and scales the field, `.color()` tints it, `.visible(false)` hides it and `.receiveShadow(false)` ignores shadows (cards in shade darken); cards cast no shadows and aren't picked. A swaying field keeps the scene clock running while it is visible.
 - Limits: up to 20 000, 80 000 or 250 000 cards a scene (untrusted, user, app documents); cards past it are dropped. Each card is two triangles drawn from one instanced call per field.
 
+### Particles3D
+
+- `Particles3D(count:, follow: "camera" | "node", at: [x, y, z], area: [w, h, d], velocity: [[min], [max]], gravity:, wind: 0…4, drag:, wander:, life: [min, max], cycle: [min, max], size: [start, end], stretch: seconds, color: [start, end], glyphs:, spin: [min, max], collide:, bounce:, splash:, rings:, farFade:, lit:, seed:)` draws glyph cards on the GPU with no work per particle on the CPU.
+  Each particle spawns in the box `area` around `at` (relative to the node, or to the camera target with `follow: "camera"`, where the box wraps around the target so a field of rain stays put in the world), moves in closed form (velocity, gravity, `wind` times the scene wind and `gust`, `drag`, `wander`) and lives for `life` seconds of each `cycle`.
+- `stretch` draws streaks along the velocity; `spin` turns square cards; `farFade` dims distant particles; `lit: false` keeps them at full colour (fireflies, meteors).
+- `collide: true` ends particles on the ground, the tops of meshes and models and terrain (a 48 × 48 height grid around the camera target), with `splash: ".,'"` or `["glyphs":, "count": 1…3, "size":, "life":]` bursts or a `bounce:` hop; `rings: 0…1` adds raindrop rings to `.water` materials.
+- Budgets: 3000, 8000 or 20000 particles a scene (untrusted, user, app). A visible system keeps the scene clock running.
+- `import weather from "loom:weather"` has presets written in Loom on top of it: `weather.Rain(intensity:)`, `HeavyRain`, `Hail`, `Snow`, `Debris`, `Meteors`, `Fireflies(at:, area:)`, `FallingLeaves`, `Petals` and `Dust`, plus `weather.wetness(i)` and `weather.mist(i)` for the scene. Copy one into your module to make a new effect.
+
+### Scene weather terms
+
+- `Scene3D(wetness: 0…1)` darkens glyph materials and adds a wet sheen on upward faces; `mist: 0…1` thickens the fog near the ground; `frost: 0…1` whitens the strokes of upward faces; `gust: 1` scales the wind for `.sway`, grass, live glyphs and particles.
+- `cloudShadows: ["coverage": 0.5, "scale": 12, "softness": 0.5, "darkness": 0.6, "speed": [x, z]]` (or `true`) shades the sun or moon light with drifting noise, so cloud shadows sweep over every surface and darken water; without `speed` they move with the scene wind.
+
 ### ASCII rendering
 
 `.ascii(…)` on a `Scene3D` redraws every frame as SF Mono glyphs on the GPU. The scene is drawn into an offscreen colour, depth and material buffer at about one sample per point, then each character cell (6 × 10 points by default) takes one glyph from a CoreText atlas built at runtime, so the glyphs match the app font.

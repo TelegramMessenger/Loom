@@ -86,7 +86,7 @@ public enum MeshLibrary {
 }
 
 public final class Node3D {
-    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass }
+    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass, particles }
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
@@ -118,6 +118,7 @@ public final class Node3D {
     var swaySpec: SwaySpec3D?
     var sway = SwayState3D()
     var liveSpeed: Float = 0
+    var particles: ParticlesSpec3D?
     var lastLivePosition: F3?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
@@ -262,6 +263,10 @@ public final class Scene3DModel {
     var rippleIds: [String] = []
     var swayNodes: [Node3D] = []
     var liveNodes: [Node3D] = []
+    var particleNodes: [Node3D] = []
+    var gust: Float = 1
+    var particleCentre = F3(0, 0, 0)
+    var sceneWindVelocity = F3(0, 0, 0)
     public internal(set) var shimmering = false
     var grassPushers: [(id: String, radius: Float)] = []
     public internal(set) var swaying = false
@@ -269,6 +274,8 @@ public final class Scene3DModel {
     static let maxSwayNodes = 2048
     let dust = DustPuffs3D()
     var hasWater = false
+
+    var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
     var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
@@ -560,6 +567,14 @@ public final class Scene3DModel {
                 n.partName = partName
                 resolvePart(n)
             }
+        case "particles":
+            n.kind = .particles
+            n.mesh = nil
+            n.modelAsset = nil
+            n.animPlayer = nil
+            n.modelName = ""
+            let spec = ParticlesSpec3D(r["particles"])
+            if n.particles != spec { n.particles = spec; batchesDirty = true }
         case "grass":
             n.kind = .grass
             n.mesh = nil
@@ -751,6 +766,7 @@ public final class Scene3DModel {
         }
         if oldMesh !== n.mesh || oldMaterial != n.material || oldGlyph != n.glyph { batchesDirty = true }
         if n.kind != .grass { n.grass = nil }
+        if n.kind != .particles { n.particles = nil }
     }
 
     func sync(_ root: Element) -> Bool {
@@ -902,6 +918,7 @@ public final class Scene3DModel {
         rippleIds.removeAll(keepingCapacity: true)
         swayNodes.removeAll(keepingCapacity: true)
         liveNodes.removeAll(keepingCapacity: true)
+        particleNodes.removeAll(keepingCapacity: true)
         shimmering = false
         grassPushers.removeAll(keepingCapacity: true)
         swayingGrass = false
@@ -933,6 +950,7 @@ public final class Scene3DModel {
                 for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
             }
             if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
+            if n.kind == .particles, n.particles != nil, particleNodes.count < 16 { particleNodes.append(n) }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material)
@@ -1208,7 +1226,7 @@ public final class Scene3DModel {
         let flat = F3(wind.x, 0, wind.z)
         let strength = simd_length(flat)
         let dir = strength > 1e-3 ? simd_normalize(flat) : F3(0.94, 0, 0.34)
-        let gustScale = strength > 1e-3 ? min(2, 0.4 + strength * 0.3) : 1
+        let gustScale = (strength > 1e-3 ? min(2, 0.4 + strength * 0.3) : 1) * gust
         var movers: [String: F3?] = [:]
         func mover(_ id: String) -> F3? {
             if let known = movers[id] { return known }

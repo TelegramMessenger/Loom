@@ -733,7 +733,7 @@ struct Codegen {
                 }
                 return out
             }
-            if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model" || name == "GlyphGrass" || name == "NavGrid", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
+            if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model" || name == "GlyphGrass" || name == "NavGrid" || name == "Particles3D", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
                 if let site = site { for o in out { sourceMap?[o] = site } }
                 return out
             }

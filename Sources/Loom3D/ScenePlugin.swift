@@ -112,6 +112,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var shadowAmbient: Float = 1
         var contactShadows = true
         var hoverPaused = false
+        var frost: Float = 0
+        var gust: Float = 1
+        var wetness: Float = 0
+        var mist: Float = 0
+        var clouds = F4.zero
+        var cloudSpeed: F3?
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -383,6 +389,19 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.shadowAmbient = Scene3DModel.float(r["shadowAmbient"], 1).clamped(0...1)
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
             c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
+            c.frost = Scene3DModel.float(r["frost"], 0).clamped(0...1)
+            c.gust = Scene3DModel.float(r["gust"], 1).clamped(0...6)
+            c.wetness = Scene3DModel.float(r["wetness"], 0).clamped(0...1)
+            c.mist = Scene3DModel.float(r["mist"], 0).clamped(0...1)
+            if case let .record(cr)? = r["cloudShadows"] {
+                c.clouds = F4(Scene3DModel.float(cr["coverage"], 0.5).clamped(0...1), Scene3DModel.float(cr["scale"], 12).clamped(0.5...500),
+                              Scene3DModel.float(cr["softness"], 0.5).clamped(0...1), Scene3DModel.float(cr["darkness"], 0.6).clamped(0...1))
+                if let l = cr["speed"]?.asList, l.count >= 2 {
+                    c.cloudSpeed = F3(Scene3DModel.float(l[0], 0).clamped(-100...100), 0, Scene3DModel.float(l[1], 0).clamped(-100...100))
+                }
+            } else if r["cloudShadows"]?.isTruthy == true {
+                c.clouds = F4(0.5, 12, 0.5, 0.6)
+            }
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -439,7 +458,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
     }
 
     func syncPhysics() {
@@ -679,7 +698,17 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let flatWind = F3(scene.wind.x, 0, scene.wind.z)
         let windStrength = simd_length(flatWind)
         let windDir = windStrength > 1e-3 ? simd_normalize(flatWind) : F3(0.94, 0, 0.34)
-        uniforms.wind = F4(windDir.x, windDir.z, windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1, 0)
+        scene.gust = config.gust
+        var rings: Float = 0
+        for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
+        uniforms.wind = F4(windDir.x, windDir.z, windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1, rings)
+        uniforms.weather = F4(config.mist, config.frost, config.gust, config.wetness)
+        uniforms.clouds = config.clouds
+        let cloudVelocity = config.cloudSpeed ?? (simd_length(scene.wind) > 1e-3 ? F3(scene.wind.x, 0, scene.wind.z) * config.gust : F3(1.2, 0, 0.4))
+        let elapsed = Float(scene.time.truncatingRemainder(dividingBy: 100_000))
+        uniforms.cloudDrift = F4(-cloudVelocity.x * elapsed, -cloudVelocity.z * elapsed, 0, 0)
+        scene.particleCentre = target
+        scene.sceneWindVelocity = scene.wind
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
         uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), Float(occluders))
