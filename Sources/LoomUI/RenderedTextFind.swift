@@ -115,11 +115,15 @@ extension TextBox {
                     let start = indices[i]
                     guard let end = truncatedClusterEnds[start] ?? ends[start], start >= 0, end > start, end <= string.length,
                           !excluded.intersects(integersIn: start..<end) else { continue }
-                    guard string.range(of: "\u{fffc}", range: NSRange(location: start, length: end - start)).location == NSNotFound else { continue }
+                    let range = NSRange(location: start, length: end - start)
+                    let isReplacement = range.length == 1
+                        ? string.character(at: start) == 0xfffc
+                        : string.range(of: "\u{fffc}", range: range).location != NSNotFound
+                    guard !isReplacement else { continue }
                     let x = positions[i].x, advance = advances[i].width
                     let rect = CGRect(x: origin.x + min(x, x + advance), y: origin.y - positions[i].y - ascent, width: abs(advance), height: ascent + descent)
                     guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite, rect.height > 0 else { continue }
-                    result.append(LoomFindGlyph(range: NSRange(location: start, length: end - start), rect: rect, line: lineIndex))
+                    result.append(LoomFindGlyph(range: range, rect: rect, line: lineIndex))
                 }
             }
         }
