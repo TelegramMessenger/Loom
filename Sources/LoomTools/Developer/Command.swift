@@ -408,16 +408,28 @@ public struct LoomDeveloperCommand {
     private func runShotAll(_ file: URL, folder: URL, tools: LoomDeveloperTools) throws -> Result {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stem = file.deletingPathExtension().lastPathComponent
-        var written: [String] = []
+        let caseSensitive = (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames != false
+        let locale = Locale(identifier: "en_US_POSIX")
         let scenarios = try LoomScenarioFile.load(beside: file)
-        let document = try tools.compile(file)
+        var outputs: [(name: String, scenario: LoomScenario, dark: Bool, url: URL)] = []
+        var owners: [String: String] = [:]
         for name in scenarios.names {
             let scenario = try scenarios.resolve(name)
             for dark in scenario.theme == nil ? [false, true] : [false] {
                 let output = folder.appendingPathComponent("\(stem)-\(name)\(dark ? "-dark" : "").png")
-                _ = try tools.shotSummary(document, scenario: scenario, name: name, dark: dark, to: output)
-                written.append(output.path)
+                let path = output.standardizedFileURL.path
+                let key = caseSensitive ? path : path.folding(options: [.caseInsensitive], locale: locale)
+                let owner = "scenario \(String(reflecting: name)) (\(dark ? "dark" : scenario.theme ?? "light"))"
+                if let previous = owners.updateValue(owner, forKey: key) {
+                    throw LoomToolError("shot --all would write \(output.lastPathComponent) for both \(previous) and \(owner). Rename one of the scenarios.")
+                }
+                outputs.append((name, scenario, dark, output))
             }
+        }
+        let document = try tools.compile(file)
+        let written = try outputs.map { output in
+            _ = try tools.shotSummary(document, scenario: output.scenario, name: output.name, dark: output.dark, to: output.url)
+            return output.url.path
         }
         return Result(ok: true,
                       message: "Rendered \(written.count) shots into \(folder.path):\n" + written.map { "  " + ($0 as NSString).lastPathComponent }.joined(separator: "\n"),
