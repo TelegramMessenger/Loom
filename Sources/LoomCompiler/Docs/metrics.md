@@ -173,7 +173,7 @@ The SVG is parsed when the document compiles, never at run time, into validated 
 - **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `marker`, `text`, `<style>` sheets and CSS variables, SMIL animations. Entities other than the XML ones and character references are not expanded.
 - **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted documents: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks the same limits and every index, range, number and nesting again.
 - **Rendering.** A layer-mode drawing is one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient paint, built once per size and colours. A bitmap is drawn with Core Graphics once per size, backing scale, `currentColor` and tint, and shared by every view showing the same drawing (a bounded cache, purged on memory pressure); a theme switch draws it again.
-  Inside a flattened list row an `Svg` is drawn into the row's bitmap. `tint(.token)` recolours the whole drawing (a template icon).
+  Reloading a live view reuses prepared graphics paths, gradients and clips for drawings with identical vector data. Inside a flattened list row an `Svg` is drawn into the row's bitmap. `tint(.token)` recolours the whole drawing (a template icon).
 
 ## Layout
 
