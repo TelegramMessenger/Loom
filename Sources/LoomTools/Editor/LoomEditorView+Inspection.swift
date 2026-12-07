@@ -160,7 +160,7 @@ extension LoomEditorView {
             journal.diagnostics.withRecording { preview?.update(context: context) }
         }
         canvas.layer?.backgroundColor = nil
-        codeView.needsDisplay = true
+        codeView.refreshInlineImagePreviews()
         syncChromeBars()
     }
 
