@@ -208,6 +208,64 @@ public enum ChartMath {
         if indices.last != hi - 1 { indices.append(hi - 1) }
     }
 
+    package static func pixelColumnRuns(
+        x: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int, into runs: inout [Range<Int>]
+    ) {
+        runs.removeAll(keepingCapacity: true)
+        let lo = max(0, window.lowerBound)
+        let hi = min(x.count, window.upperBound)
+        let span = upperX - lowerX
+        guard columns > 0, span > 0, span.isFinite, hi - lo > columns else { return }
+        let scale = Double(columns) / span
+        var start = lo
+        var column = pixelColumn(x[lo], lowerX: lowerX, scale: scale, columns: columns)
+        for i in (lo + 1)..<hi {
+            let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
+            if next != column {
+                runs.append(start..<i)
+                start = i
+                column = next
+            }
+        }
+        runs.append(start..<hi)
+    }
+
+    package static func pixelColumnSamples(y: [Double], runs: [Range<Int>], into indices: inout [Int]) {
+        indices.removeAll(keepingCapacity: true)
+        guard let first = runs.first?.lowerBound, let last = runs.last?.upperBound, last <= y.count else { return }
+        indices.append(first)
+        for run in runs {
+            var minIndex = run.lowerBound
+            var maxIndex = run.lowerBound
+            var minimum = y[run.lowerBound]
+            var maximum = minimum
+            for i in (run.lowerBound + 1)..<run.upperBound {
+                let value = y[i]
+                if value < minimum {
+                    minIndex = i
+                    minimum = value
+                } else if value > maximum {
+                    maxIndex = i
+                    maximum = value
+                }
+            }
+            appendExtrema(minIndex, maxIndex, into: &indices)
+        }
+        if indices.last != last - 1 { indices.append(last - 1) }
+    }
+
+    @inline(__always) private static func pixelColumn(_ x: Double, lowerX: Double, scale: Double, columns: Int) -> Int {
+        let offset = (x - lowerX) * scale
+        return offset < 0 ? -1 : (offset >= Double(columns) ? columns : Int(offset))
+    }
+
+    @inline(__always) private static func appendExtrema(_ a: Int, _ b: Int, into indices: inout [Int]) {
+        let first = min(a, b)
+        let last = max(a, b)
+        if indices.last != first { indices.append(first) }
+        if last != first { indices.append(last) }
+    }
+
     public static func decimateLine(x: [Double], y: [Double], window: Range<Int>, maxBuckets: Int) -> [ChartPoint] {
         let lo = Swift.max(0, window.lowerBound)
         let hi = Swift.min(Swift.min(x.count, y.count), window.upperBound)

@@ -220,7 +220,7 @@ Chart chrome takes its colours from the theme (`text`, `secondary`, `accent`, `c
 
 ## Rules and pitfalls
 
-- Keep `values` the same length as `x`; samples are paired by index.
+- Keep `values` the same length as `x`. Samples are paired by index. Dense line, area and step charts group samples by X pixel column once per plot and retain each visible series' extrema independently.
 - Pass data as columns, not as a list of point records: per-point records cost a value node each and hit the value limits long before a chart's natural size.
 - `$visible` must list series `id`s; an id that is not in `series` is ignored, and the legend never lets the last visible series be hidden.
 - `$range` is a fraction of the X domain (`[0.0, 1.0]` is everything), not X values. `minRange` bounds how far it can shrink.
