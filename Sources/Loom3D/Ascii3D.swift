@@ -132,6 +132,20 @@ public enum AsciiNodeStyle: UInt8, CaseIterable {
         guard let s = v?.asString else { return 0 }
         return names[s]?.rawValue ?? 0
     }
+
+    static let exposureLevels: [Float] = [1, 0.25, 0.45, 0.6, 0.75, 0.88, 1.3, 2]
+
+    static func exposureCode(_ v: Value?) -> UInt8 {
+        guard let d = v?.asDouble, d.isFinite else { return 0 }
+        let e = Float(d).clamped(0.25...2)
+        var best = 0
+        for (i, level) in exposureLevels.enumerated() where abs(log2(level) - log2(e)) < abs(log2(exposureLevels[best]) - log2(e)) { best = i }
+        return UInt8(best)
+    }
+
+    static func exposureBits(_ code: UInt8) -> UInt32 {
+        UInt32(code & 3) << 26 | UInt32((code >> 2) & 1) << 31
+    }
 }
 
 struct AsciiGlyphSet: Equatable {

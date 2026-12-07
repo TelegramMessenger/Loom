@@ -125,7 +125,10 @@ public final class Node3D {
     var moving = false
     var castShadow = true, receiveShadow = true, visible = true
     public internal(set) var shown = true
+    var rig: CharacterRig3D?
     public internal(set) var asciiStyle: UInt8 = 0
+    var asciiExposure: UInt8 = 0
+    var asciiExposureBits: UInt32 { AsciiNodeStyle.exposureBits(asciiExposure) }
     var tag: Int32 = -1
     public internal(set) var id = ""
     public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
@@ -242,6 +245,8 @@ public final class Scene3DModel {
     var modelEvents: [(name: String, id: String, clip: String)] = []
     var hasCrossAttachments = false
     var hasPendingModels = false
+    var hasRigs = false
+    var wind = F3.zero
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
@@ -353,7 +358,7 @@ public final class Scene3DModel {
             guard case let .record(r) = item, let clip = r["clip"]?.asString, !clip.isEmpty else { continue }
             let joint = r["joint"]?.asString
             let sync = r["sync"].map { $0.isTruthy }
-            specs.append(AnimationLayer3D(clip: clip, weight: Scene3DModel.float(r["weight"], 1), joint: joint, sync: sync, loop: r["loop"]?.isTruthy ?? true))
+            specs.append(AnimationLayer3D(clip: clip, weight: Scene3DModel.float(r["weight"], 1), joint: joint, sync: sync, loop: r["loop"]?.isTruthy ?? true, additive: r["additive"]?.isTruthy ?? false))
         }
         player.setLayers(specs)
     }
@@ -581,6 +586,15 @@ public final class Scene3DModel {
         }
         n.moving = n.velocity != F3(0, 0, 0) || n.spin != F3(0, 0, 0)
         n.asciiStyle = AsciiNodeStyle.parse(r["ascii"])
+        n.asciiExposure = AsciiNodeStyle.exposureCode(r["asciiExposure"])
+        if n.kind == .model, let rigSpec = RigSpec.parse(r) {
+            if let rig = n.rig { rig.update(spec: rigSpec) } else { n.rig = CharacterRig3D(spec: rigSpec) }
+            hasRigs = true
+        } else if n.rig != nil {
+            n.rig = nil
+            n.animPlayer?.rig = nil
+            n.animPlayer?.markPoseDirty()
+        }
         n.castShadow = r["castShadow"]?.isTruthy ?? true
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
@@ -984,6 +998,85 @@ public final class Scene3DModel {
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim
+        if hasRigs { stepRigs(dt) }
+    }
+
+    static func playClipName(_ spec: Value) -> String? {
+        if let s = spec.asString { return s }
+        if case let .record(r) = spec { return r["clip"]?.asString ?? r["_0"]?.asString }
+        return nil
+    }
+
+    func stepRigs(_ dt: Float) {
+        var any = false
+        for i in nodes.indices {
+            let n = nodes[i]
+            guard let rig = n.rig else { continue }
+            any = true
+            guard n.kind == .model, n.shown, let player = n.animPlayer, player.asset.skeleton != nil else { continue }
+            if player.rig !== rig { player.rig = rig }
+            rig.time = Float(time)
+            rig.sceneWind = wind
+            if let look = rig.spec.lookAt {
+                rig.lookTarget = look.point ?? look.node.flatMap { node($0)?.worldPosition }
+            }
+            var end = i + 1
+            while end < nodes.count, nodes[end].parent >= i, nodes[end].parent < end { end += 1 }
+            let skip = i ..< end
+            rig.probe = rig.spec.footIK == nil ? nil : { [weak self] x, z, top, bottom in
+                self?.groundProbe(x, z, top: top, bottom: bottom, skipping: skip)
+            }
+            rig.step(node: n, player: player, dt: dt, docClip: Scene3DModel.playClipName(n.playSpec))
+            rig.probe = nil
+            if rig.active { animatingModels = true }
+            if !player.pendingEvents.isEmpty {
+                let nid = idOf(n)
+                for ev in player.pendingEvents where modelEvents.count < 16 { modelEvents.append((ev.name, nid, ev.clip)) }
+                player.pendingEvents.removeAll(keepingCapacity: true)
+            }
+        }
+        if !any { hasRigs = false }
+    }
+
+    func groundProbe(_ x: Float, _ z: Float, top: Float, bottom: Float, skipping skip: Range<Int>) -> CharacterRig3D.GroundHit? {
+        guard let y0 = groundHeight(x, z, top: top, bottom: bottom, skipping: skip) else { return nil }
+        let e: Float = 0.1
+        func slope(_ dx: Float, _ dz: Float) -> Float {
+            let ahead = groundHeight(x + dx, z + dz, top: top, bottom: bottom - 1, skipping: skip).map { $0 - y0 }
+            let behind = groundHeight(x - dx, z - dz, top: top, bottom: bottom - 1, skipping: skip).map { y0 - $0 }
+            let candidates = [ahead, behind].compactMap { $0 }.filter { abs($0) < e * 1.2 }
+            guard let gentle = candidates.min(by: { abs($0) < abs($1) }) else { return 0 }
+            return gentle / e
+        }
+        let sx = slope(e, 0), sz = slope(0, e)
+        let n = RigMath.normalized(F3(-sx, 1, -sz), F3(0, 1, 0))
+        return CharacterRig3D.GroundHit(height: y0, normal: n.y < 0 ? -n : n)
+    }
+
+    func groundHeight(_ x: Float, _ z: Float, top: Float, bottom: Float, skipping skip: Range<Int>) -> Float? {
+        guard x.isFinite, z.isFinite, top.isFinite, bottom.isFinite, top > bottom else { return nil }
+        let origin = F3(x, top, z), down = F3(0, -1, 0)
+        let reach = top - bottom
+        var best: Float?
+        for n in terrains where n.shown {
+            guard let terrain = n.terrain, terrain.grid.samples != nil else { continue }
+            let inv = n.terrainMatrix.inverse
+            let o = inv * F4(origin, 1), d = inv * F4(down, 0)
+            if let hit = terrain.grid.ray(F3(o.x, o.y, o.z), F3(d.x, d.y, d.z)), hit.distance >= 0, hit.distance <= reach,
+               best.map({ hit.distance < $0 }) ?? true { best = hit.distance }
+        }
+        for i in nodes.indices where !skip.contains(i) {
+            let n = nodes[i]
+            guard n.hasBounds, !n.moving, n.kind == .mesh || n.kind == .voxels, let m = n.deformedMesh ?? n.mesh else { continue }
+            guard x >= n.lo.x, x <= n.hi.x, z >= n.lo.z, z <= n.hi.z, n.lo.y <= top, n.hi.y >= bottom,
+                  n.hi.x - n.lo.x >= 0.25, n.hi.z - n.lo.z >= 0.25 else { continue }
+            if n.parent >= 0, n.parent < nodes.count, nodes[n.parent].kind == .terrain { continue }
+            let inv = n.instance.inverse
+            let o = inv * F4(origin, 1), d = inv * F4(down, 0)
+            guard let t = M3D.rayBox(F3(o.x, o.y, o.z), F3(d.x, d.y, d.z), m.lo, m.hi), t >= 0, t <= reach else { continue }
+            if best.map({ t < $0 }) ?? true { best = t }
+        }
+        return best.map { top - $0 }
     }
 
     func propagateVisibility() {

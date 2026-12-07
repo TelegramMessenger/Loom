@@ -459,13 +459,15 @@ public struct AnimationLayer3D: Equatable {
     public var joint: String?
     public var sync: Bool
     public var loop: Bool
+    public var additive: Bool
 
-    public init(clip: String, weight: Float = 1, joint: String? = nil, sync: Bool? = nil, loop: Bool = true) {
+    public init(clip: String, weight: Float = 1, joint: String? = nil, sync: Bool? = nil, loop: Bool = true, additive: Bool = false) {
         self.clip = clip
         self.weight = weight
         self.joint = joint
-        self.sync = sync ?? (joint == nil)
+        self.sync = sync ?? (joint == nil && !additive)
         self.loop = loop
+        self.additive = additive
     }
 }
 
@@ -478,6 +480,7 @@ public final class AnimationPlayer3D {
         var root: Int
         var sync: Bool
         var loop: Bool
+        var additive: Bool
         var time: Float
         var mask: [Float]
     }
@@ -497,16 +500,19 @@ public final class AnimationPlayer3D {
     private var blendDuration: Float = 0
     private var blendElapsed: Float = 0
 
-    private var localT: [F3]
-    private var localR: [F4]
-    private var localS: [F3]
+    var localT: [F3]
+    var localR: [F4]
+    var localS: [F3]
     private var snapT: [F3] = []
     private var snapR: [F4] = []
     private var snapS: [F3] = []
 
-    public private(set) var globalPose: [M4]
+    public internal(set) var globalPose: [M4]
     public private(set) var skinMatrices: [M4]
-    private var poseDirty: Bool = true
+    var poseDirty: Bool = true
+    var rig: CharacterRig3D?
+    private var locomotionClip: Int = -1
+    private var locomotionWeight: Float = 0
     private var customEvents: [String: [AnimationEvent3D]] = [:]
     var pendingEvents: [(name: String, clip: String)] = []
     private(set) var layers: [Layer] = []
@@ -522,15 +528,16 @@ public final class AnimationPlayer3D {
     }
 
     private var layersAdvance: Bool {
-        for l in layers where l.weight > 0 && !l.sync && speed != 0 && asset.clips[l.clip].duration > 1e-6 {
-            if l.loop || (speed > 0 ? l.time < asset.clips[l.clip].duration : l.time > 0) { return true }
+        for l in layers where l.weight > 0 && !l.sync && (speed != 0 || l.additive) && asset.clips[l.clip].duration > 1e-6 {
+            let rate = l.additive ? 1 : speed
+            if l.loop || (rate > 0 ? l.time < asset.clips[l.clip].duration : l.time > 0) { return true }
         }
         return false
     }
 
     public func setLayers(_ specs: [AnimationLayer3D]) {
         let skel = asset.skeleton
-        var resolved: [(clip: Int, weight: Float, root: Int, sync: Bool, loop: Bool)] = []
+        var resolved: [(clip: Int, weight: Float, root: Int, sync: Bool, loop: Bool, additive: Bool)] = []
         resolved.reserveCapacity(min(specs.count, Self.maxLayers))
         for spec in specs {
             guard resolved.count < Self.maxLayers, let ci = asset.clipIndexByName[spec.clip] else { continue }
@@ -539,9 +546,9 @@ public final class AnimationPlayer3D {
             if let joint = spec.joint {
                 root = skel?.jointIndex(named: joint) ?? -2
             }
-            resolved.append((ci, w, root, spec.sync, spec.loop))
+            resolved.append((ci, w, root, spec.sync, spec.loop, spec.additive))
         }
-        if resolved.count == layers.count && zip(resolved, layers).allSatisfy({ $0.clip == $1.clip && $0.root == $1.root && $0.sync == $1.sync && $0.loop == $1.loop }) {
+        if resolved.count == layers.count && zip(resolved, layers).allSatisfy({ $0.clip == $1.clip && $0.root == $1.root && $0.sync == $1.sync && $0.loop == $1.loop && $0.additive == $1.additive }) {
             for i in 0 ..< layers.count where layers[i].weight != resolved[i].weight {
                 layers[i].weight = resolved[i].weight
                 poseDirty = true
@@ -563,7 +570,7 @@ public final class AnimationPlayer3D {
                 }
             }
             let kept = layers.first { $0.clip == r.clip }?.time ?? 0
-            next.append(Layer(clip: r.clip, weight: r.weight, root: r.root, sync: r.sync, loop: r.loop, time: kept, mask: mask))
+            next.append(Layer(clip: r.clip, weight: r.weight, root: r.root, sync: r.sync, loop: r.loop, additive: r.additive, time: kept, mask: mask))
         }
         layers = next
         poseDirty = true
@@ -586,6 +593,18 @@ public final class AnimationPlayer3D {
         }
         poseDirty = false
     }
+
+    func setLocomotionBlend(clip: Int, weight: Float) {
+        let w = weight.isFinite ? max(0, min(1, weight)) : 0
+        let c = clip >= 0 && clip < asset.clips.count ? clip : -1
+        if c != locomotionClip || abs(w - locomotionWeight) > 1e-5 {
+            locomotionClip = c
+            locomotionWeight = w
+            poseDirty = true
+        }
+    }
+
+    func markPoseDirty() { poseDirty = true }
 
     public func setCustomEvents(_ map: [String: [AnimationEvent3D]]) {
         customEvents = map.mapValues { $0.sorted { $0.time < $1.time } }
@@ -663,7 +682,7 @@ public final class AnimationPlayer3D {
         guard dt > 0, dt.isFinite else { return }
         for i in 0 ..< layers.count where !layers[i].sync && layers[i].weight > 0 {
             let dur = asset.clips[layers[i].clip].duration
-            let next = Self.clampOrWrap(layers[i].time + dt * speed, duration: dur, loop: layers[i].loop)
+            let next = Self.clampOrWrap(layers[i].time + dt * (layers[i].additive ? 1 : speed), duration: dur, loop: layers[i].loop)
             if next != layers[i].time {
                 layers[i].time = next
                 poseDirty = true
@@ -834,13 +853,27 @@ public final class AnimationPlayer3D {
                 localS[j] = s1
             }
         }
-        guard !layers.isEmpty else { return }
         let phase: Float
         if let targetClip, targetClip.duration > 1e-6 {
             phase = max(0, min(1, time / targetClip.duration))
         } else {
             phase = -1
         }
+        if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
+            let clip = asset.clips[locomotionClip]
+            let at = phase * clip.duration
+            let w = locomotionWeight
+            for j in 0 ..< count {
+                let ti = Int(clip.trackForJoint[j])
+                guard ti >= 0 else { continue }
+                let joint = skel.joints[j]
+                let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                localT[j] = simd_mix(localT[j], lt, F3(repeating: w))
+                localR[j] = Self.slerp(localR[j], lr, w)
+                localS[j] = simd_mix(localS[j], ls, F3(repeating: w))
+            }
+        }
+        guard !layers.isEmpty else { return }
         for li in 0 ..< layers.count {
             let layer = layers[li]
             guard layer.weight > 0 else { continue }
@@ -854,6 +887,17 @@ public final class AnimationPlayer3D {
                 guard ti >= 0 else { continue }
                 let joint = skel.joints[j]
                 let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                if layer.additive {
+                    let start = clip.tracks[ti].times.first ?? 0
+                    let (rt, rr, rs) = Self.sampleTrack(clip.tracks[ti], at: start, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                    let delta = simd_quatf(vector: lr) * simd_quatf(vector: rr).inverse
+                    let partial = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), delta, w)
+                    localR[j] = simd_normalize(partial * simd_quatf(vector: localR[j])).vector
+                    localT[j] += (lt - rt) * w
+                    let ratio = F3(rs.x != 0 ? ls.x / rs.x : 1, rs.y != 0 ? ls.y / rs.y : 1, rs.z != 0 ? ls.z / rs.z : 1)
+                    localS[j] *= simd_mix(F3(1, 1, 1), ratio, F3(repeating: w))
+                    continue
+                }
                 if w >= 1 {
                     localT[j] = lt
                     localR[j] = lr
@@ -873,14 +917,21 @@ public final class AnimationPlayer3D {
             return
         }
         evaluateLocalPose()
+        composeGlobals()
+        if let rig { rig.apply(to: self) }
+        for j in skel.order {
+            skinMatrices[j] = globalPose[j] * skel.joints[j].inverseBindMatrix
+        }
+        poseDirty = false
+    }
+
+    func composeGlobals() {
+        guard let skel = asset.skeleton else { return }
         for j in skel.order {
             let joint = skel.joints[j]
             let local = M3D.tqs(localT[j], simd_quatf(vector: localR[j]), localS[j])
-            let g = joint.parentIndex >= 0 ? globalPose[joint.parentIndex] * local : local
-            globalPose[j] = g
-            skinMatrices[j] = g * joint.inverseBindMatrix
+            globalPose[j] = joint.parentIndex >= 0 ? globalPose[joint.parentIndex] * local : local
         }
-        poseDirty = false
     }
 
     @inline(__always)

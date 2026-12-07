@@ -270,7 +270,7 @@ final class LoomCompletionIndex {
             return IndexedItem(item)
         }
         self.modifiers = modItems
-        let mod3DNames: Set<String> = ["position", "rotation", "scale", "size", "color", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "body3d", "joint3d", "play", "stop", "speed", "time", "attach", "events", "mix", "animation", "id", "ascii"]
+        let mod3DNames: Set<String> = ["position", "rotation", "scale", "size", "color", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "body3d", "joint3d", "play", "stop", "speed", "time", "attach", "events", "mix", "animation", "id", "ascii", "footIK", "lookAt", "springBones", "locomotion"]
         self.modifiers3D = modItems.filter { mod3DNames.contains($0.item.label) } + modItems.filter { !mod3DNames.contains($0.item.label) }
         let spanModNames: Set<String> = ["bold", "italic", "fontWeight", "weight", "font", "fontSize", "monospaced", "rounded", "code", "color", "background", "strikethrough", "underline", "spoiler", "emoji", "image", "link"]
         var spanList = modItems.filter { spanModNames.contains($0.item.label) }

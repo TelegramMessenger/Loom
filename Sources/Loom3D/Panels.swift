@@ -238,7 +238,7 @@ extension LoomScenePlugin {
             var m = n.world
             m.columns.0 *= Float(e.frame.width) * units
             m.columns.1 *= Float(e.frame.height) * units
-            let params = UInt32(n.material == 0 ? 0 : 1) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.asciiStyle) << 28
+            let params = UInt32(n.material == 0 ? 0 : 1) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.asciiStyle) << 28 | n.asciiExposureBits
             out.append(PanelDraw(instance: Instance3D(m: m, color: n.color, params: params), texture: t.textures[t.current]))
         }
         if live.count != panelTextures.count { panelTextures = panelTextures.filter { live.contains($0.key) } }

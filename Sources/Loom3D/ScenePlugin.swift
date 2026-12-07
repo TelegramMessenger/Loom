@@ -374,6 +374,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         }
         let fieldsChanged = c.fieldSpec != config.fieldSpec
         config = c
+        scene.wind = LoomScenePlugin.wind(c.fieldSpec)
         physics?.fields = c.fields
         physics?.seed = c.seed
         if fieldsChanged { physics?.wakeAll(); physicsAwake = true }
@@ -383,6 +384,18 @@ public final class LoomScenePlugin: LoomViewPlugin {
         stats.paused = c.paused
         slowFrames = 0
         needsDraw = true
+    }
+
+    static func wind(_ fields: Value) -> F3 {
+        var total = F3.zero
+        for item in (fields.asList ?? []).prefix(16) {
+            guard case let .record(r) = item, r["case"]?.asString == "wind" else { continue }
+            let v = Scene3DModel.vec(r["vector"], .zero)
+            let strength = Scene3DModel.float(r["strength"], 1)
+            guard v.x.isFinite, v.y.isFinite, v.z.isFinite, strength.isFinite else { continue }
+            total += v * max(-100, min(100, strength))
+        }
+        return total.clamped(lowerBound: F3(repeating: -100), upperBound: F3(repeating: 100))
     }
 
     var wantsClock: Bool {

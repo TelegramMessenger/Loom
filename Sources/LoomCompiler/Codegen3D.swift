@@ -13,7 +13,12 @@ extension Codegen {
     ]
     static let play3DLabels: Set<String> = ["clip", "loop", "blend", "speed", "time"]
     static let attach3DLabels: Set<String> = ["to", "joint"]
-    static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop"]
+    static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop", "additive"]
+    static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt"]
+    static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
+    static let springBones3DLabels: Set<String> = ["joints", "stiffness", "damping", "gravity", "wind"]
+    static let locomotion3DLabels: Set<String> = ["walk", "run", "idle", "speeds", "lean", "face", "turn", "blend"]
+    static let maxSpringChains3D = 4
     static let body3DLabels = Set(["type", "shape", "density", "friction", "restitution", "bullet", "sensor", "events", "linearDamping", "angularDamping", "gravityScale", "fixedRotation", "velocity", "spin", "collide", "minVolume", "step", "slope", "jump", "vehicle", "drive", "engine", "brake", "steer", "hertz", "damping", "travel", "grip", "layer", "collidesWith", "mass", "inertia"]).union(deformableLabels)
     static let body3DTypes = bodyTypes.subtracting(["fluid", "particles", "platformer"]).union(["character", "vehicle", "wheel", "custom"])
     static let body3DShapes: Set<String> = ["box", "sphere", "capsule", "hull"]
@@ -232,7 +237,18 @@ extension Codegen {
         var rest: [Modifier] = []
         var joints: [ExprAST] = []
         var mixes: [ExprAST] = []
+        var springs: [ExprAST] = []
         for m in modifiers {
+            if only == nil, let rig = try rig3D(m) {
+                if m.name == "springBones" {
+                    springs.append(rig)
+                    guard springs.count <= Codegen.maxSpringChains3D else { throw error("at most \(Codegen.maxSpringChains3D) .springBones chains per model", m.loc) }
+                    Self.setField("springs", .list(springs), in: &fields)
+                } else {
+                    Self.setField(m.name, rig, in: &fields)
+                }
+                continue
+            }
             if m.name == "mix", only == nil {
                 mixes.append(try mix3D(m))
                 guard mixes.count <= 4 else { throw error("at most 4 .mix layers per model", m.loc) }
@@ -264,8 +280,15 @@ extension Codegen {
                 continue
             }
             if m.name == "ascii", only?.contains("ascii") ?? true {
-                guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else {
-                    throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc)
+                var args = m.args
+                if let last = args.last, last.label == "exposure", case let .expr(exposure) = last.value {
+                    if case let .literal(v) = exposure, let d = v.asDouble, !(0.25...2).contains(d) { throw error(".ascii(exposure:) on a 3D node is 0.25…2", m.loc) }
+                    Self.setField("asciiExposure", exposure, in: &fields)
+                    args.removeLast()
+                    if args.isEmpty { continue }
+                }
+                guard args.count == 1, args[0].label == nil, case let .expr(e) = args[0].value else {
+                    throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", ")), then an optional exposure:", m.loc)
                 }
                 if case let .enumCase(style) = e {
                     guard Codegen.ascii3DStyles.contains(style) else { throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc) }
@@ -347,6 +370,28 @@ extension Codegen {
         let fields = try parse3DModifierFields(m, name: ".mix", allowed: Codegen.mix3DLabels, positional: ["clip", "weight"], rejectDuplicates: true)
         guard fields.contains(where: { $0.0 == "clip" }) else {
             throw error(".mix(\"clip\", weight:) needs a clip name", m.loc)
+        }
+        return .record(fields)
+    }
+
+    func rig3D(_ m: Modifier) throws -> ExprAST? {
+        let name: String, allowed: Set<String>, first: String
+        switch m.name {
+        case "footIK": (name, allowed, first) = (".footIK", Codegen.footIK3DLabels, "feet")
+        case "lookAt": (name, allowed, first) = (".lookAt", Codegen.lookAt3DLabels, "target")
+        case "springBones": (name, allowed, first) = (".springBones", Codegen.springBones3DLabels, "joints")
+        case "locomotion": (name, allowed, first) = (".locomotion", Codegen.locomotion3DLabels, "walk")
+        default: return nil
+        }
+        guard m.views == nil else { throw error("\(name) { } takes no views", m.loc) }
+        let fields = try parse3DModifierFields(m, name: name, allowed: allowed, positional: [first], rejectDuplicates: true)
+        guard fields.contains(where: { $0.0 == first }) else {
+            switch m.name {
+            case "footIK": throw error(".footIK([\"foot_L\", \"foot_R\"]) needs the foot joints", m.loc)
+            case "lookAt": throw error(".lookAt(target: [x, y, z] or \"id\") needs a target", m.loc)
+            case "springBones": throw error(".springBones([\"joint_1\", \"joint_2\", …]) needs a joint chain", m.loc)
+            default: throw error(".locomotion(walk: \"clip\") needs a walk clip", m.loc)
+            }
         }
         return .record(fields)
     }

@@ -163,6 +163,32 @@ final class Ascii3DTests: XCTestCase {
         XCTAssertGreaterThan(outlined, bare, "outline draws the box's silhouette even with edges off")
     }
 
+    func testNodeExposureTamesABrightNodeOnlyInAscii() throws {
+        XCTAssertEqual(AsciiNodeStyle.exposureCode(nil), 0)
+        XCTAssertEqual(AsciiNodeStyle.exposureCode(.double(1)), 0)
+        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(0.85)))], 0.88)
+        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(0.01)))], 0.25)
+        XCTAssertEqual(AsciiNodeStyle.exposureLevels[Int(AsciiNodeStyle.exposureCode(.double(9)))], 2)
+        XCTAssertEqual(AsciiNodeStyle.exposureBits(7), 3 << 26 | 1 << 31)
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box).ascii(.standard, exposure: 5) }")) { XCTAssertTrue("\($0)".contains("0.25…2"), "\($0)") }
+        func brightness(_ exposure: String, ascii: Bool) throws -> Double? {
+            let source = """
+            Scene3D(camera: .perspective(fov: 40, position: [0, 1, 4], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
+                Light(.ambient, intensity: 1)
+                Mesh(.box).size([2, 1.2, 1]).position([0, 0.6, 0]).material(.unlit("#ffffff"))\(exposure)
+            }\(ascii ? ".ascii(cell: [6, 10])" : "").frame(width: 200, height: 120)
+            """
+            guard let frame = try Self.render(source, size: CGSize(width: 200, height: 120)) else { return nil }
+            return Double(frame.pixels.reduce(0) { $0 + Int($1) }) / Double(frame.pixels.count)
+        }
+        guard let full = try brightness(".ascii(.standard)", ascii: true) else { throw XCTSkip("Metal is unavailable") }
+        let tamed = try XCTUnwrap(try brightness(".ascii(.standard, exposure: 0.45)", ascii: true))
+        XCTAssertLessThan(tamed, full * 0.9, "exposure darkens the node's glyphs")
+        let plainFull = try XCTUnwrap(try brightness(".ascii(.standard)", ascii: false))
+        let plainTamed = try XCTUnwrap(try brightness(".ascii(.standard, exposure: 0.45)", ascii: false))
+        XCTAssertEqual(plainTamed, plainFull, accuracy: 0.01, "the normal renderer ignores it")
+    }
+
     func testNodeStylesReachTheInstanceBits() throws {
         let doc = try LoomCompiler.compile("""
         Scene3D(shadows: false) {

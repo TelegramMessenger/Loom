@@ -519,6 +519,11 @@ final class Metal3D {
 
     struct GOut { float4 color [[color(0)]]; float4 g [[color(1)]]; };
 
+    static float loom3dAsciiExposure(uint params) {
+        const float levels[8] = {1.0, 0.25, 0.45, 0.6, 0.75, 0.88, 1.3, 2.0};
+        return levels[((params >> 26) & 3u) | ((params >> 29) & 4u)];
+    }
+
     static float4 loom3dGBuffer(float3 world, float3 normal, uint params, constant U &u) {
         float d = distance(u.camPos.xyz, world);
         uint style = (params >> 28) & 7u;
@@ -529,6 +534,7 @@ final class Metal3D {
     fragment GOut loom3dFragmentG(VO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {
         GOut o;
         o.color = float4(loom3dShade(in, in.color.rgb, in.color.a, u, shadowMap, ss), 1.0);
+        o.color.rgb *= loom3dAsciiExposure(in.params);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
@@ -590,6 +596,7 @@ final class Metal3D {
         VO v;
         GOut o;
         o.color = loom3dTerrainColor(in, primitive, weight, u, verts, instances, shadowMap, ss, v);
+        o.color.rgb *= loom3dAsciiExposure(v.params);
         o.g = loom3dGBuffer(v.world, v.normal, v.params, u);
         return o;
     }
@@ -624,6 +631,7 @@ final class Metal3D {
         if (t.a < 0.004) { discard_fragment(); }
         GOut o;
         o.color = loom3dPanelColor(in, front, u, shadowMap, ss, t);
+        o.color.rgb *= loom3dAsciiExposure(in.params);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
@@ -681,6 +689,7 @@ final class Metal3D {
     fragment GOut loom3dModelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> albedo [[texture(1)]], sampler ms [[sampler(1)]]) {
         GOut o;
         o.color = loom3dModelColor(in, front, u, shadowMap, ss, albedo, ms);
+        o.color.rgb *= loom3dAsciiExposure(in.params);
         o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
         return o;
     }
@@ -998,7 +1007,7 @@ final class SceneRenderer {
         func writeInstance(_ n: Node3D) {
             let k = scene.batches[n.batch].start + scene.batches[n.batch].count
             scene.batches[n.batch].count += 1
-            let params = UInt32(n.material) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.metalness) << 16 | UInt32(n.asciiStyle) << 28
+            let params = UInt32(n.material) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | UInt32(n.roughness) << 8 | UInt32(n.metalness) << 16 | UInt32(n.asciiStyle) << 28 | n.asciiExposureBits
             let flags = n.meshFlags
             let identity: UInt32 = flags & 64 != 0 && simd_equal(n.instance, M3D.identity) ? 128 : 0
             out[k] = Instance3D(m: n.instance, color: n.color, params: params | flags | identity, boneOffset: n.meshOffset)
@@ -1043,7 +1052,7 @@ final class SceneRenderer {
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
                 let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
-                let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16 | UInt32(n.asciiStyle) << 28
+                let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16 | UInt32(n.asciiStyle) << 28 | n.asciiExposureBits
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
