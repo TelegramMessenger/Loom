@@ -32,6 +32,8 @@ On its own, `loomc` runs the engine's profile: no prelude components, only engin
 
 Scaffolding a screen and looking up developer CLI documentation (including `docs --json` and `docs cli`) do not load the host localization catalog or build the runtime library registry.
 
+When a generated component name matches a built-in view, `loomc new component` adds `Component` to the declaration and preview call. For example, `loomc new component text` puts `TextComponent` in `text.loom`.
+
 Lower-level commands:
 
 | Command | What it runs |
