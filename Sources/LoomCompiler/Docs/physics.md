@@ -38,9 +38,13 @@ Button("Shake") { p2d.shake(900) }
 - Actions (`import p2d`): `p2d.push(id, dx, dy)` adds velocity, `p2d.velocity(id, vx, vy)`, `p2d.spin(id, degreesPerSecond)`, `p2d.place(id, x, y, angle?)`, `p2d.toss(id)`, `p2d.jump(id, power?, spin?)` (up with random sideways velocity and spin;
   on `.letters` text see Letters), `p2d.shake(strength?)`, `p2d.gravity(x, y)`, `p2d.wake()`, `p2d.reset()` (back to the laid-out frames), `p2d.motor(id, speed)` (the motor speed of the body's revolute and wheel joints in degrees per second, of prismatic joints in points per second).
 - `p2d.glide(id, x, y, seconds)` moves a kinematic body to a point over fixed physics steps and runs `on arrive(id)` once when it gets there. A second glide replaces the first, and gliding to the current position waits on the same visible-only physics clock.
+- `p2d.steer(id, x, y, speed, acceleration?)` walks a dynamic or kinematic body to (x, y) on the physics clock: each step it accelerates by at most `acceleration` points per second squared (default 4 × speed) toward a velocity of at most `speed` points per second,
+  slows down within its braking distance, stops within 1.5 points of the point and runs `on arrive(id)`. The body keeps colliding on the way (other bodies push it, walls stop it). `y` nil steers only x and leaves the vertical velocity to gravity (a side view).
+  A new steer replaces the old one; `speed` 0 stops it. A `Sprite` on a steered body without `clip:` plays its `walk` clip while it moves and `idle` when it stops, and faces the way it goes. The document runs nothing per frame, so walking characters cost no re-render.
 - Confetti (`import p2d`): `p2d.burst(x, y, count?, power?, colors?)` throws `count` pieces (default 80) up from (x, y) in container coordinates at up to `power` points per second (default 900), in up to 8 `colors` (theme tokens or hex, such as `["secondary", "#8e8e93"]`; default a bright confetti palette); `p2d.confetti(count?)` rains `count` pieces (default 150) from the top edge.
   Pieces are not bodies: they fall with the container's gravity, flutter, bounce once on the bottom edge when `bounds` is on, fade after 2.4–4 s, and are drawn by one instanced Metal layer over the container (one draw call per frame; a CALayer fallback without Metal).
-  A `Physics` container with no bodies is a valid host, so any screen can wrap its content in `Physics { … }` to celebrate: `Button("Subscribe") { premium = true; p2d.burst(196, 330, 160) }`. Live pieces are capped at 300 in untrusted documents, 2000 in user documents and 6000 in app documents.
+  A `Physics` container with no bodies is a valid host, so any screen can wrap its content in `Physics { … }` to celebrate: `Button("Subscribe") { premium = true; p2d.burst(196, 330, 160) }`.
+  With several containers, `p2d.burst(x, y, count, power, colors, physics)` and `p2d.confetti(count, physics)` name the container by its `.id` (default the first one on screen). Live pieces are capped at 300 in untrusted documents, 2000 in user documents and 6000 in app documents.
   The layer and its buffers are released when the last piece fades, and `on settle()` runs then.
 
 ### Joints
@@ -92,6 +96,9 @@ Button("Shake") { p2d.shake(900) }
 
 - Hit testing follows bodies: taps, press and hover states of views inside a moved or rotated body land where the body is drawn.
 - A body's `.offset` and `.rotation` only seed its pose; its `.scale`, `.rotation3D` and `.transform` stay its own and compose with the body (so `.scale(pressed ? 1.2 : 1).animation(0.2)` pulses a flying card).
+- Several `Physics` containers in one document are separate worlds, each with its own coordinates, gravity and clock (up to 16 per view, 4 under an effect budget). Actions and queries that name a body go to the world that holds it.
+  `p2d.gravity`, `p2d.shake`, `p2d.wake` and `p2d.reset` act on every world; `p2d.pointQuery`, `raycast`, `shapeCast` and `boxCast` ask the containers on screen in document order and return the first hit; `p2d.positions()` reads every world.
+  A container nested in another one is part of the outer world. Under an effect budget all worlds share one cap of bodies and confetti pieces.
 - Limits by trust (untrusted / user / app): 200 / 1000 / 4000 bodies and 100 / 1000 / 4000 joints; at most 4 solver steps per frame; untrusted documents run at 30 frames per second. Parameters are clamped (density 0.001…1000, restitution 0…1.5, friction 0…10, speeds ±20000 pt/s). A world over its frame budget (4 / 8 / 12 ms) for 30 frames in a row is paused.
 
 ### One-shot runs (plugins)
@@ -101,3 +108,14 @@ A host can give a view an effect budget (`LoomView.effectBudget`, `LoomEffectBud
 - Each run needs a user action: a click, key press, command or drag handled by that view. The first run of a newly shown view is free; after that, a document that shows a `Physics` container, pushes a body or throws confetti from a timer or a source gets no new run (the container stays still). A user action during a run starts a fresh 2 seconds that replaces it.
 - At most 300 bodies, 100 joints and 300 confetti pieces, 30 frames per second, a 120 Hz solver with at most 4 substeps and 4 steps per frame, `timeScale` at most 1. Eight frames over 4 ms in a row end the run. Only the first `Physics` container of a view simulates; the clock stops while the view is hidden.
 - Design for it: start the effect in the handler of the click or command, keep it under about 1.5 seconds, and remove the container (`if`) when it ends. A world at rest before 2 seconds keeps the rest of its run for wake-ups (a removed support, a push).
+
+### Continuous game worlds (plugins)
+
+A budget with a continuous part (`LoomEffectBudget.pluginGame`, which Telegram gives plugin pages, tabs and emptyChat panes) lets a container marked `Physics(continuous: true)` run as a game world instead of in one-shot runs.
+Without that budget (panels, modals, side panels) the same container runs one-shot runs as above; with no budget at all `continuous:` changes nothing.
+- It runs while the view is on screen and focused: the clock stops while the view is hidden, minimised or occluded (`LoomFrameClock`), and also while another app is active or another window is key; it resumes by itself when focus comes back.
+- It pauses after 60 seconds without a user action (a click, key, command or drag handled by the view) and when it spends more than 40 ms of main-thread time per second (physics, handlers and `on tick` together) for 3 seconds in a row.
+  The next user action resumes it. A paused world keeps its bodies where they are. The document can't wake a paused world by itself.
+- At most 64 dynamic or kinematic bodies and 256 static ones (all containers together), 30 frames per second, a 60 Hz solver with at most 4 substeps and 2 steps per frame, `timeScale` at most 1, `on tick` at most 30 times a second.
+- `on tick(dt)`, `on fixedTick(dt)`, `camera:`, `world:`, `timeScale:` and `tickHz:` work in a continuous container. Prefer `p2d.steer`, `p2d.glide`, `p2d.velocity` and sprite clips to a per-frame integrator in `on tick`: the engine moves the layers without re-rendering the document.
+- `LoomPhysicsStats` reports `continuous`, `pause` (`""`, `"idle"`, `"cpu"` or `"focus"`), `cpuMillisecondsLastSecond`, `movingBodies`, `refusedBodies` and `worlds`.

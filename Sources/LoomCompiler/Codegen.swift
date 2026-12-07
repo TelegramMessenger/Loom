@@ -1285,7 +1285,7 @@ struct Codegen {
         return .constant(.int(Int(slot)))
     }
 
-    static let physicsLabels: Set<String> = ["gravity", "bounds", "scale", "paused", "pauseAnimations", "substeps", "hz", "seed", "maxBodies", "inertia", "fields", "eventPairs", "camera", "world", "timeScale", "tickHz", "layers"]
+    static let physicsLabels: Set<String> = ["gravity", "bounds", "scale", "paused", "pauseAnimations", "substeps", "hz", "seed", "maxBodies", "inertia", "fields", "eventPairs", "camera", "world", "timeScale", "tickHz", "layers", "continuous"]
     static let deformableLabels: Set<String> = ["pressure", "compressibility", "stiffness", "particles", "tear", "pinned", "material", "category", "mask", "breakImpulse", "drag"]
     static let bodyTypes: Set<String> = ["dynamic", "static", "kinematic", "sensor", "breakable", "soft", "rope", "chain", "cloth", "fluid", "particles", "platformer", "custom"]
     static let physicsMaterials: Set<String> = ["rubber", "ice", "wood", "metal", "jelly"]

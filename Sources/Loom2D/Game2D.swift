@@ -261,7 +261,7 @@ extension LoomPhysicsPlugin {
         return CGPoint(x: game.cameraShown.x + (q.x - containerSize.width / 2) / z, y: game.cameraShown.y + (q.y - containerSize.height / 2) / z)
     }
 
-    public func contentTransform(for element: Element) -> CGAffineTransform? {
+    func contentTransformHere(for element: Element) -> CGAffineTransform? {
         guard element === container, let cam = game.camera, !game.cameraShown.x.isNaN else { return nil }
         let z = CGFloat(cam.zoom)
         return CGAffineTransform(translationX: game.cameraShown.x - containerSize.width / 2 / z, y: game.cameraShown.y - containerSize.height / 2 / z).scaledBy(x: 1 / z, y: 1 / z)
@@ -424,9 +424,16 @@ extension LoomPhysicsPlugin {
     func stepSprites(_ h: Double) {
         for i in game.sprites.indices {
             var s = game.sprites[i]
-            if s.clip == nil, let b = index[ObjectIdentifier(s.element)].map({ bodies[$0].id }), let c = game.controllerIndex(b) {
-                let mode = game.controllers[c].state.mode.name
-                if let k = s.sheet.clipIndex(mode), k != s.animator.clip {
+            if s.clip == nil, let at = index[ObjectIdentifier(s.element)] {
+                var mode: String?
+                if let c = game.controllerIndex(bodies[at].id) {
+                    mode = game.controllers[c].state.mode.name
+                } else if bodies[at].steering != nil || bodies[at].walking {
+                    mode = "walk"
+                } else if s.sheet.clipIndex("walk") == s.animator.clip {
+                    mode = "idle"
+                }
+                if let mode, let k = s.sheet.clipIndex(mode), k != s.animator.clip {
                     let current = s.sheet.clips.indices.contains(s.animator.clip) ? s.sheet.clips[s.animator.clip] : nil
                     if current?.loop != false || s.animator.finished {
                         s.animator.play(k)
@@ -455,8 +462,12 @@ extension LoomPhysicsPlugin {
         guard let atlas = game.atlases[s.atlas] else { return }
         let frame = s.animator.frame(in: s.sheet)
         var flip = s.flip ?? false
-        if s.flip == nil, let b = index[ObjectIdentifier(s.element)].map({ bodies[$0].id }), let c = game.controllerIndex(b) {
-            flip = game.controllers[c].state.facing < 0
+        if s.flip == nil, let at = index[ObjectIdentifier(s.element)] {
+            if let c = game.controllerIndex(bodies[at].id) {
+                flip = game.controllers[c].state.facing < 0
+            } else {
+                flip = bodies[at].facing < 0
+            }
         }
         guard frame != s.shown || flip != s.shownFlip || !s.shownAtlas else { return }
         let rect = s.sheet.sourceRect(frame: frame)

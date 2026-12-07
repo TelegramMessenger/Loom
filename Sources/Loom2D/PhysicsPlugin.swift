@@ -64,6 +64,12 @@ public struct LoomPhysicsStats {
     public var refusedRuns = 0
     public var runSeconds: Double = 0
     public var frozen = false
+    public var continuous = false
+    public var pause = ""
+    public var cpuMillisecondsLastSecond: Double = 0
+    public var movingBodies = 0
+    public var refusedBodies = 0
+    public var worlds = 1
 }
 
 public final class LoomPhysicsPlugin: LoomViewPlugin {
@@ -79,6 +85,28 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         var seed: UInt64 = 1
         var maxBodies = 4000
         var inertia: Float = 0
+        var continuous = false
+    }
+
+    enum ContinuousPause: String {
+        case idle, cpu, focus
+    }
+
+    struct ContinuousRun {
+        var active = false
+        var seenActions: UInt64 = 0
+        var idleSeconds: Double = 0
+        var windowSeconds: Double = 0
+        var windowMilliseconds: Double = 0
+        var overSeconds = 0
+        var paused: ContinuousPause?
+        var pausedActions: UInt64 = 0
+    }
+
+    struct Steering {
+        var target: V2
+        var speed: Float
+        var acceleration: Float
     }
 
     struct Body {
@@ -100,6 +128,9 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         var breakImpulse: Float = 0
         var awakeLast = true
         var brokenJoints: Set<Int> = []
+        var steering: Steering?
+        var facing: Float = 1
+        var walking = false
     }
 
     struct Drive {
@@ -228,6 +259,16 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var letterSets: [LetterSet] = []
     let game = LoomGame2D()
     var run = BoundedRun()
+    var live = ContinuousRun()
+    var focusObservers: [NSObjectProtocol] = []
+    var isFocused: (LoomView) -> Bool = LoomPhysicsPlugin.focused
+    var movingCount = 0
+    var steerCount = 0
+    weak var owner: LoomPhysicsPlugin?
+    var secondaries: [LoomPhysicsPlugin] = []
+    var assigned: Element?
+    var containerOrder: [ObjectIdentifier] = []
+    weak var pressedWorld: LoomPhysicsPlugin?
     var runGate = LoomUserActionGate(runsPerAction: 1)
     var pointerActions: UInt64 = 0
     var appliedBudget: LoomEffectBudget?
@@ -255,6 +296,13 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         world.def.enableSleep = true
     }
 
+    convenience init(view: LoomView, owner: LoomPhysicsPlugin) {
+        self.init(view: view)
+        self.owner = owner
+        isFocused = owner.isFocused
+        uptimeNanoseconds = owner.uptimeNanoseconds
+    }
+
     let usesBodies: Bool
     let usesGame: Bool
     let usesCamera: Bool
@@ -263,9 +311,15 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     public var ownsPose: Bool { true }
 
     public func detach(_ view: LoomView) {
+        for s in secondaries {
+            s.detach(view)
+            s.removeAll()
+        }
+        secondaries.removeAll()
         if config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: nil) }
         stopFrames?()
         stopFrames = nil
+        dropFocusObservers()
         endAllLetters()
         releaseParticles()
         for r in records { r.rope?.removeFromSuperlayer() }
@@ -274,21 +328,79 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     deinit {
         stopFrames?()
+        focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
         for set in letterSets { set.letters.end() }
     }
 
     // MARK: sync with the element tree
 
-    public func didRender(_ view: LoomView) {
-        guard let root = view.runtime.root else { return }
-        var found: Element?
-        if let c = container, c.style.physics != .null, isAttached(c, root) {
-            found = c
-        } else {
-            root.forEachDescendant { e in if found == nil, e.style.physics != .null { found = e } }
-            if root.style.physics != .null { found = root }
+    var worlds: [LoomPhysicsPlugin] {
+        if let owner { return owner.worlds }
+        return secondaries.isEmpty ? [self] : [self] + secondaries
+    }
+
+    var orderedWorlds: [LoomPhysicsPlugin] {
+        let all = worlds
+        guard all.count > 1 else { return all }
+        let order = (owner ?? self).containerOrder
+        func rank(_ w: LoomPhysicsPlugin) -> Int {
+            guard let c = w.container else { return Int.max }
+            return order.firstIndex(of: ObjectIdentifier(c)) ?? Int.max
         }
-        if usesGame { syncSprites(root) }
+        return all.sorted { rank($0) < rank($1) }
+    }
+
+    func physicsContainers(_ root: Element, limit: Int) -> [Element] {
+        if root.style.physics != .null { return [root] }
+        var found: [Element] = []
+        func visit(_ e: Element) {
+            for child in e.children {
+                guard found.count < limit else { return }
+                if child.style.physics != .null { found.append(child) } else { visit(child) }
+            }
+        }
+        visit(root)
+        return found
+    }
+
+    func assignContainers(_ found: [Element], _ view: LoomView) {
+        var free = found
+        for w in [self] + secondaries {
+            if let c = w.container, c.style.physics != .null, let k = free.firstIndex(where: { $0 === c }) {
+                w.assigned = c
+                free.remove(at: k)
+            } else {
+                w.assigned = nil
+            }
+        }
+        if assigned == nil, !free.isEmpty { assigned = free.removeFirst() }
+        for w in secondaries where w.assigned == nil && !free.isEmpty { w.assigned = free.removeFirst() }
+        for c in free {
+            let w = LoomPhysicsPlugin(view: view, owner: self)
+            w.assigned = c
+            secondaries.append(w)
+        }
+        for w in secondaries where w.assigned == nil {
+            w.detach(view)
+            w.removeAll()
+        }
+        secondaries.removeAll { $0.assigned == nil }
+        containerOrder = found.map(ObjectIdentifier.init)
+        stats.worlds = 1 + secondaries.count
+    }
+
+    public func didRender(_ view: LoomView) {
+        guard owner == nil, let root = view.runtime.root else { return }
+        assignContainers(physicsContainers(root, limit: view.effectBudget?.containers ?? 16), view)
+        let others = Set(secondaries.compactMap { $0.assigned.map(ObjectIdentifier.init) })
+        render(view, root: root, found: assigned, sprites: usesGame ? (root, others) : nil)
+        for w in secondaries {
+            w.render(view, root: root, found: w.assigned, sprites: w.usesGame ? w.assigned.map { ($0, []) } : nil)
+        }
+    }
+
+    func render(_ view: LoomView, root: Element, found: Element?, sprites: (Element, Set<ObjectIdentifier>)?) {
+        if let (from, skipping) = sprites { syncSprites(from, skipping: skipping) }
         guard let c = found else {
             if config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: nil) }
             removeAll()
@@ -301,6 +413,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             applyConfig(c.style.physics, trust: view.trust)
             if pausedAnimations && !config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: nil) }
         }
+        if config.continuous, live.paused != nil, stopFrames == nil, !config.paused { startIfNeeded() }
         if config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: c.renderObject as? CALayer) }
         movesHostedViews = view.pluginHasHostedViews(in: c)
         if c.frame.size != containerSize {
@@ -381,9 +494,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
     }
 
-    func syncSprites(_ root: Element) {
+    func syncSprites(_ root: Element, skipping: Set<ObjectIdentifier> = []) {
         var seen = Set<ObjectIdentifier>()
         func visit(_ e: Element) {
+            guard skipping.isEmpty || !skipping.contains(ObjectIdentifier(e)) else { return }
             if !e.style.hidden, case let .record(g) = e.style.game, g["kind"]?.asString == "sprite", syncSprite(e) { seen.insert(ObjectIdentifier(e)) }
             for c in e.children { visit(c) }
         }
@@ -403,6 +517,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             appliedBudget = view?.effectBudget
             stop()
             run = BoundedRun()
+            live = ContinuousRun()
             if appliedBudget != nil { removeAll() }
         }
         var c = Config()
@@ -426,14 +541,30 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             if let s = r["seed"]?.asDouble, s.isFinite { c.seed = UInt64(max(1, min(abs(s), 9_007_199_254_740_991))) }
             if let m = r["maxBodies"]?.asDouble, m.isFinite { c.maxBodies = Int(max(0, min(4000, m))) }
             if let k = r["inertia"]?.asDouble, k.isFinite { c.inertia = Float(max(0, min(1, k))) }
+            c.continuous = r["continuous"]?.isTruthy ?? false
         }
         c.maxBodies = min(c.maxBodies, Loom2D.maxBodies[trust] ?? 200)
         if let budget = view?.effectBudget {
             c.maxBodies = min(c.maxBodies, budget.bodies)
-            c.displayHz = c.displayHz > 0 ? min(c.displayHz, budget.framesPerSecond) : budget.framesPerSecond
-            c.hz = min(c.hz, Float(budget.stepHz))
+            if c.continuous, let game = budget.continuous {
+                c.maxBodies = min(c.maxBodies, game.bodies)
+                c.displayHz = c.displayHz > 0 ? min(c.displayHz, game.framesPerSecond) : game.framesPerSecond
+                c.hz = min(c.hz, Float(game.stepHz))
+            } else {
+                c.continuous = false
+                c.displayHz = c.displayHz > 0 ? min(c.displayHz, budget.framesPerSecond) : budget.framesPerSecond
+                c.hz = min(c.hz, Float(budget.stepHz))
+            }
             c.substeps = min(c.substeps, 4)
+        } else {
+            c.continuous = false
         }
+        if c.continuous != config.continuous {
+            stop()
+            live = ContinuousRun()
+            run = BoundedRun()
+        }
+        stats.continuous = c.continuous
         let rescale = c.scale != config.scale
         if c.displayHz != config.displayHz { stop() }
         let oldWorld = game.worldSize
@@ -512,6 +643,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let typeName = r["type"]?.asString ?? "dynamic"
         let platformer = typeName == "platformer"
         let type: P2BodyType = ["static", "sensor"].contains(typeName) ? .static : (typeName == "kinematic" || platformer ? .kinematic : .dynamic)
+        guard admitsBody(moving: type != .static) else {
+            stats.refusedBodies += 1
+            return false
+        }
         var d = P2BodyDef(type: type, position: V2(Float(start.x), Float(start.y)) / s, angle: Float(e.style.rotation) * .pi / 180)
         d.bullet = r["bullet"]?.isTruthy ?? false
         d.fixedRotation = platformer || (r["fixedRotation"]?.isTruthy ?? false)
@@ -550,6 +685,8 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
                            breakImpulse: clamp(r["breakImpulse"], typeName == "breakable" ? 1 : 0, 0...1_000_000),
                            awakeLast: world.isAwake(id)))
         hasBreakableBodies = hasBreakableBodies || bodies[i].breakImpulse > 0
+        if type != .static { movingCount += 1 }
+        stats.movingBodies = movingCount
         if e.style.joint != .null { pendingJoints = true }
         index[key] = i
         byBody[id] = i
@@ -585,9 +722,26 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
     }
 
+    func admitsBody(moving: Bool) -> Bool {
+        guard let budget = view?.effectBudget else { return true }
+        let all = worlds
+        guard all.count > 1 || config.continuous else { return true }
+        var total = 0, movingTotal = 0
+        for w in all {
+            total += w.bodies.count
+            movingTotal += w.movingCount
+        }
+        guard config.continuous, let game = budget.continuous else { return total < budget.bodies }
+        guard total < max(budget.bodies, game.bodies) else { return false }
+        return moving ? movingTotal < game.movingBodies : total - movingTotal < game.staticBodies
+    }
+
     func remove(at i: Int) {
         let b = bodies[i]
         if b.drive != nil { driveCount -= 1 }
+        if b.steering != nil { steerCount -= 1 }
+        if b.dynamic { movingCount -= 1 }
+        stats.movingBodies = movingCount
         if !records.isEmpty { dropJoints(touching: b.id) }
         if !game.controllers.isEmpty { removeController(b.id) }
         world.destroyBody(b.id)
@@ -625,6 +779,24 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     // MARK: rendering
 
     public func transform(for element: Element) -> CATransform3D? {
+        if let t = transformHere(for: element) { return t }
+        for w in secondaries { if let t = w.transformHere(for: element) { return t } }
+        return nil
+    }
+
+    public func hitTransform(for element: Element) -> CATransform3D? {
+        if let t = hitTransformHere(for: element) { return t }
+        for w in secondaries { if let t = w.hitTransformHere(for: element) { return t } }
+        return nil
+    }
+
+    public func contentTransform(for element: Element) -> CGAffineTransform? {
+        if let t = contentTransformHere(for: element) { return t }
+        for w in secondaries { if let t = w.contentTransformHere(for: element) { return t } }
+        return nil
+    }
+
+    func transformHere(for element: Element) -> CATransform3D? {
         if !deformables.isEmpty, let model = deformables.first(where: { $0.element === element }) { return deformableTransform(model) }
         guard let i = index[ObjectIdentifier(element)] else { return nil }
         bodies[i].shown = true
@@ -632,7 +804,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return transform(bodies[i], alpha: 1)
     }
 
-    public func hitTransform(for element: Element) -> CATransform3D? {
+    func hitTransformHere(for element: Element) -> CATransform3D? {
         if !deformables.isEmpty, let model = deformables.first(where: { $0.element === element }) { return deformableTransform(model) }
         guard let i = index[ObjectIdentifier(element)], bodies[i].shown else { return nil }
         return transform(bodies[i], alpha: 1)
@@ -656,7 +828,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let lettering = !letterSets.isEmpty
         let gaming = game.wantsClock
         guard stopFrames == nil, !config.paused, let view, !bodies.isEmpty || mouseJoint >= 0 || live || ticking || lettering || deformablesAwake || gaming else { return }
-        guard !world.isSleeping || mouseJoint >= 0 || live || ticking || lettering || driveCount > 0 || deformablesAwake || !pendingPhysicsNotes.isEmpty || gaming else { return }
+        guard !world.isSleeping || mouseJoint >= 0 || live || ticking || lettering || driveCount > 0 || steerCount > 0 || deformablesAwake || !pendingPhysicsNotes.isEmpty || gaming else { return }
         guard admitRun(view) else { return }
         accumulator = 0
         deformableTime = 0
@@ -674,6 +846,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     func admitRun(_ view: LoomView) -> Bool {
         guard view.effectBudget != nil else { return true }
+        if config.continuous { return admitContinuous(view) }
         if run.active && !runGate.isFresh(userActions) { return true }
         guard runGate.take(userActions) else {
             stats.refusedRuns = runGate.refused
@@ -706,6 +879,100 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return true
     }
 
+    static func focused(_ view: LoomView) -> Bool {
+        guard NSApp?.isActive == true, let window = view.window else { return false }
+        return window.isKeyWindow
+    }
+
+    func admitContinuous(_ view: LoomView) -> Bool {
+        guard isFocused(view) else {
+            pauseContinuous(.focus)
+            return false
+        }
+        switch live.paused {
+        case .idle?, .cpu?:
+            guard userActions != live.pausedActions else { return false }
+        case .focus?, nil:
+            break
+        }
+        if live.paused != nil || !live.active {
+            let resumedFromFocus = live.paused == .focus
+            live = ContinuousRun(active: true, seenActions: userActions)
+            if !resumedFromFocus { stats.runs += 1 }
+            stats.pause = ""
+            stats.frozen = false
+        }
+        observeFocus(view)
+        return true
+    }
+
+    func pauseContinuous(_ reason: ContinuousPause) {
+        guard live.paused == nil || reason != .focus else { return }
+        live.paused = reason
+        live.active = false
+        live.pausedActions = userActions
+        stats.pause = reason.rawValue
+        stats.frozen = reason != .focus
+        stop()
+        if reason != .focus {
+            endAllLetters()
+            releaseParticles()
+        }
+    }
+
+    func observeFocus(_ view: LoomView) {
+        guard focusObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let wake: (Notification) -> Void = { [weak self] _ in
+            guard let self, self.live.paused == .focus, self.stopFrames == nil else { return }
+            self.startIfNeeded()
+        }
+        let sleep: (Notification) -> Void = { [weak self] _ in
+            guard let self, let view = self.view, self.config.continuous, self.stopFrames != nil, !self.isFocused(view) else { return }
+            self.pauseContinuous(.focus)
+        }
+        focusObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: wake))
+        focusObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: sleep))
+        if let window = view.window {
+            focusObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: wake))
+            focusObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: sleep))
+        }
+    }
+
+    func dropFocusObservers() {
+        focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        focusObservers.removeAll()
+    }
+
+    func accountContinuous(_ game: LoomContinuousBudget, dt: Double, ms: Double) -> Bool {
+        let slowdown = LoomPhysicsPlugin.unoptimizedSlowdown
+        let seconds = min(max(dt, 0), 0.25)
+        if userActions != live.seenActions {
+            live.seenActions = userActions
+            live.idleSeconds = 0
+        } else {
+            live.idleSeconds += seconds
+        }
+        live.windowSeconds += seconds
+        live.windowMilliseconds += ms
+        if live.windowSeconds >= 1 {
+            let perSecond = live.windowMilliseconds / live.windowSeconds
+            stats.cpuMillisecondsLastSecond = perSecond
+            live.overSeconds = perSecond > game.cpuMillisecondsPerSecond * slowdown ? live.overSeconds + 1 : 0
+            live.windowSeconds = 0
+            live.windowMilliseconds = 0
+        }
+        if live.overSeconds >= game.overBudgetSecondsToPause {
+            pauseContinuous(.cpu)
+            return true
+        }
+        if live.idleSeconds >= game.idleSeconds {
+            pauseContinuous(.idle)
+            return true
+        }
+        return false
+    }
+
     func freezeRun() {
         run.active = false
         stats.frozen = true
@@ -718,7 +985,12 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     public func tick(_ dt: Double) {
         guard let view, !config.paused else { endAllLetters(); stop(); return }
-        if view.effectBudget != nil, !run.active || runGate.isFresh(userActions), !admitRun(view) {
+        if config.continuous {
+            if !(live.active && live.paused == nil && isFocused(view)), !admitRun(view) {
+                stop()
+                return
+            }
+        } else if view.effectBudget != nil, !run.active || runGate.isFresh(userActions), !admitRun(view) {
             stop()
             return
         }
@@ -740,6 +1012,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             if hasCouplings { solveCouplings(Float(h)) }
             world.step(Float(h), substeps: config.substeps)
             if driveCount > 0 { stepDrives() }
+            if steerCount > 0 { stepSteering(Float(h)) }
             if !game.sprites.isEmpty { stepSprites(h) }
             if game.camera != nil { stepCamera(Float(h)) }
             steps += 1
@@ -764,7 +1037,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let alpha = game.clock.alpha
         stats.drawableWaitMs = 0
         if let p = particles, p.count > 0 { stepParticles(p, Float(min(scaled, 0.05))) }
-        let sleeping = world.isSleeping && mouseJoint < 0 && (particles?.count ?? 0) == 0 && letterSets.isEmpty && driveCount == 0 && !deformablesAwake
+        let sleeping = world.isSleeping && mouseJoint < 0 && (particles?.count ?? 0) == 0 && letterSets.isEmpty && driveCount == 0 && steerCount == 0 && !deformablesAwake
         let settling = sleeping && (wasAwake || !ticking)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -796,7 +1069,8 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         stats.lastFrameMs = ms
         stats.maxFrameMs = max(stats.maxFrameMs, ms)
         stats.totalFrameMs += ms
-        if let budget = view.effectBudget {
+        if config.continuous {
+        } else if let budget = view.effectBudget {
             if accountRun(budget, dt: dt, steps: steps, ms: ms) { return }
         } else if overBudget(ms, trust: view.trust) { return }
         for (a, b, speed) in begins {
@@ -805,8 +1079,13 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         for (sensor, visitor) in enters { _ = view.handle("sensor", [.string(sensor), .string(visitor)]) }
         for (name, args) in notes { _ = view.handle(name, args) }
         dispatchGameNotes(view)
-        if !watchers.isEmpty { readBack(final: sleeping && wasAwake) }
+        let group = owner ?? self
+        if !group.watchers.isEmpty { group.readBack(final: sleeping && wasAwake) }
         if ticking { runTick(dt, view) }
+        if config.continuous, let game = view.effectBudget?.continuous {
+            let total = max(0, Double(uptimeNanoseconds() - t0) / 1e6 - stats.drawableWaitMs)
+            if accountContinuous(game, dt: dt, ms: total) { return }
+        }
         onFrame?(stats)
         if sleeping {
             if !ticking && !game.wantsClock {
@@ -842,6 +1121,39 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
     }
 
+    func stepSteering(_ h: Float) {
+        let arrival = 1.5 / config.scale
+        for i in bodies.indices {
+            guard let steer = bodies[i].steering else { continue }
+            let b = bodies[i].id
+            let p = world.position(b)
+            let v = world.linearVelocity(b)
+            let horizontal = steer.target.y.isNaN
+            let target = V2(steer.target.x, horizontal ? p.y : steer.target.y)
+            let delta = target - p
+            let distance = length(delta)
+            if distance <= arrival {
+                world.setLinearVelocity(b, V2(0, horizontal ? v.y : 0))
+                bodies[i].steering = nil
+                bodies[i].walking = false
+                steerCount -= 1
+                if handlers.contains("arrive") { arrivals.append(bodies[i].element.style.id) }
+                continue
+            }
+            let braking = max(steer.speed * steer.speed / (2 * steer.acceleration), arrival)
+            let wanted = delta / distance * min(steer.speed, steer.speed * distance / braking)
+            var change = wanted - (horizontal ? V2(v.x, wanted.y) : v)
+            let most = steer.acceleration * h
+            let size = length(change)
+            if size > most { change = change / size * most }
+            let next = horizontal ? V2(v.x + change.x, v.y) : v + change
+            world.setLinearVelocity(b, next)
+            world.wake(b)
+            if abs(next.x) * config.scale > 4 { bodies[i].facing = next.x < 0 ? -1 : 1 }
+            bodies[i].walking = true
+        }
+    }
+
     func runTick(_ dt: Double, _ view: LoomView) {
         let interval = 1 / (Loom2D.maxTicksPerSecond[view.trust] ?? 15)
         guard clock - lastTick >= interval * 0.999 else { return }
@@ -872,6 +1184,12 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         guard let view, let c = container, let host = c.renderObject as? CALayer else { return }
         if view.effectBudget != nil, !admitRun(view) { return }
         let limit = min(Loom2D.maxParticles[view.trust] ?? 300, view.effectBudget?.particles ?? .max)
+        var room = n
+        if view.effectBudget != nil, owner != nil || !secondaries.isEmpty {
+            let others = worlds.reduce(0) { $0 + ($1 === self ? 0 : ($1.particles?.count ?? 0)) }
+            room = min(n, max(0, limit - others - (particles?.count ?? 0)))
+            guard room > 0 else { return }
+        }
         let p = particles ?? P2Particles(limit: limit)
         particles = p
         if particleRenderer == nil {
@@ -886,7 +1204,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             host.addSublayer(r.layer)
             CATransaction.commit()
         }
-        p.spawn(n, colors: colors, random: { self.random() }, make)
+        p.spawn(room, colors: colors, random: { self.random() }, make)
         stats.particles = p.count
         startIfNeeded()
     }
@@ -934,6 +1252,32 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     }
 
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+        pressedWorld = nil
+        guard !secondaries.isEmpty else { return mouseDownHere(view, at: p, event: event) }
+        for w in orderedWorlds.reversed() where w.local(p, view) != nil {
+            if w.mouseDownHere(view, at: p, event: event) {
+                pressedWorld = w
+                return true
+            }
+        }
+        return false
+    }
+
+    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool {
+        if let w = pressedWorld, w !== self { return w.mouseDraggedHere(view, at: p) }
+        return mouseDraggedHere(view, at: p)
+    }
+
+    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool {
+        if let w = pressedWorld, w !== self {
+            pressedWorld = nil
+            return w.mouseUpHere(view, at: p)
+        }
+        pressedWorld = nil
+        return mouseUpHere(view, at: p)
+    }
+
+    func mouseDownHere(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
         guard let q = local(p, view) else { return false }
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         let wp = V2(Float(q.x), Float(q.y)) / config.scale
@@ -981,7 +1325,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return false
     }
 
-    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool {
+    func mouseDraggedHere(_ view: LoomView, at p: CGPoint) -> Bool {
         guard let press = pressed else { return false }
         guard let c = container, let l = c.renderObject as? CALayer else { return true }
         let q = contentPoint(l.convert(p, from: view.contentLayer))
@@ -999,7 +1343,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return true
     }
 
-    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool {
+    func mouseUpHere(_ view: LoomView, at p: CGPoint) -> Bool {
         guard let press = pressed else { return false }
         pressed = nil
         pointerActions &+= 1
@@ -1045,7 +1389,34 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         return Float(rng % 10_000) / 10_000
     }
 
+    static let everyWorld: Set<String> = ["p2d.gravity", "p2d.shake", "p2d.wake", "p2d.reset"]
+    static let containerArgument: [String: Int] = ["p2d.burst": 5, "p2d.confetti": 1]
+
+    func knows(_ id: String) -> Bool {
+        body(named: id) != nil || letterSet(id) != nil || deformables.contains { $0.element?.style.id == id }
+            || game.sprites.contains { $0.element.style.id == id }
+    }
+
+    func world(for name: String, _ args: [Value]) -> LoomPhysicsPlugin {
+        let ordered = orderedWorlds
+        if let k = LoomPhysicsPlugin.containerArgument[name], k < args.count, let id = args[k].asString,
+           let named = ordered.first(where: { $0.container?.style.id == id }) {
+            return named
+        }
+        if let id = args.first?.asString, let holder = ordered.first(where: { $0.knows(id) }) { return holder }
+        return ordered.first(where: { $0.containerOnScreen }) ?? ordered.first ?? self
+    }
+
     public func perform(_ name: String, _ args: [Value]) {
+        guard owner == nil, !secondaries.isEmpty else { return performHere(name, args) }
+        if LoomPhysicsPlugin.everyWorld.contains(name) {
+            for w in worlds { w.performHere(name, args) }
+            return
+        }
+        world(for: name, args).performHere(name, args)
+    }
+
+    func performHere(_ name: String, _ args: [Value]) {
         if performDeformable(name, args) { startIfNeeded(); return }
         if performGame(name, args) { return }
         let s = config.scale
@@ -1086,6 +1457,25 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             if bodies[i].drive == nil { driveCount += 1 }
             bodies[i].drive = Drive(destination: destination, steps: steps)
             world.setLinearVelocity(b, delta * (config.hz / Float(steps)))
+        case "p2d.steer":
+            guard let id = args.first?.asString, let i = body(named: id), bodies[i].dynamic, let x = num(1), abs(x) <= 100_000 else { return }
+            let y = num(2).map { min(max($0, -100_000), 100_000) }
+            let speed = min(max(num(3) ?? 0, 0), 2000)
+            guard speed > 0 else {
+                if bodies[i].steering != nil {
+                    bodies[i].steering = nil
+                    steerCount -= 1
+                    bodies[i].walking = false
+                    let v = world.linearVelocity(bodies[i].id)
+                    world.setLinearVelocity(bodies[i].id, V2(0, y == nil ? v.y : 0))
+                }
+                return
+            }
+            let acceleration = min(max(num(4) ?? speed * 4, 1), 20_000)
+            if bodies[i].steering == nil { steerCount += 1 }
+            let here = world.position(bodies[i].id)
+            bodies[i].steering = Steering(target: V2(x / s, y.map { $0 / s } ?? .nan), speed: speed / s, acceleration: acceleration / s)
+            if world.linearVelocity(bodies[i].id) == .zero, length(V2(x / s, y.map { $0 / s } ?? here.y) - here) > 0 { world.wake(bodies[i].id) }
         case "p2d.spin":
             guard let w = num(1) else { return }
             for b in targets() { world.setAngularVelocity(b, world.angularVelocity(b) + w * .pi / 180) }
@@ -1500,6 +1890,7 @@ extension LoomPhysicsPlugin {
     // MARK: scroll inertia
 
     public func didScroll(_ view: LoomView, _ scroll: Element) {
+        for w in secondaries { w.didScroll(view, scroll) }
         guard config.inertia > 0, let c = container else { return }
         let key = ObjectIdentifier(scroll)
         let now = scroll.scrollOffset
@@ -1538,15 +1929,19 @@ extension LoomPhysicsPlugin {
     }
 
     public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
-        guard containerOnScreen else { return false }
+        let shown = worlds.filter { $0.containerOnScreen }
+        guard !shown.isEmpty else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomPhysicsPlugin.keyName(event) }
-        let driving = drivesKeys
+        let drivers = shown.filter { $0.drivesKeys }
+        let driving = !drivers.isEmpty
         guard handlers.contains("key") || handlers.contains("keyUp") || driving else { return false }
         if event.isARepeat { return keysDown.contains(event.keyCode) }
         if driving {
             keysDown.insert(event.keyCode)
-            game.heldKeys.insert(LoomPhysicsPlugin.keyName(event))
-            startIfNeeded()
+            for w in drivers {
+                w.game.heldKeys.insert(LoomPhysicsPlugin.keyName(event))
+                w.startIfNeeded()
+            }
         }
         guard handlers.contains("key") else {
             if !driving, handlers.contains("keyUp") { keysDown.insert(event.keyCode) }
@@ -1554,7 +1949,7 @@ extension LoomPhysicsPlugin {
         }
         let taken = view.handleTaking("key", [.string(LoomPhysicsPlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys)
         if taken { keysDown.insert(event.keyCode) }
-        startIfNeeded()
+        for w in shown { w.startIfNeeded() }
         return taken || driving
     }
 
@@ -1562,18 +1957,32 @@ extension LoomPhysicsPlugin {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         let name = LoomPhysicsPlugin.keyName(event)
-        game.heldKeys.remove(name)
+        for w in worlds { w.game.heldKeys.remove(name) }
         if handlers.contains("keyUp") { _ = view.handle("keyUp", [.string(name)]) }
         if handlers.contains("key"), let h = view.runtime.document.handlers.first(where: { $0.name == "key" }), h.parameters >= 2 {
             _ = view.handle("key", [.string(name), .bool(false)])
         }
-        startIfNeeded()
+        for w in worlds { w.startIfNeeded() }
         return true
     }
 
     // MARK: queries and read-back
 
+    static let coordinateQueries: Set<String> = ["p2d.pointQuery", "p2d.raycast", "p2d.shapeCast", "p2d.boxCast"]
+
     func query(_ name: String, _ args: [Value]) -> Value {
+        guard owner == nil, !secondaries.isEmpty, name != "p2d.keys" else { return queryHere(name, args) }
+        if LoomPhysicsPlugin.coordinateQueries.contains(name) {
+            for w in orderedWorlds where w.containerOnScreen {
+                let v = w.queryHere(name, args)
+                if v != .null { return v }
+            }
+            return .null
+        }
+        return world(for: name, args).queryHere(name, args)
+    }
+
+    func queryHere(_ name: String, _ args: [Value]) -> Value {
         if let result = queryExtended(name, args) { return result }
         if let result = queryGame(name, args) { return result }
         let s = config.scale
@@ -1652,26 +2061,31 @@ extension LoomPhysicsPlugin {
     }
 
     func value(for w: Watcher) -> Value? {
-        let s = config.scale
         func r1(_ v: Float) -> Value { .double((Double(v) * 10).rounded() / 10) }
         switch w.name {
         case "p2d.positions":
             var out = LoomRecord()
-            for b in bodies where !b.element.style.id.isEmpty {
-                let p = world.position(b.id) * s
-                out[b.element.style.id] = .list([r1(p.x), r1(p.y), r1(world.angle(b.id) * 180 / .pi)])
+            for physics in worlds {
+                let s = physics.config.scale
+                for b in physics.bodies where !b.element.style.id.isEmpty {
+                    let p = physics.world.position(b.id) * s
+                    out[b.element.style.id] = .list([r1(p.x), r1(p.y), r1(physics.world.angle(b.id) * 180 / .pi)])
+                }
             }
             return .record(out)
         default:
-            guard let i = bodies.firstIndex(where: { $0.element.style.id == w.id }) else { return nil }
-            if w.name == "p2d.angle" { return r1(world.angle(bodies[i].id) * 180 / .pi) }
-            let p = world.position(bodies[i].id) * s
-            return .list([r1(p.x), r1(p.y)])
+            for physics in worlds {
+                guard let i = physics.bodies.firstIndex(where: { $0.element.style.id == w.id }) else { continue }
+                if w.name == "p2d.angle" { return r1(physics.world.angle(physics.bodies[i].id) * 180 / .pi) }
+                let p = physics.world.position(physics.bodies[i].id) * physics.config.scale
+                return .list([r1(p.x), r1(p.y)])
+            }
+            return nil
         }
     }
 
     func readBack(final: Bool) {
-        let now = clock * 1000
+        let now = (secondaries.isEmpty ? clock : worlds.map(\.clock).max() ?? clock) * 1000
         for key in watcherOrder {
             guard var w = watchers[key] else { continue }
             guard final || now - w.last >= w.everyMs else { continue }
