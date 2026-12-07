@@ -418,7 +418,7 @@ extension LoomEditorView {
     public func captureDemoSnapshot() {
         if let view = preview {
             let scale = rasterScale ?? window?.backingScaleFactor ?? 2
-            snapshot = view.snapshotImage(scale: scale)
+            snapshot = view.snapshotImage(scale: scale, drawsNativeControls: true)
         }
         snapshotStatus = snapshot.map { "Captured \($0.width)×\($0.height) pixels" } ?? "Snapshot failed"
         refreshDemoTool()
