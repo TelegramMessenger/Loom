@@ -3,6 +3,7 @@ import AVFoundation
 import simd
 @testable import LoomAudio
 import LoomAudioPayload
+import LoomCompiler
 import LoomUI
 
 final class AudioEngineTests: XCTestCase {
@@ -37,6 +38,42 @@ final class AudioEngineTests: XCTestCase {
         let b = engine.render(frames: Int(seconds * 48000))!
         session.update()
         return b
+    }
+
+    func testDurationReadsHostPayloadOnceAndReusesDecodedClip() throws {
+        final class Source: LoomAudioAssetSource {
+            let audioAssetScope = UUID().uuidString
+            let payload = LoomAudioPayload(sampleRate: 48000, channels: 1, frames: 48000,
+                                          samples: Array(repeating: 0, count: 48000)).encoded()
+            var reads = 0
+            var available = true
+
+            func audioPayloadData(named name: String) -> Data? {
+                reads += 1
+                if name == "long" { return Data(count: LoomAudioLibrary.syncBuildBytes + 1) }
+                return available ? payload : nil
+            }
+        }
+
+        let source = Source()
+        let document = try LoomCompiler.compile("Text(\"Sound\")")
+        let view = LoomView(document: document, trust: .app)
+        view.sounds = source
+        let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+        defer { plugin.detach(view) }
+
+        XCTAssertEqual(plugin.query("audio.duration", [.string("chime")]), .double(1))
+        XCTAssertEqual(source.reads, 1)
+        XCTAssertEqual(plugin.query("audio.duration", [.string("chime")]), .double(1))
+        XCTAssertEqual(source.reads, 1)
+
+        XCTAssertEqual(plugin.query("audio.duration", [.string("long")]), .null)
+        XCTAssertEqual(source.reads, 2)
+        source.available = false
+        XCTAssertEqual(plugin.query("audio.duration", [.string("late")]), .null)
+        source.available = true
+        XCTAssertEqual(plugin.query("audio.duration", [.string("late")]), .double(1))
+        XCTAssertEqual(source.reads, 4)
     }
 
     func testOfflineEngineIsAvailable() {
