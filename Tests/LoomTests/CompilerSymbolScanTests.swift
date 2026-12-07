@@ -139,6 +139,90 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertEqual(nestedSymbols.scope(at: nestedNS.range(of: "Box").location), .scene3D)
     }
 
+    func testIncrementalCompletionTokensMatchFreshLexingThroughEdits() throws {
+        let editedTails = [
+            "    Text(val)\n}",
+            "    Text(value)\n}",
+            "    Text(value)",
+            "    Text(value)\n}\n",
+            "    Text(\"Café\")\n}",
+            "    Text(\"Cafe\u{301}\")\n}",
+            "    Text(\"Café 👩🏽‍💻\")\n}",
+            "    Text(\"Café \\(value)\")\n}",
+            "    Text(\"Café \\(value\")\n}",
+            "    Text(\"Café \\(value)\")\n}",
+            "    Text(\"\"\"\n    multi\n    line\n    \"\"\")\n}",
+            "    Text(\"\"\"\n    multi\n    other\n    \"\"\")\n}",
+            "    Text(\"\"\"\n    multi\n    other\n",
+            "    /* closed\n    */ Text(value)\n}",
+            "    /* open\n",
+            "    /* open\n    still a comment\n    */ Text(value)\n}",
+            "    Text(20%)\n}",
+            "    Text(20% 3)\n}",
+            "    Text(20%\n    3)\n}",
+            "    Text(20%    3)\n}",
+            "    Text(20%\n    3)\n}",
+            "    § Text(value)\n}",
+            "    Text(value)\n}"
+        ]
+        let prefix = "state value: string = \"👩🏽‍💻\"\n// change this comment\n" +
+            String(repeating: "// an unchanged comment with no token\n", count: 18) + "VStack {\n"
+        for lineEnding in ["\n", "\r\n"] {
+            var sources = editedTails.map {
+                (prefix + $0).replacingOccurrences(of: "\n", with: lineEnding)
+            }
+            let last = try XCTUnwrap(sources.last)
+            let extended = last + lineEnding +
+                String(repeating: "// added comment with no token" + lineEnding, count: 18)
+            sources.append(extended + "Text(1)")
+            sources.append(extended + "Text(2)")
+            let editedPrefix = last.replacingOccurrences(of: "change this comment", with: "edited comment")
+            sources.append(editedPrefix)
+            sources.append(editedPrefix.replacingOccurrences(of: "state value", with: "state item"))
+            var previousSource: String?
+            var previous: CompletionTokenSnapshot?
+            for source in sources {
+                let updated = CompletionTokenSnapshot.scan(source, previousSource: previousSource, previous: previous)
+                let fresh = DocumentSymbols.scan(source).tokens
+                XCTAssertEqual(updated.tokens.count, fresh.count, source)
+                for (token, expected) in zip(updated.tokens, fresh) {
+                    XCTAssertEqual(token.kind, expected.kind, source)
+                    XCTAssertEqual(token.loc.offset, expected.loc.offset, source)
+                    XCTAssertEqual(token.loc.line, expected.loc.line, source)
+                    XCTAssertEqual(token.loc.column, expected.loc.column, source)
+                    XCTAssertEqual(token.end, expected.end, source)
+                    XCTAssertEqual(token.contentLine, expected.contentLine, source)
+                    XCTAssertEqual(token.interpolations.map(\.offset), expected.interpolations.map(\.offset), source)
+                    XCTAssertEqual(token.interpolations.map(\.line), expected.interpolations.map(\.line), source)
+                    XCTAssertEqual(token.interpolations.map(\.column), expected.interpolations.map(\.column), source)
+                }
+                previous = updated
+                previousSource = source
+            }
+        }
+    }
+
+    func testIncrementalCompletionResultsMatchFreshSymbolScans() {
+        let uncached = LoomCompletionData()
+        var cached = LoomCompletionData()
+        cached.enableDocumentSymbolCaching()
+        let markedSources = [
+            "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let pending = value\r\n    Text(§pen)\r\n}",
+            "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let pending = value\r\n    Text(pe§n)\r\n}",
+            "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let queued = value\r\n    Text(qu§e)\r\n}",
+            "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let queued = value\r\n}\r\nText(qu§e)",
+            "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let queued = value\r\n\r\nText(qu§e)"
+        ]
+        for markedSource in markedSources {
+            let cursor = (markedSource as NSString).range(of: "§").location
+            let source = markedSource.replacingOccurrences(of: "§", with: "")
+            let fresh = LoomCompletion.complete(source, cursor: cursor, data: uncached)
+            let updated = LoomCompletion.complete(source, cursor: cursor, data: cached)
+            XCTAssertEqual(updated.range, fresh.range)
+            XCTAssertEqual(updated.items, fresh.items)
+        }
+    }
+
     func testTypeValidationAndModuleRemappingPinRecordEnumAndImportSemantics() throws {
         let validSource = """
         type Card {

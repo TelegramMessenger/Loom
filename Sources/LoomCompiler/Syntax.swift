@@ -28,6 +28,12 @@ struct Token {
 }
 
 struct Lexer {
+    struct RestartPoint {
+        let offset: Int
+        let line: Int
+        let tokenIndex: Int
+    }
+
     let chars: [Character]
     var i = 0
     var line = 1
@@ -35,10 +41,15 @@ struct Lexer {
     var u16 = 0
     var comments: [(Int, Int)] = []
     var produced: [Token] = []
+    private(set) var restartPoints: [RestartPoint]?
+    private var lastRestartOffset: Int?
 
-    init(_ source: String, offsetBase: Int = 0) {
+    init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false) {
         chars = Array(source)
         u16 = offsetBase
+        self.line = line
+        restartPoints = recordRestartPoints ? [] : nil
+        lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
 
     private static let symbolsByFirstCharacter: [Character: [(text: String, characters: [Character])]] = {
@@ -69,9 +80,18 @@ struct Lexer {
         return true
     }
 
-    mutating func advance() {
+    mutating func advance(allowRestart: Bool = false) {
         u16 += chars[i].utf16.count
-        if chars[i] == "\n" || chars[i] == "\r\n" { line += 1; col = 1 } else { col += 1 }
+        if chars[i] == "\n" || chars[i] == "\r\n" {
+            line += 1
+            col = 1
+            if allowRestart, restartPoints != nil, lastRestartOffset.map({ u16 - $0 >= 256 }) != false {
+                restartPoints?.append(RestartPoint(offset: u16, line: line, tokenIndex: produced.count))
+                lastRestartOffset = u16
+            }
+        } else {
+            col += 1
+        }
         i += 1
     }
 
@@ -184,7 +204,10 @@ struct Lexer {
 
     mutating func skipTrivia() {
         while i < chars.count {
-            if chars[i].isWhitespace || chars[i] == ";" { advance(); continue }
+            if chars[i].isWhitespace || chars[i] == ";" {
+                advance(allowRestart: true)
+                continue
+            }
             if chars[i] == "/" && i + 1 < chars.count && chars[i + 1] == "/" {
                 let start = u16
                 while i < chars.count && chars[i] != "\n" && chars[i] != "\r\n" { advance() }
@@ -195,7 +218,11 @@ struct Lexer {
                 let start = u16
                 advance(); advance()
                 while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { advance() }
-                if i + 1 < chars.count { advance(); advance() }
+                if i + 1 < chars.count {
+                    advance(); advance()
+                } else {
+                    restartPoints = nil
+                }
                 comments.append((start, u16))
                 continue
             }

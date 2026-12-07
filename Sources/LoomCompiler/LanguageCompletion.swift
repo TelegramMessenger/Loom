@@ -1,6 +1,54 @@
 import Foundation
 import LoomCore
 
+struct CompletionTokenSnapshot {
+    let tokens: [Token]
+    private let restartPoints: [Lexer.RestartPoint]
+
+    static func scan(_ source: String, previousSource: String? = nil, previous: Self? = nil) -> Self {
+        if let previousSource, let previous, !previous.restartPoints.isEmpty {
+            var unchangedLength = 0
+            for (old, new) in zip(previousSource.utf16, source.utf16) {
+                guard old == new else { break }
+                unchangedLength += 1
+            }
+            if let pointIndex = previous.restartPoints.lastIndex(where: { $0.offset <= unchangedLength }) {
+                let point = previous.restartPoints[pointIndex]
+                let utf16Index = source.utf16.index(source.utf16.startIndex, offsetBy: point.offset)
+                if let index = String.Index(utf16Index, within: source) {
+                    var lexer = Lexer(source[index...], offsetBase: point.offset, line: point.line, recordRestartPoints: true)
+                    do {
+                        let suffix = try lexer.tokens()
+                        var tokens: [Token] = []
+                        tokens.reserveCapacity(point.tokenIndex + suffix.count)
+                        tokens.append(contentsOf: previous.tokens.prefix(point.tokenIndex))
+                        tokens.append(contentsOf: suffix)
+                        var points: [Lexer.RestartPoint] = []
+                        if let suffixPoints = lexer.restartPoints {
+                            points.reserveCapacity(pointIndex + 1 + suffixPoints.count)
+                            points.append(contentsOf: previous.restartPoints.prefix(pointIndex + 1))
+                            for suffixPoint in suffixPoints {
+                                points.append(Lexer.RestartPoint(offset: suffixPoint.offset, line: suffixPoint.line, tokenIndex: point.tokenIndex + suffixPoint.tokenIndex))
+                            }
+                        }
+                        return Self(tokens: tokens, restartPoints: points)
+                    } catch {
+                        return Self(tokens: LoomSyntax.lexerPartial(source), restartPoints: [])
+                    }
+                }
+            }
+        }
+
+        var lexer = Lexer(source, recordRestartPoints: true)
+        do {
+            let tokens = try lexer.tokens()
+            return Self(tokens: tokens, restartPoints: lexer.restartPoints ?? [])
+        } catch {
+            return Self(tokens: LoomSyntax.lexerPartial(source), restartPoints: [])
+        }
+    }
+}
+
 struct DocumentSymbols {
     enum CursorScope: Equatable {
         case topLevel
@@ -74,13 +122,13 @@ struct DocumentSymbols {
         "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onFocus", "onRemove", "onReveal", "accessibilityAction", "action"
     ]
 
-    static func scan(_ source: String) -> DocumentSymbols {
-        var lexer = Lexer(source)
+    static func scan(_ source: String, tokens cachedTokens: [Token]? = nil) -> DocumentSymbols {
         let tokens: [Token]
-        do {
-            tokens = try lexer.tokens()
-        } catch {
-            tokens = LoomSyntax.lexerPartial(source)
+        if let cachedTokens {
+            tokens = cachedTokens
+        } else {
+            var lexer = Lexer(source)
+            tokens = (try? lexer.tokens()) ?? LoomSyntax.lexerPartial(source)
         }
         let ns = source as NSString
         var importedLibraries = Set<String>()
