@@ -151,6 +151,11 @@ public enum LoomStandardLibrary {
         LoomFunction("toOffset", ["id", "offset", "animated"], parameterTypes: ["string", "number", "bool"], optional: 1, kind: .action, example: "scroll.toOffset(\"feed\", 0, false)", summary: "Scrolls the ScrollView with that id to offset points from its top (from its leading edge when horizontal), clamped to its content. animated defaults to true."),
     ])
 
+    public static let haptic = LoomLibrary(name: "haptic", summary: "Force Touch trackpad feedback (NSHapticFeedbackManager), public, no grant. A tap is felt only while a finger rests on a Force Touch trackpad; elsewhere (a mouse, a Mac without one) it does nothing. Nothing plays while the view is hidden, occluded or minimised or the app is in the background. Untrusted and user documents (add-ons) feel it only as the result of a user action: within 2 s of a click, key or command the view handled, at most 4 calls per action and 8 taps a second; app documents have no action rule and 30 taps a second.", functions: [
+        LoomFunction("tap", ["kind", "timing"], parameterTypes: ["string", "string"], optional: 2, kind: .action, example: "haptic.tap(\"levelChange\")", summary: "Plays one tap: kind \"generic\" (the default), \"alignment\" (a snap into place) or \"levelChange\" (a step to a new level, the strongest). timing \"now\" (the default) or \"drawCompleted\", which waits for the window's next display pass so the tap lands with the frame that shows the change."),
+        LoomFunction("pattern", ["steps"], parameterTypes: ["[any]"], kind: .action, example: "haptic.pattern([\"generic\", 60, \"generic\", 120, \"levelChange\"])", summary: "Plays a short rhythm: each string is a tap of that kind, each number a pause in milliseconds before the next tap (taps are at least 20 ms apart). At most 8 taps within 1 s for untrusted and user documents (16 within 2 s for app documents); later steps are dropped. A new pattern replaces the one still playing, and a tap is skipped when the view is hidden by then."),
+    ])
+
     public static var pluginActions: [String: ([Value], LoomCall) -> Void] = [:]
     public static var pluginQueries: [String: ([Value]) -> Value] = [:]
     public static var scopedPluginQueries: [String: ([Value], AnyObject?) -> Value] = [:]
@@ -526,7 +531,7 @@ public enum LoomStandardLibrary {
     }
 
     static func implement(_ l: LoomLibraries) {
-        for f in p2d.functions + g3d.functions + audio.functions + scroll.functions {
+        for f in p2d.functions + g3d.functions + audio.functions + scroll.functions + haptic.functions {
             let name = f.name
             switch f.kind {
             case .action: l.implementAction(name) { args, call in pluginActions[name]?(args, call) }

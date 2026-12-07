@@ -2873,6 +2873,7 @@ public final class LoomRuntime {
 
     public private(set) var isHandlingDirectInput = false
     public private(set) var userActions: UInt64 = 0
+    public private(set) var userActionUptime: Double = 0
 
     public func perform(action: Int32, on element: Element?, arguments: [Value] = [], directInput: Bool = false) {
         guard !isPreparingLazyRowResource, document.actions.indices.contains(Int(action)) else { return }
@@ -2888,7 +2889,10 @@ public final class LoomRuntime {
         #endif
         let previous = isHandlingDirectInput
         isHandlingDirectInput = directInput
-        if directInput { userActions &+= 1 }
+        if directInput {
+            userActions &+= 1
+            userActionUptime = ProcessInfo.processInfo.systemUptime
+        }
         defer { isHandlingDirectInput = previous }
         performNow(action: action, on: element, arguments: arguments)
     }

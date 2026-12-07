@@ -225,6 +225,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var loadMoreTargets: [LoomLoadMoreTarget] = []
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
+    var hapticState: LoomHapticState?
+    var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false
     public var routesShortcutKeys = false
     var geometryGeneration = -1
@@ -1071,6 +1073,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         let theme = liveTheme?(theme) ?? theme
         #endif
         _ = LoomView.installScrollLibrary
+        _ = LoomHaptics.installed
         self.appliedTheme = theme
         self.images = images
         self.models = models
