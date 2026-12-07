@@ -3,8 +3,8 @@ import LoomCore
 
 extension Codegen {
     static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii"]
-    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold"]
-    static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain"]
+    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange"]
+    static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
     static let node3DModifiers: [String: String] = [
         "position": "position", "rotation": "rotation", "scale": "scale", "size": "size", "material": "material", "color": "color",
@@ -80,6 +80,8 @@ extension Codegen {
                 guard colors.count <= 16 else { throw error(".ascii(palette:) takes at most 16 colours", m.loc) }
             case ("fog", .list(let items)):
                 guard items.count == 2 else { throw error(".ascii(fog:) is [near, far] in world units", m.loc) }
+            case ("aerialRange", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(aerialRange:) is [near, far] in world units", m.loc) }
             default:
                 break
             }

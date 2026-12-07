@@ -32,7 +32,11 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 
 ### ASCII rendering
 
-`.ascii(…)` on a `Scene3D` redraws every frame as SF Mono glyphs on the GPU. The scene is drawn into an offscreen colour, depth and material buffer at about one sample per point, then each character cell (6 × 10 points by default) takes one glyph from a CoreText atlas built at runtime, so the glyphs match the app font. The cell's average colour picks a glyph from `ramp` by OKLab lightness; difference-of-Gaussians, depth and normal edges (Sobel direction, a vote over the cell's 48 samples) pick `| / - \\` instead. The glyph takes the scene colour; the background is the same colour darkened by `shade` and blended smoothly between cells.
+`.ascii(…)` on a `Scene3D` redraws every frame as SF Mono glyphs on the GPU. The scene is drawn into an offscreen colour, depth and material buffer at about one sample per point, then each character cell (6 × 10 points by default) takes one glyph from a CoreText atlas built at runtime, so the glyphs match the app font.
+
+The cell's average colour picks a glyph from `ramp` by OKLab lightness; difference-of-Gaussians, depth and normal edges (Sobel direction, a vote over the cell's 48 samples) pick `| / - \\` instead. The glyph takes the scene colour; the background is the same colour darkened by `shade` and blended smoothly between cells.
+
+For a readable world, calm the ground and lift the subjects: `.ascii(quiet: 0.7, outline: 0.8, groundDim: 0.5, aerial: 0.6)` with `.ascii(.hero)` on characters and buildings.
 
 ```loom
 state night = 0.0
@@ -61,10 +65,17 @@ Scene3D(camera: .perspective(fov: 40, position: [8, 7, 10], target: [0, 0.5, 0])
 | `stars:` | 0…0.25: the share of sky cells with a twinkling `·` `+` `*`. |
 | `shade:`, `exposure:`, `glow:`, `vignette:` | Background darkness (0.12), brightness before the ramp (1), strength of the halo around `.glow` nodes (1, 0…4), corner darkening (0…1). |
 | `animate:`, `bold:` | Water, grass and stars move with the scene clock (true); a heavier SF Mono weight (false). |
+| `quiet:` | 0…1 (0): cells of `.ascii(.grass)` nodes (mark the ground and a `Terrain` with it) that have little contrast and no edges draw their background tint with a sparse `.` or `,` instead of a ramp glyph, so flat ground goes calm and objects stand out; objects keep their fill. |
+| `outline:` | A colour, a strength 0…1, or `["#hex", strength]` (off): silhouette edges, where depth jumps between an object and what's behind it, take the edge glyph in that colour; a strength alone uses a bright version of the object's colour. Works with `edges: false` too. |
+| `focus:` | 0…1 (0.5): how much brighter, denser and more saturated the cells of `.ascii(.hero)` nodes draw. |
+| `groundDim:` | 0…1 (0): dims and desaturates the cells of `.ascii(.grass)` nodes (a `Terrain` marked `.ascii(.grass)` counts), and calm cells by part of it. |
+| `aerial:`, `aerialRange: [near, far]` | 0…1 (0): far cells lose saturation and contrast and take sparser glyphs between `near` and `far` world units (default the `fog:` range, else 12…60). |
 
-- `.ascii(.water | .grass | .glow | .plain | .standard)` on a `Mesh`, `Terrain`, `Voxels`, `Model` or `Panel3D` sets how its cells are drawn: water uses the `water` ramp, shimmers, sparkles and reflects the sky; grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels. A `Group` doesn't pass it to its children.
+- `.ascii(.water | .grass | .glow | .plain | .hero | .standard)` on a `Mesh`, `Terrain`, `Voxels`, `Model` or `Panel3D` sets how its cells are drawn: hero cells (a quarter of the cell's samples is enough, so thin characters keep them) are brighter, denser and more saturated by `focus:` and never go quiet; water uses the `water` ramp, shimmers, sparkles and reflects the sky;
+  grass uses the `grass` ramp, sways and leans in wind gusts and only takes depth and normal edges; glow is the densest glyph in a saturated colour with a soft halo on the cells around it (a light needs a `Light(.point)` next to it to light the scene); plain keeps the 3D pixels. A `Group` doesn't pass it to its children.
 - `Panel3D(.layers)` panels are layers over the Metal view, so they stay sharp over an ASCII scene; `Panel3D(.texture)` panels are turned into glyphs like any mesh unless they carry `.ascii(.plain)`.
-- Cost: the scene renders at about one sample per point without multisampling, then four small passes (edges, cells, composition). At 1100 × 680 points on Apple silicon the GPU time is about 2.5 ms against 1.2 ms for the normal renderer, and the offscreen textures take 14 bytes per sample (8.6 MB there) inside the scene's drawable budget (24 / 96 / 256 MB). A scene with `.water` or `.grass` nodes or `stars:` keeps its clock running while it's visible; otherwise it draws only when something changes. Hosts without Metal draw nothing, as for any `Scene3D`.
+- Cost: the scene renders at about one sample per point without multisampling, then four small passes (edges, cells, composition). At 1100 × 680 points on Apple silicon the GPU time is about 2.5 ms against 1.2 ms for the normal renderer, and the offscreen textures take 14 bytes per sample (8.6 MB there) inside the scene's drawable budget (24 / 96 / 256 MB).
+  A scene with `.water` or `.grass` nodes or `stars:` keeps its clock running while it's visible; otherwise it draws only when something changes. Hosts without Metal draw nothing, as for any `Scene3D`.
 
 ### Cameras
 

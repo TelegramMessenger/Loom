@@ -10,6 +10,7 @@ public struct Ascii3DConfig: Equatable {
     public static let defaultWater = " .-~=≈"
     public static let defaultGrass = " .,;!|"
     public static let defaultStars = "·+*"
+    public static let quietGlyphs = " .,"
     public static let maxRamp = 24
     public static let maxSet = 8
     public static let maxPalette = 16
@@ -36,6 +37,13 @@ public struct Ascii3DConfig: Equatable {
     public var vignette: Float = 0
     public var animate = true
     public var bold = false
+    public var quiet: Float = 0
+    public var outline: Float = 0
+    public var outlineColor: UInt32? = nil
+    public var focus: Float = 0.5
+    public var groundDim: Float = 0
+    public var aerial: Float = 0
+    public var aerialRange: SIMD2<Float>? = nil
 
     public init() {}
 
@@ -80,7 +88,30 @@ public struct Ascii3DConfig: Equatable {
         vignette = Self.number(r["vignette"], vignette, 0...1)
         if let a = r["animate"] { animate = a.isTruthy }
         if let b = r["bold"] { bold = b.isTruthy }
+        quiet = Self.number(r["quiet"], quiet, 0...1)
+        (outline, outlineColor) = Self.outline(r["outline"])
+        focus = Self.number(r["focus"], focus, 0...1)
+        groundDim = Self.number(r["groundDim"], groundDim, 0...1)
+        aerial = Self.number(r["aerial"], aerial, 0...1)
+        if let f = r["aerialRange"]?.asList, f.count == 2, let near = f[0].asDouble, let far = f[1].asDouble, near.isFinite, far.isFinite {
+            let n = Float(near).clamped(0...100_000)
+            aerialRange = SIMD2(n, max(n + 0.01, Float(far).clamped(0...100_000)))
+        }
     }
+
+    static func outline(_ v: Value?) -> (Float, UInt32?) {
+        guard let v else { return (0, nil) }
+        if case .bool(let on) = v { return (on ? 1 : 0, nil) }
+        if let d = v.asDouble { return (d.isFinite ? Float(d).clamped(0...1) : 0, nil) }
+        if v.asString != nil { return (1, Scene3DModel.color(v, 0xFFFF_FFFF)) }
+        if let list = v.asList, list.count == 2, list[0].asString != nil {
+            let strength = list[1].asDouble.map { $0.isFinite ? Float($0).clamped(0...1) : 1 } ?? 1
+            return (strength, Scene3DModel.color(list[0], 0xFFFF_FFFF))
+        }
+        return (0, nil)
+    }
+
+    var asciiAerialRange: SIMD2<Float> { aerialRange ?? fog ?? SIMD2(12, 60) }
 
     static func number(_ v: Value?, _ fallback: Float, _ range: ClosedRange<Float>) -> Float {
         guard let d = v?.asDouble, d.isFinite else { return fallback }
@@ -93,9 +124,9 @@ extension Float {
 }
 
 public enum AsciiNodeStyle: UInt8, CaseIterable {
-    case standard = 0, water = 1, grass = 2, glow = 3, plain = 4
+    case standard = 0, water = 1, grass = 2, glow = 3, plain = 4, hero = 5
 
-    public static let names: [String: AsciiNodeStyle] = ["standard": .standard, "none": .standard, "water": .water, "grass": .grass, "foliage": .grass, "glow": .glow, "plain": .plain]
+    public static let names: [String: AsciiNodeStyle] = ["standard": .standard, "none": .standard, "water": .water, "grass": .grass, "foliage": .grass, "glow": .glow, "plain": .plain, "hero": .hero]
 
     static func parse(_ v: Value?) -> UInt8 {
         guard let s = v?.asString else { return 0 }
@@ -109,12 +140,14 @@ struct AsciiGlyphSet: Equatable {
     var water: [Character] = []
     var grass: [Character] = []
     var stars: [Character] = []
+    var quiet: [Character] = Array(Ascii3DConfig.quietGlyphs)
 
-    var all: [Character] { ramp + edges + water + grass + stars }
+    var all: [Character] { ramp + edges + water + grass + stars + quiet }
     var edgeStart: Int { ramp.count }
     var waterStart: Int { ramp.count + edges.count }
     var grassStart: Int { waterStart + water.count }
     var starStart: Int { grassStart + grass.count }
+    var quietStart: Int { starStart + stars.count }
 }
 
 final class AsciiGlyphAtlas {
@@ -277,7 +310,8 @@ final class AsciiPipelines {
 
     struct AU {
         float4 grid; float4 target; float4 sets0; float4 sets1; float4 sets2;
-        float4 tone; float4 fog; float4 fogColor; float4 background; float4 view; float4 horizon; float4 palette[16];
+        float4 tone; float4 fog; float4 fogColor; float4 background; float4 view; float4 horizon;
+        float4 read0; float4 read1; float4 read2; float4 palette[16];
     };
 
     constant int SX = \(samplesX);
@@ -374,14 +408,14 @@ final class AsciiPipelines {
                            (d[2][0] + 2.0 * d[2][1] + d[2][2]) - (d[0][0] + 2.0 * d[0][1] + d[0][2]));
         float lap = abs(4.0 * d[1][1] - d[0][1] - d[2][1] - d[1][0] - d[1][2]);
         float near = max(min(min(1.0 - d[0][1], 1.0 - d[2][1]), min(min(1.0 - d[1][0], 1.0 - d[1][2]), 1.0 - d[1][1])), 1.0e-6);
-        if (lap / near > 0.6 && length(gd) > 0.0) { return float(direction(gd) + 1) * 0.25; }
+        if (lap / near > 0.6 && length(gd) > 0.0) { return float(direction(gd) + 5) * 0.125; }
         float2 gf = float2((f[0][2] + 2.0 * f[1][2] + f[2][2]) - (f[0][0] + 2.0 * f[1][0] + f[2][0]),
                            (f[2][0] + 2.0 * f[2][1] + f[2][2]) - (f[0][0] + 2.0 * f[0][1] + f[0][2]));
-        if (length(gf) > 0.55 && d[1][1] < 1.0) { return float(direction(gf) + 1) * 0.25; }
+        if (length(gf) > 0.55 && d[1][1] < 1.0) { return float(direction(gf) + 1) * 0.125; }
         if (style == 1u || style == 2u) { return 0.0; }
         float2 gl = float2((e[0][2] + 2.0 * e[1][2] + e[2][2]) - (e[0][0] + 2.0 * e[1][0] + e[2][0]),
                            (e[2][0] + 2.0 * e[2][1] + e[2][2]) - (e[0][0] + 2.0 * e[0][1] + e[0][2]));
-        if (length(gl) > 1.5) { return float(direction(gl) + 1) * 0.25; }
+        if (length(gl) > 1.5) { return float(direction(gl) + 1) * 0.125; }
         return 0.0;
     }
 
@@ -399,24 +433,33 @@ final class AsciiPipelines {
         float3 sum = float3(0.0);
         float depthSum = 0.0;
         int sky = 0;
-        int classes[5] = {0, 0, 0, 0, 0};
+        int classes[6] = {0, 0, 0, 0, 0, 0};
         int votes[4] = {0, 0, 0, 0};
+        int silhouette = 0;
+        float lumSum = 0.0, lumSquares = 0.0;
         for (int j = 0; j < SY; j++) {
             for (int i = 0; i < SX; i++) {
                 float2 at = (cell + (float2(i, j) + 0.5) / float2(SX, SY)) / grid * sceneSize;
                 uint2 t = uint2(clamp(int2(at), int2(0), sceneMax));
                 float4 c = scene.read(t);
                 float4 g = gbuf.read(t);
-                uint code = uint(edges.read(t).r * 4.0 + 0.5);
-                if (code > 0u) { votes[min(code - 1u, 3u)] += 1; }
+                uint code = uint(edges.read(t).r * 8.0 + 0.5);
+                if (code > 0u) { votes[(code - 1u) & 3u] += 1; }
+                if (code > 4u) { silhouette += 1; }
                 sum += c.rgb;
+                float l = luma(c.rgb);
+                lumSum += l;
+                lumSquares += l * l;
                 if (g.r > 0.998) { sky += 1; } else { depthSum += g.r; }
-                classes[clamp(int(g.g * 7.0 + 0.5), 0, 4)] += 1;
+                classes[clamp(int(g.g * 7.0 + 0.5), 0, 5)] += 1;
             }
         }
         int cls = 0;
         for (int k = 1; k < 5; k++) { if (classes[k] > classes[cls]) { cls = k; } }
         bool isSky = sky * 2 > samples;
+        if (!isSky && classes[5] * 4 >= samples) { cls = 5; }
+        float meanLuma = lumSum / float(samples);
+        float contrast = sqrt(max(lumSquares / float(samples) - meanLuma * meanLuma, 0.0));
         int best = 0;
         for (int k = 1; k < 4; k++) { if (votes[k] > votes[best]) { best = k; } }
 
@@ -458,6 +501,16 @@ final class AsciiPipelines {
 
         int rampCount = int(u.sets0.x);
         float level = saturate((lightness - 0.12) / 0.78);
+        float quiet = u.read0.x, focus = u.read0.y, groundDim = u.read0.z;
+        float far = (u.read0.w > 0.0 && !isSky) ? u.read0.w * smoothstep(u.read1.y, u.read1.z, distance) : 0.0;
+        bool ground = cls == 2;
+        int edgeVotes = votes[0] + votes[1] + votes[2] + votes[3];
+        bool outlined = u.read1.x > 0.0 && !isSky && cls != 4 && float(silhouette) >= u.sets0.w * float(samples);
+        float activity = contrast * 2.2 + float(edgeVotes) / float(samples);
+        bool calm = quiet > 0.0 && !isSky && !outlined && ground && activity < mix(0.05, 0.22, quiet);
+        level *= 1.0 - 0.5 * far;
+        if (ground) { level *= 1.0 - 0.4 * groundDim; }
+        if (cls == 5) { level = saturate(level + 0.2 * focus); }
         int glyph = min(int(level * float(rampCount)), rampCount - 1);
 
         float3 fgLab = lab;
@@ -465,6 +518,17 @@ final class AsciiPipelines {
         fgLab.yz *= 1.2;
         float3 bgLin = toLinear(avg) * u.tone.x * u.tone.y + haloLin * haloStrength * 0.1;
         if (u.fog.z > 0.5 && !isSky) { bgLin = mix(bgLin, toLinear(u.fogColor.rgb) * u.tone.y, fogAmount); }
+        if (ground || calm) {
+            float dim = ground ? groundDim : groundDim * 0.6;
+            fgLab.x *= 1.0 - 0.45 * dim;
+            fgLab.yz *= 1.0 - 0.65 * dim;
+            bgLin *= 1.0 - 0.5 * dim;
+        }
+        if (cls == 5) {
+            fgLab.x = min(1.0, fgLab.x + 0.12 * focus);
+            fgLab.yz *= 1.0 + 0.4 * focus;
+            bgLin *= 1.0 + 0.8 * focus;
+        }
 
         float animate = u.target.w;
         float plain = 0.0;
@@ -516,7 +580,35 @@ final class AsciiPipelines {
             plain = 1.0;
             edge = false;
         }
+        if (calm) {
+            int quietStart = int(u.read2.w);
+            float density = mix(0.5, 0.07, quiet);
+            bool gusting = cls == 2 && glyph == int(u.sets0.y) + 1;
+            if (!gusting) {
+                glyph = quietStart + (hash < density ? (hash12(cell + 5.0) < 0.6 ? 1 : 2) : 0);
+                fgLab.x = mix(fgLab.x, oklab(bgLin).x + 0.16, 0.45 * quiet);
+            }
+            bgLin = mix(bgLin, toLinear(avg) * u.tone.x * max(u.tone.y, 0.1), 0.35 * quiet);
+            edge = false;
+        }
         if (edge) { glyph = int(u.sets0.y) + best; }
+        float outlineStrength = 0.0;
+        if (outlined) {
+            int dir = 0;
+            for (int k = 1; k < 4; k++) { if (votes[k] > votes[dir]) { dir = k; } }
+            glyph = int(u.sets0.y) + dir;
+            outlineStrength = u.read1.x;
+            float3 ink = u.read1.w > 0.5 ? u.read2.xyz : float3(0.97, fgLab.yz * 0.45);
+            fgLab = mix(fgLab, ink, outlineStrength);
+            bgLin *= 1.0 - 0.6 * outlineStrength;
+        }
+        if (far > 0.0) {
+            float3 bgFar = oklab(bgLin);
+            bgFar.yz *= 1.0 - 0.75 * far;
+            bgLin = fromOklab(bgFar);
+            fgLab.yz *= 1.0 - 0.85 * far;
+            fgLab.x = mix(fgLab.x, bgFar.x + 0.16, 0.55 * far);
+        }
 
         int paletteCount = int(u.sets2.w);
         if (paletteCount > 0) {
@@ -532,7 +624,7 @@ final class AsciiPipelines {
             fgLab = float3(mix(pick.x, fgLab.x, 0.35), pick.yz);
         }
         float3 bgLab = oklab(bgLin);
-        if (!isSky) { fgLab.x = max(fgLab.x, bgLab.x + 0.14); }
+        if (!isSky && !(outlined && u.read1.w > 0.5)) { fgLab.x = max(fgLab.x, bgLab.x + 0.14); }
         CellOut o;
         o.a = float4(toDisplay(fromOklab(fgLab)), float(glyph) / 255.0);
         o.b = float4(toDisplay(bgLin), plain);
@@ -705,13 +797,16 @@ final class AsciiRenderer {
             F4(bg, 0),
             F4(Float(target.x), Float(target.y), 0, 0),
             F4(Scene3DModel.rgb(config.horizon ?? background), config.horizon == nil ? 0 : 1),
+            F4(config.quiet, config.focus, config.groundDim, config.aerial),
+            F4(config.outline, config.asciiAerialRange.x, config.asciiAerialRange.y, config.outlineColor == nil ? 0 : 1),
+            F4(config.outlineColor.map { AsciiColor.oklab(Scene3DModel.rgb($0)) } ?? .zero, Float(set.quietStart)),
         ]
         for c in config.palette.prefix(Ascii3DConfig.maxPalette) { u.append(F4(AsciiColor.oklab(Scene3DModel.rgb(c)), 0)) }
         while u.count < AsciiRenderer.uniformCount { u.append(.zero) }
         return u
     }
 
-    static let uniformCount = 11 + Ascii3DConfig.maxPalette
+    static let uniformCount = 14 + Ascii3DConfig.maxPalette
 
     func encode(_ commands: MTLCommandBuffer, target: MTLTexture, config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float) -> Int {
         guard let sceneColor, let sceneG, let sceneDepth, let dogTexture, let edgeTexture, let cellA, let cellB, let atlas else { return 0 }
@@ -719,7 +814,8 @@ final class AsciiRenderer {
         guard u.count == AsciiRenderer.uniformCount else { return 0 }
         let length = u.count * MemoryLayout<F4>.stride
         var calls = 0
-        if config.edges {
+        let findsEdges = config.edges || config.outline > 0
+        if findsEdges {
             dogPass.colorAttachments[0].texture = dogTexture
             if let enc = commands.makeRenderCommandEncoder(descriptor: dogPass) {
                 enc.setRenderPipelineState(pipelines.dog)
@@ -730,10 +826,10 @@ final class AsciiRenderer {
             }
         }
         edgePass.colorAttachments[0].texture = edgeTexture
-        edgePass.colorAttachments[0].loadAction = config.edges ? .dontCare : .clear
+        edgePass.colorAttachments[0].loadAction = findsEdges ? .dontCare : .clear
         edgePass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         if let enc = commands.makeRenderCommandEncoder(descriptor: edgePass) {
-            if config.edges {
+            if findsEdges {
                 enc.setRenderPipelineState(pipelines.edge)
                 enc.setFragmentTexture(dogTexture, index: 0)
                 enc.setFragmentTexture(sceneDepth, index: 1)

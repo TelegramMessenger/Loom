@@ -523,7 +523,7 @@ final class Metal3D {
         float d = distance(u.camPos.xyz, world);
         uint style = (params >> 28) & 7u;
         float3 n = normal * rsqrt(max(dot(normal, normal), 1e-8));
-        return float4(d / (d + 8.0), float(min(style, 4u)) / 7.0, style == 3u ? 1.0 : 0.0, dot(n, float3(0.36, 0.8, 0.48)) * 0.5 + 0.5);
+        return float4(d / (d + 8.0), float(min(style, 5u)) / 7.0, style == 3u ? 1.0 : 0.0, dot(n, float3(0.36, 0.8, 0.48)) * 0.5 + 0.5);
     }
 
     fragment GOut loom3dFragmentG(VO in [[stage_in]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]]) {

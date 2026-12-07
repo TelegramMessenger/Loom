@@ -75,6 +75,94 @@ final class Ascii3DTests: XCTestCase {
         XCTAssertNotNil(Ascii3DConfig(.bool(true)))
     }
 
+    func testReadabilityOptionsDefaultOffAndClamp() {
+        let plain = Ascii3DConfig()
+        XCTAssertEqual(plain.quiet, 0)
+        XCTAssertEqual(plain.outline, 0)
+        XCTAssertNil(plain.outlineColor)
+        XCTAssertEqual(plain.focus, 0.5)
+        XCTAssertEqual(plain.groundDim, 0)
+        XCTAssertEqual(plain.aerial, 0)
+        XCTAssertEqual(plain.asciiAerialRange, SIMD2(12, 60))
+        let wild = Ascii3DConfig(.record(LoomRecord([
+            "quiet": .double(5), "focus": .double(-1), "groundDim": .double(2), "aerial": .double(.nan),
+            "outline": .double(3), "aerialRange": .list([.double(50), .double(10)]), "fog": .list([.double(5), .double(40)]),
+        ])))!
+        XCTAssertEqual(wild.quiet, 1)
+        XCTAssertEqual(wild.focus, 0)
+        XCTAssertEqual(wild.groundDim, 1)
+        XCTAssertEqual(wild.aerial, 0)
+        XCTAssertEqual(wild.outline, 1)
+        XCTAssertNil(wild.outlineColor)
+        XCTAssertGreaterThan(wild.asciiAerialRange.y, wild.asciiAerialRange.x)
+        XCTAssertEqual(wild.asciiAerialRange.x, 50)
+        let fogged = Ascii3DConfig(.record(LoomRecord(["fog": .list([.double(5), .double(40)])])))!
+        XCTAssertEqual(fogged.asciiAerialRange, SIMD2(5, 40), "aerial fading follows the fog range by default")
+        XCTAssertEqual(Ascii3DConfig.outline(.string("#ff0000")).0, 1)
+        XCTAssertEqual(Ascii3DConfig.outline(.string("#ff0000")).1, Scene3DModel.color(.string("#ff0000"), 0))
+        XCTAssertEqual(Ascii3DConfig.outline(.list([.string("#00ff00"), .double(0.4)])).0, 0.4, accuracy: 1e-6)
+        XCTAssertEqual(Ascii3DConfig.outline(.list([.string("#00ff00"), .double(9)])).0, 1)
+        XCTAssertEqual(Ascii3DConfig.outline(.list([.string("#00ff00"), .double(-.infinity)])).0, 1)
+        XCTAssertEqual(Ascii3DConfig.outline(.bool(true)).0, 1)
+        XCTAssertEqual(Ascii3DConfig.outline(.bool(false)).0, 0)
+        XCTAssertEqual(Ascii3DConfig.outline(.double(-2)).0, 0)
+        XCTAssertEqual(Ascii3DConfig.outline(.list([.double(1), .double(2), .double(3)])).0, 0)
+    }
+
+    func testReadabilityOptionsCompile() throws {
+        let record = try scene3d("""
+        Scene3D {
+            Mesh(.box).ascii(.hero)
+        }.ascii(quiet: 0.7, outline: ["#fff4dc", 0.8], focus: 0.9, groundDim: 0.5, aerial: 0.6, aerialRange: [20, 80]).frame(width: 200, height: 120)
+        """)
+        let config = try XCTUnwrap(Ascii3DConfig(record["ascii"]))
+        XCTAssertEqual(config.quiet, 0.7, accuracy: 1e-6)
+        XCTAssertEqual(config.outline, 0.8, accuracy: 1e-6)
+        XCTAssertNotNil(config.outlineColor)
+        XCTAssertEqual(config.focus, 0.9, accuracy: 1e-6)
+        XCTAssertEqual(config.groundDim, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(config.asciiAerialRange, SIMD2(20, 80))
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Mesh(.box) }.ascii(aerialRange: [4])")) { error in
+            XCTAssertTrue("\(error)".contains("aerialRange"), "\(error)")
+        }
+    }
+
+    func testQuietCalmsFlatGroundAndOutlineMarksSilhouettes() throws {
+        let source = """
+        Scene3D(camera: .perspective(fov: 40, position: [0, 3, 6], target: [0, 0.5, 0]), background: "#101420", shadows: false) {
+            Light(.ambient, intensity: 0.5)
+            Light(.directional, intensity: 1.0, direction: [-0.5, -1, -0.4])
+            Mesh(.plane).size([20, 1, 20]).color("#6f8f45").ascii(.grass)
+            Mesh(.box).size([1.6, 1.6, 1.6]).position([0, 0.8, 0]).color("#d8c7a4").ascii(.hero)
+        }.ascii(cell: [6, 10]OPTIONS).frame(width: 240, height: 160)
+        """
+        func inkedCells(_ options: String) throws -> Int? {
+            guard let frame = try Self.render(source.replacingOccurrences(of: "OPTIONS", with: options), size: CGSize(width: 240, height: 160)) else { return nil }
+            var inked = 0
+            for cy in 0..<16 {
+                for cx in 0..<40 {
+                    var lo = 255, hi = 0
+                    for y in cy * 20..<min(320, cy * 20 + 20) {
+                        for x in cx * 12..<min(480, cx * 12 + 12) {
+                            let g = Int(frame.pixels[(y * 480 + x) * 4 + 1])
+                            lo = min(lo, g)
+                            hi = max(hi, g)
+                        }
+                    }
+                    if hi - lo > 40 { inked += 1 }
+                }
+            }
+            return inked
+        }
+        guard let busy = try inkedCells("") else { throw XCTSkip("Metal is unavailable") }
+        let calm = try XCTUnwrap(try inkedCells(", quiet: 1, groundDim: 0.6"))
+        XCTAssertLessThan(calm, busy * 3 / 4, "quiet ground draws far fewer full glyphs (\(calm) against \(busy))")
+        XCTAssertGreaterThan(calm, 20, "the hero box keeps its glyphs")
+        let bare = try XCTUnwrap(try inkedCells(", quiet: 1, groundDim: 0.6, edges: false"))
+        let outlined = try XCTUnwrap(try inkedCells(", quiet: 1, groundDim: 0.6, outline: 1, edges: false"))
+        XCTAssertGreaterThan(outlined, bare, "outline draws the box's silhouette even with edges off")
+    }
+
     func testNodeStylesReachTheInstanceBits() throws {
         let doc = try LoomCompiler.compile("""
         Scene3D(shadows: false) {
@@ -82,6 +170,7 @@ final class Ascii3DTests: XCTestCase {
             Mesh(.box).id("g").ascii(.grass)
             Mesh(.box).id("l").ascii(.glow)
             Mesh(.box).id("p").ascii(.plain)
+            Mesh(.box).id("h").ascii(.hero)
             Mesh(.box).id("s")
         }.ascii().frame(width: 100, height: 100)
         """)
@@ -94,6 +183,7 @@ final class Ascii3DTests: XCTestCase {
         XCTAssertEqual(scene.node("g")?.asciiStyle, AsciiNodeStyle.grass.rawValue)
         XCTAssertEqual(scene.node("l")?.asciiStyle, AsciiNodeStyle.glow.rawValue)
         XCTAssertEqual(scene.node("p")?.asciiStyle, AsciiNodeStyle.plain.rawValue)
+        XCTAssertEqual(scene.node("h")?.asciiStyle, AsciiNodeStyle.hero.rawValue)
         XCTAssertEqual(scene.node("s")?.asciiStyle, 0)
         XCTAssertTrue(view.plugin(LoomScenePlugin.self)?.asciiAnimating ?? false)
     }
