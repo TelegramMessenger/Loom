@@ -49,9 +49,24 @@ struct Lexer {
 
     func isPercentEnd(_ from: Int) -> Bool {
         var j = from
-        while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
-        guard j < chars.count else { return true }
-        return [")", ",", "]", "}", ";", "\n", "\r\n"].contains(chars[j])
+        while j < chars.count {
+            switch chars[j] {
+            case " ", "\t":
+                j += 1
+            case ")", ",", "]", "}", ";", "\n", "\r\n":
+                return true
+            case "/" where j + 1 < chars.count:
+                if chars[j + 1] == "/" { return true }
+                guard chars[j + 1] == "*" else { return false }
+                j += 2
+                while j + 1 < chars.count, chars[j] != "*" || chars[j + 1] != "/" { j += 1 }
+                guard j + 1 < chars.count else { return false }
+                j += 2
+            default:
+                return false
+            }
+        }
+        return true
     }
 
     mutating func advance() {

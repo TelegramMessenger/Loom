@@ -97,6 +97,8 @@ Space outside the view, like a CSS margin that never collapses. The measured siz
 
 `"infinity"` means fill. A percentage, `frame(width: "50%")` or `"\(p)%"`, is relative to the size the parent proposes. Percent heights need a parent with a known height; inside a scroll view they are ignored.
 
+A bare percentage such as `frame(width: 50%, height: 20)` also works. A comment can follow the percentage before the delimiter.
+
 ### fillWidth, fillHeight, grow
 
 `fillWidth()`, `fillHeight()`, `grow()`, `grow(n)`
