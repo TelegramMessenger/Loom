@@ -127,7 +127,7 @@ struct GlyphMaterial3D: Hashable {
         for (k, g) in glyphs.prefix(Self.maxGlyphs).enumerated() {
             codes[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8)
         }
-        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes, extra: F4(cutout, inkFloor, 0, 0), live: live.gpu)
+        return GlyphGPU(cellFillGrain: F4(cell.x, cell.y, fill, grain), countSparseInk: F4(Float(glyphs.count), sparse, ink, Float(weight) + (water ? 4 : 0)), codes: codes, extra: F4(cutout, inkFloor, live.light, 0), live: live.gpu)
     }
 }
 
@@ -135,6 +135,7 @@ struct LiveGlyphs3D: Hashable {
     var rate: Float = 0
     var motion: Float = 0
     var wind: Float = 0
+    var light: Float = 0
 
     init() {}
 
@@ -147,9 +148,10 @@ struct LiveGlyphs3D: Hashable {
         rate = Scene3DModel.float(r["rate"], rate).clamped(0...20)
         motion = Scene3DModel.float(r["motion"], motion).clamped(0...20)
         wind = Scene3DModel.float(r["wind"], wind).clamped(0...20)
+        light = Scene3DModel.float(r["light"], 0).clamped(0...20)
     }
 
-    var enabled: Bool { rate > 0 || motion > 0 || wind > 0 }
+    var enabled: Bool { rate > 0 || motion > 0 || wind > 0 || light > 0 }
     var gpu: F4 { F4(rate, motion, wind, enabled ? 1 : 0) }
 }
 

@@ -814,7 +814,28 @@ final class Metal3D {
         return loom3dGlyphPick(x, count);
     }
 
-    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke, float3 world, float speed, constant U &u) {
+    static float loom3dGustIntegral(float3 world, constant U &u) {
+        if (u.wind.z <= 0.0) { return 0.0; }
+        float phase = dot(world.xz, u.wind.xy) * 0.8;
+        float t = u.clock.x;
+        return u.wind.z * u.weather.z * (0.55 * t - 0.3 / 1.3 * cos(1.3 * t - phase) - 0.15 / 2.9 * cos(2.9 * t - phase * 1.7 + world.x * 0.3));
+    }
+
+    static float loom3dLightLevel(float3 world, float3 n, constant U &u, depth2d<float> shadowMap, sampler ss) {
+        float3 N = normalize(n);
+        float ndl = max(dot(N, -u.lightDir.xyz), 0.0);
+        float sh = 1.0;
+        if (u.lightDir.w > 0.5 && ndl > 0.0) {
+            float4 lp = u.lightViewProj * float4(world + N * u.shadow.x * 1.5, 1.0);
+            float3 p = lp.xyz / lp.w;
+            float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+            if (all(uv > float2(0.0)) && all(uv < float2(1.0)) && p.z < 1.0) { sh = shadowMap.sample_compare(ss, uv, p.z - u.shadow.y); }
+        }
+        float luminance = dot(u.lightColor.rgb, float3(0.3, 0.5, 0.2));
+        return 8.0 * ndl * sh * loom3dCloud(world, u) * min(luminance, 2.0) + 2.0 * dot(u.ambient.rgb, float3(0.3, 0.5, 0.2));
+    }
+
+    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke, float3 world, float motion, float lightLevel, constant U &u) {
         float3 an = abs(ln);
         float2 plane;
         if (an.y >= an.x && an.y >= an.z) {
@@ -834,14 +855,14 @@ final class Metal3D {
         float ink = 0.0;
         if (float((h >> 16) & 255u) / 255.0 >= g.countSparseInk.y) {
             if (g.live.w > 0.5) {
-                float rate = g.live.x + g.live.y * speed + g.live.z * loom3dGust(world, u);
-                float clock = u.clock.x * rate + float((h >> 8) & 255u) / 255.0;
-                float slot = floor(clock);
-                int s = int(fmod(slot, 65536.0));
+                float idle = u.clock.x * g.live.x + float((h >> 8) & 255u) / 255.0;
+                float driven = g.live.z * loom3dGustIntegral(world, u) + g.live.y * motion + g.extra.z * lightLevel + float((h >> 12) & 255u) / 255.0;
+                float idleSlot = floor(idle);
+                int s = int(fmod(idleSlot, 65536.0)) + int(fmod(floor(driven), 65536.0)) * 7919;
                 uint now = loom3dPick(h, s, count);
                 uint before = loom3dPick(h, s - 1, count);
-                float fade = clamp(rate * 0.06, 0.0, 0.5);
-                float t = clock - slot;
+                float fade = clamp(g.live.x * 0.06, 0.0, 0.5);
+                float t = idle - idleSlot;
                 ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[now >> 2] >> ((now & 3u) * 8u)) & 255u, weight, dx, dy);
                 if (t < fade && before != now) {
                     float old = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[before >> 2] >> ((before & 3u) * 8u)) & 255u, weight, dx, dy);
@@ -896,6 +917,10 @@ final class Metal3D {
         float level = max(glow.r, max(glow.g, glow.b));
         uint glyphCount = clamp(uint(g.countSparseInk.x), 1u, 16u);
         uint k = min(((h & 0xffffu) * glyphCount) >> 16, glyphCount - 1u);
+        if (g.live.w > 0.5) {
+            float slot = floor(t * g.live.x + g.live.z * loom3dGustIntegral(world, u) + float((h >> 8) & 255u) / 255.0);
+            k = loom3dPick(h, int(fmod(slot, 65536.0)), glyphCount);
+        }
         uint code = level > 0.55 ? 61u : (level > 0.18 ? 45u : (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u);
         float ink = loom3dGlyphInk(atlas, gs, q - cell, code, weight, dx, dy);
         if (level > 0.18) {
@@ -961,7 +986,8 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             float ink = 0.0;
             float3 stroke = base;
-            float3 albedo = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u), ink, in.normal, u);
+            float light = g.extra.z > 0.0 ? loom3dLightLevel(in.world, in.normal, u, shadowMap, ss) : 0.0;
+            float3 albedo = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) / 8.0, light, u), ink, in.normal, u);
             float3 lit = loom3dWetSheen(loom3dShade(loom3dFromGlyph(in), albedo, in.color.a, u, shadowMap, ss), in.world, in.normal, u);
             return float4(loom3dInkFloor(lit, stroke, ink, g, in.world, u), 1.0);
         }
@@ -1024,12 +1050,13 @@ final class Metal3D {
         o.uv = float2(k.x, 1.0 - k.y);
         uint code = c.glyph & 255u;
         if (live.rates.w > 0.5) {
-            uint count = clamp(uint(live.rates.w), 1u, 16u);
-            uint h = loom3dHash2(int2(int(iid), int(c.glyph >> 24)));
-            float rate = live.rates.x + live.rates.z * loom3dGust(root, u) + live.rates.y * min(length(bend) + lower, 2.0);
-            int s = int(fmod(floor(u.clock.x * rate + float((h >> 8) & 255u) / 255.0), 65536.0));
-            uint k = loom3dPick(h, s, count);
-            code = (live.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u;
+            float cardPhase = float(c.glyph >> 24) / 255.0 * 6.2831;
+            float wave = sin(u.clock.x * live.rates.x * 6.2831 + live.rates.z * loom3dGustIntegral(root, u) * 1.5 + live.rates.y * (length(bend) + lower) * 3.0 + cardPhase);
+            world += up * (k.y * h * 0.08 * wave);
+            o.position = u.viewProj * float4(world, 1.0);
+            o.world = world;
+            o.lightPos = u.lightViewProj * float4(world, 1.0);
+            o.color.rgb *= 1.0 + 0.12 * wave;
         }
         o.glyph = code | (min(i.boneCount, 2u) << 8);
         o.params = i.params;
@@ -1279,7 +1306,8 @@ final class Metal3D {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs, shadowMap, ss), 1); }
             float ink = 0.0;
             float3 stroke = albedo;
-            albedo = loom3dWeathered(loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, u), ink, v.normal, u);
+            float light = g.extra.z > 0.0 ? loom3dLightLevel(v.world, v.normal, u, shadowMap, ss) : 0.0;
+            albedo = loom3dWeathered(loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, light, u), ink, v.normal, u);
             return float4(loom3dInkFloor(loom3dWetSheen(loom3dShade(v, albedo, base.a, u, shadowMap, ss), v.world, v.normal, u), stroke, ink, g, v.world, u), 1);
         }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
@@ -1391,7 +1419,8 @@ final class Metal3D {
         bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
-            base = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) * 0.05, u), ink, in.normal, u);
+            float light = g.extra.z > 0.0 ? loom3dLightLevel(in.world, in.normal, u, shadowMap, ss) : 0.0;
+            base = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) / 8.0, light, u), ink, in.normal, u);
         }
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
@@ -1505,7 +1534,7 @@ final class SceneRenderer {
 
     static func surfaceParams(_ n: Node3D, material: UInt8, roughness: UInt8, metalness: UInt8, glyphIndex: Int? = nil) -> UInt32 {
         let glyph = glyphIndex ?? n.glyphIndex
-        if material == 3 { return glyph >= 0 ? 3 | UInt32(glyph) << 8 | UInt32(min(255, max(0, (n.liveSpeed * 20).rounded()))) << 16 : 1 | 128 << 8 }
+        if material == 3 { return glyph >= 0 ? 3 | UInt32(glyph) << 8 | UInt32(min(255, max(0, Int(n.livePhase * 8)))) << 16 : 1 | 128 << 8 }
         return UInt32(material) | UInt32(roughness) << 8 | UInt32(metalness) << 16
     }
     private var shadowFringe: [Node3D] = []

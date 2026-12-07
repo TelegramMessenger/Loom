@@ -118,6 +118,7 @@ public final class Node3D {
     var swaySpec: SwaySpec3D?
     var sway = SwayState3D()
     var liveSpeed: Float = 0
+    var livePhase: Float = 0
     var particles: ParticlesSpec3D?
     var lastLivePosition: F3?
     var roughness: UInt8 = 128
@@ -1215,6 +1216,7 @@ public final class Scene3DModel {
             if n.kind == .model, let player = n.animPlayer, player.isActive, n.modelAsset?.skeleton != nil { speed += 1 }
             if n.swaySpec != nil { speed += simd_length(n.sway.velocity) * 2 }
             n.liveSpeed += (min(speed, 12) - n.liveSpeed) * min(1, dt * 8)
+            n.livePhase = (n.livePhase + n.liveSpeed * dt).truncatingRemainder(dividingBy: 32)
             n.lastLivePosition = p
         }
     }

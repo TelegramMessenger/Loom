@@ -325,12 +325,37 @@ final class GlyphMaterialTests: XCTestCase {
         }
         XCTAssertGreaterThan(runner.liveSpeed, 1.5, "a moving node reads its speed")
         let params = SceneRenderer.surfaceParams(runner, material: 3, roughness: 0, metalness: 0)
-        XCTAssertGreaterThan((params >> 16) & 255, 30, "the speed reaches the shader")
+        XCTAssertGreaterThan(runner.livePhase, 0.2, "travelled distance accumulates as a motion phase")
+        XCTAssertEqual((params >> 16) & 255, UInt32(Int(runner.livePhase * 8)), "the phase reaches the shader")
         XCTAssertTrue(p.scene.shimmering, "an idle rate keeps the clock")
         XCTAssertTrue(p.wantsClock)
         let (_, calm) = try SwayTests().scene("Mesh(.box).material(.glyphs(\"#fff\", live: [\"rate\": 0, \"motion\": 1]))")
         calm.scene.rebuildBatches()
         XCTAssertFalse(calm.scene.shimmering, "motion-only glyphs don't keep the clock at rest")
+    }
+
+    func testLiveGlyphsStayCalmLateAndFollowLightChanges() throws {
+        XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.plane).material(.water(\"#102030\", live: [\"rate\": 1])) Mesh(.box).material(.glyphs(\"#fff\", live: [\"light\": 2])) }.frame(height: 100)"))
+        func frame(_ live: String, at time: Double, light: String = "[-0.4, -1, -0.6]") throws -> [UInt8]? {
+            let source = """
+            Scene3D(camera: .perspective(fov: 30, position: [2.2, 2.4, 4.2], target: [0, 0.6, 0]), background: "#000000", shadows: false) {
+                Light(.ambient, intensity: 0.5)
+                Light(.directional, intensity: 0.9, direction: \(light))
+                Mesh(.box).size([1.6, 1.2, 1.6]).position([0, 0.6, 0]).material(.glyphs("#d0b080", alphabet: "stone", scale: 3, live: \(live)))
+            }.frame(width: 240, height: 180)
+            """
+            return try Ascii3DTests.render(source, size: CGSize(width: 240, height: 180), time: time)?.pixels
+        }
+        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int { stride(from: 0, to: x.count, by: 4).filter { abs(Int(x[$0]) - Int(y[$0])) + abs(Int(x[$0 + 1]) - Int(y[$0 + 1])) > 60 }.count }
+        let windy = "[\"rate\": 0, \"motion\": 0, \"wind\": 3]"
+        guard let a = try frame(windy, at: 3600), let b = try frame(windy, at: 3600 + 1.0 / 60) else { throw XCTSkip("Metal unavailable") }
+        let covered = stride(from: 0, to: a.count, by: 4).filter { Int(a[$0]) + Int(a[$0 + 1]) + Int(a[$0 + 2]) > 30 }.count
+        XCTAssertLessThan(changed(a, b), covered / 12, "an hour in, wind-driven cells still change only a few per frame")
+        let lit = "[\"rate\": 0, \"motion\": 0, \"wind\": 0, \"light\": 3]"
+        guard let c = try frame(lit, at: 5), let d = try frame(lit, at: 9), let e = try frame(lit, at: 5, light: "[-0.9, -0.6, -0.2]") else { throw XCTSkip("Metal unavailable") }
+        let lightOnly = changed(c, e), timeOnly = changed(c, d)
+        XCTAssertEqual(timeOnly, 0, "with steady light nothing re-rolls")
+        XCTAssertGreaterThan(lightOnly, 100, "a moving sun re-rolls cells whose lighting changed")
     }
 
     static func box(at x: Double, material: String) -> String {

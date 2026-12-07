@@ -30,7 +30,7 @@ extension Codegen {
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
     static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
     static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
-    static let liveGlyphLabels: Set<String> = ["rate", "motion", "wind"]
+    static let liveGlyphLabels: Set<String> = ["rate", "motion", "wind", "light"]
 
     func liveGlyphs(_ e: ExprAST, _ subject: String, _ loc: Location) throws {
         guard case let .record(fields) = e else { return }
@@ -39,7 +39,7 @@ extension Codegen {
             if case let .literal(v) = value, let d = v.asDouble, !(0...20).contains(d) { throw error("\(subject)(live: [\"\(key)\": …]) is 0…20 re-rolls a second", loc) }
         }
     }
-    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight"]
+    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight", "live"]
     static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
     static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius", "live"]
     static let particleLabels: Set<String> = ["count", "follow", "at", "area", "velocity", "gravity", "wind", "drag", "wander", "life", "cycle", "size", "stretch", "color", "glyphs", "spin", "collide", "bounce", "splash", "rings", "farFade", "lit", "seed"]
