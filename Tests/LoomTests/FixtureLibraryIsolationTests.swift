@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomCore
 import LoomTools
@@ -54,3 +55,4 @@ final class FixtureLibraryIsolationTests: XCTestCase {
         try mock.write(to: folder.appendingPathComponent("\(screen).mock.json"))
     }
 }
+#endif
