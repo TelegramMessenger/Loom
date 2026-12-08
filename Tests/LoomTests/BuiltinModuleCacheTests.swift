@@ -54,9 +54,23 @@ final class BuiltinModuleCacheTests: XCTestCase {
             """#,
         ]
         let expected = try originals.map { try LoomCompiler.compile($0).encoded() }
-        DispatchQueue.concurrentPerform(iterations: 16) { index in
-            let variant = index % originals.count
-            let compiled = try? LoomCompiler.compile(originals[variant]).encoded()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(Int, Data?)] = []
+        for index in 0..<16 {
+            group.enter()
+            let thread = Thread {
+                let variant = index % originals.count
+                let compiled = try? LoomCompiler.compile(originals[variant]).encoded()
+                lock.withLock { results.append((variant, compiled)) }
+                group.leave()
+            }
+            thread.stackSize = 64 * 1024 * 1024
+            thread.start()
+        }
+        group.wait()
+        XCTAssertEqual(results.count, 16)
+        for (variant, compiled) in results {
             XCTAssertEqual(compiled, expected[variant])
         }
     }
