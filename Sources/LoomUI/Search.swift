@@ -156,7 +156,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
     private func updateLoading() {
         let loading = showsSpinner
         spinner.isHidden = !loading
-        clear.isHidden = state == .none || loading
+        clear.isHidden = !showsText || loading
         guard loading else {
             spinner.removeAnimation(forKey: "spin")
             spinner.contents = nil
@@ -228,7 +228,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
     func holderFrame(_ state: State) -> NSRect {
         let size = holderSize
         let y = ((bounds.height - size.height) / 2).rounded()
-        if isLeftOriented || state == .focus {
+        if isLeftOriented || state == .focus || !isEmpty {
             return NSRect(origin: NSPoint(x: leftInset, y: y), size: size)
         }
         return NSRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: y), size: size)
@@ -459,7 +459,21 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         report()
         let hidden = !input.string.isEmpty
         if placeholder.isHidden != hidden { placeholder.isHidden = hidden }
-        layoutInput()
+        if state == .none {
+            showUnfocusedText()
+        } else {
+            layoutInput()
+        }
+    }
+
+    private var showsText: Bool { state == .focus || !isEmpty }
+
+    private func showUnfocusedText() {
+        let shown = !isEmpty
+        if scroll?.isHidden != !shown { scroll?.isHidden = !shown }
+        clear.opacity = shown ? 1 : 0
+        updateLoading()
+        layoutParts(animated: false)
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -493,7 +507,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
 
     public override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        pressedClear = state == .focus && !showsSpinner && clear.frame.insetBy(dx: -4, dy: -4).contains(p)
+        pressedClear = showsText && !showsSpinner && clear.frame.insetBy(dx: -4, dy: -4).contains(p)
     }
 
     public override func mouseUp(with event: NSEvent) {
