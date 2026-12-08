@@ -203,27 +203,21 @@ final class StandardLibraryTests: XCTestCase {
             _ = rt.handle("run")
             return rt.value(of: "out") ?? .null
         }
-        let group = DispatchGroup()
         let lock = NSLock()
         var mismatches = 0
-        for worker in 0 ..< 6 {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { group.leave() }
-                for iteration in 0 ..< 40 {
-                    let index = (worker + iteration) % envs.count
-                    let rt = LoomRuntime(document: doc, environment: envs[index])
-                    _ = rt.handle("run")
-                    let actual = rt.value(of: "out") ?? .null
-                    if actual != expected[index] {
-                        lock.lock()
-                        mismatches += 1
-                        lock.unlock()
-                    }
+        DispatchQueue.concurrentPerform(iterations: 6) { worker in
+            for iteration in 0 ..< 40 {
+                let index = (worker + iteration) % envs.count
+                let rt = LoomRuntime(document: doc, environment: envs[index])
+                _ = rt.handle("run")
+                let actual = rt.value(of: "out") ?? .null
+                if actual != expected[index] {
+                    lock.lock()
+                    mismatches += 1
+                    lock.unlock()
                 }
             }
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
         XCTAssertEqual(mismatches, 0)
     }
 }
