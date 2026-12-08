@@ -1,6 +1,6 @@
+#if os(Windows)
 import Foundation
 import LoomGeometry
-import LoomUICore
 
 
 public struct LoomTextAttributes {
@@ -190,3 +190,4 @@ extension LoomTextShaper {
         LoomTextLine(runs: text.runs)
     }
 }
+#endif

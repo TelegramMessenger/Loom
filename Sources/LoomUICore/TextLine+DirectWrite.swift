@@ -1,7 +1,7 @@
+#if os(Windows)
 import Foundation
 import LoomGeometry
 import LoomGraphics
-import LoomUICore
 
 public enum LoomTextInk: Equatable {
     case none
@@ -264,3 +264,4 @@ public struct LoomTextLine {
         ctx.textPosition.x += width
     }
 }
+#endif

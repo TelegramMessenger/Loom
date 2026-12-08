@@ -1,7 +1,7 @@
+#if os(Windows)
 import Foundation
 import LoomGeometry
 import LoomGraphics
-import LoomUICore
 
 public struct LoomTextShaper {
     let layout: TextLayout
@@ -40,3 +40,4 @@ public struct LoomTextShaper {
         line(from: start, count: count)
     }
 }
+#endif

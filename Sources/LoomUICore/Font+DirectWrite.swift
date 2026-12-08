@@ -1,3 +1,4 @@
+#if os(Windows)
 import Foundation
 import LoomGeometry
 import LoomGraphics
@@ -113,3 +114,4 @@ public final class LoomDirectWriteFont: Hashable {
         hasher.combine(monospacedDigits)
     }
 }
+#endif
