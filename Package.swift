@@ -100,7 +100,7 @@ package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomComm
 package.dependencies.append(.package(path: "../LoomWinRT"))
 package.targets.first { $0.name == "LoomUICore" }!.dependencies.append(.product(name: "LoomWinRT", package: "LoomWinRT"))
 package.targets.append(.target(name: "LoomUIWindows", dependencies: ["LoomUICore", "LoomGeometry", .product(name: "LoomWinRT", package: "LoomWinRT")]))
-package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUICore", "LoomGeometry", .product(name: "LoomWinRT", package: "LoomWinRT")]))
+package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUICore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.products = package.products.filter { portableTargets.contains($0.name) }
 package.products.append(.executable(name: "loomc", targets: ["loomc"]))
 #endif

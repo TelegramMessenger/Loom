@@ -1,9 +1,11 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Dispatch
 import Foundation
-import LoomPlatform
 import LoomCore
 import LoomGeometry
+#if canImport(CoreText)
+import LoomPlatform
+#endif
 
 package final class LoomTextEngine: TextMeasurer {
     package var theme: LoomTheme {
