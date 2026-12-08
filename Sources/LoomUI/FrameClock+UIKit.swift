@@ -51,6 +51,8 @@ extension LoomView {
 }
 
 extension LoomLayerScrollMotion {
+    static var holdsGestureRate = false
+
     func syncTouchReleaseFrameRate() {
         guard let view else { return }
         let rate = glide.owned ? glide.maximumRefreshRate : nil

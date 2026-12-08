@@ -27,6 +27,8 @@ extension LoomView {
 }
 
 extension LoomLayerScrollMotion {
+    static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
+
     func syncTouchReleaseFrameRate() {}
 }
 #endif

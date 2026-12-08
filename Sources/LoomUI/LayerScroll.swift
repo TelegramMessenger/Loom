@@ -51,7 +51,6 @@ final class LoomLayerScrollMotion {
     static let gestureHold: CFTimeInterval = 0.5
     static let rateHoldKey = "loom.gesture.rate"
     static let rateHoldSpan: CFTimeInterval = 1
-    static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
 
     private(set) weak var view: LoomView?
     private var states: [ObjectIdentifier: State] = [:]
