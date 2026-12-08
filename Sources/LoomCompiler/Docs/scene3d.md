@@ -35,6 +35,10 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
   The blur eases in from the band's edge to a radius of `blur` points (0…24, the Gaussian's standard deviation) at the top and bottom edges; `[0.55, 0.12, 5]` suits a camera looking down at the ground. It's off by default, and `nil` turns it off.
   The blur is in screen space: it follows the rows, not the depth of what is drawn. It blurs the scene and `.texture` panels, not `.layers` panels, and on an `.ascii(…)` scene it blurs the finished glyph frame, like a lens in front of the screen.
 
+- Several scenes: a view draws up to 4 `Scene3D`s at once (an inventory or a workbench with its own small scene next to a full-screen world). Each has its own camera, renderer, drawables, tilt-shift and nodes; a scene that leaves the tree gives back its drawables at once, and models load once and are shared by every scene.
+  Leave `background:` out (or give it alpha 0) to see the views behind a scene, and use `.ortho(size:)` for an item shown flat. Clicks and hovers go to the topmost scene under the pointer (the later one in the source), so an empty spot of a small scene never picks the world behind it; `g3d` calls by id reach the scene that holds the node.
+  The first scene in the tree is the main one: only it runs `on tick`, `on fixedTick` and `on key`, holds `Panel3D`s and the audio listener; a `.sound` on a node in another scene plays as a 2D sound from its place on screen. Several scenes are drawn only when the document has more than one `Scene3D` or a `Scene3D` inside `for`; a fifth one stays empty.
+
 ### Glyph looks
 
 `.ascii(…)` on a `Scene3D` turns the whole frame into character cells; `.material(.glyphs(…))` draws glyphs on the surfaces themselves and `GlyphGrass` scatters glyph cards. Both are on the [glyphs3d](glyphs3d.md) page (`loom docs glyphs3d`).
