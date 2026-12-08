@@ -21,6 +21,8 @@ public struct LoomTextAttributes {
         style.underline = true
     }
 
+    public mutating func truncationToken() {}
+
     public mutating func ink(_ index: Int, _ color: LoomCGColor) {
         style.ink = .color(color)
         style.inkIndex = index

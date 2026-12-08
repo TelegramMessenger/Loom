@@ -1,8 +1,10 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Foundation
 import LoomCore
 import LoomGeometry
+#if canImport(CoreText)
 import LoomPlatform
+#endif
 
 package struct LoomTextBase {
     package let font: LoomFont
@@ -292,6 +294,7 @@ package enum LoomTextShape {
         return result
     }
 
+#if canImport(CoreText)
     private static func rounded(_ font: LoomFont) -> LoomFont {
         guard #available(macOS 10.15, *), let descriptor = font.fontDescriptor.withDesign(.rounded) else { return font }
         return LoomTheme.font(descriptor: descriptor, size: font.pointSize) ?? font
@@ -302,8 +305,18 @@ package enum LoomTextShape {
         let descriptor: LoomFontDescriptor? = traits.withSymbolicTraits(traits.symbolicTraits.union(.italic))
         return descriptor.flatMap { LoomTheme.font(descriptor: $0, size: font.pointSize) } ?? font
     }
+#else
+    private static func rounded(_ font: LoomFont) -> LoomFont {
+        font.withDesign("rounded") ?? font
+    }
+
+    private static func italic(_ font: LoomFont) -> LoomFont {
+        font.withItalic()
+    }
+#endif
 }
 
+#if canImport(CoreText)
 extension LoomLegacyStrike {
     package static let key = LoomTextKeys.legacyStrike
 
@@ -340,4 +353,39 @@ extension LoomLegacyStrike {
         return nil
     }
 }
+#else
+extension LoomLegacyStrike {
+    package static func extract(_ text: inout LoomStyledText, base: LoomFont) -> [LoomLegacyStrike] {
+        guard text.spans.contains(where: { $0.style.strike || $0.style.legacyStrike != nil }) else { return [] }
+        var spans = text.spans
+        var strikes: [LoomLegacyStrike] = []
+        var pending: (start: Int, end: Int, style: LoomTextStyle)?
+        func close() {
+            guard let run = pending else { return }
+            var color: LoomCGColor?
+            if case let .color(c) = run.style.ink { color = c }
+            strikes.append(LoomLegacyStrike(range: NSRange(location: run.start, length: run.end - run.start), cap: run.style.legacyStrike ?? 0, ink: run.style.inkIndex, color: color))
+            pending = nil
+        }
+        for i in spans.indices {
+            guard spans[i].style.strike || spans[i].style.legacyStrike != nil else {
+                close()
+                continue
+            }
+            spans[i].style.strike = false
+            spans[i].style.legacyStrike = LoomTextFont(spans[i].style.font).capHeight
+            let end = spans[i].start + spans[i].length
+            if let run = pending, run.style == spans[i].style, run.end == spans[i].start {
+                pending?.end = end
+            } else {
+                close()
+                pending = (spans[i].start, end, spans[i].style)
+            }
+        }
+        close()
+        text = LoomStyledText(units: text.units, spans: spans)
+        return strikes
+    }
+}
+#endif
 #endif
