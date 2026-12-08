@@ -1015,7 +1015,7 @@ final class Metal3D {
             constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
         float3 base = in.color.rgb;
         if ((in.params & 3u) == 3u) {
-            GlyphMat g = glyphs[(in.params >> 8) & 63u];
+            GlyphMat g = glyphs[(in.params >> 8) & 127u];
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
             float ink = 0.0;
             float3 stroke = base;
@@ -1336,7 +1336,7 @@ final class Metal3D {
         float4 base = loom3dTerrainSurface(in, primitive, weight, u, verts, instances, v, local, localNormal);
         float3 albedo = base.rgb;
         if ((v.params & 3u) == 3u) {
-            GlyphMat g = glyphs[(v.params >> 8) & 63u];
+            GlyphMat g = glyphs[(v.params >> 8) & 127u];
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(v.world, albedo, g, u, atlas, gs, shadowMap, ss), 1); }
             float ink = 0.0;
             float3 stroke = albedo;
@@ -1461,7 +1461,7 @@ final class Metal3D {
         if ((in.params & 16u) != 0u) { base *= albedo.sample(ms, in.uv).rgb; }
         float ink = 0.0;
         float3 stroke = base;
-        GlyphMat g = glyphs[(in.params >> 8) & 63u];
+        GlyphMat g = glyphs[(in.params >> 8) & 127u];
         bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
@@ -1543,7 +1543,7 @@ final class Metal3D {
 
     fragment void loom3dShadowFragmentGlyph(SGO in [[stage_in]], constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
         if ((in.params & 3u) != 3u) { return; }
-        GlyphMat g = glyphs[(in.params >> 8) & 63u];
+        GlyphMat g = glyphs[(in.params >> 8) & 127u];
         if (g.extra.x <= 0.0) { return; }
         float ink = in.card != 0u ? loom3dCardInk(in.local.xy, in.card, g, atlas, gs) : loom3dGlyphInkAt(in.local, in.localNormal, g, atlas, gs);
         if (ink < g.extra.x) { discard_fragment(); }

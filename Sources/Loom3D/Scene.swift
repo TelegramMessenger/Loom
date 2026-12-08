@@ -960,7 +960,12 @@ public final class Scene3DModel {
         var glyphSlots: [GlyphMaterial3D: Int] = [:]
         func slot(_ g: GlyphMaterial3D) -> Int {
             if let slot = glyphSlots[g] { return slot }
-            guard glyphTable.count < GlyphMaterial3D.maxPerScene else { return -1 }
+            guard glyphTable.count < GlyphMaterial3D.maxPerScene else {
+                #if DEBUG
+                print("Loom3D: a scene draws at most \(GlyphMaterial3D.maxPerScene) distinct glyph materials; the rest draw as plain surfaces")
+                #endif
+                return -1
+            }
             glyphSlots[g] = glyphTable.count
             glyphTable.append(g.gpu)
             return glyphTable.count - 1

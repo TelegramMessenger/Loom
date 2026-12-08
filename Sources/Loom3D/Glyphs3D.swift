@@ -32,7 +32,7 @@ struct GlyphMaterial3D: Hashable {
         var glyph: GlyphMaterial3D
     }
 
-    static let maxVariants = 16
+    static let maxVariants = 32
 
     static func materialKey(_ name: String) -> String {
         var key = name.lowercased().trimmingCharacters(in: .whitespaces)
@@ -53,7 +53,7 @@ struct GlyphMaterial3D: Hashable {
     }
 
     static let maxGlyphs = 16
-    static let maxPerScene = 64
+    static let maxPerScene = 128
     static let baseCell = SIMD2<Float>(0.105, 0.15)
     static let alphabets: [String: Alphabet] = [
         "stone": Alphabet(glyphs: "##ooo+++::", scale: 1, fill: 0.08, sparse: 0),
@@ -88,13 +88,22 @@ struct GlyphMaterial3D: Hashable {
         if let record, case let .record(map)? = record["alphabets"] {
             var base: [String: Value] = [:]
             for key in record.keys where key != "alphabets" && key != "case" { base[key] = record[key] }
-            for name in map.keys.sorted().prefix(Self.maxVariants) {
+            let names = map.keys.sorted()
+            #if DEBUG
+            if names.count > Self.maxVariants {
+                print("Loom3D: .glyphs(alphabets:) uses at most \(Self.maxVariants) materials, got \(names.count); dropped: \(names.dropFirst(Self.maxVariants).joined(separator: ", "))")
+            }
+            #endif
+            for name in names.prefix(Self.maxVariants) {
                 var fields = base
                 if case let .record(over)? = map[name] {
                     for key in over.keys { fields[key] = over[key] }
                 } else if let alphabet = map[name]?.asString {
                     fields["alphabet"] = .string(alphabet)
                 } else {
+                    #if DEBUG
+                    print("Loom3D: .glyphs(alphabets:) entry \"\(name)\" is neither an alphabet nor a record; it uses the base alphabet")
+                    #endif
                     continue
                 }
                 variants.append(Variant(key: Self.materialKey(name), glyph: GlyphMaterial3D(LoomRecord(fields))))

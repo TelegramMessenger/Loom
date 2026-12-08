@@ -85,7 +85,9 @@ extension Codegen {
             if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
             if label == "live" { try liveGlyphs(value, ".glyphs", loc) }
             if label == "alphabets", case let .record(entries) = value {
-                guard entries.count <= 16 else { throw error(".glyphs(alphabets:) maps up to 16 material names", loc) }
+                guard entries.count <= 32 else {
+                    throw error(".glyphs(alphabets:) takes at most 32 materials, got \(entries.count): \(entries.map(\.0).joined(separator: ", "))", loc)
+                }
                 for (material, entry) in entries {
                     if case let .literal(v) = entry, let a = v.asString {
                         guard Codegen.glyphAlphabets.contains(a) || Codegen.printableGlyphs(a) else {
