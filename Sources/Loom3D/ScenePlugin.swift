@@ -83,7 +83,7 @@ public struct LoomSceneStats {
 }
 
 public final class LoomScenePlugin: LoomViewPlugin {
-    struct Camera {
+    struct Camera: Equatable {
         var kind = "perspective"
         var fov: Float = 50
         var size: Float = 10
@@ -277,7 +277,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
             scene.structureDirty = true
             needsDraw = true
         }
-        if c.style.scene3d != configValue { applyConfig(c.style.scene3d) }
+        if c.style.scene3d != configValue {
+            let camera = config.camera
+            applyConfig(c.style.scene3d)
+            if config.camera != camera { noteInteraction() }
+        }
         attachLayer(c)
         if scene.sync(c) { needsDraw = true }
         asciiAnimating = config.ascii.map { $0.animate && ($0.animatesWithoutNodes || scene.hasAnimatedAsciiNodes) } ?? false
@@ -461,6 +465,23 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
     }
 
+    static let ambientFps: Double = 60
+    static let ambientAfter: CFTimeInterval = 1.5
+    var lastInteraction: CFTimeInterval = 0
+    private(set) var clockFps: Double = 0
+    private var lastTickAt: CFTimeInterval = 0
+
+    var wantsFullRate: Bool {
+        CACurrentMediaTime() - lastInteraction < Self.ambientAfter || pressing || !keysDown.isEmpty || !followSettled
+            || physicsAwake || game.fixedTicking || ticking || panelAnimating || scene.hasTerrainWork || renderer?.glyphsPending == true
+            || !(physics?.navAgents.isEmpty ?? true) || (view?.pointerGestureActive ?? false)
+    }
+
+    func noteInteraction() {
+        lastInteraction = CACurrentMediaTime()
+        if stopFrames != nil, clockFps != 0 { stop(); schedule() }
+    }
+
     func syncPhysics() {
         scene.bodiesChanged = false
         if physics == nil {
@@ -482,7 +503,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if wantsClock {
             if stopFrames == nil {
                 stats.running = true
-                stopFrames = view.loomFrames(maxFps: 0) { [weak self] dt in self?.tick(dt) }
+                clockFps = wantsFullRate ? 0 : Self.ambientFps
+                stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
             }
         } else {
             stop()
@@ -504,7 +526,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let view, slowFrames < Self.slowFramesToPause else { stop(); return }
         stats.drawableWaitMs = 0
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let step = min(max(dt, 0), 0.1)
+        let now = CACurrentMediaTime()
+        let gap = dt <= 0 && lastTickAt > 0 ? now - lastTickAt : dt
+        lastTickAt = now
+        let step = min(max(gap, 0), 0.1)
         if scene.hasTerrainWork {
             let ready = scene.prepareTerrainHeights()
             if scene.bodiesChanged || (game.fixedTicking && physics == nil) { syncPhysics() }
@@ -541,7 +566,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
             slowFrames = 0
         }
         onFrame?(stats)
-        if !wantsClock { stop() }
+        if !wantsClock {
+            stop()
+        } else if (wantsFullRate ? 0 : Self.ambientFps) != clockFps {
+            stop()
+            schedule()
+        }
     }
 
     private func dispatchModelEvents(_ view: LoomView) {
@@ -894,6 +924,38 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     @_spi(Benchmark) public var uploadedMeshBytes: Int { renderer?.metal.uploadedMeshBytes ?? 0 }
 
+    @_spi(Benchmark) public func gpuThroughput(frames: Int) -> (msPerFrame: Double, gpuMs: [Double]) {
+        guard let renderer, frames > 0 else { return (0, []) }
+        let size = renderer.layer.drawableSize
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: max(1, Int(size.width)), height: max(1, Int(size.height)), mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        guard let target = renderer.metal.device.makeTexture(descriptor: d) else { return (0, []) }
+        var gpu: [Double] = []
+        renderer.waitIdle()
+        let t0 = CACurrentMediaTime()
+        for _ in 0..<frames {
+            render(dt: 1.0 / 120, snapshot: target)
+            gpu.append(renderer.lastGPUMs)
+        }
+        renderer.waitIdle()
+        return ((CACurrentMediaTime() - t0) * 1000 / Double(frames), gpu)
+    }
+
+    @_spi(Benchmark) public func benchToggle(_ what: String, off: Bool) {
+        if what == "shadows" { config.shadows = !off; return }
+        let kinds: [String: Node3D.Kind] = ["grass": .grass, "particles": .particles, "models": .model, "terrain": .terrain, "meshes": .mesh]
+        guard let kind = kinds[what] else { return }
+        for n in scene.nodes where n.kind == kind { n.visible = !off }
+        scene.visibilityDirty = true
+        scene.batchesDirty = true
+    }
+
+    @_spi(Benchmark) public var cadenceReport: String {
+        let flags: [(String, Bool)] = [("input", CACurrentMediaTime() - lastInteraction < Self.ambientAfter), ("pressing", pressing), ("keys", !keysDown.isEmpty), ("follow", !followSettled), ("physics", physicsAwake), ("fixedTicking", game.fixedTicking), ("ticking", ticking), ("panels", panelAnimating), ("terrain", scene.hasTerrainWork), ("glyphs", renderer?.glyphsPending == true), ("nav", !(physics?.navAgents.isEmpty ?? true)), ("gesture", view?.pointerGestureActive ?? false)]
+        return "clockFps \(clockFps) full: " + flags.filter { $0.1 }.map { $0.0 }.joined(separator: ",")
+    }
+
     @_spi(Benchmark) public func gpuMemory() -> String {
         var modelGPU = 0, modelCPU = 0, textureGPU = 0, textureCPU = 0, meshGPU = 0, meshCPU = 0
         var assets = Set<ObjectIdentifier>(), meshes = Set<ObjectIdentifier>()
@@ -1001,6 +1063,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+        noteInteraction()
         pendingTap = nil
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
@@ -1033,6 +1096,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseMoved(_ view: LoomView, at point: CGPoint?) {
+        noteInteraction()
         guard handlers.contains("hover3d") else { return }
         hoverPoint = point
         updateHover(view)
@@ -1060,6 +1124,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+        noteInteraction()
         if let press = pendingTap {
             let travel = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
             pendingTap = travel > Self.tapSlop ? nil : (press.point, travel)
@@ -1070,6 +1135,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
+        noteInteraction()
         if pressing {
             pressing = false
             if hoverPoint != nil, handlers.contains("hover3d") {
@@ -1096,6 +1162,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+        noteInteraction()
         guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
         guard handlers.contains("key") else { return false }

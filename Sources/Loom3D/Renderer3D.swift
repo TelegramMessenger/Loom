@@ -548,14 +548,13 @@ final class Metal3D {
         float3 p = lp.xyz / lp.w;
         float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
         if (any(uv <= float2(0.0)) || any(uv >= float2(1.0)) || p.z >= 1.0) { return 1.0; }
-        float2 t = float2(1.0 / u.fog.w);
         float z = p.z - u.shadow.y;
-        float sum = 0.0;
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) { sum += shadowMap.sample_compare(ss, uv + float2(x, y) * t, z); }
-        }
         float2 edge = min(uv, 1.0 - uv);
-        return mix(1.0, sum / 9.0, saturate(min(edge.x, edge.y) * 24.0));
+        float fade = saturate(min(edge.x, edge.y) * 24.0);
+        float o = 0.75 / u.fog.w;
+        float sum = shadowMap.sample_compare(ss, uv + float2(-o, -o), z) + shadowMap.sample_compare(ss, uv + float2(o, -o), z)
+                  + shadowMap.sample_compare(ss, uv + float2(-o, o), z) + shadowMap.sample_compare(ss, uv + float2(o, o), z);
+        return mix(1.0, sum * 0.25, fade);
     }
 
     static float loom3dCapsuleOcclusion(float3 p, float3 n, constant U &u) {
@@ -787,7 +786,10 @@ final class Metal3D {
         float3 N = normalize(n);
         float3 V = normalize(u.camPos.xyz - world);
         float spec = pow(max(dot(reflect(-V, N), -u.lightDir.xyz), 0.0), 40.0);
-        return lit + u.lightColor.rgb * spec * 0.3 * u.weather.w * saturate(N.y);
+        float3 sheen = u.lightColor.rgb * spec * 0.3 * u.weather.w * saturate(N.y);
+        float3 capped = min(sheen, lit * 0.3);
+        float3 room = saturate(1.0 - lit);
+        return lit + capped * room / max(room + capped, float3(1e-3));
     }
 
     static float3 loom3dInkFloor(float3 lit, float3 stroke, float ink, GlyphMat g, float3 world, constant U &u) {
