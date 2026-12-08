@@ -23,14 +23,21 @@ public struct LoomProfileReport: Encodable {
     public let instrumentationAvailable: Bool
     public let updateSlots: [String]
     public let phases: [Phase]
+    public var functions: [LoomProfiler.Report] = []
+    public var faults: [LoomRuntimeFault] = []
 
-    public var summary: String {
-        phases.map { phase in
+    public var summary: String { summary(top: 15) }
+
+    public func summary(top: Int) -> String {
+        let measured = phases.map { phase in
             let instructions = phase.instructions.map(String.init) ?? "?"
             return String(format: "%@  %@ instructions  %.2f ms  %d layers (%d flat)  %d evaluations  %+.0f KiB",
                           phase.name, instructions, phase.milliseconds, phase.layers, phase.flatLayers,
                           phase.evaluations, Double(phase.memoryDeltaBytes) / 1024)
-        }.joined(separator: "\n")
+        }
+        let tables = functions.map { "\n" + $0.text(top: top) }
+        let errors = faults.isEmpty ? [] : ["\nruntime errors:"] + faults.prefix(8).map { "  " + $0.description.replacingOccurrences(of: "\n", with: "\n  ") }
+        return (measured + tables + errors).joined(separator: "\n")
     }
 }
 
@@ -136,6 +143,22 @@ extension LoomDeveloperTools {
                          renderPasses: session.view.renderPasses - renderedBefore, elementEvaluations: trace.0, dirtyCauses: trace.1, renderCauses: trace.2, scrollDistance: distance)
         }
 
+        let profiler = LoomProfiler()
+        let profiled = try autoreleasepool {
+            try LoomDeveloperSession(document, context: context, registry: libraries, scenario: scenario,
+                                     diagnostics: nil, recordCalls: false, trust: trust, profiler: profiler)
+        }
+        var functions = [profiler.report(document, label: "open")]
+        try profiled.playScenario()
+        profiler.reset()
+        try profiled.set(update)
+        functions.append(profiler.report(document, label: "update"))
+        profiler.reset()
+        _ = scroll(profiled)
+        functions.append(profiler.report(document, label: "scroll"))
+        let faults = profiler.faults
+        profiled.view.runtime.profiler = nil
+
         let opened = try sample { try make(nil) }
         let session = opened.0
         let openPhase = phase("open", session, opened, openTrace, before: 0)
@@ -150,6 +173,11 @@ extension LoomDeveloperTools {
         let scrollPhase = phase("scroll", session, scrolled, scrollTrace, before: beforeScroll,
                                 renderedBefore: renderedBeforeScroll, distance: scrolled.0)
         return .init(scenario: name, instrumentationAvailable: LoomDiagnostics.isAvailable, updateSlots: update.keys.sorted(),
-                     phases: [openPhase, updatePhase, scrollPhase])
+                     phases: [openPhase, updatePhase, scrollPhase], functions: functions, faults: faults)
     }
+}
+
+struct LoomLiveProfile: Encodable {
+    let report: LoomProfiler.Report
+    let faults: [LoomRuntimeFault]
 }

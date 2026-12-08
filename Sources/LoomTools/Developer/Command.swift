@@ -58,7 +58,7 @@ public struct LoomDeveloperCommand {
         }
         let optionsByCommand: [String: Set<String>] = [
             "new": [], "check": ["--library", "--profile", "--trust"], "test": ["--filter", "--scenario", "--library", "--profile", "--trust"],
-            "shot": ["--scenario", "--all", "--library", "--profile", "--trust"], "tree": ["--scenario", "--library", "--profile", "--trust"], "profile": ["--scenario", "--library", "--profile", "--trust"],
+            "shot": ["--scenario", "--all", "--library", "--profile", "--trust"], "tree": ["--scenario", "--library", "--profile", "--trust"], "profile": ["--scenario", "--library", "--profile", "--trust", "--top"],
             "run": ["--scenario", "--journal", "--library", "--profile", "--trust"], "find": [], "docs": []
         ]
         guard let allowed = optionsByCommand[command] else { throw LoomToolError("unknown command \(command). Run \(program) help.") }
@@ -146,13 +146,19 @@ public struct LoomDeveloperCommand {
         case "profile":
             try require(1...1)
             let report = try tools.profile(screen(positionals[0]), scenario: scenario)
-            return result(report.summary, try object(report))
+            let top = try values["--top"].map { value in
+                guard let count = Int(value), count > 0 else { throw LoomToolError("--top takes a positive number") }
+                return count
+            } ?? 15
+            return result(report.summary(top: top), try object(report))
         case "run":
             try require(1...1)
             guard let path = values["--journal"] else { throw LoomToolError("\(program) run requires --journal <out.json>") }
             let output = local(path)
             let journal = try tools.run(screen(positionals[0]), scenario: scenario, writing: output)
-            return result("Recorded \(journal.entries.count) entries in \(output.path)", ["journal": output.path, "entries": journal.entries.count])
+            let errors = journal.entries.filter { $0.kind == "error" }.map { entry in entry.value?.asString ?? entry.name }
+            let message = (["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n")
+            return result(message, ["journal": output.path, "entries": journal.entries.count, "errors": errors])
         case "find":
             guard !positionals.isEmpty, let root else { throw LoomToolError("\(program) find requires visible text and a repository") }
             return try runFind(positionals.joined(separator: " "), at: root, tools: tools)
@@ -413,7 +419,15 @@ public struct LoomDeveloperCommand {
                 issues.append(CheckIssue(file: file.path, severity: "error", message: String(describing: error)))
             }
         }
-        let lines = issues.prefix(12).map(\.formattedLine)
+        var sources: [String: String] = [:]
+        func excerpt(_ issue: CheckIssue) -> String? {
+            guard let line = issue.line, let column = issue.column, column > 0 else { return nil }
+            if sources[issue.file] == nil { sources[issue.file] = (try? String(contentsOfFile: issue.file, encoding: .utf8)) ?? "" }
+            return sources[issue.file].flatMap { CompileError.excerpt($0, line: line, column: column) }
+        }
+        let lines = issues.prefix(12).map { issue in
+            excerpt(issue).map { issue.formattedLine + "\n" + $0.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") } ?? issue.formattedLine
+        }
         let errors = issues.filter { $0.severity == "error" }.count
         let sidecars = files.filter { file in [".test.loom", ".mock.loom", ".mock.json"].contains { file.lastPathComponent.hasSuffix($0) } }.count
         let counts = sidecars > 0 ? " (\(files.count - sidecars) screens, \(sidecars) sidecars)" : ""

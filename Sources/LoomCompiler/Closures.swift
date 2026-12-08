@@ -51,6 +51,7 @@ extension Codegen {
         code.append(.makeList(UInt16(args.count)))
         code.append(.makeList(1))
         let ref = try exprRef(body, bodyScope)
+        noteLambda(ref, "closure call", loc, module: caller.module)
         code.append(.each(.map, ref, UInt8(caller.localCount)))
         code.append(.push(.int(0)))
         code.append(.index)

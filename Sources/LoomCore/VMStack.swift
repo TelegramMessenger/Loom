@@ -128,6 +128,7 @@ struct VMValues {
 
     private var storage: ContiguousArray<Value>
     private var last: Value? = nil
+    var probe: LoomEvaluationProbe? = nil
 
     init() {
         storage = []

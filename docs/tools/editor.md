@@ -148,3 +148,11 @@ These calls drive the editor the same way the tests and the shot tool do; automa
 - An override saved from the editor must keep every state slot of the bundled screen; the editor warns and does not apply one that drops a slot ([overrides.md](../overrides.md)).
 - Close tabs you no longer need (`⌘W`): each open tab keeps its own `LoomView` and `LoomRuntime` alive.
 - Headless shots of the editor draw host media and images as stubs unless the configuration supplies `media` and `images`.
+
+## Watch and "why did this update" (design, not built)
+
+The Profile pane answers "what took the time". Two inspector features would answer "what is the state now" and "why did this re-render"; both can be built on hooks that exist today.
+
+- **Watch expressions.** A Watch list in the State tab takes a state path (`farm.plots[3].crop`) or a Loom expression. The editor compiles each entry as a one-expression document against the screen's state slots (`LoomCompiler.compile` with the same prelude and modules), evaluates it after every `flush()` of the preview runtime with `VM.eval` over `runtime.slots`, and shows the value with the redactor applied. Cost is paid only while the pane is open; nothing in the runtime changes.
+- **Last evaluation reason.** `LoomDiagnostics.onDirty(id, flags)` and `onRender(reason)` already report which element became dirty and why. To name the cause, the runtime would record, per element, the changed slots that intersected the element's expression dependencies (`Expr.deps`, `fieldDeps`) in the flush that dirtied it, behind the same diagnostics build flag as the journal. The Tree tab then shows "updated because `tick` changed (Text.text, farm.loom:8:13)" for the selected element, using `Document.symbols` for the site. This touches the runtime's dependency tracking, so it should land after the reactivity work.
+

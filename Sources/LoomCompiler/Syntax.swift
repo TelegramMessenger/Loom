@@ -341,3 +341,40 @@ struct FileAST {
     var gameAssets: [(keyword: String, name: String, args: [(String?, ExprAST)], loc: Location)] = []
     var roots: [ViewAST] = []
 }
+
+extension CompileError {
+    public func excerpt(in source: String, width: Int = 96) -> String? {
+        CompileError.excerpt(source, line: line, column: column, width: width)
+    }
+
+    public static func excerpt(_ source: String, line: Int, column: Int, width: Int = 96) -> String? {
+        guard line > 0, column > 0, width >= 16 else { return nil }
+        var current = 1
+        var text: [Character] = []
+        for character in source {
+            if character == "\n" || character == "\r\n" || character == "\r" {
+                if current == line { break }
+                current += 1
+                continue
+            }
+            if current == line { text.append(character == "\t" ? " " : character) }
+            if current > line { break }
+        }
+        guard current == line else { return nil }
+        let caret = min(column - 1, text.count)
+        var start = 0
+        var end = text.count
+        if text.count > width {
+            start = max(0, caret - width / 2)
+            end = min(text.count, start + width)
+            start = max(0, end - width)
+        }
+        let lead = start > 0 ? "…" : ""
+        let tail = end < text.count ? "…" : ""
+        let number = String(line)
+        let gutter = String(repeating: " ", count: number.count)
+        let shown = lead + String(text[start..<end]) + tail
+        let pad = String(repeating: " ", count: caret - start + lead.count)
+        return "\(number) | \(shown)\n\(gutter) | \(pad)^"
+    }
+}
