@@ -117,6 +117,35 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual((strip.renderObject as? ScrollLayer)?.content.position.x, -620)
     }
 
+    func testTheFirstCenteredRevealDoesNotAnimateAfterStartingWithoutATarget() throws {
+        let (view, _, strip) = try make(center: true)
+        view.runtime.set("selected", .string("t8"))
+        view.updateNow()
+        let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
+        XCTAssertEqual(layer.content.position.x, -620)
+        XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+    }
+
+    func testReselectingTheSameTargetAfterClearingRevealsItAgain() throws {
+        for centered in [false, true] {
+            let (view, _, strip) = try make(reveal: "t8", center: centered)
+            XCTAssertEqual(strip.scrollOffset.x, 620)
+            view.runtime.set("selected", .string(""))
+            view.updateNow()
+            XCTAssertEqual(strip.scrollOffset.x, 620, "clearing the target keeps the offset")
+
+            view.scrollWheel(with: wheel(dy: 620), at: onStrip)
+            XCTAssertEqual(strip.scrollOffset.x, 0)
+            view.runtime.set("selected", .string("t8"))
+            view.updateNow()
+
+            let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
+            XCTAssertEqual(strip.scrollOffset.x, 620)
+            XCTAssertEqual(layer.content.position.x, -620)
+            XCTAssertEqual(layer.content.animation(forKey: LoomView.revealKey) != nil, centered)
+        }
+    }
+
     func testCenterRevealSpringsTheContentAndAWheelCancelsIt() throws {
         let (view, _, strip) = try make(reveal: "t8", center: true)
         let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)

@@ -35,6 +35,8 @@ enum LoomNativeFollow {
     static let opacityPaths: Set<String> = ["opacity"]
     static let contentPaths: Set<String> = ["position", "position.x", "position.y"]
     static let none: Set<String> = []
+    static let matchedPositionKey = "loom.matched.position"
+    static let matchedSizeKey = "loom.matched.size"
     static let lateAge: CFTimeInterval = 0.02
 
     static func stamp() -> LoomFollowStamp {
@@ -132,6 +134,40 @@ enum LoomNativeFollow {
             m.m42 *= sy
             return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-pivot.x, -pivot.y, 0), m), CATransform3DMakeTranslation(pivot.x, pivot.y, 0))
         }
+    }
+
+    static func matchedMirrors(position: CAAnimation, size: CAAnimation?, source: CALayer, target: CALayer, space: CALayer, stamp: LoomFollowStamp) -> [String: CAAnimation] {
+        guard let basic = position as? CABasicAnimation, !basic.isAdditive, let from = (basic.fromValue as? NSValue)?.pointValue,
+              let g = Geometry(source: source, target: target, space: space) else { return [:] }
+        let endSize = source.bounds.size
+        let startSize = ((size as? CABasicAnimation)?.fromValue as? NSValue)?.sizeValue ?? endSize
+        let anchor = source.anchorPoint
+        let dx = ((from.x - source.position.x) - (startSize.width - endSize.width) * anchor.x) * g.sx
+        let dy = ((from.y - source.position.y) - (startSize.height - endSize.height) * anchor.y) * g.sy
+        var result: [String: CAAnimation] = [:]
+        for (suffix, path, delta) in [(".x", "position.x", dx), (".y", "position.y", dy)] where abs(delta) >= 0.01 {
+            guard let axis = basic.copy() as? CABasicAnimation else { continue }
+            axis.keyPath = path
+            axis.fromValue = NSNumber(value: Double(delta))
+            axis.toValue = NSNumber(value: 0)
+            axis.byValue = nil
+            axis.isAdditive = true
+            result[suffix] = retimed(axis, original: basic, source: source, target: target, stamp: stamp)
+        }
+        return result
+    }
+
+    static func pressMirror(_ animation: CAAnimation, source: CALayer, target: CALayer, space: CALayer) -> CAAnimation? {
+        guard let basic = animation as? CABasicAnimation, basic.keyPath == "transform.scale",
+              let from = (basic.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }), let to = (basic.toValue as? NSNumber).map({ CGFloat($0.doubleValue) }),
+              let geometry = Geometry(source: source, target: target, space: space), let copy = basic.copy() as? CABasicAnimation else { return nil }
+        copy.keyPath = "transform"
+        copy.fromValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(from, from, 1)))
+        copy.toValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(to, to, 1)))
+        copy.byValue = nil
+        copy.isAdditive = true
+        copy.delegate = nil
+        return copy
     }
 
     static func animatesOpacity(_ animation: CAAnimation) -> Bool {
@@ -276,6 +312,12 @@ enum LoomNativeFollow {
 }
 
 extension LoomLayer {
+    func noteMatchedMove() {
+        guard animation(forKey: LoomNativeFollow.matchedPositionKey) != nil else { return }
+        followStamps[LoomNativeFollow.matchedPositionKey] = LoomNativeFollow.stamp()
+        followHub?.note(self)
+    }
+
     func noteFollowable(_ animation: CAAnimation, forKey key: String) {
         guard LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths), !LoomNativeFollow.skipsKey(key) else { return }
         if followStamps.count > 8 { followStamps = followStamps.filter { self.animation(forKey: $0.key) != nil } }
@@ -539,7 +581,13 @@ extension LoomView {
             for (key, stamp) in source.followStamps where !skipsAppear(key, element, own, appearing) {
                 guard let animation = source.animation(forKey: key) else { continue }
                 if LoomNativeFollow.animatesOpacity(animation), animatedLayer != ObjectIdentifier(source) { continue }
-                let mirrors = LoomNativeFollow.mirrors(of: animation, from: source, to: target, space: space, stamp: stamp, paths: paths, opacityFactor: staticOpacity)
+                let mirrors: [String: CAAnimation]
+                if key == LoomNativeFollow.matchedPositionKey {
+                    guard transforms else { continue }
+                    mirrors = LoomNativeFollow.matchedMirrors(position: animation, size: source.animation(forKey: LoomNativeFollow.matchedSizeKey), source: source, target: target, space: space, stamp: stamp)
+                } else {
+                    mirrors = LoomNativeFollow.mirrors(of: animation, from: source, to: target, space: space, stamp: stamp, paths: paths, opacityFactor: staticOpacity)
+                }
                 guard !mirrors.isEmpty else { continue }
                 let name = tag ?? String(UInt(bitPattern: ObjectIdentifier(source).hashValue), radix: 36)
                 tag = name
@@ -569,6 +617,29 @@ extension LoomView {
 }
 
 extension LoomView {
+    static let pressFollowKey = "loom.pressFollow"
+
+    func followPress(of pressed: Element, layer source: CALayer) {
+        guard !natives.isEmpty, let animation = source.animation(forKey: LoomView.pressScaleKey) else { return }
+        for (id, control) in natives where control.followsAncestorMotion {
+            guard let e = renderer.controls[id], e.kind == .media, LoomView.descends(e, from: pressed), let superview = control.view.superview,
+                  superview === self || superview is LoomMediaScrollContainer.Document else { continue }
+            if control.view.backingLayer == nil { control.view.wantsLayer = true }
+            guard let layer = control.view.backingLayer, let space = layer.superlayer ?? superview.backingLayer,
+                  let mirror = LoomNativeFollow.pressMirror(animation, source: source, target: layer, space: space) else { continue }
+            layer.add(mirror, forKey: LoomView.pressFollowKey)
+        }
+    }
+
+    static func descends(_ e: Element, from ancestor: Element) -> Bool {
+        var x: Element? = e.parent
+        while let y = x {
+            if y === ancestor { return true }
+            x = y.parent
+        }
+        return false
+    }
+
     func hasStaticScale(from start: Element) -> Bool {
         var x: Element? = start
         while let element = x {

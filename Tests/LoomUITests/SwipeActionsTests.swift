@@ -54,7 +54,7 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertTrue(props.contains(.onReveal))
         XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }")) { error in
             let message = "reveal takes leading:, trailing:, trailingInset:, leadingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, "
-                + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin:, separators: and an action block"
+                + "pillMinWidth:, pillHeight:, pillFontSize:, pillCornerRadius:, pillMargin:, separators:, drag: and an action block"
             XCTAssertTrue(String(describing: error).contains(message))
         }
     }

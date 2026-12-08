@@ -9,7 +9,7 @@ Pointer actions and the values they receive, pointer feedback, keys and the orde
 1. An action modifier runs a block: `.onTap { … }`, `.onDoubleTap`, `.onLongPress`, `.onHover`, `.onDrag`, `.onMagnify`, `.onRotate`, `.onPress`, `.onScroll`, `.onSwipe`, `.onMenu`, `.onLink`, `.onChange`, `.onDrop`. The block can read the values in the table below as plain names.
 2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off.
 3. Keys go to the focused control first (Space and Return activate it, arrows move a slider), then to a focused text field, then to the document's `on key(name, modifiers)`.
-4. `on key` gets a key only while no text field has the keyboard; use `on fieldKey` for keys typed into a field (host only).
+4. `on key` gets a key only while no text field has the keyboard; use `on fieldKey` for keys typed into a field (the app's screens and add-ons).
 5. Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and text fields in document order; Escape clears focus.
 6. A text field writes its binding on every edit and runs `.onChange`; Return runs its `.onTap`.
 7. Updates during a drag render without animation, so a view follows the pointer; the release update animates with the view's curve.
@@ -168,7 +168,7 @@ A swipe that starts farther in pages the `Pager`; while a row with `edge` is ope
 
 ### hoverColor, pressColor
 
-`hoverColor(.token)` and `pressColor(.token)`: the background while hovered and while pressed (rows use `.highlight`). With `animation(s)` the change animates.
+`hoverColor(.token)` and `pressColor(.token)` set the background while hovered and while pressed (rows use `.highlight`). A palette-only theme switch refreshes the active fill in place. With `animation(s)`, pointer-driven fill changes animate.
 
 ### pressOpacity, pressScale
 
@@ -186,6 +186,28 @@ A swipe that starts farther in pages the `Pager`; while a row with `edge` is ope
 
 `tooltip("Full name.pdf")` (alias `help`): the system help tag shown after the hover delay.
 
+### haptic
+
+`import haptic`, then call it from an action. `haptic.tap(kind)` plays one Force Touch trackpad tap: `"generic"` (the default), `"alignment"` (a snap into place) or `"levelChange"` (a step to a new level, the strongest).
+`haptic.tap(kind, "drawCompleted")` waits for the window's next display pass, so the tap lands with the frame that shows the change.
+`haptic.pattern(steps)` plays a rhythm: strings are taps, numbers are pauses in milliseconds (taps stay at least 20 ms apart), and a new pattern replaces the one playing.
+
+```loom
+import haptic
+state level = 1
+VStack(spacing: 8) {
+    Text("Level \(level)")
+    Button("Level up") { level += 1; haptic.tap("levelChange") }
+    Button("Combo") { haptic.pattern(["generic", 60, "generic", 120, "levelChange"]) }
+}
+```
+
+A tap is felt only while a finger rests on a Force Touch trackpad and does nothing on a mouse or a Mac without one, so it adds to visible feedback and never replaces it.
+Nothing plays while the view is hidden, occluded or minimised or the app is in the background.
+Untrusted and user documents (Telegram add-ons) feel it only as the result of a user action: within 2 s of a click, key or command the view handled, so an awaited reply or an `on arrive` right after the click still counts.
+They get at most 4 calls per action, 8 taps a second and patterns of 8 taps within 1 s. App documents have no action rule, 30 taps a second and patterns of 16 taps within 2 s.
+A host holds a view to the add-on rules with `view.hapticBudget = .plugin`; tests swap `LoomHaptics.performer` for a recording one.
+
 ## Keys
 
 ### on key
@@ -200,13 +222,34 @@ A swipe that starts farther in pages the `Pager`; while a row with `edge` is ope
 
 - Names: `"left"`, `"right"`, `"up"`, `"down"`, `"escape"`, `"pageUp"`, `"pageDown"`, `"home"`, `"end"`, `"return"`, `"delete"`, `"forwardDelete"` and `"space"`; `modifiers` (optional) is a list of `"shift"`, `"cmd"`, `"option"`, `"ctrl"`.
 - The app's screen host adds `"search"` (Cmd+F), `"tab"`, `"cmd0"`…`"cmd9"` (Cmd+0…9), `"cmdR"` (Cmd+R) and `"cmdT"` (Cmd+T). Other keys, letters and shortcuts are the host's.
+- **Shortcut keys.** A `LoomView` with both `routesKeys` and `routesShortcutKeys` (every add-on view except overlays) also gives `on key` `"tab"` and the Control and Command letter and digit shortcuts that no menu item took.
+- They are named by the lowercase letter or digit with its modifiers: Control+L arrives as `("l", ["ctrl"])`. Option and Shift alone never make a shortcut, so typing is never routed. A key press routed this way counts as a direct user action, as a click does, while its handler runs.
 - **Order.** A key goes first to the focused control (Space, Return and Escape on a focused control, Left and Right on a focused slider), then to a focused text field, then to `on key`. `loomc`, the editor and a `LoomView` with `routesKeys` route keys this way; the app's screen host routes them with its own priorities (before `meta done` and before a focused text field).
 - **Passing.** In a host the screen takes every key `on key` receives unless the handler calls `ui.pass()`; call it for every key the handler does not act on, so Backspace still edits a field.
 - **Tests.** `key("down")`, `key("shift+down")`, `key("shift+tab")` send a key as the user would; after `focus("id")` the focused control gets it first.
 
 ### on fieldKey, on paste
 
-Host only. `on fieldKey(name, id, send)` runs before `on key` while one of the screen's text fields has focus, with the field's `id` and `send` true when Return matches the user's send key; `on paste(id, text)` runs on a paste into a field. Each takes the key or paste unless it calls `ui.pass()`. Tests call them with `handle("fieldKey", args: ["return", "composer", true])`.
+`on fieldKey(name, id, send, modifiers)` runs before `on key` while one of the screen's text fields has focus, with the field's `id`, `send` true when Return matches the user's send key, and the `modifiers` list as in `on key`.
+
+`on paste(id, text)` runs on a paste into a field (host only). Each takes the key or paste unless it calls `ui.pass()` (`plugin.passKey()` in an add-on). Tests call them with `handle("fieldKey", args: ["return", "composer", true])`.
+
+In the app's screens the host decides which keys reach it. In a `LoomView` with `routesShortcutKeys` (add-ons) the engine routes the keys typed into the document's own fields: `"up"`, `"down"`, `"tab"` (Shift+Tab has `"shift"` in `modifiers`), `"escape"`, `"pageUp"`, `"pageDown"` and the Control and Command letter and digit shortcuts.
+
+Return still runs the field's `.onTap`, as a direct user action. Characters, editing keys and paste stay with the field, a `.secretField` never routes, and keys typed into another view (the app's composer, another window) never arrive. A command history and Tab completion for a prompt:
+
+    state line = ""
+    state history = []
+    state back = 0
+    TextField("Command", text: $line).id("prompt").onTap { history = history + [line]; back = 0; line = "" }
+    on fieldKey(name, id, send, modifiers) {
+        if id != "prompt" { plugin.passKey() }
+        else if name == "up" && back < count(history) { back += 1; line = history[count(history) - back] }
+        else if name == "down" && back > 0 { back -= 1; line = back == 0 ? "" : history[count(history) - back] }
+        else if name == "tab" { line = complete(line) }
+        else if name == "l" && contains(modifiers, "ctrl") { history = [] }
+        else { plugin.passKey() }
+    }
 
 While a `.secretField` has the keyboard, `on paste` gets an empty `text`: the host reads the clipboard itself.
 
@@ -217,6 +260,8 @@ Host only. `on swipe(direction)` runs on a three-finger swipe anywhere in the wi
 ## Focus
 
 Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and text fields in document order, with a focus ring; Space or Return activates the focused control, the arrows move a focused slider, and Escape clears focus. A host can focus a field with `ui.focus(id)`; tests use `focus("id")`.
+
+Inside `ViewThatFits`, Tab and Shift-Tab visit only controls in the chosen alternative.
 
 ## Text input
 

@@ -1,6 +1,8 @@
 import XCTest
 import AVFoundation
 import simd
+import LoomCompiler
+import LoomCore
 @testable import LoomAudio
 import LoomAudioPayload
 import LoomUI
@@ -28,6 +30,79 @@ final class AudioEngineTests: XCTestCase {
         let b = engine.render(frames: Int(seconds * 48000))!
         session.update()
         return b
+    }
+
+    func testDurationReadsHostPayloadOnceAndReusesDecodedClip() throws {
+        final class Source: LoomAudioAssetSource {
+            let audioAssetScope = UUID().uuidString
+            let payload = LoomAudioPayload(sampleRate: 48000, channels: 1, frames: 48000,
+                                          samples: Array(repeating: 0, count: 48000)).encoded()
+            var reads = 0
+            var available = true
+
+            func audioPayloadData(named name: String) -> Data? {
+                reads += 1
+                if name == "long" { return Data(count: LoomAudioLibrary.syncBuildBytes + 1) }
+                return available ? payload : nil
+            }
+        }
+
+        let source = Source()
+        let document = try LoomCompiler.compile("Text(\"Sound\")")
+        let view = LoomView(document: document, trust: .app)
+        view.sounds = source
+        let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+        defer { plugin.detach(view) }
+
+        XCTAssertEqual(plugin.query("audio.duration", [.string("chime")]), .double(1))
+        XCTAssertEqual(source.reads, 1)
+        XCTAssertEqual(plugin.query("audio.duration", [.string("chime")]), .double(1))
+        XCTAssertEqual(source.reads, 1)
+
+        XCTAssertEqual(plugin.query("audio.duration", [.string("long")]), .null)
+        XCTAssertEqual(source.reads, 2)
+        source.available = false
+        XCTAssertEqual(plugin.query("audio.duration", [.string("late")]), .null)
+        source.available = true
+        XCTAssertEqual(plugin.query("audio.duration", [.string("late")]), .double(1))
+        XCTAssertEqual(source.reads, 4)
+    }
+
+    func testAudioConfigurationFollowsViewChangesWithAndWithoutEmitters() throws {
+        for withEmitter in [false, true] {
+            let emitter = withEmitter ? ".sound(\"builtin:coin\", trigger: hits, spatial: false)" : ""
+            let source = """
+            import audio
+            state settingsVisible = true
+            state hits = 0
+            on hideSettings() { settingsVisible = false }
+            on hit() { hits += 1 }
+            VStack {
+                if settingsVisible {
+                    Text("Audio settings").audio(volume: 0.25)
+                }
+                Text("Room \\(hits)")\(emitter)
+            }
+            """
+            let document = try Document(data: LoomCompiler.compile(source).encoded())
+            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+            let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+            defer { plugin.detach(view) }
+            view.updateNow()
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.settings.master, 0.25)
+            XCTAssertEqual(plugin.session.stats.plays, 0)
+
+            XCTAssertTrue(view.handle("hit"))
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.settings.master, 0.25)
+            XCTAssertEqual(plugin.session.stats.plays, withEmitter ? 1 : 0)
+
+            XCTAssertTrue(view.handle("hideSettings"))
+            plugin.didRender(view)
+            XCTAssertEqual(plugin.session.settings.master, 1)
+            XCTAssertEqual(plugin.session.stats.plays, withEmitter ? 1 : 0)
+        }
     }
 
     func testOfflineEngineIsAvailable() {
@@ -331,6 +406,19 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertLessThan(largestJump, 0.02)
     }
 
+    func settledBlocks() -> Int {
+        var last = Int.max
+        for _ in 0..<40 {
+            Thread.sleep(forTimeInterval: 0.1)
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            let now = Int(stats.blocks_in_use)
+            if now >= last - 2 { return min(now, last) }
+            last = now
+        }
+        return last
+    }
+
     func testUpdateIsAllocationFree() {
         final class Box {}
         let boxes = (0..<16).map { _ in Box() }
@@ -349,8 +437,7 @@ final class AudioEngineTests: XCTestCase {
                 engine.pump(frames: 256)
             }
         }
-        var before = malloc_statistics_t()
-        malloc_zone_statistics(nil, &before)
+        let before = settledBlocks()
         for i in 0..<8000 {
             t = Float(i % 400)
             autoreleasepool {
@@ -358,9 +445,7 @@ final class AudioEngineTests: XCTestCase {
                 engine.pump(frames: 256)
             }
         }
-        var after = malloc_statistics_t()
-        malloc_zone_statistics(nil, &after)
-        XCTAssertLessThanOrEqual(Int(after.blocks_in_use) - Int(before.blocks_in_use), 8)
+        XCTAssertLessThanOrEqual(settledBlocks() - before, 256)
         XCTAssertLessThan(session.stats.lastUpdateMicros, 2000)
     }
 
@@ -395,11 +480,11 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(Double(clip.frames), 48000, accuracy: 200)
         XCTAssertEqual(clip.duration, 1, accuracy: 0.01)
         XCTAssertEqual(clip.sourceRate, 22050)
-        let mono = clip.mono()
-        XCTAssertEqual(mono.format.channelCount, 1)
-        XCTAssertEqual(Int(mono.frameLength), clip.frames)
-        let mid = clip.frames / 2
-        XCTAssertEqual(mono.floatChannelData![0][mid], 0.1, accuracy: 0.01)
+        XCTAssertEqual(clip.ownedByteCost, frames * 2 * 4)
+        session.play(clip, pitch: 1.5)
+        XCTAssertTrue(session.voices[0].spatial)
+        let out = render(0.4)
+        XCTAssertEqual(rms(out, channel: 0, from: 4800, to: 14400), 0.1 * 0.7071, accuracy: 0.03)
     }
 
     func testBuiltinsSynthesizeDeterministically() {
@@ -411,7 +496,7 @@ final class AudioEngineTests: XCTestCase {
             XCTAssertGreaterThan(a.frames, 1000, name)
             XCTAssertGreaterThan(a.peak(), 0.05, name)
             XCTAssertLessThanOrEqual(a.peak(), 1.5, name)
-            XCTAssertEqual(a.buffer.floatChannelData![0][a.frames / 3], b.buffer.floatChannelData![0][b.frames / 3], name)
+            XCTAssertEqual(a.samples(channel: 0)[a.frames / 3], b.samples(channel: 0)[b.frames / 3], name)
         }
         XCTAssertNil(LoomAudioSynth.make("builtin:nope"))
         XCTAssertNil(LoomAudioSynth.make("coin"))

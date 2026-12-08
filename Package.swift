@@ -63,7 +63,7 @@ let package = Package(
         .target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUI", "LoomTools", "LoomFuzz"]),
         .executableTarget(name: "loomc", dependencies: ["LoomCommandLine"]),
         .executableTarget(name: "loombench", dependencies: ["LoomCompiler", "LoomCore", "LoomUI", "LoomBenchSupport"]),
-        .executableTarget(name: "loom2dbench", dependencies: ["Loom2D"]),
+        .executableTarget(name: "loom2dbench", dependencies: ["Loom2D", "LoomCompiler", "LoomCore", "LoomUI"]),
         .executableTarget(name: "loom3dphysbench", dependencies: ["Loom3DPhysics"]),
         .testTarget(name: "Loom2DTests", dependencies: ["LoomDeformables", "LoomGame", "Loom2D", "LoomCore", "LoomCompiler", "LoomUI", "LoomTools", "LoomGalleryDemos"]),
         .testTarget(name: "Loom3DTests", dependencies: ["LoomTools", "LoomGalleryDemos", "LoomGLTF", "LoomGame", "LoomDeformables", "Loom3D", "Loom3DPhysics", "Loom2D", "LoomCore", "LoomCompiler", "LoomUI", "LoomModelPayload"]),

@@ -5,17 +5,20 @@ public enum LoomCompiler {
     static let preludeBase = 1 << 40
 
     public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings).document
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
     public struct PreparedPrelude {
         fileprivate let components: [String: ComponentAST]
+        fileprivate let constants: [(name: String, value: ExprAST, loc: Location)]
 
         public init(_ source: String) throws {
             var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
             var parser = Parser(try lexer.tokens())
-            components = try parser.file().components
+            let file = try parser.file()
+            components = file.components
+            constants = file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) }
         }
     }
 
@@ -36,32 +39,38 @@ public enum LoomCompiler {
     }
 
     public static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings).document
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
     package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, theme: LoomThemeVocabulary?, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
-        try compileWithSourceMap(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, theme: theme, warnings: warnings,
-                                 localizationReferences: localizationReferences).document
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, theme: theme, warnings: warnings,
+                            includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
     public static func compileWithSourceMap(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, warnings: warnings)
+        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true)
     }
 
     public static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileWithSourceMap(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, warnings: warnings)
+        try compileWithSourceMap(source, prelude: prelude, preludeCache: preludeCache, libraries: libraries, trust: trust,
+                                 resources: resources, modules: modules, sourceID: sourceID, moduleParseCache: nil, warnings: warnings)
     }
 
-    private static func compileWithSourceMap(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+        try compileDocument(source, preparePrelude: { try prelude.map(preludeCache.prepare) }, libraries: libraries, trust: trust,
+                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true,
+                            moduleParseCache: moduleParseCache)
+    }
+
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
         var lexer = Lexer(source)
         let tokens = try lexer.tokens()
-        var parser = Parser(tokens)
+        var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         var graph: ModuleGraph?
         if !file.moduleImports.isEmpty {
@@ -69,6 +78,9 @@ public enum LoomCompiler {
             let builtinOnly = file.moduleImports.allSatisfy { $0.path.hasPrefix("loom:") }
             guard let resolver = modules ?? (builtinOnly ? LoomBuiltinModules.noFiles : nil) else { throw CompileError(message: "module imports require a resolver", line: first.loc.line, column: first.loc.column) }
             var linker = ModuleGraph.Linker(resolver: resolver, entry: file)
+            if trust == .app, let moduleParseCache {
+                linker.parseModule = { try moduleParseCache.parse($0) }
+            }
             let (linked, linkedGraph) = try linker.link(rootID: sourceID)
             file = linked
             graph = linkedGraph
@@ -80,8 +92,14 @@ public enum LoomCompiler {
                 file.components[name] = component
                 preludeComponents.insert(name)
             }
+            if !prelude.constants.isEmpty {
+                var linked = graph ?? ModuleGraph()
+                linked.prelude = prelude.components
+                linked.addPreludeConstants(prelude.constants)
+                graph = linked
+            }
         }
-        var gen = Codegen(file: file)
+        var gen = Codegen(file: file, includesSourceMap: includesSourceMap)
         gen.preludeComponents = preludeComponents
         gen.modules = graph
         gen.libraries = libraries ?? LoomLibraries.standard
@@ -93,8 +111,9 @@ public enum LoomCompiler {
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.lintsTheme = warnings != nil
         gen.themeVocabulary = theme
-        let document = try gen.run()
+        var document = try gen.run()
         try gen.validateAttachments(in: document.root)
+        document.symbols = gen.recorder.symbols
         if trust < .app {
             guard document.sources.count <= LoomRuntimeLimits.sourceSubscriptions else {
                 throw CompileError(message: "too many source subscriptions", line: 1, column: 1)
@@ -103,7 +122,7 @@ public enum LoomCompiler {
         if let warnings = warnings { gen.warnings.forEach(warnings) }
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
-        for (node, start) in gen.sourceMap {
+        for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
         }
         return (document, map)
@@ -111,6 +130,20 @@ public enum LoomCompiler {
 
     public static func compileToData(_ source: String) throws -> [UInt8] {
         [UInt8](try compile(source).encoded())
+    }
+}
+
+final class SymbolRecorder {
+    let symbols = LoomDebugSymbols()
+    var function: String?
+    var call: Int32 = -1
+    var callSites: [Int] = []
+
+    func enter(_ name: String, site: LoomSourceSite) -> Int32 {
+        let outer = call
+        symbols.calls.append(LoomSymbol(name: name, kind: .component, site: site, parent: outer))
+        call = Int32(symbols.calls.count - 1)
+        return outer
     }
 }
 
@@ -148,6 +181,11 @@ final class Scope {
         if params[name] != nil { return nil }
         if let p = parent { return p.lookupLocal(name) }
         return caller?.lookupLocal(name)
+    }
+
+    func declaresOwn(_ name: String) -> Bool {
+        if locals[name] != nil || params[name] != nil { return true }
+        return parent?.declaresOwn(name) ?? false
     }
 
     func lookupParam(_ name: String) -> (ExprAST, Scope)? {
@@ -188,8 +226,7 @@ struct Codegen {
     private var indexedActionCount = 0
     var slots: [String: Int32] = [:]
     var expansionDepth = 0
-    var sourceMap: [Int32: Int] = [:]
-    var callSites: [Int] = []
+    var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
     var functions: [String] = []
@@ -230,7 +267,36 @@ struct Codegen {
     var themeVocabulary: LoomThemeVocabulary?
     var lintsTheme = false
     private var hasAttachments = false
-    var lintedTheme: Set<String> = []
+    var lintedTheme: Set<ThemeLintSite> = []
+    var recorder = SymbolRecorder()
+
+    func site(_ l: Location, module: Int) -> LoomSourceSite {
+        let file: String?
+        if module != 0, let source = modules?.sources[module] {
+            file = source
+        } else if l.offset >= LoomCompiler.preludeBase {
+            file = "prelude"
+        } else {
+            file = sourceID
+        }
+        return LoomSourceSite(file: file, line: l.line, column: l.column)
+    }
+
+    static func displayName(_ name: String) -> String {
+        guard name.hasPrefix("@"), let dot = name.firstIndex(of: ".") else { return name }
+        return String(name[name.index(after: dot)...])
+    }
+
+    func noteFunction(_ name: String, _ index: Int32, _ l: Location) {
+        recorder.function = name
+        recorder.symbols.exprs[index] = LoomSymbol(name: Codegen.displayName(name), kind: .function, site: site(l, module: modules?.origins[name] ?? 0))
+    }
+
+    mutating func noteLambda(_ ref: Int32, _ what: String, _ l: Location, module: Int) {
+        guard recorder.symbols.exprs[ref] == nil else { return }
+        let owner = recorder.function.map(Codegen.displayName) ?? "view"
+        recorder.symbols.exprs[ref] = LoomSymbol(name: "\(what) in \(owner)", kind: .lambda, site: site(l, module: module))
+    }
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
         let library = String(name.prefix { $0 != "." })
@@ -256,7 +322,10 @@ struct Codegen {
         return Int32(functions.count - 1)
     }
 
-    init(file: FileAST) { self.file = file }
+    init(file: FileAST, includesSourceMap: Bool) {
+        self.file = file
+        self.sourceMap = includesSourceMap ? [:] : nil
+    }
 
     static let literalChunk = 64
 
@@ -286,6 +355,7 @@ struct Codegen {
                 exprIndex.removeAll(keepingCapacity: true)
                 userFunctions.removeAll(keepingCapacity: true)
                 foldable.removeAll(keepingCapacity: true)
+                recorder.symbols.exprs.removeAll(keepingCapacity: true)
                 try compileFunctions()
             }
         }
@@ -383,6 +453,7 @@ struct Codegen {
         for f in pureFunctions where file.functionTypes[f.name]?.isHigherOrder != true {
             guard let slot = userFunctions[f.name] else { continue }
             let index = Int(slot.index)
+            noteFunction(f.name, slot.index, f.loc)
             exprs[index] = Expr(code: try functionCode(f))
             if exprs[index].code.count > 4096 {
                 inlineEnabled = false
@@ -390,6 +461,7 @@ struct Codegen {
                 exprs[index] = Expr(code: try functionCode(f))
             }
         }
+        recorder.function = nil
     }
 
     mutating func functionCode(_ f: (name: String, params: [String], body: ExprAST, loc: Location)) throws -> [Instr] {
@@ -483,11 +555,14 @@ struct Codegen {
         if params.indices.contains(itemIndex) { inner.localTypes[params[itemIndex]] = element }
         if params.indices.contains(itemIndex + 1) { inner.localTypes[params[itemIndex + 1]] = .named("int") }
         inner.localCount = base + Int32(op.frame)
-        return .each(op, try exprRef(body, inner), UInt8(base))
+        let ref = try exprRef(body, inner)
+        noteLambda(ref, "\(op) lambda", l, module: scope.module)
+        return .each(op, ref, UInt8(base))
     }
 
     mutating func add(_ n: Node) -> Int32 {
         nodes.append(n)
+        if recorder.call >= 0 { recorder.symbols.nodeCalls[Int32(nodes.count - 1)] = recorder.call }
         return Int32(nodes.count - 1)
     }
 
@@ -690,23 +765,29 @@ struct Codegen {
             }
             return [node]
         case let .call(name, args, children, trailing, modifiers, loc):
-            let site = loc.offset < LoomCompiler.preludeBase ? loc.offset : callSites.last
+            let site: Int? = if sourceMap != nil {
+                loc.offset < LoomCompiler.preludeBase ? loc.offset : recorder.callSites.last
+            } else {
+                nil
+            }
             let linked = modules?.symbol(name, module: scope.module) ?? name
             let fromPrelude = scope.module != 0 && file.components[linked] == nil
             if let comp = fromPrelude ? modules?.prelude[name] : file.components[linked] {
                 if Codegen.opaqueScreens.contains(name), (fromPrelude || preludeComponents.contains(linked)), clearBackground {
                     throw error("\(name) paints .background over the whole view, so a document with meta background = \"clear\" hides what is under it. Use a bare ZStack or VStack with .fillWidth().fillHeight()", loc)
                 }
-                if let site = site { callSites.append(site) }
+                if let site = site { recorder.callSites.append(site) }
+                let outerCall = recorder.enter(Codegen.displayName(linked), site: self.site(loc, module: scope.module))
+                defer { recorder.call = outerCall }
                 let out = try expand(comp, args: args, children: children, modifiers: modifiers, scope: scope, loc: loc, module: modules?.origins[linked] ?? 0)
                 if let site = site {
-                    callSites.removeLast()
-                    for o in out where sourceMap[o] == nil { sourceMap[o] = site }
+                    recorder.callSites.removeLast()
+                    for o in out where sourceMap?[o] == nil { sourceMap?[o] = site }
                 }
                 return out
             }
-            if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
-                if let site = site { for o in out { sourceMap[o] = site } }
+            if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model" || name == "GlyphGrass" || name == "NavGrid" || name == "Particles3D", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
+                if let site = site { for o in out { sourceMap?[o] = site } }
                 return out
             }
             guard var kind = NodeKind.named(name) else { throw error("unknown view \(name)", loc) }
@@ -720,6 +801,17 @@ struct Codegen {
             }
             if kind == .scroll {
                 kind = try scrollAxis(&args, loc)
+            }
+            var modifiers = modifiers
+            if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "hoverPaused" }) {
+                let m = modifiers.remove(at: at)
+                guard m.args.count <= 1, m.args.first?.label == nil, !args.contains(where: { $0.label == "hoverPaused" }) else { throw error("Scene3D takes one .hoverPaused(bool)", m.loc) }
+                if case let .expr(e)? = m.args.first?.value { args.append(Arg(label: "hoverPaused", value: .expr(e))) } else { args.append(Arg(label: "hoverPaused", value: .expr(.literal(.bool(true))))) }
+            }
+            if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "ascii" }) {
+                let m = modifiers.remove(at: at)
+                guard !modifiers.contains(where: { $0.name == "ascii" }), !args.contains(where: { $0.label == "ascii" }) else { throw error("Scene3D takes one .ascii(…)", m.loc) }
+                args.append(Arg(label: "ascii", value: .expr(try ascii3D(m))))
             }
             var props: [Prop] = []
             var childIdx: [Int32] = []
@@ -864,7 +956,8 @@ struct Codegen {
             try checkSecretText(kind, props, loc)
             try checkScrollInsets(kind, props, loc)
             var index = add(Node(kind: kind, props: dedupe(props), children: childIdx))
-            if let site = site { sourceMap[index] = site }
+            recorder.symbols.nodeSites[index] = self.site(loc, module: scope.module)
+            if let site = site { sourceMap?[index] = site }
             if lintsUnscrolledLists, kind == .list {
                 let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
                 if loc.offset < LoomCompiler.preludeBase || importedFile != nil {
@@ -1273,7 +1366,7 @@ struct Codegen {
         return .constant(.int(Int(slot)))
     }
 
-    static let physicsLabels: Set<String> = ["gravity", "bounds", "scale", "paused", "pauseAnimations", "substeps", "hz", "seed", "maxBodies", "inertia", "fields", "eventPairs", "camera", "world", "timeScale", "tickHz", "layers"]
+    static let physicsLabels: Set<String> = ["gravity", "bounds", "scale", "paused", "pauseAnimations", "substeps", "hz", "seed", "maxBodies", "inertia", "fields", "eventPairs", "camera", "world", "timeScale", "tickHz", "layers", "continuous"]
     static let deformableLabels: Set<String> = ["pressure", "compressibility", "stiffness", "particles", "tear", "pinned", "material", "category", "mask", "breakImpulse", "drag"]
     static let bodyTypes: Set<String> = ["dynamic", "static", "kinematic", "sensor", "breakable", "soft", "rope", "chain", "cloth", "fluid", "particles", "platformer", "custom"]
     static let physicsMaterials: Set<String> = ["rubber", "ice", "wood", "metal", "jelly"]
@@ -1493,6 +1586,20 @@ struct Codegen {
             }
             props.append(Prop(.bandTrim, try propValue(value, scope)))
             return
+        }
+        if m.name == "onSwipeDrag" {
+            var args: [Arg] = [Arg(label: "drag", value: .expr(.literal(.bool(true))))]
+            for a in m.args {
+                switch a.value {
+                case let .action(stmts):
+                    let prelude: [StmtAST] = Codegen.swipeDragFields.map { .local($0, .field(.ident("action", m.loc), $0, m.loc), mutable: false, m.loc) }
+                    args.append(Arg(label: nil, value: .action(prelude + stmts)))
+                case .expr:
+                    guard let label = a.label, Codegen.swipeDragLabels.contains(label) else { throw error("onSwipeDrag takes leading:, trailing:, edge: and an action block", m.loc) }
+                    args.append(a)
+                }
+            }
+            return try modifier(Modifier(name: "reveal", args: args, loc: m.loc), props: &props, scope: scope)
         }
         if m.name == "reveal" {
             var fields: [(String, ExprAST)] = []
@@ -1775,8 +1882,10 @@ struct Codegen {
 
     static let revealLabels: [String] = [
         "leading", "trailing", "trailingInset", "leadingInset", "style", "surface", "surfaceRadius", "surfaceInset", "edge",
-        "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin", "separators"
+        "pillMinWidth", "pillHeight", "pillFontSize", "pillCornerRadius", "pillMargin", "separators", "drag"
     ]
+    static let swipeDragLabels: Set<String> = ["leading", "trailing", "edge"]
+    static let swipeDragFields = ["phase", "progress", "velocity", "translation"]
 
     static func actionKey(_ name: String?) -> PropKey {
         switch name {
@@ -1785,7 +1894,7 @@ struct Codegen {
         case "onLink": return .onLink
         case "onDrag": return .onDrag
         case "onMove": return .onMove
-        case "reveal", "onReveal": return .onReveal
+        case "reveal", "onReveal", "onSwipeDrag": return .onReveal
         case "onLongPress": return .onLongPress
         case "onSwipe": return .onSwipe
         case "onHover": return .onHover
@@ -1809,7 +1918,7 @@ struct Codegen {
         }
     }
 
-    static let actionModifierNames = ["onTap", "onChange", "onMenu", "onLongPress", "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onHover", "onDrag", "onSwipe", "onFocus", "onLink", "onRemove", "onScrub", "onPage", "onDrop", "onDropHover", "onZoom", "onZoomOut", "reveal", "onReveal", "accessibilityAction", "onAccessibilityAction", "onAccessibilityPress"]
+    static let actionModifierNames = ["onTap", "onChange", "onMenu", "onLongPress", "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onHover", "onDrag", "onSwipe", "onSwipeDrag", "onFocus", "onLink", "onRemove", "onScrub", "onPage", "onDrop", "onDropHover", "onZoom", "onZoomOut", "reveal", "onReveal", "accessibilityAction", "onAccessibilityAction", "onAccessibilityPress"]
 
     static func modifierActionKey(_ name: String) -> PropKey? {
         guard actionModifierNames.contains(name) else { return nil }
@@ -2052,7 +2161,9 @@ struct Codegen {
         case let .literal(v): code.append(.push(v))
         case let .enumCase(name): code.append(.push(.string(name)))
         case let .ident(name, l):
-            if let local = scope.lookupLocal(name) {
+            if try emitPreludeConstant(name, loc: l, scope: scope, code: &code) {
+                break
+            } else if let local = scope.lookupLocal(name) {
                 code.append(.local(local))
             } else if let (ast, s) = scope.lookupParam(name) {
                 try emit(ast, s, &code)
@@ -2266,6 +2377,7 @@ struct Codegen {
         try emit(args[3], frame, &branch)
         branch[jump] = .jump(Int32(branch.count))
         exprs.append(Expr(code: branch))
+        noteLambda(Int32(exprs.count - 1), "match", loc, module: scope.module)
         code.append(.each(.map, Int32(exprs.count - 1), UInt8(scope.localCount)))
         code.append(.push(.int(0)))
         code.append(.index)

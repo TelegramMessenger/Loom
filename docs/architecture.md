@@ -103,7 +103,7 @@ Cmd+C and the text menu's Copy pass the selection to `LoomUIContext.copyAttribut
 
 ## Images
 
-- **Image sources.** A `LoomImageSource` (`LoomView(..., images:)`) serves images that load asynchronously. `Image(name)` asks the source first; the source claims the names it owns (`handles`, for example `avatar:<id>`), other names go to the theme registry. `loadImage` may deliver at once from a cache (the image is in the first frame) and again later (a photo after a placeholder; `animated` cross-fades for 0.2 s). A request is cancelled when the layer is recycled or the name changes, and late deliveries for an old request are dropped. A theme switch keeps each image until its replacement arrives.
+- **Image sources.** A `LoomImageSource` (`LoomView(..., images:)`) serves images that load asynchronously. `Image(name)` asks the source first; the source claims the names it owns (`handles`, for example `avatar:<id>`), other names go to the theme registry. `loadImage` may deliver at once from a cache (the image is in the first frame) and again later (a photo after a placeholder; `animated` cross-fades for 0.2 s). A request is cancelled when the layer is recycled or the name changes, and late deliveries for an old request are dropped. A theme switch keeps each image until its replacement arrives. `thumbnailImage(_:size:scale:)` can return a small image at once (a blurred mini thumbnail) that stands in while a dropped image loads again after its hidden view returns (see [performance.md](performance.md#memory)).
 - **Changing registry images.** `LoomImageNames.watch(name)` / `unwatch(name)` mark names whose registry image can change. `invalidate(names)` (any thread) reconfigures only the live layers that show those names, in one transaction, with no render pass or layout; `forget(names)` only drops cache entries. A watched image keeps its row out of list flattening.
 - **Image pipeline.** `LoomImagePipeline` is an image source with per-prefix loaders: `pipeline.register("photo:") { name, size, scale, deliver in …; return cancel }`. A loader delivers decoded images in stages (`deliver(thumbnail, false)`, then `deliver(full, true)`) from any thread, and `LoomImagePipeline.background { }` runs work on the pipeline's worker threads. The element's `contentMode`, `cornerRadius` and `blur` reach the loader as `LoomImageOptions` and are drawn into the bitmap off the main thread; a baking loader (`register(_:baking:)`) draws them itself. One load per name, size, scale and options is shared by every element; loads start on the next run-loop turn and are cancelled when their last element goes away. Deliveries reach the main thread in batches, one transaction per batch.
 - In a flattened list row, source images are separate layers on top of the row's bitmap.
@@ -196,6 +196,12 @@ An update that changes a `for`'s rows is structural and animates with the host's
 - rows that enter because of a scroll, and a list's first population, don't fade.
 
 The cost scales with the change, not the list: the old and new items are compared from both ends, only the edited range is keyed, and row offsets after it move by one vectorised add. Anything unexpected (a key that reads the index or state, several distant edits) falls back to a full keyed diff. Rows that slide entirely outside the viewport move without animation.
+
+Republishing a list whose items are mostly unchanged costs only the changed rows:
+
+- a realised row whose item is unchanged (the same value, or an equal one) is not evaluated, marked, measured or redrawn;
+- when only values from outside the row change (a `let` above the `for`, such as `let shown = filter(rows, …)`, or the row's index after a move), the row's locals are updated and only the template expressions that read one of them run again; actions read the new values when they run;
+- an update that keeps the number of rows keeps the list's row placement and its record of created rows: only a row whose element was replaced or whose offset moved is placed and revisited.
 
 ### Resources owned by a realised lazy row
 

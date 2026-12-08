@@ -80,6 +80,76 @@ final class LayerScrollFrameRateTests: XCTestCase {
         XCTAssertEqual(view.frameClock?.subscriberCount, 0)
     }
 
+    func testTouchDownHoldsTheFastRateUntilTheFingersLift() throws {
+        guard #available(macOS 14.0, *) else { return }
+        let (view, e) = try makeView(visible: true)
+        let motion = view.layerScrollMotion
+        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
+        let fast = LoomFrameClock.fastRange(screenRate: Float(view.window?.screen?.maximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.isMoving, "touch-down starts the scroll frames before the fingers move")
+        XCTAssertEqual(view.frameClock?.frameRateRange, fast ?? .default)
+        let hold = layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey)
+        XCTAssertEqual(hold?.preferredFrameRateRange, fast)
+        XCTAssertEqual((hold as? CABasicAnimation)?.isAdditive, fast.map { _ in true })
+        motion.tick(1.0 / 120)
+        XCTAssertTrue(motion.wheel(try wheel(phase: 1, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        motion.tick(1.0 / 120)
+        XCTAssertEqual(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil, fast != nil, "the hold lasts while the fingers move")
+        XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey), "a lift hands the rate to the fling or lets it fall")
+        XCTAssertFalse(motion.holdsRate)
+    }
+
+    func testATouchWithoutMovementReleasesTheRateAndTheFrames() throws {
+        guard #available(macOS 14.0, *) else { return }
+        let (view, e) = try makeView(visible: true)
+        let motion = view.layerScrollMotion
+        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
+        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try wheel(phase: 8), at: .zero, scrolling: e))
+        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
+        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        let deadline = Date().addingTimeInterval(1.5)
+        while motion.isMoving, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            motion.tick(1.0 / 120)
+        }
+        XCTAssertFalse(motion.isMoving, "resting fingers keep the frames for the gesture hold only")
+        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
+        XCTAssertEqual(view.frameClock?.subscriberCount, 0)
+    }
+
+    func testTheFirstMovementAfterTouchDownLandsInTheNextFrame() throws {
+        guard #available(macOS 14.0, *) else { return }
+        let (view, e) = try makeView(visible: true)
+        let motion = view.layerScrollMotion
+        var observed = 0
+        view.addScrollObserver { _ in observed += 1 }
+        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        motion.tick(1.0 / 120)
+        XCTAssertTrue(motion.wheel(try wheel(phase: 1, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertEqual(e.scrollOffset.y, 0, "with frames ticking, the gesture's start waits for the display frame")
+        XCTAssertEqual(observed, 0)
+        motion.tick(1.0 / 120)
+        XCTAssertGreaterThan(e.scrollOffset.y, 0)
+        XCTAssertEqual(observed, 1)
+    }
+
+    func testTouchDownKeepsTheOldPathWhenTheHoldIsOff() throws {
+        guard #available(macOS 14.0, *) else { return }
+        LoomLayerScrollMotion.holdsGestureRate = false
+        defer { LoomLayerScrollMotion.holdsGestureRate = true }
+        let (view, e) = try makeView(visible: true)
+        let motion = view.layerScrollMotion
+        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
+        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertFalse(motion.isMoving)
+        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
+    }
+
     func testSteadyWheelDeltasApplyOncePerFrame() throws {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)

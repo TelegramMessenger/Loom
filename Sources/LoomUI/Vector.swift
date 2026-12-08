@@ -101,6 +101,18 @@ enum LoomVectorRender {
         return p
     }
 
+    static func carryPreparation(from previous: [LoomVector], to next: [LoomVector]) {
+        guard !next.isEmpty, !previous.isEmpty else { return }
+        var preparedByVector: [LoomVector: VectorPrepared] = [:]
+        for vector in previous {
+            if let prepared = vector.renderCache as? VectorPrepared { preparedByVector[vector] = prepared }
+        }
+        guard !preparedByVector.isEmpty else { return }
+        for vector in next where vector.renderCache == nil {
+            if let prepared = preparedByVector[vector] { vector.renderCache = prepared }
+        }
+    }
+
     static func path(_ c: VectorContent, _ n: VectorNode) -> CGPath {
         let path = CGMutablePath()
         var k = Int(n.pointStart)

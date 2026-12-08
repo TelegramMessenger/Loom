@@ -10,6 +10,7 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
     }
     var onSelect: ((Element?) -> Void)?
     private(set) var selected: Element?
+    private weak var initialExpansionRoot: Element?
     private var visible = false
     private var pending = false
     private var revealing = false
@@ -64,7 +65,8 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
         guard visible else { return }
         let keep = selected
         outline.reloadData()
-        if let root = preview?.runtime.root {
+        if let root = preview?.runtime.root, root !== initialExpansionRoot {
+            initialExpansionRoot = root
             outline.expandItem(root)
             for c in root.children { outline.expandItem(c) }
         }
@@ -142,10 +144,18 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
         default:
             text = label(e)
         }
-        let field = NSTextField(labelWithString: text)
-        field.font = NSFont.loomMonospaced(ofSize: 11, weight: tableColumn?.identifier.rawValue == "element" ? .medium : .regular)
-        field.lineBreakMode = .byTruncatingTail
-        if tableColumn?.identifier.rawValue == "flags" || (e.style.hidden || !e.rendered) { field.textColor = .secondaryLabelColor }
+        let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("element")
+        let field: NSTextField
+        if let reused = outlineView.makeView(withIdentifier: identifier, owner: self) as? NSTextField {
+            field = reused
+        } else {
+            field = NSTextField(labelWithString: "")
+            field.identifier = identifier
+            field.font = NSFont.loomMonospaced(ofSize: 11, weight: identifier.rawValue == "element" ? .medium : .regular)
+            field.lineBreakMode = .byTruncatingTail
+        }
+        field.stringValue = text
+        field.textColor = identifier.rawValue == "flags" || e.style.hidden || !e.rendered ? .secondaryLabelColor : .labelColor
         return field
     }
 

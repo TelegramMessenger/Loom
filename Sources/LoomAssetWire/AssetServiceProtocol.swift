@@ -6,7 +6,7 @@ import Foundation
 
 public enum LoomAssetServiceInterface {
     public static let bundleName = "LoomAssetService.xpc"
-    public static let maxPendingBytes = 32 << 20
+    public static let maxPendingBytes = 64 << 20
     public static let maxRequests = 8
 
     public enum Operation: Int32 {
@@ -23,7 +23,7 @@ public enum LoomAssetServiceInterface {
         public var maxInputBytes: Int {
             switch self {
             case .archive: return LoomAssetArchivePayload.maximumInputBytes
-            case .installedPackage: return 16 << 20
+            case .installedPackage: return 32 << 20
             case .pluginMetadata: return LoomAssetValuePayload.Limits.pluginMetadata.inputBytes
             case .json: return LoomAssetValuePayload.Limits.json.inputBytes
             case .widgetState: return LoomAssetValuePayload.Limits.widgetState.inputBytes

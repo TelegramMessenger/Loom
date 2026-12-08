@@ -3,7 +3,7 @@ import LoomCore
 import LoomTools
 
 extension LoomGallery {
-    static let audioPages: [LoomGalleryPage] = [audioEffects, audioMusic, audio2D, audio3D, audioPause]
+    static let audioPages: [LoomGalleryPage] = [audioEffects, audioMusic, audio2D, audio3D, audioPause, haptics]
 
     static let audioEffects = LoomGalleryPage(id: "audio-effects", title: "Sound effects", summary: "One-shot effects with volume, pan and pitch; a per-sound voice limit steals the oldest copy. Space plays a coin", source: #"""
 title "Audio: sound effects"
@@ -216,5 +216,36 @@ VStack(spacing: 10, alignment: .leading) {
     }.frame(width: 600, height: 360).background(.surface).cornerRadius(14).clip().id("pause.physics")
     Text(paused ? "Paused: world, sounds and music hold" : "Running").font(.caption).color(.secondary).id("pause.status")
 }.padding(20).audio(music: "builtin:music1", musicVolume: 0.5)
+"""#)
+
+    static let haptics = LoomGalleryPage(id: "haptics", title: "Haptic feedback", summary: "Force Touch trackpad taps and patterns from clicks: generic, alignment, levelChange. Rest a finger on the trackpad to feel them", source: #"""
+title "Haptics: trackpad feedback"
+import haptic
+
+state level = 1
+state coins = 0
+state snapped = 0
+state last = "–"
+
+VStack(spacing: 12, alignment: .leading) {
+    VStack(spacing: 2, alignment: .leading) {
+        Text("Haptic feedback").font(.title)
+        Text("Taps play on a Force Touch trackpad while a finger rests on it, and only when this window is in front. Add-ons feel them within 2 s of a click, key or command, at most 8 a second").font(.caption).color(.secondary)
+    }
+    Wrap(8) {
+        Button("Harvest") { coins += 3; last = "generic"; haptic.tap("generic") }.id("haptic.generic")
+        Button("Snap") { snapped += 1; last = "alignment"; haptic.tap("alignment", "drawCompleted") }.id("haptic.alignment")
+        Button("Level up") {
+            level += 1
+            last = "levelChange pattern"
+            haptic.pattern(["levelChange", 90, "generic", 90, "levelChange"])
+        }.id("haptic.level")
+        Button("Drumroll") {
+            last = "pattern ×8"
+            haptic.pattern(["generic", 40, "generic", 40, "generic", 40, "generic", 80, "alignment", 80, "alignment", 120, "levelChange", 160, "levelChange"])
+        }.id("haptic.drumroll")
+    }
+    Text("Level \(level) · \(coins) coins · \(snapped) snaps · last: \(last)").monospaced("digits").id("haptic.status")
+}.padding(20)
 """#)
 }

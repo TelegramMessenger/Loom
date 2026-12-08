@@ -182,6 +182,46 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testTextRevealKeepsMultilineMaskBandsWhenPlayedInReverse() throws {
+        let phrase = "A quiet dawn\nThe train leaves"
+        let count = (phrase as NSString).length
+        let (view, window) = try render("""
+        state reverse = false
+        on flip() { reverse = !reverse }
+        Text("A quiet dawn\\nThe train leaves").lineLimit(0).frame(width: 180).id("reveal")
+            .keyframes(reveal: reverse ? [\(count), 0] : [0, \(count)], duration: 2)
+        """)
+        let text = try XCTUnwrap(try layer(view, "reveal") as? TextLayer)
+        let box = try XCTUnwrap(text.box)
+        XCTAssertEqual(box.lines.count, 2)
+        func installedPaths() throws -> [CGPath] {
+            let mask = try XCTUnwrap(text.mask as? LoomRevealMask)
+            let animation = try XCTUnwrap(mask.animation(forKey: "loom.kf.reveal") as? CAKeyframeAnimation)
+            XCTAssertEqual(animation.calculationMode, .discrete)
+            return try XCTUnwrap(animation.values as? [CGPath])
+        }
+
+        let forward = try installedPaths()
+        XCTAssertEqual(forward.count, count + 1)
+        let first = try XCTUnwrap(forward.first)
+        let last = try XCTUnwrap(forward.last)
+        XCTAssertTrue(first.isEmpty)
+        XCTAssertEqual(last.boundingBoxOfPath, text.bounds)
+        XCTAssertEqual((text.mask as? LoomRevealMask)?.path, last)
+        let boundary = NSMaxRange(box.lineRange(0))
+        let completeFirstLine = forward[boundary].boundingBoxOfPath
+        XCTAssertEqual(completeFirstLine.width, text.bounds.width)
+        XCTAssertLessThan(completeFirstLine.height, text.bounds.height)
+        XCTAssertFalse(forward[boundary].contains(CGPoint(x: 2, y: completeFirstLine.maxY + 1)))
+        XCTAssertTrue(forward[boundary + 1].contains(CGPoint(x: 2, y: completeFirstLine.maxY + 1)))
+        XCTAssertFalse(forward[boundary + 1].contains(CGPoint(x: 170, y: completeFirstLine.maxY + 1)))
+
+        XCTAssertTrue(view.handle("flip"))
+        XCTAssertEqual(Array(try installedPaths().reversed()), forward)
+        XCTAssertEqual((text.mask as? LoomRevealMask)?.path, first)
+        _ = window
+    }
+
     func testTimingAndScrubDriveTheLayerClock() throws {
         let (view, window) = try render("""
         state p = 0.25

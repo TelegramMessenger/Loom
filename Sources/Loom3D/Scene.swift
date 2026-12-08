@@ -86,7 +86,7 @@ public enum MeshLibrary {
 }
 
 public final class Node3D {
-    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain }
+    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass, particles }
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
@@ -111,6 +111,16 @@ public final class Node3D {
     var needsJointWorld = false
     var color: UInt32 = 0xFFFF_FFFF
     var material: UInt8 = 1
+    var glyph: GlyphMaterial3D?
+    var glyphIndex = -1
+    var glyphMaterialSlots: [Int] = []
+    var grass: GlyphGrass3D?
+    var swaySpec: SwaySpec3D?
+    var sway = SwayState3D()
+    var liveSpeed: Float = 0
+    var livePhase: Float = 0
+    var particles: ParticlesSpec3D?
+    var lastLivePosition: F3?
     var roughness: UInt8 = 128
     var metalness: UInt8 = 0
     var size = F3(1, 1, 1)
@@ -119,11 +129,64 @@ public final class Node3D {
     var fromPos = F3(0, 0, 0), fromRot = F3(0, 0, 0), fromScl = F3(1, 1, 1)
     var tweenStart: Double = -1
     var tweenDuration: Double = 0
+    var tweenCurve: LoomCurve?
+    var tweenEnd: Double = -1
     var velocity = F3(0, 0, 0)
     var spin = F3(0, 0, 0)
     var wrapLo: Float = 0, wrapHi: Float = 0
     var moving = false
     var castShadow = true, receiveShadow = true, visible = true
+    public internal(set) var shown = true
+    var rig: CharacterRig3D?
+    var partName = ""
+    var modelPart: Model3DPart?
+
+    var meshFilter: MeshFilter3D?
+    var materialColors: MaterialColors3D?
+    var materialTints: [MaterialTint3D] = []
+    var hiddenSubmeshes: Set<ObjectIdentifier> = []
+    var visibleBounds: (F3, F3)?
+
+    var modelBounds: (F3, F3)? {
+        guard let asset = modelAsset else { return nil }
+        if !hiddenSubmeshes.isEmpty, partName.isEmpty { return visibleBounds }
+        if partName.isEmpty { return (asset.lo, asset.hi) }
+        guard let part = modelPart, !part.pieces.isEmpty else { return nil }
+        if !hiddenSubmeshes.isEmpty {
+            let shown = part.pieces.filter { $0.submesh < asset.submeshes.count && !hiddenSubmeshes.contains(ObjectIdentifier(asset.submeshes[$0.submesh])) }
+            guard !shown.isEmpty else { return nil }
+        }
+        return (part.lo, part.hi)
+    }
+
+    func applyMaterialColors() {
+        materialTints.removeAll(keepingCapacity: true)
+        guard let colors = materialColors, let asset = modelAsset else { return }
+        materialTints = asset.materials.map { colors.tint(for: $0.glyphKey) }
+    }
+
+    func applyMeshFilter() {
+        hiddenSubmeshes.removeAll(keepingCapacity: true)
+        visibleBounds = nil
+        guard let filter = meshFilter, let asset = modelAsset else { return }
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for sub in asset.submeshes {
+            if filter.hides(sub.name) {
+                hiddenSubmeshes.insert(ObjectIdentifier(sub))
+            } else {
+                lo = simd_min(lo, sub.lo)
+                hi = simd_max(hi, sub.hi)
+            }
+        }
+        if lo.x <= hi.x { visibleBounds = (lo, hi) }
+    }
+    public internal(set) var asciiStyle: UInt8 = 0
+    var asciiExposure: Float = 1
+    var asciiFill: Float = 0
+    var asciiEdges = true
+    var asciiDetail: Float = 1
+    var hoverable = true
+    var asciiTint = F4.zero
     var tag: Int32 = -1
     public internal(set) var id = ""
     public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
@@ -192,6 +255,7 @@ struct BatchKey: Hashable {
 
 struct Batch {
     let mesh: MeshEntry
+    var material: UInt8 = 1
     var mainCount = 0
     var shadowDirty = false
     var count = 0
@@ -228,6 +292,27 @@ public final class Scene3DModel {
     public internal(set) var hasTerrainWork = false
     var nextTerrainMesh = 0
     var batchesDirty = true
+    var glyphTable: [GlyphGPU] = [] { didSet { glyphTableVersion &+= 1 } }
+    private(set) var glyphTableVersion = 0
+    var rippleIds: [String] = []
+    var swayNodes: [Node3D] = []
+    var liveNodes: [Node3D] = []
+    var particleNodes: [Node3D] = []
+    var gust: Float = 1
+    var particleCentre = F3(0, 0, 0)
+    var sceneWindVelocity = F3(0, 0, 0)
+    public internal(set) var shimmering = false
+    var grassPushers: [(id: String, radius: Float)] = []
+    public internal(set) var swaying = false
+    var viewPlanes: [F4] = []
+    static let maxSwayNodes = 2048
+    let dust = DustPuffs3D()
+    let glyphCodes = GlyphCodes3D()
+    var hasWater = false
+    var hasCutout = false
+
+    var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
+    var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
     var structureDirty = true
@@ -240,6 +325,35 @@ public final class Scene3DModel {
     var modelEvents: [(name: String, id: String, clip: String)] = []
     var hasCrossAttachments = false
     var hasPendingModels = false
+    var hasRigs = false
+    var wind = F3.zero
+    var visibilityDirty = true
+    var asciiStylesDirty = true
+    private var animatedAscii = false
+
+    var hasAnimatedAsciiNodes: Bool {
+        if asciiStylesDirty {
+            animatedAscii = nodes.contains { $0.asciiStyle == AsciiNodeStyle.water.rawValue || $0.asciiStyle == AsciiNodeStyle.grass.rawValue }
+            asciiStylesDirty = false
+        }
+        return animatedAscii
+    }
+    public internal(set) var missingParts: [String] = []
+
+    func resolvePart(_ n: Node3D) {
+        guard !n.partName.isEmpty, let asset = n.modelAsset else {
+            n.modelPart = nil
+            return
+        }
+        n.modelPart = asset.part(named: n.partName)
+        if n.modelPart == nil {
+            let note = "\(n.modelName) has no part \(n.partName)"
+            if !missingParts.contains(note), missingParts.count < 16 {
+                missingParts.append(note)
+                NSLog("Loom3D: Model %@ has no part %@; nothing is drawn", n.modelName, n.partName)
+            }
+        }
+    }
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
@@ -338,6 +452,9 @@ public final class Scene3DModel {
         applyPlaySpec(n.playSpec, stop: n.stopSpec, to: player, force: true)
         if let t = n.timeSpec { player.setTime(t) }
         applyMix(n.mixSpec, to: player)
+        resolvePart(n)
+        n.applyMeshFilter()
+        n.applyMaterialColors()
     }
 
     private func applyMix(_ value: Value, to player: AnimationPlayer3D) {
@@ -351,7 +468,7 @@ public final class Scene3DModel {
             guard case let .record(r) = item, let clip = r["clip"]?.asString, !clip.isEmpty else { continue }
             let joint = r["joint"]?.asString
             let sync = r["sync"].map { $0.isTruthy }
-            specs.append(AnimationLayer3D(clip: clip, weight: Scene3DModel.float(r["weight"], 1), joint: joint, sync: sync, loop: r["loop"]?.isTruthy ?? true))
+            specs.append(AnimationLayer3D(clip: clip, weight: Scene3DModel.float(r["weight"], 1), joint: joint, sync: sync, loop: r["loop"]?.isTruthy ?? true, additive: r["additive"]?.isTruthy ?? false))
         }
         player.setLayers(specs)
     }
@@ -417,7 +534,7 @@ public final class Scene3DModel {
             return
         }
         let oldPos = n.pos, oldRot = n.rot, oldScl = n.scl, oldSize = n.size
-        let oldMesh = n.mesh, oldMaterial = n.material
+        let oldMesh = n.mesh, oldMaterial = n.material, oldGlyph = n.glyph
         let oldAttachJoint = n.attachJoint, oldAttachTarget = n.attachTargetId
         if n.terrain != nil && r["kind"]?.asString != "terrain" {
             n.terrain = nil
@@ -483,6 +600,30 @@ public final class Scene3DModel {
                 if timeChanged, let t = timeVal { player.setTime(t) }
                 if mixChanged { applyMix(mixVal, to: player) }
             }
+            let partName = r["part"]?.asString.map { String($0.prefix(200)) } ?? ""
+            if partName != n.partName || assetChanged {
+                n.partName = partName
+                resolvePart(n)
+            }
+        case "particles":
+            n.kind = .particles
+            n.mesh = nil
+            n.modelAsset = nil
+            n.animPlayer = nil
+            n.modelName = ""
+            let spec = ParticlesSpec3D(r["particles"], codes: glyphCodes)
+            if n.particles != spec { n.particles = spec; batchesDirty = true }
+        case "grass":
+            n.kind = .grass
+            n.mesh = nil
+            n.modelAsset = nil
+            n.animPlayer = nil
+            n.modelName = ""
+            let grassSpec = r["grass"] ?? .null
+            if n.grass?.spec != grassSpec {
+                n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust), codes: glyphCodes)
+                batchesDirty = true
+            }
         case "light":
             n.kind = .light
             n.mesh = nil
@@ -535,11 +676,17 @@ public final class Scene3DModel {
         let scl = Scene3DModel.vec(r["scale"], F3(1, 1, 1))
         let duration = e.style.animationCurve?.duration ?? e.style.animation
         if !initial, duration > 0, pos != n.pos || rot != n.rot || scl != n.scl {
+            let curve = Scene3DModel.tweenCurve(e.style.animationCurve)
+            var start = time
+            if let curve, curve.isLinear, n.tweenStart < 0, n.tweenEnd >= 0, time >= n.tweenEnd, time - n.tweenEnd < min(0.25, curve.duration) {
+                start = n.tweenEnd
+            }
             n.fromPos = n.shownPos
             n.fromRot = n.shownRot
             n.fromScl = n.shownScl
-            n.tweenStart = time
-            n.tweenDuration = min(duration, 10)
+            n.tweenStart = start
+            n.tweenDuration = curve.map { $0.delay + $0.duration } ?? min(duration, 10)
+            n.tweenCurve = curve
         } else if initial || duration <= 0 {
             n.shownPos = pos; n.shownRot = rot; n.shownScl = scl
             n.tweenStart = -1
@@ -548,13 +695,15 @@ public final class Scene3DModel {
         n.hasColorOverride = r["color"] != nil
         n.color = Scene3DModel.color(r["color"], 0xFFFF_FFFF)
         n.material = 1
+        n.glyph = nil
         n.roughness = 128
         n.metalness = 0
         n.hasMaterialOverride = r["material"] != nil
         if let m = r["material"] {
             if case let .record(mr) = m {
                 let kind = mr["case"]?.asString ?? "lambert"
-                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : 1)
+                n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : (kind == "glyphs" || kind == "water" ? 3 : 1))
+                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr, codes: glyphCodes) : (kind == "water" ? GlyphMaterial3D(water: mr, codes: glyphCodes) : nil)
                 if let c = mr["_0"] ?? mr["color"] {
                     n.color = Scene3DModel.color(c, n.color)
                     n.hasColorOverride = true
@@ -562,7 +711,8 @@ public final class Scene3DModel {
                 n.roughness = UInt8(max(0, min(1, Scene3DModel.float(mr["roughness"], 0.5))) * 255)
                 n.metalness = UInt8(max(0, min(1, Scene3DModel.float(mr["metalness"], 0))) * 255)
             } else if let s = m.asString {
-                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : 1)
+                n.material = s == "unlit" ? 0 : (s == "pbr" ? 2 : (s == "glyphs" || s == "water" ? 3 : 1))
+                n.glyph = s == "glyphs" ? GlyphMaterial3D(nil) : (s == "water" ? GlyphMaterial3D(water: nil) : nil)
             }
         }
         if let mv = r["move"] {
@@ -578,9 +728,51 @@ public final class Scene3DModel {
             n.wrapLo = 0; n.wrapHi = 0
         }
         n.moving = n.velocity != F3(0, 0, 0) || n.spin != F3(0, 0, 0)
+        let oldStyle = n.asciiStyle, oldVisible = n.visible
+        defer {
+            if n.asciiStyle != oldStyle { asciiStylesDirty = true }
+            if n.visible != oldVisible { visibilityDirty = true }
+        }
+        n.asciiStyle = AsciiNodeStyle.parse(r["ascii"])
+        n.asciiDetail = Scene3DModel.float(r["asciiDetail"], 1).rounded().clamped(1...4)
+        if let tint = r["asciiTint"] {
+            n.asciiTint = F4(AsciiColor.oklab(Scene3DModel.rgb(Scene3DModel.color(tint, 0xFFFF_FFFF))), Scene3DModel.float(r["asciiTintMix"], 0.7).clamped(0...1))
+        } else {
+            n.asciiTint = .zero
+        }
+        if n.asciiDetail >= 2 {
+            if n.asciiStyle == AsciiNodeStyle.hero.rawValue { n.asciiStyle = AsciiNodeStyle.heroDetail.rawValue }
+            if n.asciiStyle == AsciiNodeStyle.standard.rawValue { n.asciiStyle = AsciiNodeStyle.standardDetail.rawValue }
+        }
+        n.asciiExposure = Scene3DModel.float(r["asciiExposure"], 1).clamped(0.25...2)
+        n.asciiFill = Scene3DModel.float(r["asciiFill"], 0).clamped(0...1)
+        n.asciiEdges = r["asciiEdges"]?.isTruthy ?? true
+        if n.kind == .model, let rigSpec = RigSpec.parse(r) {
+            if let rig = n.rig { rig.update(spec: rigSpec) } else { n.rig = CharacterRig3D(spec: rigSpec) }
+            hasRigs = true
+        } else if n.rig != nil {
+            n.rig = nil
+            n.animPlayer?.rig = nil
+            n.animPlayer?.markPoseDirty()
+        }
         n.castShadow = r["castShadow"]?.isTruthy ?? true
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
+        n.hoverable = r["hoverable"]?.isTruthy ?? true
+        let colors = n.kind == .model ? MaterialColors3D(r["materialColors"]) : nil
+        if colors != n.materialColors {
+            n.materialColors = colors
+            n.applyMaterialColors()
+        }
+        let filter = MeshFilter3D(r["meshes"])
+        if filter != n.meshFilter || (filter != nil && n.hiddenSubmeshes.isEmpty) {
+            n.meshFilter = filter
+            n.applyMeshFilter()
+        }
+        let sway = SwaySpec3D(r["sway"])
+        if (sway == nil) != (n.swaySpec == nil) { batchesDirty = true }
+        n.swaySpec = sway
+        if sway == nil { n.sway = SwayState3D() }
         let navmesh = r["navmesh"]?.isTruthy ?? false
         if n.navmesh != navmesh {
             n.navmesh = navmesh
@@ -620,7 +812,9 @@ public final class Scene3DModel {
             if !initial && (pos != oldPos || rot != oldRot) { n.poseDirty = true; bodiesChanged = true }
             if !initial && (scl != oldScl || n.size != oldSize) { n.bodyDirty = true; bodiesChanged = true }
         }
-        if oldMesh !== n.mesh || oldMaterial != n.material { batchesDirty = true }
+        if oldMesh !== n.mesh || oldMaterial != n.material || oldGlyph != n.glyph { batchesDirty = true }
+        if n.kind != .grass { n.grass = nil }
+        if n.kind != .particles { n.particles = nil }
     }
 
     func sync(_ root: Element) -> Bool {
@@ -628,6 +822,7 @@ public final class Scene3DModel {
         var structural = structureDirty
         func walk(_ e: Element) {
             for c in e.children where c.touched {
+                let panel = c.style.panel3d != .null
                 if !c.dirty.isDisjoint(with: [.children, .created]) || c.style.hidden { structural = true }
                 let v = c.style.node3d
                 if v != .null {
@@ -646,13 +841,21 @@ public final class Scene3DModel {
                         structural = true
                     }
                 }
-                if c.style.panel3d != .null { continue }
+                if panel { continue }
                 walk(c)
                 c.touched = false
                 c.dirty = []
             }
         }
         walk(root)
+        for n in panels {
+            guard let c = n.element, c.style.panel3d != .null else { continue }
+            let v = c.style.node3d
+            if v != .null, n.spec != v {
+                apply(n, v, element: c, initial: false)
+                changed = true
+            }
+        }
         if !structural {
             for n in authoredNodes where n.element == nil { structural = true; break }
         }
@@ -751,13 +954,58 @@ public final class Scene3DModel {
         }
         structureDirty = false
         batchesDirty = true
+        visibilityDirty = true
+        asciiStylesDirty = true
         if hasBodies { bodiesChanged = true }
     }
 
     func rebuildBatches() {
         batches.removeAll(keepingCapacity: true)
         batchIndex.removeAll(keepingCapacity: true)
+        glyphTable.removeAll(keepingCapacity: true)
+        rippleIds.removeAll(keepingCapacity: true)
+        swayNodes.removeAll(keepingCapacity: true)
+        liveNodes.removeAll(keepingCapacity: true)
+        particleNodes.removeAll(keepingCapacity: true)
+        shimmering = false
+        grassPushers.removeAll(keepingCapacity: true)
+        swayingGrass = false
+        hasWater = false
+        hasCutout = false
+        var glyphSlots: [GlyphMaterial3D: Int] = [:]
+        func slot(_ g: GlyphMaterial3D) -> Int {
+            if let slot = glyphSlots[g] { return slot }
+            guard glyphTable.count < GlyphMaterial3D.maxPerScene else {
+                #if DEBUG
+                print("Loom3D: a scene draws at most \(GlyphMaterial3D.maxPerScene) distinct glyph materials; the rest draw as plain surfaces")
+                #endif
+                return -1
+            }
+            glyphSlots[g] = glyphTable.count
+            glyphTable.append(g.gpu)
+            return glyphTable.count - 1
+        }
         for n in nodes {
+            n.glyphIndex = -1
+            n.glyphMaterialSlots.removeAll(keepingCapacity: true)
+            if let g = n.glyph, n.material == 3 {
+                if g.water { hasWater = true }
+                if g.cutout > 0 || g.variants.contains(where: { $0.glyph.cutout > 0 }) { hasCutout = true }
+                if g.live.enabled || g.variants.contains(where: { $0.glyph.live.enabled }) { liveNodes.append(n) }
+                if g.live.rate > 0 || g.variants.contains(where: { $0.glyph.live.rate > 0 }) { shimmering = true }
+                for id in g.ripples where rippleIds.count < GlyphMaterial3D.maxRipples && !rippleIds.contains(id) { rippleIds.append(id) }
+                n.glyphIndex = slot(g)
+                if !g.variants.isEmpty, let asset = n.modelAsset {
+                    n.glyphMaterialSlots = asset.materials.map { m in g.glyph(forMaterial: m.glyphKey).map(slot) ?? n.glyphIndex }
+                }
+            }
+            if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
+            if n.kind == .grass, let g = n.grass, g.live.rate > 0, !g.cards.isEmpty { shimmering = true }
+            if n.kind == .grass, let g = n.grass {
+                for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
+            }
+            if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
+            if n.kind == .particles, n.particles != nil, particleNodes.count < ParticlesSpec3D.maxCandidates { particleNodes.append(n) }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material)
@@ -766,10 +1014,18 @@ public final class Scene3DModel {
             } else {
                 n.batch = batches.count
                 batchIndex[key] = batches.count
-                batches.append(Batch(mesh: drawMesh))
+                batches.append(Batch(mesh: drawMesh, material: n.material))
             }
         }
         batchesDirty = false
+    }
+
+    static func tweenCurve(_ curve: LoomCurve?) -> LoomCurve? {
+        guard var curve, curve.duration > 0 else { return nil }
+        if case .timing("default") = curve.kind { return nil }
+        curve.duration = min(curve.duration, 10)
+        curve.delay = max(0, min(curve.delay, 10))
+        return curve
     }
 
     @inline(__always)
@@ -797,12 +1053,14 @@ public final class Scene3DModel {
             for i in 0..<count {
                 let n = active[i]
                 if n.tweenStart >= 0 {
-                    let p = n.tweenDuration > 0 ? (time - n.tweenStart) / n.tweenDuration : 1
+                    let elapsed = time - n.tweenStart
+                    let p = n.tweenDuration > 0 ? elapsed / n.tweenDuration : 1
                     if p >= 1 {
                         n.shownPos = n.pos; n.shownRot = n.rot; n.shownScl = n.scl
+                        n.tweenEnd = n.tweenStart + n.tweenDuration
                         n.tweenStart = -1
                     } else {
-                        let k = Scene3DModel.ease(p)
+                        let k = n.tweenCurve.map { Float($0.progress(at: elapsed)) } ?? Scene3DModel.ease(p)
                         n.shownPos = n.fromPos + (n.pos - n.fromPos) * k
                         n.shownRot = n.fromRot + (n.rot - n.fromRot) * k
                         n.shownScl = n.fromScl + (n.scl - n.fromScl) * k
@@ -828,7 +1086,7 @@ public final class Scene3DModel {
                     if let mesh = n.deformedMesh {
                         n.lo = mesh.lo
                         n.hi = mesh.hi
-                        n.hasBounds = n.visible && mesh.triangles > 0
+                        n.hasBounds = n.shown && mesh.triangles > 0
                         n.instance = matrix_identity_float4x4
                         n.world = M3D.trs(n.bodyPos, .zero, F3(repeating: 1))
                         continue
@@ -837,7 +1095,7 @@ public final class Scene3DModel {
                     n.localMatrix = local
                     n.world = local
                     n.hasBounds = false
-                    if let m = n.mesh, n.visible {
+                    if let m = n.mesh, n.shown {
                         let s = n.size
                         var inst = local
                         inst.columns.0 *= s.x
@@ -846,7 +1104,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                         var inst = local
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -854,7 +1112,7 @@ public final class Scene3DModel {
                             inst.columns.2 *= n.size.z
                         }
                         n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                         n.hasBounds = true
                         if n.needsJointWorld { n.ensurePoseEvaluated() }
                     }
@@ -874,7 +1132,10 @@ public final class Scene3DModel {
                         }
                     }
                 }
-                let local = M3D.trs(p, r, n.shownScl)
+                var local = M3D.trs(p, r, n.shownScl)
+                if n.swaySpec != nil, n.sway.active {
+                    local = M3D.trs(p, .zero, F3(1, 1, 1)) * n.sway.matrix * M3D.trs(.zero, r, n.shownScl)
+                }
                 n.localMatrix = local
                 if n.parent >= 0 {
                     if !n.attachJoint.isEmpty && n.attachTargetId.isEmpty,
@@ -888,7 +1149,7 @@ public final class Scene3DModel {
                     n.world = local
                 }
                 n.hasBounds = false
-                if let m = n.mesh, n.visible {
+                if let m = n.mesh, n.shown {
                     let s = n.size
                     var inst = n.world
                     inst.columns.0 *= s.x
@@ -897,7 +1158,7 @@ public final class Scene3DModel {
                     n.instance = inst
                     (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                     n.hasBounds = true
-                } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                     var inst = n.world
                     if n.size != F3(1, 1, 1) {
                         inst.columns.0 *= n.size.x
@@ -905,11 +1166,15 @@ public final class Scene3DModel {
                         inst.columns.2 *= n.size.z
                     }
                     n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                    (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                     n.hasBounds = true
                     if n.needsJointWorld { n.ensurePoseEvaluated() }
                 } else if n.kind == .terrain, !hasCrossAttachments {
                     n.terrain?.updateBounds(of: n)
+                } else if n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
+                    n.instance = n.world
+                    (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
+                    n.hasBounds = true
                 }
             }
             if hasCrossAttachments {
@@ -930,7 +1195,7 @@ public final class Scene3DModel {
                     } else {
                         continue
                     }
-                    if let m = n.mesh, n.visible {
+                    if let m = n.mesh, n.shown {
                         let s = n.size
                         var inst = n.world
                         inst.columns.0 *= s.x
@@ -939,7 +1204,7 @@ public final class Scene3DModel {
                         n.instance = inst
                         (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
                         n.hasBounds = true
-                    } else if n.kind == .model, let asset = n.modelAsset, n.visible {
+                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
                         var inst = n.world
                         if n.size != F3(1, 1, 1) {
                             inst.columns.0 *= n.size.x
@@ -947,7 +1212,7 @@ public final class Scene3DModel {
                             inst.columns.2 *= n.size.z
                         }
                         n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, asset.lo, asset.hi)
+                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
                         n.hasBounds = true
                     }
                 }
@@ -968,6 +1233,12 @@ public final class Scene3DModel {
                 i -= 1
             }
         }
+        if visibilityDirty {
+            propagateVisibility()
+            visibilityDirty = false
+        }
+        stepSway(dt)
+        stepLive(dt)
         nodes.withUnsafeBufferPointer { all in
             if !hasCrossAttachments, let nodesWithoutTerrainChunks {
                 nodesWithoutTerrainChunks.withUnsafeBufferPointer { updateNodes($0, in: all) }
@@ -978,6 +1249,176 @@ public final class Scene3DModel {
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim
+        if hasRigs { stepRigs(dt) }
+    }
+
+    static func visible(_ planes: [F4], _ lo: F3, _ hi: F3, margin: Float) -> Bool {
+        guard planes.count == 6 else { return true }
+        let c = (lo + hi) * 0.5, e = (hi - lo) * 0.5
+        for p in planes {
+            let n = F3(p.x, p.y, p.z)
+            if simd_dot(n, c) + p.w + simd_dot(simd_abs(n), e) < -margin { return false }
+        }
+        return true
+    }
+
+    func stepLive(_ dt: Float) {
+        guard !liveNodes.isEmpty, dt > 0 else { return }
+        for n in liveNodes {
+            let p = n.worldPosition
+            var speed = n.lastLivePosition.map { simd_length(p - $0) / dt } ?? 0
+            if n.kind == .model, let player = n.animPlayer, player.isActive, n.modelAsset?.skeleton != nil { speed += 1 }
+            if n.swaySpec != nil { speed += simd_length(n.sway.velocity) * 2 }
+            n.liveSpeed += (min(speed, 12) - n.liveSpeed) * min(1, dt * 8)
+            n.livePhase = (n.livePhase + n.liveSpeed * dt).truncatingRemainder(dividingBy: 32)
+            n.lastLivePosition = p
+        }
+    }
+
+    func stepSway(_ dt: Float) {
+        swaying = false
+        guard !swayNodes.isEmpty, dt > 0 else { return }
+        let t = Float(time)
+        let flat = F3(wind.x, 0, wind.z)
+        let strength = simd_length(flat)
+        let dir = strength > 1e-3 ? simd_normalize(flat) : F3(0.94, 0, 0.34)
+        let gustScale = (strength > 1e-3 ? min(2, 0.4 + strength * 0.3) : 1) * gust
+        var movers: [String: F3?] = [:]
+        func mover(_ id: String) -> F3? {
+            if let known = movers[id] { return known }
+            let p = node(id).flatMap { $0.shown ? $0.worldPosition : nil }
+            movers[id] = p
+            return p
+        }
+        for n in swayNodes where n.shown {
+            guard let spec = n.swaySpec else { continue }
+            let base = n.worldPosition
+            var target = SIMD2<Float>.zero
+            var pushed = false
+            for id in spec.push {
+                guard let m = mover(id) else { continue }
+                let d = SIMD2(base.x - m.x, base.z - m.z)
+                let dist = simd_length(d)
+                guard dist < spec.radius, dist > 1e-3 else { continue }
+                let k = 1 - dist / spec.radius
+                target += d / dist * (k * k * 0.6 * spec.amount)
+                pushed = true
+            }
+            if n.sway.kick != spec.kick {
+                if n.sway.kick != .null || n.sway.kicks > 0 {
+                    var h = n.id.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 } &+ n.sway.kicks &* 0x9E37_79B9
+                    h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12
+                    let angle = Float(h & 0xFFFF) / 65535 * 2 * .pi
+                    n.sway.velocity += SIMD2(cos(angle), sin(angle)) * (4 * spec.amount)
+                }
+                n.sway.kick = spec.kick
+                n.sway.kicks &+= 1
+            }
+            let settled = simd_length(n.sway.tilt) < 1e-3 && simd_length(n.sway.velocity) < 1e-3
+            if !spec.wind && !pushed && settled {
+                if n.sway.active { n.sway.active = false; n.sway.tilt = .zero; n.sway.velocity = .zero }
+                continue
+            }
+            if n.hasBounds, !Self.visible(viewPlanes, n.lo, n.hi, margin: 1), settled || spec.wind { continue }
+            if spec.wind {
+                let phase = (base.x * dir.x + base.z * dir.z) * 0.8
+                let gust = 0.55 + 0.3 * sin(t * 1.3 - phase) + 0.15 * sin(t * 2.9 - phase * 1.7 + base.x * 0.3)
+                target += SIMD2(dir.x, dir.z) * (gust * 0.07 * gustScale * spec.amount)
+            }
+            n.sway.step(target: target, spec: spec, dt: dt)
+            n.sway.active = true
+            swaying = true
+        }
+    }
+
+    static func playClipName(_ spec: Value) -> String? {
+        if let s = spec.asString { return s }
+        if case let .record(r) = spec { return r["clip"]?.asString ?? r["_0"]?.asString }
+        return nil
+    }
+
+    func stepRigs(_ dt: Float) {
+        var any = false
+        for i in nodes.indices {
+            let n = nodes[i]
+            guard let rig = n.rig else { continue }
+            any = true
+            guard n.kind == .model, n.shown, let player = n.animPlayer, player.asset.skeleton != nil else { continue }
+            if player.rig !== rig { player.rig = rig }
+            rig.time = Float(time)
+            rig.sceneWind = wind
+            if let look = rig.spec.lookAt {
+                rig.lookTarget = look.point ?? look.node.flatMap { node($0)?.worldPosition }
+            }
+            var end = i + 1
+            while end < nodes.count, nodes[end].parent >= i, nodes[end].parent < end { end += 1 }
+            let skip = i ..< end
+            rig.probe = rig.spec.footIK == nil ? nil : { [weak self] x, z, top, bottom in
+                self?.groundProbe(x, z, top: top, bottom: bottom, skipping: skip)
+            }
+            rig.step(node: n, player: player, dt: dt, docClip: Scene3DModel.playClipName(n.playSpec))
+            rig.probe = nil
+            if !rig.footsteps.isEmpty {
+                if let color = rig.spec.footIK?.dust {
+                    for step in rig.footsteps { dust.spawn(at: step, color: color, time: time) }
+                }
+                rig.footsteps.removeAll(keepingCapacity: true)
+            }
+            if rig.active { animatingModels = true }
+            if !player.pendingEvents.isEmpty {
+                let nid = idOf(n)
+                for ev in player.pendingEvents where modelEvents.count < 16 { modelEvents.append((ev.name, nid, ev.clip)) }
+                player.pendingEvents.removeAll(keepingCapacity: true)
+            }
+        }
+        if !any { hasRigs = false }
+    }
+
+    func groundProbe(_ x: Float, _ z: Float, top: Float, bottom: Float, skipping skip: Range<Int>) -> CharacterRig3D.GroundHit? {
+        guard let y0 = groundHeight(x, z, top: top, bottom: bottom, skipping: skip) else { return nil }
+        let e: Float = 0.1
+        func slope(_ dx: Float, _ dz: Float) -> Float {
+            let ahead = groundHeight(x + dx, z + dz, top: top, bottom: bottom - 1, skipping: skip).map { $0 - y0 }
+            let behind = groundHeight(x - dx, z - dz, top: top, bottom: bottom - 1, skipping: skip).map { y0 - $0 }
+            let candidates = [ahead, behind].compactMap { $0 }.filter { abs($0) < e * 1.2 }
+            guard let gentle = candidates.min(by: { abs($0) < abs($1) }) else { return 0 }
+            return gentle / e
+        }
+        let sx = slope(e, 0), sz = slope(0, e)
+        let n = RigMath.normalized(F3(-sx, 1, -sz), F3(0, 1, 0))
+        return CharacterRig3D.GroundHit(height: y0, normal: n.y < 0 ? -n : n)
+    }
+
+    func groundHeight(_ x: Float, _ z: Float, top: Float, bottom: Float, skipping skip: Range<Int>) -> Float? {
+        guard x.isFinite, z.isFinite, top.isFinite, bottom.isFinite, top > bottom else { return nil }
+        let origin = F3(x, top, z), down = F3(0, -1, 0)
+        let reach = top - bottom
+        var best: Float?
+        for n in terrains where n.shown {
+            guard let terrain = n.terrain, terrain.grid.samples != nil else { continue }
+            let inv = n.terrainMatrix.inverse
+            let o = inv * F4(origin, 1), d = inv * F4(down, 0)
+            if let hit = terrain.grid.ray(F3(o.x, o.y, o.z), F3(d.x, d.y, d.z)), hit.distance >= 0, hit.distance <= reach,
+               best.map({ hit.distance < $0 }) ?? true { best = hit.distance }
+        }
+        for i in nodes.indices where !skip.contains(i) {
+            let n = nodes[i]
+            guard n.hasBounds, !n.moving, n.kind == .mesh || n.kind == .voxels, let m = n.deformedMesh ?? n.mesh else { continue }
+            guard x >= n.lo.x, x <= n.hi.x, z >= n.lo.z, z <= n.hi.z, n.lo.y <= top, n.hi.y >= bottom,
+                  n.hi.x - n.lo.x >= 0.25, n.hi.z - n.lo.z >= 0.25 else { continue }
+            if n.parent >= 0, n.parent < nodes.count, nodes[n.parent].kind == .terrain { continue }
+            let inv = n.instance.inverse
+            let o = inv * F4(origin, 1), d = inv * F4(down, 0)
+            guard let t = M3D.rayBox(F3(o.x, o.y, o.z), F3(d.x, d.y, d.z), m.lo, m.hi), t >= 0, t <= reach else { continue }
+            if best.map({ t < $0 }) ?? true { best = t }
+        }
+        return best.map { top - $0 }
+    }
+
+    func propagateVisibility() {
+        for n in nodes {
+            n.shown = n.visible && (n.parent < 0 || n.parent >= nodes.count || nodes[n.parent].shown)
+        }
     }
 
     func navigationNodes() -> [Node3D] {
@@ -996,7 +1437,7 @@ public final class Scene3DModel {
         guard abs(margin) <= 1e6, let a = node(id), a.hasBounds, let t = tags[tag] else { return nil }
         let m = F3(margin, 0, margin)
         let alo = a.lo + m, ahi = a.hi - m
-        for n in nodes where n.tag == t && n.hasBounds && n !== a && n.visible {
+        for n in nodes where n.tag == t && n.hasBounds && n !== a && n.shown {
             if alo.x < n.hi.x && ahi.x > n.lo.x && alo.y < n.hi.y && ahi.y > n.lo.y && alo.z < n.hi.z && ahi.z > n.lo.z {
                 return idOf(n)
             }
@@ -1013,19 +1454,29 @@ public final class Scene3DModel {
         return ""
     }
 
-    public func pick(origin o: F3, direction d: F3) -> (id: String, point: F3)? {
+    func hoverable(_ n: Node3D) -> Bool {
+        var cursor: Node3D? = n
+        while let c = cursor {
+            if !c.hoverable { return false }
+            cursor = c.parent >= 0 && c.parent < nodes.count ? nodes[c.parent] : nil
+        }
+        return true
+    }
+
+    public func pick(origin o: F3, direction d: F3, hovering: Bool = false) -> (id: String, point: F3)? {
         guard abs(o.x) <= 1e9, abs(o.y) <= 1e9, abs(o.z) <= 1e9,
               abs(d.x) <= 1e6, abs(d.y) <= 1e6, abs(d.z) <= 1e6 else { return nil }
         var best: (Float, Node3D)?
-        for n in nodes where n.hasBounds && (n.mesh != nil || n.modelAsset != nil) && n.visible {
+        for n in nodes where n.hasBounds && (n.mesh != nil || n.modelAsset != nil) && n.shown {
             if n.parent >= 0, nodes[n.parent].kind == .terrain { continue }
+            if hovering, !hoverable(n) { continue }
             guard M3D.rayBox(o, d, n.lo, n.hi) != nil else { continue }
             let localLo: F3
             let localHi: F3
             if let m = n.deformedMesh ?? n.mesh {
                 localLo = m.lo; localHi = m.hi
-            } else if let a = n.modelAsset {
-                localLo = a.lo; localHi = a.hi
+            } else if let bounds = n.modelBounds {
+                localLo = bounds.0; localHi = bounds.1
             } else {
                 continue
             }
@@ -1034,7 +1485,7 @@ public final class Scene3DModel {
             guard let t = M3D.rayBox(F3(lo4.x, lo4.y, lo4.z), F3(ld4.x, ld4.y, ld4.z), localLo, localHi) else { continue }
             if best.map({ t < $0.0 }) ?? true { best = (t, n) }
         }
-        for n in terrains where n.visible {
+        for n in terrains where n.shown && (!hovering || hoverable(n)) {
             guard let terrain = n.terrain, terrain.grid.samples != nil else { continue }
             let inv = n.terrainMatrix.inverse
             let origin = inv * F4(o, 1), dir = inv * F4(d, 0)

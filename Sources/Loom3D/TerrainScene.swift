@@ -161,6 +161,7 @@ final class TerrainInstance {
     var colliderShapes: [Int32] = []
     var colliderScale = F3.zero
     var boundsTransform: M4?
+    var boundsShown = true
     private var worldBounds: (F3, F3)?
 
     init(_ asset: TerrainAsset) {
@@ -226,14 +227,15 @@ final class TerrainInstance {
 
     func updateBounds(of owner: Node3D) {
         let transform = owner.terrainMatrix
-        if boundsTransform.map({ simd_equal($0, transform) }) != true {
+        if boundsTransform.map({ simd_equal($0, transform) }) != true || boundsShown != owner.shown {
             boundsTransform = transform
+            boundsShown = owner.shown
             worldBounds = nil
             for chunk in chunks {
                 chunk.terrainVisibility = .unknown
                 chunk.world = owner.world
                 chunk.instance = transform
-                chunk.hasBounds = chunk.visible && chunk.mesh != nil
+                chunk.hasBounds = owner.shown && chunk.visible && chunk.mesh != nil
                 guard chunk.hasBounds, let mesh = chunk.mesh else { continue }
                 (chunk.lo, chunk.hi) = M3D.transformBounds(transform, mesh.lo, mesh.hi)
                 if let (lo, hi) = worldBounds {
@@ -289,9 +291,9 @@ extension Scene3DModel {
             terrain.pending = Array((0..<count).reversed())
         }
         if let first = terrain.chunks.first, first.kind != .mesh || first.parent != parent || first.id != n.id ||
-            first.size != n.size || first.visible != n.visible || first.color != n.color || first.material != n.material ||
+            first.size != n.size || first.visible != n.visible || first.color != n.color || first.material != n.material || first.glyph != n.glyph ||
             first.roughness != n.roughness || first.metalness != n.metalness || first.castShadow != n.castShadow ||
-            first.receiveShadow != n.receiveShadow {
+            first.receiveShadow != n.receiveShadow || first.asciiStyle != n.asciiStyle || first.asciiExposure != n.asciiExposure || first.asciiFill != n.asciiFill || first.asciiEdges != n.asciiEdges {
             terrain.boundsTransform = nil
             for chunk in terrain.chunks {
                 chunk.kind = .mesh
@@ -301,10 +303,15 @@ extension Scene3DModel {
                 chunk.visible = n.visible
                 chunk.color = n.color
                 chunk.material = n.material
+                chunk.glyph = n.glyph
                 chunk.roughness = n.roughness
                 chunk.metalness = n.metalness
                 chunk.castShadow = n.castShadow
                 chunk.receiveShadow = n.receiveShadow
+                chunk.asciiStyle = n.asciiStyle
+                chunk.asciiExposure = n.asciiExposure
+                chunk.asciiFill = n.asciiFill
+                chunk.asciiEdges = n.asciiEdges
             }
         }
         out.append(contentsOf: terrain.chunks)

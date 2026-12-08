@@ -605,9 +605,18 @@ final class TextLayer: LoomLayer {
 
     private(set) var glyphs: CALayer?
 
+    private(set) weak var displayedBox: TextBox?
+
     var image: Any? {
         get { (glyphs ?? self).contents }
-        set { (glyphs ?? self).contents = newValue }
+        set {
+            (glyphs ?? self).contents = newValue
+            let next = newValue == nil ? nil : box
+            if displayedBox !== next {
+                displayedBox = next
+                (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+            }
+        }
     }
 
     private func liftGlyphs(_ lift: Bool) {
@@ -791,6 +800,10 @@ final class TextLayer: LoomLayer {
         l.offset = spec.offset
         l.version &+= 1
         l.setNeedsDisplay()
+        if displayedBox !== box {
+            displayedBox = box
+            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
     }
 
     func speculation() -> (size: CGSize, scale: CGFloat, space: CGColorSpace)? {
@@ -819,11 +832,14 @@ final class TextLayer: LoomLayer {
         syncOnce = false
         glyphs?.removeFromSuperlayer()
         glyphs = nil
+        if revealed { (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1 }
         revealed = false
         removeDust()
         removeEmoji()
         revealing?.removeFromSuperlayer()
         revealing = nil
+        displayedBox = nil
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         box = nil
         cachedInkBox = nil
         cachedInk = nil
@@ -1268,9 +1284,17 @@ final class TextLayer: LoomLayer {
         dust = []
     }
 
+    func revealForTextProjection() {
+        guard let box, !box.spoilers.isEmpty else { return }
+        revealed = true
+        refresh()
+    }
+
     func reveal() {
         guard let box = box, !box.spoilers.isEmpty, !revealed else { return }
         revealed = true
+        (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         let fading = dust
         dust = []
         let overlay = CALayer()
@@ -1418,6 +1442,9 @@ final class ImageLayer: LoomLayer {
     private var generation = 0
     private var deliveredNow = false
     private var sourceResizes: Bool?
+    private(set) var released = false
+    private var releasedThumbnail: CGImage?
+    private var fadesFromThumbnail = false
 
     var isSourceBacked: Bool { sourceKey != nil }
 
@@ -1449,6 +1476,42 @@ final class ImageLayer: LoomLayer {
         stateImage = nil
         stateTint = nil
         shownTint = nil
+        released = false
+        releasedThumbnail = nil
+        fadesFromThumbnail = false
+    }
+
+    var releasableImage: CGImage? {
+        guard isSourceBacked, !released, source != nil, let shown = contents else { return nil }
+        let object = shown as AnyObject
+        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
+        return (object as! CGImage)
+    }
+
+    func releaseContents(showing image: CGImage, thumbnail: CGImage?) -> Bool {
+        guard isSourceBacked, !released, let shown = contents, (shown as AnyObject) === image else { return false }
+        endRequest()
+        removeAnimation(forKey: "contents")
+        contents = nil
+        released = true
+        releasedThumbnail = thumbnail
+        return true
+    }
+
+    func restoreContents() {
+        guard released else { return }
+        let fallback = releasedThumbnail
+        released = false
+        releasedThumbnail = nil
+        guard let e = owner, let source, source.handles(e.style.image) else {
+            contents = fallback
+            return
+        }
+        key = ""
+        load(e, from: source)
+        guard contents == nil, let thumbnail = source.thumbnailImage(e.style.image, size: bounds.size, scale: contentsScale) ?? fallback else { return }
+        contents = thumbnail
+        fadesFromThumbnail = true
     }
 
     func reloadThemed(_ e: Element, theme: LoomTheme) {
@@ -1562,7 +1625,10 @@ final class ImageLayer: LoomLayer {
         let signpost = LoomSignposts.begin("Loom.image.apply", count: image != nil ? 1 : 0, work: animated ? 1 : 0)
         defer { signpost?.end() }
         #endif
-        if animated, image != nil {
+        let fromThumbnail = fadesFromThumbnail && image != nil
+        if image != nil { fadesFromThumbnail = false }
+        if image != nil, let renderer = imageRenderer, renderer.imagesReleased { (renderer.hostView as? LoomView)?.rearmImageRelease() }
+        if animated || fromThumbnail, image != nil {
             let fade = CABasicAnimation(keyPath: "contents")
             fade.duration = 0.2
             add(fade, forKey: "contents")
@@ -2451,6 +2517,32 @@ final class ScrollLayer: LoomLayer {
             hideIndicator()
         }
     }
+    private var bend: LoomScrollBend?
+    var bendsBottom = false {
+        didSet {
+            guard bendsBottom != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            if bendsBottom, let bend = LoomScrollBend() {
+                self.bend = bend
+                insertSublayer(bend.clip, below: indicator)
+                insertSublayer(bend.edge, below: indicator)
+                bend.viewport.addSublayer(content)
+            } else if let bend {
+                insertSublayer(content, below: indicator)
+                bend.remove()
+                self.bend = nil
+            }
+        }
+    }
+
+    static func holding(_ content: CALayer) -> ScrollLayer? {
+        let parent = content.superlayer
+        let scroll = parent as? ScrollLayer ?? parent?.superlayer?.superlayer as? ScrollLayer
+        return scroll?.content === content ? scroll : nil
+    }
+
     var revealFrom: CGPoint?
     var pagerFrameRateRequest: LoomFrameRateRequest?
     var revealTarget: CGFloat = 0
@@ -2509,6 +2601,7 @@ final class ScrollLayer: LoomLayer {
         #endif
         appliedOffset = offset
         appliedContentSize = contentSize
+        bend?.layout(bounds.size)
         let s = max(1, contentsScale)
         let position = CGPoint(x: (-offset.x * s).rounded() / s, y: (-(offset.y - glideLead) * s).rounded() / s)
         if content.position != position { content.position = position }

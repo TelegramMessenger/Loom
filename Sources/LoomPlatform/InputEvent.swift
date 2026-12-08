@@ -23,6 +23,7 @@ public final class LoomInputEvent {
         public static let option = ModifierFlags(rawValue: 1 << 19)
         public static let command = ModifierFlags(rawValue: 1 << 20)
         public static let numericPad = ModifierFlags(rawValue: 1 << 21)
+        public static let deviceIndependentFlagsMask = ModifierFlags(rawValue: 0xffff0000)
 
         public init(_ flags: UIKeyModifierFlags) {
             var result: ModifierFlags = []

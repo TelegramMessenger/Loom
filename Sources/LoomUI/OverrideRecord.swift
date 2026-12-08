@@ -1,5 +1,6 @@
 import CommonCrypto
 import Foundation
+import LoomCore
 
 public struct LoomOverrideBase: Equatable {
     public var flavour: String
@@ -49,6 +50,8 @@ public struct LoomOverrideVersioning {
     public var abi: String
     public var revision: () -> Int64
     public var screen: (String) -> String
+    public var baselineDocument: ((String) -> Document?)?
+    public var baselineModules: ((String) -> LoomModuleResolver?)?
 
     public init(flavour: String, build: String, abi: String, revision: @escaping () -> Int64 = { 0 }, screen: @escaping (String) -> String = { _ in "" }) {
         self.flavour = flavour
@@ -159,7 +162,13 @@ public struct LoomOverrideRecord: Equatable {
     }
 
     public func encoded() throws -> Data {
-        let data = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        var object = json
+        var data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        if data.count > Self.maxBytes {
+            object.removeValue(forKey: "diff")
+            object["diffBase64"] = Data(diff.utf8).base64EncodedString()
+            data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        }
         guard data.count <= LoomOverrideRecord.maxBytes else { throw LoomOverrideError("the change record is over \(LoomOverrideRecord.maxBytes) bytes") }
         return data
     }
@@ -170,10 +179,18 @@ public struct LoomOverrideRecord: Equatable {
               object["format"] as? String == LoomOverrideRecord.format,
               let id = object["id"] as? String, LoomScreenResolver.isValidScreenId(id),
               let baseSource = object["baseSource"] as? String, let source = object["source"] as? String,
-              let request = object["request"] as? String, let diff = object["diff"] as? String,
+              let request = object["request"] as? String,
               let created = LoomOverrideRecord.date(object["created"]), let updated = LoomOverrideRecord.date(object["updated"]),
               let state = (object["state"] as? String).flatMap(State.init(rawValue:)) else {
             throw LoomOverrideError("not a Loom change record")
+        }
+        let diff: String
+        if let text = object["diff"] as? String {
+            diff = text
+        } else if let encoded = object["diffBase64"] as? String, let bytes = Data(base64Encoded: encoded), let text = String(data: bytes, encoding: .utf8) {
+            diff = text
+        } else {
+            throw LoomOverrideError("not a Loom change diff")
         }
         let base = object["base"].flatMap { LoomOverrideBase(json: $0) }
         self.init(id: id, base: base, baseSource: baseSource, source: source, request: request, diff: diff, created: created, updated: updated,

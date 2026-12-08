@@ -20,6 +20,7 @@ extension LoomView {
         layerScroll?.reset(e)
         let old = e.scrollOffset.y
         guard animated, duration > 0, let layer = e.renderObject as? ScrollLayer, target != old else {
+            if !animated { (e.renderObject as? ScrollLayer)?.navigation = nil }
             moveScroll(e, by: target - old)
             completion?(true)
             return

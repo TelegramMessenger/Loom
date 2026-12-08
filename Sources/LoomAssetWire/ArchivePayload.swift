@@ -3,10 +3,10 @@ import LoomWireBytes
 
 public enum LoomAssetArchivePayload {
     private static let magic: UInt32 = 0x3141_4d4c
-    public static let maximumInputBytes = 8 << 20
+    public static let maximumInputBytes = 16 << 20
     public static let maximumFiles = 128
     public static let maximumNameBytes = 200
-    public static let maximumSourceBytes = 64 << 10
+    public static let maximumSourceBytes = 128 << 10
     public static let maximumSignatureBytes = 32 << 10
     public static let maximumReplyBytes = maximumInputBytes + maximumFiles * (2 + 4 + maximumNameBytes) + 8
 

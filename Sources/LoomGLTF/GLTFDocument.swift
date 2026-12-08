@@ -313,6 +313,11 @@ struct GLTFDocument {
                 k += 2
             }
         }
+        var cards: [Float] = []
+        if let ci = try J.optionalIndex(attributes, "_CARD", below: accessorCount, what: what) {
+            guard store.count(ci) == vc else { throw GLTFError.malformed("\(what) _CARD count differs from POSITION") }
+            cards = try store.floats(ci, [.vec2], what: "\(what) _CARD")
+        }
         try applyMorphs(p, node: node, meshIndex: meshIndex, vertexCount: vc, positions: &positions, normals: &normals, what: what)
 
         var indices: [UInt32]
@@ -343,6 +348,11 @@ struct GLTFDocument {
         } else {
             let rigid = rigidJoint(for: node)
             GLTFMath.bake(global[node], positions: &positions, normals: &normals, indices: &indices)
+            if !cards.isEmpty {
+                let m = global[node]
+                let scale = Float(pow(Double(abs(simd_determinant(simd_float3x3(SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z), SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z), SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z))))), 1.0 / 3.0))
+                cards = cards.map { $0 * scale }
+            }
             if rigid >= 0 {
                 jointIndices = [UInt16](repeating: 0, count: vc * 4)
                 jointWeights = [Float](repeating: 0, count: vc * 4)
@@ -361,7 +371,7 @@ struct GLTFDocument {
         }
         var materialIndex: Int32 = -1
         if let mi = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what) { materialIndex = Int32(mi) }
-        return ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights)
+        return ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards.map { min(max($0, -ModelPreviewPayload.maxCardOffset), ModelPreviewPayload.maxCardOffset) })
     }
 
     private func applyMorphs(_ p: JObject, node: Int, meshIndex: Int, vertexCount vc: Int, positions: inout [Float], normals: inout [Float], what: String) throws {
@@ -463,7 +473,8 @@ struct GLTFDocument {
         let unlit = extensions["KHR_materials_unlit"] != nil
         metal = min(1, max(0, metal))
         rough = min(1, max(0, rough))
-        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false)
+        let name = GLTFNames.sanitize(J.string(m["name"]), fallback: "", maxBytes: limits.maxNameBytes)
+        return ModelPreviewPayload.Material(color: color, metalness: metal, roughness: rough, texture: texture, lighting: unlit ? .constant : .physicallyBased, isDoubleSided: J.bool(m["doubleSided"]) ?? false, name: name)
     }
 
     private func imageIndex(forTexture ti: Int) -> Int? {

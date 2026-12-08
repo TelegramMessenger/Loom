@@ -98,7 +98,7 @@ Physics(gravity: [0, 900], hz: 120, timeScale: slow ? 0.25 : 1, tickHz: 60, paus
 
 - `Physics(timeScale:)` and `Scene3D(timeScale:)` scale game time 0…8 (0 stops it); `paused:` stops the loop. Frames longer than 0.1 s are clamped; a frame that would need more steps than the cap (4 × ⌈timeScale⌉, at most 16) drops the rest (the game slows down instead of spiralling).
 - `on fixedTick(dt)` runs before physics steps at `tickHz:` (default 60; capped at 15 / 30 / 60 per second for untrusted / user / app documents in 2D, 30 / 60 / unlimited in 3D), on game time, so game logic is as deterministic as the physics. `on tick(dt)` still runs once per displayed frame.
-- `p2d.time()` and `g3d.fixedTime()` read the fixed-step game time.
+- `p2d.time()` and `g3d.fixedTime()` read the fixed-step game time. Changing `Physics(hz:)` during play keeps elapsed time and uses the new step duration for subsequent steps.
 - The clock runs while a body is awake, a platformer is present, a `fixedTick` handler exists, a sprite plays, or the camera is still moving; a still world costs nothing per frame.
 
 ## Collision layers
@@ -122,6 +122,7 @@ Physics(layers: ["player", "enemy", "ground", "coin"]) {
 
 - The camera moves the container's content with one `sublayerTransform` (pixel-snapped, no per-body work); taps, hover and drags map back through it (`LoomViewPlugin.contentTransform(for:)`), so `on tap(x, y)` and `p2d.pointQuery` get world coordinates.
 - `smoothing:` is the time constant in seconds (0 snaps). `deadZone:` is a box around the centre the target moves in freely. `lookAhead:` leads the camera by velocity × seconds. `bounds:` (default the `world:` size) keeps the view inside the level; a level smaller than the view centres. `.fixed(at: [x, y])` holds a point.
+- Set `camera:` to `nil` to restore the container's original drawing and input coordinates.
 - `p2d.cameraShake(amount)` adds trauma 0…1 that decays at `shakeDecay` per second; the offset is smooth noise seeded by `Physics(seed:)`, so a replay shakes the same way. `p2d.camera()` returns the visible rectangle.
 - The rig (`LoomCameraRig`) steps on fixed physics steps and is interpolated like bodies; results don't depend on the frame rate.
 
@@ -158,7 +159,7 @@ tilemap castle(tiled: "castle.tmj")
 - `tiled:` imports a Tiled JSON map (`.tmj`/`.json` file next to the document, or the JSON inline): orthogonal tile layers (CSV, or base64 data uncompressed or zlib-compressed, flip flags), object layers, embedded tilesets with `collision`/`solid`/`oneWay` properties or a tile `type`, `trigger` properties and per-tile collision polygons and rectangles. gzip and zstd compression, infinite maps and external `.tsx` tilesets are rejected with an error. Parsing happens in the compiler (for plugins, the host's sandboxed compiler); the runtime only reads the compiled constant.
 - `Tilemap("level", scale: 2, layer: "ground", collidesWith: […], friction: 0.6, draw: ["back", "ground"], collide: true)` places the map inside `Physics`. Its frame is the map size × `scale`.
 - Colliders: solid tiles merge greedily into rectangles per 16 × 16 chunk, one-way tiles into thin strips, slopes and custom shapes into convex polygons; each chunk is one static body. `p2d.tile(x, y, layer?)` reads the tile under a point (legend index + 1, or the Tiled gid; 0 is empty) and `p2d.setTile(x, y, tile, layer?)` writes one in the same numbering, rebuilding only that chunk's colliders and bitmap.
-- Rendering: each visible 16 × 16 chunk is drawn once into one bitmap layer and cached; chunks outside the camera are culled, with at most 6 new chunks drawn per frame and at most 48 / 160 / 512 cached chunk bitmaps (untrusted / user / app).
+- Rendering: each visible 16 × 16 chunk is drawn once into one bitmap layer and cached; chunks outside the camera are culled, with at most 6 new chunks drawn per frame and at most 48 / 160 / 512 cached chunk bitmaps (untrusted / user / app). Unflipped tiles draw directly into their destination rectangles. Tiled flip flags use a per-tile orientation transform.
 - Limits: 4096 tiles per side, 1 M cells over all layers, 16 layers, 32 tilesets, 4096 objects, 8 MB of Tiled JSON.
 
 ## Sprites
@@ -174,7 +175,7 @@ Sprite("heroSheet", clip: state, flip: facing < 0, speed: 1, playing: true, scal
 ```
 
 - `frame:` is the cell size (a number or `[w, h]`); `columns:` defaults to the image width / frame width for `pixels` atlases. Each clip has `frames:` (cell indexes, row-major), `fps:` (0 holds), `loop:` (default true), `next:` (clip to switch to when a non-looping clip ends) and `events:` (frame position → event name).
-- `on spriteEvent(name, id, clip)` fires when a frame with an event shows; `on spriteEnd(id, clip)` when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
+- `on spriteEvent(name, id, clip)` fires when a clip enters a marked frame, including frame 0 when a platformer changes clips. `on spriteEnd(id, clip)` fires when a non-looping clip ends. `p2d.play(id, clip, restart?)` switches clips from an action.
 - A sprite that is a `.body(.platformer)` with no `clip:` picks `idle`, `run`, `jump` or `fall` from the controller state and flips with its facing.
 - Frames advance on game time (paused and slowed with the loop) and draw by changing one layer's `contentsRect`; atlases are decoded once per document.
 
@@ -266,6 +267,7 @@ The Loom Demo page Loom3D → Flight puts these together. Tests: `Tests/Loom3DTe
 
 - Game logic in `.loom` is interpreted, so per-entity math costs two to three orders of magnitude more than the same Swift; keep it to what the frame needs (a few hundred entities at 120 Hz). Small vector functions are inlined and their list literals folded away, element and field writes (`ents[i].x = …`, `append`, `remove`) edit the list in place in O(1), and `app` documents get 4M expression steps per evaluation.
 - Hot paths don't allocate: the clock, camera rig, sprite animator and platformer step are value types updated in place; `castBox` uses the world's query scratch; `LoomGridPathfinder` reuses its buffers; sprite and tile rendering only touch layers whose frame or chunk changed.
+- Sprite animation and facing look up platformer controllers by body ID. The body index supports lookups while the ordered controller array drives the simulation.
 - Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. Chunks on the same tilemap reuse the tileset collision lookup.
 - While building the navmesh, Loom groups polygons connected by portals. Routes between disconnected groups return before A* search.
 - A world with nothing awake, no platformer, no `fixedTick` handler, no playing sprite and a settled camera costs nothing per frame.

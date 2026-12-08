@@ -424,6 +424,11 @@ final class LoomCodeTextView: NSTextView {
         needsDisplay = true
     }
 
+    func refreshInlineImagePreviews() {
+        imagePreviewCache.removeAll()
+        needsDisplay = true
+    }
+
     @available(macOS 10.14, *)
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -950,6 +955,35 @@ final class LoomCodeTextView: NSTextView {
         signaturePopover.hide()
     }
 
+    func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {
+        let source = string as NSString
+        var position = 0
+        var insertion = 0
+        var separator = "\n"
+        var needsLeadingSeparator = false
+        while position < source.length {
+            var end = 0
+            var contentsEnd = 0
+            source.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: position, length: 0))
+            let line = source.substring(with: NSRange(location: position, length: contentsEnd - position)).trimmingCharacters(in: .whitespaces)
+            if end > contentsEnd {
+                separator = source.substring(with: NSRange(location: contentsEnd, length: end - contentsEnd))
+            }
+            if line.hasPrefix("import ") {
+                insertion = end
+                needsLeadingSeparator = contentsEnd == end
+            } else if !line.isEmpty && !line.hasPrefix("//") {
+                break
+            }
+            position = end
+        }
+        let declaration = (needsLeadingSeparator ? separator : "") + "import " + library + separator
+        insertText(declaration, replacementRange: NSRange(location: insertion, length: 0))
+        var caret = selection
+        if insertion <= caret.location { caret.location += declaration.utf16.count }
+        return caret
+    }
+
     func insertSnippet(_ text: String, replacementRange: NSRange? = nil) {
         let range = replacementRange ?? selectedRange()
         popup.hide()
@@ -1121,24 +1155,33 @@ final class LoomCodeTextView: NSTextView {
         let ns = string as NSString
         let lines = ns.lineRange(for: selectedRange())
         let text = ns.substring(with: lines)
-        var parts = text.components(separatedBy: "\n")
-        let trailing = parts.last == "" ? parts.removeLast() : nil
-        let filled = parts.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        var linesWithEndings: [(Substring, Substring)] = []
+        var start = text.startIndex
+        for index in text.indices where text[index].isNewline {
+            let next = text.index(after: index)
+            linesWithEndings.append((text[start..<index], text[index..<next]))
+            start = next
+        }
+        if start < text.endIndex {
+            linesWithEndings.append((text[start...], ""))
+        }
+        let filled = linesWithEndings.map { $0.0 }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let commented = !filled.isEmpty && filled.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
         let indent = filled.map { $0.prefix { $0 == " " }.count }.min() ?? 0
-        parts = parts.map { line in
-            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return line }
-            if commented {
-                guard let r = line.range(of: "//") else { return line }
-                var out = line
-                out.removeSubrange(r)
-                if out[r.lowerBound...].first == " " { out.remove(at: r.lowerBound) }
-                return out
+        var replaced = ""
+        for (line, ending) in linesWithEndings {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                replaced += line
+            } else if commented, let marker = line.range(of: "//") {
+                let tail = line[marker.upperBound...]
+                replaced += line[..<marker.lowerBound]
+                replaced += tail.first == " " ? tail.dropFirst() : tail
+            } else {
+                let index = line.index(line.startIndex, offsetBy: indent)
+                replaced += line[..<index] + "// " + line[index...]
             }
-            let i = line.index(line.startIndex, offsetBy: indent)
-            return String(line[..<i]) + "// " + String(line[i...])
+            replaced += ending
         }
-        let replaced = parts.joined(separator: "\n") + (trailing != nil ? "\n" : "")
         insertText(replaced, replacementRange: lines)
         setSelectedRange(NSRange(location: lines.location, length: (replaced as NSString).length))
     }

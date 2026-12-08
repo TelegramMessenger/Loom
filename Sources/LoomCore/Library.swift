@@ -278,6 +278,12 @@ public final class LoomLibraries {
             return Self(local: flattened.filter(isIncluded))
         }
 
+        func replacing(keeping isKept: (String) -> Bool, with replacement: (String) -> Body) -> Self {
+            var flattened = fallback ?? [:]
+            if !local.isEmpty { flattened.merge(local) { _, right in right } }
+            return Self(local: Dictionary(uniqueKeysWithValues: flattened.map { ($0.key, isKept($0.key) ? $0.value : replacement($0.key)) }))
+        }
+
         func merged(with other: Self, sharingBase: Bool) -> Self {
             if sharingBase {
                 if local.isEmpty { return other }
@@ -446,6 +452,27 @@ public final class LoomLibraries {
         return out
     }
 
+    public func recordingActions(keeping kept: LoomLibraries, _ record: @escaping (String) -> Void) -> LoomLibraries {
+        let out = LoomLibraries()
+        out.libraries = libraries
+        out.functions = functions
+        out.asyncFunctions = asyncFunctions
+        out.pure = pure
+        out.sources = sources
+        out.linkValue = linkValue
+        out.refusesSensitive = refusesSensitive
+        out.actions = actions.replacing(keeping: { kept.function($0, kind: .action) != nil && kept.actions[$0] != nil }) { name in
+            { _, _ in record(name) }
+        }
+        out.asyncActions = asyncActions.replacing(keeping: { kept.function($0, kind: .async) != nil && kept.asyncActions[$0] != nil }) { name in
+            { _, call in
+                record(name)
+                call.fail(.string("\(name) is not run in a preview"))
+            }
+        }
+        return out
+    }
+
     public func refusal(_ name: String, _ function: LoomFunction) -> String? {
         guard refusesSensitive, let sensitive = function.sensitive else { return nil }
         return sensitive.refusal(name)
@@ -473,6 +500,15 @@ public final class LoomLibraries {
 
     private var hasFallback: Bool {
         pure.fallback != nil || actions.fallback != nil || asyncActions.fallback != nil || sources.fallback != nil
+    }
+
+    public func violation(functionNames: [String], trust: LoomTrust) -> String? {
+        for name in functionNames {
+            guard let f = functions[name] ?? asyncFunctions[name] else { return "unknown function \(name)" }
+            guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
+            if let refused = refusal(name, f) { return refused }
+        }
+        return nil
     }
 
     public func violation(_ document: Document, trust: LoomTrust) -> String? {
@@ -577,7 +613,7 @@ public final class LoomLibraries {
     }
 
     public static let standard: LoomLibraries = {
-        let l = LoomLibraries([LoomStandardLibrary.format, LoomStandardLibrary.text, LoomStandardLibrary.time, LoomStandardLibrary.motion, LoomStandardLibrary.p2d, LoomStandardLibrary.g3d, LoomStandardLibrary.audio, LoomDocumentScope.events, LoomDocumentScope.journal, LoomStandardLibrary.scroll])
+        let l = LoomLibraries([LoomStandardLibrary.format, LoomStandardLibrary.text, LoomStandardLibrary.time, LoomStandardLibrary.motion, LoomStandardLibrary.p2d, LoomStandardLibrary.g3d, LoomStandardLibrary.audio, LoomDocumentScope.events, LoomDocumentScope.journal, LoomStandardLibrary.scroll, LoomStandardLibrary.haptic])
         LoomStandardLibrary.implement(l)
         l.implementAction("events.send") { _, _ in }
         l.implementAction("journal.print") { _, _ in }

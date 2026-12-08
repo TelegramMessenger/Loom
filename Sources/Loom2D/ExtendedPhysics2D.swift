@@ -5,7 +5,7 @@ import simd
 extension LoomPhysicsPlugin {
     func eventID(_ body: Int32) -> String {
         if let i = byBody[body] { return bodies[i].element.style.id }
-        if let t = game.tileBodies[body], t < game.tilemaps.count { return game.tilemaps[t].element.style.id }
+        if let t = game.tileBodies[body], t < game.tilemaps.count { return game.tilemaps[t].element?.style.id ?? "" }
         return ""
     }
 

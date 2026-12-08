@@ -109,11 +109,21 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private let stateTable = NSTableView()
     private let stateEmpty = EmptyHintView(icon: "slider.horizontal.3", title: "No state slots", subtitle: "Declare state count = 0 to inspect and edit live values here.")
+    private lazy var eventClock: DateFormatter = {
+        let clock = DateFormatter()
+        clock.locale = .autoupdatingCurrent
+        clock.timeZone = .autoupdatingCurrent
+        clock.dateFormat = "HH:mm:ss.SSS"
+        return clock
+    }()
     let eventsView = NSTextView()
     private let eventsEmpty = EmptyHintView(icon: "bolt", title: "No events emitted", subtitle: "Interact with the preview or call emit(\"name\") inside an action.")
     let journalView = NSTextView()
     private let journalEmpty = EmptyHintView(icon: "text.alignleft", title: "No runtime trace yet", subtitle: "State changes, actions, and journal.print() entries appear here.")
     let profileView = NSTextView()
+    private var liveProfiler: LoomProfiler?
+    private var lastProfileJSON: Data?
+    private lazy var recordButton = makeSmallButton("Record live", #selector(recordProfileAction))
     private let bytecodeView = NSTextView()
     let pluginBottomContainer = NSView()
     private let breakpointPopup = NSPopUpButton()
@@ -184,6 +194,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     var onSourceChange: ((String) -> Void)?
     private var focusedAppearance: Bool?
     private var highlightedSource = ""
+    private var multilineHighlightRanges: [NSRange]?
     var browserActive = true
     private var pendingLive: DispatchWorkItem?
     var slots: [StateSlot] = []
@@ -620,7 +631,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let journalScroll = diagnosticScroll(journalView)
         let journalHost = overlayEmptyHost(content: journalScroll, empty: journalEmpty)
 
-        let profileBar = NSStackView(views: [makeSmallButton("Measure preview", #selector(profileAction)), NSView()])
+        let profileBar = NSStackView(views: [makeSmallButton("Measure preview", #selector(profileAction)), recordButton,
+                                             makeSmallButton("Export JSON…", #selector(exportProfileAction)), NSView()])
         profileBar.orientation = .horizontal
         profileBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         let profilePanel = NSStackView(views: [profileBar, diagnosticScroll(profileView)])
@@ -913,9 +925,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func setBottomPanelVisible(_ visible: Bool, animated: Bool = false) {
+        setBottomPanelVisible(visible, animated: animated, savePreference: !isFocusMode)
+    }
+
+    private func setBottomPanelVisible(_ visible: Bool, animated: Bool, savePreference: Bool) {
         guard isBottomPanelVisible != visible || bottomPanel.isHidden == visible else { return }
         isBottomPanelVisible = visible
-        layoutStore.bottomPanelCollapsed = !visible
+        if savePreference { layoutStore.bottomPanelCollapsed = !visible }
         guard let workspace = workspaceSplit else {
             bottomPanel.isHidden = !visible
             syncChromeBars()
@@ -1003,7 +1019,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             if libraryBrowserVisible { setLibraryBrowserVisible(false) }
         } else if let snap = focusSnapshot {
             focusSnapshot = nil
-            setBottomPanelVisible(snap.bottom, animated: false)
+            setBottomPanelVisible(snap.bottom, animated: false, savePreference: false)
             if snap.library { setLibraryBrowserVisible(true) }
         }
         onFocusModeChange?(on)
@@ -1632,21 +1648,32 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let ns = text as NSString
         focusedAppearance = isDark
         highlightedSource = text
+        multilineHighlightRanges = nil
         codeView.rebuildLineIndex()
-        let fullRange = NSRange(location: 0, length: ns.length)
         if tokens == nil && ns.length > 16_000 {
             let visible = visibleHighlightRange(in: ns)
             applyHighlight(ns.substring(with: visible), range: visible)
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.highlightRevision == revision, self.codeView.string == text else { return }
-                self.applyHighlight(text, range: fullRange)
+                self.applyFullHighlight(text)
             }
             pendingHighlight = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: work)
         } else {
-            applyHighlight(text, range: fullRange, tokens: tokens)
+            applyFullHighlight(text, tokens: tokens)
         }
         if isMinimapVisible { minimap.scheduleRender() }
+    }
+
+    private func applyFullHighlight(_ text: String, tokens: [LoomToken]? = nil) {
+        let source = text as NSString
+        let tokens = config.highlightsSyntax ? (tokens ?? LoomSyntax.tokens(text)) : []
+        multilineHighlightRanges = tokens.compactMap { token in
+            guard token.kind == .comment || token.kind == .string || token.kind == .interpolation else { return nil }
+            let firstLine = source.lineRange(for: NSRange(location: token.range.location, length: 0))
+            return NSMaxRange(token.range) > NSMaxRange(firstLine) ? token.range : nil
+        }
+        applyHighlight(text, range: NSRange(location: 0, length: source.length), tokens: tokens)
     }
 
     private func visibleHighlightRange(in ns: NSString) -> NSRange {
@@ -1680,7 +1707,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         ruler.errorLine = nil
         ruler.diagnosticLines = [:]
 
-        guard let edit, NSMaxRange(edit) <= old.length, edit.location <= text.length,
+        guard let edit, let multilineHighlightRanges, NSMaxRange(edit) <= old.length, edit.location <= text.length,
               edit.length + text.length >= old.length else {
             highlight()
             return
@@ -1693,11 +1720,18 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
         let touchesBlockDelimiter = before.contains("/*") || before.contains("*/") || before.contains("\"\"\"")
             || after.contains("/*") || after.contains("*/") || after.contains("\"\"\"")
-        if touchesBlockDelimiter {
+        if touchesBlockDelimiter || multilineHighlightRanges.contains(where: { NSIntersectionRange($0, oldLine).length > 0 }) {
             highlight()
             return
         }
 
+        let delta = text.length - old.length
+        if delta != 0, !multilineHighlightRanges.isEmpty {
+            self.multilineHighlightRanges = multilineHighlightRanges.map { range in
+                guard range.location >= NSMaxRange(oldLine) else { return range }
+                return NSRange(location: range.location + delta, length: range.length)
+            }
+        }
         if !codeView.lineIndex.applyEdit(range: edit, replacement: replacement, newLength: text.length) {
             codeView.rebuildLineIndex()
         }
@@ -2149,10 +2183,39 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                                                         name: selectedScenarioName, libraries: LoomHostProfile.current.libraries())
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            profileView.string = report.summary + "\n\n" + String(decoding: try encoder.encode(report), as: UTF8.self)
+            let json = try encoder.encode(report)
+            lastProfileJSON = json
+            profileView.string = report.summary(top: 40) + "\n\n" + String(decoding: json, as: UTF8.self)
         } catch {
             profileView.string = String(describing: error)
         }
+    }
+
+    @objc private func recordProfileAction() {
+        guard let view = preview else { return }
+        if let profiler = liveProfiler {
+            liveProfiler = nil
+            view.runtime.profiler = nil
+            recordButton.title = "Record live"
+            let report = profiler.report(view.runtime.document, label: "live")
+            let faults = profiler.faults.map(\.description)
+            lastProfileJSON = try? JSONEncoder().encode(LoomLiveProfile(report: report, faults: profiler.faults))
+            profileView.string = ([report.text(top: 40)] + (faults.isEmpty ? [] : ["", "runtime errors:"] + faults)).joined(separator: "\n")
+            return
+        }
+        let profiler = LoomProfiler()
+        profiler.onFault = { [weak self] fault in
+            self?.journal.diagnostics.record("error", fault.message, value: .string(fault.description))
+        }
+        liveProfiler = profiler
+        view.runtime.profiler = profiler
+        recordButton.title = "Stop recording"
+        profileView.string = "Recording evaluation of the live preview. Interact with it, then press Stop recording. Runtime errors go to the journal with their Loom stack."
+    }
+
+    @objc private func exportProfileAction() {
+        guard let json = lastProfileJSON else { return }
+        export(json, name: "profile.json")
     }
 
     @objc private func exportBytecodeAction() {
@@ -2189,10 +2252,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func logEvent(_ name: String, _ args: [Value]) {
         onEvent?(name, args)
         eventCount += 1
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss.SSS"
         let redactor = preview?.runtime.redactor()
-        let line = "\(formatter.string(from: Date()))  \(name)(\(args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))\n"
+        let line = "\(eventClock.string(from: Date()))  \(name)(\(args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))\n"
         let storage = eventsView.textStorage!
         storage.append(NSAttributedString(string: line, attributes: [.font: NSFont.loomMonospaced(ofSize: 11.5, weight: .regular), .foregroundColor: EditorDesign.text(dark: isDark)]))
         if storage.length > 40_000 { storage.deleteCharacters(in: NSRange(location: 0, length: storage.length - 30_000)) }
@@ -2358,15 +2419,16 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         guard config.compilesSource else { return }
         let formatted = LoomFormatter.format(codeView.string)
         guard formatted != codeView.string else { return }
-        let ns = codeView.string as NSString
-        let caret = codeView.selectedRange().location
-        let lineIndex = ns.substring(to: min(caret, ns.length)).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
-        codeView.insertText(formatted, replacementRange: NSRange(location: 0, length: ns.length))
-        let lines = formatted.components(separatedBy: "\n")
-        var location = 0
-        for line in lines.prefix(min(lineIndex, lines.count)) { location += (line as NSString).length + 1 }
-        if lineIndex < lines.count { location += lines[lineIndex].prefix { $0 == " " }.count }
-        codeView.setSelectedRange(NSRange(location: min(location, (formatted as NSString).length), length: 0))
+        let line = codeView.lineIndex.line(forOffset: codeView.selectedRange().location)
+        codeView.insertText(formatted, replacementRange: NSRange(location: 0, length: (codeView.string as NSString).length))
+        let text = codeView.string as NSString
+        var location = codeView.lineIndex.offset(forLine: line)
+        if line > codeView.lineIndex.lineCount {
+            location = text.length
+        } else {
+            while location < text.length && text.character(at: location) == 32 { location += 1 }
+        }
+        codeView.setSelectedRange(NSRange(location: location, length: 0))
     }
 
     private func toggleLibraryBrowser() {
@@ -2419,12 +2481,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func insertFromBrowser(_ doc: LoomDocEntry, missingImport: String?) {
         var caret = codeView.selectedRange()
         if let lib = missingImport, !lib.isEmpty {
-            let importLine = "import \(lib)\n"
-            let insertAt = importInsertionOffset(in: codeView.string)
-            codeView.insertText(importLine, replacementRange: NSRange(location: insertAt, length: 0))
-            if insertAt <= caret.location {
-                caret.location += (importLine as NSString).length
-            }
+            caret = codeView.insertLibraryImport(lib, preserving: caret)
         }
         window?.makeFirstResponder(codeView)
         codeView.insertSnippet(doc.insertTemplate ?? doc.qualifiedName, replacementRange: caret)
@@ -2433,25 +2490,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         if libraryBrowserVisible {
             libraryBrowser.update(source: codeView.string, data: config.completion)
         }
-    }
-
-    private func importInsertionOffset(in text: String) -> Int {
-        let ns = text as NSString
-        var offset = 0
-        var lastImportEnd = 0
-        var sawImport = false
-        while offset < ns.length {
-            let lineRange = ns.lineRange(for: NSRange(location: offset, length: 0))
-            let line = ns.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("import ") {
-                sawImport = true
-                lastImportEnd = NSMaxRange(lineRange)
-            } else if !line.isEmpty && !line.hasPrefix("//") {
-                break
-            }
-            offset = NSMaxRange(lineRange)
-        }
-        return sawImport ? lastImportEnd : 0
     }
 
     @objc private func revertAction() {

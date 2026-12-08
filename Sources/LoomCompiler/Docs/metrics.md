@@ -81,7 +81,7 @@ it reports events, not frames, since the pill animates its own settle. A screen 
 ### Elastic edges
 
 `.elastic("top")` on a vertical `ScrollView` picks the edges that rubber-band: `"both"` (the default, also `true`), `"top"`, `"bottom"` or `"none"` (also `false`). A stretched edge is a real offset (negative above the top, past the end below the bottom), so scroll observers, `.loadMore` and hosted views see it; a pull-to-refresh or a reveal above the list can read it.
-The default resistance uses `(1 - 1 / (x * 0.075 / d + 1)) * d` for raw stretch `x` past the edge and viewport height `d`. In the default path, momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. On iOS, a host can opt a vertical scroll into UIKit touch kinetics with `LoomView.touchScrollConfiguration`. Those direct-touch drags use the same resistance formula with `0.55` and accumulated finger travel. The opt-in also selects UIKit-style deceleration and spring-back. A short list can still stretch on enabled edges. Set `LoomView.scrollElasticity = .none` on macOS or `scrollBounces = false` on iOS to turn bounce off across the view.
+The stretch is `(1 - 1 / (x * 0.075 / d + 1)) * d` of the drag `x` past the edge (`d` the viewport height), momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. `LoomView.scrollElasticity = .none` (`scrollBounces = false` on iOS) turns it off everywhere; a short list with `elastic` still bounces.
 
 ### Grid placement
 
@@ -90,19 +90,11 @@ A lazy, keyed grid: the lazy `List` laid out in columns. `columns: n` gives n eq
 ### Swipe action options
 
 `.reveal(leading: [...], trailing: [...]) { emit("reveal", item.id, action) }` on a row's top element gives it swipe actions: a horizontal trackpad swipe over the row slides its content and reveals the buttons on that side; past the confirmation distance the row rubber-bands (d^0.7) and arms the edge button with a haptic, and releasing it then runs the action;
-releasing past half the buttons' width (or with velocity) leaves the row open, otherwise it closes. A click on a button runs the action; a click elsewhere or a vertical scroll closes the row. The block gets `action`, the option id, and `source` (`"fullSwipe"`, `"pill"` or `"accessibility"`).
+releasing past half the buttons' width (or with velocity) leaves the row open, otherwise it closes. A click on a button runs the action; a click elsewhere or a vertical scroll closes the row. The block (`onReveal`) gets `action`, the option id, and `source`: `"fullSwipe"`, `"pill"` or `"accessibility"`.
 Options are records `["id": "pin", "title": l10n("…"), "icon": "icon.pin", "color": .green, "iconColor": .white, "textColor": .secondary, "destructive": false, "fill": false]`: `icon` names an image (no icon draws the title inside the pill), the outermost option (first leading, last trailing) is the one a full swipe runs,
 `destructive` makes it the edge button that never consolidates, `fill: true` slides the row out (width + 74) and closes it 0.3 s after (for an action that removes the row, such as archiving). `style: "pills"` sizes every pill to the widest title;
 `surface: .token` with `surfaceRadius:` (14) and `surfaceInset:` (3) draws the highlight behind the sliding content (under the row, so the row must not paint an opaque background). Swiping another row closes the open one with its animation. Drags update per event;
 every settle runs on Core Animation as keyframes (simulated once per input on the main run loop, nothing per frame).
-
-`style: "itemList"` uses the full-size ItemList button geometry and keeps pill widths fixed during swipe and settle. Touch pans in this style clear the press on claim and apply travel beyond 25 pt of horizontal hysteresis. The release velocity is a least-squares fit over the last 80 ms of coalesced touch movement. On iOS, `leadingInset:` adds the leading safe-area spacing to the pill position, its hit target, and the open distance. It defaults to zero and applies only to ItemList reveals. `trailingInset:` adds the corresponding spacing on the trailing side.
-`pillMinWidth:`, `pillHeight:`, `pillFontSize:`, `pillCornerRadius:` and `pillMargin:` accept point values. The margin applies on both edges of the pill group. Long titles inside pills can increase the shared width. The iconless ItemList pill defaults to 60 × 32 pt, 13 pt regular type, a 16 pt corner radius, and 10 pt margins.
-
-An ItemList option can set `actionPolicy` to `"modelClose"`, `"fillUntilRemoval"` or `"fillThenReset"`. With `modelClose`, delivery leaves the row open and accepts replacement options until the host closes it. `fillUntilRemoval` leaves the filled row in place until the model removes it or the host resets it. `fillThenReset` snaps closed at rest. A structural change to the active options or fill geometry clears a fill immediately. Call `LoomView.resetReveal(id:)` for an immediate model reset.
-
-Pass the active and preceding separator IDs as `separators: [id, previousID]` with the ItemList `surface:` modifier. Each separator needs its own render layer. The reveal multiplies its opacity by the inverse of the baked surface track. Place any independently animated opacity on an ancestor so its timing composes with the reveal. Hosts can read the current surface value via `LoomView.presentedRevealSurfaceOpacity(id:)`.
-Icon options use a 50 pt circle or a 60 × 32 pt compact pill when the row cannot fit the circle and caption. A regular 11 pt caption sits 4 pt below the shape and fades during overswipe. The resolved shape determines the icon factory's 40 or 24 pt size cap. Icon captions fit their slots and keep one-button travel at 70 pt or 80 pt before any safe inset.
 
 ### Reorder drag
 
@@ -172,7 +164,7 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 ### SVG support
 
 `Svg(…)` takes a constant: inline SVG text (starting with `<`) or a file name. The compiler finds files next to the `.loom` source (`loomc`) or through the host's resolver (by default the host's main bundle); names must be relative and must not contain `..`.
-The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once.
+The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once. A one-axis `frame` (also a percentage) keeps the drawing's aspect ratio.
 
 - **Drawn:** `path` (the whole path grammar;
   arcs become cubic curves), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,

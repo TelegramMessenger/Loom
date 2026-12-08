@@ -28,6 +28,12 @@ struct Token {
 }
 
 struct Lexer {
+    struct RestartPoint {
+        let offset: Int
+        let line: Int
+        let tokenIndex: Int
+    }
+
     let chars: [Character]
     var i = 0
     var line = 1
@@ -35,10 +41,15 @@ struct Lexer {
     var u16 = 0
     var comments: [(Int, Int)] = []
     var produced: [Token] = []
+    private(set) var restartPoints: [RestartPoint]?
+    private var lastRestartOffset: Int?
 
-    init(_ source: String, offsetBase: Int = 0) {
+    init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false) {
         chars = Array(source)
         u16 = offsetBase
+        self.line = line
+        restartPoints = recordRestartPoints ? [] : nil
+        lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
 
     private static let symbolsByFirstCharacter: [Character: [(text: String, characters: [Character])]] = {
@@ -49,15 +60,55 @@ struct Lexer {
 
     func isPercentEnd(_ from: Int) -> Bool {
         var j = from
-        while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
-        guard j < chars.count else { return true }
-        return [")", ",", "]", "}", ";", "\n", "\r\n"].contains(chars[j])
+        while j < chars.count {
+            switch chars[j] {
+            case " ", "\t":
+                j += 1
+            case ")", ",", "]", "}", ";", "\n", "\r\n":
+                return true
+            case "/" where j + 1 < chars.count:
+                if chars[j + 1] == "/" { return true }
+                guard chars[j + 1] == "*" else { return false }
+                j += 2
+                while j + 1 < chars.count, chars[j] != "*" || chars[j + 1] != "/" { j += 1 }
+                guard j + 1 < chars.count else { return false }
+                j += 2
+            default:
+                return false
+            }
+        }
+        return true
     }
 
-    mutating func advance() {
+    mutating func advance(allowRestart: Bool = false) {
         u16 += chars[i].utf16.count
-        if chars[i] == "\n" || chars[i] == "\r\n" { line += 1; col = 1 } else { col += 1 }
+        if chars[i] == "\n" || chars[i] == "\r\n" {
+            line += 1
+            col = 1
+            if allowRestart, restartPoints != nil, lastRestartOffset.map({ u16 - $0 >= 256 }) != false {
+                restartPoints?.append(RestartPoint(offset: u16, line: line, tokenIndex: produced.count))
+                lastRestartOffset = u16
+            }
+        } else {
+            col += 1
+        }
         i += 1
+    }
+
+    private static func isIdentifierStart(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isLetter }
+        switch byte {
+        case UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
+        default: return false
+        }
+    }
+
+    private static func isIdentifierPart(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isLetter || character.isNumber }
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true
+        default: return false
+        }
     }
 
     mutating func tokens() throws -> [Token] {
@@ -71,9 +122,9 @@ struct Lexer {
                 return produced
             }
             let c = chars[i]
-            if c.isLetter || c == "_" || c == "@" {
+            if Lexer.isIdentifierStart(c) {
                 var s = ""
-                while i < chars.count, chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "@" { s.append(chars[i]); advance() }
+                while i < chars.count, Lexer.isIdentifierPart(chars[i]) { s.append(chars[i]); advance() }
                 produced.append(Token(kind: .ident(s), loc: loc, end: u16))
             } else if c.isNumber {
                 var s = ""
@@ -153,7 +204,10 @@ struct Lexer {
 
     mutating func skipTrivia() {
         while i < chars.count {
-            if chars[i].isWhitespace || chars[i] == ";" { advance(); continue }
+            if chars[i].isWhitespace || chars[i] == ";" {
+                advance(allowRestart: true)
+                continue
+            }
             if chars[i] == "/" && i + 1 < chars.count && chars[i + 1] == "/" {
                 let start = u16
                 while i < chars.count && chars[i] != "\n" && chars[i] != "\r\n" { advance() }
@@ -164,7 +218,11 @@ struct Lexer {
                 let start = u16
                 advance(); advance()
                 while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { advance() }
-                if i + 1 < chars.count { advance(); advance() }
+                if i + 1 < chars.count {
+                    advance(); advance()
+                } else {
+                    restartPoints = nil
+                }
                 comments.append((start, u16))
                 continue
             }
@@ -282,4 +340,41 @@ struct FileAST {
     var voxels: [(name: String, args: [(String?, ExprAST)], loc: Location)] = []
     var gameAssets: [(keyword: String, name: String, args: [(String?, ExprAST)], loc: Location)] = []
     var roots: [ViewAST] = []
+}
+
+extension CompileError {
+    public func excerpt(in source: String, width: Int = 96) -> String? {
+        CompileError.excerpt(source, line: line, column: column, width: width)
+    }
+
+    public static func excerpt(_ source: String, line: Int, column: Int, width: Int = 96) -> String? {
+        guard line > 0, column > 0, width >= 16 else { return nil }
+        var current = 1
+        var text: [Character] = []
+        for character in source {
+            if character == "\n" || character == "\r\n" || character == "\r" {
+                if current == line { break }
+                current += 1
+                continue
+            }
+            if current == line { text.append(character == "\t" ? " " : character) }
+            if current > line { break }
+        }
+        guard current == line else { return nil }
+        let caret = min(column - 1, text.count)
+        var start = 0
+        var end = text.count
+        if text.count > width {
+            start = max(0, caret - width / 2)
+            end = min(text.count, start + width)
+            start = max(0, end - width)
+        }
+        let lead = start > 0 ? "…" : ""
+        let tail = end < text.count ? "…" : ""
+        let number = String(line)
+        let gutter = String(repeating: " ", count: number.count)
+        let shown = lead + String(text[start..<end]) + tail
+        let pad = String(repeating: " ", count: caret - start + lead.count)
+        return "\(number) | \(shown)\n\(gutter) | \(pad)^"
+    }
 }

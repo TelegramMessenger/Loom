@@ -105,7 +105,7 @@ final class CheckboxLayer: LoomLayer {
         if mark.contentsScale != checkScale { mark.contentsScale = checkScale }
         mark.contents = check
         let size = check.map { CGSize(width: CGFloat($0.width) / checkScale, height: CGFloat($0.height) / checkScale) } ?? bounds.size
-        let p = CGPoint(x: (size.width / 2 * checkScale).rounded(.down) / checkScale, y: (size.height / 2 * checkScale).rounded(.down) / checkScale)
+        let p = CGPoint(x: (size.width / 2 * checkScale).rounded(.down) / checkScale - size.width / 2, y: (size.height / 2 * checkScale).rounded(.down) / checkScale - size.height / 2)
         if p != pivot {
             pivot = p
             hiddenTransform = LoomCheckboxMotion.hidden(pivot: p)

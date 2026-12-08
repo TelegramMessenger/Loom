@@ -45,6 +45,21 @@ struct LoomListRowCrossfade {
     let scrollShift: CGFloat
 }
 
+struct LoomRowMotionOrigin {
+    let offsets: [CGFloat]
+    let heights: [CGFloat]
+    let anchor: Int
+    let above: CGFloat
+    let below: CGFloat
+}
+
+struct LoomRowMotionLinger {
+    let origin: LoomRowMotionOrigin
+    let start: CFTimeInterval
+    let end: CFTimeInterval
+    let curve: LoomCurve
+}
+
 final class Renderer {
     var theme: LoomTheme {
         didSet {
@@ -67,6 +82,8 @@ final class Renderer {
     private var deadBindings = 0
     private(set) var detaches = 0
     private(set) var renders = 0
+    private(set) var walkedRows = 0
+    var imagesReleased = false
     private(set) var scopedRenders = 0
     let root: CALayer
     var scale: CGFloat = 2
@@ -145,6 +162,8 @@ final class Renderer {
     private var animatesEverything = false
     var tracking = false
     var trust: LoomTrust = .untrusted
+    var effectBudget: LoomEffectBudget?
+    var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?
     var sprites: [ObjectIdentifier: Element] = [:]
     var hostedLayers: LoomHostedLayerFactory?
@@ -262,6 +281,10 @@ final class Renderer {
     }
     var compensateShifts = false
     var holdsRowPlacement = false
+    var quietAppears = false
+    static let quietRetire: Double = 0.04
+    var rowMotionOrigins: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
+    var lingeringMotions: [ObjectIdentifier: LoomRowMotionLinger] = [:]
     var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
     private var pendingShift: CGFloat = 0
@@ -1284,7 +1307,7 @@ final class Renderer {
         }
         CATransaction.setDisableActions(true)
         let content = layer.superlayer
-        let shiftedWithContent = content.map { (($0.superlayer as? ScrollLayer)?.content === $0) } ?? false
+        let shiftedWithContent = content.map { ScrollLayer.holding($0) != nil } ?? false
         layer.position = CGPoint(x: position.x, y: position.y + (shiftedWithContent ? 0 : scrollShift))
         return curve.animation(keyPath: "opacity", from: opacity, to: 0)
     }
@@ -1310,7 +1333,106 @@ final class Renderer {
         return found
     }
 
-    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: LoomKeyedRowGhost? = nil) {
+    private var pendingGhosts: [Value: CALayer] = [:]
+    private var ghostClips: [CALayer] = []
+
+    func applyGhostClips(for duration: Double) {
+        let clips = ghostClips.filter { !$0.masksToBounds }
+        ghostClips.removeAll()
+        guard !clips.isEmpty else { return }
+        for l in clips { l.masksToBounds = true }
+        let held = clips.map { GhostClip(layer: $0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            for clip in held { clip.layer?.masksToBounds = false }
+        }
+    }
+
+    private struct GhostClip {
+        weak var layer: CALayer?
+    }
+
+    func ghostRow(_ row: Element, key: Value) {
+        guard key != .null, pendingGhosts[key] == nil else { return }
+        var tops: [LoomLayer] = []
+        func collect(_ x: Element) {
+            if let l = x.renderObject as? LoomLayer, l.superlayer != nil { tops.append(l); return }
+            x.children.forEach(collect)
+        }
+        collect(row)
+        guard tops.count == 1, let top = tops.first, let host = top.superlayer, let ghost = snapshot(top) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.insertSublayer(ghost, above: top)
+        ghost.contentsGravity = ghost.contentsAreFlipped() ? .bottom : .top
+        CATransaction.commit()
+        pendingGhosts[key] = ghost
+        retire(row, snapshotGhost: true)
+    }
+
+    private func snapshot(_ l: CALayer) -> CALayer? {
+        let size = l.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let scale = max(1, hostView?.window?.backingScaleFactor ?? 2)
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard width * height <= Renderer.ghostPixelLimit, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        if l.contentsAreFlipped() {
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.scaleBy(x: scale, y: scale)
+        l.render(in: context)
+        guard let image = context.makeImage() else { return nil }
+        let ghost = CALayer()
+        ghost.contents = image
+        ghost.contentsScale = scale
+        ghost.frame = l.frame
+        ghost.zPosition = 1
+        ghost.masksToBounds = true
+        return ghost
+    }
+
+    private static let ghostPixelLimit = 2048 * 2048
+
+    func dropPendingGhosts() {
+        for ghost in pendingGhosts.values { ghost.removeFromSuperlayer() }
+        pendingGhosts.removeAll()
+    }
+
+    private static func ghostFade(from: Float, to: Float, start: Double, end: Double, duration: Double) -> CAAnimation {
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [from, from, to, to]
+        fade.keyTimes = [0, NSNumber(value: start), NSNumber(value: end), 1]
+        fade.duration = duration
+        fade.calculationMode = .linear
+        return fade
+    }
+
+    private func ghostRowKey(_ e: Element) -> Value {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        return row.parent?.isLazy == true ? row.key : .null
+    }
+
+    private func morphGhost(_ ghost: CALayer, into l: CALayer, from: CGPoint, oldSize: CGSize, to center: CGPoint, size: CGSize) {
+        let grows = size.height > oldSize.height
+        if grows { ghostClips.append(l) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.bounds = CGRect(origin: .zero, size: size)
+        ghost.position = center
+        addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
+        ghost.add(Renderer.ghostFade(from: ghost.opacity, to: 0, start: grows ? 0 : 0.45, end: grows ? 0.2 : 1, duration: animation), forKey: "ghostRetire")
+        ghost.opacity = 0
+        l.add(Renderer.ghostFade(from: 0, to: l.opacity, start: grows ? 0.08 : 0.3, end: grows ? 0.4 : 0.75, duration: animation), forKey: "ghostAppear")
+        CATransaction.commit()
+        CATransaction.commit()
+    }
+
+    private func retire(_ e: Element, crossfade: LoomCurve? = nil, scrollShift: CGFloat = 0, ghost: LoomKeyedRowGhost? = nil, snapshotGhost: Bool = false) {
         lazyRowEvictions.removeValue(forKey: ObjectIdentifier(e))
         let own = Renderer.ownFade(e)
         let fades = animation > 0 || own != nil
@@ -1324,7 +1446,7 @@ final class Renderer {
         let exits: [(Substring, Element)?] = tops.map { l in
             Renderer.exitOwner(l.owner, root: e).flatMap { o in Renderer.exitKind(o).map { ($0, o) } }
         }
-        let blurredExits = ghost == nil && crossfade == nil && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
+        let blurredExits = ghost == nil && !snapshotGhost && crossfade == nil && LoomExitLifting.used ? Renderer.blurredExits(under: e, tops: tops, exits: exits) : []
         let liftedLayers = Set(blurredExits.map { ObjectIdentifier($0.layer) })
         var retiringMasks: [ObjectIdentifier: RetiringMasks] = [:]
         func unbind(_ x: Element, under parent: ObjectIdentifier? = nil) {
@@ -1386,6 +1508,13 @@ final class Renderer {
             }
             return
         }
+        if snapshotGhost {
+            for l in tops {
+                l.owner = nil
+                Renderer.finishRetirement(l, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(l)) ?? [])
+            }
+            return
+        }
         for lifted in blurredExits {
             guard let host = lifted.top.superlayer else { continue }
             CATransaction.begin()
@@ -1419,7 +1548,8 @@ final class Renderer {
                 let linear = CABasicAnimation(keyPath: "opacity")
                 linear.fromValue = l.opacity
                 linear.toValue = 0
-                linear.duration = animation
+                linear.duration = quietAppears ? min(animation, Renderer.quietRetire) : animation
+                if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
             CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
@@ -1551,7 +1681,7 @@ final class Renderer {
         }
         for index in create where (budgeted || !rows.createdRange.contains(index))
             && offsets[index] < creationBottom + createMargin && offsets[index] + heights[index] > creationTop - createMargin {
-            guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
+            guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
         }
         let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
         let outside = max(0, keep.lowerBound - rows.renderedRange.lowerBound)
@@ -1600,6 +1730,7 @@ final class Renderer {
         let signpost = LoomSignposts.begin("Loom.update.render.scroll", count: liveLayers, work: removed.count)
         defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
         #endif
+        (hostView as? LoomView)?.invalidateRenderedText()
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1684,7 +1815,7 @@ final class Renderer {
             let created = rows.createdRange
             for index in create where (budgeted || !created.contains(index))
                 && offsets[index] < creationBottom + createMargin && offsets[index] + heights[index] > creationTop - createMargin {
-                guard let row = slots[index], row.layoutChildren.allSatisfy({ $0.style.hidden || $0.rendered }) else { return nil }
+                guard let row = slots[index], Renderer.drawnRow(row) else { return nil }
             }
             let keep = rowRange(rows, reach.map { viewport.union($0) } ?? viewport, keepMargin)
             let rendered = rows.renderedRange
@@ -1711,6 +1842,7 @@ final class Renderer {
         let signpost = LoomSignposts.begin("Loom.update.render", count: liveLayers, work: removed.count)
         defer { signpost?.end(count: liveLayers, work: createdLayers - created) }
         #endif
+        (hostView as? LoomView)?.invalidateRenderedText()
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1815,6 +1947,7 @@ final class Renderer {
         let signpost = LoomSignposts.begin("Loom.update.render.motion", count: changed.count)
         defer { signpost?.end(count: liveLayers) }
         #endif
+        (hostView as? LoomView)?.invalidateRenderedText()
         var outer = false
         for e in changed {
             guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: Dirty.motion), e.children.isEmpty,
@@ -1882,6 +2015,20 @@ final class Renderer {
         return Swift.min(a.lowerBound, b.lowerBound)..<Swift.max(a.upperBound, b.upperBound)
     }
 
+    static func excluding(_ undrawn: [Int], from range: Range<Int>) -> Range<Int> {
+        var created = range
+        for i in undrawn where created.contains(i) {
+            let before = created.lowerBound..<i
+            let after = (i + 1)..<created.upperBound
+            created = before.count >= after.count ? before : after
+        }
+        return created
+    }
+
+    static func drawnRow(_ row: Element) -> Bool {
+        row.layoutChildren.allSatisfy { $0.style.hidden || $0.rendered }
+    }
+
     private func trackCreated(_ e: Element, _ v: CGRect, revisit: Bool, crossVisible: Bool) {
         let horizontal = e.layoutParentKind == .hlist
         let lo = horizontal ? v.minX : v.minY, hi = horizontal ? v.maxX : v.maxY
@@ -1943,7 +2090,7 @@ final class Renderer {
             }
         }
         e.pinnedRow = pin
-        let scrollLayer = host.superlayer as? ScrollLayer
+        let scrollLayer = ScrollLayer.holding(host)
         if let o = old?.row, o !== pin?.row, let sl = scrollLayer, !sl.counterKeys.isEmpty { sl.syncPinned([], unpinned: Renderer.topLayers(o)) }
         guard let p = pin else { return }
         if !forced && old?.row === p.row && old?.dy == p.dy && p.row.children.allSatisfy({ $0.rendered && !$0.touched }) { return }
@@ -2299,21 +2446,28 @@ final class Renderer {
                     }
                     leaving.append(contentsOf: subtract(create, previouslyCreated))
                     var visited = Set<Int>()
+                    var undrawn: [Int] = []
                     if e.touched {
                         for c in e.children where c.touched && c !== pin?.row {
+                            walkedRows &+= 1
                             walk(c, host: host, offset: offset, forced: false, visible: v, revisit: true)
-                            if let i = c.locals.last?.asInt, leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
+                            guard let i = c.locals.last?.asInt else { continue }
+                            if leaving.contains(where: { $0.contains(i) }) { visited.insert(i) }
+                            if previouslyCreated.contains(i), !covered.contains(i), !Renderer.drawnRow(c) { undrawn.append(i) }
                         }
                         e.touched = false
                         e.dirty = []
                     }
                     for r in leaving {
                         for i in r where i < rows.count && !visited.contains(i) {
-                            if let row = rows[i], row !== pin?.row { walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true) }
+                            if let row = rows[i], row !== pin?.row {
+                                walkedRows &+= 1
+                                walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true)
+                            }
                         }
                     }
                     e.renderedRange = rendered
-                    e.createdRange = Renderer.merge(previouslyCreated.clamped(to: Renderer.surelyCreated(keep, edge: edge)), covered)
+                    e.createdRange = Renderer.excluding(undrawn, from: Renderer.merge(previouslyCreated.clamped(to: Renderer.surelyCreated(keep, edge: edge)), covered))
                     trackCreated(e, v, revisit: samePin && sameRows, crossVisible: crossVisible)
                     if pin != nil || e.pinnedRow != nil { applyPin(e, pin, host: host, offset: offset, visible: v) }
                     return
@@ -2532,8 +2686,22 @@ final class Renderer {
                 l.position = CGPoint(x: l.position.x, y: l.position.y + shift)
                 CATransaction.commit()
             }
-            if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
-            if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
+            if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
+                addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: box.size, newSize: box.size, curve: structuralCurve)
+                noteMotionReference(l, shift: block)
+            } else {
+                if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: box.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
+                if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: box.size) }
+                if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: box.size) {
+                    let from = CGPoint(x: origin.center.x, y: origin.center.y + shift)
+                    addResidual(l, from: from, to: center, oldSize: origin.size, newSize: box.size, curve: structuralCurve)
+                    if !pendingGhosts.isEmpty, let ghost = pendingGhosts.removeValue(forKey: ghostRowKey(e)) {
+                        morphGhost(ghost, into: l, from: from, oldSize: origin.size, to: center, size: box.size)
+                    }
+                } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
+                    addLateResidual(l, dy: late.shift, linger: late.linger)
+                }
+            }
             if l.position != center {
                 LoomLayer.geometryGeneration &+= 1
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
@@ -2580,6 +2748,7 @@ final class Renderer {
                 }
                 s.horizontal = e.kind == .hscroll
                 s.showsIndicator = e.style.scrollIndicators
+                s.bendsBottom = !s.horizontal && e.style.bendsBottom
                 if s.lastOffset != e.scrollOffset || sizeChanged || s.lastContentSize != e.contentSize || activeCreateMargin > createMargin {
                     childRevisit = true
                     s.lastOffset = e.scrollOffset
@@ -2868,6 +3037,7 @@ final class Renderer {
             if let old = e.renderObject as? LoomLayer { recycle(old); liveLayers -= 1 }
             for c in e.children { detachKeepingSourceImages(c) }
             let l = dequeue(FlatLayer.self, for: e) as! FlatLayer
+            l.renderer = self
             l.owner = e
             e.renderObject = l
             liveLayers += 1
@@ -2891,8 +3061,22 @@ final class Renderer {
         let sizeChanged = oldSize != frame.size
         if sizeChanged { l.bounds = CGRect(origin: .zero, size: frame.size) }
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
-        if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
+        if rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let block = rowBlockShift(e) {
+            addResidual(l, from: CGPoint(x: center.x, y: center.y + block), to: center, oldSize: frame.size, newSize: frame.size, curve: structuralCurve)
+            noteMotionReference(l, shift: block)
+        } else {
+            if additive { addResidual(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, oldSize: oldSize, newSize: frame.size, curve: compensating ? Renderer.compensationCurve : structuralCurve) }
+            if implicit { addImplicit(l, from: l.position, to: center, oldSize: oldSize, newSize: frame.size) }
+            if created, rowLevel, animation > 0, !rowMotionOrigins.isEmpty, let origin = rowMotionOrigin(e, center: center, size: frame.size) {
+                let from = CGPoint(x: origin.center.x, y: origin.center.y + shift)
+                addResidual(l, from: from, to: center, oldSize: origin.size, newSize: frame.size, curve: structuralCurve)
+                if !pendingGhosts.isEmpty, let ghost = pendingGhosts.removeValue(forKey: ghostRowKey(e)) {
+                    morphGhost(ghost, into: l, from: from, oldSize: origin.size, to: center, size: frame.size)
+                }
+            } else if created, rowLevel, rowMotionOrigins.isEmpty, !lingeringMotions.isEmpty, let late = lingeringShift(e) {
+                addLateResidual(l, dy: late.shift, linger: late.linger)
+            }
+        }
         if l.position != center {
             l.position = center
             if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
@@ -2909,6 +3093,7 @@ final class Renderer {
                 l.generation += 1
                 let image = key.image(plan.ops, size: frame.size, scale: scale)
                 if l.contents as CFTypeRef? !== image as CFTypeRef? { l.contents = image }
+                else { l.keepDisplayedContents() }
             } else {
                 let prefetch = activeCreateMargin > createMargin
                 let repaint = !prefetch && l.paintedContents != nil && !sizeChanged
@@ -2922,6 +3107,70 @@ final class Renderer {
         if created && !replaced && !initial && !reattaching && animation > 0 && !Renderer.realizedRow(e) { appear(e, l) }
         if created { bindTheme(l, .flat, keeping: []) }
         clearSubtree(e)
+    }
+
+    private func rowBlockShift(_ e: Element) -> CGFloat? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
+              list.rowCount == origin.offsets.count, i != origin.anchor else { return nil }
+        return i < origin.anchor ? origin.above : origin.below
+    }
+
+    private func lingeringShift(_ e: Element) -> (shift: CGFloat, linger: LoomRowMotionLinger)? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let linger = lingeringMotions[ObjectIdentifier(list)], CACurrentMediaTime() < linger.end,
+              let i = row.locals.last?.asInt, list.rowCount == linger.origin.offsets.count, i != linger.origin.anchor else { return nil }
+        return (i < linger.origin.anchor ? linger.origin.above : linger.origin.below, linger)
+    }
+
+    private final class MotionReference {
+        weak var layer: CALayer?
+        let key: String
+
+        init(layer: CALayer, key: String) {
+            self.layer = layer
+            self.key = key
+        }
+    }
+
+    private var motionReference: MotionReference?
+
+    func resetMotionReference() {
+        motionReference = nil
+    }
+
+    private func noteMotionReference(_ l: CALayer, shift: CGFloat) {
+        guard abs(shift) > 0.001, motionReference == nil else { return }
+        motionReference = MotionReference(layer: l, key: Renderer.residualPrefix + String(slideSerial))
+    }
+
+    private func motionBegan() -> CFTimeInterval? {
+        guard let reference = motionReference, let layer = reference.layer, let animation = layer.animation(forKey: reference.key), animation.beginTime > 0 else { return nil }
+        return layer.convertTime(animation.beginTime, to: nil)
+    }
+
+    private func addLateResidual(_ l: CALayer, dy: CGFloat, linger: LoomRowMotionLinger) {
+        guard abs(dy) > 0.001 else { return }
+        let animation = linger.curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: dy)), to: NSValue(point: .zero), additive: true)
+        if let began = motionBegan() {
+            animation.beginTime = l.convertTime(began, from: nil)
+        }
+        slideSerial &+= 1
+        l.add(animation, forKey: Renderer.residualPrefix + String(slideSerial))
+    }
+
+    private func rowMotionOrigin(_ e: Element, center: CGPoint, size: CGSize) -> (center: CGPoint, size: CGSize)? {
+        var row = e
+        while let parent = row.parent, !parent.isLazy { row = parent }
+        guard let list = row.parent, let origin = rowMotionOrigins[ObjectIdentifier(list)], let i = row.locals.last?.asInt,
+              list.rowCount == origin.offsets.count, i >= 0, i < origin.offsets.count, i < list.rowOffsets.count, i < list.rowHeightList.count else { return nil }
+        let dy = origin.offsets[i] - list.rowOffsets[i]
+        let height = list.rowHeightList[i]
+        guard row === e || abs(e.frame.height - height) < 0.5 else { return (CGPoint(x: center.x, y: center.y + dy), size) }
+        let dh = origin.heights[i] - height
+        return (CGPoint(x: center.x, y: center.y + dy + dh / 2), CGSize(width: size.width, height: max(0, size.height + dh)))
     }
 
     private func nestedWindowMoves(_ e: Element, _ visible: CGRect?) -> Bool {
@@ -3036,6 +3285,7 @@ final class Renderer {
                 child = parent
             }
         }
+        if quietAppears { return }
         if e.style.transition.isEmpty {
             var parent = e.parent
             while let element = parent {
@@ -3270,6 +3520,7 @@ final class Renderer {
     }
 
     func recolor() -> LoomRecolorResult {
+        (hostView as? LoomView)?.invalidateRenderedText()
         var result = LoomRecolorResult()
         if deadBindings > 0 && deadBindings * 2 > themeBindings.count { compactBindings() }
         guard !themeBindings.isEmpty else { return result }

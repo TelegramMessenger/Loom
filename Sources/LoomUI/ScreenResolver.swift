@@ -5,10 +5,25 @@ public enum LoomScreenOrigin: Equatable {
     case bundled
     case override(URL)
     case rejectedOverride(URL, String)
+    case userPrelude(URL)
+    case userPreludeFallback(URL, String)
+
+    public var isUserChange: Bool { userChangeURL != nil }
+
+    public var userChangeURL: URL? {
+        switch self {
+        case let .override(url), let .userPrelude(url): return url
+        case .bundled, .rejectedOverride, .userPreludeFallback: return nil
+        }
+    }
 }
 
 public enum LoomModules {
-    public static func fileResolver(root: URL, validate: ((URL, Data) throws -> Void)? = nil) -> LoomModuleResolver {
+    public static func fileResolver(root: URL, fallback: LoomModuleResolver? = nil, validate: ((URL, Data) throws -> Void)? = nil) -> LoomModuleResolver {
+        fileResolver(root: root, fallback: fallback, useLocal: { _ in true }, validate: validate)
+    }
+
+    fileprivate static func fileResolver(root: URL, fallback: LoomModuleResolver?, useLocal: @escaping (String) -> Bool, validate: ((URL, Data) throws -> Void)?) -> LoomModuleResolver {
         let root = root.standardizedFileURL.resolvingSymlinksInPath()
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         return { path, importer in
@@ -21,7 +36,14 @@ public enum LoomModules {
             }
             let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
             guard file.path.hasPrefix(prefix) else { throw LoomOverrideError("module path leaves the source directory") }
-            let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            let info: URLResourceValues
+            do {
+                info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                guard let fallback, LoomFile.canOpen(fileName: file.lastPathComponent) else { throw error }
+                let relative = String(file.path.dropFirst(prefix.count))
+                return LoomModuleSource(id: file.path, text: try fallback(relative, nil).text)
+            }
             guard info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576 else {
                 throw LoomOverrideError("module must be a regular file of at most 1 MiB")
             }
@@ -30,6 +52,11 @@ public enum LoomModules {
                 throw LoomOverrideError("module must be UTF-8 and at most 1 MiB")
             }
             try validate?(file, bytes)
+            let relative = String(file.path.dropFirst(prefix.count))
+            if !useLocal(relative) {
+                guard let fallback else { throw LoomOverrideError("no baseline module for \(relative)") }
+                return LoomModuleSource(id: file.path, text: try fallback(relative, nil).text)
+            }
             return LoomModuleSource(id: file.path, text: text)
         }
     }
@@ -50,6 +77,8 @@ public struct LoomScreenResolver {
     public var overrideTrust: LoomTrust = .user
     public var grantsAppAccess = false
     public var cache: LoomOverrideCompileCache?
+    public var userPrelude: LoomUserPrelude?
+    public var baselineSource: ((String) -> URL?)?
 
     public var documentTrust: LoomTrust { grantsAppAccess ? .app : overrideTrust }
 
@@ -69,7 +98,8 @@ public struct LoomScreenResolver {
     }
 
     public func isLocked(_ id: String) -> Bool {
-        overrideTrust != .app && LoomScreenResolver.lockedScreen?(id) == true
+        guard overrideTrust != .app else { return false }
+        return LoomScreenResolver.lockedScreen?(id) == true || moduleLock(id) != nil
     }
 
     public func overrideURL(id: String) -> URL? {
@@ -83,15 +113,22 @@ public struct LoomScreenResolver {
 
     public var componentsURL: URL? { directory?.appendingPathComponent("components.loom") }
 
-    public var effectivePrelude: String? {
+    public var basePrelude: String? {
         #if DEBUG
-        let base = overrideTrust == .app ? Self.developmentPrelude?() ?? prelude : prelude
+        return overrideTrust == .app ? Self.developmentPrelude?() ?? prelude : prelude
         #else
-        let base = prelude
+        return prelude
         #endif
+    }
+
+    public var effectivePrelude: String? {
+        userComponents()?.prelude ?? basePrelude
+    }
+
+    public func userComponents() -> (url: URL, source: String, prelude: String)? {
         guard let url = componentsURL, let data = try? readSource(url), rejection(of: url, data: data) == nil,
-              let source = try? LoomFile.source(data, fileName: url.lastPathComponent) else { return base }
-        return [base, source].compactMap { $0 }.joined(separator: "\n")
+              let source = try? LoomFile.source(data, fileName: url.lastPathComponent) else { return nil }
+        return (url, source, [basePrelude, source].compactMap { $0 }.joined(separator: "\n"))
     }
 
     public static func signatureURL(_ url: URL) -> URL { url.appendingPathExtension("sig") }
@@ -122,12 +159,13 @@ public struct LoomScreenResolver {
         guard let dir = directory, LoomScreenResolver.isValidScreenId(id) else { throw LoomOverrideError("bad screen id") }
         guard !isLocked(id) else { throw LoomOverrideError("\(id) is a locked screen and can't be changed") }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        remove(dir.appendingPathComponent("\(id).loomb"))
         let data = Data(source.utf8)
         let record = tracksVersions ? makeRecord(id: id, source: source, data: data, request: request, baseSource: baseSource, state: state) : nil
+        let metadata = try record?.encoded()
         try write(data, to: dir.appendingPathComponent("\(id).loom"))
-        if let record {
-            try writeRecord(record)
+        remove(dir.appendingPathComponent("\(id).loomb"))
+        if let metadata {
+            try write(metadata, to: recordURL(id: id))
         } else {
             remove(recordURL(id: id))
         }
@@ -199,8 +237,7 @@ public struct LoomScreenResolver {
         if let problem = changeRefusal(id: id, bundled: bundled) { return problem }
         do {
             let libraries = overrideLibraries
-            let candidate = try LoomCompilation.document(source, prelude: effectivePrelude, libraries: libraries, trust: documentTrust,
-                                                         modules: overrideModuleResolver, sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
+            let candidate = try compileOverrideSource(id: id, source: source, prelude: effectivePrelude, libraries: libraries)
             if let problem = libraries.violation(candidate, trust: documentTrust) { return problem }
             return LoomScreenResolver.contractViolation(candidate, against: bundled)
         } catch {
@@ -230,6 +267,11 @@ public struct LoomScreenResolver {
         try write(Data(source.utf8), to: url)
     }
 
+    public func removeComponents() throws {
+        guard let url = componentsURL else { throw LoomOverrideError("no override folder") }
+        remove(url)
+    }
+
     private func remove(_ url: URL) {
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
@@ -251,25 +293,48 @@ public struct LoomScreenResolver {
         try LoomCompilation.document(source, prelude: effectivePrelude, libraries: overrideLibraries, trust: documentTrust)
     }
 
+    public func baselineModules(for id: String, bundledURL: URL?) -> LoomModuleResolver? {
+        if let modules = Self.versioning?.baselineModules { return modules(id) }
+        let catalog = Self.sources
+        let url = bundledURL ?? catalog?.url(of: id) ?? baselineSource?(id)
+        return url.map { LoomModules.fileResolver(root: $0.deletingLastPathComponent(), validate: catalog?.validate) }
+    }
+
+    public func baselineText(for id: String, bundledURL: URL) throws -> String {
+        guard let modules = baselineModules(for: id, bundledURL: bundledURL) else { throw LoomOverrideError("no baseline source for \(id)") }
+        return try modules(bundledURL.lastPathComponent, nil).text
+    }
+
     public var overrideModuleResolver: LoomModuleResolver? {
-        directory.map { root in
-            LoomModules.fileResolver(root: root) { url, data in
-                if let problem = rejection(of: url, data: data) { throw LoomOverrideError(problem) }
-            }
+        overrideModuleResolver(for: nil)
+    }
+
+    public func overrideModuleResolver(for id: String?, bundledURL: URL? = nil) -> LoomModuleResolver? {
+        let baseline = id.flatMap { baselineModules(for: $0, bundledURL: bundledURL) }
+        guard let directory else { return baseline }
+        let catalog = Self.sources
+        let active = activeModuleOverrides()
+        return LoomModules.fileResolver(root: directory, fallback: baseline, useLocal: { relative in
+            guard id != nil, let catalog, !relative.contains("/"), relative.hasSuffix(".loom") else { return true }
+            let module = String(relative.dropLast(".loom".count))
+            return catalog.url(of: module) == nil || active[module] != nil
+        }) { url, data in
+            if let problem = rejection(of: url, data: data) { throw LoomOverrideError(problem) }
         }
+    }
+
+    private func compileOverrideSource(id: String, source: String, prelude: String?, libraries: LoomLibraries) throws -> Document {
+        let modules = LoomCompilation.mayImportModules(source) ? overrideModuleResolver(for: id) : nil
+        let sourceID = directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path
+        return try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: documentTrust, modules: modules, sourceID: sourceID)
     }
 
     public func compileOverride(id: String, data: Data) throws -> Document {
         let source = try LoomFile.source(data, fileName: id + ".loom")
         let prelude = effectivePrelude
-        let libraries = overrideLibraries
-        let trust = documentTrust
-        let compile = {
-            try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: trust,
-                                         modules: overrideModuleResolver, sourceID: directory?.appendingPathComponent(id + ".loom").standardizedFileURL.resolvingSymlinksInPath().path)
-        }
+        let compile = { try compileOverrideSource(id: id, source: source, prelude: prelude, libraries: overrideLibraries) }
         guard let cache, !LoomCompilation.mayImportModules(source) else { return try compile() }
-        return try cache.document(id: id, source: data, prelude: prelude, trust: trust, refusesSensitive: refusesSensitive, compile: compile)
+        return try cache.document(id: id, source: data, prelude: prelude, trust: documentTrust, refusesSensitive: refusesSensitive, compile: compile)
     }
 
     public func warm(id: String) {
@@ -302,8 +367,14 @@ public struct LoomScreenResolver {
     }
 
     public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
-        if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true { return (bundled, .bundled) }
-        guard let url = overrideURL(id: id) else { return (bundled, .bundled) }
+        if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
+            userPrelude?.refuse(id)
+            return (bundled, .bundled)
+        }
+        guard let url = overrideURL(id: id) else {
+            if let changed = moduleOverridden(id: id, bundled: bundled) { return changed }
+            return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled)
+        }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
         }

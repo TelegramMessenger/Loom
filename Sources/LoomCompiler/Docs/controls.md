@@ -84,6 +84,8 @@ A switch, 44x24. The bound form writes the slot. The plain-value form shows `val
 
 A continuous value. The arrow keys move a focused slider by `step` (default a twentieth of the range). The plain-value form shows `v`, writes nothing and runs `onChange` with `newValue` on every change, so the action can quantise or refuse it. Seek bars, scrubbers and vertical volume sliders are styles of the same view (`lineWidth:`, `knob:`, `vertical:`, `.linear([…])`; the `metrics` topic).
 
+When a slider becomes disabled, arrow keys and any drag in progress stop changing its value.
+
 ### StepSlider
 
 `StepSlider(value: index, steps: ["Off", "On"], markers: [11, 15])`
@@ -128,6 +130,7 @@ A 12-fin activity indicator, 20 pt unless framed, in `.color` (default `text`). 
     TextField("Message", text: $draft).lineLimit(5).fillWidth().onTap { sendDraft() }.id("composer")
 
 A native text field. `onChange` runs after every edit with `newValue`, `onTap` on Return.
+- `.disabled(cond)` disables the built-in AppKit field and ends any active editing session when it becomes disabled.
 - `.lineLimit(n)` (or `.lines(n)`) with n ≥ 2 is a growing field: it wraps, grows a line at a time up to n lines, then scrolls; Shift-Return and Option-Return add a line. Without it the field is one line in `loomc`.
 - `.secure()` is a password field; `.limit(n)` a hard character limit; `.placeholderLines(n)` lets the placeholder wrap.
 - `.secretField("name")` makes a `TextField` or `CodeField` a secret input for a login code or password. Leave out `text:` / `code:`: the text never enters a state slot, a binding or an action argument.

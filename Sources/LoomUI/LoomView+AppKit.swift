@@ -133,6 +133,23 @@ extension LoomView: NSTextFieldDelegate {
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    public func hasControl(at point: CGPoint) -> Bool {
+        guard !isHidden, bounds.contains(point) else { return false }
+        if hit(runtime.root, point, isInteractive) != nil { return true }
+        var native = hitTest(superview.map { convert(point, to: $0) } ?? point)
+        while let view = native, view !== self {
+            if view is NSControl || view is NSText { return true }
+            native = view.superview
+        }
+        return false
+    }
+
+    public override var mouseDownCanMoveWindow: Bool {
+        guard let window else { return super.mouseDownCanMoveWindow }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return hit(runtime.root, point, isInteractive) == nil && super.mouseDownCanMoveWindow
+    }
+
     public override func responds(to aSelector: Selector!) -> Bool {
         if aSelector == #selector(copy(_:)) { return selectedText != nil }
         return super.responds(to: aSelector)
@@ -333,6 +350,11 @@ extension LoomView: NSTextFieldDelegate {
     }
 
     func applyFieldAttributes(_ field: NSTextField, of e: Element, identifier: String) {
+        let enabled = !e.style.disabled
+        if field.isEnabled != enabled {
+            if !enabled, field.currentEditor() != nil { _ = field.abortEditing() }
+            field.isEnabled = enabled
+        }
         field.identifier = NSUserInterfaceItemIdentifier(identifier)
     }
 
@@ -347,8 +369,16 @@ extension LoomView: NSTextFieldDelegate {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         }
-        guard selector == #selector(NSResponder.insertNewline(_:)), let field = control as? NSTextField else { return false }
-        return submitField(field)
+        guard let field = control as? NSTextField, let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
+        let event = ownKeyEvent(NSApp.currentEvent)
+        let directInput = routesShortcutKeys && event.map { !$0.isARepeat } == true
+        if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
+           let name = LoomView.fieldKeyName(selector, event: event),
+           handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])], directInput: directInput) {
+            return true
+        }
+        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        return submitField(field, directInput: directInput)
     }
 }
 #endif

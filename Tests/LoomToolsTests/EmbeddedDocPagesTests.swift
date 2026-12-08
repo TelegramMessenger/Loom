@@ -170,6 +170,31 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertNotNil(LoomDocs.lookup("search formatCurrency"))
     }
 
+    func testDocumentationPaginationPreservesCRLFLines() {
+        let lines = ["## Widget sizing", "", "```loom", "## Inside code", "Text(\"café\")", "```"] +
+            (1...80).map { "Documentation line \($0)" } + ["", "### Last heading", ""]
+        let lf = lines.joined(separator: "\n")
+        let crlf = lines.joined(separator: "\r\n")
+        let pages = LoomDocIndex.pages(lf, limit: 500)
+        XCTAssertGreaterThan(pages.count, 1)
+        XCTAssertEqual(pages.joined(separator: "\n"), lf)
+        XCTAssertEqual(LoomDocIndex.pages(crlf, limit: 500), pages)
+        let mixed = crlf.replacingOccurrences(of: "sizing\r\n", with: "sizing\n")
+        XCTAssertEqual(LoomDocIndex.pages(mixed, limit: 500), pages)
+        XCTAssertEqual(LoomDocIndex.clip(crlf, 18), "## Widget sizing\n")
+        let lastPart = LoomDocIndex.contents(crlf, title: "widget", part: 2, limit: 1500) { "part \($0)" }
+        XCTAssertTrue(lastPart.contains("Contents:\n- Widget sizing\n  - Last heading\n"))
+        XCTAssertTrue(lastPart.hasSuffix("Documentation line 80\n\n### Last heading\n"))
+    }
+
+    func testPaginationReopensFencedCodeAcrossCRLFPageBreak() {
+        let lines = ["```loom", "alpha one", "bravo two", "```"]
+        let expected = ["```loom\nalpha one\n```", "```loom\nbravo two\n```"]
+        for separator in ["\n", "\r\n"] {
+            XCTAssertEqual(LoomDocIndex.pages(lines.joined(separator: separator), limit: 24), expected)
+        }
+    }
+
     func testRankedSearchKeepsTyposWithinTheEditLimit() {
         let index = LoomDocIndex([
             LoomDocSection(id: "topic/flower", title: "Chrysanthemum", kind: "topic", text: "Chrysanthemum description."),
@@ -181,6 +206,14 @@ final class EmbeddedDocPagesTests: XCTestCase {
         for query in ["chxxxanthemum", "boqmd"] {
             XCTAssertTrue(index.rank(query).isEmpty, query)
         }
+    }
+
+    func testDocTokensPreserveCamelCaseHyphenChainsAndUTF8() {
+        let tokens = LoomDocText.tokens("PinnedHeaders bindings resizing twenty-four café cafe\u{301}")
+        let raw = ["pinned", "headers", "bindings", "resizing", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
+        let stems = ["pin", "header", "binding", "resiz", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
+        XCTAssertEqual(tokens.map { Array($0.raw.utf8) }, raw.map { Array($0.utf8) })
+        XCTAssertEqual(tokens.map { Array($0.stem.utf8) }, stems.map { Array($0.utf8) })
     }
 
     func testRankedSearchFindsSectionsByMeaningAndReadsThemInBoundedParts() throws {

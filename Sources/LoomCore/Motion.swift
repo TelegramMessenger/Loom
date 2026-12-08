@@ -109,6 +109,63 @@ public enum LoomTiming: Hashable {
     }
 }
 
+extension LoomCurve {
+    public func progress(at elapsed: Double) -> Double {
+        let t = elapsed - delay
+        guard t > 0 else { return 0 }
+        guard duration > 0, t < duration else { return 1 }
+        let x = t / duration
+        switch kind {
+        case let .timing(name):
+            switch name {
+            case "linear": return x
+            case "easeIn": return LoomCurve.bezier(0.42, 0, 1, 1, x)
+            case "easeOut": return LoomCurve.bezier(0, 0, 0.58, 1, x)
+            case "easeInOut": return LoomCurve.bezier(0.42, 0, 0.58, 1, x)
+            default: return LoomCurve.bezier(0.25, 0.1, 0.25, 1, x)
+            }
+        case let .bezier(a, b, c, d):
+            return LoomCurve.bezier(a, b, c, d, x)
+        case let .spring(mass, stiffness, damping, springDuration):
+            let time = springDuration > 0 ? x * springDuration : t
+            let m = max(0.001, mass)
+            let w0 = sqrt(max(0, stiffness) / m)
+            let zeta = damping / (2 * sqrt(max(0.0001, stiffness * m)))
+            if zeta < 1 {
+                let wd = w0 * sqrt(1 - zeta * zeta)
+                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + (zeta * w0 - initialVelocity) / wd * sin(wd * time))
+            }
+            if springDuration > 0, zeta > 1 {
+                let root = sqrt(zeta * zeta - 1)
+                let slow = -w0 / (zeta + root)
+                let fast = -w0 * (zeta + root)
+                return 1 - ((fast + initialVelocity) * exp(slow * time) - (slow + initialVelocity) * exp(fast * time)) / (fast - slow)
+            }
+            return 1 - exp(-w0 * time) * (1 + (w0 - initialVelocity) * time)
+        }
+    }
+
+    public static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
+        func coord(_ t: Double, _ a: Double, _ b: Double) -> Double {
+            let u = 1 - t
+            return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t
+        }
+        var lo = 0.0, hi = 1.0, t = x
+        for _ in 0..<24 {
+            let v = coord(t, x1, x2)
+            if abs(v - x) < 1e-5 { break }
+            if v < x { lo = t } else { hi = t }
+            t = (lo + hi) / 2
+        }
+        return coord(t, y1, y2)
+    }
+
+    public var isLinear: Bool {
+        if case .timing("linear") = kind { return true }
+        return false
+    }
+}
+
 public struct LoomCurve: Hashable {
     public enum Kind: Hashable {
         case timing(String)

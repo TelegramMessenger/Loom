@@ -95,6 +95,7 @@ public final class LoomOverrideWatcher {
 
     public let directory: URL
     public let cache = LoomOverrideCompileCache()
+    public let userPrelude = LoomUserPrelude()
     public var coalescing: TimeInterval = 0.15
 
     private let queue = DispatchQueue(label: "loom.overrides", qos: .utility)
@@ -110,6 +111,8 @@ public final class LoomOverrideWatcher {
 
     init(directory: URL) {
         self.directory = directory
+        userPrelude.deliver = { [weak self] ids in self?.notify(ids) }
+        userPrelude.subscribedIDs = { [weak self] in self?.subscribedIDs ?? [] }
     }
 
     public var scans: Int {
@@ -164,6 +167,26 @@ public final class LoomOverrideWatcher {
         lock.lock()
         defer { lock.unlock() }
         return subscriptions.count
+    }
+
+    public var subscribedIDs: Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(subscriptions.values.map { $0.id })
+    }
+
+    public func notify(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        queue.async { [self] in
+            lock.lock()
+            let subscribed = Set(subscriptions.values.map { $0.id })
+            lock.unlock()
+            let dependents = LoomScreenResolver.moduleDependents(ids, among: subscribed.subtracting(ids))
+            lock.lock()
+            let targets = subscriptions.values.filter { ids.contains($0.id) || dependents.contains($0.id) }
+            lock.unlock()
+            for target in targets { target.handler() }
+        }
     }
 
     fileprivate func remove(_ subscription: Subscription) {
@@ -239,9 +262,14 @@ public final class LoomOverrideWatcher {
 
     private func deliver(_ changed: Set<String>) {
         guard !changed.isEmpty else { return }
+        if changed.contains("components") { userPrelude.componentsChanged() }
+        lock.lock()
+        let subscribed = Set(subscriptions.values.map { $0.id })
+        lock.unlock()
+        let dependents = LoomScreenResolver.moduleDependents(changed, among: subscribed.subtracting(changed))
         lock.lock()
         let all = changed.contains("components")
-        let targets = subscriptions.values.filter { all || changed.contains($0.id) }
+        let targets = subscriptions.values.filter { all || changed.contains($0.id) || dependents.contains($0.id) }
         lock.unlock()
         if let warm {
             let ids = Set(targets.map { $0.id })

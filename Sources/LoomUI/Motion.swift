@@ -211,7 +211,7 @@ extension Renderer {
                     let step = max(1, abs(to - from) / 256)
                     var counts = Array(stride(from: from, to: to, by: from <= to ? step : -step))
                     counts.append(to)
-                    let paths = counts.map { box.revealPath($0, origin: origin, bounds: l.bounds) }
+                    let paths = box.revealPaths(counts, origin: origin, bounds: l.bounds)
                     let mask = (l.mask as? LoomRevealMask) ?? LoomRevealMask()
                     mask.frame = l.bounds
                     mask.fillColor = LoomTheme.rgb(0)
@@ -413,8 +413,9 @@ extension Renderer {
             LoomGlassPlacementMotion.recordInstallation(of: position, at: now)
             LoomGlassPlacementMotion.recordInstallation(of: size, at: now)
         }
-        l.add(position, forKey: "loom.matched.position")
-        l.add(size, forKey: "loom.matched.size")
+        l.add(position, forKey: LoomNativeFollow.matchedPositionKey)
+        l.add(size, forKey: LoomNativeFollow.matchedSizeKey)
+        l.noteMatchedMove()
         if !revealShifts.isEmpty { followReveal(e, l) }
         return true
     }

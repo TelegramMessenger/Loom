@@ -63,7 +63,16 @@ extension LoomView {
 
     private func scrollAxis(_ scroll: Element, to offset: CGFloat, animated: Bool) {
         if scroll.kind == .hscroll {
-            self.scroll(scroll, byX: offset - scroll.scrollOffset.x)
+            let current = scroll.scrollOffset.x
+            let target = min(max(0, offset), max(0, scroll.contentSize.width - scroll.frame.width))
+            if !scroll.isPager {
+                if !animated {
+                    (scroll.renderObject as? ScrollLayer)?.cancelReveal()
+                } else if target != current {
+                    scroll.revealAnimationFrom = visualScrollOffset(of: scroll).x
+                }
+            }
+            self.scroll(scroll, byX: target - current)
         } else {
             self.scroll(scroll, toOffset: offset, animated: animated)
         }

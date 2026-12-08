@@ -69,16 +69,23 @@ public final class LoomLiveRevisions {
         publish(id: id, compiled: nil, retained: document)
     }
 
-    package func publish(id: String, compiled: Data) {
+    @discardableResult
+    package func publish(id: String, compiled: Data) -> Bool {
         publish(id: id, compiled: compiled, retained: nil)
     }
 
-    private func publish(id: String, compiled: Data?, retained: Document?) {
+    @discardableResult
+    private func publish(id: String, compiled: Data?, retained: Document?) -> Bool {
         lock.lock()
+        if let compiled, let current = snapshots[id], current.retained == nil, current.compiled == compiled {
+            lock.unlock()
+            return false
+        }
         revision &+= 1
         snapshots[id] = Snapshot(compiled: compiled, retained: retained, revision: revision)
         lock.unlock()
         notify(id: id)
+        return true
     }
 
     package func notify(id: String) {

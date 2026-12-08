@@ -45,8 +45,7 @@ public enum LoomTextMerge {
         return changes(table.encode(lines(old)), table.encode(lines(new)))
     }
 
-    static func changes(_ a: [Int], _ b: [Int]) -> [Change]? {
-        guard a.count <= maxLines, b.count <= maxLines else { return nil }
+    static func changes(_ a: [Int], _ b: [Int], recordFullReplacement: Bool = false) -> [Change]? {
         var prefix = 0
         while prefix < a.count, prefix < b.count, a[prefix] == b[prefix] { prefix += 1 }
         var suffix = 0
@@ -54,10 +53,11 @@ public enum LoomTextMerge {
         let x = Array(a[prefix ..< a.count - suffix])
         let y = Array(b[prefix ..< b.count - suffix])
         if x.isEmpty && y.isEmpty { return [] }
-        if x.isEmpty || y.isEmpty {
-            return [Change(oldStart: prefix, oldEnd: prefix + x.count, newStart: prefix, newEnd: prefix + y.count)]
+        let replacement = Change(oldStart: prefix, oldEnd: prefix + x.count, newStart: prefix, newEnd: prefix + y.count)
+        if x.isEmpty || y.isEmpty { return [replacement] }
+        guard x.count <= maxLines, y.count <= maxLines, abs(x.count - y.count) <= maxEdits, let script = editScript(x, y) else {
+            return recordFullReplacement || prefix > 0 || suffix > 0 ? [replacement] : nil
         }
-        guard let script = editScript(x, y) else { return nil }
         var result: [Change] = []
         var i = 0
         var j = 0
@@ -152,7 +152,7 @@ public enum LoomTextMerge {
         let oldLines = lines(old)
         let newLines = lines(new)
         let table = Table()
-        guard let changes = changes(table.encode(oldLines), table.encode(newLines)) else { return nil }
+        guard let changes = changes(table.encode(oldLines), table.encode(newLines), recordFullReplacement: true) else { return nil }
         if changes.isEmpty { return "" }
         var groups: [[Change]] = []
         for change in changes {
@@ -263,6 +263,9 @@ public enum LoomTextMerge {
     }
 
     public static func merge(base: String, ours: String, theirs: String) -> Result {
+        if ours.utf8.elementsEqual(theirs.utf8) { return .merged(ours) }
+        if ours.utf8.elementsEqual(base.utf8) { return .merged(theirs) }
+        if theirs.utf8.elementsEqual(base.utf8) { return .merged(ours) }
         let table = Table()
         let o = table.encode(lines(base))
         let a = table.encode(lines(ours))

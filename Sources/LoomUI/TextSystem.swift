@@ -262,6 +262,7 @@ final class TextBox {
     }
     var wrapped = false
     var truncated = false
+    var truncationSource: CTLine?
     var rasterized = false
     weak var liveLayer: TextLayer?
 
@@ -1069,6 +1070,7 @@ public final class TextSystem: TextMeasurer {
         var boxes: [TextBox]
         var older: Int32
         var newer: Int32
+        var units: Int = 0
     }
     private struct BoxCache {
         var index: [TextKey: Int32] = [:]
@@ -1102,6 +1104,8 @@ public final class TextSystem: TextMeasurer {
     private var fonts: [FontSpec: (LoomFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
     private var cacheCount = 0
     var cacheLimit = 4000
+    private var cacheUnits = 0
+    var cacheUnitLimit = 300_000
     private var evictionCount = 0
     private var generation = 0
     private var liveResizing = false
@@ -1192,10 +1196,10 @@ public final class TextSystem: TextMeasurer {
 
     private static func lastAttributedLine(_ text: NSAttributedString, typesetter: CTTypesetter,
                                            font: LoomFont, start: Int, maxWidth: CGFloat,
-                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool) {
+                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool, source: CTLine?) {
         let remaining = CFRange(location: start, length: text.length - start)
         let original = CTTypesetterCreateLineWithOffset(typesetter, remaining, 0)
-        guard attributedLineWidth(original) >= maxWidth else { return (original, false) }
+        guard attributedLineWidth(original) >= maxWidth else { return (original, false, nil) }
 
         let colorIndex = min(text.length - 1, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(maxWidth))) - 1)
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
@@ -1207,8 +1211,9 @@ public final class TextSystem: TextMeasurer {
         } else {
             attributes[.foregroundColor] = LoomColor.black
         }
+        attributes[TextBox.truncationTokenKey] = true
         let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
-        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true)
+        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true, original)
     }
 
     private static func attributedTruncationInk(_ text: NSAttributedString, near index: Int) -> Int {
@@ -1323,6 +1328,7 @@ public final class TextSystem: TextMeasurer {
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
         cacheCount = 0
+        cacheUnits = 0
         imageSizes.removeAll(keepingCapacity: true)
         generation += 1
         learned.removeAll()
@@ -1370,6 +1376,7 @@ public final class TextSystem: TextMeasurer {
             let kept = boxes.filter { $0.width == .greatestFiniteMagnitude }
             guard kept.count != boxes.count else { continue }
             cacheCount -= boxes.count - kept.count
+            cacheUnits -= (boxes.count - kept.count) * c.entries[i].units
             if kept.isEmpty {
                 c.unlink(Int32(i))
                 if let k = c.entries[i].key { c.index[k] = nil }
@@ -1740,6 +1747,7 @@ public final class TextSystem: TextMeasurer {
         guard adoptLocked(b) else {
             c.entries[Int(i)].boxes.remove(at: j)
             cacheCount -= 1
+            cacheUnits -= c.entries[Int(i)].units
             return nil
         }
         c.touch(i)
@@ -1796,31 +1804,37 @@ public final class TextSystem: TextMeasurer {
                 while finiteCount >= finiteLimit, oldestFinite >= 0 {
                     c.entries[Int(i)].boxes.remove(at: oldestFinite)
                     cacheCount -= 1
+                    cacheUnits -= c.entries[Int(i)].units
                     finiteCount -= 1
                     oldestFinite = c.entries[Int(i)].boxes.firstIndex(where: { $0.width < .greatestFiniteMagnitude }) ?? -1
                 }
             }
             c.entries[Int(i)].boxes.append(b)
             c.touch(i)
+            cacheUnits += c.entries[Int(i)].units
         } else {
             let i: Int32
+            let units = TextSystem.cacheUnits(b.key)
             if let slot = c.freeSlots.popLast() {
                 i = slot
                 c.entries[Int(i)].key = b.key
                 c.entries[Int(i)].boxes = [b]
+                c.entries[Int(i)].units = units
             } else {
                 i = Int32(c.entries.count)
-                c.entries.append(Entry(key: b.key, boxes: [b], older: -1, newer: -1))
+                c.entries.append(Entry(key: b.key, boxes: [b], older: -1, newer: -1, units: units))
             }
             c.index[b.key] = i
             c.linkNewest(i)
+            cacheUnits += units
         }
         cacheCount += 1
-        while cacheCount > cacheLimit && c.oldest >= 0 {
+        while c.oldest >= 0 && (cacheCount > cacheLimit || (cacheUnits > cacheUnitLimit && c.oldest != c.newest)) {
             let i = c.oldest
             c.unlink(i)
             if let k = c.entries[Int(i)].key { c.index[k] = nil }
             cacheCount -= c.entries[Int(i)].boxes.count
+            cacheUnits -= c.entries[Int(i)].boxes.count * c.entries[Int(i)].units
             c.entries[Int(i)].key = nil
             c.entries[Int(i)].boxes = []
             c.freeSlots.append(i)
@@ -1829,6 +1843,10 @@ public final class TextSystem: TextMeasurer {
     }
 
     static func ink(_ text: String, _ e: Element) -> ColorRef? { ink(text, e, e.style) }
+
+    static func cacheUnits(_ key: TextKey) -> Int {
+        max(1, key.text.utf16.count + key.markdown.utf16.count)
+    }
 
     static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? {
         if case let .spans(parsed) = s.spans, parsed.isPlain, s.markdown.isEmpty { return nil }
@@ -1990,7 +2008,7 @@ public final class TextSystem: TextMeasurer {
             let attributed = NSAttributedString(string: k.text, attributes: attrs)
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
             let truncation: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
-            let (line, truncated) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
+            let (line, truncated, truncationSource) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
                                                                 truncation: truncation, useContextColor: true)
             let size = CGSize(width: ceil(TextSystem.attributedLineWidth(line)), height: base.2 + base.3)
             let x = TextSystem.attributedLineContainsRightToLeftRuns(line) ? CGFloat(CTLineGetPenOffsetForFlush(line, 1, Double(size.width))) : 0
@@ -2001,6 +2019,7 @@ public final class TextSystem: TextMeasurer {
             box.string = k.text as NSString
             box.paletteIdentity = theme.identity
             box.truncated = truncated
+            box.truncationSource = truncationSource
             return box
         }
         if k.strike, k.legacyStrike {
@@ -2130,6 +2149,7 @@ public final class TextSystem: TextMeasurer {
         var lines: [CTLine] = []
         var origins: [CGPoint] = []
         var truncated = false
+        var truncationSource: CTLine?
         var start = 0
         var maxW: CGFloat = 0
         var y: CGFloat = 0
@@ -2143,6 +2163,7 @@ public final class TextSystem: TextMeasurer {
             maxW = q.width
             y = q.height
             truncated = q.truncated
+            truncationSource = q.source
             quoteBoxes = q.rects.map { r in
                 let quote = quoteRanges[r.quote].quote
                 return TextQuote(frame: r.frame, color: theme.color(quote.color, default: "accent"), secondary: quote.secondary.map { theme.color($0, default: "accent") }, tertiary: quote.tertiary.map { theme.color($0, default: "accent") }, icon: quote.icon.flatMap { theme.images?($0) })
@@ -2171,6 +2192,8 @@ public final class TextSystem: TextMeasurer {
                         tokenAttributes[.foregroundColor] = LoomColor.loom(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         tokenAttributes[TextBox.inkKey] = ink
                     }
+                    tokenAttributes[TextBox.truncationTokenKey] = true
+                    truncationSource = rest
                     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
                     line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? line
                     truncated = true
@@ -2212,6 +2235,7 @@ public final class TextSystem: TextMeasurer {
         box.lineHeight = lineHeight
         box.wrapped = true
         box.truncated = truncated
+        box.truncationSource = truncationSource
         box.quotes = quoteBoxes
         return box
     }
@@ -2244,6 +2268,30 @@ public final class TextSystem: TextMeasurer {
     static func hasSpoilers(_ s: ElementStyle) -> Bool {
         if !s.spans.isNull { return LoomSpans.hasSpoiler(s.spans) || (s.markdown == LoomRichMarkdown.mode && s.text.contains("||")) }
         return s.markdown == LoomRichMarkdown.mode && s.text.contains("||")
+    }
+
+    public func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {
+        guard element.kind == .textField, !LoomMultilineField.applies(element),
+              let metrics = Self.fieldMetrics(cachedFont(element.effectiveFont)) else { return nil }
+        return (height - metrics.height) / 2 + metrics.baseline
+    }
+
+    private static let fieldMetricsLock = NSLock()
+    private static var fieldMetricsCache: [String: (height: CGFloat, baseline: CGFloat)] = [:]
+
+    static func fieldMetrics(_ font: LoomFont) -> (height: CGFloat, baseline: CGFloat)? {
+        let key = font.fontName + "|" + String(Double(font.pointSize))
+        fieldMetricsLock.lock()
+        let cached = fieldMetricsCache[key]
+        fieldMetricsLock.unlock()
+        if let cached { return cached }
+        guard Thread.isMainThread else { return nil }
+        let metrics = measureFieldMetrics(font)
+        fieldMetricsLock.lock()
+        if fieldMetricsCache.count > 64 { fieldMetricsCache.removeAll() }
+        fieldMetricsCache[key] = metrics
+        fieldMetricsLock.unlock()
+        return metrics
     }
 
     public func firstBaseline(_ element: Element) -> CGFloat? {

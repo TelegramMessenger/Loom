@@ -4,6 +4,23 @@ import LoomCompiler
 import LoomCore
 
 final class BuiltinModuleCacheTests: XCTestCase {
+    func testDocumentOnlyCompilationKeepsBytecodeAndImportedCallRanges() throws {
+        let source = #"""
+        import ui from "./parts.loom"
+        ui.Badge("👩🏽‍💻")
+        """#
+        let resolve: LoomModuleResolver = { path, _ in
+            XCTAssertEqual(path, "./parts.loom")
+            return LoomModuleSource(id: path, text: "component Badge(label) { Text(label).padding(4) }")
+        }
+        let mapped = try LoomCompiler.compileWithSourceMap(source, modules: resolve)
+        let document = try LoomCompiler.compile(source, modules: resolve)
+        XCTAssertEqual(document.encoded(), mapped.document.encoded())
+
+        let range = try XCTUnwrap(mapped.sourceMap[mapped.document.root])
+        XCTAssertEqual((source as NSString).substring(with: NSRange(location: range.lowerBound, length: range.count)), #"ui.Badge("👩🏽‍💻")"#)
+    }
+
     func testRepeatedBuiltinCompilationKeepsAliasesAndSourceRanges() throws {
         let source = #"""
         import axis from "loom:vec3"

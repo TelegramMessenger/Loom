@@ -27,6 +27,21 @@ public final class LoomAudioEngine {
     var failed = false
     private var freeBuses: [AVAudioNodeBus] = []
     private var nextBus: AVAudioNodeBus = 0
+    private var serviced: [ObjectIdentifier: () -> Void] = [:]
+    static let offlineChunk = 1024
+
+    func addService(_ owner: AnyObject, _ service: @escaping () -> Void) {
+        guard offline else { return }
+        serviced[ObjectIdentifier(owner)] = service
+    }
+
+    func removeService(_ owner: AnyObject) {
+        serviced[ObjectIdentifier(owner)] = nil
+    }
+
+    private func serviceStreams() {
+        for service in serviced.values { service() }
+    }
 
     func takeBus() -> AVAudioNodeBus {
         if let b = freeBuses.popLast() { return b }
@@ -114,10 +129,11 @@ public final class LoomAudioEngine {
         renderBuffer = chunk
         var done = 0
         while done < frames {
-            let n = min(Int(engine.manualRenderingMaximumFrameCount), frames - done)
+            let n = min(Int(engine.manualRenderingMaximumFrameCount), Self.offlineChunk, frames - done)
             guard (try? engine.renderOffline(AVAudioFrameCount(n), to: chunk)) == .success, chunk.frameLength > 0 else { return false }
             done += Int(chunk.frameLength)
             renderedFrames += Int(chunk.frameLength)
+            serviceStreams()
         }
         return true
     }
@@ -134,7 +150,7 @@ public final class LoomAudioEngine {
         renderBuffer = chunk
         var done = 0
         while done < frames {
-            let n = min(Int(capacity), frames - done)
+            let n = min(Int(capacity), Self.offlineChunk, frames - done)
             guard (try? engine.renderOffline(AVAudioFrameCount(n), to: chunk)) == .success else { return nil }
             let got = Int(chunk.frameLength)
             for c in 0..<Int(out.format.channelCount) {
@@ -143,6 +159,7 @@ public final class LoomAudioEngine {
             }
             done += got
             renderedFrames += got
+            serviceStreams()
             if got == 0 { break }
         }
         out.frameLength = AVAudioFrameCount(done)
@@ -164,6 +181,7 @@ public struct LoomAudioStats {
 
 final class LoomAudioVoice {
     let player = AVAudioPlayerNode()
+    let stream: LoomAudioStream
     let spatial: Bool
     var is3D = false
     var active = false
@@ -189,8 +207,13 @@ final class LoomAudioVoice {
     var appliedPan: Float = -2
     var appliedPoint = SIMD3<Float>(.nan, .nan, .nan)
 
-    init(spatial: Bool) {
+    init(spatial: Bool, format: AVAudioFormat, offline: Bool) {
         self.spatial = spatial
+        stream = LoomAudioStream(player: player, format: format, offline: offline)
+    }
+
+    func halt() {
+        stream.stop()
     }
 }
 
@@ -246,6 +269,16 @@ public final class LoomAudioSession {
         self.engine = engine
         engine.sessions += 1
         engine.configurationChanged.append { [weak self] in self?.restartAfterReset() }
+        engine.addService(self) { [weak self] in self?.serviceStreams() }
+    }
+
+    private func serviceStreams() {
+        for v in voices where v.active { v.stream.service() }
+        for d in decks where d.active { d.stream.service() }
+    }
+
+    public var streamBufferBytes: Int {
+        (voices + decks).reduce(0) { $0 + $1.stream.bufferBytes }
     }
 
     deinit {
@@ -260,10 +293,11 @@ public final class LoomAudioSession {
     private func teardown() {
         closed = true
         engine.sessions -= 1
+        engine.removeService(self)
         guard attached else { return }
         let e = engine.engine
         for v in voices + decks {
-            v.player.stop()
+            v.halt()
             e.detach(v.player)
         }
         if let environment { e.detach(environment) }
@@ -356,7 +390,7 @@ public final class LoomAudioSession {
     }
 
     private func makeVoice(spatial: Bool) -> LoomAudioVoice {
-        let v = LoomAudioVoice(spatial: spatial)
+        let v = LoomAudioVoice(spatial: spatial, format: spatial ? LoomAudioEngine.monoFormat : LoomAudioEngine.stereoFormat, offline: engine.offline)
         let e = engine.engine
         e.attach(v.player)
         if spatial {
@@ -374,6 +408,7 @@ public final class LoomAudioSession {
 
     private func reap(_ now: Double) {
         for v in voices where v.active && !v.loop && !paused && v.ends <= now {
+            v.halt()
             v.active = false
             v.element = nil
             v.clip = nil
@@ -402,7 +437,7 @@ public final class LoomAudioSession {
         if same >= max(1, limit), let victim = oldestSame {
             stats.steals += 1
             if victim.spatial == spatial { return victim }
-            victim.player.stop()
+            victim.halt()
             victim.active = false
         }
         if let free { return free }
@@ -425,7 +460,6 @@ public final class LoomAudioSession {
         let mono = spatial3D || (pitched ?? (abs(pitch - 1) > 0.001))
         guard let v = acquire(spatial: mono, clip: clip, limit: limit, now: now) else { return false }
         engine.noteBusy()
-        v.player.stop()
         serial += 1
         v.serial = serial
         v.active = true
@@ -447,17 +481,15 @@ public final class LoomAudioSession {
         let rate = Double(v.pitch)
         v.ends = loop ? .infinity : now + clip.duration / rate + 0.05
         v.remaining = v.ends - now
-        let options: AVAudioPlayerNodeBufferOptions = loop ? [.loops] : []
         if v.spatial {
             let algorithm: AVAudio3DMixingRenderingAlgorithm = spatial3D && settings.hrtf ? .HRTFHQ : .equalPowerPanning
             if v.is3D != spatial3D || v.player.renderingAlgorithm != algorithm { v.player.renderingAlgorithm = algorithm }
             v.is3D = spatial3D
             v.player.rate = v.pitch
-            v.player.scheduleBuffer(clip.mono(), at: nil, options: options, completionHandler: nil)
         } else {
             v.is3D = false
-            v.player.scheduleBuffer(clip.stereo(), at: nil, options: options, completionHandler: nil)
         }
+        v.stream.start(clip, loop: loop)
         place(v)
         if !paused, engine.ensureRunning() { v.player.play() }
         stats.plays += 1
@@ -478,7 +510,7 @@ public final class LoomAudioSession {
 
     func stopVoice(_ v: LoomAudioVoice, fade: Double, now: Double) {
         if fade <= 0 || paused {
-            v.player.stop()
+            v.halt()
             v.active = false
             v.element = nil
             v.clip = nil
@@ -608,7 +640,7 @@ public final class LoomAudioSession {
                     let k = Float(clamp((now - v.fadeStart) / max(0.001, v.fadeLength), 0, 1))
                     v.gain = v.fadeFrom * (1 - k)
                     if k >= 1 {
-                        v.player.stop()
+                        v.halt()
                         v.active = false
                         v.element = nil
                         v.clip = nil
@@ -629,7 +661,7 @@ public final class LoomAudioSession {
     }
 
     private func makeDeck() -> LoomAudioVoice {
-        let v = LoomAudioVoice(spatial: true)
+        let v = LoomAudioVoice(spatial: true, format: LoomAudioEngine.stereoFormat, offline: engine.offline)
         engine.engine.attach(v.player)
         musicBuses += 1
         engine.engine.connect(v.player, to: musicMixer, fromBus: 0, toBus: musicBuses - 1, format: LoomAudioEngine.stereoFormat)
@@ -652,12 +684,11 @@ public final class LoomAudioSession {
         let now = engine.now
         let next = decks[deck].active ? 1 - deck : deck
         let incoming = decks[next]
-        incoming.player.stop()
         incoming.clip = clip
         incoming.active = true
         incoming.loop = loop
         incoming.ends = loop ? .infinity : now + clip.duration + 0.05
-        incoming.player.scheduleBuffer(clip.stereo(), at: nil, options: loop ? AVAudioPlayerNodeBufferOptions.loops : [], completionHandler: nil)
+        incoming.stream.start(clip, loop: loop)
         var from = decks.map { $0.player.volume }
         from[next] = 0
         var to: [Float] = [0, 0]
@@ -669,7 +700,7 @@ public final class LoomAudioSession {
         if fade <= 0 {
             for (i, d) in decks.enumerated() {
                 d.player.volume = to[i]
-                if i != next { d.player.stop(); d.active = false }
+                if i != next { d.halt(); d.active = false; d.clip = nil }
             }
             musicFade = nil
         } else {
@@ -683,7 +714,7 @@ public final class LoomAudioSession {
         guard !decks.isEmpty, !musicName.isEmpty else { return }
         musicName = ""
         if fade <= 0 || paused {
-            for d in decks { d.player.stop(); d.active = false; d.player.volume = 0 }
+            for d in decks { d.halt(); d.active = false; d.clip = nil; d.player.volume = 0 }
             musicFade = nil
             return
         }
@@ -704,13 +735,16 @@ public final class LoomAudioSession {
             if k >= 1 {
                 musicFade = nil
                 for (i, d) in decks.enumerated() where fade.to[i] == 0 {
-                    d.player.stop()
+                    d.halt()
                     d.active = false
+                    d.clip = nil
                 }
             }
         }
         if !musicName.isEmpty, !musicLoop, !decks.isEmpty, decks[deck].ends <= now {
+            decks[deck].halt()
             decks[deck].active = false
+            decks[deck].clip = nil
             musicName = ""
         }
     }
@@ -762,17 +796,17 @@ public final class LoomAudioSession {
         let now = engine.now
         for v in voices where v.active {
             if v.loop, let clip = v.clip {
-                v.player.stop()
-                v.player.scheduleBuffer(v.spatial ? clip.mono() : clip.stereo(), at: nil, options: AVAudioPlayerNodeBufferOptions.loops, completionHandler: nil)
+                v.stream.start(clip, loop: true)
                 if !paused { v.player.play() }
             } else {
+                v.halt()
                 v.active = false
+                v.clip = nil
             }
         }
         if !musicName.isEmpty, !decks.isEmpty, let clip = decks[deck].clip {
             let d = decks[deck]
-            d.player.stop()
-            d.player.scheduleBuffer(clip.stereo(), at: nil, options: musicLoop ? AVAudioPlayerNodeBufferOptions.loops : [], completionHandler: nil)
+            d.stream.start(clip, loop: musicLoop)
             d.ends = musicLoop ? .infinity : now + clip.duration
             if !paused { d.player.play() }
         }

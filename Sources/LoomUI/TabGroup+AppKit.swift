@@ -16,12 +16,12 @@ extension LoomTabGroupPlugin {
     }
 
     func startTrackingGesture() {
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
-            self.cancelSelection(animated: true)
-            return nil
-        }
         if let window = view?.window {
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
+                self.cancelSelection(animated: true)
+                return nil
+            }
             resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
                 self?.cancelSelection(animated: true)
             }

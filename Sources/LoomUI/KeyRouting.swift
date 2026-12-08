@@ -30,6 +30,15 @@ extension LoomView {
         return .list(list)
     }
 
+    public static func shortcutKeyName(_ event: LoomInputEvent) -> String? {
+        if event.keyCode == 48 { return "tab" }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard !flags.isDisjoint(with: [.control, .command]), let characters = event.charactersIgnoringModifiers?.lowercased(),
+              characters.count == 1, let scalar = characters.unicodeScalars.first,
+              ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) else { return nil }
+        return characters
+    }
+
     func focusTakesKey(_ name: String) -> Bool {
         guard let e = focusedElement else { return false }
         switch name {

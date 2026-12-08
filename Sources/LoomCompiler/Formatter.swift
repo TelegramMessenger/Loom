@@ -5,7 +5,7 @@ public enum LoomFormatter {
         let ns = source as NSString
         let all = LoomSyntax.tokens(source)
         let verbatim = all.compactMap { token -> NSRange? in
-            token.kind == .string && ns.substring(with: token.range).hasPrefix("\"\"\"") ? token.range : nil
+            token.kind == .string || token.kind == .interpolation ? token.range : nil
         }
         var verbatimIndex = 0
         var tokenIndex = 0
@@ -26,7 +26,12 @@ public enum LoomFormatter {
                 location += length + 1
                 continue
             }
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            let lineEnd = location + length
+            while verbatimIndex < verbatim.count, NSMaxRange(verbatim[verbatimIndex]) <= lineEnd {
+                verbatimIndex += 1
+            }
+            let opensMultilineString = verbatimIndex < verbatim.count && verbatim[verbatimIndex].location < lineEnd
+            let trimmed = opensMultilineString ? String(raw.drop(while: \.isWhitespace)) : raw.trimmingCharacters(in: .whitespaces)
             let leading = length - raw.drop { $0 == " " || $0 == "\t" }.utf16.count
             let firstChar = min(ns.length, location + leading)
             while tokenIndex < all.count, all[tokenIndex].range.location < firstChar {

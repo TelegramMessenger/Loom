@@ -27,9 +27,11 @@ The owner name uses `meta signpostOwner = "Screen name"` when set, then the docu
 ## Reactivity and updates
 
 - **Fine-grained dependencies.** Each expression records the state slots it reads. A change re-evaluates only the dependent properties, and a property whose new value equals the old one is dropped. Paint-only changes skip layout. A dependency set stores the words for slots above the first 64 only from its first non-empty word, so checks, unions and memory skip the empty words below it.
+- **Field-level dependencies through calls and lets.** A record slot read as `s.field` depends on that top-level field only. An expression that passes a slot to a function (or calls one that does) is marked `refinable` when the document is linked; the first time a record change with known keys reaches it, a stack-flow pass over its bytecode (`LoomReadFlow`) follows every slot to the instruction that consumes it, and `LoomArgumentReads` gives each called function the fields each parameter reads, through nested calls, recursion (a fixed point) and lambdas. Anything else (a builtin, a comparison, a ternary that returns the record, a `let` alias inside a function, a backward jump) counts as the whole record. The result is cached per runtime, so decoding and expressions that never pass a slot cost nothing extra. When a view `let` rebinds, its subtree re-evaluates only the expressions that read the changed locals, and a `let` holding a record passes on its changed top-level keys, checked against a per-expression summary of the locals it reads (cached on first use). On a farm-shaped document (60 plots, a HUD, a 40-row window; `ReactivityTests`, Release) a selection change costs 80 evaluations and 33 µs instead of 148 and 88 µs; when the record goes through `let`s, 83 and 63 µs instead of 220 and 109 µs; with hand-written copies that drop the UI fields, 81 and 25 µs instead of 83 and 34 µs.
 - **Paint only what changed.** `opacity` and transform changes (`scale`, `rotation`, `offsetX`, `offsetY`) set only that layer property instead of repainting the layer. An element whose frame moved is repositioned, not repainted, and a layerless container passes a reposition to its children only when it moved itself, so a change inside a stack does not revisit its untouched siblings. Inherited font and colour changes reach text descendants only when the container's font or `foreground` value actually changed.
 - **Relayout boundaries.** A changed element inside a `VStack` row is re-measured under its old proposal first; when its size is unchanged it is re-placed in its old frame and the row's siblings are not visited. Texts, fixed-size elements and `ZStack`s of intrinsic children reuse their measured size for proposals that cannot change it, so a ticking label or badge in a long list re-places only itself.
 - **Shrinking a row.** When the children of an `HStack` do not fit, they shrink in `priority(n)` order: the pass sorts them once and counts the lower-priority siblings left by binary search, so it costs O(n log n) in the number of children for any mix of priorities.
+- **Eager grid rows.** `Grid` measures each cell and keeps one maximum height per row. Placement uses that height for every cell in the row.
 - **Scroll and size bindings.** `ScrollView(offset: $y)` and `.geometry($g)` write their slot only when the value changes, in the same update as the scroll or the layout; when the new value changes the layout, the view lays out again in that update (at most twice). After a layout, a `.geometry` value that flips back to its previous value within 0.25 s is not written again, so a layout that depends on its own size settles. Views without these bindings cost nothing.
 - **Selector index.** An expression like `selected == i` is indexed by the row's value. Changing `selected` touches two rows, not every row.
 - **Row scopes.** Each `for` row and each `let` owns one scope holding its locals. Every element under it shares that scope, so a changed item is written once per row, and a keyed reconcile updates rows in place.
@@ -47,6 +49,10 @@ Repeated accessibility queries use one tree collection per view per main run-loo
 
 ## Documents
 
+The lexer classifies ASCII identifier characters by byte value. Other graphemes use Unicode letter and number checks, and token locations retain their UTF-16 offsets and grapheme columns.
+
+Document-only compilation skips the source map. The compiler records view ranges and maps nodes to source when the editor or another caller uses `compileWithSourceMap`.
+
 The parser tracks function and handler names in separate sets while reading declarations. It keeps declarations in source order for code generation and reports duplicates at the original validation point.
 
 A compiled document is small (a typical settings screen is about 2 KB) and decodes in microseconds. The decoded form is compact as well: runs of consecutive child indices are stored as a range, identical property lists are shared across the document, and ASCII string tables skip re-validation. Decoding is bounded and validated; see [security.md](security.md).
@@ -59,12 +65,27 @@ Type checking a fully populated record literal validates each supplied field onc
 
 The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
 
+After the compiler emits a theme warning, repeated component expansions reuse the diagnostic decision for the same source location and token. Distinct tokens and source locations still produce their own warnings.
+
+Building the documentation search index reuses the stem of recurring ASCII words across its sections. The temporary cache holds up to 4,096 words of at most 64 bytes and is released after each index build.
+
+A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
+
+The editor reuses its local-time formatter when appending timestamped events to the Events tab.
+
+Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.
+
+Rendered text snapshots check single-unit UTF-16 clusters directly for object replacement markers and use the Unicode range search for longer clusters.
+
+Reloading a live view reuses prepared graphics paths, gradients and clips for SVG drawings with identical vector data.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
 
 - Unrealised rows use the height of the first measured row (or the host's `rowHeightHint`), corrected when they are realised. A correction recomputes offsets from that row on in one vectorised pass, never a walk over every row.
 - An update that inserts, deletes, moves or changes items costs the size of the edit, not of the list: old and new items are compared from both ends, only the edited range is keyed, and the offsets after it shift with one vectorised add.
+- Republishing a list in which most items are the same values costs nothing per unchanged row: realised rows with an unchanged item are not evaluated, measured or redrawn, even when the list is derived in the document (`let shown = filter(rows, …)`), and a change of a value from outside the row only re-evaluates the expressions that read it. `loombench rows 400 20 let-heavy` measures the first population and a 1-of-400 change.
 - When rows above the viewport get their real height, the scroll offset moves by the same amount in the same pass, so visible rows never jump. [list-stability.md](list-stability.md) has the full stability rules.
 - A scroll event costs what enters or leaves the viewport: stale rows are found from the realised index span, only rows whose subtree changed are measured and placed, and the containers above the scroll view are not repainted.
 
@@ -142,6 +163,8 @@ Caches that hold memory while values keep changing are bounded and are emptied b
 | Drawn boxes, flattened drawings, progress paints, toggle knobs | 256 / 2 MB, 256 / 2 MB, 256 / 4 MB, 32 / 1 MB |
 
 Purging also drops the shared spinner frame sets and wallpaper stills and transitions. Layers that are already displaying an image keep it until their contents change.
+
+A `LoomView` that opts in with `imageReleaseDelay` (`nil` by default, from `LoomView.defaultImageReleaseDelay`, so nothing is dropped unless a screen asks) and has been out of its window, or hidden with an ancestor, for that many seconds drops the images its source delivered (`LoomImageSource`) and keeps a 24-pixel copy of each distinct bitmap, made off the main thread. Layers showing the same bitmap share that copy. One timer runs per hidden view and showing the view again cancels it; a visible view never drops. On return, before the first frame, each image is asked for again: an image the source delivers inside `loadImage` (its cache) is back at once, otherwise the source's `thumbnailImage(_:size:scale:)`, or the 24-pixel copy, is shown and the full image cross-fades in when it arrives. An image loaded while the view is hidden is dropped again after the same delay. Flattened rows keep their bitmaps.
 
 A `Text` that shows a new string on every update fills the text caches up to their limits and stays there; it does not grow without bound. An animated `counter()` holds its leaving digits until their fade ends.
 

@@ -6,11 +6,13 @@ public protocol TextMeasurer: AnyObject {
     func imageSize(_ element: Element) -> CGSize
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
     func firstBaseline(_ element: Element) -> CGFloat?
+    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat?
 }
 
 public extension TextMeasurer {
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { nil }
     func firstBaseline(_ element: Element) -> CGFloat? { nil }
+    func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? { nil }
 }
 
 public final class LayoutEngine {
@@ -187,7 +189,7 @@ public final class LayoutEngine {
         if let h = maxHeight, h.isFinite { inner.height = min(inner.height, h) }
         inner.width = max(0, inner.width - padding.horizontal)
         inner.height = max(0, inner.height - padding.vertical)
-        let content = arrange(e, inner, place: false)
+        let content = e.kind == .svg ? svgSize(e, inner, width: width, height: height) : arrange(e, inner, place: false)
         var w = content.width + padding.horizontal
         var h = content.height + padding.vertical
         if let fw = width { w = fw.isFinite ? fw : (p.width.isFinite ? p.width : w) } else if maxWidth == .infinity, p.width.isFinite { w = max(w, p.width) }
@@ -200,6 +202,19 @@ public final class LayoutEngine {
         if let m = e.storedStyle.minHeight { h = max(h, m) }
         if let m = maxHeight, m.isFinite { h = min(h, m) }
         return CGSize(width: max(0, w), height: max(0, h))
+    }
+
+    private func svgSize(_ e: Element, _ inner: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
+        guard let vector = e.storedStyle.vector else { return .zero }
+        let natural = vector.size
+        let ratio = natural.height > 0 ? natural.width / natural.height : 1
+        if width?.isFinite == true, height == nil, inner.width.isFinite {
+            return CGSize(width: inner.width, height: ratio > 0 ? inner.width / ratio : natural.height)
+        }
+        if height?.isFinite == true, width == nil, inner.height.isFinite {
+            return CGSize(width: inner.height * ratio, height: inner.height)
+        }
+        return natural
     }
 
     @inline(__always)
@@ -338,10 +353,14 @@ public final class LayoutEngine {
 
     private func firstBaseline(_ e: Element, _ size: CGSize, depth: Int) -> CGFloat? {
         guard depth < 16 else { return nil }
-        let top = e.storedStyle.padding.top + (e.storedStyle.layoutBox?.margin?.top ?? 0)
+        let margin = e.storedStyle.margin
+        let top = e.storedStyle.padding.top + (margin?.top ?? 0)
         switch e.kind {
         case .text:
             return measurer.firstBaseline(e).map { $0 + top }
+        case .textField:
+            let frameHeight = max(0, size.height - (margin?.vertical ?? 0))
+            return measurer.fieldBaseline(e, height: frameHeight).map { $0 + (margin?.top ?? 0) }
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
             guard let c = e.kind == .fits ? (e.fitsChoice < children.count ? children[e.fitsChoice] : nil) : children.first, let b = firstBaseline(c, c.measured, depth: depth + 1) else { return nil }
@@ -517,13 +536,6 @@ public final class LayoutEngine {
             return measurer.measureText(e, maxWidth: inner.width)
         case .image:
             return measurer.imageSize(e)
-        case .svg:
-            guard let v = e.storedStyle.vector else { return .zero }
-            let natural = v.size
-            let ratio = natural.height > 0 ? natural.width / natural.height : 1
-            if let w = e.storedStyle.width, w.isFinite, e.storedStyle.height == nil, inner.width.isFinite { return CGSize(width: inner.width, height: ratio > 0 ? inner.width / ratio : natural.height) }
-            if let h = e.storedStyle.height, h.isFinite, e.storedStyle.width == nil, inner.height.isFinite { return CGSize(width: inner.height * ratio, height: inner.height) }
-            return natural
         case .media:
             guard e.storedStyle.height == nil else { return .zero }
             if let measureHostedMedia {
@@ -531,7 +543,7 @@ public final class LayoutEngine {
                 if let measured = measureHostedMedia.measure(e, inner.width) { return measured }
             }
             return measurer.measureControl(e, maxWidth: inner.width) ?? .zero
-        case .spacer:
+        case .spacer, .svg:
             return .zero
         case .divider:
             let horizontal = e.layoutParent?.kind != .hstack
@@ -697,9 +709,12 @@ public final class LayoutEngine {
 
     private func reveal(_ e: Element, maxX: CGFloat) {
         let id = e.style.text
-        guard !id.isEmpty else { return }
         let content = e.contentSize.width
         let last = e.revealed
+        if id.isEmpty {
+            if let lastID = last.id, !lastID.isEmpty { e.revealed = (id, content) }
+            return
+        }
         guard last.id != id || last.width != content else { return }
         let viewport = e.frame.width
         guard viewport > 0, let target = LayoutEngine.descendant(of: e, id: id) else { return }
@@ -1215,13 +1230,15 @@ public final class LayoutEngine {
             through = Swift.max(through, Swift.min(last, count - 1))
         }
         if from != Int.max && from >= 0 {
-            s.invalidateCreatedRange()
             var startY = s.listBase
             if from > 0 {
                 let h = s.rowHeights[from - 1]
                 startY = s.rowOffsets[from - 1] + (LayoutEngine.measured(h) ? h : estimate) + spacing
             }
             let last = Swift.max(through, from)
+            if let moved = firstMovedRow(s, from: from, startY: startY, through: last, spacing: spacing, estimate: estimate) {
+                s.excludeCreated(moved..<count)
+            }
             let shifted = reflow(c, from: from, startY: startY, through: last, spacing: spacing)
             s.placeFrom = Swift.min(s.placeFrom, from)
             s.placeThrough = shifted ? Int.max : Swift.max(s.placeThrough, last)
@@ -1309,6 +1326,23 @@ public final class LayoutEngine {
         }
     }
 
+    private func firstMovedRow(_ s: ScrollState, from: Int, startY: CGFloat, through: Int, spacing: CGFloat, estimate: CGFloat) -> Int? {
+        let offsets = s.rowOffsets
+        let heights = s.rowHeights
+        let count = offsets.count
+        guard count == heights.count, from >= 0, from < count, through >= from else { return nil }
+        let end = Swift.min(through, count - 1) + 1
+        var y = startY
+        var i = from
+        while i < end {
+            if offsets[i] != y { return i }
+            let h = heights[i]
+            y += (LayoutEngine.measured(h) ? h : estimate) + spacing
+            i += 1
+        }
+        return end < count && offsets[end] != y ? end : nil
+    }
+
     @discardableResult
     private func reflow(_ c: Element, from: Int, startY: CGFloat, through: Int, spacing: CGFloat) -> Bool {
         let heights = c.rowHeights
@@ -1355,24 +1389,22 @@ public final class LayoutEngine {
         let spacing = e.storedStyle.spacing ?? 8
         let width = inner.width.isFinite ? inner.width : CGFloat(n) * 80
         let colW = max(0, (width - spacing * CGFloat(n - 1)) / CGFloat(n))
+        let proposal = CGSize(width: colW, height: .infinity)
         var y: CGFloat = 0
         var row = 0
         while row * n < children.count {
             let slice = children[(row * n)..<min(children.count, row * n + n)]
-            var h: CGFloat = 0
-            var sizes: [CGSize] = []
+            var rowHeight: CGFloat = 0
             for c in slice {
-                let s = size(c, CGSize(width: colW, height: .infinity))
-                sizes.append(s)
-                h = max(h, s.height)
+                rowHeight = max(rowHeight, size(c, proposal).height)
             }
             if place {
                 for (k, c) in slice.enumerated() {
                     let x = CGFloat(k) * (colW + spacing)
-                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: colW, height: c.storedStyle.maxHeight == .infinity ? h : max(sizes[k].height, h)))
+                    self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: colW, height: rowHeight))
                 }
             }
-            y += h + spacing
+            y += rowHeight + spacing
             row += 1
         }
         return CGSize(width: width, height: max(0, y - spacing))

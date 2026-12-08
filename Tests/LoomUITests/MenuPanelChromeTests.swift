@@ -1,5 +1,7 @@
 import AppKit
 import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
 @testable import LoomUI
 
 final class MenuPanelChromeTests: XCTestCase {
@@ -79,6 +81,62 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertEqual(panel.content.frame, panel.bounds)
     }
 
+    func testGlassHostedContentStaysInPanelCoordinatesWhenTheBackdropMoves() throws {
+        try XCTSkipUnless(LoomMenuPanel.supportsGlass)
+        let panel = panel(.glass)
+        let body = NSRect(x: 20, y: 12, width: 150, height: 60)
+        panel.bodyRect = body
+        for backdrop in [NSRect(x: 5, y: 7, width: 180, height: 85), body, nil] {
+            panel.backdropRect = backdrop
+            panel.layoutSubtreeIfNeeded()
+            XCTAssertEqual(panel.content.convert(panel.content.bounds, to: panel), body)
+            let material = try XCTUnwrap(panel.materialView)
+            XCTAssertEqual(material.convert(material.bounds, to: panel), backdrop ?? body)
+        }
+    }
+
+    func testGlassDismissalRestoresThePreviousMainOrTheEligibleKeyWindow() {
+        final class MainWindow: NSWindow {
+            var restorations = 0
+            override func makeMain() { restorations += 1 }
+        }
+        let rect = NSRect(x: 200, y: 200, width: 150, height: 90)
+        let previous = MainWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        let key = MainWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        let modal = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        modal.orderFront(nil)
+        XCTAssertFalse(modal.canBecomeMain)
+        func showMenu() -> LoomMenuWindow {
+            let menu = LoomMenuWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            menu.show(asMain: true, currentMain: previous)
+            return menu
+        }
+        previous.orderFront(nil)
+        key.orderFront(nil)
+        defer {
+            modal.orderOut(nil)
+            previous.orderOut(nil)
+            key.orderOut(nil)
+        }
+        let overModal = showMenu()
+        previous.restorations = 0
+        key.restorations = 0
+        overModal.finishDismissal(active: true, currentMain: overModal, key: modal)
+        XCTAssertFalse(overModal.isVisible)
+        XCTAssertEqual(previous.restorations, 1)
+
+        let replaced = showMenu()
+        replaced.finishDismissal(active: true, currentMain: key, key: key)
+        XCTAssertEqual(previous.restorations, 1)
+        XCTAssertEqual(key.restorations, 0)
+
+        let overClosingWindow = showMenu()
+        previous.orderOut(nil)
+        overClosingWindow.finishDismissal(active: true, currentMain: nil, key: key)
+        XCTAssertFalse(overClosingWindow.isVisible)
+        XCTAssertEqual(key.restorations, 1)
+    }
+
     func testVeilHasNoMaterialView() {
         XCTAssertNil(panel(.veil).materialView)
     }
@@ -92,5 +150,53 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertEqual(sibling.backdrop, .glass)
         XCTAssertTrue(sibling.content.superview === sibling)
         XCTAssertEqual(sibling.content.layer?.masksToBounds, true)
+    }
+
+    func testTopPanelFrameAccountsForSurfaceInset() {
+        let menuFrame = NSRect(x: 100, y: 200, width: 240, height: 300)
+        let visibleMenuMaxX = menuFrame.maxX - LoomMenuSurface.inset
+        let topSize = NSSize(width: 260, height: 70)
+        let frame = LoomMenuPresenter.topPanelFrame(menu: menuFrame, size: topSize, extra: 40)
+        XCTAssertEqual(frame.maxX, visibleMenuMaxX + LoomMenuPresenter.topPanelOverlap)
+        XCTAssertEqual(frame.minY, menuFrame.maxY - LoomMenuPresenter.topPanelDrop - 40)
+        XCTAssertEqual(frame.size, NSSize(width: 260, height: 110))
+    }
+
+    func testTopPanelExtraStripIsNotTopPanelEventAndClearsKeepOpen() throws {
+        let doc = try LoomCompiler.compile("state items = []\nText(\"Row\")")
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        window.contentView = anchor
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let topView = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 60))
+        let entry = LoomMenuEntry(title: "Reply", data: .record(LoomRecord(["title": .string("Reply")])))
+        let presenter = LoomMenuPresenter(entries: [entry], style: .init(backdrop: .veil, dark: false, fill: fill)) { _ in
+            LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        }
+        presenter.topPanel = LoomMenuPresenter.TopPanel(view: topView, size: topView.frame.size, extra: 40)
+        let showEvent = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 200, y: 260), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        presenter.show(event: showEvent, from: anchor)
+        defer { presenter.close() }
+
+        let host = try XCTUnwrap(presenter.topPanelWindow)
+        let topSuperview = try XCTUnwrap(topView.superview)
+        let extraScreenPoint = host.convertPoint(toScreen: topSuperview.convert(NSPoint(x: 130, y: 10), to: nil))
+        let extraPointInHost = host.convertPoint(fromScreen: extraScreenPoint)
+        LoomMenuPresenter.keepOpenOnNextMouseUp(for: topView)
+
+        let dragOffUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: extraPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        _ = presenter.handle(dragOffUp)
+        XCTAssertFalse(presenter.isClosed)
+
+        let topCenterScreen = host.convertPoint(toScreen: topView.convert(NSPoint(x: 130, y: 30), to: nil))
+        let topPointInHost = host.convertPoint(fromScreen: topCenterScreen)
+        let clickOnTopUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: topPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        _ = presenter.handle(clickOnTopUp)
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertTrue(presenter.isClosed)
     }
 }

@@ -28,7 +28,20 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 ### Scene3D
 
 - `Scene3D(camera:, background:, fog: [near, far], fogColor:, shadows: true, paused: false) { … }` is a 3D scene drawn by Metal. The host must link Loom3D (`Loom3D.install()`); without it, or without a Metal device, it is an empty view. It needs a size (`.frame`, or the space its stack gives it).
-  Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
+  Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `GlyphGrass`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
+- Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, filtered over 3 × 3 taps and offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
+  Skinned models also darken the ground at their feet and block point lights as soft capsules (`contactShadows: false` turns that off).
+- Tilt-shift: `tiltShift: [focus, band, blur]` makes the scene look like a miniature. The focus line sits at `focus` (a share of the height from the top, 0…1) and rows within `band` of it (0…0.5 of the height) stay sharp.
+  The blur eases in from the band's edge to a radius of `blur` points (0…24, the Gaussian's standard deviation) at the top and bottom edges; `[0.55, 0.12, 5]` suits a camera looking down at the ground. It's off by default, and `nil` turns it off.
+  The blur is in screen space: it follows the rows, not the depth of what is drawn. It blurs the scene and `.texture` panels, not `.layers` panels, and on an `.ascii(…)` scene it blurs the finished glyph frame, like a lens in front of the screen.
+
+- Several scenes: a view draws up to 4 `Scene3D`s at once (an inventory or a workbench with its own small scene next to a full-screen world). Each has its own camera, renderer, drawables, tilt-shift and nodes; a scene that leaves the tree gives back its drawables at once, and models load once and are shared by every scene.
+  Leave `background:` out (or give it alpha 0) to see the views behind a scene, and use `.ortho(size:)` for an item shown flat. Clicks and hovers go to the topmost scene under the pointer (the later one in the source), so an empty spot of a small scene never picks the world behind it; `g3d` calls by id reach the scene that holds the node.
+  The first scene in the tree is the main one: only it runs `on tick`, `on fixedTick` and `on key`, holds `Panel3D`s and the audio listener; a `.sound` on a node in another scene plays as a 2D sound from its place on screen. Several scenes are drawn only when the document has more than one `Scene3D` or a `Scene3D` inside `for`; a fifth one stays empty.
+
+### Glyph looks
+
+`.ascii(…)` on a `Scene3D` turns the whole frame into character cells; `.material(.glyphs(…))` draws glyphs on the surfaces themselves and `GlyphGrass` scatters glyph cards. Both are on the [glyphs3d](glyphs3d.md) page (`loom docs glyphs3d`).
 
 ### Cameras
 
@@ -38,7 +51,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 ### Mesh
 
 - `Mesh(.box | .sphere | .plane | .cylinder)`: unit primitives (a 1×1×1 box, a sphere and a cylinder of diameter 1, a 1×1 plane facing up), all centred on the origin. `.size([w, h, d])` (or one number) scales the mesh itself;
-  `.position([x, y, z])`, `.rotation([x, y, z])` (degrees, applied x, then y, then z) and `.scale(s or [x, y, z])` make the node's transform, which a `Group { … }` passes on to its children. `.color("#rrggbb")` (also `#rgb`, `#rrggbbaa`, `0xRRGGBB`) or `.material(.lambert(c) | .unlit(c) | .pbr(c, roughness: 0.5, metalness: 0))`.
+  `.position([x, y, z])`, `.rotation([x, y, z])` (degrees, applied x, then y, then z) and `.scale(s or [x, y, z])` make the node's transform, which a `Group { … }` passes on to its children. `.color("#rrggbb")` (also `#rgb`, `#rrggbbaa`, `0xRRGGBB`) or `.material(.lambert(c) | .unlit(c) | .pbr(c, roughness: 0.5, metalness: 0) | .glyphs(c, alphabet:))` (glyph materials: `loom docs glyphs3d`).
   `.castShadow(false)`, `.receiveShadow(false)`, `.visible(false)`.
 
 ### Light
@@ -61,15 +74,52 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
   - Layered blending: `.mix("run", weight: w, joint?: "chest", sync?:, loop?: true)` blends another clip over the playing one (up to 4 layers, applied in order; weight 0…1). Without `joint:` the layer follows the base clip's phase, so `.play("walk").mix("run", weight: speed)` is a locomotion blend;
     with `joint:` it moves only that joint's subtree and runs on its own clock, so `.mix("wave", joint: "chest")` waves while the legs keep walking. `sync:` overrides either default. Joints the layer clip doesn't animate keep the base pose; a changing `weight` costs nothing per frame.
   - Joint attachment: a `Model` may contain child 3D nodes (`Mesh`, `Group`, `Light`, `Model`, `Panel3D`) with `.attach("rightHand")` to follow a joint's animated world transform, or any sibling node may use `.attach(to: "hero", joint: "rightHand")`.
+  - Parts: `.part("crop.tomato.ripe")` draws only that node or joint with its children, in every pass, and pick and hit see only it; an unknown name draws nothing and is logged.
   - Animation events and queries: `on animationEvent(name)` (or `(name, id)` / `(name, id, clip)`) runs when playback crosses a keyframe event; `g3d.play(id, clip, loop?, blend?, speed?)`, `g3d.stop(id)`, `g3d.setSpeed(id, s)`, `g3d.setTime(id, t)`, `g3d.jointPosition(id, joint)`, `g3d.clips(id)` and `g3d.joints(id)` control or inspect models from actions.
+    `g3d.time()` reads the scene clock (rounded to 0.1 ms; it stops while the scene is paused or hidden, so it is not wall time).
+
+- Leaf cards: a glTF primitive with a `_CARD` attribute (VEC2 corner offsets in model units, four vertices sharing the card's centre position) draws each card facing the camera around its centre (and facing the sun in the shadow pass), skinned like any vertex, so crowns stay full from every angle with few triangles. With `.glyphs(…, cutout:)` each card is one glyph-shaped leaf.
+- `.materialColors(["hood": "#111111", "*": ["color": c, "texture": false, "tint": true]])` gives a Model's glTF materials their own colour by name, `"prefix.*"` or `"*"`, in every look; see [glyphs3d](glyphs3d.md#per-material-colour). Plugins need engine 1.9.0.
+- `.meshes(hide: ["wear.*"], show: ["wear.legs.hakama"])` hides a Model's glTF mesh nodes by name (`prefix.*` matches a prefix; `show` wins over `hide`) in drawing, shadows, picking and bounds, while the skeleton, clips and rig keep running once for the whole model: outfits, hats and props on one character. It works with `.part`.
+
+### Character animation
+
+On a skinned `Model`, after its clips and before skinning, in the normal and ASCII renderers:
+```loom
+state x = 0.0
+Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
+    Model("farmer.glb").position([x, 0, 0]).play("idle")
+        .locomotion(walk: "walk", run: "jog", idle: "idle", speeds: [1.2, 2.8], face: true)
+        .footIK(["foot_L", "foot_R"]).lookAt(target: "dog", joints: ["head", "neck", "spine_3"])
+        .springBones(["scarf_1", "scarf_2", "scarf_3"], wind: [1, 0, 0.4]).mix("blink", additive: true).id("farmer")
+}
+```
+- `.footIK(feet, weight:, maxStep: 0.45, align: true, tilt: 35, events: true)`: each foot (parent shin, grandparent thigh) lands on the Terrain, Mesh or Voxels under it (static, at least 0.25 wide), the hips follow the lower foot within `maxStep`, feet tilt to the slope, and a foot touching down sends `footstep` (third value: the foot) to `on animationEvent`.
+  `dust: "#c9b48a"` also kicks up a small puff of glyphs at each footstep, drawn by the engine with no document work.
+- `.lookAt(target: [x, y, z] | "id", joints: ["head", "neck"], eyes:, weight:, limits: [70, 40], smoothing: 0.15)`: the listed joints share the turn, head first; yaw and pitch stop at `limits` (degrees) and a target far behind fades out.
+- `.springBones(chain, stiffness: 0.6, damping: 0.2, gravity: 0.6, wind: [x, y, z] | true)`: the chain lags behind motion and sways; `true` takes the scene's `.wind` fields. Up to 8 chains of 12 joints per model, fixed 120 Hz steps.
+- `.locomotion(walk:, run:, idle:, speeds: [walk, run], lean: 1, face: false, turn: 10, blend: 0.25)`: the node's real speed picks idle or walk and blends run in phase; `speeds` are the speeds the clips were made for, so planted feet don't slide. The body leans into turns; `face: true` turns it to its motion. A playing clip other than these wins.
+- `.mix(clip, additive: true)` adds the clip's motion relative to its first frame on its own clock.
 
 ### Motion, handlers and queries
 
+- `.sway(wind: true, push: ["farmer"], radius: 1.2, stiffness: 6, damping: 0.6, amount: 1, kick: value)` tilts a node (and its children) around its origin on a spring with a slight squash: it leans with the scene's wind (gusts travel across a field as a wave), bends away from the nodes in `push` within `radius` and springs back with overshoot,
+  and shakes once whenever `kick` changes (a counter for harvests or watering).
+  It runs in the engine with no document work, deterministically, for up to 2048 nodes a scene, skipping nodes outside the view; the clock runs only while something sways. 2000 swaying nodes cost about 0.11 ms of CPU a frame.
+
 - Motion: state drives every value, so a node moves when its state changes, and `.animation(seconds)` on it tweens position, rotation and scale to the new value (eased in and out) instead of jumping.
+  `.animation(duration:, curve: "linear")`, the named curves, `cubicBezier` and springs time it like in 2D. A new value mid-tween starts from where the node is; a linear leg that arrives as the last one ended continues at the same speed.
   `.move([vx, vy, vz], wrap: [lo, hi])` moves a node at a constant velocity on the scene clock, wrapping each moving axis into `[lo, hi]`, with no work in the document: its position at scene time `t` is `position + velocity · t`. `.spin([x, y, z])` turns it in degrees per second.
 - Handlers: `on tick(dt)` runs every frame while the scene is visible (at most 30 times per second in untrusted documents and 60 in user documents; `dt` in seconds); `on key(code, down)` as in Physics (`"left"`, `"right"`, `"up"`, `"down"`, `"space"`, letters; with one parameter only key downs);
-  `on tap3d(id, x, y, z)` for a click on a node (the id of the node or of its nearest ancestor with one, and the world point) or on the ground plane `y = 0` (`id` `""`). A click in the scene focuses it for keys.
+  `on tap3d(id, x, y, z)` for a click on a node (its id or its nearest ancestor's, and the world point) or on the ground `y = 0` (`id` `""`). It runs on release, when the pointer moved at most 4 points; a longer drag goes to the scene's `.onDrag` and never taps, and control or right clicks don't tap. Clicks on interactive views above the scene go to them. A click focuses the scene for keys.
+  `on hover3d(id, x, y, z)` runs only when the node under the pointer changes (`""` off nodes, over views or on exit); `.hoverable(false)` skips a node.
+  It holds while a button is down or a drag, pinch or rotate is on, and while `.hoverPaused(true)` is on the scene (for a document's own camera glide), then rechecks.
+  Only interactive content in a `Panel3D` (a button, a toggle, an `onTap`) takes the pointer from the scene; plain labels and decals let hover and taps through, and `.hoverable(false)` on a `Panel3D` lets everything through.
+- Cadence: a scene whose only motion is ambient (sway, live glyphs, water, particles, `.move`, clips, tweens) renders at 60 Hz; pointer, keys, a camera the document moves, a follow camera catching up, physics, NavGrid walks and `on tick` bring back the display's full rate for 1.5 s after the last input.
+- Time: live glyphs, water, particles, sway and cloud shadows stay continuous over sessions of days (no jump when the shader clock wraps), and `gust:` or `.wind` changes ease in over about 2 s instead of re-rolling every glyph at once.
+- Memory: a scene hidden for 3 s gives back its drawables and shadow map (the next frame takes about 10 ms to restore them); model vertices, indices and texels live only on the GPU once uploaded; models leave memory 10 s after the last scene showing them closes and rebuild from their payload in a few ms.
 - Queries (`import g3d`, pure, for actions): `g3d.position(id)` is the world position at this frame; `g3d.hit(id, tag, margin?)` is the id of the first node with `.tag(tag)` whose world box overlaps the box of `id` (shrunk by `margin` in x and z, so a raft under a standing node still counts); `g3d.pick(x, y)` is the node under a point of the scene; `g3d.time()` is the scene clock.
+  Walking routes around a layout that changes at runtime: `NavGrid` with `g3d.path`, `g3d.reachable` and `g3d.nearestFree` (`loom docs game NavGrid`).
 
 ### Panel3D
 
@@ -122,7 +172,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
 - Physics limits by trust (untrusted / user / app): 200 / 1000 / 16000 bodies and 100 / 1000 / 8000 joints; hulls of 32 / 64 points; sizes, densities (0.001…1000), friction (0…10), restitution (0…1; 1.5 for user and app documents) and speeds are clamped, and non-finite values are ignored.
   A world whose steps take longer than its budget (2 / 4 / 8 ms) 60 times in a row is paused, as is a scene over its frame budget.
 - Cost: nodes with the same mesh and material are one instanced draw; nodes outside the camera are culled; the scene draws only while it is visible and something moves, tweens, follows or ticks, and once after each change otherwise. Limits by trust (untrusted / user / app): 500 / 5000 / 20000 nodes, 100k / 1M / 4M triangles and 24 / 96 / 256 MB of drawables.
-  A scene over its frame budget (4 / 8 / 12 ms) for 30 frames in a row is paused.
+  A scene over its frame budget (4 / 8 / 12 ms, 16 × in Debug builds) for 30 frames in a row is paused; a paused scene still places `Panel3D` views that appear or change, so they never sit flat at the scene's origin.
 
 ### Terrain
 
@@ -158,9 +208,9 @@ A terrain has collision when it carries `.body3d()` or `.body3d(.static)`; both 
 In a handler, `g3d.height(x, z, id)` returns the world surface elevation and `g3d.normal(x, z, id)` its geometric unit normal. Without an id they query the first admitted terrain. Both return `nil` outside it. `g3d.sculpt(id, x, z, radius, amount)` raises or lowers samples under a circular brush with smooth falloff.
 The scene keeps edits across position or material changes and clears them when the arguments inside `Terrain(...)` change.
 
-- On large procedural or authored grids the scene prepares the heights in the background before its first simulation tick. Surface queries return `nil` while those heights are pending. Once the terrain is ready its whole collider is active, even where visual chunks are still loading.
+- Large grids prepare their heights in the background before the first tick; surface queries return `nil` until then. A ready terrain's whole collider is active, even where chunks still load.
 - Queries and collision see a sculpt immediately; the affected visual chunks redraw over the following frames.
 - `tap3d` delivers the surface point. `g3d.pick(x, y)` returns the hit id, and `g3d.pick(x, y, true)` a record with `id`, `x`, `y` and `z`.
 
-Limits: untrusted, user and app documents allow up to 128, 256 and 512 cells per axis, with one extra grid sample per axis. The combined terrain cell budget per scene is the square of that side limit. Spacing and step are 0.01…100, elevations −1024…1024, amplitude 0…1024, noise scale 0.01…65536, the seed a signed 32-bit integer, octaves 1…8, and there are up to 16 colour stops.
+Limits: 128, 256 or 512 cells per axis (untrusted, user, app) plus one sample, and that side squared per scene. Spacing and step 0.01…100, elevations −1024…1024, amplitude 0…1024, noise scale 0.01…65536, a signed 32-bit seed, octaves 1…8, up to 16 colour stops.
 The compiler checks literal inputs; runtime values use the same bounds and finite defaults. Visible chunk triangles count against the scene's triangle budget.

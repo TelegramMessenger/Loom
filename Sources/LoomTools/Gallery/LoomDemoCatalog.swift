@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import ImageIO
 import LoomAssetClient
@@ -42,6 +43,8 @@ public final class LoomDemoCatalog {
         let pages: [Page]
     }
 
+    private static let revisionFile = ".catalog-revision-v1"
+    private static let revisionLength = 40
     private static let manifests = ["engine-manifest.json", "telegram-manifest.json"]
     private static let maximumManifestSize = 64 * 1024
     private static let maximumPages = 512
@@ -53,6 +56,7 @@ public final class LoomDemoCatalog {
 
     private let root: URL
     private let base: URL
+    private let revisionEndpoint: URL?
     private let session: URLSession
     private let queue = DispatchQueue(label: "LoomDemoCatalog", qos: .utility)
     private let lock = NSLock()
@@ -61,10 +65,17 @@ public final class LoomDemoCatalog {
     private var progressHandlers: [(Int, Int) -> Void] = []
     private var cancelled = false
 
-    public init(root: URL? = nil, base: URL? = nil, session: URLSession = .shared) {
-        self.root = root ?? LoomDemoCatalog.defaultRoot
-        self.base = base ?? URL(string: "https://raw.githubusercontent.com/\(LoomDemoCatalog.repository)/\(LoomDemoCatalog.branch)/")!
+    public convenience init(root: URL? = nil, base: URL? = nil, session: URLSession = .shared) {
+        let defaultBase = URL(string: "https://raw.githubusercontent.com/\(Self.repository)/\(Self.branch)/")!
+        let revisionEndpoint = base == nil ? URL(string: "https://api.github.com/repos/\(Self.repository)/commits/\(Self.branch)") : nil
+        self.init(root: root, base: base ?? defaultBase, session: session, revisionEndpoint: revisionEndpoint)
+    }
+
+    init(root: URL?, base: URL, session: URLSession, revisionEndpoint: URL?) {
+        self.root = root ?? Self.defaultRoot
+        self.base = base
         self.session = session
+        self.revisionEndpoint = revisionEndpoint
     }
 
     private static var defaultRoot: URL {
@@ -128,16 +139,66 @@ public final class LoomDemoCatalog {
     }
 
     private func download() -> Bool {
+        guard !isCancelled else { return false }
+        let target = root.appendingPathComponent("current", isDirectory: true)
+        let revision = remoteRevision()
+        if let revision, canReuse(target, revision: revision) {
+            return !isCancelled
+        }
+        guard !isCancelled else { return false }
+        let source = revision.map { base.deletingLastPathComponent().appendingPathComponent($0, isDirectory: true) } ?? base
         let staging = root.appendingPathComponent("staging-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
+        var inventory = Data(revision?.utf8 ?? "".utf8)
+        let complete = transferFiles(progress: report, fetch: { fetch($0, from: source, limit: $1) }) { path, data in
+            if #available(macOS 10.15, *), revision != nil {
+                inventory.append(contentsOf: SHA256.hash(data: data))
+            }
+            return store(data, at: path, in: staging)
+        }
+        guard complete, !isCancelled else { return false }
+        if revision != nil {
+            try? inventory.write(to: staging.appendingPathComponent(Self.revisionFile), options: .atomic)
+        }
+        return install(staging, at: target)
+    }
+
+    private func remoteRevision() -> String? {
+        guard #available(macOS 10.15, *), let revisionEndpoint,
+              let data = fetch(revisionEndpoint, limit: Self.revisionLength, accept: "application/vnd.github.sha"),
+              data.count == Self.revisionLength,
+              data.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func canReuse(_ target: URL, revision: String) -> Bool {
+        guard #available(macOS 10.15, *) else { return false }
+        let digestLength = SHA256.Digest.byteCount
+        let limit = Self.revisionLength + (Self.manifests.count + Self.maximumFiles) * digestLength
+        guard let inventory = Self.bytes(target, Self.revisionFile, limit: limit),
+              inventory.starts(with: revision.utf8) else { return false }
+        var digests = inventory.dropFirst(Self.revisionLength)
+        let matches = transferFiles(fetch: { Self.bytes(target, $0, limit: $1) }) { _, data in
+            guard SHA256.hash(data: data).elementsEqual(digests.prefix(digestLength)) else { return false }
+            digests = digests.dropFirst(digestLength)
+            return true
+        }
+        return matches && digests.isEmpty
+    }
+
+    private func transferFiles(
+        progress: ((Int, Int) -> Void)? = nil,
+        fetch: (String, Int) -> Data?,
+        receive: (String, Data) -> Bool
+    ) -> Bool {
         var files: Set<String> = []
         var total = 0
-        for name in LoomDemoCatalog.manifests {
-            guard let data = fetch(name, limit: LoomDemoCatalog.maximumManifestSize), let manifest = try? LoomDemoCatalog.manifest(data) else {
+        for name in Self.manifests {
+            guard !isCancelled, let data = fetch(name, Self.maximumManifestSize), let manifest = try? Self.manifest(data) else {
                 return false
             }
             total += data.count
-            guard store(data, at: name, in: staging) else { return false }
+            guard receive(name, data) else { return false }
             for page in manifest.pages {
                 files.insert(page.path)
                 let folder = (page.path as NSString).deletingLastPathComponent
@@ -149,16 +210,21 @@ public final class LoomDemoCatalog {
                 }
             }
         }
-        guard files.count <= LoomDemoCatalog.maximumFiles, files.allSatisfy(LoomDemoCatalog.isSafe) else { return false }
+        guard files.count <= Self.maximumFiles, files.allSatisfy(Self.isSafe) else { return false }
         let ordered = files.sorted()
-        report(0, ordered.count)
+        progress?(0, ordered.count)
         for (index, path) in ordered.enumerated() {
-            guard !isCancelled, let data = fetch(path, limit: LoomDemoCatalog.maximumFileSize) else { return false }
+            guard !isCancelled, let data = fetch(path, Self.maximumFileSize),
+                  !data.isEmpty, data.count <= Self.maximumFileSize else { return false }
             total += data.count
-            guard total <= LoomDemoCatalog.maximumTotalSize, store(data, at: path, in: staging) else { return false }
-            report(index + 1, ordered.count)
+            guard total <= Self.maximumTotalSize, receive(path, data) else { return false }
+            progress?(index + 1, ordered.count)
         }
-        let target = root.appendingPathComponent("current", isDirectory: true)
+        return true
+    }
+
+    private func install(_ staging: URL, at target: URL) -> Bool {
+        guard !isCancelled else { return false }
         let previous = root.appendingPathComponent("previous-\(UUID().uuidString)", isDirectory: true)
         let manager = FileManager.default
         if manager.fileExists(atPath: target.path) {
@@ -188,13 +254,18 @@ public final class LoomDemoCatalog {
         }
     }
 
-    private func fetch(_ path: String, limit: Int) -> Data? {
+    private func fetch(_ path: String, from base: URL, limit: Int) -> Data? {
         guard LoomDemoCatalog.isSafe(path), let url = URL(string: path, relativeTo: base)?.absoluteURL,
               url.scheme == base.scheme, url.host == base.host, url.path.hasPrefix(base.path) else { return nil }
+        return fetch(url, limit: limit)
+    }
+
+    private func fetch(_ url: URL, limit: Int, accept: String? = nil) -> Data? {
         let semaphore = DispatchSemaphore(value: 0)
         var result: Data?
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = "GET"
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         session.downloadTask(with: request) { file, response, _ in
             defer { semaphore.signal() }
             guard let file, (response as? HTTPURLResponse)?.statusCode == 200,

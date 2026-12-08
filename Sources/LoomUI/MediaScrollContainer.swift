@@ -172,11 +172,30 @@ final class LoomMediaScrollContainer: LoomPlatformView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var visibleMask: CALayer?
+
     func place(frame: CGRect, content: CALayer) {
         if self.frame != frame { self.frame = frame }
         document.follow(content)
         document.raised?.fit(document.bounds)
         document.attachmentRaised?.fit(document.bounds)
+    }
+
+    func clip(toVisible visible: CGRect?) {
+        guard let layer = backingLayer else { return }
+        guard let visible, !visible.contains(layer.bounds) else {
+            if layer.mask != nil { layer.mask = nil }
+            visibleMask = nil
+            return
+        }
+        let mask = visibleMask ?? CALayer()
+        visibleMask = mask
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.backgroundColor = CGColor(gray: 0, alpha: 1)
+        mask.frame = visible.isNull ? .zero : visible
+        if layer.mask !== mask { layer.mask = mask }
+        CATransaction.commit()
     }
 }
 
@@ -198,6 +217,7 @@ extension LoomView {
                     placed.insert(id)
                     container.place(frame: mediaContainerFrame(x), content: s.content)
                     applyContainerScale(container, scroll: x)
+                    clipMediaContainer(container, scroll: s)
                 }
                 return (container, s.content)
             }
@@ -208,6 +228,20 @@ extension LoomView {
 }
 
 extension LoomView {
+    func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
+        guard let space = container.backingLayer else { return }
+        var visible: CGRect?
+        var ancestor = scroll.superlayer
+        while let layer = ancestor, layer !== renderer.root.superlayer {
+            if layer.masksToBounds {
+                let rect = layer.convert(layer.bounds, to: space)
+                visible = visible.map { $0.intersection(rect) } ?? rect
+            }
+            ancestor = layer.superlayer
+        }
+        container.clip(toVisible: visible)
+    }
+
     func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
         let id = ObjectIdentifier(x)
         let container: LoomMediaScrollContainer

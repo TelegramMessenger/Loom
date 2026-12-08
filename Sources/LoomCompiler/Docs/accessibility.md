@@ -50,7 +50,8 @@ An app-trusted element can set `unclippedFrame: true` (`accessibilityUnclippedFr
 `ignoresInvertColors()` (or `ignoresInvertColors(cond)`): marks an element as exempt from system smart colour inversion. Defaults to `false`.
 
 - **UIKit.** Hosted native views receive `accessibilityIgnoresInvertColors = true` (restored when cleared). Rendered visible Loom elements mount a non-interactive, non-accessibility exemption subview in the element's z-plane, clipped to the nearest scroll ancestor.
-- **Layer mirroring.** While Smart Invert is active, the exemption mirrors the element's layer and its static `CALayer` / `CAShapeLayer` sublayers. In the base plane with Smart Invert on, the exemption mirror is a subview above Loom's content layer, so it sits above later sibling Loom content overlapping the exempt element. Core Animation keyframes/springs and custom shader layers are not replayed in the mirror; use a hosted native view for animated exempt media.
+- **Layer mirroring.** While Smart Invert is active, the exemption mirrors the element's layer and its static `CALayer` / `CAShapeLayer` sublayers. In the base plane with Smart Invert on, the exemption mirror is a subview above Loom's content layer, so it sits above later sibling Loom content overlapping the exempt element.
+  Core Animation keyframes/springs and custom shader layers are not replayed in the mirror; use a hosted native view for animated exempt media.
 - **Other backends.** On AppKit the modifier compiles and still gives the element its own layer (`Style.needsLayer`), but has no colour-inversion effect.
 
 ## VoiceOver for rows

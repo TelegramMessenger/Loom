@@ -44,6 +44,37 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertFalse(result.message.contains("a.screen.mock.json:"))
     }
 
+    func testCheckReportsUnknownCommandsAndMisplacedFixtureSelection() throws {
+        let folder = try workspace()
+        try write("screen.loom", "Text(\"Ready\")", to: folder)
+        try write("screen.test.loom", """
+        test "typo" {
+            exepct(true)
+        }
+        test "late selection" {
+            expect(true)
+            fixture("default")
+        }
+        """, to: folder)
+
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        let report = cli.run(["check", "screen.loom"])
+        XCTAssertFalse(report.ok)
+        XCTAssertEqual(report.payload["checked"] as? Int, 1)
+        let issues = try XCTUnwrap(report.payload["issues"] as? [[String: Any]])
+        XCTAssertEqual(issues.compactMap { $0["line"] as? Int }, [2, 6])
+        XCTAssertTrue(issues.allSatisfy { ($0["file"] as? String)?.hasSuffix("/screen.test.loom") == true })
+        XCTAssertTrue((issues.first?["message"] as? String)?.hasPrefix("unknown test command exepct") == true)
+        XCTAssertEqual(issues.last?["message"] as? String, "fixture must be the first step of a test")
+
+        try write("screen.test.loom", """
+        test "alias" { fixture("default"); expect(true) }
+        test "canonical" { scenario("default"); expect(true) }
+        """, to: folder)
+        XCTAssertTrue(cli.run(["check", "screen.loom"]).ok)
+        XCTAssertTrue(cli.run(["test", "screen.loom"]).ok)
+    }
+
     func testCheckReportsOnlyLiteralLocalizationReferencesInSourceOrder() throws {
         let folder = try workspace()
         try write("values.plist", "<plist version=\"1.0\"><dict><key>Known</key><string>Known value</string></dict></plist>", to: folder)
@@ -83,6 +114,43 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(result.line, 4)
         XCTAssertEqual(result.name, "a.screen.test.loom did not run, the screen does not compile")
         XCTAssertEqual(result.error?.hasPrefix("unknown function Double. Numbers need no casts"), true)
+    }
+
+    func testDeveloperCommandsAcceptSeveralExplicitLibraryManifests() throws {
+        let folder = try workspace()
+        try write("host.json", """
+        {"name": "host", "summary": "Host actions", "functions": [
+          {"name": "host.send", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Send"}
+        ]}
+        """, to: folder)
+        try write("stats.json", """
+        {"name": "stats", "summary": "Test metrics", "functions": [
+          {"name": "stats.record", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Record"}
+        ]}
+        """, to: folder)
+        try write("screen.loom", """
+        import host
+        import stats
+        Button("Send") { host.send(); stats.record() }.id("send")
+        """, to: folder)
+        try write("screen.test.loom", """
+        test "sends and records" { tap("send"); expectCall("host.send"); expectCall("stats.record") }
+        """, to: folder)
+
+        let command = LoomDeveloperCommand(currentDirectory: folder)
+        let options = ["--library", "host.json", "--library", "stats.json", "--trust", "untrusted"]
+        let checked = command.run(["check", "screen.loom"] + options)
+        XCTAssertTrue(checked.ok, checked.message)
+        let tested = command.run(["test", "screen.loom"] + options)
+        XCTAssertTrue(tested.ok, tested.message)
+        XCTAssertEqual(tested.payload["passed"] as? Int, 1)
+
+        let missing = command.run(["check", "screen.loom"] + options + ["--library"])
+        XCTAssertFalse(missing.ok)
+        XCTAssertEqual(missing.message, "--library requires one value")
+        let duplicate = command.run(["check", "screen.loom"] + options + ["--trust", "app"])
+        XCTAssertFalse(duplicate.ok)
+        XCTAssertEqual(duplicate.message, "--trust requires one value")
     }
 
     func testDocsPreludeWithoutAHostProfileExplainsAndSucceeds() throws {

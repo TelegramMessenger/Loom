@@ -1,0 +1,120 @@
+import Foundation
+import XCTest
+@testable import LoomCompiler
+import LoomCore
+
+final class FileModuleCacheTests: XCTestCase {
+    func testCacheUsesExactUTF8Bytes() throws {
+        let cache = ModuleParseCache()
+        let nfcThenNfd = #"func caption() = "Café/Café""#
+        let nfdThenNfc = #"func caption() = "Café/Café""#
+        XCTAssertEqual(nfcThenNfd, nfdThenNfc)
+        XCTAssertEqual(nfcThenNfd.utf8.count, nfdThenNfc.utf8.count)
+        XCTAssertNotEqual(Array(nfcThenNfd.utf8), Array(nfdThenNfc.utf8))
+
+        var parsed: [[UInt8]] = []
+        func load(_ source: String) throws {
+            _ = try cache.parse(LoomModuleSource(id: "caption", text: source)) { text in
+                parsed.append(Array(text.utf8))
+                return try FileAST.parseModule(text)
+            }
+        }
+
+        try load(nfcThenNfd)
+        try load(nfcThenNfd)
+        try load(nfdThenNfc)
+        try load(nfdThenNfc)
+        XCTAssertEqual(parsed, [nfcThenNfd, nfdThenNfc].map { Array($0.utf8) })
+    }
+
+    func testCacheEvictsAtEntryAndByteLimitsAndSkipsOversizedSources() throws {
+        func loads(for inputs: [LoomModuleSource]) throws -> [String] {
+            let cache = ModuleParseCache()
+            var parsed: [String] = []
+            for input in inputs {
+                _ = try cache.parse(input) { text in
+                    parsed.append(input.id)
+                    return try FileAST.parseModule(text)
+                }
+            }
+            return parsed
+        }
+
+        let short = (0...16).map { LoomModuleSource(id: "short-\($0)", text: "func caption() = 0") }
+        XCTAssertEqual(try loads(for: Array(short.prefix(16)) + [short[0], short[16], short[0], short[1]]),
+                       short.map(\.id) + [short[1].id])
+
+        let filler = "//" + String(repeating: " ", count: 110 * 1024) + "\nfunc caption() = 0"
+        let long = (0...4).map { LoomModuleSource(id: "long-\($0)", text: filler) }
+        XCTAssertEqual(try loads(for: long + [long[1], long[0]]), long.map(\.id) + [long[0].id])
+
+        let tooLarge = LoomModuleSource(id: "oversized", text: filler + "\n//" + String(repeating: " ", count: 32 * 1024))
+        XCTAssertEqual(try loads(for: [short[0], tooLarge, tooLarge, short[0]]),
+                       [short[0].id, tooLarge.id, tooLarge.id])
+    }
+
+    func testWarmFileImportsStillResolveValidateAndRelink() throws {
+        let source = #"""
+        import ui from "./ui.loom"
+        ui.Badge()
+        """#
+        let cache = ModuleParseCache()
+        let prelude = LoomCompiler.PreludeCache()
+        var requested: [String] = []
+        var leaf = "caption"
+        var caption = "Opening"
+        var rejection: String?
+        let resolve: LoomModuleResolver = { path, importer in
+            requested.append((importer ?? "unknown") + ":" + path)
+            if path == "./ui.loom" {
+                return LoomModuleSource(id: "ui", text: """
+                import local from "./\(leaf).loom"
+                component Badge() { Text(local.caption()).id("output") }
+                """)
+            }
+            if let rejection { throw CompileError(message: rejection, line: 1, column: 1) }
+            return LoomModuleSource(id: leaf, text: "func caption() = \"\(caption)\"")
+        }
+        func compile(_ cache: ModuleParseCache?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+            try LoomCompiler.compileWithSourceMap(source, prelude: nil, preludeCache: prelude, libraries: nil, trust: .app,
+                                                  modules: resolve, sourceID: "screen", moduleParseCache: cache, warnings: nil)
+        }
+        func verify(_ expected: String, leaf: String) throws {
+            requested = []
+            let warm = try compile(cache)
+            XCTAssertEqual(requested, ["screen:./ui.loom", "ui:./\(leaf).loom"])
+            let fresh = try compile(nil)
+            XCTAssertEqual(warm.document.encoded(), fresh.document.encoded())
+            XCTAssertEqual(warm.sourceMap, fresh.sourceMap)
+            XCTAssertFalse(warm.sourceMap.isEmpty)
+            func output(_ element: Element) -> Element? {
+                if element.style.id == "output" { return element }
+                return element.children.lazy.compactMap(output).first
+            }
+            let runtime = LoomRuntime(document: warm.document)
+            let element = try XCTUnwrap(output(runtime.root))
+            XCTAssertEqual(Array(element.style.text.utf8), Array(expected.utf8))
+        }
+
+        try verify("Opening", leaf: "caption")
+        try verify("Opening", leaf: "caption")
+        caption = "Changed"
+        try verify("Changed", leaf: "caption")
+        leaf = "other"
+        try verify("Changed", leaf: "other")
+        rejection = "module validation denied this request"
+        func errorDescription(_ cache: ModuleParseCache?) -> String? {
+            do {
+                _ = try compile(cache)
+                return nil
+            } catch {
+                return String(describing: error)
+            }
+        }
+        let failure = errorDescription(cache)
+        XCTAssertEqual(failure, errorDescription(nil))
+        XCTAssertTrue(failure?.contains("module validation denied this request") == true)
+        rejection = nil
+        try verify("Changed", leaf: "other")
+    }
+}

@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 public enum LoomBuiltinModules {
-    public static let names = ["loom:vec3", "loom:vec2", "loom:flight", "loom:wind", "loom:chase", "loom:steer"]
+    public static let names = ["loom:vec3", "loom:vec2", "loom:flight", "loom:wind", "loom:chase", "loom:steer", "loom:weather"]
     private struct Entry {
         let text: String
         var parsed: FileAST? = nil

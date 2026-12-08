@@ -30,6 +30,66 @@ final class VectorTests: XCTestCase {
 
     static let icon = ##"<svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="#ff0000"/></svg>"##
 
+    func testDocumentRefreshReusesPreparedPathsOnlyForAnUnchangedDrawing() throws {
+        let red = ##"<svg viewBox="0 0 24 24"><rect width="24" height="24" fill="#ff0000"/></svg>"##
+        let blue = red.replacingOccurrences(of: "#ff0000", with: "#0000ff")
+        func source(_ label: String, _ swatch: String) -> String {
+            """
+            VStack {
+                Text("\(label)")
+                Svg(\"\"\"\(Self.icon)\"\"\").frame(width: 48).id("icon")
+                Svg(\"\"\"\(swatch)\"\"\").frame(width: 48).rasterize(true).id("swatch")
+            }
+            """
+        }
+        let (view, window) = try render(source("Before", red))
+        defer { window.orderOut(nil) }
+        let previous = view.runtime.document.vectors
+        let preparedIcon = try XCTUnwrap(previous[0].renderCache)
+        let preparedSwatch = try XCTUnwrap(previous[1].renderCache)
+        let originalBitmap = try XCTUnwrap(try host(view, id: "swatch").contents as! CGImage?)
+        XCTAssertEqual(pixel(originalBitmap, originalBitmap.width / 2, originalBitmap.height / 2), [255, 0, 0, 255])
+
+        let serialized = try LoomCompiler.compile(source("Edited", blue)).encoded()
+        let next = try Document(data: serialized)
+        XCTAssertFalse(previous[0] === next.vectors[0])
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: next)
+        view.updateNow()
+
+        XCTAssertTrue(next.vectors[0].renderCache === preparedIcon)
+        XCTAssertNotNil(next.vectors[1].renderCache)
+        XCTAssertFalse(next.vectors[1].renderCache === preparedSwatch)
+        let bitmap = try XCTUnwrap(try host(view, id: "swatch").contents as! CGImage?)
+        XCTAssertEqual(pixel(bitmap, bitmap.width / 2, bitmap.height / 2), [0, 0, 255, 255])
+    }
+
+    func testSvgPercentageFramePreservesTheAspectOnItsUnspecifiedAxis() throws {
+        let svg = ##"<svg width="40" height="20"><rect width="40" height="20" fill="#ff0000"/></svg>"##
+        let drawing = "Svg(\"\"\"\(svg)\"\"\")"
+        let (view, window) = try render("""
+        VStack(spacing: 0) {
+            ZStack { \(drawing).frame(width: 50%).id("width") }.frame(width: 200, height: 80)
+            ZStack { \(drawing).frame(height: 50%).id("height") }.frame(width: 200, height: 80)
+            ZStack { \(drawing).frame(width: 50%, height: 50%).id("both") }.frame(width: 200, height: 80)
+        }
+        """, size: CGSize(width: 200, height: 240))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        for (id, expectedSize) in [("width", CGSize(width: 100, height: 50)),
+                                   ("height", CGSize(width: 80, height: 40)),
+                                   ("both", CGSize(width: 100, height: 40))] {
+            let element = try XCTUnwrap(view.element(id: id))
+            XCTAssertEqual(element.frame.size, expectedSize, id)
+            let layer = try host(view, id: id)
+            XCTAssertEqual(layer.bounds.size, expectedSize, id)
+            let shape = try XCTUnwrap(layer.sublayers?.first as? CAShapeLayer)
+            let ink = try XCTUnwrap(shape.path).boundingBoxOfPath
+            XCTAssertEqual(ink.width, min(expectedSize.width, expectedSize.height * 2), accuracy: 0.01, id)
+            XCTAssertEqual(ink.height, expectedSize.height, accuracy: 0.01, id)
+        }
+    }
+
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
         let h = try host(view, id: "icon")

@@ -20,11 +20,11 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 
 ## Window layout
 
-- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls.
+- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls. Clicks and Inspect follow the zoomed preview coordinates.
 - **Open tabs bar:** Loom-rendered tab strip at the top of the workspace (`⌘W` closes the active tab and immediately releases its `LoomEditorView`, `LoomView` and `LoomRuntime`).
 - **Collapsible bottom panel (`⌘J`):** unified Loom tab bar for **State**, **Events**, **Tree**, **Journal**, **Profile**, **Bytecode**, **Tests**, **Diagnostics**, **Tools** (Demo extras) and **Plugin** when the host gives the editor a panel (`setPluginPanel(_:)`).
 - **Assistant (`⌘K`):** hands the current selection or element to the host's assistant (`LoomEditorView.openAssistant`, `openAssistantWithContext`, or an editor's `onInvokeAssistant`); the editor has no assistant of its own. The button's tooltip is the host profile's `tooling.assistantTooltip`.
-- **Persistence & focus mode:** split ratios, sidebar/panel collapse state, selected bottom tab, minimap visibility, preview preset and zoom persist via `LoomEditorLayoutStore` (`UserDefaults`). **Focus mode (`⌘⇧F`)** hides the sidebar, tabs, bottom panel and Library Browser, restoring them on exit.
+- **Persistence & focus mode:** split ratios, sidebar/panel collapse state, selected bottom tab, minimap visibility, preview preset and zoom persist via `LoomEditorLayoutStore` (`UserDefaults`). **Focus mode (`⌘⇧F`)** hides the sidebar, tabs, bottom panel and Library Browser, restoring them on exit. Focus mode uses temporary pane visibility and keeps the saved layout for the next window. In the browser, the sidebar follows the Focus mode of the displayed tab.
 - **Unified toolbar & status bar:** Loom-rendered chrome (`EditorChromeDocuments.swift`) with **Run**, **Test**, **Build**, **Export** and **Install / Apply** buttons with live state pills (`idle`, `running`, `passed`, `failed`, `disabled`), plus a 26 pt status bar showing clickable errors/warnings count, compile & render times, node/layer counts, bytecode size, active signature, cursor `Ln, Col`, current file and trust badge.
 
 ### Keyboard shortcuts
@@ -32,12 +32,12 @@ let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.b
 | Shortcut | Action |
 |---|---|
 | `⌘P` | Quick Open (pages, plugins, projects) |
-| `⌘⇧P` | Command Palette (actions, panels, presets, themes) |
+| `⌘⇧P` | Command Palette (actions, panels, presets, themes). The arrow keys update the selection and keep it in view, including when wrapping between the first and last results. The list is rebuilt when the query changes. |
 | `⌘B` | Toggle workspace sidebar |
 | `⌘J` | Toggle bottom tools panel |
 | `⌘R` | Run tests |
 | `⌘K` | Open the host's assistant |
-| `⌘/` | Toggle line comment |
+| `⌘/` | Toggle line comments on selected nonblank lines, preserving their line endings |
 | `⌘⇧F` | Toggle focus mode |
 | `⌘⇧L` | Toggle Library Browser |
 | `⌘+` / `⌘-` / `⌘0` | Preview zoom in / out / 100% |
@@ -56,9 +56,9 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 
 ## Code
 
-- **Typography & syntax theme.** SF Mono 12.5 pt (19 pt line height) with Day and Night palettes, current-line highlight, accent gutter bar, bounded bracket matching (`() [] {}`), and an optional debounced code minimap with diagnostic ticks and viewport scrubbing. In host editors using `LoomCodeEditorView.changedLines`, deleting trailing lines marks the last surviving line.
-- **Diagnostics & inline previews.** Wavy error/warning squiggles, clickable gutter dots, inline diagnostic pills, hover cards for diagnostics and docs, inline color swatches next to theme color tokens (`.accent`, `.card`, …) and `#RRGGBB` literals, and inline image/SF Symbol thumbnails next to `Image("…")` / `RowIcon(name: "…")`. Click the status-bar badge or gutter dot to jump to the diagnostic, or apply available quick fixes in the Diagnostics tab.
-- The editor reuses the most recent document symbol scan for completion, signature help, hover and the library browser. An edit that changes the source bytes refreshes the scan so ranges stay aligned with the editor’s UTF-16 offsets.
+- **Typography & syntax theme.** SF Mono 12.5 pt (19 pt line height) with Day and Night palettes, current-line highlight, accent gutter bar, bounded bracket matching (`() [] {}`), and an optional debounced code minimap with diagnostic ticks and viewport scrubbing. The minimap fits the first 2,400 source lines into its bitmap. In host editors using `LoomCodeEditorView.changedLines`, deleting trailing lines marks the last surviving line.
+- **Diagnostics & inline previews.** Wavy error/warning squiggles, clickable gutter dots, inline diagnostic pills, hover cards for diagnostics and docs, inline color swatches next to theme color tokens (`.accent`, `.card`, …) and `#RRGGBB` literals, and inline image/SF Symbol thumbnails next to `Image("…")` / `RowIcon(name: "…")`. Inline theme images update when you switch Preview Theme. Click the status-bar badge or gutter dot to jump to the diagnostic, or apply available quick fixes in the Diagnostics tab.
+- The editor reuses the most recent document symbol scan for completion, signature help, hover and the library browser. After an edit, the lexer can resume from a checkpoint on an unchanged line boundary outside strings and comments. The editor rebuilds symbol scopes from the resulting token stream and keeps ranges aligned with the editor’s UTF-16 offsets. Lexing errors use the same line-by-line recovery as a fresh scan.
 - **Completion.** It appears while typing and on Esc or ⌃Space. Return or Tab accepts, ↑↓ move. Each row shows a kind badge (`pure`, `action`, `source`, `async`, `component`, `modifier`, `view`, `library`, `timer`, `type`, `field`, `enum`, `state`, `token`, `string`), typed signature with parameter labels, required trust/permission badge (`app`, `user`, `chats.read`, …) and a one-line summary, alongside a live documentation detail pane (full summary, parameters, return shape and example). Backed by a cached per-library-set index (`LoomCompletionIndex`) so queries over thousands of items complete in well under 16 ms. It is context-aware and respects document trust and imports:
   - `import …` suggests libraries permitted by the document's trust (`.untrusted`, `.user`, `.app`);
   - `lib.` offers that imported library's functions. Large libraries are organized into subgroups (`lib.group.`). Source arguments with a fixed set of string values offer those values;
@@ -72,10 +72,10 @@ A host opens the editor with a configuration, and its `trust` decides what the p
   - l10n keys inside `l10n("…")`, image names inside `Image("…")` / `RowIcon(name: "…")`, and expressions inside `\(…)` string interpolation.
 - **Signature help.** While typing arguments, both the status bar and a floating signature popover highlight the active parameter (positional or labelled) with its type and summary.
 - **Hover docs & jump.** Hovering over any identifier in code opens a floating documentation popover showing the full entry (signature, kind, trust/permission, summary, parameters, return shape, example or prelude definition). ⌘-click or ⌥-click jumps to a document-local declaration (`state`, `component`, `func`, `type`, `enum`) or opens the symbol's entry in the Library Browser.
-- **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (automatically adding `import <lib>` when needed).
-- **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
+- **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (adding a missing `import <lib>` on a separate line, including after an unterminated final import).
+- **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats and returns the caret to the indentation on the same line in LF and CRLF documents, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
 
-The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other lines use a full highlight.
+The developer editor refreshes syntax colors from the full source when an edit touches an existing multiline comment or string. It highlights ordinary edited lines locally. The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other JSON lines use a full highlight.
 
 ## Preview
 
@@ -93,6 +93,10 @@ Screenshots of the editor with its panes open:
 - [Diagnostics](screenshots/editor/editor-after-diag-day.png)
 - [Command palette](screenshots/editor/editor-after-palette-day.png)
 - [Tests](screenshots/editor/editor-after-tests-day.png)
+
+## Local mockup images
+
+Debug mockups can refer to an image beside the mockup with `Image("mockup:photo.png")`. For local files with a filesystem generation identifier, the built-in source reuses the image across slots and viewport sizes while that file generation stays the same. Its image cache targets 16 MiB and 64 entries. Hosts that provide a decoder keep their own loading and cancellation behavior.
 
 ## Demo gallery
 
@@ -120,7 +124,7 @@ Gallery documents compile with app trust and the host's libraries. In a host the
 
 ## Tree
 
-The **Tree** tab (next to State and Events) shows the element tree of the preview: kind and `#id`, the frame in the preview, the number of Core Animation layers in the element's subtree, and flags (`hidden`, `culled` for an element that has no rendered layer now, `lazy n` for a lazy list). Selecting a node outlines it in purple in the preview and moves the caret to its code (the nearest element with source); picking an element in the preview (Inspect or ⌥-click) selects its node. It refreshes after each compile and, while the tab is shown, a quarter second after preview updates.
+The **Tree** tab (next to State and Events) shows the element tree of the preview: kind and `#id`, the frame in the preview, the number of Core Animation layers in the element's subtree, and flags (`hidden`, `culled` for an element that has no rendered layer now, `lazy n` for a lazy list). Selecting a node outlines it in purple in the preview and moves the caret to its code (the nearest element with source); picking an element in the preview (Inspect or ⌥-click) selects its node. It refreshes after each compile and, while the tab is shown, a quarter second after preview updates. The element tree opens its first levels for a new preview and preserves collapsed branches when the same preview refreshes. When scrolling a large tree, the outline reuses offscreen labels for newly visible rows.
 
 ## Saving
 
@@ -140,6 +144,15 @@ These calls drive the editor the same way the tests and the shot tool do; automa
 - Compiler diagnostic lines and columns identify the same token in LF and CRLF documents. The editor converts them to UTF-16 ranges for AppKit.
 
 - The preview compiles at the configuration's `trust` (`.user` by default). Preview a plugin at `.user` and a widget at `.untrusted`, or calls that the host will reject work in the editor.
+- The installed in-process compiler can reuse parsed syntax for an app-trusted file import when the source bytes match. Each compilation still resolves and validates imports, checks the module limits and links a fresh graph. The cache is bounded by entry count and retained source bytes.
 - An override saved from the editor must keep every state slot of the bundled screen; the editor warns and does not apply one that drops a slot ([overrides.md](../overrides.md)).
 - Close tabs you no longer need (`⌘W`): each open tab keeps its own `LoomView` and `LoomRuntime` alive.
 - Headless shots of the editor draw host media and images as stubs unless the configuration supplies `media` and `images`.
+
+## Watch and "why did this update" (design, not built)
+
+The Profile pane answers "what took the time". Two inspector features would answer "what is the state now" and "why did this re-render"; both can be built on hooks that exist today.
+
+- **Watch expressions.** A Watch list in the State tab takes a state path (`farm.plots[3].crop`) or a Loom expression. The editor compiles each entry as a one-expression document against the screen's state slots (`LoomCompiler.compile` with the same prelude and modules), evaluates it after every `flush()` of the preview runtime with `VM.eval` over `runtime.slots`, and shows the value with the redactor applied. Cost is paid only while the pane is open; nothing in the runtime changes.
+- **Last evaluation reason.** `LoomDiagnostics.onDirty(id, flags)` and `onRender(reason)` already report which element became dirty and why. To name the cause, the runtime would record, per element, the changed slots that intersected the element's expression dependencies (`Expr.deps`, `fieldDeps`) in the flush that dirtied it, behind the same diagnostics build flag as the journal. The Tree tab then shows "updated because `tick` changed (Text.text, farm.loom:8:13)" for the selected element, using `Document.symbols` for the site. This touches the runtime's dependency tracking, so it should land after the reactivity work.
+

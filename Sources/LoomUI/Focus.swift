@@ -10,7 +10,11 @@ extension LoomView {
                 out.append(e)
                 if e.kind == .button || e.style.onTap != nil { return }
             }
-            e.children.forEach(visit)
+            if e.kind == .fits {
+                if let chosen = e.chosenAlternative { visit(chosen) }
+            } else {
+                e.children.forEach(visit)
+            }
         }
         visit(runtime.root)
         return out
@@ -101,7 +105,8 @@ extension LoomView {
 
     func keyPressed(_ event: LoomInputEvent) {
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
-        if routesKeys, let name = LoomView.keyName(event), !focusTakesKey(name), handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)]) { return }
+        if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
+           handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags)], directInput: routesShortcutKeys && !event.isARepeat) { return }
         if focusedElement == nil, layerScrollMotion.keyDown(event) { return }
         switch event.keyCode {
         case 48:

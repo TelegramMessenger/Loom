@@ -266,6 +266,14 @@ protocol LoomFieldEditing: UIView {
 
 typealias LoomFieldView = any LoomFieldEditing
 
+extension LoomFieldEditing {
+    var isEnabled: Bool {
+        if let control = self as? UIControl { return control.isEnabled }
+        if let editor = self as? UITextView { return editor.isEditable }
+        return true
+    }
+}
+
 protocol LoomDragTracking: UIView {
     func tracksDrag(at point: CGPoint) -> Bool
 }
@@ -477,6 +485,17 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
         guard acceptsFocus else { return false }
         guard let down = deliveringPress, down.window === window else { return true }
         return pointerAllowsFocus(at: convert(down.locationInWindow, from: nil))
+    }
+
+    public func hasControl(at point: CGPoint) -> Bool {
+        guard !isHidden, bounds.contains(point) else { return false }
+        if hit(runtime.root, point, isInteractive) != nil { return true }
+        var native = super.hitTest(point, with: nil)
+        while let view = native, view !== self {
+            if view is UIControl || view is UITextInput { return true }
+            native = view.superview
+        }
+        return false
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -1489,6 +1508,14 @@ extension LoomView: UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizer
     }
 
     func applyFieldAttributes(_ field: LoomFieldView, of e: Element, identifier: String) {
+        let enabled = !e.style.disabled
+        if let control = field as? UIControl, control.isEnabled != enabled {
+            if !enabled, control.isFirstResponder { control.resignFirstResponder() }
+            control.isEnabled = enabled
+        } else if let editor = field as? UITextView, editor.isEditable != enabled {
+            if !enabled, editor.isFirstResponder { editor.resignFirstResponder() }
+            editor.isEditable = enabled
+        }
         field.accessibilityIdentifier = identifier
         if let field = field as? UITextField, field.isSecureTextEntry != e.style.secure { field.isSecureTextEntry = e.style.secure }
     }

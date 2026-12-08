@@ -252,7 +252,7 @@ final class LoomCompletionIndex {
             return IndexedItem(item)
         }
         self.views = viewItems
-        let names3D: Set<String> = ["Mesh", "Light", "Voxels", "Terrain", "Model", "Group", "Panel3D"]
+        let names3D: Set<String> = ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Group", "Panel3D"]
         self.views3D = viewItems.filter { names3D.contains($0.item.label) } + viewItems.filter { !names3D.contains($0.item.label) }
 
         let modItems = LoomDocCatalog.modifierEntries.map { entry -> IndexedItem in
@@ -270,7 +270,7 @@ final class LoomCompletionIndex {
             return IndexedItem(item)
         }
         self.modifiers = modItems
-        let mod3DNames: Set<String> = ["position", "rotation", "scale", "size", "color", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "body3d", "joint3d", "play", "stop", "speed", "time", "attach", "events", "mix", "animation", "id"]
+        let mod3DNames: Set<String> = ["position", "rotation", "scale", "size", "color", "material", "castShadow", "receiveShadow", "visible", "move", "spin", "tag", "body3d", "joint3d", "play", "stop", "speed", "time", "attach", "events", "mix", "animation", "id", "ascii", "footIK", "lookAt", "springBones", "locomotion", "part", "hoverable", "sway", "meshes", "materialColors"]
         self.modifiers3D = modItems.filter { mod3DNames.contains($0.item.label) } + modItems.filter { !mod3DNames.contains($0.item.label) }
         let spanModNames: Set<String> = ["bold", "italic", "fontWeight", "weight", "font", "fontSize", "monospaced", "rounded", "code", "color", "background", "strikethrough", "underline", "spoiler", "emoji", "image", "link"]
         var spanList = modItems.filter { spanModNames.contains($0.item.label) }

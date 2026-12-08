@@ -83,7 +83,7 @@ public struct LoomSceneStats {
 }
 
 public final class LoomScenePlugin: LoomViewPlugin {
-    struct Camera {
+    struct Camera: Equatable {
         var kind = "perspective"
         var fov: Float = 50
         var size: Float = 10
@@ -106,6 +106,19 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var fields: [LoomPhysicsField] = []
         var fieldSpec = Value.null
         var seed: UInt64 = 1
+        var ascii: Ascii3DConfig? = nil
+        var vignette: Float = 0
+        var tiltShift: TiltShift3D? = nil
+        var shadowStrength: Float = 0.65
+        var shadowAmbient: Float = 1
+        var contactShadows = true
+        var hoverPaused = false
+        var frost: Float = 0
+        var gust: Float = 1
+        var wetness: Float = 0
+        var mist: Float = 0
+        var clouds = F4.zero
+        var cloudSpeed: F3?
     }
 
     public static func applies(to document: Document) -> Bool {
@@ -125,9 +138,17 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var keyParameters = 1
     var animationEventParameters = 1
     var ticking = false
+    var asciiAnimating = false
+    var hoverPoint: CGPoint?
+    var pendingTap: (point: CGPoint, travel: CGFloat)?
+    var pressing = false
+    static let tapSlop: CGFloat = 4
+    var hoveredId = ""
     var lastTick: Double = 0
     var slowFrames = 0
     var needsDraw = true
+    var skippedFrames: UInt32 = 0
+    static let sustainedSkips = 8
     var followTarget: F3?
     var followSettled = true
     var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
@@ -154,22 +175,31 @@ public final class LoomScenePlugin: LoomViewPlugin {
     static let shadowMapSize = 1024
 
     let usesPanels: Bool
+    let index: Int
+    let hostsSeveralScenes: Bool
+    private(set) var extras: [LoomScenePlugin] = []
+    private weak var group: LoomScenePlugin?
+    private weak var pressedScene: LoomScenePlugin?
+    public static let maxScenes = 4
     var placements: [ObjectIdentifier: PanelPlacement] = [:]
     var panelTextures: [ObjectIdentifier: PanelTexture] = [:]
+    var panelRastersDeferred = false
     var backdrop: CALayer?
     var panelsBehind = false
     public var needs: LoomPluginNeeds { usesPanels ? [.transforms, .hitMapping] : [] }
     public var transformOrder: Int { 200 }
 
-    init(view: LoomView) {
+    init(view: LoomView, index: Int = 0) {
         self.view = view
+        self.index = index
         let doc = view.runtime.document
-        usesPanels = doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
+        usesPanels = index == 0 && doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
+        hostsSeveralScenes = index == 0 && LoomScenePlugin.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
         keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
         animationEventParameters = doc.handlers.first(where: { $0.name == "animationEvent" })?.parameters ?? 1
-        ticking = handlers.contains("tick")
-        game.fixedTicking = handlers.contains("fixedTick")
+        ticking = index == 0 && handlers.contains("tick")
+        game.fixedTicking = index == 0 && handlers.contains("fixedTick")
         scene.trust = view.trust
         scene.limits = SceneLimits.forTrust(view.trust)
         scene.allowsPhysics = view.trust == .app || view.models == nil
@@ -179,6 +209,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     private func resolveModel(named name: String, trust: LoomTrust) -> Model3DAsset? {
+        if let lead = group { return lead.resolveModel(named: name, trust: trust) }
         guard (1...200).contains(name.utf8.count) else { return nil }
         if let source = view?.models {
             guard let data = source.modelPayloadData(named: name) else { return nil }
@@ -200,16 +231,161 @@ public final class LoomScenePlugin: LoomViewPlugin {
                       asset.byteCost <= remaining else { return }
                 self.loadedModels[name] = asset
                 self.loadedModelBytes += asset.byteCost
-                if self.scene.refreshPendingModels() {
-                    self.needsDraw = true
-                    self.schedule()
+                for scene in [self] + self.extras where scene.scene.refreshPendingModels() {
+                    scene.needsDraw = true
+                    scene.schedule()
                 }
             }
         }
         return nil
     }
 
+    public func windowChanged(_ view: LoomView) {
+        observeVisibility(view.window)
+        visibilityChanged()
+        for extra in extras { extra.windowChanged(view) }
+    }
+
+    public static func hostsSeveralScenes(_ document: Document) -> Bool {
+        var parents = [Int](repeating: -1, count: document.nodes.count)
+        var scenes: [Int] = []
+        for (i, n) in document.nodes.enumerated() {
+            for c in n.children where c >= 0 && Int(c) < parents.count { parents[Int(c)] = i }
+            if n.kind == .scene3D, n.props.contains(where: { $0.key == .scene3d }) { scenes.append(i) }
+        }
+        guard scenes.count == 1 else { return scenes.count > 1 }
+        var p = parents[scenes[0]]
+        var steps = 0
+        while p >= 0, steps < parents.count {
+            if [.forEach, .list, .hlist].contains(document.nodes[p].kind) { return true }
+            p = parents[p]
+            steps += 1
+        }
+        return false
+    }
+
+    public static let pluginEngine190 = "1.9.0"
+    public static let legacyParticleSystems = 16
+
+    public static func pluginEngine190Feature(_ document: Document) -> String? {
+        var particleSystems = 0
+        func unicode(_ v: Value?) -> Bool {
+            guard let s = v?.asString else { return false }
+            return !LoomGlyphScalars.extended(in: s).isEmpty
+        }
+        func glyphRecord(_ record: LoomRecord) -> String? {
+            if record["materialColors"] != nil { return "Model .materialColors" }
+            if record["kind"]?.asString == "particles" { particleSystems += 1 }
+            if case let .record(p)? = record["particles"] {
+                if unicode(p["glyphs"]) || unicode(p["splash"]) { return "Unicode glyphs in Particles3D" }
+                if case let .record(splash)? = p["splash"], unicode(splash["glyphs"]) { return "Unicode glyphs in Particles3D" }
+            }
+            if case let .record(g)? = record["grass"], unicode(g["glyphs"]) { return "Unicode glyphs in GlyphGrass" }
+            if case let .record(m)? = record["material"] {
+                if unicode(m["alphabet"]) { return "Unicode glyphs in .material(.glyphs) or .material(.water)" }
+                if case let .record(map)? = m["alphabets"] {
+                    for key in map.keys {
+                        if unicode(map[key]) { return "Unicode glyphs in .glyphs(alphabets:)" }
+                        if case let .record(variant)? = map[key], unicode(variant["alphabet"]) { return "Unicode glyphs in .glyphs(alphabets:)" }
+                    }
+                }
+            }
+            return nil
+        }
+        for node in document.nodes {
+            for prop in node.props where prop.key == .node3d {
+                switch prop.value {
+                case let .constant(.record(record)):
+                    if let feature = glyphRecord(record) { return feature }
+                case .constant, .binding, .action:
+                    continue
+                case let .expr(index):
+                    guard document.exprs.indices.contains(Int(index)) else { continue }
+                    var particles = false
+                    for instruction in document.exprs[Int(index)].code {
+                        switch instruction {
+                        case let .makeRecord(literal):
+                            if literal.keys.contains("materialColors") { return "Model .materialColors" }
+                        case let .push(value):
+                            if value.asString == "particles" { particles = true }
+                            if unicode(value) { return "Unicode glyphs in a 3D node" }
+                            if case let .record(record) = value, let feature = glyphRecord(record) { return feature }
+                        default:
+                            continue
+                        }
+                    }
+                    if particles { particleSystems += 1 }
+                }
+            }
+        }
+        if particleSystems > legacyParticleSystems { return "more than \(legacyParticleSystems) Particles3D systems in one document" }
+        return nil
+    }
+
+    static let releaseHiddenAfter: Double = 3
+    static var trimModelsAfter: Double = 10
+    private(set) static var liveScenes = 0
+    private static var trimModels: DispatchWorkItem?
+    private var countsAsLive = false
+
+    private func enterLive() {
+        guard !countsAsLive else { return }
+        countsAsLive = true
+        Self.liveScenes += 1
+        Self.trimModels?.cancel()
+        Self.trimModels = nil
+    }
+
+    private func leaveLive() {
+        guard countsAsLive else { return }
+        countsAsLive = false
+        Self.liveScenes -= 1
+        guard Self.liveScenes == 0 else { return }
+        let work = DispatchWorkItem { if LoomScenePlugin.liveScenes == 0 { ModelLibrary.clearCache() } }
+        Self.trimModels = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.trimModelsAfter, execute: work)
+    }
+    private var visibilityObservers: [NSObjectProtocol] = []
+    private weak var observedWindow: LoomWindow?
+    private var pendingRelease: DispatchWorkItem?
+
+    private func observeVisibility(_ window: LoomWindow?) {
+        guard window !== observedWindow || (window == nil && !visibilityObservers.isEmpty) else { return }
+        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        visibilityObservers = []
+        observedWindow = window
+        guard let window else { return }
+        for (name, object) in Self.visibilityNotifications(of: window) {
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in self?.visibilityChanged() })
+        }
+    }
+
+    func visibilityChanged() {
+        let shown = view?.window.map(Self.windowShows) ?? false
+        pendingRelease?.cancel()
+        pendingRelease = nil
+        if shown {
+            if renderer?.releasedOffscreen == true {
+                needsDraw = true
+                schedule()
+            }
+        } else if renderer != nil {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.view?.window.map(Self.windowShows) != true else { return }
+                self.renderer?.releaseOffscreenMemory()
+            }
+            pendingRelease = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseHiddenAfter, execute: work)
+        }
+    }
+
     public func detach(_ view: LoomView) {
+        for extra in extras { extra.detach(view) }
+        extras = []
+        leaveLive()
+        pendingRelease?.cancel()
+        pendingRelease = nil
+        observeVisibility(nil)
         stop()
         backdrop?.removeFromSuperlayer()
         physics?.removeAll()
@@ -218,15 +394,21 @@ public final class LoomScenePlugin: LoomViewPlugin {
         fallback?.removeFromSuperlayer()
     }
 
-    deinit { stopFrames?() }
+    deinit {
+        leaveLive()
+        stopFrames?()
+        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     public func transform(for element: Element) -> CATransform3D? {
-        guard !placements.isEmpty, element.style.panel3d != .null, let p = placements[ObjectIdentifier(element)] else { return nil }
+        guard element.style.panel3d != .null, element.style.node3d != .null else { return nil }
+        guard let p = placements[ObjectIdentifier(element)] else { return LoomScenePlugin.hiddenPanel }
         return p.texture ? LoomScenePlugin.hiddenPanel : p.transform
     }
 
     public func hitTransform(for element: Element) -> CATransform3D? {
-        guard !placements.isEmpty, element.style.panel3d != .null, let p = placements[ObjectIdentifier(element)] else { return nil }
+        guard element.style.panel3d != .null, element.style.node3d != .null else { return nil }
+        guard let p = placements[ObjectIdentifier(element)] else { return PanelPlacement.unreachable }
         return p.hittable ? p.transform : PanelPlacement.unreachable
     }
 
@@ -248,8 +430,36 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let root = view.runtime.root, let c = findContainer(root) else {
             container = nil
             stop()
+            if !extras.isEmpty { syncExtras(view, root: view.runtime.root, primary: nil) }
             return
         }
+        bind(c, view)
+        if hostsSeveralScenes { syncExtras(view, root: root, primary: c) }
+    }
+
+    func syncExtras(_ view: LoomView, root: Element?, primary: Element?) {
+        var found: [Element] = []
+        root?.forEachDescendant { e in
+            if found.count < Self.maxScenes - 1, e !== primary, e.kind == .scene3D, e.style.scene3d != .null { found.append(e) }
+        }
+        var spare = extras
+        var next: [LoomScenePlugin] = []
+        for c in found {
+            if let i = spare.firstIndex(where: { $0.container === c }) {
+                next.append(spare.remove(at: i))
+            } else {
+                let extra = LoomScenePlugin(view: view, index: 1)
+                extra.group = self
+                extra.windowChanged(view)
+                next.append(extra)
+            }
+        }
+        for gone in spare { gone.detach(view) }
+        extras = next
+        for (extra, c) in zip(next, found) { extra.bind(c, view) }
+    }
+
+    func bind(_ c: Element, _ view: LoomView) {
         scene.trust = view.trust
         scene.limits = SceneLimits.forTrust(view.trust)
         if container !== c {
@@ -257,9 +467,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
             scene.structureDirty = true
             needsDraw = true
         }
-        if c.style.scene3d != configValue { applyConfig(c.style.scene3d) }
+        if c.style.scene3d != configValue {
+            let camera = config.camera
+            applyConfig(c.style.scene3d)
+            if config.camera != camera { noteInteraction() }
+        }
         attachLayer(c)
         if scene.sync(c) { needsDraw = true }
+        asciiAnimating = config.ascii.map { $0.animate && ($0.animatesWithoutNodes || scene.hasAnimatedAsciiNodes) } ?? false
         if scene.hasTerrainWork {
             renderer?.metal.prepareTerrainPipeline()
         }
@@ -273,7 +488,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             size = c.frame.size
             needsDraw = true
         }
-        if !focused, view.onKeyboardFocus == nil, view.playbackActive, handlers.contains("key"), let w = view.window, w.firstResponder === w || w.firstResponder == nil {
+        if index == 0, !focused, view.onKeyboardFocus == nil, view.playbackActive, handlers.contains("key"), let w = view.window, w.firstResponder === w || w.firstResponder == nil {
             focused = true
             w.makeFirstResponder(view)
         }
@@ -287,6 +502,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             triedMetal = true
             renderer = Loom3D.headless ? nil : SceneRenderer()
             stats.metal = renderer != nil
+            if renderer != nil { enterLive() }
             if renderer == nil && !Loom3D.headless {
                 let t = CATextLayer()
                 t.string = "3D needs Metal"
@@ -362,6 +578,26 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if let seed = r["seed"]?.asDouble, seed.isFinite { c.seed = UInt64(max(1, min(abs(seed), 9_007_199_254_740_991))) }
             c.shadows = r["shadows"]?.isTruthy ?? true
             c.paused = r["paused"]?.isTruthy ?? false
+            c.ascii = Ascii3DConfig(r["ascii"])
+            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.tiltShift = TiltShift3D(r["tiltShift"])
+            c.shadowStrength = Scene3DModel.float(r["shadowStrength"], 0.65).clamped(0...1)
+            c.shadowAmbient = Scene3DModel.float(r["shadowAmbient"], 1).clamped(0...1)
+            c.contactShadows = r["contactShadows"]?.isTruthy ?? true
+            c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
+            c.frost = Scene3DModel.float(r["frost"], 0).clamped(0...1)
+            c.gust = Scene3DModel.float(r["gust"], 1).clamped(0...6)
+            c.wetness = Scene3DModel.float(r["wetness"], 0).clamped(0...1)
+            c.mist = Scene3DModel.float(r["mist"], 0).clamped(0...1)
+            if case let .record(cr)? = r["cloudShadows"] {
+                c.clouds = F4(Scene3DModel.float(cr["coverage"], 0.5).clamped(0...1), Scene3DModel.float(cr["scale"], 12).clamped(0.5...500),
+                              Scene3DModel.float(cr["softness"], 0.5).clamped(0...1), Scene3DModel.float(cr["darkness"], 0.6).clamped(0...1))
+                if let l = cr["speed"]?.asList, l.count >= 2 {
+                    c.cloudSpeed = F3(Scene3DModel.float(l[0], 0).clamped(-100...100), 0, Scene3DModel.float(l[1], 0).clamped(-100...100))
+                }
+            } else if r["cloudShadows"]?.isTruthy == true {
+                c.clouds = F4(0.5, 12, 0.5, 0.6)
+            }
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -370,6 +606,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         }
         let fieldsChanged = c.fieldSpec != config.fieldSpec
         config = c
+        scene.wind = LoomScenePlugin.wind(c.fieldSpec)
         physics?.fields = c.fields
         physics?.seed = c.seed
         if fieldsChanged { physics?.wakeAll(); physicsAwake = true }
@@ -381,9 +618,67 @@ public final class LoomScenePlugin: LoomViewPlugin {
         needsDraw = true
     }
 
+    func asciiDetailRects() -> ([SIMD4<Float>], Int) {
+        var rects: [SIMD4<Float>] = []
+        var level = 2
+        for n in scene.nodes where n.hasBounds && n.shown && (n.asciiStyle == AsciiNodeStyle.heroDetail.rawValue || n.asciiStyle == AsciiNodeStyle.standardDetail.rawValue) {
+            var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
+            var visible = true
+            for corner in 0 ..< 8 {
+                let p = F3(corner & 1 == 0 ? n.lo.x : n.hi.x, corner & 2 == 0 ? n.lo.y : n.hi.y, corner & 4 == 0 ? n.lo.z : n.hi.z)
+                let c = viewProj * F4(p, 1)
+                guard c.w > 1e-3 else { visible = false; break }
+                let uv = SIMD2<Float>((c.x / c.w + 1) / 2, (1 - c.y / c.w) / 2)
+                lo = simd_min(lo, uv)
+                hi = simd_max(hi, uv)
+            }
+            guard visible, hi.x > 0, hi.y > 0, lo.x < 1, lo.y < 1 else { continue }
+            rects.append(SIMD4(lo.x, lo.y, hi.x, hi.y))
+            level = max(level, Int(n.asciiDetail))
+            if rects.count >= 32 { break }
+        }
+        return (rects, level)
+    }
+
+    static func wind(_ fields: Value) -> F3 {
+        var total = F3.zero
+        for item in (fields.asList ?? []).prefix(16) {
+            guard case let .record(r) = item, r["case"]?.asString == "wind" else { continue }
+            let v = Scene3DModel.vec(r["vector"], .zero)
+            let strength = Scene3DModel.float(r["strength"], 1)
+            guard v.x.isFinite, v.y.isFinite, v.z.isFinite, strength.isFinite else { continue }
+            total += v * max(-100, min(100, strength))
+        }
+        return total.clamped(lowerBound: F3(repeating: -100), upperBound: F3(repeating: 100))
+    }
+
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.dust.alive(at: scene.time) || renderer?.resourcesPending == true)
+    }
+
+    static let ambientFps: Double = 60
+    static let ambientAfter: CFTimeInterval = 1.5
+    var lastInteraction: CFTimeInterval = 0
+    private(set) var clockFps: Double = 0
+    private var lastTickAt: CFTimeInterval = 0
+
+    var wantsFullRate: Bool {
+        CACurrentMediaTime() - lastInteraction < Self.ambientAfter || pressing || !keysDown.isEmpty || !followSettled
+            || physicsAwake || game.fixedTicking || ticking || panelAnimating || scene.hasTerrainWork || renderer?.resourcesPending == true
+            || !(physics?.navAgents.isEmpty ?? true) || (view?.pointerGestureActive ?? false)
+    }
+
+    func noteInteraction() {
+        lastInteraction = CACurrentMediaTime()
+        if clockFps != 0 { resubscribe() }
+    }
+
+    func resubscribe() {
+        guard let view, let previous = stopFrames else { return }
+        clockFps = wantsFullRate ? 0 : Self.ambientFps
+        stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
+        previous()
     }
 
     func syncPhysics() {
@@ -407,11 +702,16 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if wantsClock {
             if stopFrames == nil {
                 stats.running = true
-                stopFrames = view.loomFrames(maxFps: 0) { [weak self] dt in self?.tick(dt) }
+                clockFps = wantsFullRate ? 0 : Self.ambientFps
+                stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
             }
         } else {
             stop()
-            if needsDraw && slowFrames < Self.slowFramesToPause { render(dt: 0) }
+            if needsDraw && slowFrames < Self.slowFramesToPause {
+                render(dt: 0)
+            } else if needsDraw && usesPanels {
+                placePausedPanels()
+            }
         }
     }
 
@@ -425,7 +725,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         guard let view, slowFrames < Self.slowFramesToPause else { stop(); return }
         stats.drawableWaitMs = 0
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let step = min(max(dt, 0), 0.1)
+        let now = CACurrentMediaTime()
+        let gap = dt <= 0 && lastTickAt > 0 ? now - lastTickAt : dt
+        lastTickAt = now
+        let step = min(max(gap, 0), 0.1)
         if scene.hasTerrainWork {
             let ready = scene.prepareTerrainHeights()
             if scene.bodiesChanged || (game.fixedTicking && physics == nil) { syncPhysics() }
@@ -450,7 +753,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         stats.lastFrameMs = ms
         stats.maxFrameMs = max(stats.maxFrameMs, ms)
         stats.totalFrameMs += ms
-        if ms > scene.limits.frameBudgetMs {
+        if ms > scene.limits.frameBudgetMs * LoomScenePlugin.unoptimizedSlowdown {
             slowFrames += 1
             if slowFrames >= LoomScenePlugin.slowFramesToPause {
                 config.paused = true
@@ -462,7 +765,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
             slowFrames = 0
         }
         onFrame?(stats)
-        if !wantsClock { stop() }
+        if !wantsClock {
+            stop()
+        } else if (wantsFullRate ? 0 : Self.ambientFps) != clockFps {
+            resubscribe()
+        }
     }
 
     private func dispatchModelEvents(_ view: LoomView) {
@@ -595,11 +902,50 @@ public final class LoomScenePlugin: LoomViewPlugin {
         for i in 0..<6 { planes[i] = p[i] }
         uniforms.viewProj = viewProj
         uniforms.camPos = F4(position, 1)
+        var ripples = 0
+        for id in scene.rippleIds {
+            guard let n = scene.node(id), n.shown else { continue }
+            let p = F4(n.worldPosition, 1)
+            switch ripples {
+            case 0: uniforms.ripples.0 = p
+            case 1: uniforms.ripples.1 = p
+            case 2: uniforms.ripples.2 = p
+            default: uniforms.ripples.3 = p
+            }
+            ripples += 1
+        }
+        let occluders = config.contactShadows ? contactOccluders(around: target) : 0
+        scene.viewPlanes = Array(planes.prefix(6))
+        var pushers = SIMD16<Float>()
+        for (k, p) in scene.grassPushers.enumerated() {
+            guard let n = scene.node(p.id), n.shown else { continue }
+            let w = n.worldPosition
+            pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
+        }
+        uniforms.pushers = pushers
+        let flatWind = F3(scene.wind.x, 0, scene.wind.z)
+        let windStrength = simd_length(flatWind)
+        let windDir = windStrength > 1e-3 ? simd_normalize(flatWind) : F3(0.94, 0, 0.34)
+        advancePhases(windFactor: windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1)
+        scene.gust = Float(phases.gust)
+        var rings: Float = 0
+        for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
+        uniforms.wind = F4(windDir.x, windDir.z, Float(phases.wind), rings)
+        uniforms.weather = F4(config.mist, config.frost, Float(phases.gust), config.wetness)
+        uniforms.clouds = config.clouds
+        uniforms.cloudDrift = F4(Float(phases.clouds.x), Float(phases.clouds.y), 0, 0)
+        let gustWraps = (phases.gustTurns / Self.clockWrap).rounded(.down)
+        uniforms.phases = F4(Float((scene.time / Self.clockWrap).rounded(.down)), Float(gustWraps), Float(phases.gustTurns - gustWraps * Self.clockWrap), Float(phases.sway))
+        scene.particleCentre = target
+        scene.sceneWindVelocity = scene.wind
+        uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
+        uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
         var hasAmbient = false
         var points = 0
-        for n in scene.authoredNodes where n.kind == .light && n.visible {
+        for n in scene.authoredNodes where n.kind == .light && n.shown {
             switch n.lightKind {
             case .directional: if dirLight == nil { dirLight = n }
             case .ambient:
@@ -635,21 +981,123 @@ public final class LoomScenePlugin: LoomViewPlugin {
             uniforms.fog = F4(0, 0, 0, Float(LoomScenePlugin.shadowMapSize))
         }
         if shadowsOn {
-            let radius: Float = cam.ortho ? cam.size * 0.75 * max(1, aspect) + 2 : dist * tan(cam.fov * .pi / 360) * 1.6 * max(1, aspect) + 3
-            let texel = radius * 2 / Float(LoomScenePlugin.shadowMapSize)
-            var lv = M3D.lookAt(eye: target - dir * radius * 2, target: target)
-            let c = lv * F4(target, 1)
-            let sx = (c.x / texel).rounded() * texel - c.x, sy = (c.y / texel).rounded() * texel - c.y
-            lv.columns.3.x += sx
-            lv.columns.3.y += sy
-            uniforms.lightViewProj = M3D.ortho(halfWidth: radius, halfHeight: radius, near: 0.1, far: radius * 4 + 20) * lv
+            let reach = config.fog.map { $0.1 } ?? (cam.ortho ? dist * 4 + 100 : dist * 3 + 20)
+            let fit = LoomScenePlugin.shadowFit(dir: dir, inverseViewProj: viewProj.inverse, reach: min(reach, dist * 3 + 40), size: Float(LoomScenePlugin.shadowMapSize))
+            uniforms.lightViewProj = fit.matrix
+            uniforms.shadow = F4(fit.texel, fit.bias, config.shadowStrength, config.shadowAmbient)
+        } else {
+            uniforms.shadow = F4(0, 0, config.shadowStrength, 1)
         }
     }
 
+    static let clockWrap: Double = 4096
+    static let gustEase: Double = 0.6
+
+    struct Phases {
+        var time: Double?
+        var gust: Double = 1
+        var wind: Double = 1
+        var gustTurns: Double = 0
+        var sway: Double = 0
+        var clouds = SIMD2<Double>(0, 0)
+    }
+
+    var phases = Phases()
+
+    func cloudVelocity(gust: Double) -> SIMD2<Double> {
+        if let speed = config.cloudSpeed { return SIMD2(Double(speed.x), Double(speed.z)) }
+        guard simd_length(scene.wind) > 1e-3 else { return SIMD2(1.2, 0.4) }
+        return SIMD2(Double(scene.wind.x), Double(scene.wind.z)) * gust
+    }
+
+    func advancePhases(windFactor: Float) {
+        let now = scene.time
+        let wind = Double(windFactor), gust = Double(config.gust)
+        if let last = phases.time, now >= last, now - last < 5 {
+            let dt = now - last
+            let ease = 1 - exp(-dt / Self.gustEase)
+            phases.wind += (wind - phases.wind) * ease
+            phases.gust += (gust - phases.gust) * ease
+            phases.gustTurns += 0.55 * phases.wind * phases.gust * dt
+            phases.sway = (phases.sway + 1.05 * phases.gust * dt).truncatingRemainder(dividingBy: 2 * .pi)
+            phases.clouds -= cloudVelocity(gust: phases.gust) * dt
+        } else {
+            phases.wind = wind
+            phases.gust = gust
+            phases.gustTurns = 0.55 * wind * gust * now
+            phases.sway = (1.05 * gust * now).truncatingRemainder(dividingBy: 2 * .pi)
+            phases.clouds = -cloudVelocity(gust: gust) * now
+        }
+        phases.time = now
+    }
+
+    static func shadowFit(dir: F3, inverseViewProj inv: M4, reach: Float, size: Float) -> (matrix: M4, texel: Float, bias: Float) {
+        let rotation = M3D.lookAt(eye: -dir, target: .zero)
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for (x, y) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1), (0, 0), (0, -1), (0, 1)] {
+            let a = inv * F4(x, y, 0, 1), b = inv * F4(x, y, 1, 1)
+            guard abs(a.w) > 1e-9, abs(b.w) > 1e-9 else { continue }
+            let o = F3(a.x, a.y, a.z) / a.w, f = F3(b.x, b.y, b.z) / b.w
+            let span = simd_length(f - o)
+            guard span > 1e-6, span.isFinite else { continue }
+            let d = (f - o) / span
+            var t = min(reach, span)
+            if d.y < -1e-4, o.y > 0 { t = min(t, -o.y / d.y) }
+            for lift in [Float(-0.5), 4] {
+                let p = rotation * F4(o + d * max(0, t) + F3(0, lift, 0), 1)
+                lo = simd_min(lo, F3(p.x, p.y, p.z))
+                hi = simd_max(hi, F3(p.x, p.y, p.z))
+            }
+        }
+        guard lo.x <= hi.x, lo.y <= hi.y else { return (M3D.identity, 0, 0.0015) }
+        let raw = max(hi.x - lo.x, hi.y - lo.y) * 0.5 + 1
+        let extent = min(4096, pow(1.15, (log(max(raw, 1)) / log(1.15)).rounded(.up)))
+        let texel = extent * 2 / size
+        let cx = ((lo.x + hi.x) / 2 / texel).rounded() * texel, cy = ((lo.y + hi.y) / 2 / texel).rounded() * texel
+        var view = rotation
+        view.columns.3.x -= cx
+        view.columns.3.y -= cy
+        let near = -(hi.z + 80), far = -(lo.z - 2)
+        return (M3D.ortho(halfWidth: extent, halfHeight: extent, near: near, far: far) * view, texel, texel * 0.6 / max(far - near, 1))
+    }
+
+    func contactOccluders(around target: F3) -> Int {
+        var found: [(Float, F3, F3, Float)] = []
+        for n in scene.authoredNodes where n.kind == .model && n.shown && n.hasBounds && n.castShadow {
+            guard let skeleton = n.modelAsset?.skeleton, !skeleton.joints.isEmpty else { continue }
+            let w = min(n.hi.x - n.lo.x, n.hi.z - n.lo.z), h = n.hi.y - n.lo.y
+            guard w > 0.01, h > 0.01 else { continue }
+            let r = min(w * 0.35, h * 0.45)
+            let cx = (n.lo.x + n.hi.x) / 2, cz = (n.lo.z + n.hi.z) / 2
+            let a = F3(cx, n.lo.y + r, cz), b = F3(cx, max(n.lo.y + r, n.hi.y - r), cz)
+            found.append((simd_length(F3(cx, target.y, cz) - target), a, b, r))
+        }
+        found.sort { $0.0 < $1.0 }
+        var values = SIMD64<Float>()
+        for (k, o) in found.prefix(Self.maxContactOccluders).enumerated() {
+            values[k * 8 + 0] = o.1.x; values[k * 8 + 1] = o.1.y; values[k * 8 + 2] = o.1.z; values[k * 8 + 3] = o.3
+            values[k * 8 + 4] = o.2.x; values[k * 8 + 5] = o.2.y; values[k * 8 + 6] = o.2.z
+        }
+        uniforms.occluders = values
+        return min(found.count, Self.maxContactOccluders)
+    }
+
+    static let maxContactOccluders = 4
+
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
+        guard let still = still() else { return nil }
+        let extraStills = extras.compactMap { $0.still() }
+        defer {
+            still.removeFromSuperlayer()
+            extraStills.forEach { $0.removeFromSuperlayer() }
+        }
+        return capture()
+    }
+
+    func still() -> CALayer? {
         guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }
         let scale = view.backingScale
-        let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes)
+        let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes, tiltShift: config.tiltShift != nil)
         guard dimensions.width > 0, dimensions.height > 0 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(dimensions.width), height: Int(dimensions.height), mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
@@ -663,9 +1111,22 @@ public final class LoomScenePlugin: LoomViewPlugin {
         still.frame = renderer.layer.frame
         still.contents = image
         parent.insertSublayer(still, above: renderer.layer)
-        defer { still.removeFromSuperlayer() }
-        return capture()
+        return still
     }
+
+    func placePausedPanels() {
+        guard container != nil, size.width >= 1, size.height >= 1 else { return }
+        needsDraw = false
+        scene.update()
+        updateCamera(dt: 0)
+        placePanels()
+    }
+
+    #if DEBUG
+    static let unoptimizedSlowdown: Double = 16
+    #else
+    static let unoptimizedSlowdown: Double = 1
+    #endif
 
     func render(dt: Double, updated: Bool = false, snapshot: MTLTexture? = nil) {
         needsDraw = false
@@ -673,10 +1134,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if !updated { scene.update() }
         updateCamera(dt: dt)
         if usesPanels { placePanels() }
+        if hoverPoint != nil, let view, handlers.contains("hover3d") { updateHover(view, deferred: true) }
         guard let r = renderer, let view else { return }
         r.stats.drawableWaitMs = 0
         let scale = view.backingScale
-        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes) != .zero else { return }
+        let ascii = (r.asciiUnavailable ? nil : config.ascii).map { AsciiFrame(config: $0, background: config.background, fogColor: config.fogColor ?? config.background, time: Float(scene.time), scale: Float(r.layer.contentsScale)) }
+        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes, ascii: ascii != nil, tiltShift: config.tiltShift != nil) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }
         let bg = panelsBehind ? 0 : config.background
@@ -684,7 +1147,27 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let clear = MTLClearColor(red: Double(bg & 255) / 255 * a, green: Double((bg >> 8) & 255) / 255 * a, blue: Double((bg >> 16) & 255) / 255 * a, alpha: a)
         let panels = usesPanels ? panelDraws(scale: scale) : []
         if usesPanels { stats.panelTextureBytes = panelTextures.values.reduce(0) { $0 + $1.bytes } }
-        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot) { stats.draws += 1 }
+        var frame = ascii
+        frame?.scale = Float(r.layer.contentsScale)
+        if frame != nil {
+            let (rects, level) = asciiDetailRects()
+            frame?.fineRects = rects
+            frame?.fineLevel = level
+        }
+        let targetWidth = snapshot.map { CGFloat($0.width) } ?? r.layer.drawableSize.width
+        let tiltShift = config.tiltShift.map { TiltShiftFrame(effect: $0, pixelsPerPoint: Float(targetWidth / size.width)) }
+        r.relaysDrawables = stopFrames != nil
+        let drew = r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes, tiltShift: tiltShift)
+        if drew { stats.draws += 1 }
+        if r.relaysDrawables {
+            let skipped = !drew && r.drawablePending
+            skippedFrames = skippedFrames << 1 | (skipped ? 1 : 0)
+            if skipped, skippedFrames.nonzeroBitCount >= Self.sustainedSkips { view.noteSkippedFrame() }
+        }
+        if r.resourcesPending, stopFrames == nil, snapshot == nil {
+            needsDraw = true
+            schedule()
+        }
         let s = r.stats
         stats.nodes = scene.nodes.count
         stats.drawCalls = s.drawCalls
@@ -698,6 +1181,67 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     @_spi(Benchmark) public var uploadedMeshBytes: Int { renderer?.metal.uploadedMeshBytes ?? 0 }
+
+    @_spi(Benchmark) public func gpuThroughput(frames: Int) -> (msPerFrame: Double, gpuMs: [Double]) {
+        guard let renderer, frames > 0 else { return (0, []) }
+        let size = renderer.layer.drawableSize
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: max(1, Int(size.width)), height: max(1, Int(size.height)), mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        guard let target = renderer.metal.device.makeTexture(descriptor: d) else { return (0, []) }
+        var gpu: [Double] = []
+        renderer.waitIdle()
+        let t0 = CACurrentMediaTime()
+        for _ in 0..<frames {
+            render(dt: 1.0 / 120, snapshot: target)
+            gpu.append(renderer.lastGPUMs)
+        }
+        renderer.waitIdle()
+        return ((CACurrentMediaTime() - t0) * 1000 / Double(frames), gpu)
+    }
+
+    @_spi(Benchmark) public func benchToggle(_ what: String, off: Bool) {
+        if what == "shadows" { config.shadows = !off; return }
+        let kinds: [String: Node3D.Kind] = ["grass": .grass, "particles": .particles, "models": .model, "terrain": .terrain, "meshes": .mesh]
+        guard let kind = kinds[what] else { return }
+        for n in scene.nodes where n.kind == kind { n.visible = !off }
+        scene.visibilityDirty = true
+        scene.batchesDirty = true
+    }
+
+    @_spi(Benchmark) public var cadenceReport: String {
+        let flags: [(String, Bool)] = [("input", CACurrentMediaTime() - lastInteraction < Self.ambientAfter), ("pressing", pressing), ("keys", !keysDown.isEmpty), ("follow", !followSettled), ("physics", physicsAwake), ("fixedTicking", game.fixedTicking), ("ticking", ticking), ("panels", panelAnimating), ("terrain", scene.hasTerrainWork), ("glyphs", renderer?.glyphsPending == true), ("nav", !(physics?.navAgents.isEmpty ?? true)), ("gesture", view?.pointerGestureActive ?? false)]
+        return "clockFps \(clockFps) full: " + flags.filter { $0.1 }.map { $0.0 }.joined(separator: ",")
+    }
+
+    @_spi(Benchmark) public func gpuMemory() -> String {
+        var modelGPU = 0, modelCPU = 0, textureGPU = 0, textureCPU = 0, meshGPU = 0, meshCPU = 0
+        var assets = Set<ObjectIdentifier>(), meshes = Set<ObjectIdentifier>()
+        var perAsset: [(String, Int)] = []
+        for n in scene.nodes {
+            if let a = n.modelAsset, assets.insert(ObjectIdentifier(a)).inserted {
+                var bytes = 0
+                for s in a.submeshes {
+                    modelCPU += s.vertices.capacity * MemoryLayout<ModelVertex3D>.stride + s.indices.capacity * MemoryLayout<UInt32>.stride
+                    if let g = s.gpu { bytes += g.vertices.allocatedSize + g.indices.allocatedSize }
+                }
+                for t in a.textures {
+                    textureCPU += t.pixels.count
+                    if let g = t.gpu { textureGPU += g.allocatedSize; bytes += g.allocatedSize }
+                }
+                modelGPU += bytes
+                perAsset.append((a.id, bytes))
+            }
+            if let m = n.mesh, meshes.insert(ObjectIdentifier(m)).inserted {
+                meshCPU += (m.data?.vertices.capacity ?? 0) * MemoryLayout<Vertex3D>.stride + (m.data?.indices.capacity ?? 0) * MemoryLayout<UInt32>.stride + (m.terrainWords?.capacity ?? 0) * 4
+                if let g = m.gpu { meshGPU += g.vertices.allocatedSize + g.indices.allocatedSize }
+            }
+        }
+        let panels = panelTextures.values.reduce(0) { $0 + $1.bytes }
+        let parts = (renderer?.gpuBytes() ?? []) + [("models", modelGPU - textureGPU), ("modelTextures", textureGPU), ("meshes", meshGPU), ("panels", panels)]
+        let top = perAsset.sorted { $0.1 > $1.1 }.prefix(6).map { "\($0.0)=\($0.1 >> 10)K" }.joined(separator: " ")
+        return parts.map { "\($0.0) \($0.1 >> 10)K" }.joined(separator: ", ") + " | cpu models \(modelCPU >> 10)K textures \(textureCPU >> 10)K meshes \(meshCPU >> 10)K | nodes \(scene.nodes.count) assets \(assets.count) meshes \(meshes.count) | top \(top) | deviceAllocated \((renderer?.metal.device.currentAllocatedSize ?? 0) >> 10)K"
+    }
 
     @_spi(Benchmark) public func terrainMemory() -> String {
         var cpuVertices = 0, cpuIndices = 0, bufferBytes = 0, allocated = 0
@@ -761,9 +1305,51 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return (o, d / l)
     }
 
+    func coveredByInteractiveElement(_ view: LoomView, at p: CGPoint) -> Bool {
+        guard let c = container, let top = view.interactiveElement(at: p), top !== c else { return false }
+        var inside: Element? = top
+        while let e = inside, e !== c {
+            if e.style.panel3d != .null, case let .record(node) = e.style.node3d, node["hoverable"]?.isTruthy == false { return false }
+            inside = e.parent
+        }
+        var ancestor: Element? = c.parent
+        while let a = ancestor {
+            if a === top { return false }
+            ancestor = a.parent
+        }
+        return true
+    }
+
+    func sceneOwning(_ p: CGPoint, _ view: LoomView) -> LoomScenePlugin? {
+        if let top = extras.last(where: { $0.local(p, view) != nil }) { return top }
+        return local(p, view) != nil ? self : nil
+    }
+
+    func owns(_ p: CGPoint, _ view: LoomView) -> Bool {
+        let lead = group ?? self
+        guard !lead.extras.isEmpty else { return true }
+        return lead.sceneOwning(p, view) === self
+    }
+
+    func sceneHolding(_ args: [Value]) -> LoomScenePlugin {
+        guard !extras.isEmpty, let id = args.first?.asString, !id.isEmpty, scene.node(id) == nil else { return self }
+        return extras.first { $0.scene.node(id) != nil } ?? self
+    }
+
     public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
+        guard !extras.isEmpty else { return press(view, at: p, event: event) }
+        let target = sceneOwning(p, view) ?? self
+        pressedScene = target
+        return target.press(view, at: p, event: event)
+    }
+
+    func press(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
+        noteInteraction()
+        pendingTap = nil
         if usesPanels, panelTarget(view, at: p) != nil { return false }
         guard let q = local(p, view) else { return false }
+        if coveredByInteractiveElement(view, at: p) { return false }
+        pressing = true
         if handlers.contains("key"), view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         guard let (o, d) = ray(q) else { return false }
         if !config.paused, let ph = physics, ph.beginGrab(origin: o, direction: d) {
@@ -771,26 +1357,96 @@ public final class LoomScenePlugin: LoomViewPlugin {
             schedule()
             return true
         }
-        guard handlers.contains("tap3d") else { return false }
+        guard handlers.contains("tap3d"), event.type == .leftMouseDown, !event.modifierFlags.contains(.control) else { return false }
+        pendingTap = (p, 0)
+        view.beginDragGesture(at: p)
+        return true
+    }
+
+    func tap(_ view: LoomView, at p: CGPoint) {
+        guard let q = local(p, view), let (o, d) = ray(q) else { return }
         if let hit = scene.pick(origin: o, direction: d) {
             _ = view.handle("tap3d", [.string(hit.id), r3(hit.point.x), r3(hit.point.y), r3(hit.point.z)])
         } else if abs(d.y) > 1e-5 {
             let t = -o.y / d.y
-            guard t > 0 else { return true }
+            guard t > 0 else { return }
             let g = o + d * t
             _ = view.handle("tap3d", [.string(""), r3(g.x), r3(0), r3(g.z)])
         }
         schedule()
-        return true
+    }
+
+    public func mouseMoved(_ view: LoomView, at point: CGPoint?) {
+        guard !extras.isEmpty else { return move(view, at: point, owner: true) }
+        let owner = point.flatMap { sceneOwning($0, view) }
+        for scene in [self] + extras where scene !== owner { scene.move(view, at: point, owner: false) }
+        owner?.move(view, at: point, owner: true)
+    }
+
+    func move(_ view: LoomView, at point: CGPoint?, owner: Bool) {
+        if owner { noteInteraction() }
+        guard handlers.contains("hover3d") else { return }
+        hoverPoint = point
+        updateHover(view)
+    }
+
+    func hoverTarget(_ view: LoomView) -> (id: String, point: F3) {
+        guard let p = hoverPoint, let q = local(p, view), owns(p, view) else { return ("", .zero) }
+        if usesPanels, panelTarget(view, at: p) != nil { return ("", .zero) }
+        if coveredByInteractiveElement(view, at: p) { return ("", .zero) }
+        guard let (o, d) = ray(q), let hit = scene.pick(origin: o, direction: d, hovering: true), !hit.id.isEmpty else { return ("", .zero) }
+        return hit
+    }
+
+    func updateHover(_ view: LoomView, deferred: Bool = false) {
+        if config.hoverPaused || pressing || view.pointerGestureActive { return }
+        let target = hoverTarget(view)
+        guard target.id != hoveredId else { return }
+        hoveredId = target.id
+        let args: [Value] = [.string(target.id), r3(target.point.x), r3(target.point.y), r3(target.point.z)]
+        if deferred {
+            DispatchQueue.main.async { [weak view] in _ = view?.handle("hover3d", args) }
+        } else {
+            _ = view.handle("hover3d", args)
+        }
     }
 
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
+        (pressedScene ?? self).drag(view, at: point)
+    }
+
+    func drag(_ view: LoomView, at point: CGPoint) -> Bool {
+        noteInteraction()
+        if let press = pendingTap {
+            let travel = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
+            pendingTap = travel > Self.tapSlop ? nil : (press.point, travel)
+        }
         guard let ph = physics, ph.grabbed != nil else { return false }
         if let q = local(point, view), let (origin, direction) = ray(q) { ph.moveGrab(origin: origin, direction: direction) }
         return true
     }
 
     public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {
+        let target = pressedScene ?? self
+        pressedScene = nil
+        return target.release(view, at: point)
+    }
+
+    func release(_ view: LoomView, at point: CGPoint) -> Bool {
+        noteInteraction()
+        if pressing {
+            pressing = false
+            if hoverPoint != nil, handlers.contains("hover3d") {
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view else { return }
+                    self.updateHover(view)
+                }
+            }
+        }
+        if let press = pendingTap {
+            pendingTap = nil
+            if hypot(point.x - press.point.x, point.y - press.point.y) <= Self.tapSlop { tap(view, at: press.point) }
+        }
         guard let ph = physics, ph.grabbed != nil else { return false }
         ph.endGrab()
         schedule()
@@ -804,13 +1460,21 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
+        noteInteraction()
+        guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
         guard handlers.contains("key") else { return false }
-        if event.isARepeat { return true }
+        if event.isARepeat { return keysDown.contains(event.keyCode) }
+        guard view.handleTaking("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)], directInput: view.routesShortcutKeys) else { return false }
         keysDown.insert(event.keyCode)
-        _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(true)])
         schedule()
         return true
+    }
+
+    static func contains(_ root: Element, _ e: Element) -> Bool {
+        var p: Element? = e
+        while let x = p, x !== root { p = x.parent }
+        return p != nil
     }
 
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
@@ -822,6 +1486,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func query(_ name: String, _ args: [Value]) -> Value {
+        sceneHolding(args).answer(name, args)
+    }
+
+    func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
         func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
@@ -831,6 +1499,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
                   let hit = scene.terrainSurface(node, x: x, z: z) else { return .null }
             if name == "g3d.height" { return .double(Double(hit.point.y)) }
             return .list([.double(Double(hit.normal.x)), .double(Double(hit.normal.y)), .double(Double(hit.normal.z))])
+        case "g3d.time":
+            return .double((scene.time * 10000).rounded() / 10000)
         case "g3d.keys":
             return .list(Set(heldKeyNames.values).sorted().map(Value.string))
         case "g3d.position":
@@ -920,6 +1590,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     public func perform(_ name: String, _ args: [Value]) {
+        sceneHolding(args).act(name, args)
+    }
+
+    func act(_ name: String, _ args: [Value]) {
         if performGame(name, args) { return }
         if performCustom(name, args) { return }
         func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }

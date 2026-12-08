@@ -79,6 +79,7 @@ A scroll container, vertical by default. A fling's momentum runs on the render s
 - `ScrollView(.horizontal)` lays its children out left to right; `reveal: "id"` keeps that child visible (the `metrics` topic, Horizontal scroll views).
 - `.elastic("top")` picks the edges that rubber-band: `"both"` (default), `"top"`, `"bottom"`, `"none"`. A stretched edge is a real offset (negative above the top), so a pull-to-refresh can read it.
 - `.scrollIndicators(false)` hides the vertical indicator: no knob is drawn and the 12 pt scroller strip at the trailing edge takes no hover, click or drag. `.scrollIndicators()` is the default; a bool state toggles it. Scrolling, `.elastic` and `.loadMore` are unaffected.
+- `.bendsBottom()` curves the rows away as they scroll over the bottom edge, like paper over a rounded ledge. It only changes the drawing of the last 21 pt; layout, hit testing and scrolling are unaffected. Only a vertical ScrollView takes it, and where the system can't draw it the edge stays flat.
 - `.contentInsets(top: 136, bottom: 20)` keeps the first row 136 pt below the top and the last 20 pt above the bottom, so a list scrolls under a header or a bar and still rests clear of it; either side may be left out. The values may be state, so a bar that grows moves the content with it. Only a vertical ScrollView takes it, and each ScrollView of a document has its own.
 - `.scrollerInsets(top: 136, bottom: 20)` shortens the track of the vertical indicator by those amounts; pair it with `.contentInsets` of the same values so the knob stays beside the visible rows.
 
@@ -102,7 +103,11 @@ A scroll container, vertical by default. A fling's momentum runs on the render s
 
 They animate unless the third argument is `false`, and run after the action's changes are laid out, so a row the action appends can be the target; a lazy row that is not created yet is created first. `scroll.to(id, "bottom")` on a `ScrollView(anchor: .bottom)` pins it again.
 
+Horizontal scroll actions use the strip's reveal spring. Passing `false` sets the position immediately, including when a reveal is already in progress.
+
     Button("Send") { rows.append(draft); scroll.to("thread", "bottom") }
+
+On iOS, `LoomView.touchScrollConfiguration` can opt a vertical scroll into UIKit touch kinetics: edge stretch uses the same formula with `0.55` over accumulated finger travel, with UIKit-style deceleration and spring-back.
 
 ### Pager
 
@@ -275,6 +280,23 @@ When the end of the scroll view comes within `threshold` pt (default 1500), the 
 
 A horizontal trackpad swipe slides the row and shows the buttons on that side; a full swipe runs the outermost option. The block gets `action`, the option's id, and `source`, one of `"fullSwipe"`, `"pill"` or `"accessibility"`.
 Options are records `["id": "pin", "title": l10n("…"), "icon": "icon.pin", "color": .green, "destructive": false, "fill": false]`: `fill: true` slides the row out (for an action that removes it). Tests run an option with `swipe("row-2", "delete")`, as a finished swipe does. More options and the geometry: the `metrics` topic.
+
+`style: "itemList"` uses the full-size ItemList button geometry and keeps pill widths fixed during swipe and settle. Touch pans in this style clear the press on claim and apply travel beyond 25 pt of horizontal hysteresis. The release velocity is a least-squares fit over the last 80 ms of coalesced touch movement.
+On iOS, `leadingInset:` adds the leading safe-area spacing to the pill position, its hit target, and the open distance. It defaults to zero and applies only to ItemList reveals. `trailingInset:` adds the corresponding spacing on the trailing side.
+`pillMinWidth:`, `pillHeight:`, `pillFontSize:`, `pillCornerRadius:` and `pillMargin:` accept point values. The margin applies on both edges of the pill group. Long titles inside pills can increase the shared width. The iconless ItemList pill defaults to 60 × 32 pt, 13 pt regular type, a 16 pt corner radius, and 10 pt margins.
+
+An ItemList option can set `actionPolicy` to `"modelClose"`, `"fillUntilRemoval"` or `"fillThenReset"`. With `modelClose`, delivery leaves the row open and accepts replacement options until the host closes it. `fillUntilRemoval` leaves the filled row in place until the model removes it or the host resets it. `fillThenReset` snaps closed at rest.
+A structural change to the active options or fill geometry clears a fill immediately. Call `LoomView.resetReveal(id:)` for an immediate model reset.
+
+Pass the active and preceding separator IDs as `separators: [id, previousID]` with the ItemList `surface:` modifier. Each separator needs its own render layer. The reveal multiplies its opacity by the inverse of the baked surface track. Place any independently animated opacity on an ancestor so its timing composes with the reveal.
+Hosts can read the current surface value via `LoomView.presentedRevealSurfaceOpacity(id:)`.
+Icon options use a 50 pt circle or a 60 × 32 pt compact pill when the row cannot fit the circle and caption. A regular 11 pt caption sits 4 pt below the shape and fades during overswipe. The resolved shape determines the icon factory's 40 or 24 pt size cap. Icon captions fit their slots and keep one-button travel at 70 pt or 80 pt before any safe inset.
+
+### onSwipeDrag
+
+`.onSwipeDrag(leading: true, trailing: true) { … }` on a row's top element claims a horizontal trackpad swipe over it the way `.reveal` does (axis lock, `edge:`, one active row, the host's direction check), but moves and draws nothing: the document drives the row.
+The block runs on every step with `phase` ("began", "changed", "ended" or "cancelled"), `progress` (translation over the row width, -1…1, negative when the content moves left), `velocity` (points per second) and `translation` (points).
+`leading` allows swipes that move the content right, `trailing` those that move it left. Momentum after the end is swallowed; a vertical scroll or a new swipe cancels the drag; a swipe that starts over an overflowing horizontal strip is left to the strip.
 
 ## Reordering
 

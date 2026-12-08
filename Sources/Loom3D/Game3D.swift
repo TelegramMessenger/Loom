@@ -20,6 +20,8 @@ final class Scene3DGame {
     var path: [F3] = []
     var fixedTicking = false
     var budget = LoomTickBudget()
+    var navGrids: [String: NavGrid3D] = [:]
+    var navBudget = NavBudget3D()
 }
 
 extension Scene3DModel {
@@ -208,7 +210,7 @@ extension LoomScenePlugin {
             guard let x = num(0), let y = num(1), let z = num(2), let hit = navMesh()?.nearest(F3(x, y, z)) else { return .null }
             return .list([r3(hit.point.x), r3(hit.point.y), r3(hit.point.z)])
         default:
-            return nil
+            return queryNav(name, args)
         }
     }
 

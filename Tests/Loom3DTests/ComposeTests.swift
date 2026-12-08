@@ -105,6 +105,24 @@ final class ComposeTests: XCTestCase {
         XCTAssertNil(v.interactiveElement(at: viewPoint), "an occluded panel takes no taps")
     }
 
+    func testManyNewTexturePanelsRasterOverSeveralFramesWithinABudget() throws {
+        let panels = (0..<5).map { "Panel3D(.texture, width: 2) { Text(\"sign \($0)\").font(size: 20).frame(width: 200, height: 80) }.position([\(Double($0) * 2.2 - 4.4), 1, 0]).id(\"p\($0)\")" }.joined(separator: "\n")
+        LoomScenePlugin.panelRasterBudget = 0
+        defer { LoomScenePlugin.panelRasterBudget = 0.004 }
+        let v = LoomView(document: try LoomCompiler.compile("Scene3D(camera: .perspective(fov: 50, position: [0, 2, 9], target: [0, 1, 0]), background: \"#000\") {\n\(panels)\n}.frame(width: 400, height: 240)"), frame: NSRect(x: 0, y: 0, width: 400, height: 240), trust: .app)
+        v.startSources()
+        v.updateNow()
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        guard p.renderer != nil else { throw XCTSkip("Metal unavailable") }
+        var drawn = [p.panelTextures.values.filter { $0.current >= 0 }.count]
+        while drawn.count < 7 {
+            p.render(dt: 0)
+            drawn.append(p.panelTextures.values.filter { $0.current >= 0 }.count)
+        }
+        XCTAssertEqual(Array(drawn.drop { $0 == 0 }.prefix(5)), [1, 2, 3, 4, 5], "one new panel per frame when the budget is spent, so a nightfall full of signs doesn't stall a frame")
+        XCTAssertFalse(p.panelRastersDeferred)
+    }
+
     func testTexturePanelsRedrawOnlyWhenTheirViewsChange() throws {
         let v = try view(ComposeTests.settings.replacingOccurrences(of: "Panel3D(width: 3)", with: "Panel3D(.texture, width: 3)") + "\nText(\"outside \\(taps)\")")
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -264,7 +282,7 @@ final class ComposeTests: XCTestCase {
         let card = try XCTUnwrap(v.element(withId: "panel"))
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if let placed = v.renderer.layerFrameInRoot(toggle),
+            if let placed = v.renderer.layerFrameInRoot(toggle), placed.width > 1,
                ((card.renderObject as? CALayer)?.transform.m14 ?? 0) != 0,
                abs(native.frame.minX - placed.minX) <= 0.5,
                abs(native.frame.minY - placed.minY) <= 0.5 {

@@ -166,6 +166,10 @@ func run(_ name: String, _ make: () -> P2World, steps: Int, hz: Float, substeps:
 }
 
 let args = CommandLine.arguments
+if args.contains("--plugin-game") {
+    PluginGameBench.run(seconds: args.firstIndex(of: "--seconds").flatMap { Int(args[$0 + 1]) } ?? 30, crowd: args.contains("--crowd"))
+    exit(0)
+}
 let traceEvery = args.firstIndex(of: "--trace").map { Int(args[$0 + 1]) ?? 0 } ?? 0
 let quick = args.contains("--quick")
 let filter = args.firstIndex(of: "--only").map { args[$0 + 1] }

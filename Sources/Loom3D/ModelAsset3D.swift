@@ -55,8 +55,10 @@ public struct ModelVertex3D {
 public final class ModelTexture3D {
     public let width: Int
     public let height: Int
-    public let pixels: Data
-    var gpu: MTLTexture?
+    public private(set) var pixels: Data
+    var gpu: MTLTexture? {
+        didSet { if gpu != nil { pixels = Data() } }
+    }
 
     init(_ texture: ModelPreviewPayload.Texture) {
         width = texture.width
@@ -73,8 +75,10 @@ public struct ModelMaterial3D {
     public let materialKind: UInt8
     public let textureIndex: Int
     public let isDoubleSided: Bool
+    public let glyphKey: String
 
     init(_ material: ModelPreviewPayload.Material) {
+        glyphKey = GlyphMaterial3D.materialKey(material.name)
         color = material.color
         let r = UInt32(max(0, min(255, Int((material.color.x * 255).rounded()))))
         let g = UInt32(max(0, min(255, Int((material.color.y * 255).rounded()))))
@@ -102,17 +106,49 @@ public struct ModelMaterial3D {
     ))
 }
 
+public final class Model3DPart {
+    public struct Piece: Equatable {
+        public let submesh: Int
+        public let indexStart: Int
+        public let indexCount: Int
+    }
+
+    public let name: String
+    public let joint: Int
+    public let pieces: [Piece]
+    public let triangles: Int
+    public let lo: F3
+    public let hi: F3
+
+    init(name: String, joint: Int, pieces: [Piece], triangles: Int, lo: F3, hi: F3) {
+        self.name = name
+        self.joint = joint
+        self.pieces = pieces
+        self.triangles = triangles
+        self.lo = lo
+        self.hi = hi
+    }
+}
+
 public final class ModelSubmesh3D {
-    public let vertices: [ModelVertex3D]
-    public let indices: [UInt32]
+    public let name: String
+    public let hasCards: Bool
+    public private(set) var vertices: [ModelVertex3D]
+    public private(set) var indices: [UInt32]
     public let triangles: Int
     public let materialIndex: Int
     public let isSkinned: Bool
     public let lo: F3
     public let hi: F3
-    var gpu: GPUSkinnedMesh?
+    let rankOffsets: [Int32]
+    let rankBounds: [F3]
+    var gpu: GPUSkinnedMesh? {
+        didSet { if gpu != nil { vertices = []; indices = [] } }
+    }
 
-    init(_ mesh: ModelPreviewPayload.Mesh) {
+    init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
+        name = mesh.name
+        hasCards = mesh.cards.count == mesh.vertexCount * 2 && mesh.cards.contains { $0 != 0 }
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2
@@ -165,10 +201,62 @@ public final class ModelSubmesh3D {
                 weights = F4(1, 0, 0, 0)
                 joints = SIMD4<UInt16>(0, 0, 0, 0)
             }
-            verts.append(ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints))
+            var vertex = ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints)
+            if hasCards {
+                let ox = mesh.cards[i * 2], oy = mesh.cards[i * 2 + 1]
+                let qx = Int16(max(-32767, min(32767, (ox * 1024).rounded()))), qy = Int16(max(-32767, min(32767, (oy * 1024).rounded())))
+                vertex.pad0 = UInt32(UInt16(bitPattern: qx)) | UInt32(UInt16(bitPattern: qy)) << 16
+                let reach = max(abs(ox), abs(oy))
+                lo = simd_min(lo, p - F3(repeating: reach))
+                hi = simd_max(hi, p + F3(repeating: reach))
+            }
+            verts.append(vertex)
         }
         self.vertices = verts
-        self.indices = mesh.indices
+        let triangleCount = mesh.indices.count / 3
+        if skinned, !ranks.isEmpty, triangleCount > 0, verts.count == count {
+            var triangleRank = [Int32](repeating: 0, count: triangleCount)
+            var counts = [Int32](repeating: 0, count: ranks.count + 1)
+            for t in 0 ..< triangleCount {
+                let v = verts[min(Int(mesh.indices[t * 3]), count - 1)]
+                var joint = Int(v.j0), best = v.w0
+                if v.w1 > best { best = v.w1; joint = Int(v.j1) }
+                if v.w2 > best { best = v.w2; joint = Int(v.j2) }
+                if v.w3 > best { joint = Int(v.j3) }
+                let r = joint < ranks.count ? ranks[joint] : Int32(ranks.count - 1)
+                triangleRank[t] = r
+                counts[Int(r) + 1] += 1
+            }
+            var offsets = [Int32](repeating: 0, count: ranks.count + 1)
+            for r in 0 ..< ranks.count { offsets[r + 1] = offsets[r] + counts[r + 1] }
+            var cursor = offsets
+            var sorted = [UInt32](repeating: 0, count: triangleCount * 3)
+            for t in 0 ..< triangleCount {
+                let r = Int(triangleRank[t])
+                let at = Int(cursor[r]) * 3
+                cursor[r] += 1
+                sorted[at] = mesh.indices[t * 3]
+                sorted[at + 1] = mesh.indices[t * 3 + 1]
+                sorted[at + 2] = mesh.indices[t * 3 + 2]
+            }
+            self.indices = sorted
+            self.rankOffsets = offsets
+            var bounds = [F3](repeating: F3(repeating: .greatestFiniteMagnitude), count: ranks.count * 2)
+            for r in 0 ..< ranks.count {
+                bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
+                for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
+                    let v = verts[min(Int(sorted[k]), count - 1)]
+                    let p = F3(v.px, v.py, v.pz)
+                    bounds[r * 2] = simd_min(bounds[r * 2], p)
+                    bounds[r * 2 + 1] = simd_max(bounds[r * 2 + 1], p)
+                }
+            }
+            self.rankBounds = bounds
+        } else {
+            self.indices = mesh.indices
+            self.rankOffsets = []
+            self.rankBounds = []
+        }
         self.triangles = mesh.triangleCount
         self.materialIndex = Int(mesh.material)
         self.isSkinned = skinned
@@ -328,6 +416,40 @@ public final class Model3DAsset {
     public let hi: F3
     public let totalTriangles: Int
     public let byteCost: Int
+    let jointRank: [Int32]
+    let subtreeSize: [Int32]
+    private var partCache: [String: Model3DPart] = [:]
+    private var missingParts: Set<String> = []
+    private let partLock = NSLock()
+    static let maxCachedParts = 512
+
+    public func part(named name: String) -> Model3DPart? {
+        partLock.lock()
+        defer { partLock.unlock() }
+        if let cached = partCache[name] { return cached }
+        if missingParts.contains(name) { return nil }
+        guard let skel = skeleton, let joint = skel.jointIndex(named: name), joint < jointRank.count else {
+            if missingParts.count < Self.maxCachedParts { missingParts.insert(name) }
+            return nil
+        }
+        let first = Int(jointRank[joint]), last = first + Int(subtreeSize[joint])
+        var pieces: [Model3DPart.Piece] = []
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        var triangles = 0
+        for (i, sub) in submeshes.enumerated() where sub.rankOffsets.count > last {
+            let start = Int(sub.rankOffsets[first]), end = Int(sub.rankOffsets[last])
+            guard end > start else { continue }
+            pieces.append(Model3DPart.Piece(submesh: i, indexStart: start * 3, indexCount: (end - start) * 3))
+            triangles += end - start
+            for r in first ..< last where r * 2 + 1 < sub.rankBounds.count && sub.rankOffsets[r + 1] > sub.rankOffsets[r] {
+                lo = simd_min(lo, sub.rankBounds[r * 2])
+                hi = simd_max(hi, sub.rankBounds[r * 2 + 1])
+            }
+        }
+        let part = Model3DPart(name: name, joint: joint, pieces: pieces, triangles: triangles, lo: pieces.isEmpty ? .zero : lo, hi: pieces.isEmpty ? .zero : hi)
+        if partCache.count < Self.maxCachedParts { partCache[name] = part }
+        return part
+    }
 
     public convenience init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
         try payload.validate(limits: limits)
@@ -341,9 +463,35 @@ public final class Model3DAsset {
         self.id = id
         let mats = payload.materials.map { ModelMaterial3D($0) }
         let texs = payload.textures.map { ModelTexture3D($0) }
-        let subs = payload.meshes.map { ModelSubmesh3D($0) }
         let skel = payload.skeleton.map { Skeleton3D($0) }
         let jointCount = skel?.joints.count ?? 0
+        var ranks = [Int32](repeating: 0, count: jointCount)
+        var sizes = [Int32](repeating: 1, count: jointCount)
+        if let skel {
+            var children = [[Int]](repeating: [], count: jointCount)
+            var roots: [Int] = []
+            for (i, j) in skel.joints.enumerated() {
+                if j.parentIndex >= 0 && j.parentIndex < jointCount && j.parentIndex != i { children[j.parentIndex].append(i) } else { roots.append(i) }
+            }
+            var visited = [Bool](repeating: false, count: jointCount)
+            var order: [Int] = []
+            var stack = roots.reversed().map { $0 }
+            while let j = stack.popLast() {
+                guard !visited[j] else { continue }
+                visited[j] = true
+                order.append(j)
+                stack.append(contentsOf: children[j].reversed())
+            }
+            for j in 0 ..< jointCount where !visited[j] { order.append(j) }
+            for (r, j) in order.enumerated() { ranks[j] = Int32(r) }
+            for j in order.reversed() {
+                let p = skel.joints[j].parentIndex
+                if p >= 0, p < jointCount, p != j, visited[p] { sizes[p] += sizes[j] }
+            }
+        }
+        jointRank = ranks
+        subtreeSize = sizes
+        let subs = payload.meshes.map { ModelSubmesh3D($0, ranks: ranks) }
         var clipList: [AnimationClip3D] = []
         var clipMap: [String: Int] = [:]
         clipList.reserveCapacity(payload.animations.count)
@@ -459,13 +607,15 @@ public struct AnimationLayer3D: Equatable {
     public var joint: String?
     public var sync: Bool
     public var loop: Bool
+    public var additive: Bool
 
-    public init(clip: String, weight: Float = 1, joint: String? = nil, sync: Bool? = nil, loop: Bool = true) {
+    public init(clip: String, weight: Float = 1, joint: String? = nil, sync: Bool? = nil, loop: Bool = true, additive: Bool = false) {
         self.clip = clip
         self.weight = weight
         self.joint = joint
-        self.sync = sync ?? (joint == nil)
+        self.sync = sync ?? (joint == nil && !additive)
         self.loop = loop
+        self.additive = additive
     }
 }
 
@@ -478,6 +628,7 @@ public final class AnimationPlayer3D {
         var root: Int
         var sync: Bool
         var loop: Bool
+        var additive: Bool
         var time: Float
         var mask: [Float]
     }
@@ -497,16 +648,19 @@ public final class AnimationPlayer3D {
     private var blendDuration: Float = 0
     private var blendElapsed: Float = 0
 
-    private var localT: [F3]
-    private var localR: [F4]
-    private var localS: [F3]
+    var localT: [F3]
+    var localR: [F4]
+    var localS: [F3]
     private var snapT: [F3] = []
     private var snapR: [F4] = []
     private var snapS: [F3] = []
 
-    public private(set) var globalPose: [M4]
+    public internal(set) var globalPose: [M4]
     public private(set) var skinMatrices: [M4]
-    private var poseDirty: Bool = true
+    var poseDirty: Bool = true
+    var rig: CharacterRig3D?
+    private var locomotionClip: Int = -1
+    private var locomotionWeight: Float = 0
     private var customEvents: [String: [AnimationEvent3D]] = [:]
     var pendingEvents: [(name: String, clip: String)] = []
     private(set) var layers: [Layer] = []
@@ -522,15 +676,16 @@ public final class AnimationPlayer3D {
     }
 
     private var layersAdvance: Bool {
-        for l in layers where l.weight > 0 && !l.sync && speed != 0 && asset.clips[l.clip].duration > 1e-6 {
-            if l.loop || (speed > 0 ? l.time < asset.clips[l.clip].duration : l.time > 0) { return true }
+        for l in layers where l.weight > 0 && !l.sync && (speed != 0 || l.additive) && asset.clips[l.clip].duration > 1e-6 {
+            let rate = l.additive ? 1 : speed
+            if l.loop || (rate > 0 ? l.time < asset.clips[l.clip].duration : l.time > 0) { return true }
         }
         return false
     }
 
     public func setLayers(_ specs: [AnimationLayer3D]) {
         let skel = asset.skeleton
-        var resolved: [(clip: Int, weight: Float, root: Int, sync: Bool, loop: Bool)] = []
+        var resolved: [(clip: Int, weight: Float, root: Int, sync: Bool, loop: Bool, additive: Bool)] = []
         resolved.reserveCapacity(min(specs.count, Self.maxLayers))
         for spec in specs {
             guard resolved.count < Self.maxLayers, let ci = asset.clipIndexByName[spec.clip] else { continue }
@@ -539,9 +694,9 @@ public final class AnimationPlayer3D {
             if let joint = spec.joint {
                 root = skel?.jointIndex(named: joint) ?? -2
             }
-            resolved.append((ci, w, root, spec.sync, spec.loop))
+            resolved.append((ci, w, root, spec.sync, spec.loop, spec.additive))
         }
-        if resolved.count == layers.count && zip(resolved, layers).allSatisfy({ $0.clip == $1.clip && $0.root == $1.root && $0.sync == $1.sync && $0.loop == $1.loop }) {
+        if resolved.count == layers.count && zip(resolved, layers).allSatisfy({ $0.clip == $1.clip && $0.root == $1.root && $0.sync == $1.sync && $0.loop == $1.loop && $0.additive == $1.additive }) {
             for i in 0 ..< layers.count where layers[i].weight != resolved[i].weight {
                 layers[i].weight = resolved[i].weight
                 poseDirty = true
@@ -563,7 +718,7 @@ public final class AnimationPlayer3D {
                 }
             }
             let kept = layers.first { $0.clip == r.clip }?.time ?? 0
-            next.append(Layer(clip: r.clip, weight: r.weight, root: r.root, sync: r.sync, loop: r.loop, time: kept, mask: mask))
+            next.append(Layer(clip: r.clip, weight: r.weight, root: r.root, sync: r.sync, loop: r.loop, additive: r.additive, time: kept, mask: mask))
         }
         layers = next
         poseDirty = true
@@ -586,6 +741,18 @@ public final class AnimationPlayer3D {
         }
         poseDirty = false
     }
+
+    func setLocomotionBlend(clip: Int, weight: Float) {
+        let w = weight.isFinite ? max(0, min(1, weight)) : 0
+        let c = clip >= 0 && clip < asset.clips.count ? clip : -1
+        if c != locomotionClip || abs(w - locomotionWeight) > 1e-5 {
+            locomotionClip = c
+            locomotionWeight = w
+            poseDirty = true
+        }
+    }
+
+    func markPoseDirty() { poseDirty = true }
 
     public func setCustomEvents(_ map: [String: [AnimationEvent3D]]) {
         customEvents = map.mapValues { $0.sorted { $0.time < $1.time } }
@@ -663,7 +830,7 @@ public final class AnimationPlayer3D {
         guard dt > 0, dt.isFinite else { return }
         for i in 0 ..< layers.count where !layers[i].sync && layers[i].weight > 0 {
             let dur = asset.clips[layers[i].clip].duration
-            let next = Self.clampOrWrap(layers[i].time + dt * speed, duration: dur, loop: layers[i].loop)
+            let next = Self.clampOrWrap(layers[i].time + dt * (layers[i].additive ? 1 : speed), duration: dur, loop: layers[i].loop)
             if next != layers[i].time {
                 layers[i].time = next
                 poseDirty = true
@@ -834,13 +1001,27 @@ public final class AnimationPlayer3D {
                 localS[j] = s1
             }
         }
-        guard !layers.isEmpty else { return }
         let phase: Float
         if let targetClip, targetClip.duration > 1e-6 {
             phase = max(0, min(1, time / targetClip.duration))
         } else {
             phase = -1
         }
+        if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
+            let clip = asset.clips[locomotionClip]
+            let at = phase * clip.duration
+            let w = locomotionWeight
+            for j in 0 ..< count {
+                let ti = Int(clip.trackForJoint[j])
+                guard ti >= 0 else { continue }
+                let joint = skel.joints[j]
+                let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                localT[j] = simd_mix(localT[j], lt, F3(repeating: w))
+                localR[j] = Self.slerp(localR[j], lr, w)
+                localS[j] = simd_mix(localS[j], ls, F3(repeating: w))
+            }
+        }
+        guard !layers.isEmpty else { return }
         for li in 0 ..< layers.count {
             let layer = layers[li]
             guard layer.weight > 0 else { continue }
@@ -854,6 +1035,17 @@ public final class AnimationPlayer3D {
                 guard ti >= 0 else { continue }
                 let joint = skel.joints[j]
                 let (lt, lr, ls) = Self.sampleTrack(clip.tracks[ti], at: at, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                if layer.additive {
+                    let start = clip.tracks[ti].times.first ?? 0
+                    let (rt, rr, rs) = Self.sampleTrack(clip.tracks[ti], at: start, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
+                    let delta = simd_quatf(vector: lr) * simd_quatf(vector: rr).inverse
+                    let partial = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), delta, w)
+                    localR[j] = simd_normalize(partial * simd_quatf(vector: localR[j])).vector
+                    localT[j] += (lt - rt) * w
+                    let ratio = F3(rs.x != 0 ? ls.x / rs.x : 1, rs.y != 0 ? ls.y / rs.y : 1, rs.z != 0 ? ls.z / rs.z : 1)
+                    localS[j] *= simd_mix(F3(1, 1, 1), ratio, F3(repeating: w))
+                    continue
+                }
                 if w >= 1 {
                     localT[j] = lt
                     localR[j] = lr
@@ -873,14 +1065,21 @@ public final class AnimationPlayer3D {
             return
         }
         evaluateLocalPose()
+        composeGlobals()
+        if let rig { rig.apply(to: self) }
+        for j in skel.order {
+            skinMatrices[j] = globalPose[j] * skel.joints[j].inverseBindMatrix
+        }
+        poseDirty = false
+    }
+
+    func composeGlobals() {
+        guard let skel = asset.skeleton else { return }
         for j in skel.order {
             let joint = skel.joints[j]
             let local = M3D.tqs(localT[j], simd_quatf(vector: localR[j]), localS[j])
-            let g = joint.parentIndex >= 0 ? globalPose[joint.parentIndex] * local : local
-            globalPose[j] = g
-            skinMatrices[j] = g * joint.inverseBindMatrix
+            globalPose[j] = joint.parentIndex >= 0 ? globalPose[joint.parentIndex] * local : local
         }
-        poseDirty = false
     }
 
     @inline(__always)
@@ -1058,6 +1257,12 @@ public enum ModelLibrary {
         cachedBytes += built.byteCost
         lock.unlock()
         return built
+    }
+
+    static var cachedAssetCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache.count
     }
 
     public static func hasRegistered(name: String) -> Bool {

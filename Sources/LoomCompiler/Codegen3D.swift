@@ -2,16 +2,24 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "tiltShift", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows"]
+    static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
+    static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
     static let node3DModifiers: [String: String] = [
         "position": "position", "rotation": "rotation", "scale": "scale", "size": "size", "material": "material", "color": "color",
         "move": "move", "tag": "tag", "castShadow": "castShadow", "shadow": "castShadow", "receiveShadow": "receiveShadow", "spin": "spin", "visible": "visible",
-        "speed": "speed", "time": "time", "events": "events", "navmesh": "navmesh",
+        "speed": "speed", "time": "time", "events": "events", "navmesh": "navmesh", "part": "part", "hoverable": "hoverable",
     ]
     static let play3DLabels: Set<String> = ["clip", "loop", "blend", "speed", "time"]
     static let attach3DLabels: Set<String> = ["to", "joint"]
-    static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop"]
+    static let ascii3DNodeLabels: [String: String] = ["exposure": "asciiExposure", "detail": "asciiDetail", "fill": "asciiFill", "edges": "asciiEdges", "tint": "asciiTint", "tintMix": "asciiTintMix"]
+    static let mix3DLabels: Set<String> = ["clip", "weight", "joint", "sync", "loop", "additive"]
+    static let footIK3DLabels: Set<String> = ["feet", "weight", "maxStep", "align", "events", "tilt", "dust"]
+    static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
+    static let springBones3DLabels: Set<String> = ["joints", "stiffness", "damping", "gravity", "wind"]
+    static let locomotion3DLabels: Set<String> = ["walk", "run", "idle", "speeds", "lean", "face", "turn", "blend"]
+    static let maxSpringChains3D = 8
     static let body3DLabels = Set(["type", "shape", "density", "friction", "restitution", "bullet", "sensor", "events", "linearDamping", "angularDamping", "gravityScale", "fixedRotation", "velocity", "spin", "collide", "minVolume", "step", "slope", "jump", "vehicle", "drive", "engine", "brake", "steer", "hertz", "damping", "travel", "grip", "layer", "collidesWith", "mass", "inertia"]).union(deformableLabels)
     static let body3DTypes = bodyTypes.subtracting(["fluid", "particles", "platformer"]).union(["character", "vehicle", "wheel", "custom"])
     static let body3DShapes: Set<String> = ["box", "sphere", "capsule", "hull"]
@@ -19,6 +27,191 @@ extension Codegen {
     static let joint3DKinds: Set<String> = ["ball", "hinge", "fixed", "slider", "distance", "spring", "weld", "prismatic", "revolute", "wheel", "rope", "motor", "mouse", "gear", "pulley"]
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
+    static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live", "cutout"]
+    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live", "cutout"]
+    static let liveGlyphLabels: Set<String> = ["rate", "motion", "wind", "light"]
+
+    func liveGlyphs(_ e: ExprAST, _ subject: String, _ loc: Location) throws {
+        guard case let .record(fields) = e else { return }
+        for (key, value) in fields {
+            guard Codegen.liveGlyphLabels.contains(key) else { throw error("\(subject)(live:) is true, false or [\"rate\": 0.15, \"motion\": 1, \"wind\": 1]", loc) }
+            if case let .literal(v) = value, let d = v.asDouble, !(0...20).contains(d) { throw error("\(subject)(live: [\"\(key)\": …]) is 0…20 re-rolls a second", loc) }
+        }
+    }
+    static let waterMaterialLabels: Set<String> = ["_0", "color", "alphabet", "scale", "ink", "ripples", "weight", "live"]
+    static let glyphWeights: Set<String> = ["regular", "bold", "heavy"]
+    static let glyphGrassLabels: Set<String> = ["area", "density", "glyphs", "colors", "height", "sway", "patches", "seed", "holes", "paths", "weight", "push", "pushRadius", "live"]
+    static let particleLabels: Set<String> = ["count", "follow", "at", "area", "velocity", "gravity", "wind", "drag", "wander", "life", "cycle", "size", "stretch", "color", "glyphs", "spin", "collide", "bounce", "splash", "rings", "farFade", "lit", "seed"]
+
+    func particles3D(_ args: [Arg], _ loc: Location) throws -> ExprAST {
+        var fields: [(String, ExprAST)] = []
+        for a in args {
+            guard case let .expr(e) = a.value, let label = a.label, Codegen.particleLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
+                throw error("Particles3D takes \(Codegen.particleLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", loc)
+            }
+            if case let .literal(v) = e {
+                switch label {
+                case "count": guard let d = v.asDouble, (0...20000).contains(d) else { throw error("Particles3D(count:) is 0…20000 (trust budgets cap the scene at 3000, 8000 or 20000)", loc) }
+                case "follow": guard let f = v.asString, ["camera", "node"].contains(f) else { throw error("Particles3D(follow:) is \"camera\" or \"node\"", loc) }
+                case "glyphs": try glyphString(v, "Particles3D(glyphs:)", loc)
+                case "stretch": guard let d = v.asDouble, (0...1).contains(d) else { throw error("Particles3D(stretch:) is 0…1 seconds of motion", loc) }
+                case "bounce", "rings", "farFade": guard let d = v.asDouble, (0...1).contains(d) else { throw error("Particles3D(\(label):) is 0…1", loc) }
+                case "wind": guard let d = v.asDouble, (0...4).contains(d) else { throw error("Particles3D(wind:) is 0…4 (share of the scene wind)", loc) }
+                case "drag": guard let d = v.asDouble, (0...20).contains(d) else { throw error("Particles3D(drag:) is 0…20", loc) }
+                default: break
+                }
+            }
+            if label == "splash" { try splashGlyphs(e, loc) }
+            fields.append((label, e))
+        }
+        return .record(fields)
+    }
+
+    func splashGlyphs(_ e: ExprAST, _ loc: Location) throws {
+        switch e {
+        case let .literal(v) where v.asString != nil:
+            try glyphString(v, "Particles3D(splash:)", loc)
+        case let .record(fields):
+            for (key, value) in fields where key == "glyphs" {
+                if case let .literal(v) = value { try glyphString(v, "Particles3D(splash: [\"glyphs\": …])", loc) }
+            }
+        default:
+            return
+        }
+    }
+
+    func glyphString(_ v: Value, _ subject: String, _ loc: Location) throws {
+        guard let s = v.asString else { throw error("\(subject) is a string of up to \(LoomGlyphScalars.maxPerString) glyphs: \(LoomGlyphScalars.summary)", loc) }
+        if let problem = LoomGlyphScalars.rejection(s) {
+            throw error("\(subject) is up to \(LoomGlyphScalars.maxPerString) glyphs, \(LoomGlyphScalars.summary): \(problem)", loc)
+        }
+    }
+
+    static let materialColorLabels: Set<String> = ["color", "texture", "tint"]
+    static let maxMaterialColors = 32
+
+    func materialColors3D(_ m: Modifier) throws -> ExprAST {
+        let shape = ".materialColors takes one record of glTF material names (or \"prefix.*\" and \"*\") to a colour or [\"color\": c, \"texture\": false, \"tint\": true]"
+        guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value, m.views == nil else { throw error(shape, m.loc) }
+        switch e {
+        case let .record(entries):
+            guard entries.count <= Codegen.maxMaterialColors else {
+                throw error(".materialColors takes at most \(Codegen.maxMaterialColors) materials, got \(entries.count)", m.loc)
+            }
+            for (name, value) in entries {
+                guard !name.isEmpty, name.count <= 200 else { throw error(".materialColors material names are 1…200 characters", m.loc) }
+                switch value {
+                case let .literal(v):
+                    guard Codegen.hexColor(v) != nil || Codegen.hexColor8(v) else { throw error(".materialColors for \"\(name)\" is a colour \"#rrggbb\"", m.loc) }
+                case let .record(fields):
+                    for (key, field) in fields {
+                        guard Codegen.materialColorLabels.contains(key) else { throw error(".materialColors for \"\(name)\" takes \(Codegen.materialColorLabels.sorted().joined(separator: ", "))", m.loc) }
+                        if key == "color", case let .literal(v) = field, Codegen.hexColor(v) == nil && !Codegen.hexColor8(v) {
+                            throw error(".materialColors for \"\(name)\" is a colour \"#rrggbb\"", m.loc)
+                        }
+                    }
+                    guard fields.contains(where: { $0.0 == "color" }) else { throw error(".materialColors for \"\(name)\" needs color:", m.loc) }
+                default:
+                    continue
+                }
+            }
+        case .literal(.null):
+            break
+        case .literal:
+            throw error(shape, m.loc)
+        default:
+            break
+        }
+        return e
+    }
+
+    static func hexColor8(_ v: Value) -> Bool {
+        guard case var .string(s) = v else { return false }
+        if s.hasPrefix("#") { s.removeFirst() }
+        return s.count == 8 && UInt32(s, radix: 16) != nil
+    }
+
+    static let sway3DLabels: Set<String> = ["wind", "push", "radius", "stiffness", "damping", "amount", "kick"]
+
+    static func printableGlyphs(_ s: String) -> Bool {
+        LoomGlyphScalars.rejection(s) == nil
+    }
+
+    func material3D(_ expr: ExprAST, _ loc: Location) throws -> ExprAST {
+        guard case let .record(fields) = expr, let kind = fields.first(where: { $0.0 == "case" }), case let .literal(.string(name)) = kind.1, name == "glyphs" || name == "water" else { return expr }
+        var out: [(String, ExprAST)] = []
+        for (label, value) in fields {
+            if label == "case" { out.append((label, value)); continue }
+            guard (name == "water" ? Codegen.waterMaterialLabels : Codegen.glyphMaterialLabels).contains(label) else {
+                throw error(name == "water" ? ".water takes a color, then alphabet:, scale:, ink: and ripples: [ids]" : ".glyphs takes a color, then alphabet:, scale:, fill:, ink: and grain:", loc)
+            }
+            var value = value
+            if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
+            if label == "live" { try liveGlyphs(value, ".glyphs", loc) }
+            if label == "alphabets", case let .record(entries) = value {
+                guard entries.count <= 32 else {
+                    throw error(".glyphs(alphabets:) takes at most 32 materials, got \(entries.count): \(entries.map(\.0).joined(separator: ", "))", loc)
+                }
+                for (material, entry) in entries {
+                    if case let .literal(v) = entry, let a = v.asString {
+                        guard Codegen.glyphAlphabets.contains(a) || Codegen.printableGlyphs(a) else {
+                            throw error(".glyphs(alphabets:) for \"\(material)\" is an alphabet name or up to \(LoomGlyphScalars.maxPerString) glyphs, \(LoomGlyphScalars.summary): \(LoomGlyphScalars.rejection(a) ?? "")", loc)
+                        }
+                    } else if case let .record(fields) = entry {
+                        for (key, field) in fields {
+                            guard Codegen.glyphVariantLabels.contains(key) else {
+                                throw error(".glyphs(alphabets:) for \"\(material)\" takes \(Codegen.glyphVariantLabels.sorted().joined(separator: ", "))", loc)
+                            }
+                            if key == "alphabet", case let .literal(v) = field, let a = v.asString, !Codegen.glyphAlphabets.contains(a) {
+                                try glyphString(v, ".glyphs(alphabets:) for \"\(material)\"", loc)
+                            }
+                        }
+                    }
+                }
+            }
+            if case let .literal(v) = value {
+                switch label {
+                case "alphabet":
+                    guard let a = v.asString, Codegen.glyphAlphabets.contains(a) || Codegen.printableGlyphs(a) else {
+                        throw error(".\(name)(alphabet:) is \(Codegen.glyphAlphabets.sorted().map { "\"" + $0 + "\"" }.joined(separator: ", ")) or up to \(LoomGlyphScalars.maxPerString) glyphs, \(LoomGlyphScalars.summary) (spaces leave cells blank): \(v.asString.flatMap { LoomGlyphScalars.rejection($0) } ?? "a string")", loc)
+                    }
+                case "scale": guard let d = v.asDouble, (0.05...20).contains(d) else { throw error(".\(name)(scale:) is 0.05…20", loc) }
+                case "fill": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(fill:) is 0…1", loc) }
+                case "grain": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".glyphs(grain:) is 0…1", loc) }
+                case "ink": guard let d = v.asDouble, (0.5...4).contains(d) else { throw error(".\(name)(ink:) is 0.5…4", loc) }
+                case "inkFloor", "cutout": guard let d = v.asDouble, (0...1).contains(d) else { throw error(".\(name)(\(label):) is 0…1", loc) }
+                case "weight": guard let w = v.asString, Codegen.glyphWeights.contains(w) else { throw error(".\(name)(weight:) is \"regular\", \"bold\" or \"heavy\"", loc) }
+                default: break
+                }
+            }
+            out.append((label, value))
+        }
+        return .record(out)
+    }
+
+    func glyphGrass(_ args: [Arg], _ loc: Location) throws -> ExprAST {
+        var fields: [(String, ExprAST)] = []
+        for a in args {
+            guard case let .expr(e) = a.value, let label = a.label, Codegen.glyphGrassLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
+                throw error("GlyphGrass takes \(Codegen.glyphGrassLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", loc)
+            }
+            if case let .literal(v) = e {
+                switch label {
+                case "density": guard let d = v.asDouble, (0...400).contains(d) else { throw error("GlyphGrass(density:) is 0…400 cards per square unit", loc) }
+                case "height": guard let d = v.asDouble, (0.02...10).contains(d) else { throw error("GlyphGrass(height:) is 0.02…10", loc) }
+                case "sway": guard let d = v.asDouble, (0...4).contains(d) else { throw error("GlyphGrass(sway:) is 0…4", loc) }
+                case "patches": guard let d = v.asDouble, (0...0.95).contains(d) else { throw error("GlyphGrass(patches:) is 0…0.95", loc) }
+                case "glyphs": try glyphString(v, "GlyphGrass(glyphs:)", loc)
+                case "weight": guard let w = v.asString, Codegen.glyphWeights.contains(w) else { throw error("GlyphGrass(weight:) is \"regular\", \"bold\" or \"heavy\"", loc) }
+                default: break
+                }
+            }
+            if label == "live" { try liveGlyphs(e, "GlyphGrass", loc) }
+            fields.append((label, e))
+        }
+        return .record(fields)
+    }
     static let lightKinds: Set<String> = ["directional", "ambient", "point"]
     static let panelModes: Set<String> = ["layers", "texture"]
     static let panelDepths: Set<String> = ["auto", "front", "back"]
@@ -47,9 +240,63 @@ extension Codegen {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
             if label == "fields" { try validateFields(e, loc) }
+            if label == "tiltShift" { try validateTiltShift(e, loc) }
             fields.append((label, e))
         }
         return Prop(.scene3d, try propValue(.record(fields), scope))
+    }
+
+    func validateTiltShift(_ e: ExprAST, _ loc: Location) throws {
+        let shape = "tiltShift is [focus, band, blur]: the focus line as a share of the height from the top (0…1), the half-height of the sharp band (0…0.5) and the blur radius at the top and bottom edges in points (0…24)"
+        switch e {
+        case let .list(items):
+            guard items.count == 3 else { throw error(shape, loc) }
+            for (item, range) in zip(items, [0.0...1.0, 0.0...0.5, 0.0...24.0]) {
+                if case let .literal(v) = item, !(v.asDouble.map { range.contains($0) } ?? false) { throw error(shape, loc) }
+            }
+        case .literal(.null):
+            return
+        case .literal:
+            throw error(shape, loc)
+        default:
+            return
+        }
+    }
+
+    func ascii3D(_ m: Modifier) throws -> ExprAST {
+        var fields: [(String, ExprAST)] = []
+        for (i, a) in m.args.enumerated() {
+            guard case let .expr(e) = a.value else { throw error(".ascii takes values", m.loc) }
+            guard let label = a.label else {
+                guard i == 0 else { throw error(".ascii takes an optional on/off value first, then labelled options (\(Codegen.ascii3DLabels.sorted().joined(separator: ", ")))", m.loc) }
+                fields.append(("enabled", e))
+                continue
+            }
+            guard Codegen.ascii3DLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
+                throw error("unknown .ascii argument \(label) (\(Codegen.ascii3DLabels.sorted().joined(separator: ", ")))", m.loc)
+            }
+            switch (label, e) {
+            case ("cell", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(cell:) is [width, height] in points", m.loc) }
+                for item in items {
+                    if case let .literal(v) = item, let n = v.asDouble, !(4...48).contains(n) { throw error(".ascii(cell:) sides are 4…32 wide and 6…48 tall points", m.loc) }
+                }
+            case ("ramp", .literal(.string(let ramp))), ("water", .literal(.string(let ramp))), ("grass", .literal(.string(let ramp))):
+                guard !ramp.isEmpty, ramp.count <= (label == "ramp" ? 24 : 8) else { throw error(".ascii(\(label):) is 1…\(label == "ramp" ? 24 : 8) glyphs from darkest to brightest", m.loc) }
+            case ("edgeGlyphs", .literal(.string(let glyphs))):
+                guard glyphs.count == 4 else { throw error(".ascii(edgeGlyphs:) is 4 glyphs: vertical, rising, horizontal, falling (\"|/-\\\\\")", m.loc) }
+            case ("palette", .list(let colors)):
+                guard colors.count <= 16 else { throw error(".ascii(palette:) takes at most 16 colours", m.loc) }
+            case ("fog", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(fog:) is [near, far] in world units", m.loc) }
+            case ("aerialRange", .list(let items)):
+                guard items.count == 2 else { throw error(".ascii(aerialRange:) is [near, far] in world units", m.loc) }
+            default:
+                break
+            }
+            fields.append((label, e))
+        }
+        return .record(fields)
     }
 
     private static func setField(_ key: String, _ value: ExprAST, in fields: inout [(String, ExprAST)]) {
@@ -94,7 +341,7 @@ extension Codegen {
                     let shape = try validatedEnumCase(e, allowed: Codegen.meshShapes, subject: "Mesh shape", loc: loc)
                     Self.setField("shape", .literal(.string(shape)), in: &fields)
                 } else if let label = a.label, ["size", "color", "material"].contains(label) {
-                    Self.setField(label, e, in: &fields)
+                    Self.setField(label, label == "material" ? try material3D(e, loc) : e, in: &fields)
                 } else {
                     throw error("Mesh takes a shape, then size:, color: and material:", loc)
                 }
@@ -139,12 +386,20 @@ extension Codegen {
                     Self.setField("asset", e, in: &fields)
                     hasAsset = true
                 } else if let label = a.label, ["color", "material"].contains(label) {
-                    Self.setField(label, e, in: &fields)
+                    Self.setField(label, label == "material" ? try material3D(e, loc) : e, in: &fields)
                 } else {
                     throw error("Model takes an asset name, then optional color: and material:", loc)
                 }
             }
             guard hasAsset else { throw error("Model(\"asset.usdz\") needs an asset name", loc) }
+        case "Particles3D":
+            Self.setField("kind", .literal(.string("particles")), in: &fields)
+            Self.setField("particles", try particles3D(args, loc), in: &fields)
+        case "GlyphGrass":
+            Self.setField("kind", .literal(.string("grass")), in: &fields)
+            Self.setField("grass", try glyphGrass(args, loc), in: &fields)
+        case "NavGrid":
+            return try navGridNode(args, children, trailing, modifiers, scope, loc)
         case "Group":
             Self.setField("kind", .literal(.string("group")), in: &fields)
             guard args.isEmpty else { throw error("Group takes no arguments inside Scene3D", loc) }
@@ -170,10 +425,11 @@ extension Codegen {
             return try panel3DNode(fields: fields, panel: panel, children, trailing, modifiers, scope, loc)
         default:
             guard in3D else { return nil }
-            throw error("only Mesh, Light, Voxels, Terrain, Model, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
+            throw error("only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); \(name) is not a 3D node", loc)
         }
         guard name == "Group" || name == "Model" || children == nil else { throw error("\(name) takes no children", loc) }
         let (rest, all) = try node3DModifiers(modifiers, fields, terrain: name == "Terrain")
+        if name != "Model", all.contains(where: { $0.0 == "materialColors" }) { throw error(".materialColors colours the glTF materials of a Model, not a \(name)", loc) }
         var props: [Prop] = [Prop(.node3d, try propValue(.record(all), scope))]
         var childIdx: [Int32] = []
         if let c = children {
@@ -187,14 +443,62 @@ extension Codegen {
         return [add(Node(kind: (name == "Group" || name == "Model") ? .zstack : .rect, props: dedupe(props), children: childIdx))]
     }
 
-    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach"]
+    static let panel3DModifiers: Set<String> = ["position", "rotation", "scale", "move", "spin", "tag", "visible", "castShadow", "receiveShadow", "material", "attach", "ascii", "hoverable"]
 
     mutating func node3DModifiers(_ modifiers: [Modifier], _ input: [(String, ExprAST)], only: Set<String>? = nil, terrain: Bool = false) throws -> ([Modifier], [(String, ExprAST)]) {
         var fields = input
         var rest: [Modifier] = []
         var joints: [ExprAST] = []
         var mixes: [ExprAST] = []
+        var springs: [ExprAST] = []
         for m in modifiers {
+            if only == nil, let rig = try rig3D(m) {
+                if m.name == "springBones" {
+                    springs.append(rig)
+                    guard springs.count <= Codegen.maxSpringChains3D else {
+                        throw error("at most \(Codegen.maxSpringChains3D) .springBones chains per model, got \(modifiers.filter { $0.name == "springBones" }.count)", m.loc)
+                    }
+                    Self.setField("springs", .list(springs), in: &fields)
+                } else {
+                    Self.setField(m.name, rig, in: &fields)
+                }
+                continue
+            }
+            if m.name == "materialColors", only == nil {
+                Self.setField("materialColors", try materialColors3D(m), in: &fields)
+                continue
+            }
+            if m.name == "meshes", only == nil {
+                var record: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value, let label = a.label, ["hide", "show"].contains(label), !record.contains(where: { $0.0 == label }) else {
+                        throw error(".meshes takes hide: and show: lists of glTF mesh node names or \"prefix.*\"", m.loc)
+                    }
+                    record.append((label, e))
+                }
+                Self.setField("meshes", .record(record), in: &fields)
+                continue
+            }
+            if m.name == "sway", only == nil {
+                var record: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value, let label = a.label, Codegen.sway3DLabels.contains(label), !record.contains(where: { $0.0 == label }) else {
+                        throw error(".sway takes \(Codegen.sway3DLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc)
+                    }
+                    if case let .literal(v) = e, let d = v.asDouble {
+                        switch label {
+                        case "radius" where !(0.05...20).contains(d): throw error(".sway(radius:) is 0.05…20", m.loc)
+                        case "stiffness" where !(0.5...40).contains(d): throw error(".sway(stiffness:) is 0.5…40", m.loc)
+                        case "damping" where !(0...2).contains(d): throw error(".sway(damping:) is 0…2", m.loc)
+                        case "amount" where !(0...4).contains(d): throw error(".sway(amount:) is 0…4", m.loc)
+                        default: break
+                        }
+                    }
+                    record.append((label, e))
+                }
+                Self.setField("sway", .record(record), in: &fields)
+                continue
+            }
             if m.name == "mix", only == nil {
                 mixes.append(try mix3D(m))
                 guard mixes.count <= 4 else { throw error("at most 4 .mix layers per model", m.loc) }
@@ -225,6 +529,33 @@ extension Codegen {
                 }
                 continue
             }
+            if m.name == "ascii", only?.contains("ascii") ?? true {
+                var args = m.args
+                while let last = args.last, let label = last.label, Codegen.ascii3DNodeLabels[label] != nil, case let .expr(value) = last.value {
+                    if case let .literal(v) = value, let d = v.asDouble {
+                        switch label {
+                        case "exposure" where !(0.25...2).contains(d): throw error(".ascii(exposure:) on a 3D node is 0.25…2", m.loc)
+                        case "detail" where ![1, 2, 3, 4].contains(d): throw error(".ascii(detail:) on a 3D node is 1, 2, 3 or 4 (cells split 2, 3 or 4 ways)", m.loc)
+                        case "tintMix" where !(0...1).contains(d): throw error(".ascii(tintMix:) on a 3D node is 0…1", m.loc)
+                        case "fill" where !(0...1).contains(d): throw error(".ascii(fill:) on a 3D node is 0…1", m.loc)
+                        default: break
+                        }
+                    }
+                    Self.setField(Codegen.ascii3DNodeLabels[label] ?? label, value, in: &fields)
+                    args.removeLast()
+                }
+                if args.isEmpty && m.args.count > 0 { continue }
+                guard args.count == 1, args[0].label == nil, case let .expr(e) = args[0].value else {
+                    throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", ")), then an optional exposure:", m.loc)
+                }
+                if case let .enumCase(style) = e {
+                    guard Codegen.ascii3DStyles.contains(style) else { throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc) }
+                    Self.setField("ascii", .literal(.string(style)), in: &fields)
+                } else {
+                    Self.setField("ascii", e, in: &fields)
+                }
+                continue
+            }
             if m.name == "attach", only?.contains("attach") ?? true {
                 Self.setField("attach", try attach3D(m), in: &fields)
                 continue
@@ -243,7 +574,7 @@ extension Codegen {
             }
             switch values.count {
             case 0: Self.setField(key, .literal(.bool(true)), in: &fields)
-            case 1: Self.setField(key, values[0], in: &fields)
+            case 1: Self.setField(key, key == "material" ? try material3D(values[0], m.loc) : values[0], in: &fields)
             default: Self.setField(key, .list(values), in: &fields)
             }
         }
@@ -297,6 +628,28 @@ extension Codegen {
         let fields = try parse3DModifierFields(m, name: ".mix", allowed: Codegen.mix3DLabels, positional: ["clip", "weight"], rejectDuplicates: true)
         guard fields.contains(where: { $0.0 == "clip" }) else {
             throw error(".mix(\"clip\", weight:) needs a clip name", m.loc)
+        }
+        return .record(fields)
+    }
+
+    func rig3D(_ m: Modifier) throws -> ExprAST? {
+        let name: String, allowed: Set<String>, first: String
+        switch m.name {
+        case "footIK": (name, allowed, first) = (".footIK", Codegen.footIK3DLabels, "feet")
+        case "lookAt": (name, allowed, first) = (".lookAt", Codegen.lookAt3DLabels, "target")
+        case "springBones": (name, allowed, first) = (".springBones", Codegen.springBones3DLabels, "joints")
+        case "locomotion": (name, allowed, first) = (".locomotion", Codegen.locomotion3DLabels, "walk")
+        default: return nil
+        }
+        guard m.views == nil else { throw error("\(name) { } takes no views", m.loc) }
+        let fields = try parse3DModifierFields(m, name: name, allowed: allowed, positional: [first], rejectDuplicates: true)
+        guard fields.contains(where: { $0.0 == first }) else {
+            switch m.name {
+            case "footIK": throw error(".footIK([\"foot_L\", \"foot_R\"]) needs the foot joints", m.loc)
+            case "lookAt": throw error(".lookAt(target: [x, y, z] or \"id\") needs a target", m.loc)
+            case "springBones": throw error(".springBones([\"joint_1\", \"joint_2\", …]) needs a joint chain", m.loc)
+            default: throw error(".locomotion(walk: \"clip\") needs a walk clip", m.loc)
+            }
         }
         return .record(fields)
     }

@@ -238,6 +238,19 @@ public struct LoomCommandLine {
             break
         }
 
+        let outputFlags = args.dropFirst(2).indices.filter { args[$0] == "-o" }
+        let output: URL?
+        if let index = outputFlags.first {
+            guard outputFlags.count == 1, index + 1 < args.count, !args[index + 1].isEmpty,
+                  !args[index + 1].hasPrefix("-") else {
+                FileHandle.standardError.write(Data("-o requires exactly one output path\n".utf8))
+                exit(2)
+            }
+            output = URL(fileURLWithPath: args[index + 1])
+        } else {
+            output = nil
+        }
+
         let usesPrelude = applyPreludeOptions()
         let args = self.args
         do {
@@ -266,8 +279,8 @@ public struct LoomCommandLine {
                 FileHandle.standardError.write("\(args[1]): does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)\n".data(using: .utf8)!)
                 exit(1)
             }
-            if let o = args.firstIndex(of: "-o"), o + 1 < args.count {
-                try data.write(to: URL(fileURLWithPath: args[o + 1]))
+            if let output {
+                try data.write(to: output)
             }
             if args.contains("--dump") {
                 print("title: \(doc.title)")
@@ -278,6 +291,10 @@ public struct LoomCommandLine {
             }
             print("\(args[1]): \(doc.nodes.count) nodes, \(doc.exprs.count) exprs, \(doc.actions.count) actions, \(data.count) bytes")
             exit(0)
+        } catch let error as CompileError {
+            let excerpt = error.file == nil ? (try? String(contentsOfFile: args[1], encoding: .utf8)).flatMap { error.excerpt(in: $0) } : nil
+            FileHandle.standardError.write("\(args[1]):\(error)\n\(excerpt.map { $0 + "\n" } ?? "")".data(using: .utf8)!)
+            exit(1)
         } catch {
             FileHandle.standardError.write("\(args[1]):\(error)\n".data(using: .utf8)!)
             exit(1)

@@ -57,15 +57,16 @@ public struct LoomCompletionItem: Equatable {
 
 private final class LoomDocumentSymbolCache {
     private let lock = NSLock()
-    private var entry: DocumentSymbols?
+    private var entry: (symbols: DocumentSymbols, tokens: CompletionTokenSnapshot)?
 
     func symbols(for source: String) -> DocumentSymbols {
         lock.lock()
         defer { lock.unlock() }
 
-        if let entry, entry.source.utf8.elementsEqual(source.utf8) { return entry }
-        let symbols = DocumentSymbols.scan(source)
-        entry = symbols
+        if let entry, entry.symbols.source.utf8.elementsEqual(source.utf8) { return entry.symbols }
+        let tokens = CompletionTokenSnapshot.scan(source, previousSource: entry?.symbols.source, previous: entry?.tokens)
+        let symbols = DocumentSymbols.scan(source, tokens: tokens.tokens)
+        entry = (symbols, tokens)
         return symbols
     }
 }
@@ -346,7 +347,7 @@ public enum LoomCompletion {
                 if callName == "Span" {
                     return LoomCompletionIndex.rank(index.spanModifiers, partial: partial)
                 }
-                if ["Mesh", "Light", "Voxels", "Terrain", "Model", "Panel3D"].contains(callName) || scope == .scene3D {
+                if ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Panel3D"].contains(callName) || scope == .scene3D {
                     return LoomCompletionIndex.rank(index.modifiers3D, partial: partial)
                 }
                 if callName.first?.isLowercase == true && index.modifierDocs[callName] == nil && (Builtin.named(callName) != nil || EachOp.named(callName) != nil) {
@@ -494,7 +495,7 @@ public enum LoomCompletion {
         } else if call == "Light" {
             return rankValues(["directional", "ambient", "point"], detail: "light kind", partial: partial)
         } else if call == "material" {
-            let mats = ["lambert", "unlit", "pbr"].map { m -> LoomCompletionIndex.IndexedItem in
+            let mats = ["lambert", "unlit", "pbr", "glyphs", "water"].map { m -> LoomCompletionIndex.IndexedItem in
                 let e = LoomDocEntry(name: m, qualifiedName: ".\(m)", category: "3D Material", kind: .value, signature: ".\(m)(...)", summary: "3D shading material .\(m).")
                 return .init(LoomCompletionItem(label: m, insert: m + "(", detail: "material", kind: .value, signature: e.signature, summary: e.summary, doc: e))
             }

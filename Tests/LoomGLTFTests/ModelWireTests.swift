@@ -58,6 +58,19 @@ final class ModelWireTests: XCTestCase {
         }
     }
 
+    func testPluginLimitsTakeSixtyFourClipsPerModel() throws {
+        var model = payload(skinned: true)
+        let tracks = model.animations[0].tracks
+        model.animations = (0..<64).map { ModelPreviewPayload.AnimationClip(name: "clip\($0)", duration: 1, tracks: tracks) }
+        XCTAssertEqual(ModelPreviewLimits.plugin.maxAnimationClips, 64)
+        XCTAssertEqual(try ModelPreviewPayload.decode(model.encoded(), limits: .plugin).animations.count, 64)
+        XCTAssertThrowsError(try ModelPreviewPayload.decode(model.encoded(), limits: .untrusted))
+        model.animations.append(ModelPreviewPayload.AnimationClip(name: "clip64", duration: 1, tracks: tracks))
+        XCTAssertThrowsError(try ModelPreviewPayload.decode(model.encoded(), limits: .plugin)) {
+            XCTAssertEqual($0 as? ModelPreviewPayloadError, .limitExceeded)
+        }
+    }
+
     func testBulkVertexValidationRejectsNonFiniteAndOutOfRangeBits() throws {
         let bytes = payload(skinned: false).encoded()
         for bits: UInt32 in [0x7f80_0000, 0xff80_0000, 0x7f80_0001, 0xffc0_abcd] {

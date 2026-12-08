@@ -12,12 +12,16 @@ You can read, write, test and show Loom screens and components with the Loom too
 | `loom_read_screen {id}` | The screen's current source and its state contract. |
 | `loom_check {source, id?}` or `{id, edits}` | Compiles without rendering and returns errors with line, column and the line's text. With an `id`, it also checks the contract against that screen and returns a diff against its current source; with `edits` instead of `source`, it checks the screen with the edits applied. |
 | `loom_render {source or id, edits?, state?, width?, height?, theme?, actions?}` | Renders to a PNG (400x700 by default) and returns its path, the element tree (kind, text, frame), the events emitted and timings. The actions are `{"tap": "text or id"}`, `{"set": {"slot": value}}` and `{"scroll": dy}`, applied in order. |
-| `loom_write_screen {id, source, request?}` | Checks, then installs the screen as an override; nothing is installed while there are errors or a broken contract. The running screen updates live. When the host requires signatures, the tool signs the file, and files other programs write into the override folder are ignored. Pass `request`, the user's wish, so the change can follow newer screens. |
+| `loom_write_screen {id, source, request?}` | Checks, then installs the screen as an override; nothing is installed while there are errors or a broken contract. The screen updates live; the result is `{diff, version, versions, canUndo, canRedo}`. A host that requires signatures signs the file and ignores files others write. Pass `request`, the user's wish, so the change can follow new screens. |
 | `loom_edit_screen {id, edits, request?, dry_run?}` | Applies exact replacements `[{"old": text, "new": text}]` to the screen's current source (the override, else the bundled screen), checks the result like `loom_write_screen` and installs it. Each `old` must occur exactly once; the edits apply in order, all or none. Returns a short diff or the errors; `dry_run` only checks. |
-| `loom_revert_screen {id}` | Removes the override; the bundled screen comes back. |
+| `loom_revert_screen {id}` | Goes back to the bundled screen: the same as `loom_goto` with version 0. The history is kept, so `loom_redo` brings the change back. |
+| `loom_history {id}` | The versions of a screen (or of `components`): `{current, versions: [{version, request, date, summary}]}`. Version 0 is the bundled screen; every installed change adds one, and the last 50 are kept. |
+| `loom_undo {id, steps?}` / `loom_redo {id, steps?}` / `loom_goto {id, version}` | Install an earlier or later version live. A new change after an undo drops the versions ahead of it. Like the writes, they return `{diff, version, versions, canUndo, canRedo}`. |
 | `loom_version {}` | When the host tracks versions: its flavour, build, revision and ABI, and every override with its request, a diff against the base it was made for, the base now, whether it is shown, and its state (`current`, `reapplied`, `pending`, `failed`). |
 | `loom_pending_changes {failed?, reason?, retry?}` | Overrides that could not follow a newer bundled screen, with the request, the old diff and the reason. Redo one with `loom_read_screen` (now the new screen) and `loom_write_screen`; `failed` marks a redo failed, `retry` queues a failed one again. |
-| `loom_read_components {}` / `loom_write_components {source}` | The user component library (`components.loom`, component declarations only). |
+| `loom_read_components {}` | The user component library (`components.loom`) and the host prelude's shared constants with their values (`constants`, with `user` when the library changes one). |
+| `loom_write_components {source, request?, dry_run?}` | Replaces the library: constants (`let pageInset = 24`) and components only. A later definition wins over the prelude's in every override and, when the host recompiles its screens with it, in every screen that isn't locked or sensitive, so a shared constant changes spacing everywhere. Returns what a write returns; `dry_run` only diffs. |
+| `loom_revert_components {}` | Goes to version 0 of `components`: the library is removed and every screen uses the host prelude again. The history is kept, so `loom_redo {id: "components"}` brings it back. |
 | `loom_demo {source or id, title?}` | Opens the editor with a live preview, so the user can see and try the result. |
 
 `loom_docs` takes a topic (`start`, `state`, `lists`, `testing`, …), a topic and a heading (`"lists sticky"`), a view, modifier or function name (`"Toggle"`, `"reveal"`), or `"search <text>"`.
@@ -34,7 +38,7 @@ Three topics are generated: `reference` (every view, property, function and comp
 ## Rules
 
 - Use theme tokens, prelude components (host only; standalone `loomc` has none) and `l10n` keys. Keep geometry on whole points.
-- Write components for anything used twice (`loom_write_components`).
+- Write components for anything used twice (`loom_write_components`). To change spacing on every screen, redefine the prelude constant (`loom_read_components` lists them) instead of editing screens one by one.
 - Never remove state slots or change event names the host handles; the host relies on them.
 - Overrides and agent documents run at `user` trust: functions with `app` access and custom `shader` blocks don't compile there.
 - Screens should be fast: avoid deep nesting where a prelude row exists, and use `List` for long collections.

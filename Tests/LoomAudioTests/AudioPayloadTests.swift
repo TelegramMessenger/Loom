@@ -100,7 +100,7 @@ final class AudioPayloadTests: XCTestCase {
         let clip = try XCTUnwrap(LoomAudioSynth.make("builtin:engine"))
         XCTAssertEqual(clip.channels, 1)
         XCTAssertEqual(clip.frames, 96_000)
-        let samples = try XCTUnwrap(clip.buffer.floatChannelData)[0]
+        let samples = clip.samples(channel: 0)
         let mismatch = (0..<clip.frames).first { frame in
             let time = Double(frame) / 48_000
             let low = saw(55, at: time)
@@ -128,20 +128,10 @@ final class AudioPayloadTests: XCTestCase {
             XCTAssertEqual(clip.channels, 2)
             XCTAssertEqual(clip.frames, 384_000)
             XCTAssertEqual(clip.sourceRate, 48_000)
-            let url = directory.appendingPathComponent("music\(index).caf")
-            do {
-                let writer = try AVAudioFile(forWriting: url, settings: clip.buffer.format.settings,
-                                             commonFormat: .pcmFormatFloat32, interleaved: false)
-                try writer.write(from: clip.buffer)
-            }
-            let reader = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 1))
+            let channels = (0..<clip.channels).map { clip.samples(channel: $0) }
             for (frame, peak) in zip(frames, expected) {
-                reader.framePosition = frame
-                try reader.read(into: buffer, frameCount: 1)
-                XCTAssertEqual(buffer.frameLength, 1)
-                let sample = LoomAudioClip(name: name, buffer: buffer, sourceRate: clip.sourceRate)
-                XCTAssertEqual(sample.peak(), peak, accuracy: 0.000001, "\(name) frame \(frame)")
+                let sample = channels.map { abs($0[Int(frame)]) }.max() ?? 0
+                XCTAssertEqual(sample, peak, accuracy: 0.000001, "\(name) frame \(frame)")
             }
         }
     }

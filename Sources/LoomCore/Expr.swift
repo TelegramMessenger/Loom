@@ -186,6 +186,7 @@ public struct Expr: Hashable {
     public var usesLocals: Bool
     public private(set) var calls = false
     public private(set) var compiles = false
+    private(set) var refinable = false
     public var code: [Instr]
     var exec: [Instr] = []
     private var depSet: SlotSet
@@ -234,6 +235,7 @@ public struct Expr: Hashable {
         var usesLocals = false
         var calls = false
         var compiles = false
+        var applies = false
         for (n, i) in code.enumerated() {
             switch i {
             case let .slot(s):
@@ -245,7 +247,10 @@ public struct Expr: Hashable {
                     whole.insert(Int(s))
                 }
             case .local: usesLocals = true
-            case .apply, .each: calls = true
+            case .apply:
+                calls = true
+                applies = true
+            case .each: calls = true
             case .makeRecord, .makeList, .index: compiles = true
             default: break
             }
@@ -255,6 +260,7 @@ public struct Expr: Hashable {
         self.usesLocals = usesLocals
         self.calls = calls
         self.compiles = calls || (compiles && code.count >= 6)
+        self.refinable = applies && !whole.isEmpty
         self.fast = Expr.fastPath(code)
     }
 
@@ -364,15 +370,18 @@ public struct Expr: Hashable {
                 var whole = exprs[i].wholeDeps
                 var fields = exprs[i].fieldDeps
                 var l = lowest(i)
+                var refinable = exprs[i].refinable
                 for (f, base) in edges[n] {
                     deps.formUnion(exprs[f].deps)
                     whole.formUnion(exprs[f].wholeDeps)
                     for field in exprs[f].fieldDeps where !fields.contains(field) { fields.append(field) }
                     if let base = base, lowest(f) < base { l = Swift.min(l, lowest(f)) }
+                    if exprs[f].refinable { refinable = true }
                 }
-                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || l != lowest(i) {
+                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || l != lowest(i) || refinable != exprs[i].refinable {
                     exprs[i].depSet = deps
                     exprs[i].setFieldInfo(whole: whole, fields: fields)
+                    exprs[i].refinable = refinable
                     low[i] = l
                     changed = true
                 }
@@ -627,7 +636,10 @@ public enum VM {
         let code = expr.exec.isEmpty ? expr.code : expr.exec
         while pc >= 0 && pc < code.count {
             steps += 1
-            if steps > stepLimit || stack.count - bottom > stackLimit { return .null }
+            if steps > stepLimit || stack.count - bottom > stackLimit {
+                stack.probe?.fault(steps > stepLimit ? .instructionLimit : .stackLimit, stack)
+                return .null
+            }
             switch code[pc] {
             case let .push(v):
                 stack.append(v)
@@ -707,12 +719,14 @@ public enum VM {
                 let n = min(Int(argc), stack.count - bottom)
                 let tail = pc == code.count - 1
                 guard (tail ? depth / tailDepthUnit < tailDepthLimit : depth % tailDepthUnit < callDepthLimit), f >= 0, Int(f) < program.count else {
+                    stack.probe?.fault(.callDepth, stack, callee: f, base: stack.count - n, count: n)
                     stack.removeLast(n)
                     stack.append(.null)
                     break
                 }
                 let callee = program[Int(f)]
                 let base = stack.count - n
+                stack.probe?.enter(f, base: base, count: n)
                 let r: Value
                 if case let .frame(s)? = callee.code.first {
                     let size = Swift.max(n, Int(s))
@@ -721,6 +735,7 @@ public enum VM {
                 } else {
                     r = run(callee, slots, VMLocals(frame: base, size: n), env, program, depth + (tail ? tailDepthUnit : 1), &steps, &stack)
                 }
+                stack.probe?.leave()
                 stack.trim(to: base)
                 steps += 1 + cost(r)
                 if steps > stepLimit { return .null }
@@ -729,10 +744,14 @@ public enum VM {
                 let initial = op == .reduce ? (pop(&stack, bottom)) : .null
                 let source = pop(&stack, bottom)
                 guard depth % tailDepthUnit < callDepthLimit, f >= 0, Int(f) < program.count else {
+                    stack.probe?.fault(.callDepth, stack, callee: f)
                     stack.append(.null)
                     break
                 }
-                guard let r = each(op, source, initial, program[Int(f)], Int(frameBase), slots, locals, env, program, depth, &steps, &stack) else { return .null }
+                stack.probe?.enter(f, base: -1, count: 0)
+                let r = each(op, source, initial, program[Int(f)], Int(frameBase), slots, locals, env, program, depth, &steps, &stack)
+                stack.probe?.leave()
+                guard let r else { return .null }
                 stack.append(r)
             case let .frame(size):
                 let count = locals.count

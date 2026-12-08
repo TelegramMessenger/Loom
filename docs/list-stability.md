@@ -86,7 +86,7 @@ A drag past an edge marks the scroll as overscrolled, so the stretched offset su
 ## Lazy rows: reorder, reveal and offsets
 
 - `.onMove` works on a lazy `for` (`List`, `List(.horizontal)`, `LazyGrid`). The dragged row is identified by its data index and the drop slot comes from a binary search on the row offsets. The move range stops at section headers and at realised rows with `.moveDisabled`. VoiceOver's Move Up and Move Down use the same data index.
-- `LoomView.reveal(id:)` realises a row whose subtree carries that `.id` before scrolling to it. Finding it evaluates the row template's `.id` expressions per item (following `if` branches), O(items) per reveal. The row is laid out at its estimated or hinted offset, and anchoring keeps it in place as its neighbours are measured.
+- `LoomView.reveal(id:)` realises a row whose subtree carries that `.id` before scrolling to it. The first search evaluates the row template's `.id` expressions per item, following `if` branches. In app-trusted lists with 256–65,536 rows and one direct row-field ID on a static row template, a second search can build an index with O(items) work for subsequent lookups. Changes to the list values or display order invalidate the index. Other templates, duplicate IDs and resource-backed rows keep the per-item search. The row is laid out at its estimated or hinted offset, and anchoring keeps it in place as its neighbours are measured.
 - `scroll.to(id, anchor)` from a document realises a lazy row carrying that `.id` the same way before it scrolls.
 - `LoomView.contentOffset(of:in:)` gives the content y of the row carrying an `.id` inside one scroll, realising it the same way. Use it rather than `element(id:)` to scroll a section to the top, since `element(id:)` searches the whole tree and can return another element with the same id.
 - `ScrollView(.horizontal, reveal: id)` over a lazy `List(.horizontal)` realises the column carrying `id` before layout, so a strip can reveal a selection far outside the realised range.
@@ -99,6 +99,21 @@ A drag past an edge marks the scroll as overscrolled, so the stretched offset su
 - The position is held until the user scrolls or the host navigates. Measurements above the row, and pages loaded above or below it, are compensated in the same transaction.
 - Finding an unrealised row by key evaluates the `for`'s key expression once per item, starting from the last index found.
 - When the held row cannot reach its place because the content above or below is too short, the hold is rebased to where the row ended up, checked once the update has settled.
+
+## Morphing every row in one update
+
+A host that changes the height of every row at once (a compact/expanded switch) keeps one row at a chosen place and animates the rest:
+
+- `anchorNextUpdate(LoomScrollPosition(key:offset:), in: scroll)` holds that row at `offset` below the viewport top for the next update only. Unlike `setScrollPosition`, rows keep their motion: the offset correction becomes a row shift, so every row starts from where it is shown. The hold is released when the update ends.
+- `updateNow(movingRows: duration)` runs that update with an ease-out structural animation of `duration`:
+  - the anchor row (the held row, or the first row that was visible) morphs from its old frame to its new one;
+  - every other row already has its final size and content and moves as part of one of two rigid blocks: rows above the anchor follow the anchor's top, rows below follow its bottom, so the list stays contiguous and no row stretches while it moves;
+  - when the anchor row's height changes, the renderer keeps a snapshot of its old content (one image of the row, taken before the update) above the new row: both are clipped by the anchor's animated frame, the snapshot fades out and the new content fades in, so the anchor morphs instead of cutting while the rows below stay glued to its animated bottom;
+  - rows that the shifted blocks put inside the viewport at the start of the motion are realised for the whole motion, so nothing slides in empty;
+  - created views appear at their final frames with no appear transition; rows and views that leave fade out in 0.04 s beneath the live rows and hosted views leave at once; exits declared with `.transition` still run.
+- The host only needs records for the rows that are visible at the start or the end of the motion: with the anchor's old and new frames it knows where each block starts.
+
+A running glide keeps its velocity: the correction shifts its origin like any anchor shift.
 
 ## Row height estimates and hints
 

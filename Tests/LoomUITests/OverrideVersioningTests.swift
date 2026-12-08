@@ -291,6 +291,93 @@ final class OverrideVersioningTests: XCTestCase {
         XCTAssertEqual(resolver.resolve(id: "auth.phone", bundled: try bundled("auth.phone")).1, .bundled)
     }
 
+    func testAgentWriteReloadsWithBaselineImportsAndHonoursSignedSibling() throws {
+        let dir = tempDir()
+        let screens = tempDir()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: screens)
+        }
+        let base = screens.appendingPathComponent("s.loom")
+        let part = "import \"./label.loom\"\ncomponent Row { Text(label) }"
+        let label = "let label = \"Baseline\""
+        let source = "import \"./parts.loom\"\nstate count = 0\nRow()"
+        try source.write(to: base, atomically: true, encoding: .utf8)
+        try part.write(to: screens.appendingPathComponent("parts.loom"), atomically: true, encoding: .utf8)
+        try label.write(to: screens.appendingPathComponent("label.loom"), atomically: true, encoding: .utf8)
+        func host() -> LoomDirectoryHost {
+            LoomDirectoryHost(bundled: { ["s": base] }, overrides: dir, renderDirectory: dir, prelude: nil,
+                              context: { LoomUIContext(theme: .light, localize: { $0 }) },
+                              signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
+        }
+        let edited = source.replacingOccurrences(of: "count = 0", with: "count = 1")
+        let written = LoomAgentTools(host: host()).call("loom_write_screen", ["id": "s", "source": edited])
+        XCTAssertEqual(written["ok"] as? Bool, true, "\(written)")
+        let fresh = host()
+        let bundled = try XCTUnwrap(fresh.bundledDocument(of: "s"))
+        let origin = LoomScreenOrigin.override(dir.appendingPathComponent("s.loom"))
+        XCTAssertEqual(fresh.resolver.resolve(id: "s", bundled: bundled).1, origin)
+        let sibling = dir.appendingPathComponent("label.loom")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sibling.path))
+        let custom = Data("let label = \"Custom\"".utf8)
+        try custom.write(to: sibling)
+        guard case .rejectedOverride = fresh.resolver.resolve(id: "s", bundled: bundled).1 else {
+            return XCTFail("an unsigned override module must fail validation")
+        }
+        let signature = try XCTUnwrap(fresh.resolver.signer?.signature(fileName: "label.loom", data: custom))
+        try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(sibling))
+        let result = fresh.resolver.resolve(id: "s", bundled: bundled)
+        XCTAssertEqual(result.1, origin)
+        XCTAssertTrue(result.0.encoded().range(of: Data("Custom".utf8)) != nil)
+    }
+
+    func testLargeOverrideRecordsAndMergesAcrossBuildAndRevision() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let resolver = resolver(dir)
+        let padding = (0 ..< 2200).map { "// original line \($0)" }.joined(separator: "\n")
+        let base = v1 + "\n" + padding
+        let ours = base.replacingOccurrences(of: "// original line", with: "// customized line")
+        try resolver.writeOverride(id: "s", source: ours, baseSource: base)
+        let record = try XCTUnwrap(resolver.record(id: "s"))
+        XCTAssertFalse(record.diff.isEmpty)
+        XCTAssertEqual(LoomTextMerge.reverse(record.diff, appliedTo: ours).map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(base))
+        build = "101"
+        revision = 2
+        served["s"] = "new-screen"
+        bases["s"] = mine(base)
+        refreshVersioning()
+        XCTAssertEqual(reconciler(resolver).reconcile(id: "s"), .reapplied)
+        XCTAssertEqual(resolver.activeOverrideSource(id: "s").map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(mine(ours)))
+    }
+
+    func testLargeEscapedDiffRoundTripsWithinTheSignedRecordLimit() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let resolver = resolver(dir)
+        let base = "//" + String(repeating: "\"", count: 850_000) + "\nText(\"old\")"
+        let ours = "//" + String(repeating: "\\", count: 850_000) + "\nText(\"old\")"
+        try resolver.writeOverride(id: "s", source: ours, baseSource: base)
+        let record = try XCTUnwrap(resolver.record(id: "s"))
+        XCTAssertEqual(LoomTextMerge.reverse(record.diff, appliedTo: ours).map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(base))
+    }
+
+    func testLegacyPendingRecordRecoversWhenNewBuildHasTheSameBaseSource() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let resolver = resolver(dir)
+        try resolver.writeOverride(id: "s", source: mine(v1), baseSource: v1)
+        var record = try XCTUnwrap(resolver.record(id: "s"))
+        record.diff = ""
+        record.state = .pending
+        try resolver.writeRecord(record)
+        build = "101"
+        refreshVersioning()
+        XCTAssertEqual(reconciler(resolver).reconcile(id: "s"), .reapplied)
+        XCTAssertEqual(resolver.activeOverrideSource(id: "s"), mine(v1))
+        XCTAssertFalse(try XCTUnwrap(resolver.record(id: "s")).diff.isEmpty)
+    }
+
     func testAgentToolsRecordTheRequestAndReportVersions() throws {
         let dir = tempDir()
         let screens = tempDir()
@@ -300,7 +387,7 @@ final class OverrideVersioningTests: XCTestCase {
                                      context: { LoomUIContext(theme: .light, localize: { $0 }) }, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
         let tools = LoomAgentTools(host: host)
         let written = tools.call("loom_write_screen", ["id": "s", "source": mine(v1), "request": "rename the title"])
-        XCTAssertEqual(written["installed"] as? Bool, true, "\(written)")
+        XCTAssertEqual(written["version"] as? Int, 1, "\(written)")
         let report = tools.call("loom_version", [:])
         XCTAssertEqual(report["flavour"] as? String, "beta")
         XCTAssertEqual(report["build"] as? String, "100")

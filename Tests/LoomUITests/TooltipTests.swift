@@ -14,8 +14,11 @@ final class TooltipTests: XCTestCase {
     }
 
     private func makeView(_ source: String, rows: Int = 40) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        try makeView(document: try Document(data: LoomCompiler.compile(source).encoded()), rows: rows)
+    }
+
+    private func makeView(document: Document, rows: Int = 40) throws -> LoomView {
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -54,6 +57,53 @@ final class TooltipTests: XCTestCase {
         let view = try makeView("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
         XCTAssertFalse(view.hasTooltips)
         XCTAssertTrue(view.tooltipRegions.isEmpty)
+    }
+
+    func testTooltipNodesAreFoundOncePerDocument() throws {
+        let plain = try LoomCompiler.compile("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
+        XCTAssertEqual(plain.tooltipNodeScans, 0)
+        for _ in 0..<3 {
+            let view = LoomView(document: plain, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+            XCTAssertFalse(view.hasTooltips)
+        }
+        XCTAssertEqual(plain.tooltipNodeScans, 1)
+
+        let helped = try LoomCompiler.compile(Self.stack)
+        let views = try (0..<2).map { _ in try makeView(document: helped) }
+        XCTAssertEqual(helped.tooltipNodeScans, 1)
+        for view in views {
+            XCTAssertTrue(view.hasTooltips)
+            XCTAssertEqual(region(view, "row 3"), CGRect(x: 0, y: 100, width: 300, height: 50))
+            XCTAssertEqual(view.tooltipRegions.count, 8)
+        }
+    }
+
+    func testANewOrEditedDocumentFindsItsOwnTooltipNodes() throws {
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let plain = try LoomCompiler.compile("Text(\"plain\")")
+        let helped = try LoomCompiler.compile("Text(\"new\").tooltip(\"new help\")")
+        let view = try makeView(document: plain)
+        XCTAssertFalse(view.hasTooltips)
+
+        view.update(context: context, document: helped)
+        view.updateNow()
+        XCTAssertTrue(view.hasTooltips)
+        XCTAssertNotNil(region(view, "new help"))
+
+        view.update(context: context, document: plain)
+        view.updateNow()
+        XCTAssertFalse(view.hasTooltips)
+        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertEqual(plain.tooltipNodeScans, 1)
+
+        var edited = plain
+        XCTAssertNil(edited.tooltipNodes)
+        edited.nodes = helped.nodes
+        edited.root = helped.root
+        XCTAssertEqual(edited.tooltipNodeScans, 0)
+        XCTAssertNotNil(edited.tooltipNodes)
+        XCTAssertNil(plain.tooltipNodes)
+        XCTAssertEqual(plain.tooltipNodeScans, 1)
     }
 
     func testTooltipAndHelpSurviveTheBinaryRoundTrip() throws {

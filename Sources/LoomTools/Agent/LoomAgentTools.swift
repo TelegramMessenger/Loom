@@ -22,6 +22,7 @@ public protocol LoomAgentHost: AnyObject {
     func retryChange(id: String) throws
     func components() -> String
     func writeComponents(_ source: String) throws
+    func revertComponents() throws
     func strings(matching query: String, limit: Int) -> [(key: String, value: String)]
     func demo(source: String, title: String, id: String?)
     var libraries: LoomLibraries { get }
@@ -30,6 +31,11 @@ public protocol LoomAgentHost: AnyObject {
     func changeRefusal(id: String) -> String?
     func draft(of id: String) -> String?
     func writeDraft(id: String, source: String) -> Bool
+    func writeComponents(_ source: String, request: String) throws
+    func history(id: String) throws -> LoomOverrideHistory
+    func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String)
+    func moduleImporters(of id: String) -> [String]?
+    func checkModule(id: String, source: String) -> [String: Any]
 }
 
 extension LoomAgentHost {
@@ -45,6 +51,12 @@ extension LoomAgentHost {
     public func pendingChanges() -> [[String: Any]] { [] }
     public func markChangeFailed(id: String, reason: String) throws { throw LoomToolError("this host does not keep change records") }
     public func retryChange(id: String) throws { throw LoomToolError("this host does not keep change records") }
+    public func revertComponents() throws { throw LoomToolError("this host has no user component library to remove") }
+    public func writeComponents(_ source: String, request: String) throws { try writeComponents(source) }
+    public func history(id: String) throws -> LoomOverrideHistory { throw LoomToolError("this host keeps no change history") }
+    public func moveHistory(id: String, _ move: LoomOverrideHistory.Move) throws -> (history: LoomOverrideHistory, diff: String) { throw LoomToolError("this host keeps no change history") }
+    public func moduleImporters(of id: String) -> [String]? { nil }
+    public func checkModule(id: String, source: String) -> [String: Any] { ["errors": [["line": 0, "column": 0, "message": "this host can't change modules"]]] }
 }
 
 public struct LoomToolSpec {
@@ -74,14 +86,19 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_list_screens", description: "Lists the screens the host has, with origin bundled or override.", parameters: [], required: []),
         LoomToolSpec(name: "loom_read_screen", description: "Returns a screen's current source and its state contract.", parameters: [("id", "string", "screen id, e.g. \(exampleScreen)")], required: ["id"]),
         LoomToolSpec(name: "loom_check", description: "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id to check the contract against"), ("edits", "array", editsDescription)], required: []),
-        LoomToolSpec(name: "loom_render", description: "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source)"), ("edits", "array", editsDescription), ("state", "object", "initial state slot values"), ("width", "number", "default 400"), ("height", "number", "default 700"), ("theme", "string", "theme name, e.g. Day or Night"), ("actions", "array", "interactions to run before capturing")], required: []),
+        LoomToolSpec(name: "loom_render", description: "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}. App actions are recorded in skippedActions, not run.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source)"), ("edits", "array", editsDescription), ("state", "object", "initial state slot values"), ("width", "number", "default 400"), ("height", "number", "default 700"), ("theme", "string", "theme name, e.g. Day or Night"), ("actions", "array", "interactions to run before capturing")], required: []),
         LoomToolSpec(name: "loom_write_screen", description: "Checks and installs a screen override; the running screen updates live. Ask the user first. Pass request, the user's wish in their words, so the change can be redone when the bundled screen changes. For a small change, loom_edit_screen sends only the edits.", parameters: [("id", "string", "screen id"), ("source", "string", "Loom source"), ("request", "string", "what the user asked for, kept with the change"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "source"]),
         LoomToolSpec(name: "loom_edit_screen", description: "Changes a screen by exact text replacements on its current source (the user's change if there is one, else the original), checks the result like loom_write_screen and installs it. Every old text must occur exactly once; the edits apply in order, all or none. Returns a short diff, or compile errors with line numbers and the line's text. dry_run checks without installing. Read the screen with loom_read_screen first and copy old text from it exactly.", parameters: [("id", "string", "screen id"), ("edits", "array", editsDescription), ("request", "string", "what the user asked for, kept with the change"), ("dry_run", "boolean", "check and return the diff without installing"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "edits"]),
-        LoomToolSpec(name: "loom_revert_screen", description: "Removes a screen override so the bundled screen returns.", parameters: [("id", "string", "screen id")], required: ["id"]),
+        LoomToolSpec(name: "loom_revert_screen", description: "Goes back to the original screen (version 0, the same as loom_goto with version 0). The history is kept, so loom_redo brings the change back.", parameters: [("id", "string", "screen id")], required: ["id"]),
+        LoomToolSpec(name: "loom_history", description: "Lists the versions of a screen (or of components) with the user's request, date and a short summary; version 0 is the original. Returns {current, versions}.", parameters: [("id", "string", "screen id, or components for the user component library")], required: ["id"]),
+        LoomToolSpec(name: "loom_undo", description: "Steps a screen back to its previous version and installs it live. Returns {diff, version, versions, canUndo, canRedo}.", parameters: [("id", "string", "screen id, or components"), ("steps", "integer", "how many versions back, default 1")], required: ["id"]),
+        LoomToolSpec(name: "loom_redo", description: "Steps a screen forward to the version an undo left and installs it live. A new change after an undo drops the versions ahead of it. Returns {diff, version, versions, canUndo, canRedo}.", parameters: [("id", "string", "screen id, or components"), ("steps", "integer", "how many versions forward, default 1")], required: ["id"]),
+        LoomToolSpec(name: "loom_goto", description: "Installs one version from loom_history live; version 0 is the original screen. Returns {diff, version, versions, canUndo, canRedo}.", parameters: [("id", "string", "screen id, or components"), ("version", "integer", "a version number from loom_history")], required: ["id", "version"]),
         LoomToolSpec(name: "loom_version", description: "Reports the host's flavour, build, Loom revision and ABI, and every screen change with the base it was made against and its state: current, reapplied (merged onto a newer screen), pending (waiting to be redone) or failed.", parameters: [], required: []),
         LoomToolSpec(name: "loom_pending_changes", description: "Lists changes that could not follow a newer bundled screen, with the user's request, the old diff and the reason. Redo one with loom_read_screen (now the new screen) and loom_write_screen; mark it failed if it can't be redone, or retry a failed one.", parameters: [("failed", "string", "screen id whose redo failed"), ("reason", "string", "why it failed"), ("retry", "string", "screen id of a failed change to queue again")], required: []),
-        LoomToolSpec(name: "loom_read_components", description: "Returns the user component library available to every override.", parameters: [], required: []),
-        LoomToolSpec(name: "loom_write_components", description: "Checks and replaces the user component library.", parameters: [("source", "string", "Loom source with component declarations only")], required: ["source"]),
+        LoomToolSpec(name: "loom_read_components", description: "Returns the user component library (components.loom) and the host prelude's shared constants with their values. The library follows the prelude in every override and, where the host recompiles its screens with it, in every screen that is not locked or sensitive.", parameters: [], required: []),
+        LoomToolSpec(name: "loom_write_components", description: "Checks and replaces the user component library. It may redefine a prelude constant (let pageInset = 24) or a prelude component; the later definition wins. Changing a shared constant is the preferred way to change spacing everywhere. Every installed library is a version that loom_undo, loom_redo and loom_goto reach with the id components. dry_run returns the diff without writing.", parameters: [("source", "string", "Loom source with constant and component declarations only"), ("request", "string", "what the user asked for, kept with the version"), ("dry_run", "boolean", "check and return the diff without writing")], required: ["source"]),
+        LoomToolSpec(name: "loom_revert_components", description: "Goes back to no user component library (version 0 of components, the same as loom_goto with version 0), so every screen uses the host prelude again. The history is kept, so loom_redo brings the library back.", parameters: [], required: []),
         LoomToolSpec(name: "loom_demo", description: "Opens the Loom editor with a live preview so the user can see and try the source.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source, or to save into)"), ("title", "string", "window title")], required: []),
     ] }
 
@@ -119,7 +136,14 @@ public final class LoomAgentTools {
             let found = host.strings(matching: query, limit: (args["limit"] as? Int) ?? 20)
             return ["strings": found.map { ["key": $0.key, "text": $0.value] }]
         case "loom_list_screens":
-            return ["screens": host.screens().map { ["id": $0.id, "origin": $0.origin] }]
+            return ["screens": host.screens().map { screen -> [String: Any] in
+                var entry: [String: Any] = ["id": screen.id, "origin": screen.origin]
+                if let importers = host.moduleImporters(of: screen.id) {
+                    entry["kind"] = "module"
+                    entry["importers"] = importers
+                }
+                return entry
+            }]
         case "loom_read_screen":
             let id = try screenId(args)
             let draft = host.draft(of: id)
@@ -127,6 +151,10 @@ public final class LoomAgentTools {
             let contract = host.bundledDocument(of: id)?.state.map { ["name": $0.name, "initial": $0.initial.json] } ?? []
             var out: [String: Any] = ["id": id, "source": source, "contract": contract]
             if draft != nil { out["draft"] = true }
+            if let importers = host.moduleImporters(of: id) {
+                out["kind"] = "module"
+                out["importers"] = importers
+            }
             return out
         case "loom_check":
             if args["edits"] != nil {
@@ -145,7 +173,7 @@ public final class LoomAgentTools {
                 return LoomAgentTools.drafted(id, report: report)
             }
             try host.writeScreen(id: id, source: source, request: (args["request"] as? String) ?? "")
-            return ["installed": true, "id": id]
+            return applied(id, diff: report["diff"])
         case "loom_edit_screen":
             let id = try screenId(args)
             let source = try patched(id: id, args["edits"])
@@ -158,13 +186,28 @@ public final class LoomAgentTools {
                 return LoomAgentTools.drafted(id, report: report)
             }
             try host.writeScreen(id: id, source: source, request: (args["request"] as? String) ?? "")
-            var out: [String: Any] = ["installed": true, "id": id]
-            out["diff"] = report["diff"]
-            return out
+            return applied(id, diff: report["diff"])
         case "loom_revert_screen":
             let id = try screenId(args)
+            let before = host.source(of: id) ?? ""
             try host.revertScreen(id: id)
-            return ["reverted": id]
+            return applied(id, diff: LoomAgentTools.shortDiff(from: before, to: host.source(of: id) ?? "", name: id))
+        case "loom_history":
+            return try host.history(id: try historyId(args)).report
+        case "loom_undo", "loom_redo", "loom_goto":
+            let id = try historyId(args)
+            let move: LoomOverrideHistory.Move
+            switch name {
+            case "loom_undo": move = .undo(try count(args, "steps") ?? 1)
+            case "loom_redo": move = .redo(try count(args, "steps") ?? 1)
+            default:
+                guard let version = try count(args, "version") else { throw LoomToolError("missing version; see loom_history") }
+                move = .goto(version)
+            }
+            let moved = try host.moveHistory(id: id, move)
+            var out = moved.history.cursor
+            out["diff"] = moved.diff
+            return out
         case "loom_version":
             return host.versionReport() ?? ["tracked": false]
         case "loom_pending_changes":
@@ -176,16 +219,28 @@ public final class LoomAgentTools {
             }
             return ["changes": host.pendingChanges()]
         case "loom_read_components":
-            return ["source": host.components()]
+            let source = host.components()
+            return ["source": source, "constants": LoomAgentTools.constantsReport(prelude: host.prelude, components: source)]
         case "loom_write_components":
             let source = try string(args, "source")
             do {
                 let libraries = host.overrideLibraries
                 let document = try LoomCompilation.document(source + "\nText(\"\")", prelude: host.prelude, libraries: libraries, trust: host.overrideTrust)
                 if let problem = libraries.violation(document, trust: host.overrideTrust) { throw LoomToolError(problem) }
+                let asPrelude = try LoomCompilation.document("Text(\"\")", prelude: [host.prelude, source].compactMap { $0 }.joined(separator: "\n"), libraries: libraries, trust: host.overrideTrust)
+                if let problem = libraries.violation(asPrelude, trust: host.overrideTrust) { throw LoomToolError(problem) }
             } catch { throw LoomToolError("components do not compile: \(error)") }
-            try host.writeComponents(source)
-            return ["written": LoomSyntax.components(source).map { $0.name }]
+            if args["dry_run"] as? Bool == true {
+                let diff = LoomTextMerge.unifiedDiff(from: host.components(), to: source, name: "components.loom") ?? ""
+                return ["written": false, "components": LoomSyntax.components(source).map { $0.name }, "constants": LoomAgentTools.constants(in: source).map { $0.name }, "diff": diff]
+            }
+            let before = host.components()
+            try host.writeComponents(source, request: (args["request"] as? String) ?? "")
+            return applied(LoomOverrideHistory.componentsID, diff: LoomAgentTools.shortDiff(from: before, to: host.components(), name: LoomOverrideHistory.componentsID))
+        case "loom_revert_components":
+            let before = host.components()
+            try host.revertComponents()
+            return applied(LoomOverrideHistory.componentsID, diff: LoomAgentTools.shortDiff(from: before, to: host.components(), name: LoomOverrideHistory.componentsID))
         case "loom_demo":
             let id = try args["id"] == nil ? nil : screenId(args)
             guard let source = (args["source"] as? String) ?? id.flatMap({ host.source(of: $0) }) else { throw LoomToolError("pass source or id") }
@@ -193,6 +248,39 @@ public final class LoomAgentTools {
             return ["shown": true]
         default:
             throw LoomToolError("unknown tool \(name); tools: \(LoomAgentTools.specs.map { $0.name }.joined(separator: ", "))")
+        }
+    }
+
+    func applied(_ id: String, diff: Any?) -> [String: Any] {
+        var out = (try? host.history(id: id))?.cursor ?? [:]
+        out["diff"] = diff as? String ?? ""
+        return out
+    }
+
+    private func historyId(_ args: [String: Any]) throws -> String {
+        let id = try string(args, "id")
+        guard id != LoomOverrideHistory.componentsID else { return id }
+        let screen = try screenId(args)
+        if let problem = host.changeRefusal(id: screen) { throw LoomToolError(problem) }
+        return screen
+    }
+
+    private func count(_ args: [String: Any], _ key: String) throws -> Int? {
+        guard let value = args[key] else { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(),
+              number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a whole number") }
+        return number.intValue
+    }
+
+    public static func componentsProblem(_ source: String, host: LoomAgentHost) -> String? {
+        do {
+            let libraries = host.overrideLibraries
+            let document = try LoomCompilation.document(source + "\nText(\"\")", prelude: host.prelude, libraries: libraries, trust: host.overrideTrust)
+            if let problem = libraries.violation(document, trust: host.overrideTrust) { return problem }
+            let asPrelude = try LoomCompilation.document("Text(\"\")", prelude: [host.prelude, source].compactMap { $0 }.joined(separator: "\n"), libraries: libraries, trust: host.overrideTrust)
+            return libraries.violation(asPrelude, trust: host.overrideTrust)
+        } catch {
+            return "components do not compile: \(error)"
         }
     }
 
@@ -226,6 +314,28 @@ public final class LoomAgentTools {
         LoomScreenResolver.isValidScreenId(id)
     }
 
+    public static func constants(in source: String?) -> [(name: String, value: String)] {
+        var found: [(name: String, value: String)] = []
+        for line in (source ?? "").split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("let ") {
+            let declaration = line.dropFirst(4)
+            guard let equals = declaration.firstIndex(of: "=") else { continue }
+            let name = declaration[..<equals].trimmingCharacters(in: .whitespaces)
+            let value = declaration[declaration.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            guard let first = name.first, first.isLetter || first == "_", name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }), !value.isEmpty else { continue }
+            found.append((name, value))
+        }
+        return found
+    }
+
+    static func constantsReport(prelude: String?, components: String) -> [[String: String]] {
+        let overridden = Dictionary(constants(in: components).map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
+        return constants(in: prelude).map { constant in
+            var entry = ["name": constant.name, "value": constant.value]
+            if let value = overridden[constant.name] { entry["user"] = value }
+            return entry
+        }
+    }
+
     private func string(_ args: [String: Any], _ key: String) throws -> String {
         guard let v = args[key] as? String, !v.isEmpty else { throw LoomToolError("missing \(key)") }
         return v
@@ -238,6 +348,11 @@ public final class LoomAgentTools {
         if let id, let current = host.source(of: id) {
             let diff = LoomAgentTools.shortDiff(from: current, to: source, name: id)
             if !diff.isEmpty { out["diff"] = diff }
+        }
+        if let id, host.moduleImporters(of: id) != nil {
+            out.merge(host.checkModule(id: id, source: source)) { _, new in new }
+            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            return out
         }
         do {
             let doc = try compile(source, id: id, useCurrentSource: false)
@@ -348,6 +463,10 @@ public final class LoomAgentTools {
             context.theme = theme
         }
         context.nativeControls = []
+        var skippedActions: [String] = []
+        context.libraries = context.libraries.recordingActions(keeping: .standard) { name in
+            if !skippedActions.contains(name) { skippedActions.append(name) }
+        }
         func dimension(_ key: String, _ fallback: Double) -> CGFloat {
             let v = (args[key] as? NSNumber)?.doubleValue ?? fallback
             return CGFloat(v.isFinite ? max(1, min(4096, v.rounded())) : fallback)
@@ -379,6 +498,7 @@ public final class LoomAgentTools {
             }
             view.updateNow()
         }
+        if !skippedActions.isEmpty { notes.append("previews don't run app actions; skipped: \(skippedActions.joined(separator: ", "))") }
         let url = host.renderDirectory.appendingPathComponent("loom-\(UUID().uuidString.prefix(8)).png")
         try? FileManager.default.createDirectory(at: host.renderDirectory, withIntermediateDirectories: true)
         guard let png = view.snapshotPNG(scale: 2) else { throw LoomToolError("render failed") }
@@ -388,6 +508,7 @@ public final class LoomAgentTools {
         for slot in doc.state { finalState[slot.name] = view.runtime.value(of: slot.name).map { redactor.slot(slot.name, $0).json } ?? NSNull() }
         var out: [String: Any] = ["png": url.path, "width": size.width, "height": size.height, "renderMs": round(firstMs * 10) / 10, "layers": view.metrics.liveLayers, "events": events, "state": finalState, "tree": view.agentTree(limit: 400)]
         if !notes.isEmpty { out["notes"] = notes }
+        if !skippedActions.isEmpty { out["skippedActions"] = skippedActions }
         return out
     }
 }

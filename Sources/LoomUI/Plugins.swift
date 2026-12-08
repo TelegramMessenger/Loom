@@ -11,7 +11,9 @@ public protocol LoomViewPlugin: AnyObject {
     func mouseCancelled(_ view: LoomView, at point: CGPoint) -> Bool
     #endif
     func scrollWheel(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
+    func mouseMoved(_ view: LoomView, at point: CGPoint?)
     func detach(_ view: LoomView)
+    func windowChanged(_ view: LoomView)
     func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool
     func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool
     func didScroll(_ view: LoomView, _ scroll: Element)
@@ -21,6 +23,7 @@ public protocol LoomViewPlugin: AnyObject {
     var transformOrder: Int { get }
     var ownsPose: Bool { get }
     var renderOrder: Int { get }
+    var blocksScrollFastPath: Bool { get }
 }
 
 public struct LoomPluginNeeds: OptionSet {
@@ -32,15 +35,18 @@ public struct LoomPluginNeeds: OptionSet {
 
 extension LoomViewPlugin {
     public func scrollWheel(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
+    public func mouseMoved(_ view: LoomView, at point: CGPoint?) {}
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { false }
     public func didScroll(_ view: LoomView, _ scroll: Element) {}
+    public func windowChanged(_ view: LoomView) {}
     public func hitTransform(for element: Element) -> CATransform3D? { nil }
     public func contentTransform(for element: Element) -> CGAffineTransform? { nil }
     public var needs: LoomPluginNeeds { [] }
     public var transformOrder: Int { 100 }
     public var ownsPose: Bool { false }
     public var renderOrder: Int { 100 }
+    public var blocksScrollFastPath: Bool { true }
 }
 
 public enum LoomPlugins {

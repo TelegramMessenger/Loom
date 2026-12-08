@@ -128,7 +128,7 @@ final class Codegen3DSafetyTests: XCTestCase {
                 Model("a.usdz").mix("walk", 0.5, weight: 0.7)
             }
             """),
-            "unknown .mix argument weight (clip, joint, loop, sync, weight)"
+            "unknown .mix argument weight (additive, clip, joint, loop, sync, weight)"
         )
         XCTAssertEqual(
             compileErrorMessage("""

@@ -3,7 +3,7 @@ import LoomCore
 
 extension LoomDocs {
     public static let referencePages = ["state", "language", "layout", "lists", "overlays", "input", "accessibility", "controls", "views", "text", "theme", "surface", "animation", "stdlib"]
-    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting"]
+    public static let symbolPages = referencePages + ["specialised", "screens", "physics", "scene3d", "glyphs3d", "game", "audio", "shaders", "metrics", "effect-metrics", "hosting", "hosting-surfaces"]
 
     public static var languageReference: String {
         referencePages.compactMap { page($0) }.joined(separator: "\n\n")
@@ -103,7 +103,7 @@ extension LoomDocs {
         return clip(found.map { "\($0.topic) topic\n\n\($0.text)" }.joined(separator: "\n\n"), limit)
     }
 
-    static let secondaryPages: Set<String> = ["recipes", "screen-recipes", "agents", "shaders", "specialised", "physics", "scene3d", "game", "audio"]
+    static let secondaryPages: Set<String> = ["recipes", "screen-recipes", "agents", "shaders", "specialised", "physics", "scene3d", "glyphs3d", "game", "audio"]
 
     static func words(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
@@ -263,10 +263,17 @@ extension LoomDocs {
     }
 
     static func clip(_ text: String, _ limit: Int) -> String {
+        guard limit > 0 else { return "" }
         guard text.utf8.count > limit else { return text }
-        var cut = text.prefix(limit)
-        if let nl = cut.lastIndex(of: "\n") { cut = cut[..<nl] }
-        return cut + "\n\n… cut at \(limit) bytes; read the whole topic with `loomc docs <topic>`"
+        let notice = "\n\n… cut at \(limit) bytes; read the whole topic with `loomc docs <topic>`"
+        let suffix = notice.utf8.count < limit ? notice : ""
+        var remaining = limit - suffix.utf8.count
+        var cut = text.prefix { character in
+            remaining -= character.utf8.count
+            return remaining >= 0
+        }
+        if let newline = cut.lastIndex(where: \.isNewline) { cut = cut[..<newline] }
+        return cut + suffix
     }
 }
 
