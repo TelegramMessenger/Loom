@@ -130,6 +130,7 @@ public final class Model3DPart {
 
 public final class ModelSubmesh3D {
     public let name: String
+    public let hasCards: Bool
     public let vertices: [ModelVertex3D]
     public let indices: [UInt32]
     public let triangles: Int
@@ -142,6 +143,7 @@ public final class ModelSubmesh3D {
 
     init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
         name = mesh.name
+        hasCards = mesh.cards.count == mesh.vertexCount * 2 && mesh.cards.contains { $0 != 0 }
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2
@@ -194,7 +196,16 @@ public final class ModelSubmesh3D {
                 weights = F4(1, 0, 0, 0)
                 joints = SIMD4<UInt16>(0, 0, 0, 0)
             }
-            verts.append(ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints))
+            var vertex = ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints)
+            if hasCards {
+                let ox = mesh.cards[i * 2], oy = mesh.cards[i * 2 + 1]
+                let qx = Int16(max(-32767, min(32767, (ox * 1024).rounded()))), qy = Int16(max(-32767, min(32767, (oy * 1024).rounded())))
+                vertex.pad0 = UInt32(UInt16(bitPattern: qx)) | UInt32(UInt16(bitPattern: qy)) << 16
+                let reach = max(abs(ox), abs(oy))
+                lo = simd_min(lo, p - F3(repeating: reach))
+                hi = simd_max(hi, p + F3(repeating: reach))
+            }
+            verts.append(vertex)
         }
         self.vertices = verts
         let triangleCount = mesh.indices.count / 3

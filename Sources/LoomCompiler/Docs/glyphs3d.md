@@ -25,6 +25,7 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 - `live: true` (or `["rate": 0.15, "motion": 1, "wind": 1, "light": 0]`) lets cells re-roll their glyph: `rate` times a second at rest (each cell at its own moment, so it sparkles), plus `motion` per unit the node travels or animates, `wind` per gust and `light` as the cell's own lighting changes (a moving sun or moon, cloud shadows, a sweeping shadow edge, dusk and dawn),
   with a short crossfade.
   Every driver is integrated in the shader from the scene clock, so a steady scene never flickers however long it runs. Off by default; only a resting `rate` keeps the clock running. `.water(live:)` re-rolls its marks the same way; `GlyphGrass(live:)` keeps each blade's glyph and lets its height and brightness breathe instead.
+- `cutout: 0…1` drops the pixels whose glyph coverage is below it, in the scene and in the shadow map, so leaves, fences and lace draw and cast shadows as their glyph shapes.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
 - The atlas is sampled with mipmaps and sharpened when magnified, so glyphs stay crisp close up and fade to their average far away. Up to 64 distinct glyph materials a scene; more draw as `.lambert`. Under `.ascii(…)` they shade as `.lambert`.
 

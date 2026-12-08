@@ -71,6 +71,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
   - Animation events and queries: `on animationEvent(name)` (or `(name, id)` / `(name, id, clip)`) runs when playback crosses a keyframe event; `g3d.play(id, clip, loop?, blend?, speed?)`, `g3d.stop(id)`, `g3d.setSpeed(id, s)`, `g3d.setTime(id, t)`, `g3d.jointPosition(id, joint)`, `g3d.clips(id)` and `g3d.joints(id)` control or inspect models from actions.
     `g3d.time()` reads the scene clock (rounded to 0.1 ms; it stops while the scene is paused or hidden, so it is not wall time).
 
+- Leaf cards: a glTF primitive with a `_CARD` attribute (VEC2 corner offsets in model units, four vertices sharing the card's centre position) draws each card facing the camera around its centre (and facing the sun in the shadow pass), skinned like any vertex, so crowns stay full from every angle with few triangles. With `.glyphs(…, cutout:)` each card is one glyph-shaped leaf.
 - `.meshes(hide: ["wear.*"], show: ["wear.legs.hakama"])` hides a Model's glTF mesh nodes by name (`prefix.*` matches a prefix; `show` wins over `hide`) in drawing, shadows, picking and bounds, while the skeleton, clips and rig keep running once for the whole model: outfits, hats and props on one character. It works with `.part`.
 
 ### Character animation

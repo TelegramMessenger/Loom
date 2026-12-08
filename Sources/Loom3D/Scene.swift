@@ -300,6 +300,7 @@ public final class Scene3DModel {
     static let maxSwayNodes = 2048
     let dust = DustPuffs3D()
     var hasWater = false
+    var hasCutout = false
 
     var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
     var swayingGrass = false
@@ -955,6 +956,7 @@ public final class Scene3DModel {
         grassPushers.removeAll(keepingCapacity: true)
         swayingGrass = false
         hasWater = false
+        hasCutout = false
         var glyphSlots: [GlyphMaterial3D: Int] = [:]
         func slot(_ g: GlyphMaterial3D) -> Int {
             if let slot = glyphSlots[g] { return slot }
@@ -968,6 +970,7 @@ public final class Scene3DModel {
             n.glyphMaterialSlots.removeAll(keepingCapacity: true)
             if let g = n.glyph, n.material == 3 {
                 if g.water { hasWater = true }
+                if g.cutout > 0 || g.variants.contains(where: { $0.glyph.cutout > 0 }) { hasCutout = true }
                 if g.live.enabled || g.variants.contains(where: { $0.glyph.live.enabled }) { liveNodes.append(n) }
                 if g.live.rate > 0 || g.variants.contains(where: { $0.glyph.live.rate > 0 }) { shimmering = true }
                 for id in g.ripples where rippleIds.count < GlyphMaterial3D.maxRipples && !rippleIds.contains(id) { rippleIds.append(id) }

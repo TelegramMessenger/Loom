@@ -111,6 +111,8 @@ struct GlyphResources {
     let vignette: MTLRenderPipelineState?
     let particles: MTLRenderPipelineState?
     let particlesGBuffer: MTLRenderPipelineState?
+    let shadowCutout: MTLRenderPipelineState?
+    let shadowCutoutModel: MTLRenderPipelineState?
 }
 
 struct GlyphPipelineSet {
@@ -322,6 +324,14 @@ final class Metal3D {
 
     private func makeGlyphResources() -> GlyphResources? {
         guard let atlas = GlyphAtlas3D(device: device) else { return nil }
+        func makeShadow(_ vertex: String) -> MTLRenderPipelineState? {
+            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: "loom3dShadowFragmentGlyph") else { return nil }
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = v
+            d.fragmentFunction = f
+            d.depthAttachmentPixelFormat = .depth32Float
+            return try? device.makeRenderPipelineState(descriptor: d)
+        }
         func make(_ vertex: String, _ fragment: String, gbuffer: Bool = false) -> MTLRenderPipelineState? {
             guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
             let d = MTLRenderPipelineDescriptor()
@@ -353,7 +363,8 @@ final class Metal3D {
             vignette = try? device.makeRenderPipelineState(descriptor: d)
         }
         return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette,
-                              particles: make("loom3dParticlesVertex", "loom3dGrassFragment"), particlesGBuffer: make("loom3dParticlesVertex", "loom3dGrassFragmentG", gbuffer: true))
+                              particles: make("loom3dParticlesVertex", "loom3dGrassFragment"), particlesGBuffer: make("loom3dParticlesVertex", "loom3dGrassFragmentG", gbuffer: true),
+                              shadowCutout: makeShadow("loom3dShadowVertexGlyph"), shadowCutoutModel: makeShadow("loom3dModelShadowVertexGlyph"))
     }
     lazy var linearSampler: MTLSamplerState? = {
         let d = MTLSamplerDescriptor()
@@ -835,7 +846,7 @@ final class Metal3D {
         return 8.0 * ndl * sh * loom3dCloud(world, u) * min(luminance, 2.0) + 2.0 * dot(u.ambient.rgb, float3(0.3, 0.5, 0.2));
     }
 
-    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke, float3 world, float motion, float lightLevel, constant U &u) {
+    static float2 loom3dGlyphPlane(float3 lp, float3 ln, GlyphMat g) {
         float3 an = abs(ln);
         float2 plane;
         if (an.y >= an.x && an.y >= an.z) {
@@ -845,7 +856,28 @@ final class Metal3D {
         } else {
             plane = float2(ln.z >= 0.0 ? lp.x : -lp.x, -lp.y);
         }
-        float2 q = plane / max(g.cellFillGrain.xy, float2(1e-3));
+        return plane / max(g.cellFillGrain.xy, float2(1e-3));
+    }
+
+    static float loom3dGlyphInkAt(float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs) {
+        float2 q = loom3dGlyphPlane(lp, ln, g);
+        float2 dx = dfdx(q), dy = dfdy(q);
+        float2 cell = floor(q);
+        uint h = loom3dHash2(int2(cell));
+        if (float((h >> 16) & 255u) / 255.0 < g.countSparseInk.y) { return 0.0; }
+        uint count = clamp(uint(g.countSparseInk.x), 1u, 16u);
+        uint k = loom3dGlyphPick(h, count);
+        return loom3dGlyphInk(atlas, gs, q - cell, (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u, uint(g.countSparseInk.w) & 3u, dx, dy);
+    }
+
+    static float loom3dCardInk(float2 uv, uint card, GlyphMat g, texture2d_array<float> atlas, sampler gs) {
+        uint count = clamp(uint(g.countSparseInk.x), 1u, 16u);
+        uint k = loom3dGlyphPick(card, count);
+        return loom3dGlyphInk(atlas, gs, uv, (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u, uint(g.countSparseInk.w) & 3u, dfdx(uv), dfdy(uv));
+    }
+
+    static float3 loom3dGlyphAlbedo(float3 base, float3 lp, float3 ln, GlyphMat g, texture2d_array<float> atlas, sampler gs, thread float &inkOut, thread float3 &stroke, float3 world, float motion, float lightLevel, constant U &u) {
+        float2 q = loom3dGlyphPlane(lp, ln, g);
         float2 dx = dfdx(q), dy = dfdy(q);
         float2 cell = floor(q);
         uint h = loom3dHash2(int2(cell));
@@ -954,7 +986,7 @@ final class Metal3D {
         return col;
     }
 
-    struct VOG { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float3 local; float3 localNormal; float2 uv; };
+    struct VOG { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float3 local; float3 localNormal; float2 uv; uint card [[flat]]; };
 
     static VO loom3dFromGlyph(VOG in) {
         VO v;
@@ -975,6 +1007,7 @@ final class Metal3D {
         o.local = float3(v.p) * loom3dInstanceScale(i);
         o.localNormal = float3(v.n.xyz) / 127.0;
         o.uv = float2(0.0);
+        o.card = 0u;
         return o;
     }
 
@@ -988,6 +1021,7 @@ final class Metal3D {
             float3 stroke = base;
             float light = g.extra.z > 0.0 ? loom3dLightLevel(in.world, in.normal, u, shadowMap, ss) : 0.0;
             float3 albedo = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) / 8.0, light, u), ink, in.normal, u);
+            if (g.extra.x > 0.0 && ink < g.extra.x) { discard_fragment(); }
             float3 lit = loom3dWetSheen(loom3dShade(loom3dFromGlyph(in), albedo, in.color.a, u, shadowMap, ss), in.world, in.normal, u);
             return float4(loom3dInkFloor(lit, stroke, ink, g, in.world, u), 1.0);
         }
@@ -1308,6 +1342,7 @@ final class Metal3D {
             float3 stroke = albedo;
             float light = g.extra.z > 0.0 ? loom3dLightLevel(v.world, v.normal, u, shadowMap, ss) : 0.0;
             albedo = loom3dWeathered(loom3dGlyphAlbedo(albedo, local, localNormal, g, atlas, gs, ink, stroke, v.world, 0.0, light, u), ink, v.normal, u);
+            if (g.extra.x > 0.0 && ink < g.extra.x) { discard_fragment(); }
             return float4(loom3dInkFloor(loom3dWetSheen(loom3dShade(v, albedo, base.a, u, shadowMap, ss), v.world, v.normal, u), stroke, ink, g, v.world, u), 1);
         }
         return float4(loom3dShade(v, albedo, base.a, u, shadowMap, ss), 1);
@@ -1381,6 +1416,10 @@ final class Metal3D {
             ln = float3x3(s[0].xyz, s[1].xyz, s[2].xyz) * ln;
         }
         float4 w = i.m * float4(lp, 1.0);
+        if (v.pad.x != 0u) {
+            float2 off = float2(as_type<short2>(v.pad.x)) / 1024.0 * length(i.m[0].xyz);
+            w.xyz += u.camRight.xyz * off.x + u.camUp.xyz * off.y;
+        }
         float3 c0 = i.m[0].xyz, c1 = i.m[1].xyz, c2 = i.m[2].xyz;
         float3 s2 = max(float3(dot(c0, c0), dot(c1, c1), dot(c2, c2)), float3(1e-8));
         PO o;
@@ -1407,6 +1446,12 @@ final class Metal3D {
         o.position = p.position; o.world = p.world; o.normal = p.normal; o.color = p.color; o.lightPos = p.lightPos; o.params = p.params; o.uv = p.uv;
         o.local = v.posU.xyz * loom3dInstanceScale(i);
         o.localNormal = v.normV.xyz;
+        o.card = 0u;
+        if (v.pad.x != 0u) {
+            short2 corner = as_type<short2>(v.pad.x);
+            o.local = float3(corner.x > 0 ? 1.0 : 0.0, corner.y > 0 ? 0.0 : 1.0, 0.0);
+            o.card = loom3dHashCell(int2(as_type<int>(v.posU.x), as_type<int>(v.posU.z) ^ as_type<int>(v.posU.y))) | 1u;
+        }
         return o;
     }
 
@@ -1420,14 +1465,32 @@ final class Metal3D {
         bool glyph = (in.params & 3u) == 3u;
         if (glyph) {
             if (g.countSparseInk.w > 3.5) { return float4(loom3dWater(in.world, base, g, u, atlas, gs, shadowMap, ss), 1.0); }
-            float light = g.extra.z > 0.0 ? loom3dLightLevel(in.world, in.normal, u, shadowMap, ss) : 0.0;
-            base = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) / 8.0, light, u), ink, in.normal, u);
+            if (in.card != 0u) {
+                ink = loom3dCardInk(in.local.xy, in.card, g, atlas, gs);
+                float grain = 1.0 + (float(in.card >> 24) / 255.0 - 0.5) * g.cellFillGrain.w;
+                stroke = base * grain;
+                base = loom3dWeathered(base * grain * mix(g.cellFillGrain.z, g.countSparseInk.z, ink), ink, in.normal, u);
+            } else {
+                float light = g.extra.z > 0.0 ? loom3dLightLevel(in.world, in.normal, u, shadowMap, ss) : 0.0;
+                base = loom3dWeathered(loom3dGlyphAlbedo(base, in.local, in.localNormal, g, atlas, gs, ink, stroke, in.world, float((in.params >> 16) & 255u) / 8.0, light, u), ink, in.normal, u);
+            }
+            if (g.extra.x > 0.0 && ink < g.extra.x) { discard_fragment(); }
         }
         VO v = loom3dFromGlyph(in);
         v.normal = (front || (in.params & 32u) == 0u) ? in.normal : -in.normal;
         float3 lit = loom3dShade(v, base, 1.0, u, shadowMap, ss);
         if (glyph) { lit = loom3dWetSheen(lit, in.world, v.normal, u); }
         return float4(glyph ? loom3dInkFloor(lit, stroke, ink, g, in.world, u) : lit, 1.0);
+    }
+
+    static float4 loom3dShadowCard(ModelV v, Inst i, constant U &u, float4 w) {
+        if (v.pad.x == 0u) { return w; }
+        float2 off = float2(as_type<short2>(v.pad.x)) / 1024.0 * length(i.m[0].xyz);
+        float3 L = normalize(u.lightDir.xyz);
+        float3 right = cross(float3(0.0, 1.0, 0.0), L);
+        right = length(right) > 1e-3 ? normalize(right) : float3(1.0, 0.0, 0.0);
+        float3 up = cross(L, right);
+        return float4(w.xyz + right * off.x + up * off.y, w.w);
     }
 
     vertex float4 loom3dModelShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
@@ -1439,7 +1502,51 @@ final class Metal3D {
             float4x4 s = loom3dSkinMatrix(v, i, bones);
             lp = (s * float4(lp, 1.0)).xyz;
         }
-        return u.lightViewProj * (i.m * float4(lp, 1.0));
+        return u.lightViewProj * loom3dShadowCard(v, i, u, i.m * float4(lp, 1.0));
+    }
+
+    struct SGO { float4 position [[position]]; float3 local; float3 localNormal; uint params [[flat]]; uint card [[flat]]; };
+
+    vertex SGO loom3dShadowVertexGlyph(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device V *original [[buffer(3)]]) {
+        Inst i = inst[iid];
+        SGO o;
+        o.params = i.params; o.card = 0u; o.local = float3(0.0); o.localNormal = float3(0.0, 1.0, 0.0);
+        if ((i.params & 4u) == 0u) { o.position = float4(0.0, 0.0, -2.0, 1.0); return o; }
+        V v = sceneVertex(verts, original, i, vid);
+        o.position = u.lightViewProj * (i.m * float4(float3(v.p), 1.0));
+        o.local = float3(v.p) * loom3dInstanceScale(i);
+        o.localNormal = float3(v.n.xyz) / 127.0;
+        return o;
+    }
+
+    vertex SGO loom3dModelShadowVertexGlyph(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
+        Inst i = inst[iid];
+        SGO o;
+        o.params = i.params; o.card = 0u; o.local = float3(0.0); o.localNormal = float3(0.0, 1.0, 0.0);
+        if ((i.params & 4u) == 0u || (i.params & 64u) != 0u) { o.position = float4(0.0, 0.0, -2.0, 1.0); return o; }
+        ModelV v = verts[vid];
+        float3 lp = v.posU.xyz;
+        if (i.boneCount > 0u) {
+            float4x4 s = loom3dSkinMatrix(v, i, bones);
+            lp = (s * float4(lp, 1.0)).xyz;
+        }
+        o.position = u.lightViewProj * loom3dShadowCard(v, i, u, i.m * float4(lp, 1.0));
+        o.local = v.posU.xyz * loom3dInstanceScale(i);
+        o.localNormal = v.normV.xyz;
+        if (v.pad.x != 0u) {
+            short2 corner = as_type<short2>(v.pad.x);
+            o.local = float3(corner.x > 0 ? 1.0 : 0.0, corner.y > 0 ? 0.0 : 1.0, 0.0);
+            o.card = loom3dHashCell(int2(as_type<int>(v.posU.x), as_type<int>(v.posU.z) ^ as_type<int>(v.posU.y))) | 1u;
+        }
+        return o;
+    }
+
+    fragment void loom3dShadowFragmentGlyph(SGO in [[stage_in]], constant GlyphMat *glyphs [[buffer(3)]], texture2d_array<float> atlas [[texture(2)]], sampler gs [[sampler(2)]]) {
+        if ((in.params & 3u) != 3u) { return; }
+        GlyphMat g = glyphs[(in.params >> 8) & 63u];
+        if (g.extra.x <= 0.0) { return; }
+        float ink = in.card != 0u ? loom3dCardInk(in.local.xy, in.card, g, atlas, gs) : loom3dGlyphInkAt(in.local, in.localNormal, g, atlas, gs);
+        if (ink < g.extra.x) { discard_fragment(); }
     }
 
     static float4 loom3dModelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, texture2d<float> albedo, sampler ms);
@@ -1902,11 +2009,24 @@ final class SceneRenderer {
                 enc.setDepthBias(2, slopeScale: 2.5, clamp: 0.02)
                 enc.setVertexBuffer(buffer, offset: 0, index: 2)
                 enc.setVertexBuffer(buffer, offset: 0, index: 3)
+                let cutout = scene.hasCutout ? metal.glyphResources(wait: false) : nil
+                if let cutout, let table = glyphTableBuffer(scene) {
+                    enc.setFragmentBuffer(table, offset: 0, index: 3)
+                    enc.setFragmentTexture(cutout.atlas.texture, index: 2)
+                    enc.setFragmentSamplerState(cutout.atlas.sampler, index: 2)
+                }
                 if placed > 0 {
                     enc.setRenderPipelineState(metal.shadow)
                     enc.setCullMode(.back)
+                    var cutting = false
                     for b in scene.batches where b.count > 0 && (shadowRect == nil || b.shadowDirty) {
                         guard let g = metal.gpu(b.mesh) else { continue }
+                        let wantsCutout = b.material == 3 && cutout?.shadowCutout != nil
+                        if wantsCutout != cutting {
+                            cutting = wantsCutout
+                            enc.setRenderPipelineState(cutting ? cutout!.shadowCutout! : metal.shadow)
+                            enc.setCullMode(cutting ? .none : .back)
+                        }
                         if let original = b.mesh.terrainBase { enc.setVertexBuffer(original.buffer, offset: 0, index: 3) }
                         enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                         enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
@@ -1914,12 +2034,12 @@ final class SceneRenderer {
                         calls += 1
                     }
                 }
-                if placedModels > 0, let mShadow = metal.modelShadow {
+                if placedModels > 0, let mShadow = (modelGlyphs ? cutout?.shadowCutoutModel : nil) ?? metal.modelShadow {
                     enc.setRenderPipelineState(mShadow)
                     enc.setVertexBuffer(boneBuffer ?? buffer, offset: 0, index: 3)
                     for b in modelBatches where b.count > 0 {
                         guard let g = metal.gpu(b.submesh) else { continue }
-                        enc.setCullMode(b.doubleSided ? .none : .back)
+                        enc.setCullMode(b.doubleSided || b.submesh.hasCards ? .none : .back)
                         enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                         enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
                         enc.drawIndexedPrimitives(type: .triangle, indexCount: b.indexCount >= 0 ? b.indexCount : g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: b.indexStart * 4, instanceCount: b.count)
@@ -2020,7 +2140,7 @@ final class SceneRenderer {
                 let fallbackTex = metal.whiteTexture
                 for b in modelBatches where b.count > 0 {
                     guard let g = metal.gpu(b.submesh) else { continue }
-                    enc.setCullMode(b.doubleSided ? .none : .back)
+                    enc.setCullMode(b.doubleSided || b.submesh.hasCards ? .none : .back)
                     enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + b.start * SceneRenderer.instanceStride, index: 1)
                     let tex = b.texture.flatMap { metal.gpu($0) } ?? fallbackTex

@@ -28,6 +28,7 @@ public struct ModelPreviewPayload: Equatable {
         public var jointIndices: [UInt16]
         public var jointWeights: [Float]
         public var name: String
+        public var cards: [Float]
 
         public init(
             positions: [Float],
@@ -37,9 +38,11 @@ public struct ModelPreviewPayload: Equatable {
             material: Int32,
             jointIndices: [UInt16] = [],
             jointWeights: [Float] = [],
-            name: String = ""
+            name: String = "",
+            cards: [Float] = []
         ) {
             self.name = name
+            self.cards = cards
             self.positions = positions
             self.normals = normals
             self.texcoords = texcoords
@@ -202,12 +205,14 @@ public struct ModelPreviewPayload: Equatable {
     private static let texcoordsFlag: UInt32 = 2
     private static let skinFlag: UInt32 = 4
     private static let meshNamedFlag: UInt32 = 8
+    private static let cardsFlag: UInt32 = 16
+    public static let maxCardOffset: Float = 30
     private static let trackTranslationFlag: UInt32 = 1
     private static let trackRotationFlag: UInt32 = 2
     private static let trackScaleFlag: UInt32 = 4
 
     public var requiresVersion2: Bool {
-        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty }) {
+        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty || !$0.cards.isEmpty }) {
             return true
         }
         return meshes.contains { !$0.jointIndices.isEmpty || !$0.jointWeights.isEmpty }
@@ -242,6 +247,7 @@ public struct ModelPreviewPayload: Equatable {
                   addMul(mesh.texcoords.count, 4),
                   addMul(mesh.jointIndices.count, 2),
                   addMul(mesh.jointWeights.count, 4),
+                  addMul(mesh.cards.count, 4),
                   addMul(mesh.indices.count, 4) else {
                 return nil
             }
@@ -413,6 +419,9 @@ public struct ModelPreviewPayload: Equatable {
             guard mesh.jointIndices.isEmpty == mesh.jointWeights.isEmpty else {
                 throw ModelPreviewPayloadError.malformed
             }
+            guard mesh.cards.isEmpty || mesh.cards.count == vertexCount * 2, mesh.cards.allSatisfy({ abs($0) <= ModelPreviewPayload.maxCardOffset }) else {
+                throw ModelPreviewPayloadError.malformed
+            }
             if !mesh.jointIndices.isEmpty {
                 guard jointCount > 0, mesh.jointIndices.count == vertexCount * 4, mesh.jointWeights.count == vertexCount * 4 else {
                     throw ModelPreviewPayloadError.malformed
@@ -579,6 +588,9 @@ public struct ModelPreviewPayload: Equatable {
             if useV2 && !mesh.name.isEmpty {
                 flags |= ModelPreviewPayload.meshNamedFlag
             }
+            if useV2 && !mesh.cards.isEmpty {
+                flags |= ModelPreviewPayload.cardsFlag
+            }
             writer.u32(UInt32(mesh.vertexCount))
             writer.u32(UInt32(mesh.triangleCount))
             writer.u32(flags)
@@ -594,6 +606,9 @@ public struct ModelPreviewPayload: Equatable {
             if useV2 && !mesh.jointIndices.isEmpty {
                 writer.u16s(mesh.jointIndices)
                 writer.floats(mesh.jointWeights)
+            }
+            if useV2 && !mesh.cards.isEmpty {
+                writer.floats(mesh.cards)
             }
             writer.indices(mesh.indices)
         }
@@ -731,7 +746,7 @@ public struct ModelPreviewPayload: Equatable {
         meshes.reserveCapacity(meshCount)
         var vertices = 0
         var triangles = 0
-        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag) : (normalsFlag | texcoordsFlag)
+        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag | cardsFlag) : (normalsFlag | texcoordsFlag)
         for _ in 0 ..< meshCount {
             let vertexCount = Int(try reader.u32())
             let triangleCount = Int(try reader.u32())
@@ -744,7 +759,7 @@ public struct ModelPreviewPayload: Equatable {
             let hasSkin = flags & skinFlag != 0
             let meshName = flags & meshNamedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
             let vertexStride = 12 + (flags & normalsFlag != 0 ? 12 : 0)
-                + (flags & texcoordsFlag != 0 ? 8 : 0) + (hasSkin ? 24 : 0)
+                + (flags & texcoordsFlag != 0 ? 8 : 0) + (hasSkin ? 24 : 0) + (flags & cardsFlag != 0 ? 8 : 0)
             guard !hasSkin || jointCount > 0 else {
                 throw ModelPreviewPayloadError.malformed
             }
@@ -763,6 +778,8 @@ public struct ModelPreviewPayload: Equatable {
             let texcoords = flags & texcoordsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
             let jointIndices = hasSkin ? try reader.u16s(count: vertexCount * 4) : []
             let jointWeights = hasSkin ? try reader.floats(count: vertexCount * 4) : []
+            let cards = flags & cardsFlag != 0 ? try reader.floats(count: vertexCount * 2) : []
+            for c in cards where !(abs(c) <= maxCardOffset) { throw ModelPreviewPayloadError.malformed }
             let indices = try reader.indices(count: triangleCount * 3)
             meshes.append(Mesh(
                 positions: positions,
@@ -772,7 +789,8 @@ public struct ModelPreviewPayload: Equatable {
                 material: material,
                 jointIndices: jointIndices,
                 jointWeights: jointWeights,
-                name: meshName
+                name: meshName,
+                cards: cards
             ))
         }
 

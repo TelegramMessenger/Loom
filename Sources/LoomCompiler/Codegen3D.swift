@@ -28,8 +28,8 @@ extension Codegen {
     static let maxJoints3DPerNode = 16
     static let meshShapes: Set<String> = ["box", "sphere", "plane", "cylinder"]
     static let glyphAlphabets: Set<String> = ["stone", "foliage", "cloth", "metal", "soil", "wood", "skin"]
-    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
-    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live"]
+    static let glyphMaterialLabels: Set<String> = ["_0", "color", "alphabet", "alphabets", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live", "cutout"]
+    static let glyphVariantLabels: Set<String> = ["alphabet", "scale", "fill", "grain", "ink", "weight", "inkFloor", "live", "cutout"]
     static let liveGlyphLabels: Set<String> = ["rate", "motion", "wind", "light"]
 
     func liveGlyphs(_ e: ExprAST, _ subject: String, _ loc: Location) throws {
