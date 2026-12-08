@@ -9,6 +9,7 @@ enum LoomDrawingReplay {
         let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(drawing.height))
         try! canvas.begin(Float(drawing.width), Float(drawing.height), 1)
         var blend: Int32 = 0
+        var composites: [LoomCGBlendMode] = []
         func use(_ mode: LoomCGBlendMode) {
             let wanted: Int32 = mode == .copy || mode == .clear ? 1 : 0
             guard wanted != blend else { return }
@@ -37,6 +38,13 @@ enum LoomDrawingReplay {
             case let .clear(path):
                 clear(path, flip, canvas, thread)
                 if blend != 0 { try! canvas.setBlend(blend) }
+            case let .beginLayer(alpha, mode):
+                composites.append(mode)
+                try! canvas.pushOpacity(Float(min(max(alpha, 0), 1)))
+            case .endLayer:
+                guard let mode = composites.popLast() else { continue }
+                use(mode)
+                try! canvas.popOpacity()
             case let .glyphs(glyphs):
                 guard let line = glyphs.line as? TextLine, let color = color(glyphs.paint) else { continue }
                 use(glyphs.paint.blendMode)

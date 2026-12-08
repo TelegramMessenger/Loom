@@ -388,6 +388,79 @@ final class VisualDrawingTests: PixelTestCase {
         XCTAssertEqual(image.name(140, 40), "R")
     }
 
+    private func layered(_ paint: @escaping (LoomGraphicsContext) -> Void) throws -> Image {
+        try render { root in
+            root.addSublayer(painted(CGRect(x: 0, y: 0, width: 100, height: 100), paint))
+        }
+    }
+
+    func testATransparencyLayerCompositesOnceAtTheAlphaOutsideIt() throws {
+        let image = try layered { ctx in
+            ctx.setAlpha(0.5)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+            ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+            ctx.endTransparencyLayer()
+        }
+        XCTAssertEqual(image.red(5, 5), 128, accuracy: 1)
+    }
+
+    func testCopyAndClearInsideALayerTouchOnlyTheLayer() throws {
+        let image = try layered { ctx in
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setBlendMode(.copy)
+            ctx.setFillColor(LoomCoreColor(gray: 0, alpha: 0))
+            ctx.fill(CGRect(x: 0, y: 0, width: 50, height: 50))
+            ctx.setBlendMode(.normal)
+            ctx.setFillColor(self.green)
+            ctx.fill(CGRect(x: 50, y: 50, width: 50, height: 50))
+            ctx.clear(CGRect(x: 50, y: 50, width: 20, height: 20))
+            ctx.endTransparencyLayer()
+            ctx.fill(CGRect(x: 0, y: 90, width: 10, height: 10))
+        }
+        XCTAssertEqual(image.name(25, 25), "R")
+        XCTAssertEqual(image.name(60, 60), "R")
+        XCTAssertEqual(image.name(80, 80), "G")
+        XCTAssertEqual(image.name(5, 95), "R")
+    }
+
+    func testAClipOutsideALayerCutsIt() throws {
+        let image = try layered { ctx in
+            ctx.clip(to: CGRect(x: 0, y: 0, width: 10, height: 10))
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            ctx.endTransparencyLayer()
+        }
+        XCTAssertEqual(image.row(5, "R"), 0...9)
+        XCTAssertNil(image.row(50, "R"))
+    }
+
+    func testAClipThatOutlivesItsLayerStillCutsUntilItsSaveIsRestored() throws {
+        let image = try layered { ctx in
+            ctx.saveGState()
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.clip(to: CGRect(x: 0, y: 0, width: 50, height: 10))
+            ctx.saveGState()
+            ctx.setFillColor(self.blue)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            ctx.endTransparencyLayer()
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 20, width: 100, height: 10))
+            ctx.fill(CGRect(x: 25, y: 0, width: 75, height: 10))
+            ctx.restoreGState()
+            ctx.setFillColor(self.green)
+            ctx.fill(CGRect(x: 0, y: 40, width: 100, height: 10))
+        }
+        XCTAssertEqual(image.row(5, "B"), 0...24)
+        XCTAssertEqual(image.row(5, "R"), 25...49)
+        XCTAssertNil(image.row(25, "R"))
+        XCTAssertEqual(image.row(45, "G"), 0...99)
+    }
+
     func testARedrawReplacesTheContents() throws {
         var layer: Painted?
         var color = red
