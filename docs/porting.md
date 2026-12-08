@@ -7,7 +7,7 @@ This page is the plan: scope, rules, tasks and what is still open. What iOS supp
 ## Goals
 
 - **One engine.** Documents, the runtime, layout and the models behind scrolling, gestures, hit testing and animation are the same code on every host.
-- **The Mac does not notice.** Telegram for macOS pins Loom at a commit from `main` and moves the pin forward, so whatever lands on `main` reaches the app. Nothing on `ports` changes the app's public API or its behaviour, or costs it anything a frame can show.
+- **The Mac keeps working.** Telegram for macOS pins Loom at a commit from `main` and moves the pin forward, so whatever lands on `main` reaches the app. Nothing on `ports` changes the app's behaviour or costs it anything a frame can show, and an API change the app has to follow is listed, so moving the pin is a known edit.
 - **Each port keeps only its platform.** AppKit and UIKit files in `LoomUI` (the `+AppKit`/`+UIKit` pairs), the Windows host in `LoomUIWindows`.
 - **Small steps.** Every task can be reviewed on its own and lands on `main` before much depends on it.
 
@@ -29,7 +29,7 @@ A model goes into `LoomUICore` when more than one host needs it and it can be wr
 ## Rules for every commit
 
 - **Builds and passes on the Mac.** `swift build` with no warnings. `LoomTests`, `LoomUICoreTests` and `LoomUITests` fail nowhere `main` does not fail at the same point.
-- **No public API break.** `swift package diagnose-api-breaking-changes origin/main` reports nothing but types moved into `LoomUICore`, which the re-export keeps reachable. Because the digester cannot see through a re-export, a small client package that imports `LoomUI` without `@testable` and names each moved type has to build against `ports` and against `main`. A public signature that changes keeps its old form beside the new one on the Mac, unless the new type is an alias of the old one there. A protocol requirement that changes keeps old conformers compiling and their methods called.
+- **Public API breaks are allowed when they buy something.** Loom is still evolving fast, and keeping old forms alive is not a goal of its own. A break is deliberate and loud: it is listed under [API changes](#api-changes) with what a caller changes, and it fails to compile rather than changing what runs. A protocol requirement whose old implementations would keep compiling but stop being called is never acceptable. `swift package diagnose-api-breaking-changes origin/main` reports nothing that is not listed there or a type moved into `LoomUICore`. Because the digester cannot see through a re-export, a small client package that imports `LoomUI` without `@testable` and names each moved type has to build against `ports` and against `main`.
 - **No behaviour change on the Mac,** unless it is listed under [Behaviour changes](#behaviour-changes) and both ports agree.
 - **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Sharing code may cost a handler a few hundred instructions; it may not cost anything a whole-frame bench (a list scrolled by the wheel, a screen opened or updated) or a profile of the app can see. Results go under [Cost](#cost).
 - **Portable modules build off Apple.** Once the Windows package block lands (task 3), every commit that touches `LoomCore`, `LoomCompiler` or `LoomUICore` builds and passes their tests on Windows.
@@ -64,6 +64,10 @@ In landing order. **Ready** means built and checked on a branch off `main`; **to
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
 | 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
+
+## API changes
+
+None yet. Each entry names the task, the declaration and what a caller writes instead.
 
 ## Behaviour changes
 
