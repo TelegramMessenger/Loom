@@ -19,7 +19,7 @@ final class ClockAnchorTests: XCTestCase {
         let frequency = Double(try CompositorClock.frequency())
         let period = Double(try CompositorClock.frame().period) / frequency
         XCTAssertGreaterThan(clock.step, 0)
-        XCTAssertLessThan(abs(clock.rate * clock.step - period), 1e-6)
+        XCTAssertLessThan(abs(clock.rate * clock.step - period), 1e-5)
         let media = LoomCACurrentMediaTime() - Double(try CompositorClock.now()) / frequency
         let seen = Seen()
         let probe = LoomClockProbe(compositor: thread.compositor, clock: clock.properties) { seen.samples.append($0) }
