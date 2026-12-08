@@ -77,3 +77,10 @@ let package = Package(
         .testTarget(name: "LoomUITests", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomTools", "LoomFuzz"]),
     ]
 )
+
+#if !os(macOS)
+let portableTargets: Set<String> = ["LoomSIMD", "LoomGeometry", "LoomAtomic", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler"]
+package.targets = package.targets.filter { portableTargets.contains($0.name) }
+package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"]))
+package.products = package.products.filter { portableTargets.contains($0.name) }
+#endif
