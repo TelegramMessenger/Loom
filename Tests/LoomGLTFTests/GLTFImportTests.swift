@@ -126,6 +126,8 @@ final class GLTFImportTests: XCTestCase {
         w.meshes[0]["primitives"] = [first, second]
         let payload = try GLTFImporter.payload(from: w.glb())
         XCTAssertEqual(payload.materials.map(\.name), ["Scarf.002", "bad_name"])
+        XCTAssertTrue(payload.meshes.allSatisfy { !$0.name.isEmpty }, "mesh node names reach the payload")
+        XCTAssertEqual(try ModelPreviewPayload.decode(payload.encoded(), limits: .standard).meshes.map(\.name), payload.meshes.map(\.name))
         XCTAssertEqual(try ModelPreviewPayload.decode(payload.encoded(), limits: .standard).materials.map(\.name), ["Scarf.002", "bad_name"])
     }
 

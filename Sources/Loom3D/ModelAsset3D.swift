@@ -129,6 +129,7 @@ public final class Model3DPart {
 }
 
 public final class ModelSubmesh3D {
+    public let name: String
     public let vertices: [ModelVertex3D]
     public let indices: [UInt32]
     public let triangles: Int
@@ -140,6 +141,7 @@ public final class ModelSubmesh3D {
     var gpu: GPUSkinnedMesh?
 
     init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
+        name = mesh.name
         let count = mesh.vertexCount
         let hasNormals = mesh.normals.count == count * 3
         let hasUV = mesh.texcoords.count == count * 2

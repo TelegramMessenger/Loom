@@ -371,6 +371,17 @@ extension Codegen {
                 }
                 continue
             }
+            if m.name == "meshes", only == nil {
+                var record: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value, let label = a.label, ["hide", "show"].contains(label), !record.contains(where: { $0.0 == label }) else {
+                        throw error(".meshes takes hide: and show: lists of glTF mesh node names or \"prefix.*\"", m.loc)
+                    }
+                    record.append((label, e))
+                }
+                Self.setField("meshes", .record(record), in: &fields)
+                continue
+            }
             if m.name == "sway", only == nil {
                 var record: [(String, ExprAST)] = []
                 for a in m.args {

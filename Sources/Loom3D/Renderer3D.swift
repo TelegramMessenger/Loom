@@ -1391,6 +1391,7 @@ final class Metal3D {
         o.lightPos = u.lightViewProj * w;
         o.params = i.params;
         o.uv = float2(v.posU.w, 1.0 - v.normV.w);
+        if ((i.params & 64u) != 0u) { o.position = float4(0.0, 0.0, -2.0, 1.0); }
         return o;
     }
 
@@ -1431,7 +1432,7 @@ final class Metal3D {
 
     vertex float4 loom3dModelShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device ModelV *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device float4x4 *bones [[buffer(3)]]) {
         Inst i = inst[iid];
-        if ((i.params & 4u) == 0u) { return float4(0.0, 0.0, -2.0, 1.0); }
+        if ((i.params & 4u) == 0u || (i.params & 64u) != 0u) { return float4(0.0, 0.0, -2.0, 1.0); }
         ModelV v = verts[vid];
         float3 lp = v.posU.xyz;
         if (i.boneCount > 0u) {
@@ -1863,9 +1864,10 @@ final class SceneRenderer {
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
                 let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
+                let hiddenFlag: UInt32 = !n.hiddenSubmeshes.isEmpty && n.hiddenSubmeshes.contains(ObjectIdentifier(batch.submesh)) ? 64 : 0
                 let glyphIndex = n.glyphMaterialSlots.indices.contains(batch.submesh.materialIndex) ? n.glyphMaterialSlots[batch.submesh.materialIndex] : n.glyphIndex
                 if matKind == 3 && glyphIndex >= 0 { modelGlyphs = true }
-                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal, glyphIndex: glyphIndex) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
+                let params = Self.surfaceParams(n, material: matKind, roughness: rough, metalness: metalVal, glyphIndex: glyphIndex) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | hiddenFlag | UInt32(n.asciiStyle) << 28 | asciiBits(n)
                 let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1

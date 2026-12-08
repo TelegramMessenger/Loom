@@ -55,6 +55,55 @@ final class ModelPartTests: XCTestCase {
         ModelLibrary.register(name: "parts.glb", payload: Self.payload())
     }
 
+    func testMeshesHideAndShowNamedMeshNodesEverywhere() throws {
+        var payload = Self.payload()
+        payload.meshes[0].name = "body.skin"
+        payload.meshes[1].name = "wear.top"
+        let decoded = try ModelPreviewPayload.decode(payload.encoded(), limits: .standard)
+        XCTAssertEqual(decoded.meshes.map(\.name), ["body.skin", "wear.top"], "mesh node names survive the payload")
+        ModelLibrary.register(name: "dressed.glb", payload: decoded)
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Model(\"dressed.glb\").meshes(drop: [\"a\"]) }.frame(height: 100)"))
+        let doc = try LoomCompiler.compile("""
+        state hide = ["body.*"]
+        Scene3D(camera: .perspective(fov: 40, position: [0, 3, 8], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
+            Light(.ambient, intensity: 1)
+            Model("dressed.glb").meshes(hide: hide).play("idle").id("hero")
+            Model("dressed.glb").position([0, 0, -6]).meshes(hide: ["wear.*"], show: ["wear.top"]).id("shown")
+            Model("dressed.glb").position([0, 0, -12]).part("entry.c").meshes(hide: ["wear.top"]).id("part")
+        }.frame(width: 300, height: 200)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        view.startSources()
+        view.updateNow()
+        let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        let hero = try XCTUnwrap(p.scene.node("hero")), shown = try XCTUnwrap(p.scene.node("shown")), part = try XCTUnwrap(p.scene.node("part"))
+        let asset = try XCTUnwrap(hero.modelAsset)
+        XCTAssertEqual(hero.hiddenSubmeshes, [ObjectIdentifier(asset.submeshes[0])])
+        XCTAssertTrue(shown.hiddenSubmeshes.isEmpty, "show wins over hide")
+        XCTAssertEqual(part.hiddenSubmeshes, [ObjectIdentifier(asset.submeshes[1])], "works with .part")
+        XCTAssertEqual(try XCTUnwrap(hero.modelBounds).0.x, -0.5, accuracy: 1e-4, "bounds cover only the shown meshes")
+        XCTAssertNil(p.scene.pick(origin: F3(-2, 5, 0), direction: F3(0, -1, 0)), "picking ignores hidden meshes")
+        XCTAssertEqual(p.scene.pick(origin: F3(0, 5, 0), direction: F3(0, -1, 0))?.id, "hero")
+        view.runtime.set("hide", .list([]))
+        view.updateNow()
+        p.render(dt: 0)
+        XCTAssertTrue(hero.hiddenSubmeshes.isEmpty)
+        XCTAssertEqual(p.scene.pick(origin: F3(-2, 5, 0), direction: F3(0, -1, 0))?.id, "hero", "showing a mesh again brings it back")
+        func frame(_ hide: String) throws -> [UInt8]? {
+            try Ascii3DTests.render("""
+            Scene3D(camera: .perspective(fov: 40, position: [0, 3, 8], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
+                Light(.ambient, intensity: 1)
+                Model("dressed.glb").meshes(hide: \(hide))
+            }.frame(width: 240, height: 160)
+            """, size: CGSize(width: 240, height: 160))?.pixels
+        }
+        guard let all = try frame("[]"), let some = try frame("[\"body.*\"]") else { throw XCTSkip("Metal unavailable") }
+        let lit = { (p: [UInt8]) in stride(from: 0, to: p.count, by: 4).filter { Int(p[$0]) + Int(p[$0 + 1]) + Int(p[$0 + 2]) > 30 }.count }
+        XCTAssertLessThan(lit(some), lit(all) * 3 / 4, "hidden meshes aren't drawn")
+        XCTAssertGreaterThan(lit(some), lit(all) / 5, "the rest still is")
+    }
+
     func testPartsAreContiguousIndexRangesOfTheirSubtree() throws {
         let asset = try Model3DAsset(id: "parts", payload: Self.payload())
         let original = Self.payload()

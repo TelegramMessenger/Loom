@@ -27,6 +27,7 @@ public struct ModelPreviewPayload: Equatable {
         public var material: Int32
         public var jointIndices: [UInt16]
         public var jointWeights: [Float]
+        public var name: String
 
         public init(
             positions: [Float],
@@ -35,8 +36,10 @@ public struct ModelPreviewPayload: Equatable {
             indices: [UInt32],
             material: Int32,
             jointIndices: [UInt16] = [],
-            jointWeights: [Float] = []
+            jointWeights: [Float] = [],
+            name: String = ""
         ) {
+            self.name = name
             self.positions = positions
             self.normals = normals
             self.texcoords = texcoords
@@ -198,12 +201,13 @@ public struct ModelPreviewPayload: Equatable {
     private static let normalsFlag: UInt32 = 1
     private static let texcoordsFlag: UInt32 = 2
     private static let skinFlag: UInt32 = 4
+    private static let meshNamedFlag: UInt32 = 8
     private static let trackTranslationFlag: UInt32 = 1
     private static let trackRotationFlag: UInt32 = 2
     private static let trackScaleFlag: UInt32 = 4
 
     public var requiresVersion2: Bool {
-        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) {
+        if skeleton != nil || !animations.isEmpty || materials.contains(where: { !$0.name.isEmpty }) || meshes.contains(where: { !$0.name.isEmpty }) {
             return true
         }
         return meshes.contains { !$0.jointIndices.isEmpty || !$0.jointWeights.isEmpty }
@@ -232,7 +236,7 @@ public struct ModelPreviewPayload: Equatable {
             guard add(8), add(texture.pixels.count) else { return nil }
         }
         for mesh in meshes {
-            guard add(16),
+            guard add(16), add(mesh.name.isEmpty ? 0 : 4 + mesh.name.utf8.count),
                   addMul(mesh.positions.count, 4),
                   addMul(mesh.normals.count, 4),
                   addMul(mesh.texcoords.count, 4),
@@ -572,10 +576,14 @@ public struct ModelPreviewPayload: Equatable {
             if useV2 && !mesh.jointIndices.isEmpty {
                 flags |= ModelPreviewPayload.skinFlag
             }
+            if useV2 && !mesh.name.isEmpty {
+                flags |= ModelPreviewPayload.meshNamedFlag
+            }
             writer.u32(UInt32(mesh.vertexCount))
             writer.u32(UInt32(mesh.triangleCount))
             writer.u32(flags)
             writer.u32(UInt32(bitPattern: mesh.material))
+            if useV2 && !mesh.name.isEmpty { writer.string(mesh.name) }
             writer.floats(mesh.positions)
             if !mesh.normals.isEmpty {
                 writer.floats(mesh.normals)
@@ -723,7 +731,7 @@ public struct ModelPreviewPayload: Equatable {
         meshes.reserveCapacity(meshCount)
         var vertices = 0
         var triangles = 0
-        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag) : (normalsFlag | texcoordsFlag)
+        let allowedMeshFlags: UInt32 = isV2 ? (normalsFlag | texcoordsFlag | skinFlag | meshNamedFlag) : (normalsFlag | texcoordsFlag)
         for _ in 0 ..< meshCount {
             let vertexCount = Int(try reader.u32())
             let triangleCount = Int(try reader.u32())
@@ -734,6 +742,7 @@ public struct ModelPreviewPayload: Equatable {
                 throw ModelPreviewPayloadError.malformed
             }
             let hasSkin = flags & skinFlag != 0
+            let meshName = flags & meshNamedFlag != 0 ? try reader.string(maxBytes: limits.maxNameBytes) : ""
             let vertexStride = 12 + (flags & normalsFlag != 0 ? 12 : 0)
                 + (flags & texcoordsFlag != 0 ? 8 : 0) + (hasSkin ? 24 : 0)
             guard !hasSkin || jointCount > 0 else {
@@ -762,7 +771,8 @@ public struct ModelPreviewPayload: Equatable {
                 indices: indices,
                 material: material,
                 jointIndices: jointIndices,
-                jointWeights: jointWeights
+                jointWeights: jointWeights,
+                name: meshName
             ))
         }
 

@@ -141,11 +141,36 @@ public final class Node3D {
     var partName = ""
     var modelPart: Model3DPart?
 
+    var meshFilter: MeshFilter3D?
+    var hiddenSubmeshes: Set<ObjectIdentifier> = []
+    var visibleBounds: (F3, F3)?
+
     var modelBounds: (F3, F3)? {
         guard let asset = modelAsset else { return nil }
+        if !hiddenSubmeshes.isEmpty, partName.isEmpty { return visibleBounds }
         if partName.isEmpty { return (asset.lo, asset.hi) }
         guard let part = modelPart, !part.pieces.isEmpty else { return nil }
+        if !hiddenSubmeshes.isEmpty {
+            let shown = part.pieces.filter { $0.submesh < asset.submeshes.count && !hiddenSubmeshes.contains(ObjectIdentifier(asset.submeshes[$0.submesh])) }
+            guard !shown.isEmpty else { return nil }
+        }
         return (part.lo, part.hi)
+    }
+
+    func applyMeshFilter() {
+        hiddenSubmeshes.removeAll(keepingCapacity: true)
+        visibleBounds = nil
+        guard let filter = meshFilter, let asset = modelAsset else { return }
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for sub in asset.submeshes {
+            if filter.hides(sub.name) {
+                hiddenSubmeshes.insert(ObjectIdentifier(sub))
+            } else {
+                lo = simd_min(lo, sub.lo)
+                hi = simd_max(hi, sub.hi)
+            }
+        }
+        if lo.x <= hi.x { visibleBounds = (lo, hi) }
     }
     public internal(set) var asciiStyle: UInt8 = 0
     var asciiExposure: Float = 1
@@ -418,6 +443,7 @@ public final class Scene3DModel {
         if let t = n.timeSpec { player.setTime(t) }
         applyMix(n.mixSpec, to: player)
         resolvePart(n)
+        n.applyMeshFilter()
     }
 
     private func applyMix(_ value: Value, to player: AnimationPlayer3D) {
@@ -722,6 +748,11 @@ public final class Scene3DModel {
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
         n.hoverable = r["hoverable"]?.isTruthy ?? true
+        let filter = MeshFilter3D(r["meshes"])
+        if filter != n.meshFilter || (filter != nil && n.hiddenSubmeshes.isEmpty) {
+            n.meshFilter = filter
+            n.applyMeshFilter()
+        }
         let sway = SwaySpec3D(r["sway"])
         if (sway == nil) != (n.swaySpec == nil) { batchesDirty = true }
         n.swaySpec = sway
