@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Codegen {
-    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows"]
+    static let scene3DLabels: Set<String> = ["camera", "background", "fog", "fogColor", "shadows", "paused", "exposure", "gravity", "seed", "fields", "timeScale", "tickHz", "layers", "tickBudget", "ascii", "vignette", "tiltShift", "shadowStrength", "shadowAmbient", "contactShadows", "hoverPaused", "frost", "gust", "wetness", "mist", "cloudShadows"]
     static let ascii3DLabels: Set<String> = ["cell", "ramp", "edges", "edgeGlyphs", "water", "grass", "stars", "palette", "hueShift", "fog", "fogColor", "background", "horizon", "shade", "exposure", "edgeThreshold", "glow", "vignette", "animate", "bold", "quiet", "outline", "focus", "groundDim", "aerial", "aerialRange", "crisp", "levels"]
     static let ascii3DStyles: Set<String> = ["standard", "water", "grass", "foliage", "glow", "plain", "hero"]
     static let follow3DLabels: Set<String> = ["case", "_0", "id", "offset", "smoothing", "size", "fov", "target", "position", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "shake", "shakeDecay"]
@@ -170,9 +170,27 @@ extension Codegen {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
             if label == "fields" { try validateFields(e, loc) }
+            if label == "tiltShift" { try validateTiltShift(e, loc) }
             fields.append((label, e))
         }
         return Prop(.scene3d, try propValue(.record(fields), scope))
+    }
+
+    func validateTiltShift(_ e: ExprAST, _ loc: Location) throws {
+        let shape = "tiltShift is [focus, band, blur]: the focus line as a share of the height from the top (0…1), the half-height of the sharp band (0…0.5) and the blur radius at the top and bottom edges in points (0…24)"
+        switch e {
+        case let .list(items):
+            guard items.count == 3 else { throw error(shape, loc) }
+            for (item, range) in zip(items, [0.0...1.0, 0.0...0.5, 0.0...24.0]) {
+                if case let .literal(v) = item, !(v.asDouble.map { range.contains($0) } ?? false) { throw error(shape, loc) }
+            }
+        case .literal(.null):
+            return
+        case .literal:
+            throw error(shape, loc)
+        default:
+            return
+        }
     }
 
     func ascii3D(_ m: Modifier) throws -> ExprAST {

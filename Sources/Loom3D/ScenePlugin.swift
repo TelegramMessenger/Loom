@@ -108,6 +108,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var seed: UInt64 = 1
         var ascii: Ascii3DConfig? = nil
         var vignette: Float = 0
+        var tiltShift: TiltShift3D? = nil
         var shadowStrength: Float = 0.65
         var shadowAmbient: Float = 1
         var contactShadows = true
@@ -461,6 +462,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.paused = r["paused"]?.isTruthy ?? false
             c.ascii = Ascii3DConfig(r["ascii"])
             c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.tiltShift = TiltShift3D(r["tiltShift"])
             c.shadowStrength = Scene3DModel.float(r["shadowStrength"], 0.65).clamped(0...1)
             c.shadowAmbient = Scene3DModel.float(r["shadowAmbient"], 1).clamped(0...1)
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
@@ -534,7 +536,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsClock: Bool {
         guard slowFrames < Self.slowFramesToPause else { return false }
-        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.dust.alive(at: scene.time) || renderer?.glyphsPending == true)
+        return scene.hasTerrainWork || !config.paused && (scene.moving || scene.tweening || scene.animatingModels || ticking || game.fixedTicking || !followSettled || panelAnimating || physicsAwake || asciiAnimating || scene.swayingGrass || scene.hasWater || scene.swaying || scene.shimmering || scene.particlesActive || scene.dust.alive(at: scene.time) || renderer?.resourcesPending == true)
     }
 
     static let ambientFps: Double = 60
@@ -545,7 +547,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     var wantsFullRate: Bool {
         CACurrentMediaTime() - lastInteraction < Self.ambientAfter || pressing || !keysDown.isEmpty || !followSettled
-            || physicsAwake || game.fixedTicking || ticking || panelAnimating || scene.hasTerrainWork || renderer?.glyphsPending == true
+            || physicsAwake || game.fixedTicking || ticking || panelAnimating || scene.hasTerrainWork || renderer?.resourcesPending == true
             || !(physics?.navAgents.isEmpty ?? true) || (view?.pointerGestureActive ?? false)
     }
 
@@ -967,7 +969,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
         guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes)
+        let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes, tiltShift: config.tiltShift != nil)
         guard dimensions.width > 0, dimensions.height > 0 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(dimensions.width), height: Int(dimensions.height), mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
@@ -1010,7 +1012,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         r.stats.drawableWaitMs = 0
         let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let ascii = (r.asciiUnavailable ? nil : config.ascii).map { AsciiFrame(config: $0, background: config.background, fogColor: config.fogColor ?? config.background, time: Float(scene.time), scale: Float(r.layer.contentsScale)) }
-        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes, ascii: ascii != nil) != .zero else { return }
+        guard r.resize(size, scale: scale, textureCap: scene.limits.textureBytes, ascii: ascii != nil, tiltShift: config.tiltShift != nil) != .zero else { return }
         let shadows = uniforms.lightDir.w > 0.5
         if shadows { r.ensureShadowMap(LoomScenePlugin.shadowMapSize) }
         let bg = panelsBehind ? 0 : config.background
@@ -1025,8 +1027,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
             frame?.fineRects = rects
             frame?.fineLevel = level
         }
-        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes) { stats.draws += 1 }
-        if r.glyphsPending, stopFrames == nil, snapshot == nil {
+        let targetWidth = snapshot.map { CGFloat($0.width) } ?? r.layer.drawableSize.width
+        let tiltShift = config.tiltShift.map { TiltShiftFrame(effect: $0, pixelsPerPoint: Float(targetWidth / size.width)) }
+        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes, tiltShift: tiltShift) { stats.draws += 1 }
+        if r.resourcesPending, stopFrames == nil, snapshot == nil {
             needsDraw = true
             schedule()
         }

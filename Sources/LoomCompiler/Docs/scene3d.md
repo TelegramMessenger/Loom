@@ -31,6 +31,9 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
   Its children are 3D nodes (`Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `GlyphGrass`, `Group`, `Panel3D`), `for`, `if` and components; they get no layout and no layers (except the views inside a `Panel3D`). The scene's arguments are its `scene3d` property, and each node's arguments and 3D modifiers are one `node3d` record.
 - Shadows: the directional light's shadow map (1024²) is fitted to the ground the camera sees, filtered over 3 × 3 taps and offset along the normal. `shadowStrength: 0.65` is the share of direct light a shadow removes and `shadowAmbient: 1` the share of ambient light kept in shade (lower it for clearly darker shade).
   Skinned models also darken the ground at their feet and block point lights as soft capsules (`contactShadows: false` turns that off).
+- Tilt-shift: `tiltShift: [focus, band, blur]` makes the scene look like a miniature. The focus line sits at `focus` (a share of the height from the top, 0…1) and rows within `band` of it (0…0.5 of the height) stay sharp.
+  The blur eases in from the band's edge to a radius of `blur` points (0…24, the Gaussian's standard deviation) at the top and bottom edges; `[0.55, 0.12, 5]` suits a camera looking down at the ground. It's off by default, and `nil` turns it off.
+  The blur is in screen space: it follows the rows, not the depth of what is drawn. It blurs the scene and `.texture` panels, not `.layers` panels, and on an `.ascii(…)` scene it blurs the finished glyph frame, like a lens in front of the screen.
 
 ### Glyph looks
 

@@ -35,6 +35,7 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 - `.material(.water(color, alphabet: "-", scale: 1, ink: 1, ripples: ["id"]))` on a flat `Mesh`, `Terrain` or `Model` is dark water that reflects the directional and point lights as streaks of `-` and `=` strokes along the view (quantised per glyph cell, no halo), shaded by the shadow map,
   with a fresnel tint of the fog colour, sparse drifting glyph marks, glints and expanding rings around up to four nodes named in `ripples`. It keeps the scene clock running while visible.
 - `Scene3D(…, vignette: 0…1)` darkens the corners of a scene drawn without `.ascii` (one full-screen multiply after the scene; `.ascii(vignette:)` does the same for ASCII frames).
+- `Scene3D(…, tiltShift: [focus, band, blur])` blurs the top and bottom of the view like a miniature photo, for glyph materials and `.ascii` frames alike ([scene3d](scene3d.md)).
 
 ### GlyphGrass
 

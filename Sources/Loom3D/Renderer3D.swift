@@ -1643,6 +1643,7 @@ final class SceneRenderer {
     var stats = Frame3DStats()
     var lastGPUMs: Double = 0
     var asciiSets = AsciiNodeSets()
+    let tiltShiftPass = TiltShiftPass()
 
     func asciiBits(_ n: Node3D) -> UInt32 {
         if n.asciiExposure == 1 && n.asciiFill == 0 && n.asciiEdges && n.asciiDetail == 1 && n.asciiTint.w == 0 { return 0 }
@@ -1651,6 +1652,7 @@ final class SceneRenderer {
     private var visiblePrimitives: [Node3D] = []
     private var visibleGrass: [Node3D] = []
     private(set) var glyphsPending = false
+    var resourcesPending: Bool { glyphsPending || tiltShiftPass.pending }
     private var dustCards: [GrassCard] = []
     private let particleHeights = ParticleHeights3D()
     private var glyphBuffer: MTLBuffer?
@@ -1701,13 +1703,15 @@ final class SceneRenderer {
         shadowPass.depthAttachment.clearDepth = 1
     }
 
-    func resize(_ size: CGSize, scale: CGFloat, textureCap: Int, ascii: Bool = false) -> CGSize {
+    func resize(_ size: CGSize, scale: CGFloat, textureCap: Int, ascii: Bool = false, tiltShift: Bool = false) -> CGSize {
         guard size.width >= 1, size.width <= 16_384,
               size.height >= 1, size.height <= 16_384 else { return .zero }
         releasedOffscreen = false
+        if layer.framebufferOnly == tiltShift { layer.framebufferOnly = !tiltShift }
+        if !tiltShift { tiltShiftPass.release() }
         var s = scale.isFinite ? min(max(1, scale), 8) : 1
-        let perPixel = 4 * SceneRenderer.framesInFlight + (ascii ? 3 : metal.memoryless ? 0 : 8 * Metal3D.sampleCount)
-        let bytes = Double(size.width * size.height) * Double(perPixel)
+        let perPixel = Double(4 * SceneRenderer.framesInFlight + (ascii ? 3 : metal.memoryless ? 0 : 8 * Metal3D.sampleCount)) + (tiltShift ? TiltShiftPass.bytesPerTargetPixel : 0)
+        let bytes = Double(size.width * size.height) * perPixel
         let budget = Double(max(1 << 20, textureCap - shadowSize * shadowSize * 4))
         if bytes * Double(s * s) > budget { s = CGFloat((budget / bytes).squareRoot()) }
         let drawable = CGSize(width: min(16_384, max(1, floor(size.width * s))),
@@ -1736,7 +1740,7 @@ final class SceneRenderer {
             d.storageMode = Metal3D.attachmentStorage(memoryless: metal.memoryless)
             msaaDepth = metal.device.makeTexture(descriptor: d)
         }
-        stats.drawableBytes = Int(drawable.width * drawable.height) * perPixel + shadowSize * shadowSize * 4
+        stats.drawableBytes = Int(Double(drawable.width * drawable.height) * perPixel) + shadowSize * shadowSize * 4
         return drawable
     }
 
@@ -1748,6 +1752,7 @@ final class SceneRenderer {
         msaaDepth = nil
         shadowMap = nil
         shadowSize = 0
+        tiltShiftPass.release()
         terrainShadows.invalidate()
         releasedOffscreen = true
     }
@@ -1815,14 +1820,14 @@ final class SceneRenderer {
         return a.prepare(drawable: target, scale: frame.scale, config: frame.config, budget: budget) ? a : nil
     }
 
-    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0) -> Bool {
+    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0, tiltShift: TiltShiftFrame? = nil) -> Bool {
         defer { asciiSets.reset() }
         let nodes = scene.nodes
         let targetSize = snapshot.map { SIMD2($0.width, $0.height) } ?? SIMD2(Int(layer.drawableSize.width), Int(layer.drawableSize.height))
         let asciiRenderer = prepareAscii(asciiFrame, target: targetSize, textureCap: textureCap)
         let pipes = asciiRenderer == nil ? nil : metal.gbufferPipelines
         if let asciiRenderer, snapshot == nil {
-            stats.drawableBytes = targetSize.x * targetSize.y * 4 * SceneRenderer.framesInFlight + shadowSize * shadowSize * 4 + asciiRenderer.textureBytes
+            stats.drawableBytes = targetSize.x * targetSize.y * 4 * SceneRenderer.framesInFlight + shadowSize * shadowSize * 4 + asciiRenderer.textureBytes + tiltShiftPass.textureBytes
         }
         if scene.batchesDirty { scene.rebuildBatches(); terrainShadows.invalidate() }
         visiblePrimitives.removeAll(keepingCapacity: true)
@@ -2284,6 +2289,9 @@ final class SceneRenderer {
         if let asciiRenderer, let frame = asciiFrame {
             calls += asciiRenderer.encode(commands, target: target, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time, fineRects: frame.fineRects, fineLevel: frame.fineLevel, nodeSets: asciiSets.sets, nodeTints: asciiSets.tints)
         }
+        if let tiltShift, let sampler = metal.linearSampler {
+            calls += tiltShiftPass.encode(commands, target: target, frame: tiltShift, device: metal.device, sampler: sampler, wait: snapshot != nil)
+        }
         let s = inFlight
         commands.addCompletedHandler { [weak self] cb in
             if #available(macOS 10.15, *), cb.gpuEndTime > cb.gpuStartTime { self?.lastGPUMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000 }
@@ -2310,7 +2318,8 @@ final class SceneRenderer {
          ("msaa", (msaaColor?.allocatedSize ?? 0) + (msaaDepth?.allocatedSize ?? 0)),
          ("glyphTable", glyphBuffer?.allocatedSize ?? 0),
          ("glyphAtlas", metal.builtGlyphAtlasBytes),
-         ("particleHeights", particleHeights.texture?.allocatedSize ?? 0)]
+         ("particleHeights", particleHeights.texture?.allocatedSize ?? 0),
+         ("tiltShift", tiltShiftPass.levels.reduce(0) { $0 + $1.allocatedSize })]
     }
 
     func waitIdle() {
