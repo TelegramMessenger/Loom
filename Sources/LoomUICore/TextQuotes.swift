@@ -1,4 +1,4 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -11,6 +11,7 @@ extension TextBox {
             ctx.setFillColor(q.color.copy(alpha: q.color.alpha * 0.1) ?? q.color)
             ctx.addPath(LoomCGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.fillPath()
+            #if canImport(CoreText)
             if let icon = q.icon {
                 let size = CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale)
                 let rect = CGRect(origin: CGPoint(x: frame.maxX - 4 - size.width, y: frame.minY + 4), size: size)
@@ -23,6 +24,7 @@ extension TextBox {
                 ctx.fill(rect)
                 ctx.restoreGState()
             }
+            #endif
             ctx.saveGState()
             TextBox.drawQuoteBar(ctx, frame: frame, radius: radius, lineWidth: LoomQuoteLayout.bar, tint: q.color, secondary: q.secondary, tertiary: q.tertiary)
             ctx.restoreGState()
