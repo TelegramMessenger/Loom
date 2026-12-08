@@ -1,8 +1,10 @@
-#if canImport(CoreText)
-import LoomPlatform
+#if canImport(CoreText) || os(Windows)
 import Foundation
 import LoomCore
 import LoomGeometry
+#if canImport(CoreText)
+import LoomPlatform
+#endif
 
 public enum LoomWallpaperMode: Equatable {
     case color(LoomCGColor)
@@ -205,6 +207,7 @@ public struct LoomTheme {
     }
 }
 
+#if canImport(CoreText)
 extension LoomTheme {
     package static func designed(_ font: LoomFont, design: String, size: CGFloat) -> LoomFont {
         guard #available(macOS 10.15, *) else { return font }
@@ -222,4 +225,11 @@ extension LoomTheme {
         LoomFont(descriptor: descriptor, size: size)
     }
 }
+#else
+extension LoomTheme {
+    package static func designed(_ font: LoomFont, design: String, size: CGFloat) -> LoomFont {
+        font.withDesign(design) ?? font
+    }
+}
+#endif
 #endif
