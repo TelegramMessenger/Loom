@@ -1,5 +1,7 @@
 import AppKit
 import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
 @testable import LoomUI
 
 final class MenuPanelChromeTests: XCTestCase {
@@ -158,5 +160,43 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertEqual(frame.maxX, visibleMenuMaxX + LoomMenuPresenter.topPanelOverlap)
         XCTAssertEqual(frame.minY, menuFrame.maxY - LoomMenuPresenter.topPanelDrop - 40)
         XCTAssertEqual(frame.size, NSSize(width: 260, height: 110))
+    }
+
+    func testTopPanelExtraStripIsNotTopPanelEventAndClearsKeepOpen() throws {
+        let doc = try LoomCompiler.compile("state items = []\nText(\"Row\")")
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        window.contentView = anchor
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let topView = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 60))
+        let entry = LoomMenuEntry(title: "Reply", data: .record(LoomRecord(["title": .string("Reply")])))
+        let presenter = LoomMenuPresenter(entries: [entry], style: .init(backdrop: .veil, dark: false, fill: fill)) { _ in
+            LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        }
+        presenter.topPanel = LoomMenuPresenter.TopPanel(view: topView, size: topView.frame.size, extra: 40)
+        let showEvent = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 200, y: 260), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        presenter.show(event: showEvent, from: anchor)
+        defer { presenter.close() }
+
+        let host = try XCTUnwrap(presenter.topPanelWindow)
+        let topSuperview = try XCTUnwrap(topView.superview)
+        let extraScreenPoint = host.convertPoint(toScreen: topSuperview.convert(NSPoint(x: 130, y: 10), to: nil))
+        let extraPointInHost = host.convertPoint(fromScreen: extraScreenPoint)
+        LoomMenuPresenter.keepOpenOnNextMouseUp(for: topView)
+
+        let dragOffUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: extraPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        _ = presenter.handle(dragOffUp)
+        XCTAssertFalse(presenter.isClosed)
+
+        let topCenterScreen = host.convertPoint(toScreen: topView.convert(NSPoint(x: 130, y: 30), to: nil))
+        let topPointInHost = host.convertPoint(fromScreen: topCenterScreen)
+        let clickOnTopUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: topPointInHost, modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        _ = presenter.handle(clickOnTopUp)
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertTrue(presenter.isClosed)
     }
 }

@@ -1184,8 +1184,8 @@ public final class LoomMenuPresenter {
     }
 
     private func isTopPanelEvent(_ event: NSEvent) -> Bool {
-        guard let host, let topPanelHost, event.window === host else { return false }
-        return host.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: topPanelHost) ?? false
+        guard let host, let panelView = topPanel?.view, event.window === host else { return false }
+        return host.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: panelView) ?? false
     }
 
     private func handsOffTopPanelInput(_ event: NSEvent, fromParent: Bool) -> Bool {
@@ -1235,6 +1235,7 @@ public final class LoomMenuPresenter {
                 }
                 return routedEvent
             }
+            if event.type == .leftMouseUp { _ = consumeKeepOpen() }
             if inMenu { return event }
             guard appearMode == .click else { return blockedParentEvent ? nil : routedEvent }
             let was = interacted
