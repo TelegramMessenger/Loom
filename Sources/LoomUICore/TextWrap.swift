@@ -1,10 +1,16 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Foundation
-import LoomPlatform
 import LoomGeometry
+#if canImport(CoreText)
+import LoomPlatform
+#endif
 
 extension LoomTextLine {
+#if canImport(CoreText)
     package var nativeLine: LoomNativeTextLine { ct }
+#else
+    package var nativeLine: LoomNativeTextLine { self }
+#endif
 }
 
 package struct LoomTextBaselines {
