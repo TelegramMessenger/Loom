@@ -264,6 +264,64 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return false
     }
 
+    public static let pluginEngine190 = "1.9.0"
+    public static let legacyParticleSystems = 16
+
+    public static func pluginEngine190Feature(_ document: Document) -> String? {
+        var particleSystems = 0
+        func unicode(_ v: Value?) -> Bool {
+            guard let s = v?.asString else { return false }
+            return !LoomGlyphScalars.extended(in: s).isEmpty
+        }
+        func glyphRecord(_ record: LoomRecord) -> String? {
+            if record["materialColors"] != nil { return "Model .materialColors" }
+            if record["kind"]?.asString == "particles" { particleSystems += 1 }
+            if case let .record(p)? = record["particles"] {
+                if unicode(p["glyphs"]) || unicode(p["splash"]) { return "Unicode glyphs in Particles3D" }
+                if case let .record(splash)? = p["splash"], unicode(splash["glyphs"]) { return "Unicode glyphs in Particles3D" }
+            }
+            if case let .record(g)? = record["grass"], unicode(g["glyphs"]) { return "Unicode glyphs in GlyphGrass" }
+            if case let .record(m)? = record["material"] {
+                if unicode(m["alphabet"]) { return "Unicode glyphs in .material(.glyphs) or .material(.water)" }
+                if case let .record(map)? = m["alphabets"] {
+                    for key in map.keys {
+                        if unicode(map[key]) { return "Unicode glyphs in .glyphs(alphabets:)" }
+                        if case let .record(variant)? = map[key], unicode(variant["alphabet"]) { return "Unicode glyphs in .glyphs(alphabets:)" }
+                    }
+                }
+            }
+            return nil
+        }
+        for node in document.nodes {
+            for prop in node.props where prop.key == .node3d {
+                switch prop.value {
+                case let .constant(.record(record)):
+                    if let feature = glyphRecord(record) { return feature }
+                case .constant, .binding, .action:
+                    continue
+                case let .expr(index):
+                    guard document.exprs.indices.contains(Int(index)) else { continue }
+                    var particles = false
+                    for instruction in document.exprs[Int(index)].code {
+                        switch instruction {
+                        case let .makeRecord(literal):
+                            if literal.keys.contains("materialColors") { return "Model .materialColors" }
+                        case let .push(value):
+                            if value.asString == "particles" { particles = true }
+                            if unicode(value) { return "Unicode glyphs in a 3D node" }
+                            if case let .record(record) = value, let feature = glyphRecord(record) { return feature }
+                        default:
+                            continue
+                        }
+                    }
+                    if particles { particleSystems += 1 }
+                }
+            }
+        }
+        if particleSystems > legacyParticleSystems { return "more than \(legacyParticleSystems) Particles3D systems in one document" }
+        return nil
+    }
+
     static let releaseHiddenAfter: Double = 3
     static var trimModelsAfter: Double = 10
     private(set) static var liveScenes = 0
