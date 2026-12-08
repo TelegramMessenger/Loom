@@ -174,6 +174,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
     let usesPanels: Bool
     var placements: [ObjectIdentifier: PanelPlacement] = [:]
     var panelTextures: [ObjectIdentifier: PanelTexture] = [:]
+    var panelRastersDeferred = false
     var backdrop: CALayer?
     var panelsBehind = false
     public var needs: LoomPluginNeeds { usesPanels ? [.transforms, .hitMapping] : [] }

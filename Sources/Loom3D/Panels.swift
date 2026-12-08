@@ -187,6 +187,7 @@ final class PanelTexture {
 
 extension LoomScenePlugin {
     static let panelAnimationSeconds = 0.45
+    static var panelRasterBudget: CFTimeInterval = 0.004
     static let panelTextureCap: [LoomTrust: Int] = [.untrusted: 8 << 20, .user: 32 << 20, .app: 64 << 20]
     static let hiddenPanel = CATransform3DMakeScale(0, 0, 1)
 
@@ -203,6 +204,7 @@ extension LoomScenePlugin {
 
     var panelAnimating: Bool {
         guard !panelTextures.isEmpty else { return false }
+        if panelRastersDeferred { return true }
         let now = CACurrentMediaTime()
         return panelTextures.values.contains { $0.animateUntil > now }
     }
@@ -222,6 +224,7 @@ extension LoomScenePlugin {
         let now = CACurrentMediaTime()
         var out: [PanelDraw] = []
         var live = Set<ObjectIdentifier>()
+        var ready: [(node: Node3D, element: Element, layer: CALayer, texture: PanelTexture)] = []
         for n in textured {
             guard let e = n.element, let l = e.renderObject as? CALayer, e.frame.width >= 1, e.frame.height >= 1 else { continue }
             let id = ObjectIdentifier(e)
@@ -230,12 +233,23 @@ extension LoomScenePlugin {
             panelTextures[id] = t
             let width = (e.frame.width * s).rounded(.up), height = (e.frame.height * s).rounded(.up)
             guard width >= 1, width <= 16_384, height >= 1, height <= 16_384, width * height * 8 <= cap else { continue }
-            let w = Int(width), h = Int(height)
-            guard t.ensure(width: w, height: h, device: r.metal.device) else { continue }
-            if t.dirty || t.current < 0 || t.animateUntil > now {
-                t.raster(l, size: e.frame.size, presentation: !t.dirty || t.animateUntil > now)
-                t.dirty = false
+            guard t.ensure(width: Int(width), height: Int(height), device: r.metal.device) else { continue }
+            ready.append((n, e, l, t))
+        }
+        var rastered = 0
+        panelRastersDeferred = false
+        for item in ready.sorted(by: { ($0.texture.current < 0 ? 0 : 1) < ($1.texture.current < 0 ? 0 : 1) }) {
+            let t = item.texture
+            guard t.dirty || t.current < 0 || t.animateUntil > now else { continue }
+            guard rastered == 0 || CACurrentMediaTime() - now < LoomScenePlugin.panelRasterBudget else {
+                panelRastersDeferred = true
+                continue
             }
+            t.raster(item.layer, size: item.element.frame.size, presentation: !t.dirty || t.animateUntil > now)
+            t.dirty = false
+            rastered += 1
+        }
+        for (n, e, _, t) in ready {
             guard t.current >= 0 else { continue }
             let units = n.panelWidth > 0 ? n.panelWidth / Float(e.frame.width) : 1 / LoomScenePlugin.defaultPointsPerUnit
             var m = n.world
