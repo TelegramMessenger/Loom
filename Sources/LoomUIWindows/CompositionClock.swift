@@ -18,6 +18,7 @@ final class LoomCompositionClock {
     private var lastClock: Double?
     private var markNumber = 0
     private var reference: Reference?
+    private var frameOrigin: Double = 0
     private var refined: Double = 0
     private static let span = 1_000_000.0
     private static let markCount = 5
@@ -98,7 +99,7 @@ final class LoomCompositionClock {
         guard step > 0, frame.period > 0, frame.targetTime != 0 else { return }
         let origins = marks.compactMap { mark in mark.clock.map { Double(mark.frame) + 1 - $0 / step } }.sorted()
         self.step = step
-        let frameOrigin = origins[origins.count / 2]
+        frameOrigin = origins[origins.count / 2]
         reference = Reference(clock: step * (Double(frame.id) - frameOrigin), media: Self.media(atQPC: frame.targetTime) - origin)
         refine()
     }
@@ -110,7 +111,16 @@ final class LoomCompositionClock {
 
     func refine() {
         refined = LoomCACurrentMediaTime()
-        guard let reference, let period = try? CompositorClock.refreshPeriod(), period > 0 else { return }
+        guard let period = try? CompositorClock.refreshPeriod(), period > 0 else { return }
+        refine(period: period)
+    }
+
+    func refine(period: Double) {
+        guard var reference else { return }
+        if let frame = try? CompositorClock.frame(), frame.targetTime != 0 {
+            reference = Reference(clock: step * (Double(frame.id) - frameOrigin), media: Self.media(atQPC: frame.targetTime) - origin)
+            self.reference = reference
+        }
         rate = period / step
         shift = reference.media - rate * reference.clock
         try! properties.insertScalar("k", Float(rate))
