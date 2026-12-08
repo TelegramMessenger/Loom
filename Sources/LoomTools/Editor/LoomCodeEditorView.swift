@@ -54,6 +54,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     private var settingText = false
     private var pendingJSONEdit: PendingJSONEdit = .none
     private var jsonLinesAreIndependent = true
+    private var pendingEdit: NSRange?
+    private var highlightedTokens: [LoomCodeToken] = []
+    private var highlightedLength = 0
 
     private enum PendingJSONEdit {
         case none
@@ -160,7 +163,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
 
     public func textDidChange(_ notification: Notification) {
         guard !settingText else { return }
-        if !highlightJSONEdit() { highlight() }
+        if !highlightJSONEdit() && !highlightEdit() { highlight() }
         diagnostics = []
         syncDiagnostics()
         codeView.updateBracketMatch()
@@ -169,7 +172,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                             range: NSRange, changeInLength delta: Int) {
-        guard language == .json, mask.contains(.editedCharacters) else { return }
+        guard mask.contains(.editedCharacters) else { return }
+        pendingEdit = pendingEdit.map { NSUnionRange($0, range) } ?? range
+        guard language == .json else { return }
         if case .none = pendingJSONEdit {
             pendingJSONEdit = .single(range: range, delta: delta)
         } else {
@@ -368,11 +373,51 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
 
     private func highlight() {
         pendingJSONEdit = .none
+        pendingEdit = nil
         codeView.rebuildLineIndex()
         guard let storage = codeView.textStorage else { return }
         if language == .json { jsonLinesAreIndependent = !storage.string.contains("\\\n") }
         let range = NSRange(location: 0, length: storage.length)
-        applyHighlight(tokens(), within: range, storage: storage)
+        let all = tokens()
+        highlightedTokens = language == .loom ? all : []
+        highlightedLength = storage.length
+        applyHighlight(all, within: range, storage: storage)
+    }
+
+    private func highlightEdit() -> Bool {
+        guard language == .loom, let edited = pendingEdit, let storage = codeView.textStorage, !highlightedTokens.isEmpty else { return false }
+        pendingEdit = nil
+        let delta = storage.length - highlightedLength
+        guard NSMaxRange(edited) <= storage.length else { return false }
+        codeView.rebuildLineIndex()
+        let old = highlightedTokens
+        let new = tokens()
+        var prefix = 0
+        while prefix < old.count && prefix < new.count && old[prefix] == new[prefix] && NSMaxRange(new[prefix].range) <= edited.location { prefix += 1 }
+        var suffix = 0
+        while suffix < old.count - prefix && suffix < new.count - prefix {
+            let a = old[old.count - 1 - suffix], b = new[new.count - 1 - suffix]
+            guard a.kind == b.kind, a.range.length == b.range.length, a.range.location + delta == b.range.location,
+                  b.range.location >= NSMaxRange(edited) else { break }
+            suffix += 1
+        }
+        var low = min(edited.location, prefix > 0 ? NSMaxRange(new[prefix - 1].range) : 0)
+        var high = max(NSMaxRange(edited), new.count - suffix < new.count ? new[new.count - suffix].range.location : storage.length)
+        if prefix < new.count - suffix {
+            low = min(low, new[prefix].range.location)
+            high = max(high, NSMaxRange(new[new.count - suffix - 1].range))
+        }
+        high = min(high, storage.length)
+        highlightedTokens = new
+        highlightedLength = storage.length
+        guard high > low else { return true }
+        let dirty = NSRange(location: low, length: high - low)
+        let local = new[prefix..<(new.count - suffix)].compactMap { token -> LoomCodeToken? in
+            guard token.range.location >= low, NSMaxRange(token.range) <= high else { return nil }
+            return LoomCodeToken(kind: token.kind, range: NSRange(location: token.range.location - low, length: token.range.length))
+        }
+        applyHighlight(local, within: dirty, storage: storage)
+        return true
     }
 
     private func highlightJSONEdit() -> Bool {
