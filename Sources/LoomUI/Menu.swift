@@ -1133,7 +1133,11 @@ public final class LoomMenuPresenter {
         }
         let center = NotificationCenter.default
         if let parentWindow {
-            observers.append(center.addObserver(forName: NSWindow.willMoveNotification, object: parentWindow, queue: .main) { [weak self] _ in self?.closeAll() })
+            let parentOrigin = parentWindow.frame.origin
+            observers.append(center.addObserver(forName: NSWindow.didMoveNotification, object: parentWindow, queue: .main) { [weak self, weak parentWindow] _ in
+                guard let parentWindow, parentWindow.frame.origin != parentOrigin else { return }
+                self?.closeAll()
+            })
             observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: parentWindow, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 if NSApp.keyWindow == nil || !self.windows.contains(where: { $0 === NSApp.keyWindow }) { self.closeAll() }
