@@ -294,6 +294,8 @@ final class Metal3D {
     private var glyphFailed = false
     var glyphsUnavailable: Bool { glyphLock.withLock { glyphFailed } }
 
+    var builtGlyphAtlasBytes: Int { glyphLock.withLock { glyphBuilt?.atlas.texture.allocatedSize ?? 0 } }
+
     func glyphResources(wait: Bool) -> GlyphResources? {
         if let ready = glyphLock.withLock({ glyphBuilt }) { return ready }
         if wait {
@@ -2263,6 +2265,16 @@ final class SceneRenderer {
         stats.triangles = triangles - fringeTriangles + grassCards * 2
         stats.gpuMs = lastGPUMs
         return true
+    }
+
+    func gpuBytes() -> [(String, Int)] {
+        [("instances", buffers.reduce(0) { $0 + $1.allocatedSize }),
+         ("bones", boneBuffers.reduce(0) { $0 + $1.allocatedSize }),
+         ("shadowMap", shadowMap?.allocatedSize ?? 0),
+         ("msaa", (msaaColor?.allocatedSize ?? 0) + (msaaDepth?.allocatedSize ?? 0)),
+         ("glyphTable", glyphBuffer?.allocatedSize ?? 0),
+         ("glyphAtlas", metal.builtGlyphAtlasBytes),
+         ("particleHeights", particleHeights.texture?.allocatedSize ?? 0)]
     }
 
     func waitIdle() {

@@ -894,6 +894,35 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     @_spi(Benchmark) public var uploadedMeshBytes: Int { renderer?.metal.uploadedMeshBytes ?? 0 }
 
+    @_spi(Benchmark) public func gpuMemory() -> String {
+        var modelGPU = 0, modelCPU = 0, textureGPU = 0, textureCPU = 0, meshGPU = 0, meshCPU = 0
+        var assets = Set<ObjectIdentifier>(), meshes = Set<ObjectIdentifier>()
+        var perAsset: [(String, Int)] = []
+        for n in scene.nodes {
+            if let a = n.modelAsset, assets.insert(ObjectIdentifier(a)).inserted {
+                var bytes = 0
+                for s in a.submeshes {
+                    modelCPU += s.vertices.capacity * MemoryLayout<ModelVertex3D>.stride + s.indices.capacity * MemoryLayout<UInt32>.stride
+                    if let g = s.gpu { bytes += g.vertices.allocatedSize + g.indices.allocatedSize }
+                }
+                for t in a.textures {
+                    textureCPU += t.pixels.count
+                    if let g = t.gpu { textureGPU += g.allocatedSize; bytes += g.allocatedSize }
+                }
+                modelGPU += bytes
+                perAsset.append((a.id, bytes))
+            }
+            if let m = n.mesh, meshes.insert(ObjectIdentifier(m)).inserted {
+                meshCPU += (m.data?.vertices.capacity ?? 0) * MemoryLayout<Vertex3D>.stride + (m.data?.indices.capacity ?? 0) * MemoryLayout<UInt32>.stride + (m.terrainWords?.capacity ?? 0) * 4
+                if let g = m.gpu { meshGPU += g.vertices.allocatedSize + g.indices.allocatedSize }
+            }
+        }
+        let panels = panelTextures.values.reduce(0) { $0 + $1.bytes }
+        let parts = (renderer?.gpuBytes() ?? []) + [("models", modelGPU - textureGPU), ("modelTextures", textureGPU), ("meshes", meshGPU), ("panels", panels)]
+        let top = perAsset.sorted { $0.1 > $1.1 }.prefix(6).map { "\($0.0)=\($0.1 >> 10)K" }.joined(separator: " ")
+        return parts.map { "\($0.0) \($0.1 >> 10)K" }.joined(separator: ", ") + " | cpu models \(modelCPU >> 10)K textures \(textureCPU >> 10)K meshes \(meshCPU >> 10)K | nodes \(scene.nodes.count) assets \(assets.count) meshes \(meshes.count) | top \(top) | deviceAllocated \((renderer?.metal.device.currentAllocatedSize ?? 0) >> 10)K"
+    }
+
     @_spi(Benchmark) public func terrainMemory() -> String {
         var cpuVertices = 0, cpuIndices = 0, bufferBytes = 0, allocated = 0
         var buffers = Set<ObjectIdentifier>(), meshes = Set<ObjectIdentifier>()
