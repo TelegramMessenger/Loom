@@ -1,8 +1,10 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Foundation
-import LoomPlatform
 import LoomCore
 import LoomGeometry
+#if canImport(CoreText)
+import LoomPlatform
+#endif
 
 package struct LoomTextBoxCache {
     private struct Entry {
