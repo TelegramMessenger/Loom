@@ -86,7 +86,7 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_list_screens", description: "Lists the screens the host has, with origin bundled or override.", parameters: [], required: []),
         LoomToolSpec(name: "loom_read_screen", description: "Returns a screen's current source and its state contract.", parameters: [("id", "string", "screen id, e.g. \(exampleScreen)")], required: ["id"]),
         LoomToolSpec(name: "loom_check", description: "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id to check the contract against"), ("edits", "array", editsDescription)], required: []),
-        LoomToolSpec(name: "loom_render", description: "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source)"), ("edits", "array", editsDescription), ("state", "object", "initial state slot values"), ("width", "number", "default 400"), ("height", "number", "default 700"), ("theme", "string", "theme name, e.g. Day or Night"), ("actions", "array", "interactions to run before capturing")], required: []),
+        LoomToolSpec(name: "loom_render", description: "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}. App actions are recorded in skippedActions, not run.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source)"), ("edits", "array", editsDescription), ("state", "object", "initial state slot values"), ("width", "number", "default 400"), ("height", "number", "default 700"), ("theme", "string", "theme name, e.g. Day or Night"), ("actions", "array", "interactions to run before capturing")], required: []),
         LoomToolSpec(name: "loom_write_screen", description: "Checks and installs a screen override; the running screen updates live. Ask the user first. Pass request, the user's wish in their words, so the change can be redone when the bundled screen changes. For a small change, loom_edit_screen sends only the edits.", parameters: [("id", "string", "screen id"), ("source", "string", "Loom source"), ("request", "string", "what the user asked for, kept with the change"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "source"]),
         LoomToolSpec(name: "loom_edit_screen", description: "Changes a screen by exact text replacements on its current source (the user's change if there is one, else the original), checks the result like loom_write_screen and installs it. Every old text must occur exactly once; the edits apply in order, all or none. Returns a short diff, or compile errors with line numbers and the line's text. dry_run checks without installing. Read the screen with loom_read_screen first and copy old text from it exactly.", parameters: [("id", "string", "screen id"), ("edits", "array", editsDescription), ("request", "string", "what the user asked for, kept with the change"), ("dry_run", "boolean", "check and return the diff without installing"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "edits"]),
         LoomToolSpec(name: "loom_revert_screen", description: "Goes back to the original screen (version 0, the same as loom_goto with version 0). The history is kept, so loom_redo brings the change back.", parameters: [("id", "string", "screen id")], required: ["id"]),
@@ -463,6 +463,10 @@ public final class LoomAgentTools {
             context.theme = theme
         }
         context.nativeControls = []
+        var skippedActions: [String] = []
+        context.libraries = context.libraries.recordingActions(keeping: .standard) { name in
+            if !skippedActions.contains(name) { skippedActions.append(name) }
+        }
         func dimension(_ key: String, _ fallback: Double) -> CGFloat {
             let v = (args[key] as? NSNumber)?.doubleValue ?? fallback
             return CGFloat(v.isFinite ? max(1, min(4096, v.rounded())) : fallback)
@@ -494,6 +498,7 @@ public final class LoomAgentTools {
             }
             view.updateNow()
         }
+        if !skippedActions.isEmpty { notes.append("previews don't run app actions; skipped: \(skippedActions.joined(separator: ", "))") }
         let url = host.renderDirectory.appendingPathComponent("loom-\(UUID().uuidString.prefix(8)).png")
         try? FileManager.default.createDirectory(at: host.renderDirectory, withIntermediateDirectories: true)
         guard let png = view.snapshotPNG(scale: 2) else { throw LoomToolError("render failed") }
@@ -503,6 +508,7 @@ public final class LoomAgentTools {
         for slot in doc.state { finalState[slot.name] = view.runtime.value(of: slot.name).map { redactor.slot(slot.name, $0).json } ?? NSNull() }
         var out: [String: Any] = ["png": url.path, "width": size.width, "height": size.height, "renderMs": round(firstMs * 10) / 10, "layers": view.metrics.liveLayers, "events": events, "state": finalState, "tree": view.agentTree(limit: 400)]
         if !notes.isEmpty { out["notes"] = notes }
+        if !skippedActions.isEmpty { out["skippedActions"] = skippedActions }
         return out
     }
 }

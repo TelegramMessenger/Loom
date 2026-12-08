@@ -278,6 +278,12 @@ public final class LoomLibraries {
             return Self(local: flattened.filter(isIncluded))
         }
 
+        func replacing(keeping isKept: (String) -> Bool, with replacement: (String) -> Body) -> Self {
+            var flattened = fallback ?? [:]
+            if !local.isEmpty { flattened.merge(local) { _, right in right } }
+            return Self(local: Dictionary(uniqueKeysWithValues: flattened.map { ($0.key, isKept($0.key) ? $0.value : replacement($0.key)) }))
+        }
+
         func merged(with other: Self, sharingBase: Bool) -> Self {
             if sharingBase {
                 if local.isEmpty { return other }
@@ -443,6 +449,27 @@ public final class LoomLibraries {
         out.sources = sources
         out.linkValue = linkValue
         out.refusesSensitive = true
+        return out
+    }
+
+    public func recordingActions(keeping kept: LoomLibraries, _ record: @escaping (String) -> Void) -> LoomLibraries {
+        let out = LoomLibraries()
+        out.libraries = libraries
+        out.functions = functions
+        out.asyncFunctions = asyncFunctions
+        out.pure = pure
+        out.sources = sources
+        out.linkValue = linkValue
+        out.refusesSensitive = refusesSensitive
+        out.actions = actions.replacing(keeping: { kept.function($0, kind: .action) != nil && kept.actions[$0] != nil }) { name in
+            { _, _ in record(name) }
+        }
+        out.asyncActions = asyncActions.replacing(keeping: { kept.function($0, kind: .async) != nil && kept.asyncActions[$0] != nil }) { name in
+            { _, call in
+                record(name)
+                call.fail(.string("\(name) is not run in a preview"))
+            }
+        }
         return out
     }
 
