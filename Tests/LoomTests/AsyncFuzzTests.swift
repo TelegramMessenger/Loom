@@ -206,7 +206,7 @@ final class AsyncFuzzTests: XCTestCase {
                 let step = actualOp
                 actualOp += 1
                 let useBg = replyRng.bool()
-                let deliver = {
+                let delivery = ReplyDelivery {
                     if shouldFail {
                         call.fail(.string("fail:\(input):\(step)"))
                     } else {
@@ -214,9 +214,9 @@ final class AsyncFuzzTests: XCTestCase {
                     }
                 }
                 if useBg {
-                    DispatchQueue.global(qos: .userInitiated).async(execute: deliver)
+                    DispatchQueue.global(qos: .userInitiated).async { delivery.run() }
                 } else {
-                    deliver()
+                    delivery.run()
                 }
             }
 
@@ -238,4 +238,8 @@ final class AsyncFuzzTests: XCTestCase {
             XCTAssertEqual(rt.value(of: "log"), .list(expected.log), "log mismatch on seed \(seed)")
         }
     }
+}
+
+private struct ReplyDelivery: @unchecked Sendable {
+    let run: () -> Void
 }

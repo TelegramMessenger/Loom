@@ -128,7 +128,6 @@ final class DataParsingTests: XCTestCase {
         let expectedDate = try XCTUnwrap(LoomDate.instant(expected))
         let expectedNYRange = LoomDate.dayRange(expectedDate, in: ny)
         let expectedTokyoRange = LoomDate.dayRange(expectedDate, in: tokyo)
-        let group = DispatchGroup()
         let lock = NSLock()
         var failures: [String] = []
         func fail(_ message: String) {
@@ -136,27 +135,22 @@ final class DataParsingTests: XCTestCase {
             failures.append(message)
             lock.unlock()
         }
-        for worker in 0..<6 {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { group.leave() }
-                for _ in 0..<60 {
-                    if LoomDate.parse("2024-03-15T10:20:30.25Z") != expected {
-                        fail("parse \(worker)")
-                    }
-                    if LoomDate.parse("1582-10-04T12:00:00Z") != .record(["seconds": .double(-12_219_336_000)]) {
-                        fail("julian \(worker)")
-                    }
-                    if LoomDate.dayRange(expectedDate, in: ny) != expectedNYRange {
-                        fail("ny \(worker)")
-                    }
-                    if LoomDate.dayRange(expectedDate, in: tokyo) != expectedTokyoRange {
-                        fail("tokyo \(worker)")
-                    }
+        DispatchQueue.concurrentPerform(iterations: 6) { worker in
+            for _ in 0..<60 {
+                if LoomDate.parse("2024-03-15T10:20:30.25Z") != expected {
+                    fail("parse \(worker)")
+                }
+                if LoomDate.parse("1582-10-04T12:00:00Z") != .record(["seconds": .double(-12_219_336_000)]) {
+                    fail("julian \(worker)")
+                }
+                if LoomDate.dayRange(expectedDate, in: ny) != expectedNYRange {
+                    fail("ny \(worker)")
+                }
+                if LoomDate.dayRange(expectedDate, in: tokyo) != expectedTokyoRange {
+                    fail("tokyo \(worker)")
                 }
             }
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
         XCTAssertEqual(failures, [])
     }
 
