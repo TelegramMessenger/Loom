@@ -2,7 +2,6 @@
 import Foundation
 import LoomGeometry
 
-
 public struct LoomTextAttributes {
     public private(set) var style: LoomTextStyle
 
@@ -15,7 +14,7 @@ public struct LoomTextAttributes {
     }
 
     public mutating func legacyStrike(_ font: LoomFont) {
-        style.legacyStrike = font.capHeight
+        style.legacyStrike = LoomTextFont(font).capHeight
     }
 
     public mutating func underline() {

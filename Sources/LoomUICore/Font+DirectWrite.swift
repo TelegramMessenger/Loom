@@ -3,6 +3,8 @@ import Foundation
 import LoomGeometry
 import LoomGraphics
 
+public typealias LoomFont = LoomDirectWriteFont
+
 public final class LoomDirectWriteFont: Hashable {
     public struct Weight: RawRepresentable, Hashable {
         public var rawValue: CGFloat
@@ -40,6 +42,11 @@ public final class LoomDirectWriteFont: Hashable {
     public let weight: Weight
     public let isItalic: Bool
     public let monospacedDigits: Bool
+    public let ascent: CGFloat
+    public let descent: CGFloat
+    public let leading: CGFloat
+    public let capHeight: CGFloat
+    public let xHeight: CGFloat
     let face: FontFace
 
     private init(family: String, size: CGFloat, weight: Weight, italic: Bool, monospacedDigits: Bool, face: FontFace) {
@@ -49,6 +56,13 @@ public final class LoomDirectWriteFont: Hashable {
         isItalic = italic
         self.monospacedDigits = monospacedDigits
         self.face = face
+        let metrics = face.exists ? try! face.metrics(Float(size)) : []
+        func metric(_ index: Int) -> CGFloat { index < metrics.count ? CGFloat(metrics[index]) : 0 }
+        ascent = metric(0)
+        descent = metric(1)
+        leading = metric(2)
+        capHeight = metric(3)
+        xHeight = metric(4)
     }
 
     private convenience init(family: String, size: CGFloat, weight: Weight, italic: Bool = false, monospacedDigits: Bool = false) {
@@ -92,16 +106,6 @@ public final class LoomDirectWriteFont: Hashable {
         return font.face.exists ? font : nil
     }
 
-    public var ascent: CGFloat { metric(0) }
-    public var descent: CGFloat { metric(1) }
-    public var leading: CGFloat { metric(2) }
-    public var capHeight: CGFloat { metric(3) }
-    public var xHeight: CGFloat { metric(4) }
-
-    private func metric(_ index: Int) -> CGFloat {
-        CGFloat(try! face.metrics(Float(pointSize))[index])
-    }
-
     public static func == (lhs: LoomDirectWriteFont, rhs: LoomDirectWriteFont) -> Bool {
         lhs.familyName == rhs.familyName && lhs.pointSize == rhs.pointSize && lhs.weight == rhs.weight && lhs.isItalic == rhs.isItalic && lhs.monospacedDigits == rhs.monospacedDigits
     }
@@ -113,5 +117,18 @@ public final class LoomDirectWriteFont: Hashable {
         hasher.combine(isItalic)
         hasher.combine(monospacedDigits)
     }
+}
+
+package struct LoomTextFont {
+    package let native: LoomFont
+
+    package init(_ native: LoomFont) {
+        self.native = native
+    }
+
+    package var ascent: CGFloat { native.ascent }
+    package var descent: CGFloat { native.descent }
+    package var leading: CGFloat { native.leading }
+    package var capHeight: CGFloat { native.capHeight }
 }
 #endif

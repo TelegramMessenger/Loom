@@ -60,6 +60,15 @@ final class TextLineTests: XCTestCase {
         XCTAssertEqual(big.capHeight, 2 * font.capHeight, accuracy: 1e-3)
     }
 
+    func testTheLineHeightIsTheFontsAscentAndDescentFloored() {
+        let font = LoomTextFont(.systemFont(ofSize: 14))
+        XCTAssertEqual(font.ascent, 14 * 2210 / 2048, accuracy: 1e-3)
+        XCTAssertEqual(font.descent, 14 * 514 / 2048, accuracy: 1e-3)
+        XCTAssertEqual(font.lineHeight, 18)
+        XCTAssertEqual(font.spacing, 2)
+        XCTAssertEqual(LoomTextFont(.systemFont(ofSize: 40)).lineHeight, 53)
+    }
+
     func testWidthsAddUpAndTrailingWhitespaceIsCountedApart() {
         let one = line("l"), two = line("ll"), space = line(" ")
         XCTAssertGreaterThan(one.width, 0)
