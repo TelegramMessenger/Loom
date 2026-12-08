@@ -40,14 +40,15 @@ final class ClockAnchorTests: XCTestCase {
         let media = LoomCACurrentMediaTime() - Double(try CompositorClock.now()) / frequency
         let seen = Seen()
         let probe = LoomClockProbe(compositor: thread.compositor, clock: clock.properties) { seen.samples.append($0) }
-        probe.follow("clock.mark")
+        try clock.properties.insertScalar("probe", 0)
+        probe.follow("clock.probe")
         var errors: [Double] = []
         for number in 1...count {
             try LoomCompositionThread.run(milliseconds: 100)
             before()
             let frame = try CompositorClock.frame().id
             let mark = 1_000_000 + number
-            try clock.properties.insertScalar("mark", Float(mark))
+            try clock.properties.insertScalar("probe", Float(mark))
             try LoomCompositionThread.run(milliseconds: 40)
             guard let hit = seen.samples.first(where: { $0.value == Double(mark) }) else { continue }
             let shown = try CompositorClock.frameAt(frame + 1)

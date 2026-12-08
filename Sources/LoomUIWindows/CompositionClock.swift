@@ -106,7 +106,7 @@ final class LoomCompositionClock {
 
     func keepAnchored() {
         guard reference != nil else { return anchor() }
-        if LoomCACurrentMediaTime() - refined >= 1 { refine() }
+        if LoomCACurrentMediaTime() - refined >= 1 { anchor() }
     }
 
     func refine() {
