@@ -1,4 +1,4 @@
-#if canImport(CoreText)
+#if canImport(CoreText) || os(Windows)
 import Foundation
 import XCTest
 import LoomGeometry
