@@ -238,6 +238,19 @@ final class CharacterRigTests: XCTestCase {
         XCTAssertEqual(p.scene.node("hero")?.animPlayer?.clipName, "idle")
     }
 
+    func testEightSpringChainsPerModel() throws {
+        let joints = ["scarf_1", "scarf_2", "scarf_3", "scarf_4", "scarf_5", "head", "neck", "spine_3", "foot_L"]
+        func chains(_ n: Int) -> String { (0..<n).map { ".springBones([\"\(joints[$0])\", \"\(joints[$0 + 1])\"], stiffness: \(Double($0 + 1) / 10))" }.joined() }
+        let (_, p) = try view("Model(\"rig.glb\").play(\"idle\")\(chains(8)).id(\"hero\")")
+        let spec = try XCTUnwrap(p.scene.node("hero")?.rig?.spec)
+        XCTAssertEqual(spec.springs.count, 8, "hair, cloak, two scarf ends, obi and a cape all keep their chains")
+        XCTAssertEqual(spec.springs.last?.joints, [joints[7], joints[8]])
+        XCTAssertEqual(Double(spec.springs.last?.stiffness ?? 0), 0.8, accuracy: 1e-6)
+        XCTAssertThrowsError(try LoomCompiler.compile("Scene3D { Model(\"rig.glb\")\(chains(8)).springBones([\"a\", \"b\"]) }")) {
+            XCTAssertTrue("\($0)".contains("at most 8 .springBones chains per model, got 9"), "\($0)")
+        }
+    }
+
     func testRigOptionsCompileAndClamp() throws {
         let (_, p) = try view("""
             Model("rig.glb").footIK(feet: ["foot_L"], weight: 5, maxStep: 99).lookAt(target: "a", limits: [400, -5]).springBones(["a", "b"], damping: 3, gravity: [0, -100, 0]).locomotion(walk: "walk", speeds: [-1, 0])

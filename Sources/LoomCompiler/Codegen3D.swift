@@ -19,7 +19,7 @@ extension Codegen {
     static let lookAt3DLabels: Set<String> = ["target", "joints", "eyes", "weight", "limits", "smoothing"]
     static let springBones3DLabels: Set<String> = ["joints", "stiffness", "damping", "gravity", "wind"]
     static let locomotion3DLabels: Set<String> = ["walk", "run", "idle", "speeds", "lean", "face", "turn", "blend"]
-    static let maxSpringChains3D = 4
+    static let maxSpringChains3D = 8
     static let body3DLabels = Set(["type", "shape", "density", "friction", "restitution", "bullet", "sensor", "events", "linearDamping", "angularDamping", "gravityScale", "fixedRotation", "velocity", "spin", "collide", "minVolume", "step", "slope", "jump", "vehicle", "drive", "engine", "brake", "steer", "hertz", "damping", "travel", "grip", "layer", "collidesWith", "mass", "inertia"]).union(deformableLabels)
     static let body3DTypes = bodyTypes.subtracting(["fluid", "particles", "platformer"]).union(["character", "vehicle", "wheel", "custom"])
     static let body3DShapes: Set<String> = ["box", "sphere", "capsule", "hull"]
@@ -366,7 +366,9 @@ extension Codegen {
             if only == nil, let rig = try rig3D(m) {
                 if m.name == "springBones" {
                     springs.append(rig)
-                    guard springs.count <= Codegen.maxSpringChains3D else { throw error("at most \(Codegen.maxSpringChains3D) .springBones chains per model", m.loc) }
+                    guard springs.count <= Codegen.maxSpringChains3D else {
+                        throw error("at most \(Codegen.maxSpringChains3D) .springBones chains per model, got \(modifiers.filter { $0.name == "springBones" }.count)", m.loc)
+                    }
                     Self.setField("springs", .list(springs), in: &fields)
                 } else {
                     Self.setField(m.name, rig, in: &fields)

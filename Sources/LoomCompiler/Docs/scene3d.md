@@ -89,7 +89,7 @@ Scene3D(camera: .follow("farmer", offset: [0, 4, 7])) {
 - `.footIK(feet, weight:, maxStep: 0.45, align: true, tilt: 35, events: true)`: each foot (parent shin, grandparent thigh) lands on the Terrain, Mesh or Voxels under it (static, at least 0.25 wide), the hips follow the lower foot within `maxStep`, feet tilt to the slope, and a foot touching down sends `footstep` (third value: the foot) to `on animationEvent`.
   `dust: "#c9b48a"` also kicks up a small puff of glyphs at each footstep, drawn by the engine with no document work.
 - `.lookAt(target: [x, y, z] | "id", joints: ["head", "neck"], eyes:, weight:, limits: [70, 40], smoothing: 0.15)`: the listed joints share the turn, head first; yaw and pitch stop at `limits` (degrees) and a target far behind fades out.
-- `.springBones(chain, stiffness: 0.6, damping: 0.2, gravity: 0.6, wind: [x, y, z] | true)`: the chain lags behind motion and sways; `true` takes the scene's `.wind` fields. Up to 4 chains of 12 joints, fixed 120 Hz steps.
+- `.springBones(chain, stiffness: 0.6, damping: 0.2, gravity: 0.6, wind: [x, y, z] | true)`: the chain lags behind motion and sways; `true` takes the scene's `.wind` fields. Up to 8 chains of 12 joints per model, fixed 120 Hz steps.
 - `.locomotion(walk:, run:, idle:, speeds: [walk, run], lean: 1, face: false, turn: 10, blend: 0.25)`: the node's real speed picks idle or walk and blends run in phase; `speeds` are the speeds the clips were made for, so planted feet don't slide. The body leans into turns; `face: true` turns it to its motion. A playing clip other than these wins.
 - `.mix(clip, additive: true)` adds the clip's motion relative to its first frame on its own clock.
 

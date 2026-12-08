@@ -50,7 +50,7 @@ struct RigSpec: Equatable {
     var locomotion: RigLocomotion?
 
     static let maxFeet = 4
-    static let maxChains = 4
+    static let maxChains = 8
     static let maxChainJoints = 12
     static let maxLookJoints = 4
 
@@ -108,6 +108,9 @@ struct RigSpec: Equatable {
             if look.point != nil || look.node != nil { spec.lookAt = look }
         }
         if let list = r["springs"]?.asList {
+            #if DEBUG
+            if list.count > maxChains { print("Loom3D: .springBones keeps \(maxChains) chains per model, got \(list.count); the rest are ignored") }
+            #endif
             for item in list.prefix(maxChains) {
                 guard let s = record(item, positional: "joints") else { continue }
                 var chain = RigSpring()
