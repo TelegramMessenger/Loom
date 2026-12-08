@@ -91,6 +91,7 @@ struct Uniforms3D {
     var weather = F4(0, 0, 1, 0)
     var clouds = F4.zero
     var cloudDrift = F4.zero
+    var phases = F4.zero
 }
 
 public struct Frame3DStats {
@@ -514,8 +515,27 @@ final class Metal3D {
     struct Inst { float4x4 m; uint color; uint params; uint boneOffset; uint boneCount; };
     struct U {
         float4x4 viewProj; float4x4 lightViewProj; float4 camPos; float4 lightDir; float4 lightColor; float4 ambient;
-        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp; float4 wind; float4 weather; float4 clouds; float4 cloudDrift;
+        float4 fogColor; float4 fog; float4 pointPos[4]; float4 pointColor[4]; float4 clock; float4 ripples[4]; float4 shadow; float4 occluders[16]; float4 pushers[4]; float4 camRight; float4 camUp; float4 wind; float4 weather; float4 clouds; float4 cloudDrift; float4 phases;
     };
+
+    constant float loom3dWrap = 4096.0;
+    constant float loom3dGustW1 = 6.2831853 * 847.0 / 4096.0;
+    constant float loom3dGustW2 = 6.2831853 * 1890.0 / 4096.0;
+
+    struct LoomPhase { uint whole; float part; };
+
+    static LoomPhase loom3dPhase(float wraps, float lo, float rate, float extra) {
+        float scaled = loom3dWrap * rate;
+        float n = floor(scaled);
+        float wf = wraps * (scaled - n);
+        float m = floor(wf);
+        float x = (wf - m) + lo * rate + extra;
+        float fx = floor(x);
+        LoomPhase p;
+        p.whole = uint(wraps) * uint(n) + uint(m) + uint(int(fx));
+        p.part = x - fx;
+        return p;
+    }
 
     static uint loom3dHashCell(int2 c) {
         uint h = uint(c.x) * 0x8da6b343u + uint(c.y) * 0xd8163841u;
@@ -816,24 +836,24 @@ final class Metal3D {
     static float loom3dGust(float3 world, constant U &u) {
         if (u.wind.z <= 0.0) { return 0.0; }
         float phase = dot(world.xz, u.wind.xy) * 0.8;
-        return u.wind.z * u.weather.z * saturate(0.55 + 0.3 * sin(u.clock.x * 1.3 - phase) + 0.15 * sin(u.clock.x * 2.9 - phase * 1.7 + world.x * 0.3));
+        return u.wind.z * u.weather.z * saturate(0.55 + 0.3 * sin(u.clock.x * loom3dGustW1 - phase) + 0.15 * sin(u.clock.x * loom3dGustW2 - phase * 1.7 + world.x * 0.3));
     }
 
     static uint loom3dGlyphPick(uint h, uint count) {
         return min(((h & 0xffffu) * count) >> 16, count - 1u);
     }
 
-    static uint loom3dPick(uint h, int slot, uint count) {
-        uint x = h ^ (uint(slot) * 0x9e3779b9u);
+    static uint loom3dPick(uint h, uint slot, uint count) {
+        uint x = h ^ (slot * 0x9e3779b9u);
         x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15;
         return loom3dGlyphPick(x, count);
     }
 
-    static float loom3dGustIntegral(float3 world, constant U &u) {
+    static float loom3dGustWave(float3 world, constant U &u) {
         if (u.wind.z <= 0.0) { return 0.0; }
         float phase = dot(world.xz, u.wind.xy) * 0.8;
         float t = u.clock.x;
-        return u.wind.z * u.weather.z * (0.55 * t - 0.3 / 1.3 * cos(1.3 * t - phase) - 0.15 / 2.9 * cos(2.9 * t - phase * 1.7 + world.x * 0.3));
+        return u.wind.z * u.weather.z * (-0.3 / loom3dGustW1 * cos(loom3dGustW1 * t - phase) - 0.15 / loom3dGustW2 * cos(loom3dGustW2 * t - phase * 1.7 + world.x * 0.3));
     }
 
     static float loom3dLightLevel(float3 world, float3 n, constant U &u, depth2d<float> shadowMap, sampler ss) {
@@ -891,14 +911,13 @@ final class Metal3D {
         float ink = 0.0;
         if (float((h >> 16) & 255u) / 255.0 >= g.countSparseInk.y) {
             if (g.live.w > 0.5) {
-                float idle = u.clock.x * g.live.x + float((h >> 8) & 255u) / 255.0;
-                float driven = g.live.z * loom3dGustIntegral(world, u) + g.live.y * motion + g.extra.z * lightLevel + float((h >> 12) & 255u) / 255.0;
-                float idleSlot = floor(idle);
-                int s = int(fmod(idleSlot, 65536.0)) + int(fmod(floor(driven), 65536.0)) * 7919;
+                LoomPhase idle = loom3dPhase(u.phases.x, u.clock.x, g.live.x, float((h >> 8) & 255u) / 255.0);
+                LoomPhase driven = loom3dPhase(u.phases.y, u.phases.z, g.live.z, g.live.z * loom3dGustWave(world, u) + g.live.y * motion + g.extra.z * lightLevel + float((h >> 12) & 255u) / 255.0);
+                uint s = idle.whole + driven.whole * 7919u;
                 uint now = loom3dPick(h, s, count);
-                uint before = loom3dPick(h, s - 1, count);
+                uint before = loom3dPick(h, s - 1u, count);
                 float fade = clamp(g.live.x * 0.06, 0.0, 0.5);
-                float t = idle - idleSlot;
+                float t = idle.part;
                 ink = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[now >> 2] >> ((now & 3u) * 8u)) & 255u, weight, dx, dy);
                 if (t < fade && before != now) {
                     float old = loom3dGlyphInk(atlas, gs, q - cell, (g.codes[before >> 2] >> ((before & 3u) * 8u)) & 255u, weight, dx, dy);
@@ -929,7 +948,7 @@ final class Metal3D {
         float ambientKeep = u.lightDir.w > 0.5 ? mix(u.shadow.w, 1.0, sh) : 1.0;
         float fresnel = pow(1.0 - saturate(v.y), 4.0);
         float3 col = (base * (u.ambient.rgb * 0.5 + 0.08) + u.fogColor.rgb * fresnel * 0.3) * ambientKeep;
-        float2 drift = float2(t * 0.12, 0.0);
+        float2 drift = float2(u.phases.x * (loom3dWrap * 0.12) + t * 0.12, 0.0);
         float2 size = max(g.cellFillGrain.xy, float2(1e-3));
         float2 q = (world.xz + drift) / size;
         float2 dx = dfdx(q), dy = dfdy(q);
@@ -954,27 +973,28 @@ final class Metal3D {
         uint glyphCount = clamp(uint(g.countSparseInk.x), 1u, 16u);
         uint k = min(((h & 0xffffu) * glyphCount) >> 16, glyphCount - 1u);
         if (g.live.w > 0.5) {
-            float slot = floor(t * g.live.x + g.live.z * loom3dGustIntegral(world, u) + float((h >> 8) & 255u) / 255.0);
-            k = loom3dPick(h, int(fmod(slot, 65536.0)), glyphCount);
+            LoomPhase idle = loom3dPhase(u.phases.x, t, g.live.x, float((h >> 8) & 255u) / 255.0 + g.live.z * loom3dGustWave(world, u));
+            LoomPhase gust = loom3dPhase(u.phases.y, u.phases.z, g.live.z, idle.part);
+            k = loom3dPick(h, idle.whole + gust.whole, glyphCount);
         }
         uint code = level > 0.55 ? 61u : (level > 0.18 ? 45u : (g.codes[k >> 2] >> ((k & 3u) * 8u)) & 255u);
         float ink = loom3dGlyphInk(atlas, gs, q - cell, code, weight, dx, dy);
         if (level > 0.18) {
             col += glow / max(level, 1e-4) * ink * (level > 0.55 ? 1.4 : 0.8);
         } else {
-            float waves = sin(world.z * 14.0 + sin(world.x * 3.0 + t) * 1.2 + t * 1.1);
+            float waves = sin(world.z * 14.0 + sin(world.x * 3.0 + t * (6.2831853 * 652.0 / 4096.0)) * 1.2 + t * (6.2831853 * 717.0 / 4096.0));
             float glints = pow(max(0.0, waves), 28.0) * 0.5 * sh;
-            float marks = step(0.65, sin(world.z * 3.0 + world.x * 0.9 + t * 0.3));
+            float marks = step(0.65, sin(world.z * 3.0 + world.x * 0.9 + t * (6.2831853 * 196.0 / 4096.0)));
             float rings = 0.0;
             int ripples = int(u.clock.z);
             for (int i = 0; i < ripples; i++) {
                 float dist = length(world.xz - u.ripples[i].xz);
-                rings += pow(max(0.0, sin(dist * 20.0 - t * 3.5)), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
+                rings += pow(max(0.0, sin(dist * 20.0 - t * (6.2831853 * 2282.0 / 4096.0))), 22.0) * exp(-dist * 0.65) * u.ripples[i].w;
             }
             if (u.wind.w > 0.0) {
                 float2 rcell = floor(world.xz / 0.7);
                 uint rh = loom3dHash2(int2(rcell) + int2(9001, 77));
-                float life = fract(t * 1.3 + float(rh & 0xffffu) / 65535.0);
+                float life = fract(t * (5325.0 / 4096.0) + float(rh & 0xffffu) / 65535.0);
                 float2 drop = (rcell + 0.25 + 0.5 * float2(float((rh >> 16) & 255u), float(rh >> 24)) / 255.0) * 0.7;
                 float gap = abs(length(world.xz - drop) - life * 0.3);
                 float live = float((rh >> 8) & 255u) / 255.0 < u.wind.w ? 1.0 : 0.0;
@@ -1065,7 +1085,7 @@ final class Metal3D {
         right = length(right) > 1e-3 ? normalize(right) : float3(1.0, 0.0, 0.0);
         float3 up = normalize(cross(viewDir, right));
         float phase = float(c.glyph >> 24) / 255.0 * 6.2831;
-        float sway = sin(u.clock.x * 1.05 * u.weather.z + root.x * 0.7 + root.z * 0.4 + phase) * k.y * h * 0.12 * as_type<float>(i.boneOffset) * u.weather.z;
+        float sway = sin(u.phases.w + root.x * 0.7 + root.z * 0.4 + phase) * k.y * h * 0.12 * as_type<float>(i.boneOffset) * u.weather.z;
         float3 world = root + right * ((k.x - 0.5) * h * 0.625 + sway) + up * (k.y * h);
         float2 bend = float2(0.0);
         float lower = 0.0;
@@ -1089,7 +1109,8 @@ final class Metal3D {
         uint code = c.glyph & 255u;
         if (live.rates.w > 0.5) {
             float cardPhase = float(c.glyph >> 24) / 255.0 * 6.2831;
-            float wave = sin(u.clock.x * live.rates.x * 6.2831 + live.rates.z * loom3dGustIntegral(root, u) * 1.5 + live.rates.y * (length(bend) + lower) * 3.0 + cardPhase);
+            float turns = loom3dPhase(u.phases.x, u.clock.x, live.rates.x, 0.0).part + loom3dPhase(u.phases.y, u.phases.z, live.rates.z * 1.5 / 6.2831853, 0.0).part;
+            float wave = sin(6.2831853 * turns + live.rates.z * 1.5 * loom3dGustWave(root, u) + live.rates.y * (length(bend) + lower) * 3.0 + cardPhase);
             world += up * (k.y * h * 0.08 * wave);
             o.position = u.viewProj * float4(world, 1.0);
             o.world = world;
@@ -1180,7 +1201,7 @@ final class Metal3D {
         for (uint k = 0; k < 10; k++) { r[k] = loom3dRand(h, k + 1u); }
         float lifeSpan = mix(s.life.x, s.life.y, r[0]);
         float cycle = max(lifeSpan, mix(s.life.z, s.life.w, r[1]));
-        float age = fract(u.clock.x / cycle + r[2]) * cycle;
+        float age = fract(u.phases.x * fract(loom3dWrap / cycle) + u.clock.x / cycle + r[2]) * cycle;
         float3 base;
         if (s.boxSize.w > 0.0) {
             base = float3(r[3] * s.boxSize.w, s.box.y + (r[4] - 0.5) * s.boxSize.y, r[5] * s.boxSize.w);

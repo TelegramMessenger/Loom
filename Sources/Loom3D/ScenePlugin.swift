@@ -805,20 +805,21 @@ public final class LoomScenePlugin: LoomViewPlugin {
         let flatWind = F3(scene.wind.x, 0, scene.wind.z)
         let windStrength = simd_length(flatWind)
         let windDir = windStrength > 1e-3 ? simd_normalize(flatWind) : F3(0.94, 0, 0.34)
-        scene.gust = config.gust
+        advancePhases(windFactor: windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1)
+        scene.gust = Float(phases.gust)
         var rings: Float = 0
         for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
-        uniforms.wind = F4(windDir.x, windDir.z, windStrength > 1e-3 ? min(2, 0.4 + windStrength * 0.3) : 1, rings)
-        uniforms.weather = F4(config.mist, config.frost, config.gust, config.wetness)
+        uniforms.wind = F4(windDir.x, windDir.z, Float(phases.wind), rings)
+        uniforms.weather = F4(config.mist, config.frost, Float(phases.gust), config.wetness)
         uniforms.clouds = config.clouds
-        let cloudVelocity = config.cloudSpeed ?? (simd_length(scene.wind) > 1e-3 ? F3(scene.wind.x, 0, scene.wind.z) * config.gust : F3(1.2, 0, 0.4))
-        let elapsed = Float(scene.time.truncatingRemainder(dividingBy: 100_000))
-        uniforms.cloudDrift = F4(-cloudVelocity.x * elapsed, -cloudVelocity.z * elapsed, 0, 0)
+        uniforms.cloudDrift = F4(Float(phases.clouds.x), Float(phases.clouds.y), 0, 0)
+        let gustWraps = (phases.gustTurns / Self.clockWrap).rounded(.down)
+        uniforms.phases = F4(Float((scene.time / Self.clockWrap).rounded(.down)), Float(gustWraps), Float(phases.gustTurns - gustWraps * Self.clockWrap), Float(phases.sway))
         scene.particleCentre = target
         scene.sceneWindVelocity = scene.wind
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: 4096)), config.vignette, Float(ripples), Float(occluders))
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
         var dirLight: Node3D?
         var ambient = F3(0, 0, 0)
         var hasAmbient = false
@@ -866,6 +867,47 @@ public final class LoomScenePlugin: LoomViewPlugin {
         } else {
             uniforms.shadow = F4(0, 0, config.shadowStrength, 1)
         }
+    }
+
+    static let clockWrap: Double = 4096
+    static let gustEase: Double = 0.6
+
+    struct Phases {
+        var time: Double?
+        var gust: Double = 1
+        var wind: Double = 1
+        var gustTurns: Double = 0
+        var sway: Double = 0
+        var clouds = SIMD2<Double>(0, 0)
+    }
+
+    var phases = Phases()
+
+    func cloudVelocity(gust: Double) -> SIMD2<Double> {
+        if let speed = config.cloudSpeed { return SIMD2(Double(speed.x), Double(speed.z)) }
+        guard simd_length(scene.wind) > 1e-3 else { return SIMD2(1.2, 0.4) }
+        return SIMD2(Double(scene.wind.x), Double(scene.wind.z)) * gust
+    }
+
+    func advancePhases(windFactor: Float) {
+        let now = scene.time
+        let wind = Double(windFactor), gust = Double(config.gust)
+        if let last = phases.time, now >= last, now - last < 5 {
+            let dt = now - last
+            let ease = 1 - exp(-dt / Self.gustEase)
+            phases.wind += (wind - phases.wind) * ease
+            phases.gust += (gust - phases.gust) * ease
+            phases.gustTurns += 0.55 * phases.wind * phases.gust * dt
+            phases.sway = (phases.sway + 1.05 * phases.gust * dt).truncatingRemainder(dividingBy: 2 * .pi)
+            phases.clouds -= cloudVelocity(gust: phases.gust) * dt
+        } else {
+            phases.wind = wind
+            phases.gust = gust
+            phases.gustTurns = 0.55 * wind * gust * now
+            phases.sway = (1.05 * gust * now).truncatingRemainder(dividingBy: 2 * .pi)
+            phases.clouds = -cloudVelocity(gust: gust) * now
+        }
+        phases.time = now
     }
 
     static func shadowFit(dir: F3, inverseViewProj inv: M4, reach: Float, size: Float) -> (matrix: M4, texel: Float, bias: Float) {
