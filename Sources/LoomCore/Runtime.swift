@@ -1208,6 +1208,10 @@ public final class LoomRuntime {
     private var localPatchLocal = -1
     private var localPatchFields: [String] = []
     private var localPatchWhole = SlotSet()
+    private var localPatchRecords: [LocalRecordChange] = []
+    private var localReadSummaries: [LocalReadSummary?] = []
+    private lazy var argumentReads = LoomArgumentReads(exprs)
+    private var refinedDeps: [ExprFieldDeps?] = []
     private var hasFlushListOps = false
     private var boundLists: [ListTarget: [ObjectIdentifier: Element]] = [:]
     private var forEachBindings: [Int32: (target: ListTarget, itemsValueIndex: Int)?] = [:]
@@ -2805,17 +2809,75 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
-    private func affected(_ ex: Expr, _ changed: SlotSet) -> Bool {
+    private func affected(_ ex: Expr, _ x: Int32, _ changed: SlotSet) -> Bool {
         guard ex.deps.intersects(changed) else { return false }
-        if !fieldsKnown || ex.wholeDeps.intersects(changed) { return true }
+        if !fieldsKnown { return true }
+        if ex.wholeDeps.intersects(changed) { return !ex.refinable || refinedAffected(x, changed) }
         return fieldsAffected(ex, changed)
     }
 
+    private func refinedAffected(_ x: Int32, _ changed: SlotSet) -> Bool {
+        if refinedDeps.count != exprs.count { refinedDeps = [ExprFieldDeps?](repeating: nil, count: exprs.count) }
+        guard x >= 0, Int(x) < refinedDeps.count else { return true }
+        let deps: ExprFieldDeps
+        if let known = refinedDeps[Int(x)] {
+            deps = known
+        } else {
+            deps = argumentReads.slotDeps(x)
+            refinedDeps[Int(x)] = deps
+        }
+        if deps.whole.intersects(changed) { return true }
+        for f in deps.fields where changed.contains(f.slot) {
+            guard f.slot < flushFields.count, let keys = flushFields[f.slot] else { return true }
+            if keys.contains(f.name) { return true }
+        }
+        return false
+    }
+
     @inline(__always)
-    private func localAffected(_ ex: Expr) -> Bool {
+    private func localAffected(_ ex: Expr, _ x: Int32) -> Bool {
         guard ex.usesLocals else { return false }
         if localPatchLocal < 0 { return true }
-        return localPatchMatches(ex)
+        if localPatchRecords.isEmpty { return localPatchMatches(ex) }
+        return recordPatchMatches(x)
+    }
+
+    private func localReads(_ x: Int32) -> LocalReadSummary {
+        if localReadSummaries.count != exprs.count { localReadSummaries = [LocalReadSummary?](repeating: nil, count: exprs.count) }
+        guard x >= 0, Int(x) < localReadSummaries.count else { return LocalReadSummary(reads: nil) }
+        if let known = localReadSummaries[Int(x)] { return known }
+        let summary = LocalReadSummary(reads: argumentReads.localReads(x))
+        localReadSummaries[Int(x)] = summary
+        return summary
+    }
+
+    private func recordPatchMatches(_ x: Int32) -> Bool {
+        guard let reads = localReads(x).reads else { return true }
+        for (local, read) in reads {
+            if localPatchWhole.contains(local) { return true }
+            if local == localPatchLocal {
+                if read.touches(localPatchFields) { return true }
+                continue
+            }
+            for change in localPatchRecords where change.local == local {
+                if read.touches(change.keys) { return true }
+            }
+        }
+        return false
+    }
+
+    private func notePatchedLocal(_ local: Int, old: Value, new: Value) {
+        if !localPatchWhole.contains(local), case let .record(a) = old, case let .record(b) = new {
+            let keys = LoomRuntime.changedKeys(a, b)
+            if let k = localPatchRecords.firstIndex(where: { $0.local == local }) {
+                for key in keys where !localPatchRecords[k].keys.contains(key) { localPatchRecords[k].keys.append(key) }
+            } else {
+                localPatchRecords.append(LocalRecordChange(local: local, keys: keys, old: old))
+            }
+            return
+        }
+        localPatchRecords.removeAll { $0.local == local }
+        localPatchWhole.insert(local)
     }
 
     @inline(__always)
@@ -4408,7 +4470,7 @@ public final class LoomRuntime {
             } else {
                 let x = d.source
                 let ex = exprs[Int(x)]
-                guard refreshing || (localsChanged && localAffected(ex)) || affected(ex, changed) else { continue }
+                guard refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
                 if localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
                     unregister(e, slot: sel.slot)
                     register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
@@ -4517,7 +4579,7 @@ public final class LoomRuntime {
             case let .expr(x):
                 slot += 1
                 let ex = exprs[Int(x)]
-                guard initial || refreshing || (localsChanged && localAffected(ex)) || affected(ex, changed) else { continue }
+                guard initial || refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
                 if !initial, localsChanged, let sel = ex.selector, ex.deps.isOnly(sel.slot) {
                     unregister(e, slot: sel.slot)
                     register(e, slot: sel.slot, key: sel.key.value(slots, e.locals))
@@ -4644,7 +4706,7 @@ public final class LoomRuntime {
             case let .constant(c): v = c
             case let .expr(x):
                 let ex = exprs[Int(x)]
-                if initial || refreshing || (redo && localAffected(ex)) || changed.map({ affected(ex, $0) }) ?? true {
+                if initial || refreshing || (redo && localAffected(ex, x)) || changed.map({ affected(ex, x, $0) }) ?? true {
                     scope.setCount(base + i)
                     v = eval(x, scope)
                 }
@@ -4653,7 +4715,7 @@ public final class LoomRuntime {
             if !initial && v != e.values[i] {
                 rebound = true
                 redo = true
-                if localPatchLocal >= 0 { localPatchWhole.insert(base + i) }
+                if localPatchLocal >= 0 { notePatchedLocal(base + i, old: e.values[i], new: v) }
             }
             e.setValue(i, v)
             scope.set(base + i, v)
@@ -4812,12 +4874,23 @@ public final class LoomRuntime {
         if e.kind == .bind {
             let activePatch = localPatchLocal >= 0
             let savedWhole = activePatch ? localPatchWhole : SlotSet()
+            let savedRecords = localPatchRecords
+            let fresh = !activePatch && own && !localsChanged && !refreshing && !force
+            if fresh {
+                localPatchLocal = LoomRuntime.bindLocalsPatch
+                localPatchWhole = SlotSet()
+            }
             let rebound = (own || localsChanged) && evaluateBind(e, node: nodes[Int(e.node)], outer: e.parent?.scope, changed: changed, localsChanged: localsChanged)
             let childLocals = localsChanged || rebound
             Element.withEach(e.children) { c in
                 update(c, changed: changed, localsChanged: childLocals)
             }
             if activePatch { localPatchWhole = savedWhole }
+            localPatchRecords = savedRecords
+            if fresh {
+                localPatchLocal = -1
+                localPatchWhole = SlotSet()
+            }
             return
         }
         if hasFlushListOps && e.kind == .forEach, let binding = forEachBinding(e.node), let batch = flushListOps[binding.target] {
@@ -4927,7 +5000,7 @@ public final class LoomRuntime {
             return
         }
         let outerCount = localsChanged && rows ? Int(nodes[Int(e.node)].locals) : -1
-        if outerCount >= 0 && !refreshing && localPatchLocal < 0 {
+        if outerCount >= 0 && !refreshing && (localPatchLocal < 0 || localPatchLocal == LoomRuntime.bindLocalsPatch) {
             updateRowsForOuterLocals(e, base: outerCount, changed: changed)
             return
         }
@@ -4987,7 +5060,7 @@ public final class LoomRuntime {
         }
 
         let result: [Value]
-        if projection != nil, !affected(body, changed), case let .list(previous) = before,
+        if projection != nil, !affected(body, bodyIndex, changed), case let .list(previous) = before,
            let applied = projection?.apply(batch, to: previous, evaluate: evaluate), projection?.sourceCount == items.count {
             result = applied
         } else {
@@ -5023,7 +5096,7 @@ public final class LoomRuntime {
             } else {
                 let x = d.source
                 let ex = exprs[Int(x)]
-                guard refreshing || (localsChanged && localAffected(ex)) || affected(ex, changed) else { continue }
+                guard refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
                 v = eval(x, e.locals)
             }
             applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, hiddenChanged: &hiddenChanged)
@@ -5037,6 +5110,8 @@ public final class LoomRuntime {
         let savedLocal = localPatchLocal
         let savedFields = localPatchFields
         let savedWhole = localPatchWhole
+        let savedRecords = localPatchRecords
+        localPatchRecords = []
         if let fields {
             localPatchLocal = itemSlot
             localPatchFields = fields
@@ -5051,6 +5126,7 @@ public final class LoomRuntime {
         localPatchLocal = savedLocal
         localPatchFields = savedFields
         localPatchWhole = savedWhole
+        localPatchRecords = savedRecords
         if stats.evaluations != before { stats.rowUpdates += 1 }
         recomputeSubtree(row)
     }
@@ -5062,6 +5138,7 @@ public final class LoomRuntime {
 
     private var rowTemplates: [Int32: RowTemplate] = [:]
     private static let outerLocalsPatch = Int.max
+    private static let bindLocalsPatch = Int.max - 1
 
     private func rowTemplate(_ id: Int32, _ node: Node) -> RowTemplate {
         if let template = rowTemplates[id] { return template }
@@ -5135,7 +5212,7 @@ public final class LoomRuntime {
     }
 
     @discardableResult
-    private func updateRowLocals(_ row: Element, template: RowTemplate, touched: SlotSet, changed: SlotSet) -> Bool {
+    private func updateRowLocals(_ row: Element, template: RowTemplate, touched: SlotSet, changed: SlotSet, records: SlotSet = SlotSet()) -> Bool {
         guard touched.intersects(template.reads) else {
             if template.scoped && !touched.isEmpty { relocal(row, row.scope, slots: touched.slots) }
             Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: false) }
@@ -5144,14 +5221,29 @@ public final class LoomRuntime {
         let savedLocal = localPatchLocal
         let savedFields = localPatchFields
         let savedWhole = localPatchWhole
+        let savedRecords = localPatchRecords
         localPatchLocal = LoomRuntime.outerLocalsPatch
         localPatchFields = []
-        localPatchWhole = touched
+        if records.isEmpty {
+            localPatchWhole = touched
+            localPatchRecords = []
+        } else {
+            localPatchWhole = touched.subtracting(records)
+        }
         Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: true) }
         localPatchLocal = savedLocal
         localPatchFields = savedFields
         localPatchWhole = savedWhole
+        localPatchRecords = savedRecords
         return true
+    }
+
+    private func recordLocalsKept(_ scope: LocalScope) -> SlotSet {
+        var kept = SlotSet()
+        for change in localPatchRecords where change.local < scope.count && LazyEdit.identical(scope[change.local], change.old) {
+            kept.insert(change.local)
+        }
+        return kept
     }
 
     @discardableResult
@@ -5179,7 +5271,8 @@ public final class LoomRuntime {
         Element.withEach(e.children) { row in
             let before = stats.evaluations
             if row.kind == .group, row.scope !== e.scope, row.scope.count >= base + 2 {
-                updateRowLocals(row, template: template, touched: outer.apply(to: row.scope), changed: changed)
+                let records = localPatchRecords.isEmpty ? SlotSet() : recordLocalsKept(row.scope)
+                updateRowLocals(row, template: template, touched: outer.apply(to: row.scope), changed: changed, records: records)
             } else {
                 if row.kind == .group { row.scope.copyPrefix(from: e.scope, count: base) }
                 updateElement(row, changed: changed, localsChanged: true, force: false)
@@ -5841,7 +5934,7 @@ public final class LoomRuntime {
 
     private func stickyInputsChanged(_ e: Element, node: Node, changed: SlotSet) -> Bool {
         let template = stickyTemplate(e.node, node)
-        return template.deps.intersects(changed) && template.expressions.contains { affected(exprs[Int($0)], changed) }
+        return template.deps.intersects(changed) && template.expressions.contains { affected(exprs[Int($0)], $0, changed) }
     }
 
     private func revealRowField(_ node: Node) -> LoomFieldSite? {
@@ -6437,6 +6530,16 @@ public final class LoomRuntime {
         e.children = next
         if structural { mark(e, .children) }
     }
+}
+
+struct LocalReadSummary {
+    let reads: [(local: Int, reads: LoomReads)]?
+}
+
+struct LocalRecordChange {
+    let local: Int
+    var keys: [String]
+    let old: Value
 }
 
 final class HostEnvironment: LoomEnvironment {

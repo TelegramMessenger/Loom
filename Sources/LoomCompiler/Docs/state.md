@@ -2,7 +2,8 @@
 
 What a document can store, bind, assign and run: state slots, `$` bindings, the bound and plain-value form of every control, assignment targets, functions, handlers, events and timers. Read it before you write the first action.
 
-[Rules](#rules) · [Slots](#slots) · [Bindings](#bindings) · [Controls: bound and plain-value forms](#controls-bound-and-plain-value-forms) · [Editing an item of a list](#editing-an-item-of-a-list) · [Actions](#actions) · [Assignment targets](#assignment-targets) · [Functions and handlers](#functions-and-handlers) · [Events](#events) · [Timers](#timers) · [Sources](#sources)
+[Rules](#rules) · [Slots](#slots) · [Bindings](#bindings) · [Controls: bound and plain-value forms](#controls-bound-and-plain-value-forms) · [Editing an item of a list](#editing-an-item-of-a-list) · [Actions](#actions) ·
+[Assignment targets](#assignment-targets) · [Functions and handlers](#functions-and-handlers) · [What re-evaluates](#what-re-evaluates) · [Events](#events) · [Timers](#timers) · [Sources](#sources)
 
 ## Rules
 
@@ -132,6 +133,26 @@ A pure function re-evaluates when the state it reads changes, so `.disabled(!val
 A syntax error anywhere inside an action function's body is reported as `expected '}'` at the body's first line; when you see it, check every statement of the body against [Assignment targets](#assignment-targets).
 
 `on change(name)` runs after a source writes a new value into a slot, with the slot's name, before the screen redraws; host and handler writes do not run it.
+
+## What re-evaluates
+
+A change re-evaluates only the expressions that read what changed, down to the top-level fields of a record. A big record such as a game state can go to components and functions whole; a change of one field updates only its readers, with no hand-made copies that drop fields.
+
+    state farm = ["me": ["coins": 0], "sel": 0, "weather": "sun"]
+    func coins(f) = "$" + str(f.me.coins)
+    component Hud(f) {
+        let h = f
+        HStack { Text(coins(h)); Text(h.weather) }
+    }
+    Hud(f: farm)
+
+Changing `farm.sel` re-evaluates only `let h = f` (it reads the whole record, and a copy of a reference is cheap); `farm.me` also the coins text, `farm.weather` also the weather text.
+
+- `f.me.coins` reads the field `me`: it updates when anything in `f.me` changes, not when `f.sel` does.
+- A call to a function reads the fields its parameters read, through the functions it calls and the lambdas inside it.
+- A `let` stops an update when its value is unchanged. A `let` holding a record passes on only the fields that changed, so `let h = f` costs nothing for readers of other fields.
+- A component parameter is the expression you pass, so `Hud(f: farm)` reads `farm` field by field.
+- These read the whole record, and any change to it re-evaluates them: a builtin taking it (`keys(f)`, `count(f)`), a comparison (`f == g`), a computed index (`f[k]`), a ternary or `??` that returns it (`c ? f : g`), a spread (`[...f, "x": 1]`) and a `let` alias inside a function body. Read the fields first (`let me = f.me`), or pass the field a function needs rather than the record.
 
 ## Events
 

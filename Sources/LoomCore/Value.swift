@@ -250,6 +250,20 @@ public struct SlotSet: Hashable {
         return false
     }
 
+    public func subtracting(_ other: SlotSet) -> SlotSet {
+        var out = self
+        out.bits &= ~other.bits
+        guard !out.overflowRun.isEmpty, !other.overflowRun.isEmpty else { return out }
+        let first = out.firstOverflowWord
+        let otherFirst = other.firstOverflowWord
+        for index in 1..<out.overflowRun.count {
+            let word = first + index - 1
+            let otherIndex = word - otherFirst + 1
+            if otherIndex >= 1 && otherIndex < other.overflowRun.count { out.overflowRun[index] &= ~other.overflowRun[otherIndex] }
+        }
+        return out
+    }
+
     public func isOnly(_ slot: Int) -> Bool {
         guard slot >= 0 else { return false }
         let bit: UInt64 = 1 << UInt64(slot % 64)
