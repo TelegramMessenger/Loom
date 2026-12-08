@@ -1652,7 +1652,10 @@ final class SceneRenderer {
     private var visiblePrimitives: [Node3D] = []
     private var visibleGrass: [Node3D] = []
     private(set) var glyphsPending = false
-    var resourcesPending: Bool { glyphsPending || tiltShiftPass.pending }
+    var resourcesPending: Bool { glyphsPending || tiltShiftPass.pending || drawablePending }
+    let drawables = DrawableRelay3D()
+    var relaysDrawables = false
+    private(set) var drawablePending = false
     private var dustCards: [GrassCard] = []
     private let particleHeights = ParticleHeights3D()
     private var glyphBuffer: MTLBuffer?
@@ -1747,6 +1750,7 @@ final class SceneRenderer {
     private(set) var releasedOffscreen = false
 
     func releaseOffscreenMemory() {
+        drawables.reset()
         layer.drawableSize = CGSize(width: 1, height: 1)
         msaaColor = nil
         msaaDepth = nil
@@ -1822,6 +1826,23 @@ final class SceneRenderer {
 
     func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0, tiltShift: TiltShiftFrame? = nil) -> Bool {
         defer { asciiSets.reset() }
+        var relayed: CAMetalDrawable?
+        var relayWait: CFTimeInterval = 0
+        if snapshot == nil {
+            let takeStart = CACurrentMediaTime()
+            let take = drawables.take(layer, patience: relaysDrawables ? DrawableRelay3D.patience : 0)
+            relayWait = CACurrentMediaTime() - takeStart
+            switch take {
+            case let .ready(d): relayed = d
+            case .fetching where relaysDrawables:
+                drawablePending = true
+                stats.skipped += 1
+                stats.drawableWaitMs = relayWait * 1000
+                return false
+            default: break
+            }
+            drawablePending = false
+        }
         let nodes = scene.nodes
         let targetSize = snapshot.map { SIMD2($0.width, $0.height) } ?? SIMD2(Int(layer.drawableSize.width), Int(layer.drawableSize.height))
         let asciiRenderer = prepareAscii(asciiFrame, target: targetSize, textureCap: textureCap)
@@ -2102,9 +2123,10 @@ final class SceneRenderer {
                 terrainShadows.invalidate()
             }
         }
-        let waitStart = CACurrentMediaTime()
-        let drawable = snapshot == nil ? layer.nextDrawable() : nil
-        stats.drawableWaitMs = (CACurrentMediaTime() - waitStart) * 1000
+        let fetchStart = CACurrentMediaTime()
+        let drawable = snapshot == nil ? relayed ?? layer.nextDrawable() : nil
+        stats.drawableWaitMs = (relayWait + CACurrentMediaTime() - fetchStart) * 1000
+        if drawable != nil, relaysDrawables { drawables.prefetch(layer) }
         guard let target = snapshot ?? drawable?.texture else {
             let s = inFlight
             commands.addCompletedHandler { _ in s.signal() }

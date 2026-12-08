@@ -147,6 +147,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
     var lastTick: Double = 0
     var slowFrames = 0
     var needsDraw = true
+    var skippedFrames: UInt32 = 0
+    static let sustainedSkips = 8
     var followTarget: F3?
     var followSettled = true
     var cameraOverride: (eye: F3, target: F3, up: F3, fov: Float?)?
@@ -1029,7 +1031,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         }
         let targetWidth = snapshot.map { CGFloat($0.width) } ?? r.layer.drawableSize.width
         let tiltShift = config.tiltShift.map { TiltShiftFrame(effect: $0, pixelsPerPoint: Float(targetWidth / size.width)) }
-        if r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes, tiltShift: tiltShift) { stats.draws += 1 }
+        r.relaysDrawables = stopFrames != nil
+        let drew = r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes, tiltShift: tiltShift)
+        if drew { stats.draws += 1 }
+        if r.relaysDrawables {
+            let skipped = !drew && r.drawablePending
+            skippedFrames = skippedFrames << 1 | (skipped ? 1 : 0)
+            if skipped, skippedFrames.nonzeroBitCount >= Self.sustainedSkips { view.noteSkippedFrame() }
+        }
         if r.resourcesPending, stopFrames == nil, snapshot == nil {
             needsDraw = true
             schedule()
