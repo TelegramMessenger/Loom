@@ -86,7 +86,7 @@ public struct ModelPreviewLimits: Equatable {
         maxTextureBytes: 8 * 1024 * 1024,
         maxPayloadBytes: 16 * 1024 * 1024,
         maxJoints: 128,
-        maxAnimationClips: 32,
+        maxAnimationClips: 64,
         maxKeyframesPerTrack: 4096,
         maxTotalKeyframes: 65_536,
         maxEventsPerClip: 64,

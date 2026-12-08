@@ -86,7 +86,7 @@ Model names are 1–200 bytes. Below app trust, a view without a `models` source
 | Texture dimension | 1,024 px | 512 px | 256 px |
 | Texture bytes | 48 MiB | 8 MiB | 4 MiB |
 | Joints | 256 | 128 | 64 |
-| Animation clips | 64 | 32 | 16 |
+| Animation clips | 64 | 64 | 16 |
 | Keyframes per track | 16,384 | 4,096 | 2,048 |
 | Total keyframes | 500,000 | 65,536 | 16,384 |
 | Events per clip | 256 | 64 | 32 |
@@ -160,7 +160,7 @@ All `Model` modifiers compile into the node's `node3d` record, so models need no
 
 ## Models in plugin packages
 
-Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and the host's plugin platform imports them through its sandboxed importer at install time and serves the payloads through `LoomView.models`. The engine side is fixed: imported payloads use the `.plugin` limits above, are validated again in the app, and are cached under the package's scope. Packaging rules belong to the host. The reference host requires a model permission with a publisher reason, a verified SHA-256 for every model file, at most 4 MiB per file, 6 MiB of model files and 16 models per package, and 32 MiB of imported payloads per package, and rejects executable or bytecode content by extension and by magic bytes. Foreground plugin views may use `Scene3D` with shaders, physics and particles disabled.
+Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and the host's plugin platform imports them through its sandboxed importer at install time and serves the payloads through `LoomView.models`. The engine side is fixed: imported payloads use the `.plugin` limits above, are validated again in the app, and are cached under the package's scope. Packaging rules belong to the host. The reference host requires a model permission with a publisher reason, a verified SHA-256 for every model file, at most 4 MiB per file, 6 MiB of model files and 16 models per package with at most 32 clips each (32 models with up to 64 clips each for a plugin that declares engine 1.8.0), and 32 MiB of imported payloads per package, and rejects executable or bytecode content by extension and by magic bytes. Foreground plugin views may use `Scene3D` with shaders, physics and particles disabled.
 
 ## Demos, fuzzing and tests
 

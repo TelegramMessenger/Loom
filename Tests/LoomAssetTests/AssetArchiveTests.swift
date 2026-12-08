@@ -34,6 +34,20 @@ final class AssetArchiveTests: XCTestCase {
         }
     }
 
+    func testPluginPackageBoundsAreDoubled() throws {
+        XCTAssertEqual(LoomAssetArchivePayload.maximumSourceBytes, 128 << 10)
+        XCTAssertEqual(LoomAssetArchivePayload.maximumInputBytes, 16 << 20)
+        XCTAssertNoThrow(try LoomAssetArchivePayload.encode(["documents/main.loom": Data(count: 128 << 10), "l10n/ru.json": Data(count: 128 << 10)]))
+        XCTAssertThrowsError(try LoomAssetArchivePayload.encode(["documents/main.loom": Data(count: (128 << 10) + 1)]))
+        XCTAssertNoThrow(try LoomAssetArchivePayload.encode(["assets/a.bin": Data(count: (16 << 20) - 1), "plugin.json": Data([1])]))
+        XCTAssertThrowsError(try LoomAssetArchivePayload.encode(["assets/a.bin": Data(count: 16 << 20), "plugin.json": Data([1])]))
+        let installed = LoomAssetServiceInterface.Operation.installedPackage
+        XCTAssertEqual(installed.maxInputBytes, 32 << 20)
+        XCTAssertLessThanOrEqual(installed.maxInputBytes + installed.maxReplyBytes, LoomAssetServiceInterface.maxPendingBytes)
+        let archive = LoomAssetServiceInterface.Operation.archive
+        XCTAssertLessThanOrEqual(archive.maxInputBytes + archive.maxReplyBytes, LoomAssetServiceInterface.maxPendingBytes)
+    }
+
     func testMutationFuzzArchiveReader() throws {
         var seed: UInt64 = 0x7ba1_31b5_81b3_4ee3
         var succeeded = 0
