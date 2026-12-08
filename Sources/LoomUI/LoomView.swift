@@ -77,7 +77,6 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var onSegmentPick: ((Element, Int) -> Void)?
     public weak var segmentAccessibilityParent: LoomPlatformView?
     public var structuralAnimation: Double = 0
-    /// IDs of vertical Lists whose keyed rows fade on an explicitly animated data flush.
     public var structuralRowFadeListIDs: Set<String> = [] {
         didSet { runtime.structuralRowFadeListIDs = structuralRowFadeListIDs }
     }
@@ -341,9 +340,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     public var pagerRequestsMaximumRefreshRate: ((Element) -> Bool)?
     var scrollRefreshRateOverride: Int?
     public var touchPressDelay: TimeInterval = 0.15
-    /// Optional delay and tap tolerance for the interactive target under the initial contact.
     public var touchPressProfile: ((Element) -> LoomTouchPressProfile?)?
-    /// Called in view coordinates when a contact catches momentum and consumes the press.
     public var onTouchCatch: ((CGPoint) -> Void)?
     var touchTapOrigin: CGPoint?
     var touchTapSlop: CGFloat?
@@ -366,6 +363,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     let scrollPan = LoomScrollPanGestureRecognizer()
     var steppedScrollPan: UIPanGestureRecognizer?
     var steppedScrollDispatching = false
+    @available(*, deprecated)
     var legacyTouchRelease: ((Element, LoomTouchReleaseReport) -> Void)?
     var layoutPrefetchContacts: LoomLayoutPrefetchContacts?
     var activeTouch: LoomTouchContact?

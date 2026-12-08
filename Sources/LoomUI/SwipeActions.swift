@@ -1676,14 +1676,12 @@ extension LoomView {
         fillReveal(s, policy: nil)
     }
 
-    /// Immediately restores the row and clears a fill, including one still settling.
     @discardableResult public func resetReveal(id: String) -> Bool {
         guard let s = ([revealSession].compactMap { $0 } + closingReveals).first(where: { $0.element?.style.id == id }) else { return false }
         finishReveal(s)
         return true
     }
 
-    /// Uses the surface's baked clock, including before Core Animation commits the layer tree.
     public func presentedRevealSurfaceOpacity(id: String) -> CGFloat {
         let session = ([revealSession].compactMap { $0 } + closingReveals).first { $0.element?.style.id == id }
         guard let session, session.style.itemList else { return 0 }

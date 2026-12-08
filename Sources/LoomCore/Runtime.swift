@@ -2491,8 +2491,6 @@ public final class LoomRuntime {
         guard let bound = boundLists[target] else { return }
         for (id, fe) in bound {
             if let binding = forEachBinding(fe.node), binding.itemsValueIndex < fe.values.count {
-                // Incremental ops replace the bound items before flush. Keep the old
-                // collection available even when animation is requested after the edit.
                 if rowFadeListBaselines[id] == nil, usesStructuralRowFades(fe) {
                     rowFadeListBaselines[id] = fe.values[binding.itemsValueIndex]
                 }

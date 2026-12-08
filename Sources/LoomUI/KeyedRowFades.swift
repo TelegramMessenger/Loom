@@ -21,7 +21,6 @@ final class LoomKeyedRowGhost {
         layer.name = "loom.keyedRow.ghost"
         layer.actions = LoomSwipeSession.noActions
         layer.anchorPoint = .zero
-        // Draw over live rows while leaving z = 1 for the scroll layer's sticky pins.
         layer.zPosition = 0.5
         layer.allowsGroupOpacity = true
         content.addSublayer(layer)
@@ -32,8 +31,6 @@ final class LoomKeyedRowGhost {
         if let space = parentSpaces[id] { return space }
         let space = CALayer()
         space.anchorPoint = .zero
-        // Convert within one tree. Mixing a presentation layer with the model tree
-        // gives the wrong origin when the scroll content has a running trajectory.
         if let from = parent.presentation(), let to = content.presentation() {
             space.position = from.convert(.zero as CGPoint, to: to)
         } else {
