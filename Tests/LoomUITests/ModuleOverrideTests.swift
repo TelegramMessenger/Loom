@@ -173,6 +173,31 @@ final class ModuleOverrideTests: XCTestCase {
         XCTAssertEqual(try shown(host).origin, .bundled)
     }
 
+    func testOverrideImportsUseActiveCatalogModulesAndRecoverTheCurrentBaseline() throws {
+        let host = try makeHost()
+        let resolver = host.resolver
+        let baseline = "component PostHeader(name) { Text(name) }"
+        LoomScreenResolver.versioning?.baselineModules = { _ in
+            { _, _ in LoomModuleSource(id: "news.post.loom", text: baseline) }
+        }
+        let custom = "component PostHeader(name) { Text(\"Custom\") }"
+        try resolver.writeOverride(id: "news.post", source: custom, baseSource: baseline)
+
+        func importedText() throws -> String {
+            let modules = try XCTUnwrap(resolver.overrideModuleResolver(for: "news.home"))
+            return try modules("./news.post.loom", nil).text
+        }
+
+        XCTAssertEqual(try importedText(), custom)
+        var record = try XCTUnwrap(resolver.record(id: "news.post"))
+        record.state = .pending
+        try resolver.writeRecord(record)
+        XCTAssertEqual(try importedText(), baseline)
+        let url = try XCTUnwrap(resolver.overrideURL(id: "news.post"))
+        try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
+        XCTAssertThrowsError(try importedText())
+    }
+
     func testAModuleEditThatBreaksAnImporterIsRefused() throws {
         let host = try makeHost()
         let tools = LoomAgentTools(host: host)
