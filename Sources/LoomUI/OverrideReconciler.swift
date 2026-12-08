@@ -76,15 +76,16 @@ public final class LoomOverrideReconciler {
         guard bundled != nil || resolver.isModule(id) else {
             return pending(id, record: record, stored: stored, hash: hash, reason: "this app has no screen \(id)")
         }
-        guard let record, record.base != nil, !record.baseSource.isEmpty,
-              let oldBase = LoomTextMerge.reverse(record.diff, appliedTo: text),
-              LoomOverrideRecord.sha256(oldBase) == record.baseSource else {
-            return pending(id, record: record, stored: stored, hash: hash, reason: "the change's base is unknown, so it can't be merged")
+        func unknownBase() -> Outcome {
+            pending(id, record: record, stored: stored, hash: hash, reason: "the change's base is unknown, so it can't be merged")
         }
+        guard let record, record.base != nil, !record.baseSource.isEmpty else { return unknownBase() }
         let candidate: String
         if record.baseSource == LoomOverrideRecord.sha256(newBase) {
             candidate = text
         } else {
+            guard let oldBase = LoomTextMerge.reverse(record.diff, appliedTo: text),
+                  LoomOverrideRecord.sha256(oldBase) == record.baseSource else { return unknownBase() }
             switch LoomTextMerge.merge(base: oldBase, ours: text, theirs: newBase) {
             case let .merged(merged):
                 candidate = merged

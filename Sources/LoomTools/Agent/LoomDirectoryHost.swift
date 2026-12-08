@@ -24,6 +24,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
         resolver.libraries = context().libraries
         resolver.grantsAppAccess = grantsAppAccess
         resolver.userPrelude = userPrelude
+        resolver.baselineSource = { bundled()[$0] }
         self.resolver = resolver
         self.renderDirectory = renderDirectory
         self.vocabulary = vocabulary
@@ -142,7 +143,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public func bundledSource(of id: String) -> String? {
         guard let url = bundled()[id], url.pathExtension == "loom" else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+        return try? resolver.baselineText(for: id, bundledURL: url)
     }
 
     public lazy var reconciler = LoomOverrideReconciler(resolver: resolver, baseSource: { [weak self] in self?.bundledSource(of: $0) },
@@ -184,6 +185,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public func bundledDocument(of id: String) -> Document? {
         guard let url = bundled()[id] else { return nil }
+        if let active = LoomScreenResolver.versioning?.baselineDocument { return active(id) }
         if let doc = try? Document(data: Data(contentsOf: url.deletingPathExtension().appendingPathExtension("loomb")), limits: .bundled) { return doc }
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         return (try? String(contentsOf: file, encoding: .utf8)).flatMap { try? LoomCompilation.document($0, prelude: prelude, libraries: libraries, trust: .app, modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()), sourceID: file.path) }
@@ -193,10 +195,10 @@ public final class LoomDirectoryHost: LoomAgentHost {
         let screenID = id.flatMap { LoomAgentTools.isValidScreenId($0) ? $0 : nil }
         if useCurrentSource, let screenID, resolver.overrideURL(id: screenID)?.pathExtension != "loom", let url = bundled()[screenID] {
             let file = url.standardizedFileURL.resolvingSymlinksInPath()
-            return (LoomModules.fileResolver(root: file.deletingLastPathComponent()), file.path)
+            return (resolver.baselineModules(for: screenID, bundledURL: file), file.path)
         }
         let sourceID = screenID.map { overrides.appendingPathComponent($0 + ".loom").standardizedFileURL.resolvingSymlinksInPath().path }
-        return (screenID.map { resolver.screenModuleResolver(id: $0) } ?? resolver.overrideModuleResolver, sourceID)
+        return (resolver.overrideModuleResolver(for: screenID), sourceID)
     }
 
     public func writeScreen(id: String, source: String) throws {
@@ -207,7 +209,9 @@ public final class LoomDirectoryHost: LoomAgentHost {
         guard LoomAgentTools.isValidScreenId(id) else { throw LoomToolError("bad screen id") }
         let change = historyChange(id: id)
         do {
-            try resolver.writeOverride(id: id, source: source, request: request, baseSource: bundledSource(of: id))
+            let base = bundledSource(of: id)
+            if resolver.tracksVersions && base == nil { throw LoomToolError("no baseline source for \(id)") }
+            try resolver.writeOverride(id: id, source: source, request: request, baseSource: base)
         } catch let e as LoomOverrideError {
             throw LoomToolError(e.description)
         }

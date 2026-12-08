@@ -5,7 +5,7 @@ import LoomUI
 
 extension LoomEditorConfiguration {
     public static func bundledScreen(id: String, bundledURL: URL, binaryURL: URL? = nil, resolver: LoomScreenResolver, context: LoomUIContext, completion: LoomCompletionData, themes: [(name: String, theme: LoomTheme)] = [], state: [String: Value] = [:]) -> LoomEditorConfiguration? {
-        guard let bundledSource = try? String(contentsOf: bundledURL, encoding: .utf8) else { return nil }
+        guard let bundledSource = try? resolver.baselineText(for: id, bundledURL: bundledURL) else { return nil }
         let binaryURL = binaryURL ?? bundledURL.deletingPathExtension().appendingPathExtension("loomb")
         #if DEBUG
         let sourceURL = LoomLiveRegistry.shared?.sourceURL(for: id) ?? bundledURL
@@ -14,9 +14,15 @@ extension LoomEditorConfiguration {
         let sourceURL = bundledURL
         let checkoutSource: String? = nil
         #endif
-        let bundledModules = LoomModules.fileResolver(root: sourceURL.deletingLastPathComponent())
+        let bundledModules = resolver.baselineModules(for: id, bundledURL: sourceURL)
         let bundledID = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
-        guard let bundled = (try? Document(data: Data(contentsOf: binaryURL), limits: .bundled)) ?? (try? LoomCompilation.document(bundledSource, prelude: resolver.prelude, libraries: resolver.libraries, trust: .app, modules: bundledModules, sourceID: bundledID)) else { return nil }
+        let bundled: Document?
+        if let active = LoomScreenResolver.versioning?.baselineDocument {
+            bundled = active(id)
+        } else {
+            bundled = (try? Document(data: Data(contentsOf: binaryURL), limits: .bundled)) ?? (try? LoomCompilation.document(bundledSource, prelude: resolver.prelude, libraries: resolver.libraries, trust: .app, modules: bundledModules, sourceID: bundledID))
+        }
+        guard let bundled else { return nil }
         let overrideURL = resolver.overrideURL(id: id)
         let overridden = overrideURL.flatMap { $0.pathExtension == "loom" ? try? String(contentsOf: $0, encoding: .utf8) : nil }
         let save: ((String) -> Void)? = resolver.directory.flatMap { _ in
@@ -43,7 +49,7 @@ extension LoomEditorConfiguration {
             ?? (try? LoomScenarioFile.loadIfPresent(beside: sourceURL))
         config.trust = overridden == nil ? .app : resolver.documentTrust
         if overridden != nil, resolver.refusesSensitive { config.context.libraries = config.context.libraries.refusingSensitive() }
-        config.moduleResolver = overridden == nil ? bundledModules : resolver.overrideModuleResolver
+        config.moduleResolver = overridden == nil ? bundledModules : resolver.overrideModuleResolver(for: id, bundledURL: sourceURL)
         config.sourceID = overridden == nil ? bundledID : overrideURL?.standardizedFileURL.resolvingSymlinksInPath().path
         return config
     }
