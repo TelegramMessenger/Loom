@@ -1,5 +1,7 @@
+#if canImport(CoreText) || os(Windows)
 #if canImport(CoreText)
 import CoreText
+#endif
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -36,7 +38,9 @@ package struct LoomLegacyStrike: Equatable {
 
 package protocol LoomTextContentFiltering {
     var id: AnyHashable { get }
+#if canImport(CoreText)
     func draw(_ run: CTRun, in ctx: LoomCGContext, range: CFRange)
+#endif
 }
 
 package final class TextBox {
@@ -224,6 +228,10 @@ package final class TextBox {
 }
 
 extension TextBox {
+#if canImport(CoreText)
     package var textLines: LoomTextLines { LoomTextLines(base: lines) }
+#else
+    package var textLines: LoomTextLines { lines }
+#endif
 }
 #endif

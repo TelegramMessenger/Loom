@@ -35,6 +35,7 @@ public struct LoomTextRun: Equatable {
 }
 
 package typealias LoomTextLines = [LoomTextLine]
+package typealias LoomNativeTextLine = LoomTextLine
 
 public struct LoomTextLine {
     let native: TextLine

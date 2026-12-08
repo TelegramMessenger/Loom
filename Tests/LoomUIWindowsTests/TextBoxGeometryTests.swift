@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import LoomGeometry
+@testable import LoomCore
 @testable import LoomUICore
 @testable import LoomUIWindows
 
@@ -59,5 +60,38 @@ final class TextBoxGeometryTests: XCTestCase {
         XCTAssertGreaterThan(second.midY, first.midY)
         XCTAssertEqual(second.minY, 60 + floor(-lines[1].metrics.ascent) - 2, accuracy: 1)
         XCTAssertEqual(Int(first.width - 4) % 2, 0)
+    }
+
+    private func box(_ lines: [LoomTextLine], width: CGFloat) -> TextBox {
+        let key = TextKey(text: "hello world foo", font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: false)
+        let size = CGSize(width: lines.map { $0.width }.max() ?? 0, height: 60)
+        let box = TextBox(key: key, width: width, lines: lines, origins: origins, size: size)
+        box.string = "hello world foo"
+        box.lineHeight = 24
+        return box
+    }
+
+    func testABoxAnswersHitsThroughItsLines() {
+        let lines = lines()
+        let box = box(lines, width: 40)
+        box.links = [(range: NSRange(location: 6, length: 5), target: "world")]
+        box.spoilers = [NSRange(location: 0, length: 5)]
+        let x = 10 + (lines[1].offset(at: 6) + lines[1].offset(at: 11)) / 2
+        XCTAssertEqual(box.link(at: CGPoint(x: x, y: 60)), "world")
+        XCTAssertNil(box.link(at: CGPoint(x: x, y: 30)))
+        XCTAssertTrue(box.spoiler(at: CGPoint(x: 10 + lines[0].offset(at: 2), y: 25)))
+        XCTAssertFalse(box.spoiler(at: CGPoint(x: x, y: 55)))
+        XCTAssertEqual(box.spoilerRects(), LoomTextGeometry.rects(for: box.spoilers, lines: lines, origins: origins, lineHeight: 24))
+    }
+
+    func testAWiderWidthIsServedUntilTheNextWordFitsOnTheFirstLine() {
+        let lines = lines()
+        let box = box(lines, width: 40)
+        let fits = floor(lines[0].width + lines[1].offset(at: 11) - lines[1].offset(at: 6) - 2)
+        XCTAssertTrue(box.serves(40))
+        XCTAssertTrue(box.serves(fits - 1))
+        XCTAssertFalse(box.serves(fits + 1))
+        box.truncated = true
+        XCTAssertFalse(box.serves(fits - 1))
     }
 }
