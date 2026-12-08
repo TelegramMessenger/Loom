@@ -186,6 +186,7 @@ public struct Expr: Hashable {
     public var usesLocals: Bool
     public private(set) var calls = false
     public private(set) var compiles = false
+    private(set) var refinable = false
     public var code: [Instr]
     var exec: [Instr] = []
     private var depSet: SlotSet
@@ -234,6 +235,7 @@ public struct Expr: Hashable {
         var usesLocals = false
         var calls = false
         var compiles = false
+        var applies = false
         for (n, i) in code.enumerated() {
             switch i {
             case let .slot(s):
@@ -245,7 +247,10 @@ public struct Expr: Hashable {
                     whole.insert(Int(s))
                 }
             case .local: usesLocals = true
-            case .apply, .each: calls = true
+            case .apply:
+                calls = true
+                applies = true
+            case .each: calls = true
             case .makeRecord, .makeList, .index: compiles = true
             default: break
             }
@@ -255,6 +260,7 @@ public struct Expr: Hashable {
         self.usesLocals = usesLocals
         self.calls = calls
         self.compiles = calls || (compiles && code.count >= 6)
+        self.refinable = applies && !whole.isEmpty
         self.fast = Expr.fastPath(code)
     }
 
@@ -364,15 +370,18 @@ public struct Expr: Hashable {
                 var whole = exprs[i].wholeDeps
                 var fields = exprs[i].fieldDeps
                 var l = lowest(i)
+                var refinable = exprs[i].refinable
                 for (f, base) in edges[n] {
                     deps.formUnion(exprs[f].deps)
                     whole.formUnion(exprs[f].wholeDeps)
                     for field in exprs[f].fieldDeps where !fields.contains(field) { fields.append(field) }
                     if let base = base, lowest(f) < base { l = Swift.min(l, lowest(f)) }
+                    if exprs[f].refinable { refinable = true }
                 }
-                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || l != lowest(i) {
+                if deps != exprs[i].deps || whole != exprs[i].wholeDeps || fields.count != exprs[i].fieldDeps.count || l != lowest(i) || refinable != exprs[i].refinable {
                     exprs[i].depSet = deps
                     exprs[i].setFieldInfo(whole: whole, fields: fields)
+                    exprs[i].refinable = refinable
                     low[i] = l
                     changed = true
                 }
