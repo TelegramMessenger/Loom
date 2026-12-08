@@ -80,7 +80,7 @@ public struct LoomTextLine {
 
     public var width: CGFloat { CGFloat(native.width) }
 
-    public var metrics: LoomTextLineMetrics {
+    package var metrics: LoomTextLineMetrics {
         LoomTextLineMetrics(width: width, ascent: CGFloat(native.ascent), descent: CGFloat(native.descent), leading: CGFloat(native.leading))
     }
 
@@ -109,7 +109,7 @@ public struct LoomTextLine {
         return truncated(to: width, .end, token: token) ?? token
     }
 
-    public func truncated(to width: CGFloat, _ mode: LoomTextTruncation, token: LoomTextLine) -> LoomTextLine? {
+    package func truncated(to width: CGFloat, _ mode: LoomTextTruncation, token: LoomTextLine) -> LoomTextLine? {
         guard self.width > width else { return self }
         let units = Array(source.map(\.text).joined().utf16)
         var whole = units.count
@@ -173,7 +173,7 @@ public struct LoomTextLine {
 
     public func offset(at index: Int) -> CGFloat { carets(at: index).primary }
 
-    public func carets(at index: Int) -> LoomTextCarets {
+    package func carets(at index: Int) -> LoomTextCarets {
         let first = Int(native.start), end = first + Int(native.length)
         let i = min(max(index, first), end)
         let next = clusterStart(atOrAfter: i).map { edge(ofClusterAt: $0, leading: true) } ?? (rightToLeft ? 0 : width)
@@ -240,7 +240,7 @@ public struct LoomTextLine {
         return rightToLeft
     }
 
-    public func glyphExtent(from start: Int, to end: Int) -> LoomTextExtent? {
+    package func glyphExtent(from start: Int, to end: Int) -> LoomTextExtent? {
         var extent: LoomTextExtent?
         for g in stride(from: 0, to: glyphs.count, by: 5) {
             let index = Int(glyphs[g + 3])
@@ -269,17 +269,29 @@ public struct LoomTextLine {
 
     package func draw(in ctx: LoomGraphicsContext, inks colors: [LoomCGColor]) {
         for run in 0..<runs.count / 5 {
-            let tag = Int(runs[run * 5 + 4])
-            var color: LoomCGColor?
-            if tag < source.count, let i = source[tag].style.inkIndex, i < colors.count {
-                color = colors[i]
-            } else if tag < inks.count, case let .color(ink) = inks[tag] {
-                color = ink
-            }
+            let color = ink(Int(runs[run * 5 + 4]), colors)
             if let color, color.alpha == 0 { continue }
             ctx.drawGlyphs(of: native, run: run, start: 0, count: 0, color: color)
         }
         ctx.textPosition.x += width
+    }
+
+    package func drawUnderlines(at o: CGPoint, color: LoomCGColor, inks colors: [LoomCGColor], in ctx: LoomGraphicsContext) {
+        for r in stride(from: 0, to: runs.count, by: 5) {
+            let tag = Int(runs[r + 4])
+            guard tag < source.count, source[tag].style.underline else { continue }
+            let start = Int(runs[r])
+            let lower = floor(offset(at: start)), upper = ceil(offset(at: start + Int(runs[r + 1])))
+            ctx.setFillColor(ink(tag, colors) ?? color)
+            ctx.fill(CGRect(x: o.x + min(lower, upper), y: o.y + 1, width: abs(upper - lower), height: 1))
+        }
+        ctx.setFillColor(color)
+    }
+
+    private func ink(_ tag: Int, _ colors: [LoomCGColor]) -> LoomCGColor? {
+        if tag < source.count, let i = source[tag].style.inkIndex, i < colors.count { return colors[i] }
+        if tag < inks.count, case let .color(ink) = inks[tag] { return ink }
+        return nil
     }
 }
 #endif

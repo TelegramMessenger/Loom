@@ -33,7 +33,7 @@ final class TextBoxDrawingTests: PixelTestCase {
         return style
     }
 
-    private func box(_ runs: [LoomTextRun], breaks: [Int], origins: [CGPoint]) -> TextBox {
+    private func box(_ runs: [LoomTextRun], breaks: [Int], origins: [CGPoint], underline: Bool = false) -> TextBox {
         let shaper = LoomTextShaper(runs: runs)
         let text = runs.map(\.text).joined()
         var start = 0
@@ -42,7 +42,7 @@ final class TextBoxDrawingTests: PixelTestCase {
             lines.append(shaper.line(from: start, count: end - start))
             start = end
         }
-        let key = TextKey(text: text, font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: false)
+        let key = TextKey(text: text, font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: underline)
         let box = TextBox(key: key, width: 200, lines: lines, origins: origins, size: CGSize(width: 200, height: 100))
         box.string = text as NSString
         box.lineHeight = 24
@@ -120,6 +120,34 @@ final class TextBoxDrawingTests: PixelTestCase {
             XCTAssertEqual(count(image, 58...94, 38...49, isRed) > 30, second, "\(mode)")
             XCTAssertEqual(count(image, 58...94, 30...55) { r, _, _ in r > 30 } == 0, !second, "\(mode)")
         }
+    }
+
+    private func underlined(_ ink: LoomTextInk, index: Int? = nil, key: Bool = true) -> TextBox {
+        var first = style(ink, index: index)
+        first.underline = true
+        return box([LoomTextRun(text: "HHH", style: first), LoomTextRun(text: " HHH", style: style(.context))], breaks: [7],
+                   origins: [CGPoint(x: 10, y: 50)], underline: key)
+    }
+
+    func testAnUnderlineRunsUnderItsRunOnePixelBelowTheBaseline() throws {
+        let box = underlined(.context)
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(image.row(51, "R"), 10...46)
+        XCTAssertNil(image.row(52, "R"))
+        XCTAssertEqual(count(image, 0...199, 50...50, isRed), 0)
+    }
+
+    func testAnUnderlineTakesItsRunsInk() throws {
+        let inked = underlined(.color(green), index: 0)
+        XCTAssertEqual(try drawn { inked.draw(in: $0, color: self.red) }.row(51, "G"), 10...46)
+        inked.inkColors = [blue]
+        XCTAssertEqual(try drawn { inked.draw(in: $0, color: self.red) }.row(51, "B"), 10...46)
+    }
+
+    func testAKeyWithoutUnderlinesDrawsNone() throws {
+        let box = underlined(.context, key: false)
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertNil(image.row(51, "R"))
     }
 
     func testQuotesDrawUnderTheGlyphsAndStrikesOverThem() throws {

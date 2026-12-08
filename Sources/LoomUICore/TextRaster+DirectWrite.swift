@@ -28,6 +28,10 @@ extension TextBox {
             }
         }
         if !legacyStrikes.isEmpty { drawLegacyStrikes(color: color, in: ctx) }
+        if underlined {
+            let colors = inkColors ?? []
+            for (line, o) in zip(lines, origins) { line.drawUnderlines(at: o, color: color, inks: colors, in: ctx) }
+        }
         ctx.restoreGState()
     }
 }
