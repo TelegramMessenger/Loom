@@ -10,6 +10,7 @@ public protocol LoomViewPlugin: AnyObject {
     func scrollWheel(_ view: LoomView, at point: CGPoint, event: NSEvent) -> Bool
     func mouseMoved(_ view: LoomView, at point: CGPoint?)
     func detach(_ view: LoomView)
+    func windowChanged(_ view: LoomView)
     func keyDown(_ view: LoomView, event: NSEvent) -> Bool
     func keyUp(_ view: LoomView, event: NSEvent) -> Bool
     func didScroll(_ view: LoomView, _ scroll: Element)
@@ -35,6 +36,7 @@ extension LoomViewPlugin {
     public func keyDown(_ view: LoomView, event: NSEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: NSEvent) -> Bool { false }
     public func didScroll(_ view: LoomView, _ scroll: Element) {}
+    public func windowChanged(_ view: LoomView) {}
     public func hitTransform(for element: Element) -> CATransform3D? { nil }
     public func contentTransform(for element: Element) -> CGAffineTransform? { nil }
     public var needs: LoomPluginNeeds { [] }

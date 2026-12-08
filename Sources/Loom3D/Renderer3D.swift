@@ -1683,6 +1683,7 @@ final class SceneRenderer {
     func resize(_ size: CGSize, scale: CGFloat, textureCap: Int, ascii: Bool = false) -> CGSize {
         guard size.width >= 1, size.width <= 16_384,
               size.height >= 1, size.height <= 16_384 else { return .zero }
+        releasedOffscreen = false
         var s = scale.isFinite ? min(max(1, scale), 8) : 1
         let perPixel = 4 * SceneRenderer.framesInFlight + (ascii ? 3 : metal.memoryless ? 0 : 8 * Metal3D.sampleCount)
         let bytes = Double(size.width * size.height) * Double(perPixel)
@@ -1716,6 +1717,18 @@ final class SceneRenderer {
         }
         stats.drawableBytes = Int(drawable.width * drawable.height) * perPixel + shadowSize * shadowSize * 4
         return drawable
+    }
+
+    private(set) var releasedOffscreen = false
+
+    func releaseOffscreenMemory() {
+        layer.drawableSize = CGSize(width: 1, height: 1)
+        msaaColor = nil
+        msaaDepth = nil
+        shadowMap = nil
+        shadowSize = 0
+        terrainShadows.invalidate()
+        releasedOffscreen = true
     }
 
     func ensureShadowMap(_ size: Int) {

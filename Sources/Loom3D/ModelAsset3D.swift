@@ -55,8 +55,10 @@ public struct ModelVertex3D {
 public final class ModelTexture3D {
     public let width: Int
     public let height: Int
-    public let pixels: Data
-    var gpu: MTLTexture?
+    public private(set) var pixels: Data
+    var gpu: MTLTexture? {
+        didSet { if gpu != nil { pixels = Data() } }
+    }
 
     init(_ texture: ModelPreviewPayload.Texture) {
         width = texture.width
@@ -131,15 +133,18 @@ public final class Model3DPart {
 public final class ModelSubmesh3D {
     public let name: String
     public let hasCards: Bool
-    public let vertices: [ModelVertex3D]
-    public let indices: [UInt32]
+    public private(set) var vertices: [ModelVertex3D]
+    public private(set) var indices: [UInt32]
     public let triangles: Int
     public let materialIndex: Int
     public let isSkinned: Bool
     public let lo: F3
     public let hi: F3
     let rankOffsets: [Int32]
-    var gpu: GPUSkinnedMesh?
+    let rankBounds: [F3]
+    var gpu: GPUSkinnedMesh? {
+        didSet { if gpu != nil { vertices = []; indices = [] } }
+    }
 
     init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = []) {
         name = mesh.name
@@ -236,9 +241,21 @@ public final class ModelSubmesh3D {
             }
             self.indices = sorted
             self.rankOffsets = offsets
+            var bounds = [F3](repeating: F3(repeating: .greatestFiniteMagnitude), count: ranks.count * 2)
+            for r in 0 ..< ranks.count {
+                bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
+                for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
+                    let v = verts[min(Int(sorted[k]), count - 1)]
+                    let p = F3(v.px, v.py, v.pz)
+                    bounds[r * 2] = simd_min(bounds[r * 2], p)
+                    bounds[r * 2 + 1] = simd_max(bounds[r * 2 + 1], p)
+                }
+            }
+            self.rankBounds = bounds
         } else {
             self.indices = mesh.indices
             self.rankOffsets = []
+            self.rankBounds = []
         }
         self.triangles = mesh.triangleCount
         self.materialIndex = Int(mesh.material)
@@ -424,13 +441,9 @@ public final class Model3DAsset {
             guard end > start else { continue }
             pieces.append(Model3DPart.Piece(submesh: i, indexStart: start * 3, indexCount: (end - start) * 3))
             triangles += end - start
-            for k in start * 3 ..< end * 3 {
-                let index = Int(sub.indices[k])
-                guard index < sub.vertices.count else { continue }
-                let v = sub.vertices[index]
-                let p = F3(v.px, v.py, v.pz)
-                lo = simd_min(lo, p)
-                hi = simd_max(hi, p)
+            for r in first ..< last where r * 2 + 1 < sub.rankBounds.count && sub.rankOffsets[r + 1] > sub.rankOffsets[r] {
+                lo = simd_min(lo, sub.rankBounds[r * 2])
+                hi = simd_max(hi, sub.rankBounds[r * 2 + 1])
             }
         }
         let part = Model3DPart(name: name, joint: joint, pieces: pieces, triangles: triangles, lo: pieces.isEmpty ? .zero : lo, hi: pieces.isEmpty ? .zero : hi)
@@ -1244,6 +1257,12 @@ public enum ModelLibrary {
         cachedBytes += built.byteCost
         lock.unlock()
         return built
+    }
+
+    static var cachedAssetCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache.count
     }
 
     public static func hasRegistered(name: String) -> Bool {

@@ -227,7 +227,73 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return nil
     }
 
+    public func windowChanged(_ view: LoomView) {
+        observeVisibility(view.window)
+        visibilityChanged()
+    }
+
+    static let releaseHiddenAfter: Double = 3
+    static var trimModelsAfter: Double = 10
+    private(set) static var liveScenes = 0
+    private static var trimModels: DispatchWorkItem?
+    private var countsAsLive = false
+
+    private func enterLive() {
+        guard !countsAsLive else { return }
+        countsAsLive = true
+        Self.liveScenes += 1
+        Self.trimModels?.cancel()
+        Self.trimModels = nil
+    }
+
+    private func leaveLive() {
+        guard countsAsLive else { return }
+        countsAsLive = false
+        Self.liveScenes -= 1
+        guard Self.liveScenes == 0 else { return }
+        let work = DispatchWorkItem { if LoomScenePlugin.liveScenes == 0 { ModelLibrary.clearCache() } }
+        Self.trimModels = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.trimModelsAfter, execute: work)
+    }
+    private var visibilityObservers: [NSObjectProtocol] = []
+    private weak var observedWindow: NSWindow?
+    private var pendingRelease: DispatchWorkItem?
+
+    private func observeVisibility(_ window: NSWindow?) {
+        guard window !== observedWindow || (window == nil && !visibilityObservers.isEmpty) else { return }
+        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        visibilityObservers = []
+        observedWindow = window
+        guard let window else { return }
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.visibilityChanged() })
+        }
+    }
+
+    func visibilityChanged() {
+        let shown = view?.window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+        pendingRelease?.cancel()
+        pendingRelease = nil
+        if shown {
+            if renderer?.releasedOffscreen == true {
+                needsDraw = true
+                schedule()
+            }
+        } else if renderer != nil {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.view?.window.map({ $0.occlusionState.contains(.visible) && !$0.isMiniaturized }) != true else { return }
+                self.renderer?.releaseOffscreenMemory()
+            }
+            pendingRelease = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseHiddenAfter, execute: work)
+        }
+    }
+
     public func detach(_ view: LoomView) {
+        leaveLive()
+        pendingRelease?.cancel()
+        pendingRelease = nil
+        observeVisibility(nil)
         stop()
         backdrop?.removeFromSuperlayer()
         physics?.removeAll()
@@ -236,7 +302,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
         fallback?.removeFromSuperlayer()
     }
 
-    deinit { stopFrames?() }
+    deinit {
+        leaveLive()
+        stopFrames?()
+        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     public func transform(for element: Element) -> CATransform3D? {
         guard element.style.panel3d != .null, element.style.node3d != .null else { return nil }
@@ -312,6 +382,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             triedMetal = true
             renderer = Loom3D.headless ? nil : SceneRenderer()
             stats.metal = renderer != nil
+            if renderer != nil { enterLive() }
             if renderer == nil && !Loom3D.headless {
                 let t = CATextLayer()
                 t.string = "3D needs Metal"
@@ -479,7 +550,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func noteInteraction() {
         lastInteraction = CACurrentMediaTime()
-        if stopFrames != nil, clockFps != 0 { stop(); schedule() }
+        if clockFps != 0 { resubscribe() }
+    }
+
+    func resubscribe() {
+        guard let view, let previous = stopFrames else { return }
+        clockFps = wantsFullRate ? 0 : Self.ambientFps
+        stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
+        previous()
     }
 
     func syncPhysics() {
@@ -569,8 +647,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if !wantsClock {
             stop()
         } else if (wantsFullRate ? 0 : Self.ambientFps) != clockFps {
-            stop()
-            schedule()
+            resubscribe()
         }
     }
 
