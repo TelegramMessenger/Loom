@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public enum ParticleKind: String {
     case soft, rope, chain, cloth, fluid, particles

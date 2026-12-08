@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomAudioPayload
 import LoomCore
 import LoomUI
-import simd
+import LoomSIMD
 
 public enum LoomAudio {
     private static var installed = false

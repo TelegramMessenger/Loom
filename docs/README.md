@@ -46,6 +46,7 @@ Loom is a declarative UI engine for macOS and iOS: documents in a small SwiftUI-
 | Keep a screen fast; caches and limits; measuring | [performance.md](performance.md) |
 | Trust levels, grants, resource limits, threats | [security.md](security.md) |
 | Where unsafe Swift remains, why it is memory-safe, parsers and helper processes | [unsafe.md](unsafe.md) |
+| Porting to iOS and Windows: the plan, the module layering, shared names | [porting.md](porting.md) |
 | Check and test a plugin or widget without a host | [Devkit](../Devkit/README.md) |
 | 2D and 3D bodies, joints, fields, events and queries | [physics.md](physics.md), [loom2d.md](loom2d.md), [loom3d-physics.md](loom3d-physics.md) |
 | Metal 3D scenes, voxels, terrain; models | [loom3d.md](loom3d.md), [3d-models.md](3d-models.md) |

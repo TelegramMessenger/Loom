@@ -1,5 +1,7 @@
 import LoomWireBytes
+#if canImport(CommonCrypto)
 import CommonCrypto
+#endif
 import Foundation
 
 extension Builtin {
@@ -295,6 +297,7 @@ extension VM {
     }
 
     private static func sha256(_ text: String) -> [UInt8] {
+        #if canImport(CommonCrypto)
         var copy = text
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         copy.withUTF8 { input in
@@ -303,6 +306,9 @@ extension VM {
             }
         }
         return digest
+        #else
+        return LoomSHA256.digest(Array(text.utf8))
+        #endif
     }
 
     private static func hexadecimal(_ bytes: [UInt8]) -> String {
@@ -356,15 +362,19 @@ extension VM {
         case .relativeDate:
             guard let reference = option.asDouble, reference.isFinite,
                   reference.magnitude <= 253_402_300_799, value.magnitude <= 253_402_300_799 else { return .null }
+            #if canImport(Darwin)
             if #available(macOS 10.15, *) {
                 return string(LoomFormatters.formatRelativeDate(Date(timeIntervalSince1970: value), relativeTo: Date(timeIntervalSince1970: reference), locale: locale, timeZone: timeZone))
             }
+            #endif
             return duration(abs(value - reference), locale: locale)
         case .formatFileSize:
             guard value >= 0 else { return .null }
+            #if canImport(Darwin)
             if #available(macOS 10.15, *) {
                 return string(LoomFormatters.formatFileSize(value, locale: locale))
             }
+            #endif
             return string(ByteCountFormatter.string(fromByteCount: input.asInt.map(Int64.init) ?? Int64.max, countStyle: .file))
         case .formatDuration:
             return duration(value, locale: locale)
@@ -436,9 +446,12 @@ enum LoomFormatters {
     private static let lock = NSLock()
     private static var numberCache = BoundedCache<NumberKey, NumberFormatter>()
     private static var dateCache = BoundedCache<DateKey, DateFormatter>()
+    #if canImport(Darwin)
     private static var durationCache = BoundedCache<Locale, DateComponentsFormatter>()
+    #endif
     private static var isoCache = BoundedCache<ISOKey, ISO8601DateFormatter>()
 
+    #if canImport(Darwin)
     @available(macOS 10.15, *)
     private enum Modern {
         static let units: [UnitInformationStorage] = [.bytes, .kilobytes, .megabytes, .gigabytes, .terabytes, .petabytes]
@@ -446,6 +459,7 @@ enum LoomFormatters {
         static var relativeCache = BoundedCache<LocaleZoneKey, RelativeDateTimeFormatter>()
         static var fileSizeCache = BoundedCache<Locale, MeasurementFormatter>()
     }
+    #endif
 
     static func formatNumber(_ number: NSNumber, locale: Locale, currencyCode: String?, maxFractionDigits: Int?) -> String? {
         let key = NumberKey(locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits)
@@ -486,6 +500,7 @@ enum LoomFormatters {
         return formatter.string(from: date)
     }
 
+    #if canImport(Darwin)
     @available(macOS 10.15, *)
     static func formatRelativeDate(_ date: Date, relativeTo reference: Date, locale: Locale, timeZone: TimeZone) -> String {
         let key = LocaleZoneKey(locale: locale, timeZone: timeZone)
@@ -533,6 +548,19 @@ enum LoomFormatters {
         }
         return formatter.string(from: seconds)
     }
+    #else
+    static func formatDuration(_ seconds: Double, locale: Locale) -> String? {
+        var remaining = Int(seconds.rounded())
+        let units: [(length: Int, suffix: String)] = [(86_400, "d"), (3_600, "h"), (60, "m"), (1, "s")]
+        var parts: [String] = []
+        for unit in units where parts.count < 2 {
+            let count = remaining / unit.length
+            remaining -= count * unit.length
+            if count > 0 { parts.append("\(count)\(unit.suffix)") }
+        }
+        return parts.isEmpty ? "0s" : parts.joined(separator: " ")
+    }
+    #endif
 
     static func formatISO8601(_ date: Date, in zone: TimeZone, fractionalSeconds: Bool) -> String {
         let key = ISOKey(timeZone: zone, fractionalSeconds: fractionalSeconds)

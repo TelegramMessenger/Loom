@@ -1,7 +1,7 @@
 import Foundation
 import Loom3DPhysics
 import LoomCore
-import simd
+import LoomSIMD
 
 final class TerrainAsset {
     let value: Value

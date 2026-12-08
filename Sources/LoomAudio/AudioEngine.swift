@@ -1,7 +1,7 @@
 import AVFoundation
 import LoomUI
 import QuartzCore
-import simd
+import LoomSIMD
 
 public final class LoomAudioEngine {
     public static let sampleRate = 48000.0

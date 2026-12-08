@@ -1,6 +1,8 @@
 #if DEBUG
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 package enum LoomSignposts {
     package struct Interval {
@@ -11,6 +13,7 @@ package enum LoomSignposts {
         }
     }
 
+    #if canImport(os)
     private static let lock = NSLock()
     private static var log = OSLog(subsystem: "Loom", category: "Loom")
 
@@ -39,5 +42,15 @@ package enum LoomSignposts {
             os_signpost(.end, log: log, name: name, signpostID: id, "count=%{public}ld work=%{public}ld", count, work)
         }
     }
+    #else
+    package static func setSubsystem(_ subsystem: String?) {}
+
+    package static var isEnabled: Bool { false }
+
+    package static func begin(_ name: StaticString, count: @autoclosure () -> Int = 0,
+                              work: @autoclosure () -> Int = 0, owner: @autoclosure () -> String? = nil) -> Interval? {
+        nil
+    }
+    #endif
 }
 #endif

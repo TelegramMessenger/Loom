@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 
 public struct GridGeometry: Equatable {
     public var columns: Int

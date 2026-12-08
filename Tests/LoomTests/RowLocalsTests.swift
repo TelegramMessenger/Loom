@@ -323,7 +323,9 @@ final class RowLocalsTests: XCTestCase {
             XCTAssertFalse(bind.scope === row.scope)
             XCTAssertTrue(bind.children[0].scope === bind.scope)
         }
+        #if canImport(ObjectiveC)
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 600)
+        #endif
     }
 }
 

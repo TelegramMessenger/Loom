@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -461,7 +461,7 @@ final class ChartMathTests: XCTestCase {
 
         let smallRate = ChartMath.verticalScale(range: 0...25, plotHeight: 175)
         XCTAssertEqual(ChartMath.verticalTicks(scale: smallRate, displayedRange: smallRate.range, currency: "XTR", rate: 0.013).map(\.label), ["~$0.000", "~$0.130", "~$0.260"])
-        XCTAssertEqual(ChartMath.verticalTicks(scale: thousands, displayedRange: thousands.range, currency: "", rate: 0.5).map(\.label), ["~$0.000", "~$0.000", "~$0.000"])
+        XCTAssertEqual(ChartMath.verticalTicks(scale: thousands, displayedRange: thousands.range, currency: "", rate: 0.5).map(\.label), ["~$0.000", "~$5000.0", "~$10000.0"])
 
         let sep = Locale.current.decimalSeparator ?? "."
         let tonFrac = ChartMath.verticalScale(range: 0...3_000_000_000, plotHeight: 350)

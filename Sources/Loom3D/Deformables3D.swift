@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomDeformables
 import Loom3DPhysics
-import simd
+import LoomSIMD
 
 final class P3Deformable {
     let node: Node3D

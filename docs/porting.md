@@ -1,0 +1,100 @@
+# Porting Loom to iOS and Windows
+
+`ports` holds the groundwork the macOS, iOS and Windows hosts share: the modules every platform builds on and the names they agree on. It starts from `main` and lands on `main` in slices. When it is ready, `ios-port` and `windows-port` are rebased onto it, and each keeps only the code of its own platform.
+
+This page is the plan: scope, rules, tasks and what is still open. What iOS supports today is in `ios-port`'s `docs/ios-roadmap.md`.
+
+## Goals
+
+- **One engine.** Documents, the runtime, layout and the models behind scrolling, gestures, hit testing and animation are the same code on every host.
+- **The Mac keeps working.** Telegram for macOS pins Loom at a commit from `main` and moves the pin forward, so whatever lands on `main` reaches the app. Nothing on `ports` changes the app's behaviour or costs it anything a frame can show, and an API change the app has to follow is listed, so moving the pin is a known edit.
+- **Each port keeps only its platform.** AppKit and UIKit files in `LoomUI` (the `+AppKit`/`+UIKit` pairs), the Windows host in `LoomUIWindows`.
+- **Small steps.** Every task can be reviewed on its own and lands on `main` before much depends on it.
+
+## Layering
+
+The two ports work at different layers, so they stack. `ios-port` keeps Core Animation, Core Text and Core Graphics, which iOS has, and abstracts AppKit against UIKit. `windows-port` does not build `LoomUI`; it builds `LoomUICore`, which uses no Apple UI framework, under its own host.
+
+| Module | Builds on | Holds | macOS | iOS | Windows |
+|---|---|---|---|---|---|
+| `LoomSIMD`, `LoomGeometry` | simd and Core Graphics on Apple, their own types elsewhere | Vectors, points, sizes, rects, transforms | yes | yes | yes |
+| `LoomCore`, `LoomCompiler` | Foundation, `LoomSIMD`, `LoomGeometry` | Documents, runtime, layout, the compiler | yes | yes | yes |
+| `LoomUICore` | `LoomCore` | The models every host shares: scroll velocity, momentum and rubber band, glide plans, paging, frame pacing, transforms, hit testing, gesture state, presented values, overrides and the screen resolver | yes | yes | yes |
+| `LoomPlatform` | AppKit or UIKit | The names shared Apple code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomInputEvent`, ... | AppKit | UIKit | no |
+| `LoomUI` | `LoomUICore`, `LoomPlatform`, Core Animation, Core Text | The Apple host | AppKit | UIKit | no |
+| `LoomUIWindows` | `LoomUICore` | The Windows host | no | no | yes, on `windows-port` |
+
+A model goes into `LoomUICore` when more than one host needs it and it can be written without AppKit, UIKit or Core Animation. Anything that touches those, or WinRT, stays in its host. `LoomUI` re-exports `LoomUICore`, so `import LoomUI` keeps seeing every type that moves there under the same name.
+
+## Rules for every commit
+
+- **Builds and passes on the Mac.** `swift build` with no warnings. `LoomTests`, `LoomUICoreTests` and `LoomUITests` fail nowhere `main` does not fail at the same point.
+- **Public API breaks are allowed when they buy something.** Loom is still evolving fast, and keeping old forms alive is not a goal of its own. A break is deliberate and loud: it is listed under [API changes](#api-changes) with what a caller changes, and it fails to compile rather than changing what runs. A protocol requirement whose old implementations would keep compiling but stop being called is never acceptable. `swift package diagnose-api-breaking-changes origin/main` reports nothing that is not listed there or a type moved into `LoomUICore`. Because the digester cannot see through a re-export, a small client package that imports `LoomUI` without `@testable` and names each moved type has to build against `ports` and against `main`.
+- **No behaviour change on the Mac,** unless it is listed under [Behaviour changes](#behaviour-changes) and both ports agree.
+- **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Sharing code may cost a handler a few hundred instructions; it may not cost anything a whole-frame bench (a list scrolled by the wheel, a screen opened or updated) or a profile of the app can see. Results go under [Cost](#cost).
+- **Portable modules build off Apple.** Once the Windows package block lands (task 3), every commit that touches `LoomCore`, `LoomCompiler` or `LoomUICore` builds and passes their tests on Windows.
+- **No platform code.** No `#if os(Windows)` branch, no UIKit file, nothing only one port calls. The package manifest's platform blocks are the exception.
+- The repository's rules hold as everywhere: no unsafe code, no comments in code, linear history, every commit builds.
+
+## Names
+
+Shared names take a `Loom` prefix, as `LoomPlatform`'s do. Two ports must never declare the same name.
+
+| Name | What it is | Where |
+|---|---|---|
+| `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomFontDescriptor`, `LoomImage`, `LoomEdgeInsets`, `LoomWindow`, `LoomResponder`, `LoomLayoutDirection`, `LoomInputEvent`, the accessibility types | The AppKit or UIKit type | `LoomPlatform` |
+| `LoomCoreColor`, `LoomCoreImage`, `LoomCoreFont`, `LoomCoreEdgeInsets` (proposed) | Loom's own stand-ins for the Core Graphics and Core Text types where Apple's are missing | `LoomUICore`, `LoomGeometry` |
+| `LoomCoreLayer` | A layer with Core Animation's rules, for hosts without Core Animation | `LoomUICore` |
+| `LoomTextFont` | The font metrics `LoomUI`'s text layout reads, over `LoomFont` | `LoomUI` |
+| `LoomCursor`, `LoomInputPhase` | Cursor shapes; input phases | `LoomUICore` |
+
+**Input.** `LoomInputEvent` is the event the Apple host passes around: `NSEvent` on the Mac, an `NSEvent`-shaped class on iOS. `LoomUICore` takes plain values (points, deltas, phases), so the Windows host feeds the same models without it. `LoomInputPhase`'s bits are `NSEvent.Phase`'s (began `0x1` to mayBegin `0x20`), which the iOS phase also uses, so `LoomUI` converts by raw value. `windows-port`'s own event types (`LoomScrollEvent`, `LoomPointerEvent`, `LoomKeyEvent`) are dropped, and with them the change of the plugins' key handlers from `NSEvent`.
+
+## Tasks
+
+In landing order. **Ready** means built and checked on a branch off `main`; **todo** means not started.
+
+| # | Task | From | Status |
+|---|---|---|---|
+| 1 | Fixes that stand alone: the chart tick value, the theme image test provider's lock | `windows-port` | Ready |
+| 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | Ready |
+| 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | Todo |
+| 4 | `LoomPlatform` and `LoomInputEvent`: the target, its names and the AppKit side of every file that takes them | `ios-port` | Todo |
+| 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
+| 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
+| 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
+| 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
+
+## API changes
+
+None yet. Each entry names the task, the declaration and what a caller writes instead.
+
+## Behaviour changes
+
+- **Presented values (task 5).** A presented value comes from Loom's animation model, so an animation not yet committed reads as its start value. `presentation()` gave the committed state, or nil outside a window. One `ScrollToTests` case asserted the old reading. On iOS a scroll catch stops at the presented value by default (`catchStop: .presented`), so this touches touch scrolling too.
+
+## Cost
+
+Task 5 as built on `main`, `loombench` in Release on a Mac mini, instructions per event, best of three:
+
+| Bench | `main` | Task 5 | Change |
+|---|---:|---:|---|
+| Wheel, list | 522,171 | 523,160 | noise |
+| Wheel, handler | 21,517 | 22,362 | +3.9% |
+| Hit testing, settings, per move | 88,680 | 90,076 | +1.6% |
+| Hit testing, chat, per hit | 5,594 | 5,805 | +3.7% |
+
+Accepted. The handler's cost is the scroll decision running in `LoomUICore` and handing back what to deliver: about 0.2 µs per wheel event, where a frame at 120 Hz is 8,300 µs, and scrolling a whole list measures the same as `main`. The hit tester lost a closure-specialized copy of its walk when it moved, about 200 instructions per hit. Getting these back would mean keeping the scroll decision in each host, which is the duplication `LoomUICore` exists to remove. The benches stay, so a cost that does reach a frame shows up. The wheel pager bench is left out: without a window it skips work a windowed `main` does, so it does not compare.
+
+## Landing
+
+- Until a slice lands, `ports` is rebased onto `main`, never merged. After it lands, `ports` is rebased and drops it.
+- Slices go to `main` as pull requests in task order.
+- When `ports` is ready, `ios-port` and `windows-port` are rebased onto it. A commit that `ports` took in a changed form is dropped from the port rather than resolved as a conflict.
+
+## Open questions
+
+1. Do presented values change as task 5 does, on both ports?
+2. Does task 4 bring `LoomPlatform`'s UIKit names too, or only the AppKit ones, with UIKit following on `ios-port`?
+3. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
+4. Does this page go to `main`, or leave with the branch?

@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 public struct ParticleSurface {
     public let lower: SIMD3<Float>

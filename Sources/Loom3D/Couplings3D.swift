@@ -1,6 +1,6 @@
 import LoomCore
 import Loom3DPhysics
-import simd
+import LoomSIMD
 
 struct P3Coupling {
     enum Kind {

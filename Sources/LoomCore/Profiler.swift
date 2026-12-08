@@ -169,7 +169,7 @@ public final class LoomEvaluationProbe {
     }
 
     @inline(__always)
-    static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+    static func now() -> UInt64 { LoomTraceClock.uptimeNanoseconds() }
 
     func enter(_ expr: Int32, base: Int, count: Int) {
         let i = Int(expr)

@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 import LoomGame
 import LoomUI
-import simd
+import LoomSIMD
 
 final class LoomGame2D {
     struct Camera: Equatable {

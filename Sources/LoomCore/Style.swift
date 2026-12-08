@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 
 package enum LoomAttachmentTrimEdge: UInt8 { case none, top, bottom }
 

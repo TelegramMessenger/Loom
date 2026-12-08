@@ -1,6 +1,6 @@
 import LoomPlatform
 import LoomCore
-import simd
+import LoomSIMD
 
 public protocol LoomAudioAssetSource: AnyObject {
     var audioAssetScope: String { get }

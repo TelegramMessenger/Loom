@@ -2,10 +2,13 @@
 
 Loom builds for iOS 15 and later from the same Swift package as macOS. The minimum version follows the Telegram iOS app (`minimum_os_version` in `telegram-ios/Telegram/BUILD`).
 
+This page is what iOS supports on `ios-port` today. The groundwork iOS shares with macOS and Windows, its module layering, shared names and landing order are planned in [porting.md](porting.md) on the `ports` branch; see [Relation to `ports`](#relation-to-ports) below.
+
 ## Products by platform
 
 | Product | macOS | iOS |
 |---|---|---|
+| `LoomSIMD`, `LoomGeometry` (from `ports`: simd and Core Graphics on Apple) | yes | yes |
 | `LoomCore`, `LoomCompiler`, `LoomGame`, `LoomWireBytes`, `LoomModelPayload`, `LoomAudioPayload`, `LoomGLTF`, `Loom3DPhysics`, `LoomAssetWire`, `LoomPayloadTransport` | yes | yes |
 | `LoomPlatform`, `LoomUI`, `Loom2D`, `Loom3D`, `LoomAudio`, `LoomNavigation` | AppKit | UIKit |
 | `LoomTools`, `LoomGalleryDemos`, `LoomCommandLine`, `loomc`, the benches | yes | no: editor, gallery and command line run on the Mac |
@@ -28,6 +31,16 @@ swift build --target LoomUI --triple arm64-apple-ios15.0-simulator --sdk "$(xcru
 - `LoomPlatform` is a product of its own, because hosts and plugins name `LoomInputEvent` and the other platform types in the `LoomViewPlugin` API.
 - A feature that cannot exist on one platform is compiled out there and listed below, not replaced by an empty stub.
 - Shader blocks: `loomc` compiles them ahead of time with the macOS Metal toolchain; `LoomShaderBuild` exists only on macOS, and `LoomScreenBuild` builds iOS documents without an embedded library. On iOS the engine compiles the shader source on the device the first time a document uses it, as it already does when a document has no embedded library.
+
+## Relation to `ports`
+
+`ports` (planned in [porting.md](porting.md)) collects what the macOS, iOS and Windows hosts share and lands it on `main` in slices; `ios-port` is then rebased onto it and keeps only UIKit code. Until then `ports` is merged into `ios-port`, and how the two line up:
+
+- **Task 4, `LoomPlatform` and `LoomInputEvent`,** comes from this branch. `LoomPlatform` declares the names in porting.md's table, each with an AppKit and a UIKit side; the `+AppKit` halves of the split files are what task 4 lands. The iOS `LoomInputEvent.Phase` uses `NSEvent.Phase`'s bits (began `0x1` to mayBegin `0x20`), as the planned `LoomInputPhase` expects.
+- **Task 6, the portable scroll logic,** is in `LoomUI` today and uses no UIKit, AppKit or Core Animation: `LoomTouchScrollDriver`, `LoomTouchPanVelocity`, `LoomTouchReleaseDecision` and `LoomPreciseScrollSamples` (`TouchScrollDriver.swift`), `LoomTouchFlight` and `LoomTouchDeceleration` (`TouchScrollPhysics.swift`), `LoomMotionTrack` (`LoomMotionTrack.swift`) and `LoomScrollPhysicsProfile` (`ScrollPhysicsProfile.swift`). They move to `LoomUICore` with their tests.
+- **Presented values (task 5's behaviour change).** A scroll catch on iOS stops at the presented value by default (`LoomScrollPhysicsProfile.catchStop` is `.presented`), so the change porting.md lists reaches touch scrolling.
+- **Portable modules build off Apple.** Code this branch adds to `LoomCore` and `LoomCompiler` follows the rule: the DEBUG signposts in `LoomCore` (`PerformanceSignposts.swift`) import `os` only where it exists and do nothing elsewhere.
+- `LoomTextFont`, `LoomCursor`, `LoomInputPhase` and the `LoomCore*` stand-ins are not on this branch yet; cursors stay macOS-only (see [macOS only](#macos-only)).
 
 ## Tests on iOS
 

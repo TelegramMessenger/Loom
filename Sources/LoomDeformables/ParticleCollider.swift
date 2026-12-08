@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 public struct ParticleCollider {
     public var center: SIMD3<Float>

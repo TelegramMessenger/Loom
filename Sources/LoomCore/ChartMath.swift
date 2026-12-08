@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import Foundation
 
 public enum ChartMath {
@@ -582,14 +582,12 @@ public enum ChartMath {
             ticks.reserveCapacity(scale.count)
             for index in 0..<scale.count {
                 let value = scale.start + Double(index) * scale.step
-                let (scaledValue, suffix) = verticalTickComponents(value, currency: currency)
-                let amount = formatter.string(from: NSNumber(value: scaledValue)) ?? ""
                 let label: String
                 if let rate {
-                    let converted = (formatter.number(from: amount + suffix)?.doubleValue ?? 0) * rate
-                    label = formatUsdAmount(converted)
+                    label = formatUsdAmount((isTON ? value / 1_000_000_000 : value) * rate)
                 } else {
-                    label = amount + suffix
+                    let (scaledValue, suffix) = verticalTickComponents(value, currency: currency)
+                    label = (formatter.string(from: NSNumber(value: scaledValue)) ?? "") + suffix
                 }
                 ticks.append(ChartYTick(value: value, normalizedY: (value - displayedRange.lowerBound) / visibleSpan, label: label))
             }
@@ -764,12 +762,14 @@ public enum ChartMath {
             return "\(hour):00"
         }
         guard xValue.isFinite else { return formatScaleNumber(xValue) }
-        return ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: format == .hour || format == .minutes5 ? .time : .monthDay)
+        let text = ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: format == .hour || format == .minutes5 ? .time : .monthDay)
+        return text.isEmpty ? formatScaleNumber(xValue) : text
     }
 
     public static func formatDetailDate(_ xValue: Double, zoomed: Bool = false) -> String {
         guard xValue.isFinite else { return formatScaleNumber(xValue) }
-        return ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: zoomed ? .time : .mediumDate)
+        let text = ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: zoomed ? .time : .mediumDate)
+        return text.isEmpty ? formatScaleNumber(xValue) : text
     }
 
     public static func formatDayTitle(_ xValue: Double) -> String {
