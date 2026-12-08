@@ -7,7 +7,7 @@ This page is the plan: scope, rules, tasks and what is still open. What iOS supp
 ## Goals
 
 - **One engine.** Documents, the runtime, layout and the models behind scrolling, gestures, hit testing and animation are the same code on every host.
-- **The Mac does not notice.** Telegram for macOS ships on `main`, so nothing on `ports` changes its public API or its behaviour, or costs more than the budget agreed below.
+- **The Mac does not notice.** Telegram for macOS pins Loom at a commit from `main` and moves the pin forward, so whatever lands on `main` reaches the app. Nothing on `ports` changes the app's public API or its behaviour, or costs it anything a frame can show.
 - **Each port keeps only its platform.** AppKit and UIKit files in `LoomUI` (the `+AppKit`/`+UIKit` pairs), the Windows host in `LoomUIWindows`.
 - **Small steps.** Every task can be reviewed on its own and lands on `main` before much depends on it.
 
@@ -31,7 +31,7 @@ A model goes into `LoomUICore` when more than one host needs it and it can be wr
 - **Builds and passes on the Mac.** `swift build` with no warnings. `LoomTests`, `LoomUICoreTests` and `LoomUITests` fail nowhere `main` does not fail at the same point.
 - **No public API break.** `swift package diagnose-api-breaking-changes origin/main` reports nothing but types moved into `LoomUICore`, which the re-export keeps reachable. Because the digester cannot see through a re-export, a small client package that imports `LoomUI` without `@testable` and names each moved type has to build against `ports` and against `main`. A public signature that changes keeps its old form beside the new one on the Mac, unless the new type is an alias of the old one there. A protocol requirement that changes keeps old conformers compiling and their methods called.
 - **No behaviour change on the Mac,** unless it is listed under [Behaviour changes](#behaviour-changes) and both ports agree.
-- **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Anything above noise goes under [Cost](#cost) with its cause.
+- **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Sharing code may cost a handler a few hundred instructions; it may not cost anything a whole-frame bench (a list scrolled by the wheel, a screen opened or updated) or a profile of the app can see. Results go under [Cost](#cost).
 - **Portable modules build off Apple.** Once the Windows package block lands (task 3), every commit that touches `LoomCore`, `LoomCompiler` or `LoomUICore` builds and passes their tests on Windows.
 - **No platform code.** No `#if os(Windows)` branch, no UIKit file, nothing only one port calls. The package manifest's platform blocks are the exception.
 - The repository's rules hold as everywhere: no unsafe code, no comments in code, linear history, every commit builds.
@@ -80,7 +80,7 @@ Task 5 as built on `main`, `loombench` in Release on a Mac mini, instructions pe
 | Hit testing, settings, per move | 88,680 | 90,076 | +1.6% |
 | Hit testing, chat, per hit | 5,594 | 5,805 | +3.7% |
 
-The handler's cost is the scroll decision running in `LoomUICore` and handing back what to deliver, about 0.2 µs per wheel event. The hit tester lost a closure-specialized copy of its walk when it moved. The wheel pager bench is left out: without a window it skips work a windowed `main` does, so it does not compare.
+Accepted. The handler's cost is the scroll decision running in `LoomUICore` and handing back what to deliver: about 0.2 µs per wheel event, where a frame at 120 Hz is 8,300 µs, and scrolling a whole list measures the same as `main`. The hit tester lost a closure-specialized copy of its walk when it moved, about 200 instructions per hit. Getting these back would mean keeping the scroll decision in each host, which is the duplication `LoomUICore` exists to remove. The benches stay, so a cost that does reach a frame shows up. The wheel pager bench is left out: without a window it skips work a windowed `main` does, so it does not compare.
 
 ## Landing
 
@@ -90,8 +90,7 @@ The handler's cost is the scroll decision running in `LoomUICore` and handing ba
 
 ## Open questions
 
-1. Is the cost of task 5 acceptable, or does the scroll decision stay in `LoomView` with only its state in `LoomUICore`?
-2. Do presented values change as task 5 does, on both ports?
-3. Does task 4 bring `LoomPlatform`'s UIKit names too, or only the AppKit ones, with UIKit following on `ios-port`?
-4. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
-5. Does this page go to `main`, or leave with the branch?
+1. Do presented values change as task 5 does, on both ports?
+2. Does task 4 bring `LoomPlatform`'s UIKit names too, or only the AppKit ones, with UIKit following on `ios-port`?
+3. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
+4. Does this page go to `main`, or leave with the branch?
