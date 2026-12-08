@@ -97,6 +97,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     var missing: Set<String> = []
     var nextEmitter = 0
     var declaredMusic = ""
+    var heldScope: String?
 
     init(view: LoomView, engine: LoomAudioEngine = .shared) {
         self.view = view
@@ -123,6 +124,9 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     deinit {
         stopFrames?()
         watchdog?.cancel()
+        if let scope = heldScope {
+            DispatchQueue.main.async { LoomAudioLibrary.release(scope: scope) }
+        }
     }
 
     public func detach(_ view: LoomView) {
@@ -131,6 +135,20 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         watchdog?.cancel()
         watchdog = nil
         session.close()
+        releaseScope()
+    }
+
+    func holdScope(_ scope: String) {
+        guard heldScope != scope else { return }
+        releaseScope()
+        heldScope = scope
+        LoomAudioLibrary.hold(scope: scope)
+    }
+
+    func releaseScope() {
+        guard let scope = heldScope else { return }
+        heldScope = nil
+        LoomAudioLibrary.release(scope: scope)
     }
 
     public var renderOrder: Int { 1000 }
@@ -387,6 +405,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
                 return smallHostPayloadOnly ? completion(nil) : done(nil)
             }
             if smallHostPayloadOnly && data.count > LoomAudioLibrary.syncBuildBytes { return completion(nil) }
+            holdScope(source.audioAssetScope)
             LoomAudioLibrary.load(scope: source.audioAssetScope, name: name, data: data, limits: LoomAudioLibrary.limits(for: trust), completion: done)
             return
         }
@@ -485,7 +504,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             guard let first = args.first, case let .list(items) = first else { return }
             for item in items.prefix(32) {
                 guard let n = item.asString else { continue }
-                resolve(n) { clip in clip?.prepare() }
+                resolve(n) { _ in }
             }
         default:
             break

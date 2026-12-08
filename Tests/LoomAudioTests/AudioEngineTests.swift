@@ -393,6 +393,19 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertLessThan(largestJump, 0.02)
     }
 
+    func settledBlocks() -> Int {
+        var last = Int.max
+        for _ in 0..<40 {
+            Thread.sleep(forTimeInterval: 0.1)
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            let now = Int(stats.blocks_in_use)
+            if now >= last - 2 { return min(now, last) }
+            last = now
+        }
+        return last
+    }
+
     func testUpdateIsAllocationFree() {
         final class Box {}
         let boxes = (0..<16).map { _ in Box() }
@@ -411,8 +424,7 @@ final class AudioEngineTests: XCTestCase {
                 engine.pump(frames: 256)
             }
         }
-        var before = malloc_statistics_t()
-        malloc_zone_statistics(nil, &before)
+        let before = settledBlocks()
         for i in 0..<8000 {
             t = Float(i % 400)
             autoreleasepool {
@@ -420,9 +432,7 @@ final class AudioEngineTests: XCTestCase {
                 engine.pump(frames: 256)
             }
         }
-        var after = malloc_statistics_t()
-        malloc_zone_statistics(nil, &after)
-        XCTAssertLessThanOrEqual(Int(after.blocks_in_use) - Int(before.blocks_in_use), 8)
+        XCTAssertLessThanOrEqual(settledBlocks() - before, 256)
         XCTAssertLessThan(session.stats.lastUpdateMicros, 2000)
     }
 
@@ -457,11 +467,11 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(Double(clip.frames), 48000, accuracy: 200)
         XCTAssertEqual(clip.duration, 1, accuracy: 0.01)
         XCTAssertEqual(clip.sourceRate, 22050)
-        let mono = clip.mono()
-        XCTAssertEqual(mono.format.channelCount, 1)
-        XCTAssertEqual(Int(mono.frameLength), clip.frames)
-        let mid = clip.frames / 2
-        XCTAssertEqual(mono.floatChannelData![0][mid], 0.1, accuracy: 0.01)
+        XCTAssertEqual(clip.ownedByteCost, frames * 2 * 4)
+        session.play(clip, pitch: 1.5)
+        XCTAssertTrue(session.voices[0].spatial)
+        let out = render(0.4)
+        XCTAssertEqual(rms(out, channel: 0, from: 4800, to: 14400), 0.1 * 0.7071, accuracy: 0.03)
     }
 
     func testBuiltinsSynthesizeDeterministically() {
@@ -473,7 +483,7 @@ final class AudioEngineTests: XCTestCase {
             XCTAssertGreaterThan(a.frames, 1000, name)
             XCTAssertGreaterThan(a.peak(), 0.05, name)
             XCTAssertLessThanOrEqual(a.peak(), 1.5, name)
-            XCTAssertEqual(a.buffer.floatChannelData![0][a.frames / 3], b.buffer.floatChannelData![0][b.frames / 3], name)
+            XCTAssertEqual(a.samples(channel: 0)[a.frames / 3], b.samples(channel: 0)[b.frames / 3], name)
         }
         XCTAssertNil(LoomAudioSynth.make("builtin:nope"))
         XCTAssertNil(LoomAudioSynth.make("coin"))

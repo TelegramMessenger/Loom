@@ -3,137 +3,108 @@ import LoomAudioPayload
 import LoomCore
 
 public final class LoomAudioClip {
-    public let name: String
-    public let channels: Int
-    public let frames: Int
-    public let sourceRate: Int
-    public var duration: Double { Double(frames) / LoomAudioEngine.sampleRate }
-    let buffer: AVAudioPCMBuffer
-    private var stereoBuffer: AVAudioPCMBuffer?
-    private var monoBuffer: AVAudioPCMBuffer?
-
-    public var byteCost: Int {
-        frames * 4 * (channels + (stereoBuffer != nil && channels == 1 ? 2 : 0) + (monoBuffer != nil && channels == 2 ? 1 : 0))
+    enum Storage {
+        case floats([Float])
+        case pcm(LoomAudioPCM)
     }
 
-    init(name: String, buffer: AVAudioPCMBuffer, sourceRate: Int) {
+    public let name: String
+    public let channels: Int
+    public let sourceFrames: Int
+    public let sourceRate: Int
+    let storage: Storage
+
+    public var frames: Int { Int((Double(sourceFrames) * LoomAudioEngine.sampleRate / Double(sourceRate)).rounded()) }
+    public var duration: Double { Double(sourceFrames) / Double(sourceRate) }
+
+    public var byteCost: Int {
+        switch storage {
+        case let .floats(samples): return samples.count * 4
+        case let .pcm(pcm): return pcm.byteCount
+        }
+    }
+
+    public var ownedByteCost: Int {
+        if case let .floats(samples) = storage { return samples.count * 4 }
+        return 0
+    }
+
+    public var referencedByteCost: Int { byteCost - ownedByteCost }
+
+    init(name: String, samples: [Float], channels: Int, sourceRate: Int) {
         self.name = name
-        self.buffer = buffer
-        self.channels = Int(buffer.format.channelCount)
-        self.frames = Int(buffer.frameLength)
+        self.channels = channels
+        self.sourceFrames = samples.count / channels
         self.sourceRate = sourceRate
+        self.storage = .floats(samples)
+    }
+
+    init(name: String, pcm: LoomAudioPCM) {
+        self.name = name
+        self.channels = pcm.channels
+        self.sourceFrames = pcm.frames
+        self.sourceRate = pcm.sampleRate
+        self.storage = .pcm(pcm)
     }
 
     public convenience init(name: String, payload: LoomAudioPayload) throws {
-        guard let buffer = LoomAudioClip.engineBuffer(payload) else { throw LoomAudioPayloadError.badFormat }
-        self.init(name: name, buffer: buffer, sourceRate: payload.sampleRate)
+        let (sampleCount, overflow) = payload.frames.multipliedReportingOverflow(by: payload.channels)
+        guard (1...2).contains(payload.channels), payload.frames > 0, payload.frames <= Int(AVAudioFrameCount.max), payload.sampleRate > 0,
+              !overflow, payload.samples.count == sampleCount,
+              Double(payload.frames) * LoomAudioEngine.sampleRate / Double(payload.sampleRate) <= Double(AVAudioFrameCount.max - 4096) else {
+            throw LoomAudioPayloadError.badFormat
+        }
+        self.init(name: name, samples: payload.samples, channels: payload.channels, sourceRate: payload.sampleRate)
     }
 
     public convenience init(name: String, data: Data, limits: LoomAudioLimits) throws {
-        try self.init(name: name, payload: LoomAudioPayload.decode(data, limits: limits))
+        let pcm = try LoomAudioPayload.pcm(data, limits: limits)
+        guard (1...2).contains(pcm.channels) else { throw LoomAudioPayloadError.badFormat }
+        self.init(name: name, pcm: pcm)
     }
 
     public static func mono(name: String, samples: [Float]) -> LoomAudioClip {
-        let buffer = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.monoFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count)))!
-        buffer.frameLength = AVAudioFrameCount(max(1, samples.count))
-        let out = buffer.floatChannelData![0]
-        out[0] = 0
-        samples.withUnsafeBufferPointer { src in
-            for i in 0..<src.count { out[i] = src[i] }
-        }
-        return LoomAudioClip(name: name, buffer: buffer, sourceRate: Int(LoomAudioEngine.sampleRate))
+        LoomAudioClip(name: name, samples: samples.isEmpty ? [0] : samples, channels: 1, sourceRate: Int(LoomAudioEngine.sampleRate))
     }
 
     public static func stereo(name: String, left: [Float], right: [Float]) -> LoomAudioClip {
-        let count = max(1, min(left.count, right.count))
-        let buffer = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.stereoFormat, frameCapacity: AVAudioFrameCount(count))!
-        buffer.frameLength = AVAudioFrameCount(count)
-        let l = buffer.floatChannelData![0], r = buffer.floatChannelData![1]
-        l[0] = 0
-        r[0] = 0
-        for i in 0..<min(left.count, right.count) {
-            l[i] = left[i]
-            r[i] = right[i]
+        let count = min(left.count, right.count)
+        guard count > 0 else { return LoomAudioClip(name: name, samples: [0, 0], channels: 2, sourceRate: Int(LoomAudioEngine.sampleRate)) }
+        return LoomAudioClip(name: name, samples: Array(left.prefix(count)) + Array(right.prefix(count)), channels: 2, sourceRate: Int(LoomAudioEngine.sampleRate))
+    }
+
+    func read(channel: Int, from frame: Int, count: Int, into output: inout [Float], at offset: Int) {
+        switch storage {
+        case let .floats(samples):
+            guard channel >= 0, channel < channels, frame >= 0, count > 0, frame <= sourceFrames - count,
+                  offset >= 0, offset <= output.count - count else { return }
+            let base = channel * sourceFrames + frame
+            for index in 0..<count { output[offset + index] = samples[base + index] }
+        case let .pcm(pcm):
+            pcm.read(channel: channel, from: frame, count: count, into: &output, at: offset)
         }
-        return LoomAudioClip(name: name, buffer: buffer, sourceRate: Int(LoomAudioEngine.sampleRate))
     }
 
-    func stereo() -> AVAudioPCMBuffer {
-        if channels == 2 { return buffer }
-        if let s = stereoBuffer { return s }
-        let s = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.stereoFormat, frameCapacity: buffer.frameLength)!
-        s.frameLength = buffer.frameLength
-        let src = buffer.floatChannelData![0]
-        let l = s.floatChannelData![0], r = s.floatChannelData![1]
-        for i in 0..<Int(buffer.frameLength) {
-            l[i] = src[i]
-            r[i] = src[i]
-        }
-        stereoBuffer = s
-        return s
-    }
-
-    func mono() -> AVAudioPCMBuffer {
-        if channels == 1 { return buffer }
-        if let m = monoBuffer { return m }
-        let m = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.monoFormat, frameCapacity: buffer.frameLength)!
-        m.frameLength = buffer.frameLength
-        let l = buffer.floatChannelData![0], r = buffer.floatChannelData![1]
-        let out = m.floatChannelData![0]
-        for i in 0..<Int(buffer.frameLength) { out[i] = (l[i] + r[i]) * 0.5 }
-        monoBuffer = m
-        return m
-    }
-
-    public func prepare() {
-        _ = stereo()
-        _ = mono()
+    public func samples(channel: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: sourceFrames)
+        read(channel: channel, from: 0, count: sourceFrames, into: &out, at: 0)
+        return out
     }
 
     public func peak() -> Float {
         var p: Float = 0
+        let step = 4096
+        var scratch = [Float](repeating: 0, count: step)
         for c in 0..<channels {
-            let data = buffer.floatChannelData![c]
-            for i in 0..<frames { p = max(p, abs(data[i])) }
+            var frame = 0
+            while frame < sourceFrames {
+                let n = min(step, sourceFrames - frame)
+                read(channel: c, from: frame, count: n, into: &scratch, at: 0)
+                for i in 0..<n { p = max(p, abs(scratch[i])) }
+                frame += n
+            }
         }
         return p
-    }
-
-    static func engineBuffer(_ payload: LoomAudioPayload) -> AVAudioPCMBuffer? {
-        let (sampleCount, overflow) = payload.frames.multipliedReportingOverflow(by: payload.channels)
-        guard (1...2).contains(payload.channels), payload.frames > 0, payload.frames <= Int(AVAudioFrameCount.max), payload.sampleRate > 0,
-              !overflow, payload.samples.count == sampleCount,
-              let format = AVAudioFormat(standardFormatWithSampleRate: Double(payload.sampleRate), channels: AVAudioChannelCount(payload.channels)),
-              let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(payload.frames)) else { return nil }
-        source.frameLength = AVAudioFrameCount(payload.frames)
-        payload.samples.withUnsafeBufferPointer { samples in
-            for c in 0..<payload.channels {
-                let out = source.floatChannelData![c]
-                let base = c * payload.frames
-                for i in 0..<payload.frames { out[i] = samples[base + i] }
-            }
-        }
-        if Double(payload.sampleRate) == LoomAudioEngine.sampleRate { return source }
-        guard let target = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: AVAudioChannelCount(payload.channels)),
-              let converter = AVAudioConverter(from: format, to: target) else { return nil }
-        converter.sampleRateConverterQuality = AVAudioQuality.high.rawValue
-        let converted = Double(payload.frames) * LoomAudioEngine.sampleRate / Double(payload.sampleRate)
-        guard converted <= Double(AVAudioFrameCount.max - 4096) else { return nil }
-        let capacity = AVAudioFrameCount(converted) + 4096
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
-        var fed = false
-        var error: NSError?
-        let status = converter.convert(to: out, error: &error) { _, state in
-            if fed {
-                state.pointee = .endOfStream
-                return nil
-            }
-            fed = true
-            state.pointee = .haveData
-            return source
-        }
-        guard status != .error, error == nil, out.frameLength > 0 else { return nil }
-        return out
     }
 }
 
@@ -148,8 +119,13 @@ public enum LoomAudioLibrary {
     private static var cache: [Key: LoomAudioClip] = [:]
     private static var order: [Key] = []
     private static var cachedBytes = 0
-    static let maxCachedBytes = 128 << 20
+    private static var referencedBytes = 0
+    private static var scopeHolds: [String: Int] = [:]
+    private static var pressure: DispatchSourceMemoryPressure?
+    static let maxCachedBytes = 24 << 20
+    static let maxReferencedBytes = 128 << 20
     static let syncBuildBytes = 384 << 10
+    static let persistentScopes: Set<String> = ["builtin", "app"]
     private static var pending: [Key: [(LoomAudioClip?) -> Void]] = [:]
     static let buildQueue = DispatchQueue(label: "loom.audio.build", qos: .userInitiated)
 
@@ -188,10 +164,37 @@ public enum LoomAudioLibrary {
 
     public static var cachedByteCount: Int { cachedBytes }
 
+    public static var cachedReferencedByteCount: Int { referencedBytes }
+
+    public static var cachedClipCount: Int { cache.count }
+
     public static func clearCache() {
         cache.removeAll()
         order.removeAll()
         cachedBytes = 0
+        referencedBytes = 0
+    }
+
+    public static func hold(scope: String) {
+        scopeHolds[scope, default: 0] += 1
+    }
+
+    public static func release(scope: String) {
+        guard let n = scopeHolds[scope] else { return }
+        if n > 1 {
+            scopeHolds[scope] = n - 1
+            return
+        }
+        scopeHolds[scope] = nil
+        evict(scope: scope)
+    }
+
+    public static func evict(scope: String) {
+        guard cache.keys.contains(where: { $0.scope == scope }) else { return }
+        order.removeAll { $0.scope == scope }
+        for key in Array(cache.keys) where key.scope == scope {
+            if let removed = cache.removeValue(forKey: key) { forget(removed) }
+        }
     }
 
     static func cached(scope: String, name: String) -> LoomAudioClip? {
@@ -199,30 +202,8 @@ public enum LoomAudioLibrary {
     }
 
     static func load(scope: String, name: String, data: Data, limits: LoomAudioLimits, completion: @escaping (LoomAudioClip?) -> Void) {
-        let key = Key(scope: scope, name: name)
-        if let c = cache[key] {
-            completion(c)
-            return
-        }
-        if data.count <= syncBuildBytes {
-            let clip = try? LoomAudioClip(name: name, data: data, limits: limits)
-            if let clip { store(key, clip) }
-            completion(clip)
-            return
-        }
-        if pending[key] != nil {
-            pending[key]!.append(completion)
-            return
-        }
-        pending[key] = [completion]
-        buildQueue.async {
-            let clip = try? LoomAudioClip(name: name, data: data, limits: limits)
-            DispatchQueue.main.async {
-                if let clip { store(key, clip) }
-                let waiting = pending.removeValue(forKey: key) ?? []
-                for w in waiting { w(clip) }
-            }
-        }
+        build(scope: scope, name: name, make: { try? LoomAudioClip(name: name, data: data, limits: limits) },
+              async: data.count > syncBuildBytes, completion: completion)
     }
 
     static func build(scope: String, name: String, make: @escaping () -> LoomAudioClip?, async: Bool, completion: @escaping (LoomAudioClip?) -> Void) {
@@ -252,15 +233,35 @@ public enum LoomAudioLibrary {
         }
     }
 
+    private static func forget(_ clip: LoomAudioClip) {
+        cachedBytes = max(0, cachedBytes - clip.ownedByteCost)
+        referencedBytes = max(0, referencedBytes - clip.referencedByteCost)
+    }
+
     private static func store(_ key: Key, _ clip: LoomAudioClip) {
-        let cost = clip.byteCost
-        guard cost <= maxCachedBytes else { return }
-        while cachedBytes + cost > maxCachedBytes, !order.isEmpty {
+        guard persistentScopes.contains(key.scope) || scopeHolds[key.scope] != nil else { return }
+        let owned = clip.ownedByteCost, referenced = clip.referencedByteCost
+        guard owned <= maxCachedBytes, referenced <= maxReferencedBytes else { return }
+        watchMemoryPressure()
+        while cachedBytes + owned > maxCachedBytes || referencedBytes + referenced > maxReferencedBytes, !order.isEmpty {
             let old = order.removeFirst()
-            if let removed = cache.removeValue(forKey: old) { cachedBytes = max(0, cachedBytes - removed.byteCost) }
+            if let removed = cache.removeValue(forKey: old) { forget(removed) }
+        }
+        if let replaced = cache[key] {
+            forget(replaced)
+            order.removeAll { $0 == key }
         }
         cache[key] = clip
         order.append(key)
-        cachedBytes += cost
+        cachedBytes += owned
+        referencedBytes += referenced
+    }
+
+    private static func watchMemoryPressure() {
+        guard pressure == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { clearCache() }
+        pressure = source
+        source.resume()
     }
 }

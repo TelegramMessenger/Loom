@@ -40,11 +40,10 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | `LoomTools` | 12 | The live-reload file-event callback context and the developer inspector's Unix socket |
 | `LoomAssetServer`, `LoomTiledImport` | 5 + 5 | zlib inflate and CRC32 over `Data` buffers |
 | `LoomWireBytes` | 4 | Appending integers and word arrays to `Data` (writes only) |
-| `LoomAudio` | 2 | Copying checked sample arrays into `AVAudioPCMBuffer` channels ([below](#parsers-and-helper-processes)) |
 | `LoomCMSVerifierServer` | 2 | Passing signature bytes to the Security framework |
 | `LoomFuzz`, `LoomBenchSupport`, benches | 4 + 5 + 8 | Test and benchmark harnesses |
 
-No unsafe API is used in `LoomCompiler`, `LoomGLTF`, `LoomModelPayload`, `LoomAudioPayload`, `LoomAssetClient`, `LoomAssetWire`, `LoomPayloadTransport`, `LoomServiceSandbox`, `LoomNavigation`, `LoomDeformables`, `LoomCommandLine` or `loomc`.
+No unsafe API is used in `LoomAudio`, `LoomCompiler`, `LoomGLTF`, `LoomModelPayload`, `LoomAudioPayload`, `LoomAssetClient`, `LoomAssetWire`, `LoomPayloadTransport`, `LoomServiceSandbox`, `LoomNavigation`, `LoomDeformables`, `LoomCommandLine` or `loomc`.
 
 ## Document execution
 
@@ -112,7 +111,7 @@ Untrusted values reach these loops only through admission points that check or c
 
 The service refuses to answer unless it runs in an App Sandbox that cannot open the user's home directory (`LoomServiceSandbox.isActive`). Each operation has an input cap and a reply cap, at most two operations parse at a time, and a watchdog exits the helper when an operation overruns its deadline (2 s for values, 10 s for archives). `LoomAssetClient` refuses calls from the main thread, reserves the reply budget before sending, checks the reply's status, shape and size, every file path (at most 200 bytes, components of `A–Z a–z 0–9 - . _` that do not start with `.`, unique ignoring case), the file count (at most 128), per-file caps (128 KiB per source) and the 16 MiB total, and every value limit, and drops the connection after a malformed reply. Compile third-party source in a sandboxed process too (install the compiler through `LoomCompilation.compile`): the compiler is where Tiled JSON is parsed.
 
-`LoomAudioClip(name:payload:)` accepts a payload built in code as well as one from `LoomAudioPayload.decode`: before it copies samples into the engine's buffers it checks 1 or 2 channels, a positive frame count that fits `AVAudioFrameCount`, a positive sample rate, and exactly `channels × frames` samples (the product checked for overflow), and throws `badFormat` otherwise. Clips loaded by name or from data also go through `decode`, which checks the payload's limits and every sample value.
+`LoomAudioClip(name:payload:)` accepts a payload built in code as well as one from `LoomAudioPayload.decode`: before it keeps the samples it checks 1 or 2 channels, a positive frame count that fits `AVAudioFrameCount`, a positive sample rate, and exactly `channels × frames` samples (the product checked for overflow), and throws `badFormat` otherwise. Clips loaded by name or from data go through `LoomAudioPayload.pcm`, which checks the header, the payload's limits and every sample value without copying, and the clip keeps the payload `Data` itself. Voices read it with checked `Data` or `Span` loads and clamp every sample to ±4 (non-finite values become 0), so bytes that change under a mapped file still cannot reach an out-of-range value. The one write into an `AVAudioPCMBuffer` (`LoomAudioBufferWriter.store`) checks the channel, the offset and the count against the buffer's capacity before its loop.
 
 ## What a host still parses in its own process
 
