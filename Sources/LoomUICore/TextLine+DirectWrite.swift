@@ -266,5 +266,20 @@ public struct LoomTextLine {
         }
         ctx.textPosition.x += width
     }
+
+    package func draw(in ctx: LoomGraphicsContext, inks colors: [LoomCGColor]) {
+        for run in 0..<runs.count / 5 {
+            let tag = Int(runs[run * 5 + 4])
+            var color: LoomCGColor?
+            if tag < source.count, let i = source[tag].style.inkIndex, i < colors.count {
+                color = colors[i]
+            } else if tag < inks.count, case let .color(ink) = inks[tag] {
+                color = ink
+            }
+            if let color, color.alpha == 0 { continue }
+            ctx.drawGlyphs(of: native, run: run, start: 0, count: 0, color: color)
+        }
+        ctx.textPosition.x += width
+    }
 }
 #endif

@@ -1,0 +1,134 @@
+import Foundation
+import XCTest
+import LoomGeometry
+@testable import LoomCore
+@testable import LoomUICore
+@testable import LoomUIWindows
+
+private final class Drawn: LoomCoreLayer {
+    var paint: ((LoomGraphicsContext) -> Void)?
+
+    override func draw(in ctx: LoomGraphicsContext) {
+        paint?(ctx)
+    }
+}
+
+final class TextBoxDrawingTests: PixelTestCase {
+    private let white = LoomCoreColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
+    private func drawn(on background: LoomCoreColor? = nil, _ paint: @escaping (LoomGraphicsContext) -> Void) throws -> Image {
+        try render { root in
+            let layer = Drawn()
+            layer.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+            layer.backgroundColor = background
+            layer.paint = paint
+            layer.setNeedsDisplay()
+            root.addSublayer(layer)
+        }
+    }
+
+    private func style(_ ink: LoomTextInk, index: Int? = nil) -> LoomTextStyle {
+        var style = LoomTextStyle(font: LoomDirectWriteFont(name: "Courier New", size: 20)!, ink: ink)
+        style.inkIndex = index
+        return style
+    }
+
+    private func box(_ runs: [LoomTextRun], breaks: [Int], origins: [CGPoint]) -> TextBox {
+        let shaper = LoomTextShaper(runs: runs)
+        let text = runs.map(\.text).joined()
+        var start = 0
+        var lines: [LoomTextLine] = []
+        for end in breaks {
+            lines.append(shaper.line(from: start, count: end - start))
+            start = end
+        }
+        let key = TextKey(text: text, font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: false)
+        let box = TextBox(key: key, width: 200, lines: lines, origins: origins, size: CGSize(width: 200, height: 100))
+        box.string = text as NSString
+        box.lineHeight = 24
+        return box
+    }
+
+    private func count(_ image: Image, _ x: ClosedRange<Int>, _ y: ClosedRange<Int>, _ test: (Int, Int, Int) -> Bool) -> Int {
+        var n = 0
+        for py in y {
+            for px in x where test(image.red(px, py), image.green(px, py), image.blue(px, py)) { n += 1 }
+        }
+        return n
+    }
+
+    private func isRed(_ r: Int, _ g: Int, _ b: Int) -> Bool { r > 200 && g < 60 && b < 60 }
+    private func isGreen(_ r: Int, _ g: Int, _ b: Int) -> Bool { g > 200 && r < 60 && b < 60 }
+    private func isBlue(_ r: Int, _ g: Int, _ b: Int) -> Bool { b > 200 && r < 60 && g < 60 }
+    private func isDark(_ r: Int, _ g: Int, _ b: Int) -> Bool { r < 60 && g < 60 && b < 60 }
+
+    func testEachLineStandsOnItsOwnBaseline() throws {
+        let lines = box([LoomTextRun(text: "HHH HHH", style: style(.context))], breaks: [4, 7], origins: [CGPoint(x: 10, y: 50), CGPoint(x: 10, y: 90)])
+        let image = try drawn { lines.draw(in: $0, color: self.red) }
+        XCTAssertGreaterThan(count(image, 10...46, 38...49, isRed), 30)
+        XCTAssertGreaterThan(count(image, 10...46, 78...89, isRed), 30)
+        XCTAssertEqual(count(image, 0...199, 52...74, isRed), 0)
+        XCTAssertEqual(count(image, 0...199, 92...199, isRed), 0)
+        XCTAssertEqual(count(image, 50...199, 0...199, isRed), 0)
+    }
+
+    private func inked() -> TextBox {
+        box([LoomTextRun(text: "HHH", style: style(.color(green), index: 0)),
+             LoomTextRun(text: " HHH", style: style(.context)),
+             LoomTextRun(text: " HHH", style: style(.none))], breaks: [11], origins: [CGPoint(x: 10, y: 50)])
+    }
+
+    func testRunsTakeTheirInkTheFillOrBlack() throws {
+        let box = inked()
+        let image = try drawn(on: white) { box.draw(in: $0, color: self.red) }
+        XCTAssertGreaterThan(count(image, 10...46, 38...49, isGreen), 30)
+        XCTAssertGreaterThan(count(image, 58...94, 38...49, isRed), 30)
+        XCTAssertGreaterThan(count(image, 106...142, 38...49, isDark), 30)
+        XCTAssertEqual(count(image, 10...46, 38...49, isRed), 0)
+    }
+
+    func testARecolouredBoxTakesItsInkColoursAndTheFillForTheRest() throws {
+        let box = inked()
+        box.inkColors = [blue]
+        let image = try drawn(on: white) { box.draw(in: $0, color: self.red) }
+        XCTAssertGreaterThan(count(image, 10...46, 38...49, isBlue), 30)
+        XCTAssertEqual(count(image, 10...46, 38...49, isGreen), 0)
+        XCTAssertGreaterThan(count(image, 58...94, 38...49, isRed), 30)
+        XCTAssertGreaterThan(count(image, 106...142, 38...49, isRed), 30)
+        XCTAssertEqual(count(image, 106...142, 38...49, isDark), 0)
+    }
+
+    func testAClearInkDrawsNothing() throws {
+        let box = inked()
+        box.inkColors = [LoomCoreColor(srgbRed: 0, green: 0, blue: 1, alpha: 0)]
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(count(image, 10...46, 30...55) { r, g, b in r + g + b > 60 }, 0)
+        XCTAssertGreaterThan(count(image, 58...94, 38...49, isRed), 30)
+    }
+
+    private func spoiled() -> TextBox {
+        let box = box([LoomTextRun(text: "HHH HHH", style: style(.context))], breaks: [7], origins: [CGPoint(x: 10, y: 50)])
+        box.spoilers = [NSRange(location: 4, length: 3)]
+        return box
+    }
+
+    func testASpoilerHidesItsGlyphsShowsThemOrShowsOnlyThem() throws {
+        for (mode, first, second) in [(TextBox.SpoilerMode.hidden, true, false), (.shown, true, true), (.only, false, true)] {
+            let box = spoiled()
+            let image = try drawn { box.draw(in: $0, color: self.red, spoiler: mode) }
+            XCTAssertEqual(count(image, 10...46, 38...49, isRed) > 30, first, "\(mode)")
+            XCTAssertEqual(count(image, 58...94, 38...49, isRed) > 30, second, "\(mode)")
+            XCTAssertEqual(count(image, 58...94, 30...55) { r, _, _ in r > 30 } == 0, !second, "\(mode)")
+        }
+    }
+
+    func testQuotesDrawUnderTheGlyphsAndStrikesOverThem() throws {
+        let box = box([LoomTextRun(text: "HHH", style: style(.context))], breaks: [3], origins: [CGPoint(x: 10, y: 50)])
+        box.quotes = [TextQuote(frame: CGRect(x: 0, y: 30, width: 60, height: 30), color: green)]
+        box.legacyStrikes = [LoomLegacyStrike(range: NSRange(location: 0, length: 3), cap: 12, ink: nil, color: blue)]
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(image.name(1, 45), "G")
+        XCTAssertGreaterThan(count(image, 10...46, 38...42, isRed), 10)
+        XCTAssertEqual(image.row(44, "B"), 10...46)
+    }
+}
