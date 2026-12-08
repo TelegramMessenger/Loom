@@ -547,6 +547,11 @@ public struct Document: Hashable {
     public var sources: [Source]
     public var meta: LoomRecord
     public var vectors: [LoomVector]
+    private var symbolSlot = LoomDebugSymbolSlot()
+    public var symbols: LoomDebugSymbols? {
+        get { symbolSlot.symbols }
+        set { symbolSlot.symbols = newValue }
+    }
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
         self.vectors = vectors

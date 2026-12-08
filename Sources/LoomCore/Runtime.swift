@@ -1140,6 +1140,7 @@ public final class LoomRuntime {
         hostEnvironment = HostEnvironment(inner: environment, pure: resolved.pure)
         if sourcesStarted { startSources() }
     }
+    public var profiler: LoomProfiler?
     private var storedStats = Stats()
     private var storedLiveElements = 0
     public private(set) var stats: Stats {
@@ -1922,12 +1923,13 @@ public final class LoomRuntime {
 
     private let maximumElements: Int
 
-    public convenience init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements) {
-        self.init(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, sharesStaticStyles: true, maximumElements: maximumElements)
+    public convenience init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil) {
+        self.init(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, sharesStaticStyles: true, maximumElements: maximumElements, profiler: profiler)
     }
 
-    init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool, maximumElements: Int = LoomRuntimeLimits.elements) {
+    init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil) {
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
+        self.profiler = profiler
         self.sharesStaticStyles = sharesStaticStyles
         self.document = document
         self.libraries = libraries
@@ -2972,6 +2974,7 @@ public final class LoomRuntime {
     }
 
     private func eval(_ e: Int32, _ locals: ValueBuffer) -> Value {
+        if let profiler { return profiledEval(e, locals, profiler) }
         stats.evaluations += 1
         if trust < .app {
             if exceeded != nil || (running && !actionCanProceed()) { return .null }
@@ -6455,5 +6458,49 @@ final class HostEnvironment: LoomEnvironment {
     func host(_ index: Int32, _ args: [Value]) -> Value {
         guard index >= 0, Int(index) < pure.count, let body = pure[Int(index)] else { return .null }
         return body(args)
+    }
+}
+
+extension LoomRuntime {
+    private func profiledEval(_ e: Int32, _ locals: ValueBuffer, _ profiler: LoomProfiler) -> Value {
+        stats.evaluations += 1
+        let i = Int(e)
+        guard i >= 0 && i < exprs.count else { return .null }
+        let failed = exceeded
+        if trust < .app {
+            if exceeded != nil || (running && !actionCanProceed()) { return .null }
+            if !running && work - frameWorkStart > LoomRuntimeLimits.frameWork {
+                exceeded = "frame instruction limit"
+                profiler.record(LoomRuntimeFault(message: "frame instruction limit", frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+                return .null
+            }
+        }
+        let probe = profiler.probe
+        probe.prepare(exprs.count)
+        let before = work
+        var spent = 0
+        var stack = VMValues()
+        swap(&stack, &vmStack)
+        stack.probe = probe
+        probe.beginEvaluation(e)
+        let value = VM.eval(exprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: exprs, work: &spent,
+                            allowance: trust < .app ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps, stack: &stack)
+        let pending = probe.endEvaluation()
+        stack.probe = nil
+        swap(&stack, &vmStack)
+        work += spent
+        if let pending {
+            profiler.record(profiler.trace(pending.fault, frames: pending.frames, arguments: pending.arguments, document: document, redactor: redactor()))
+        }
+        if trust < .app && running {
+            if work - before > VM.stepLimit { lastActionError = "expression instruction limit" }
+            guard actionCanProceed() else {
+                if failed == nil, pending == nil, let message = exceeded ?? lastActionError {
+                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+                }
+                return .null
+            }
+        }
+        return value
     }
 }

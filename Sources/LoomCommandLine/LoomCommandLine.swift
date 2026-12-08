@@ -291,6 +291,10 @@ public struct LoomCommandLine {
             }
             print("\(args[1]): \(doc.nodes.count) nodes, \(doc.exprs.count) exprs, \(doc.actions.count) actions, \(data.count) bytes")
             exit(0)
+        } catch let error as CompileError {
+            let excerpt = error.file == nil ? (try? String(contentsOfFile: args[1], encoding: .utf8)).flatMap { error.excerpt(in: $0) } : nil
+            FileHandle.standardError.write("\(args[1]):\(error)\n\(excerpt.map { $0 + "\n" } ?? "")".data(using: .utf8)!)
+            exit(1)
         } catch {
             FileHandle.standardError.write("\(args[1]):\(error)\n".data(using: .utf8)!)
             exit(1)

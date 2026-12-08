@@ -1004,7 +1004,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         textSystem.measureNativeControl = context.makeNativeControl != nil ? context.measureNativeControl : nil
         retired.cancelPendingAwaits()
         if let document { LoomVectorRender.carryPreparation(from: retired.document.vectors, to: document.vectors) }
-        runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: state, lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements)
+        runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: state, lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler)
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         retired.replacement = runtime
@@ -1086,7 +1086,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         self.images = images
         self.models = models
         storedTrust = trust
-        let initialRuntime = LoomRuntime(document: document, environment: environment, initialState: initialState, lazy: native?.virtualizesLists ?? true, libraries: native?.libraries ?? .standard, trust: trust, maximumElements: native?.maximumElements ?? LoomRuntimeLimits.elements)
+        let initialRuntime = LoomRuntime(document: document, environment: environment, initialState: initialState, lazy: native?.virtualizesLists ?? true, libraries: native?.libraries ?? .standard, trust: trust, maximumElements: native?.maximumElements ?? LoomRuntimeLimits.elements, profiler: native?.profiler)
         storedRuntime = initialRuntime
         self.hitTestDepthContainerID = document.meta["hitTestDepthContainer"]?.asString
         self.textInteractionOccluderID = document.meta["textInteractionOccluder"]?.asString

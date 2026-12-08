@@ -627,7 +627,10 @@ public enum VM {
         let code = expr.exec.isEmpty ? expr.code : expr.exec
         while pc >= 0 && pc < code.count {
             steps += 1
-            if steps > stepLimit || stack.count - bottom > stackLimit { return .null }
+            if steps > stepLimit || stack.count - bottom > stackLimit {
+                stack.probe?.fault(steps > stepLimit ? .instructionLimit : .stackLimit, stack)
+                return .null
+            }
             switch code[pc] {
             case let .push(v):
                 stack.append(v)
@@ -707,12 +710,14 @@ public enum VM {
                 let n = min(Int(argc), stack.count - bottom)
                 let tail = pc == code.count - 1
                 guard (tail ? depth / tailDepthUnit < tailDepthLimit : depth % tailDepthUnit < callDepthLimit), f >= 0, Int(f) < program.count else {
+                    stack.probe?.fault(.callDepth, stack, callee: f, base: stack.count - n, count: n)
                     stack.removeLast(n)
                     stack.append(.null)
                     break
                 }
                 let callee = program[Int(f)]
                 let base = stack.count - n
+                stack.probe?.enter(f, base: base, count: n)
                 let r: Value
                 if case let .frame(s)? = callee.code.first {
                     let size = Swift.max(n, Int(s))
@@ -721,6 +726,7 @@ public enum VM {
                 } else {
                     r = run(callee, slots, VMLocals(frame: base, size: n), env, program, depth + (tail ? tailDepthUnit : 1), &steps, &stack)
                 }
+                stack.probe?.leave()
                 stack.trim(to: base)
                 steps += 1 + cost(r)
                 if steps > stepLimit { return .null }
@@ -729,10 +735,14 @@ public enum VM {
                 let initial = op == .reduce ? (pop(&stack, bottom)) : .null
                 let source = pop(&stack, bottom)
                 guard depth % tailDepthUnit < callDepthLimit, f >= 0, Int(f) < program.count else {
+                    stack.probe?.fault(.callDepth, stack, callee: f)
                     stack.append(.null)
                     break
                 }
-                guard let r = each(op, source, initial, program[Int(f)], Int(frameBase), slots, locals, env, program, depth, &steps, &stack) else { return .null }
+                stack.probe?.enter(f, base: -1, count: 0)
+                let r = each(op, source, initial, program[Int(f)], Int(frameBase), slots, locals, env, program, depth, &steps, &stack)
+                stack.probe?.leave()
+                guard let r else { return .null }
                 stack.append(r)
             case let .frame(size):
                 let count = locals.count

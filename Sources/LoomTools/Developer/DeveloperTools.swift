@@ -232,16 +232,19 @@ public final class LoomDeveloperTools {
     func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
                  warnings: ((CompileError) -> Void)? = nil) throws -> Document {
         let text = try source ?? String(contentsOf: file, encoding: .utf8)
-        return try LoomCompiler.compile(text, prelude: prelude.get(), libraries: registry ?? self.registry, trust: trust,
-                                        resources: LoomSVG.fileResolver(base: file.deletingLastPathComponent()),
-                                        modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()),
-                                        theme: themeVocabulary, warnings: warnings, localizationReferences: localizationReferences)
+        let document = try LoomCompiler.compile(text, prelude: prelude.get(), libraries: registry ?? self.registry, trust: trust,
+                                                resources: LoomSVG.fileResolver(base: file.deletingLastPathComponent()),
+                                                modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()),
+                                                theme: themeVocabulary, warnings: warnings, localizationReferences: localizationReferences)
+        let folder = file.deletingLastPathComponent()
+        document.symbols?.assignRootFile(file.lastPathComponent, directories: [folder.path, folder.resolvingSymlinksInPath().path])
+        return document
     }
 
     func makeSession(_ document: Document, scenario: LoomScenario, registry: LoomLibraries? = nil,
-                     diagnostics: LoomDiagnostics? = nil, recordCalls: Bool = true) throws -> LoomDeveloperSession {
+                     diagnostics: LoomDiagnostics? = nil, recordCalls: Bool = true, profiler: LoomProfiler? = nil) throws -> LoomDeveloperSession {
         return try LoomDeveloperSession(document, context: context(for: scenario), registry: registry ?? self.registry, scenario: scenario,
-                                        diagnostics: diagnostics, recordCalls: recordCalls, trust: trust)
+                                        diagnostics: diagnostics, recordCalls: recordCalls, trust: trust, profiler: profiler)
     }
 
     func context(for scenario: LoomScenario) -> LoomUIContext {
@@ -305,10 +308,12 @@ final class LoomDeveloperSession {
     private(set) var events: [LoomMockSession.Call] = []
 
     init(_ document: Document, context: LoomUIContext, registry: LoomLibraries, scenario: LoomScenario,
-         diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil) throws {
+         diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil,
+         profiler: LoomProfiler? = nil) throws {
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         var context = context
+        context.profiler = profiler
         let baseLocalize = context.localize
         context.localize = { scenario.strings[$0]?.asString ?? baseLocalize($0) }
         try scenario.validate(document: document, registry: registry)

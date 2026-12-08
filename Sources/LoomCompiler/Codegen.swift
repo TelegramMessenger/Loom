@@ -111,7 +111,8 @@ public enum LoomCompiler {
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.lintsTheme = warnings != nil
         gen.themeVocabulary = theme
-        let document = try gen.run()
+        var document = try gen.run()
+        document.symbols = gen.recorder.symbols
         if trust < .app {
             guard document.sources.count <= LoomRuntimeLimits.sourceSubscriptions else {
                 throw CompileError(message: "too many source subscriptions", line: 1, column: 1)
@@ -128,6 +129,20 @@ public enum LoomCompiler {
 
     public static func compileToData(_ source: String) throws -> [UInt8] {
         [UInt8](try compile(source).encoded())
+    }
+}
+
+final class SymbolRecorder {
+    let symbols = LoomDebugSymbols()
+    var function: String?
+    var call: Int32 = -1
+    var callSites: [Int] = []
+
+    func enter(_ name: String, site: LoomSourceSite) -> Int32 {
+        let outer = call
+        symbols.calls.append(LoomSymbol(name: name, kind: .component, site: site, parent: outer))
+        call = Int32(symbols.calls.count - 1)
+        return outer
     }
 }
 
@@ -211,7 +226,6 @@ struct Codegen {
     var slots: [String: Int32] = [:]
     var expansionDepth = 0
     var sourceMap: [Int32: Int]?
-    var callSites: [Int] = []
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
     var functions: [String] = []
@@ -252,6 +266,35 @@ struct Codegen {
     var themeVocabulary: LoomThemeVocabulary?
     var lintsTheme = false
     var lintedTheme: Set<ThemeLintSite> = []
+    var recorder = SymbolRecorder()
+
+    func site(_ l: Location, module: Int) -> LoomSourceSite {
+        let file: String?
+        if module != 0, let source = modules?.sources[module] {
+            file = source
+        } else if l.offset >= LoomCompiler.preludeBase {
+            file = "prelude"
+        } else {
+            file = sourceID
+        }
+        return LoomSourceSite(file: file, line: l.line, column: l.column)
+    }
+
+    static func displayName(_ name: String) -> String {
+        guard name.hasPrefix("@"), let dot = name.firstIndex(of: ".") else { return name }
+        return String(name[name.index(after: dot)...])
+    }
+
+    func noteFunction(_ name: String, _ index: Int32, _ l: Location) {
+        recorder.function = name
+        recorder.symbols.exprs[index] = LoomSymbol(name: Codegen.displayName(name), kind: .function, site: site(l, module: modules?.origins[name] ?? 0))
+    }
+
+    mutating func noteLambda(_ ref: Int32, _ what: String, _ l: Location, module: Int) {
+        guard recorder.symbols.exprs[ref] == nil else { return }
+        let owner = recorder.function.map(Codegen.displayName) ?? "view"
+        recorder.symbols.exprs[ref] = LoomSymbol(name: "\(what) in \(owner)", kind: .lambda, site: site(l, module: module))
+    }
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
         let library = String(name.prefix { $0 != "." })
@@ -310,6 +353,7 @@ struct Codegen {
                 exprIndex.removeAll(keepingCapacity: true)
                 userFunctions.removeAll(keepingCapacity: true)
                 foldable.removeAll(keepingCapacity: true)
+                recorder.symbols.exprs.removeAll(keepingCapacity: true)
                 try compileFunctions()
             }
         }
@@ -407,6 +451,7 @@ struct Codegen {
         for f in pureFunctions where file.functionTypes[f.name]?.isHigherOrder != true {
             guard let slot = userFunctions[f.name] else { continue }
             let index = Int(slot.index)
+            noteFunction(f.name, slot.index, f.loc)
             exprs[index] = Expr(code: try functionCode(f))
             if exprs[index].code.count > 4096 {
                 inlineEnabled = false
@@ -414,6 +459,7 @@ struct Codegen {
                 exprs[index] = Expr(code: try functionCode(f))
             }
         }
+        recorder.function = nil
     }
 
     mutating func functionCode(_ f: (name: String, params: [String], body: ExprAST, loc: Location)) throws -> [Instr] {
@@ -507,11 +553,14 @@ struct Codegen {
         if params.indices.contains(itemIndex) { inner.localTypes[params[itemIndex]] = element }
         if params.indices.contains(itemIndex + 1) { inner.localTypes[params[itemIndex + 1]] = .named("int") }
         inner.localCount = base + Int32(op.frame)
-        return .each(op, try exprRef(body, inner), UInt8(base))
+        let ref = try exprRef(body, inner)
+        noteLambda(ref, "\(op) lambda", l, module: scope.module)
+        return .each(op, ref, UInt8(base))
     }
 
     mutating func add(_ n: Node) -> Int32 {
         nodes.append(n)
+        if recorder.call >= 0 { recorder.symbols.nodeCalls[Int32(nodes.count - 1)] = recorder.call }
         return Int32(nodes.count - 1)
     }
 
@@ -715,7 +764,7 @@ struct Codegen {
             return [node]
         case let .call(name, args, children, trailing, modifiers, loc):
             let site: Int? = if sourceMap != nil {
-                loc.offset < LoomCompiler.preludeBase ? loc.offset : callSites.last
+                loc.offset < LoomCompiler.preludeBase ? loc.offset : recorder.callSites.last
             } else {
                 nil
             }
@@ -725,10 +774,12 @@ struct Codegen {
                 if Codegen.opaqueScreens.contains(name), (fromPrelude || preludeComponents.contains(linked)), clearBackground {
                     throw error("\(name) paints .background over the whole view, so a document with meta background = \"clear\" hides what is under it. Use a bare ZStack or VStack with .fillWidth().fillHeight()", loc)
                 }
-                if let site = site { callSites.append(site) }
+                if let site = site { recorder.callSites.append(site) }
+                let outerCall = recorder.enter(Codegen.displayName(linked), site: self.site(loc, module: scope.module))
+                defer { recorder.call = outerCall }
                 let out = try expand(comp, args: args, children: children, modifiers: modifiers, scope: scope, loc: loc, module: modules?.origins[linked] ?? 0)
                 if let site = site {
-                    callSites.removeLast()
+                    recorder.callSites.removeLast()
                     for o in out where sourceMap?[o] == nil { sourceMap?[o] = site }
                 }
                 return out
@@ -903,6 +954,7 @@ struct Codegen {
             try checkSecretText(kind, props, loc)
             try checkScrollInsets(kind, props, loc)
             var index = add(Node(kind: kind, props: dedupe(props), children: childIdx))
+            recorder.symbols.nodeSites[index] = self.site(loc, module: scope.module)
             if let site = site { sourceMap?[index] = site }
             if lintsUnscrolledLists, kind == .list {
                 let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
@@ -2267,6 +2319,7 @@ struct Codegen {
         try emit(args[3], frame, &branch)
         branch[jump] = .jump(Int32(branch.count))
         exprs.append(Expr(code: branch))
+        noteLambda(Int32(exprs.count - 1), "match", loc, module: scope.module)
         code.append(.each(.map, Int32(exprs.count - 1), UInt8(scope.localCount)))
         code.append(.push(.int(0)))
         code.append(.index)

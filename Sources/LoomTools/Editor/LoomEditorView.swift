@@ -121,6 +121,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     let journalView = NSTextView()
     private let journalEmpty = EmptyHintView(icon: "text.alignleft", title: "No runtime trace yet", subtitle: "State changes, actions, and journal.print() entries appear here.")
     let profileView = NSTextView()
+    private var liveProfiler: LoomProfiler?
+    private var lastProfileJSON: Data?
+    private lazy var recordButton = makeSmallButton("Record live", #selector(recordProfileAction))
     private let bytecodeView = NSTextView()
     let pluginBottomContainer = NSView()
     private let breakpointPopup = NSPopUpButton()
@@ -628,7 +631,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let journalScroll = diagnosticScroll(journalView)
         let journalHost = overlayEmptyHost(content: journalScroll, empty: journalEmpty)
 
-        let profileBar = NSStackView(views: [makeSmallButton("Measure preview", #selector(profileAction)), NSView()])
+        let profileBar = NSStackView(views: [makeSmallButton("Measure preview", #selector(profileAction)), recordButton,
+                                             makeSmallButton("Export JSON…", #selector(exportProfileAction)), NSView()])
         profileBar.orientation = .horizontal
         profileBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         let profilePanel = NSStackView(views: [profileBar, diagnosticScroll(profileView)])
@@ -2179,10 +2183,39 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                                                         name: selectedScenarioName, libraries: LoomHostProfile.current.libraries())
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            profileView.string = report.summary + "\n\n" + String(decoding: try encoder.encode(report), as: UTF8.self)
+            let json = try encoder.encode(report)
+            lastProfileJSON = json
+            profileView.string = report.summary(top: 40) + "\n\n" + String(decoding: json, as: UTF8.self)
         } catch {
             profileView.string = String(describing: error)
         }
+    }
+
+    @objc private func recordProfileAction() {
+        guard let view = preview else { return }
+        if let profiler = liveProfiler {
+            liveProfiler = nil
+            view.runtime.profiler = nil
+            recordButton.title = "Record live"
+            let report = profiler.report(view.runtime.document, label: "live")
+            let faults = profiler.faults.map(\.description)
+            lastProfileJSON = try? JSONEncoder().encode(LoomLiveProfile(report: report, faults: profiler.faults))
+            profileView.string = ([report.text(top: 40)] + (faults.isEmpty ? [] : ["", "runtime errors:"] + faults)).joined(separator: "\n")
+            return
+        }
+        let profiler = LoomProfiler()
+        profiler.onFault = { [weak self] fault in
+            self?.journal.diagnostics.record("error", fault.message, value: .string(fault.description))
+        }
+        liveProfiler = profiler
+        view.runtime.profiler = profiler
+        recordButton.title = "Stop recording"
+        profileView.string = "Recording evaluation of the live preview. Interact with it, then press Stop recording. Runtime errors go to the journal with their Loom stack."
+    }
+
+    @objc private func exportProfileAction() {
+        guard let json = lastProfileJSON else { return }
+        export(json, name: "profile.json")
     }
 
     @objc private func exportBytecodeAction() {
