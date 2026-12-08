@@ -69,10 +69,10 @@ struct GlyphMaterial3D: Hashable {
         Array(s.utf8.filter { $0 >= 32 && $0 < 127 }.prefix(maxGlyphs))
     }
 
-    init(_ record: LoomRecord?) {
+    init(_ record: LoomRecord?, codes: GlyphCodes3D = .ascii) {
         let name = record?["alphabet"]?.asString ?? "stone"
         let preset = Self.alphabets[name]
-        var glyphs = preset.map { Self.printable($0.glyphs) } ?? Self.printable(name)
+        var glyphs = preset.map { Self.printable($0.glyphs) } ?? codes.codes(name)
         if glyphs.isEmpty || !glyphs.contains(where: { $0 != 32 }) { glyphs = Self.printable(Self.alphabets["stone"]!.glyphs) }
         self.glyphs = glyphs
         let scale = Scene3DModel.float(record?["scale"], 1).clamped(0.05...20)
@@ -106,7 +106,7 @@ struct GlyphMaterial3D: Hashable {
                     #endif
                     continue
                 }
-                variants.append(Variant(key: Self.materialKey(name), glyph: GlyphMaterial3D(LoomRecord(fields))))
+                variants.append(Variant(key: Self.materialKey(name), glyph: GlyphMaterial3D(LoomRecord(fields), codes: codes)))
             }
         }
     }
@@ -115,14 +115,14 @@ struct GlyphMaterial3D: Hashable {
         variants.first { $0.key == key }?.glyph
     }
 
-    init(water record: LoomRecord?) {
+    init(water record: LoomRecord?, codes: GlyphCodes3D = .ascii) {
         self.init(record.map { r -> LoomRecord in
             var fields: [String: Value] = [:]
             for key in r.keys { fields[key] = r[key] }
             if fields["alphabet"] == nil { fields["alphabet"] = .string("-") }
             if fields["ink"] == nil { fields["ink"] = .double(1) }
             return LoomRecord(fields)
-        } ?? LoomRecord(["alphabet": .string("-"), "ink": .double(1)]))
+        } ?? LoomRecord(["alphabet": .string("-"), "ink": .double(1)]), codes: codes)
         water = true
         cell = SIMD2<Float>(0.18, 0.22) * Scene3DModel.float(record?["scale"], 1).clamped(0.05...20)
         sparse = 0
@@ -164,15 +164,102 @@ struct LiveGlyphs3D: Hashable {
     var gpu: F4 { F4(rate, motion, wind, enabled ? 1 : 0) }
 }
 
+final class GlyphCodes3D {
+    static let ascii = GlyphCodes3D(extended: false)
+    static let firstExtended = 128
+    let extended: Bool
+    private(set) var scalars: [UInt32] = []
+    private var assigned: [UInt32: UInt8] = [:]
+    private(set) var dropped = 0
+
+    init(extended: Bool = true) {
+        self.extended = extended
+    }
+
+    func codes(_ s: String, limit: Int = GlyphMaterial3D.maxGlyphs) -> [UInt8] {
+        var out: [UInt8] = []
+        var scanned = 0
+        for scalar in s.unicodeScalars {
+            scanned += 1
+            if out.count >= limit || scanned > LoomGlyphScalars.maxScanned { break }
+            let v = scalar.value
+            if LoomGlyphScalars.isASCII(v) {
+                out.append(UInt8(v))
+                continue
+            }
+            guard extended, LoomGlyphScalars.allowed(v) else { continue }
+            if let code = assigned[v] {
+                out.append(code)
+                continue
+            }
+            guard scalars.count < LoomGlyphScalars.maxPerScene else {
+                dropped += 1
+                #if DEBUG
+                if dropped == 1 { print("Loom3D: a scene draws at most \(LoomGlyphScalars.maxPerScene) distinct non-ASCII glyphs; U+\(String(v, radix: 16, uppercase: true)) and later ones are left out") }
+                #endif
+                continue
+            }
+            let code = UInt8(Self.firstExtended + scalars.count)
+            assigned[v] = code
+            scalars.append(v)
+            out.append(code)
+        }
+        return out
+    }
+}
+
 final class GlyphAtlas3D {
     static let slot = SIMD2<Int>(40, 64)
     static let first: UInt8 = 33
     static let count = 94
     static let weights = 3
+    static let ascii: [UInt32] = (0..<UInt32(count)).map { UInt32(first) + $0 }
     let texture: MTLTexture
     let sampler: MTLSamplerState
+    let scalars: [UInt32]
 
-    init?(device: MTLDevice) {
+    static func bytes(glyphs: Int) -> Int {
+        let w = slot.x, h = slot.y
+        var total = 0, lw = w, lh = h
+        while true {
+            total += lw * lh
+            if lw == 1 && lh == 1 { break }
+            lw = max(1, lw / 2)
+            lh = max(1, lh / 2)
+        }
+        return total * glyphs * weights
+    }
+
+    static func font(size: CGFloat, weight: Int) -> CTFont {
+        if #available(macOS 10.15, *) {
+            let w: NSFont.Weight = weight == 0 ? .medium : (weight == 1 ? .bold : .heavy)
+            return NSFont.monospacedSystemFont(ofSize: size, weight: w) as CTFont
+        }
+        return CTFontCreateWithName((weight == 0 ? "Menlo-Regular" : "Menlo-Bold") as CFString, size, nil)
+    }
+
+    static func face(for scalar: UInt32, base: CTFont) -> (CTFont, CGGlyph)? {
+        guard let unicode = UnicodeScalar(scalar) else { return nil }
+        let units = Array(String(Character(unicode)).utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: units.count)
+        if CTFontGetGlyphsForCharacters(base, units, &glyphs, units.count), glyphs[0] != 0 { return (base, glyphs[0]) }
+        let text = String(Character(unicode)) as CFString
+        let fallback = CTFontCreateForString(base, text, CFRange(location: 0, length: CFStringGetLength(text)))
+        if CTFontGetSymbolicTraits(fallback).contains(.traitColorGlyphs) { return nil }
+        let name = CTFontCopyPostScriptName(fallback) as String
+        if name.contains("Emoji") || name == "LastResort" { return nil }
+        if CTFontGetGlyphsForCharacters(fallback, units, &glyphs, units.count), glyphs[0] != 0 { return (fallback, glyphs[0]) }
+        return nil
+    }
+
+    convenience init?(device: MTLDevice) {
+        self.init(device: device, scalars: Self.ascii)
+    }
+
+    init?(device: MTLDevice, scalars: [UInt32]) {
+        guard !scalars.isEmpty, scalars.count <= Self.count + LoomGlyphScalars.maxPerScene else { return nil }
+        self.scalars = scalars
+        let glyphCount = scalars.count
         let w = Self.slot.x, h = Self.slot.y
         let levels = Int(log2(Double(max(w, h)))) + 1
         let d = MTLTextureDescriptor()
@@ -180,7 +267,7 @@ final class GlyphAtlas3D {
         d.pixelFormat = .r8Unorm
         d.width = w
         d.height = h
-        d.arrayLength = Self.count * Self.weights
+        d.arrayLength = glyphCount * Self.weights
         d.mipmapLevelCount = levels
         d.usage = .shaderRead
         d.storageMode = .managed
@@ -195,14 +282,7 @@ final class GlyphAtlas3D {
         guard let sampler = device.makeSamplerState(descriptor: s) else { return nil }
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        func font(size: CGFloat, weight: Int) -> CTFont {
-            if #available(macOS 10.15, *) {
-                let w: NSFont.Weight = weight == 0 ? .medium : (weight == 1 ? .bold : .heavy)
-                return NSFont.monospacedSystemFont(ofSize: size, weight: w) as CTFont
-            }
-            return CTFontCreateWithName((weight == 0 ? "Menlo-Regular" : "Menlo-Bold") as CFString, size, nil)
-        }
-        let probe = font(size: 10, weight: 0)
+        let probe = Self.font(size: 10, weight: 0)
         var probeGlyph: [CGGlyph] = [0]
         var advances: [CGSize] = [.zero]
         _ = CTFontGetGlyphsForCharacters(probe, Array("M".utf16), &probeGlyph, 1)
@@ -212,20 +292,27 @@ final class GlyphAtlas3D {
         let size = max(1, min(CGFloat(w) * 0.86 / advanceEm, CGFloat(h) * 0.94 / lineEm))
         context.setShouldAntialias(true)
         context.setShouldSmoothFonts(false)
-        let fonts = (0..<Self.weights).map { font(size: size, weight: $0) }
+        let fonts = (0..<Self.weights).map { Self.font(size: size, weight: $0) }
         let baselines = fonts.map { ((CGFloat(h) - CTFontGetAscent($0) - CTFontGetDescent($0)) / 2 + CTFontGetDescent($0)).rounded() }
-        for slice in 0..<(Self.count * Self.weights) {
-            let layer = slice % Self.count
-            let face = fonts[slice / Self.count], baseline = baselines[slice / Self.count]
+        for slice in 0..<(glyphCount * Self.weights) {
+            let layer = slice % glyphCount
+            let base = fonts[slice / glyphCount], baseline = baselines[slice / glyphCount]
             context.setFillColor(gray: 0, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: w, height: h))
             context.setFillColor(gray: 1, alpha: 1)
-            let units = Array(String(UnicodeScalar(Self.first + UInt8(layer))).utf16)
-            var glyph: [CGGlyph] = [0]
-            if CTFontGetGlyphsForCharacters(face, units, &glyph, 1) {
+            if let found = Self.face(for: scalars[layer], base: base) {
+                let face = found.0, glyph = found.1
                 var advance: [CGSize] = [.zero]
-                CTFontGetAdvancesForGlyphs(face, .horizontal, glyph, &advance, 1)
-                CTFontDrawGlyphs(face, glyph, [CGPoint(x: (CGFloat(w) - advance[0].width) / 2, y: baseline)], 1, context)
+                CTFontGetAdvancesForGlyphs(face, .horizontal, [glyph], &advance, 1)
+                let room = CGFloat(w) * 0.96
+                if advance[0].width > room, advance[0].width > 0 {
+                    let shrink = room / advance[0].width
+                    let scaled = CTFontCreateCopyWithAttributes(face, CTFontGetSize(face) * shrink, nil, nil)
+                    CTFontGetAdvancesForGlyphs(scaled, .horizontal, [glyph], &advance, 1)
+                    CTFontDrawGlyphs(scaled, [glyph], [CGPoint(x: (CGFloat(w) - advance[0].width) / 2, y: baseline)], 1, context)
+                } else {
+                    CTFontDrawGlyphs(face, [glyph], [CGPoint(x: (CGFloat(w) - advance[0].width) / 2, y: baseline)], 1, context)
+                }
             }
             guard let image = context.makeImage(), let data = image.dataProvider?.data as Data?, image.bytesPerRow >= w, data.count >= image.bytesPerRow * h else { return nil }
             var pixels = [UInt8](repeating: 0, count: w * h)
@@ -289,7 +376,7 @@ final class GlyphGrass3D {
         }
     }
 
-    init(spec: Value, budget: Int) {
+    init(spec: Value, budget: Int, codes: GlyphCodes3D = .ascii) {
         self.spec = spec
         let r: LoomRecord
         if case let .record(rec) = spec { r = rec } else { r = LoomRecord([:]) }
@@ -305,7 +392,7 @@ final class GlyphGrass3D {
         live = LiveGlyphs3D(r["live"])
         let patches = Scene3DModel.float(r["patches"], 0.35).clamped(0...0.95)
         let seed = UInt32(truncatingIfNeeded: Int(Scene3DModel.float(r["seed"], 1)))
-        var glyphs = GlyphMaterial3D.printable(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
+        var glyphs = codes.codes(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
         if glyphs.isEmpty { glyphs = Array(Self.defaultGlyphs.utf8) }
         var packed = SIMD4<UInt32>(repeating: 0)
         for (k, g) in glyphs.prefix(16).enumerated() { packed[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8) }

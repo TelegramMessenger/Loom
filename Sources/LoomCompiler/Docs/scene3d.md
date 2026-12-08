@@ -79,6 +79,7 @@ Scene3D(camera: .follow("hero", offset: [1, 7, 6], smoothing: 0.15), background:
     `g3d.time()` reads the scene clock (rounded to 0.1 ms; it stops while the scene is paused or hidden, so it is not wall time).
 
 - Leaf cards: a glTF primitive with a `_CARD` attribute (VEC2 corner offsets in model units, four vertices sharing the card's centre position) draws each card facing the camera around its centre (and facing the sun in the shadow pass), skinned like any vertex, so crowns stay full from every angle with few triangles. With `.glyphs(…, cutout:)` each card is one glyph-shaped leaf.
+- `.materialColors(["hood": "#111111", "*": ["color": c, "texture": false, "tint": true]])` gives a Model's glTF materials their own colour by name, `"prefix.*"` or `"*"`, in every look; see [glyphs3d](glyphs3d.md#per-material-colour). Plugins need engine 1.9.0.
 - `.meshes(hide: ["wear.*"], show: ["wear.legs.hakama"])` hides a Model's glTF mesh nodes by name (`prefix.*` matches a prefix; `show` wins over `hide`) in drawing, shadows, picking and bounds, while the skeleton, clips and rig keep running once for the whole model: outfits, hats and props on one character. It works with `.part`.
 
 ### Character animation

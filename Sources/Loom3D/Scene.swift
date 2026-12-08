@@ -142,6 +142,8 @@ public final class Node3D {
     var modelPart: Model3DPart?
 
     var meshFilter: MeshFilter3D?
+    var materialColors: MaterialColors3D?
+    var materialTints: [MaterialTint3D] = []
     var hiddenSubmeshes: Set<ObjectIdentifier> = []
     var visibleBounds: (F3, F3)?
 
@@ -155,6 +157,12 @@ public final class Node3D {
             guard !shown.isEmpty else { return nil }
         }
         return (part.lo, part.hi)
+    }
+
+    func applyMaterialColors() {
+        materialTints.removeAll(keepingCapacity: true)
+        guard let colors = materialColors, let asset = modelAsset else { return }
+        materialTints = asset.materials.map { colors.tint(for: $0.glyphKey) }
     }
 
     func applyMeshFilter() {
@@ -299,6 +307,7 @@ public final class Scene3DModel {
     var viewPlanes: [F4] = []
     static let maxSwayNodes = 2048
     let dust = DustPuffs3D()
+    let glyphCodes = GlyphCodes3D()
     var hasWater = false
     var hasCutout = false
 
@@ -445,6 +454,7 @@ public final class Scene3DModel {
         applyMix(n.mixSpec, to: player)
         resolvePart(n)
         n.applyMeshFilter()
+        n.applyMaterialColors()
     }
 
     private func applyMix(_ value: Value, to player: AnimationPlayer3D) {
@@ -601,7 +611,7 @@ public final class Scene3DModel {
             n.modelAsset = nil
             n.animPlayer = nil
             n.modelName = ""
-            let spec = ParticlesSpec3D(r["particles"])
+            let spec = ParticlesSpec3D(r["particles"], codes: glyphCodes)
             if n.particles != spec { n.particles = spec; batchesDirty = true }
         case "grass":
             n.kind = .grass
@@ -611,7 +621,7 @@ public final class Scene3DModel {
             n.modelName = ""
             let grassSpec = r["grass"] ?? .null
             if n.grass?.spec != grassSpec {
-                n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust))
+                n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust), codes: glyphCodes)
                 batchesDirty = true
             }
         case "light":
@@ -693,7 +703,7 @@ public final class Scene3DModel {
             if case let .record(mr) = m {
                 let kind = mr["case"]?.asString ?? "lambert"
                 n.material = kind == "unlit" ? 0 : (kind == "pbr" ? 2 : (kind == "glyphs" || kind == "water" ? 3 : 1))
-                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr) : (kind == "water" ? GlyphMaterial3D(water: mr) : nil)
+                n.glyph = kind == "glyphs" ? GlyphMaterial3D(mr, codes: glyphCodes) : (kind == "water" ? GlyphMaterial3D(water: mr, codes: glyphCodes) : nil)
                 if let c = mr["_0"] ?? mr["color"] {
                     n.color = Scene3DModel.color(c, n.color)
                     n.hasColorOverride = true
@@ -749,6 +759,11 @@ public final class Scene3DModel {
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
         n.hoverable = r["hoverable"]?.isTruthy ?? true
+        let colors = n.kind == .model ? MaterialColors3D(r["materialColors"]) : nil
+        if colors != n.materialColors {
+            n.materialColors = colors
+            n.applyMaterialColors()
+        }
         let filter = MeshFilter3D(r["meshes"])
         if filter != n.meshFilter || (filter != nil && n.hiddenSubmeshes.isEmpty) {
             n.meshFilter = filter
@@ -990,7 +1005,7 @@ public final class Scene3DModel {
                 for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
             }
             if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
-            if n.kind == .particles, n.particles != nil, particleNodes.count < 16 { particleNodes.append(n) }
+            if n.kind == .particles, n.particles != nil, particleNodes.count < ParticlesSpec3D.maxCandidates { particleNodes.append(n) }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material)

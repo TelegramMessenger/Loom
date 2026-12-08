@@ -18,17 +18,64 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
 
 - `.material(.glyphs(color, alphabet: "stone", scale: 1, fill:, ink: 1.35, grain: 0.3, weight: "regular"))` on a `Mesh`, `Model`, `Terrain` or `Voxels` draws the surface as glyphs from a monospaced atlas, one per cell of about 0.105 × 0.15 units times `scale`.
   Each cell takes a glyph by hash; the albedo is `color × grain × mix(fill, ink, glyph)`, so a small continuous `fill` keeps the silhouette and `ink` lifts strokes on dark colours, and the light, shadows and fog shade it like any surface.
-- Alphabets: `"stone"` `# o + :`, `"foliage"` `/ \ Y` (larger cells, some left empty), `"cloth"` `= +` and `"metal"` `= #` (smaller cells), `"soil"` `. , : ' ~`, `"wood"` `= - |`, `"skin"` (sparse dots, brighter fill), or up to 16 ASCII characters of your own; repeat one to weight it, and a space leaves the cell dark.
+- Alphabets: `"stone"` `# o + :`, `"foliage"` `/ \ Y` (larger cells, some left empty), `"cloth"` `= +` and `"metal"` `= #` (smaller cells), `"soil"` `. , : ' ~`, `"wood"` `= - |`, `"skin"` (sparse dots, brighter fill), or up to 16 glyphs of your own (ASCII or the Unicode symbols below); repeat one to weight it, and a space leaves the cell dark.
   `inkFloor: 0…1` keeps strokes at least that share of their own colour in shade and at night (no glow; the fill stays lit normally).
   `weight: "bold"` or `"heavy"` draws thicker strokes that cover more of the surface; the fill between them is lit like the strokes, so it is darker in shade.
 - `alphabets: ["skin": "skin", "hair": "/\\|", "trousers": ["alphabet": "=+", "scale": 0.5]]` picks the alphabet (and optionally `scale`, `fill`, `ink`, `grain`, `weight`) per glTF material of a `Model`, matched by name without case or a Blender `.001` suffix; other materials use `alphabet:`. It works for skinned models and `.part`.
 - A map holds at most 32 materials (more is a compile error), and a scene draws up to 128 distinct glyph materials.
+- The colour of each glTF material comes from `.materialColors([...])` on the `Model` (below), so one model can draw a black hood and a white coat with the same or per-material alphabets:
+
+```loom
+Scene3D(camera: .perspective(fov: 35, position: [0, 2, 5], target: [0, 0.6, 0]), background: "#05070b") {
+    Light(.ambient, intensity: 0.5)
+    Model("dog.glb")
+        .material(.glyphs("#ffffff", alphabet: "cloth", alphabets: ["hood": ["alphabet": "▓▒", "ink": 2], "coat": "skin"]))
+        .materialColors(["hood": "#111111", "coat": "#f4f1ea"])
+}.frame(height: 300)
+```
 - `live: true` (or `["rate": 0.15, "motion": 1, "wind": 1, "light": 0]`) lets cells re-roll their glyph: `rate` times a second at rest (each cell at its own moment, so it sparkles), plus `motion` per unit the node travels or animates, `wind` per gust and `light` as the cell's own lighting changes (a moving sun or moon, cloud shadows, a sweeping shadow edge, dusk and dawn),
   with a short crossfade.
   Every driver is integrated in the shader from the scene clock, so a steady scene never flickers however long it runs. Off by default; only a resting `rate` keeps the clock running. `.water(live:)` re-rolls its marks the same way; `GlyphGrass(live:)` keeps each blade's glyph and lets its height and brightness breathe instead.
 - `cutout: 0…1` drops the pixels whose glyph coverage is below it, in the scene and in the shadow map, so leaves, fences and lace draw and cast shadows as their glyph shapes.
 - Glyphs are fixed to the object: the cell grid is in the node's own coordinates (scaled to world units), on the plane of the surface's dominant axis, upright on walls. A skinned `Model` projects them in its bind pose, so they move with the body.
 - The atlas is sampled with mipmaps and sharpened when magnified, so glyphs stay crisp close up and fade to their average far away. Up to 64 distinct glyph materials a scene; more draw as `.lambert`. Under `.ascii(…)` they shade as `.lambert`.
+
+### Per-material colour
+
+- `.materialColors(["hood": "#111111", "trim": ["color": "#f4f1ea", "texture": false], "*": ["color": "#c08040", "tint": true]])` on a `Model` colours its glTF materials by name (without case or a Blender `.001` suffix), `"prefix.*"` or `"*"`. An exact name wins over the longest prefix, which wins over `"*"`; at most 32 entries.
+- The colour replaces the material's own base colour and keeps the lower of the two alphas. A texture still multiplies it unless `texture: false`; the node's `.color` tint stays off it unless `tint: true`.
+- It applies in the lit, `.glyphs`, `.water` and `.ascii` looks and to `.part` models; shadows keep their shapes. Plugins need engine 1.9.0. A skin is then one record:
+
+```loom
+state skin = "yinyang"
+Scene3D(camera: .perspective(fov: 35, position: [0, 2, 5], target: [0, 0.6, 0]), background: "#202830") {
+    Light(.ambient, intensity: 0.5)
+    Light(.directional, intensity: 0.9, direction: [-0.4, -1, -0.3])
+    Model("dog.glb").materialColors(skin == "yinyang" ? ["hood": "#111111", "coat": "#f4f1ea"] : ["hood": "#c0392b"])
+}.frame(height: 300)
+```
+
+### Unicode glyphs
+
+Glyph strings (`alphabet:`, `alphabets:`, `.water(alphabet:)`, `GlyphGrass(glyphs:)`, `Particles3D(glyphs:)` and `splash:`) take ASCII and these Unicode blocks:
+
+- Latin-1 symbols and letters (`¡`…`ÿ`, such as `° · £ ¥ © ±`), general punctuation (`– — • … ‰ ※ ‼`), currency (`€ ₽ ₹ ₿`), letterlike symbols (`™ № ℃`), arrows (`← ↑ ⇡ ↻`), math operators (`≈ ≠ ∞ √ ∴`);
+- box drawing (`─ │ ┼ ╬ ╭`), block elements (`█ ▓ ▒ ░ ▀ ▄`), geometric shapes (`■ □ ▲ ● ◆ ◦`), miscellaneous symbols (`☀ ☁ ★ ♥ ♣ ♪`), dingbats (`✦ ✿ ❄ ➜`) and braille (`⠁ ⡇ ⣿`, good for dot densities).
+
+```loom
+Scene3D(camera: .perspective(fov: 40, position: [0, 3, 7], target: [0, 1, 0]), background: "#05070b") {
+    Light(.ambient, intensity: 0.4)
+    Light(.directional, intensity: 0.8, direction: [-0.4, -1, -0.3])
+    Particles3D(count: 40, at: [0, 2.5, 0], area: [3, 1, 3], velocity: [0, 0.6, 0], life: 2, size: 0.3, color: "#f7931a", glyphs: "₿$", lit: false)
+    Mesh(.box).size([2, 2, 2]).position([0, 1, 0]).material(.glyphs("#ffd040", alphabet: "█▓▒░", scale: 3))
+    GlyphGrass(area: [8, 8], glyphs: "↑⇡|", colors: ["#4a8a5f"])
+}.frame(height: 320)
+```
+
+- Each string holds at most 16 glyphs. Emoji, emoji variation selectors (`❤️`), joiners and any other character are a compile error that names the code point; a string computed at run time drops them.
+- They are drawn in the system's monospaced font, falling back to another text font for symbols it lacks (never a colour emoji font), centred in the same cell as ASCII and shrunk if wider. A symbol only an emoji font has draws as an empty cell.
+- A scene uses at most 64 distinct non-ASCII glyphs over its life, shared by all its nodes; later new ones are left out. They live in a second atlas holding only those glyphs in three weights (about 10 KB a glyph, at most 0.7 MB a scene), built off the main thread the first time a set appears (a frame or two of empty cells for new glyphs) and cached for the last four sets.
+- In plugins, Unicode glyphs need plugin engine 1.9.0.
 
 ### Water and vignette
 
@@ -50,7 +97,9 @@ Scene3D(camera: .perspective(fov: 35, position: [6, 7, 9], target: [0, 0.5, 0]),
   Each particle spawns in the box `area` around `at` (relative to the node, or to the camera target with `follow: "camera"`, where the box wraps around the target so a field of rain stays put in the world), moves in closed form (velocity, gravity, `wind` times the scene wind and `gust`, `drag`, `wander`) and lives for `life` seconds of each `cycle`.
 - `stretch` draws streaks along the velocity; `spin` turns square cards; `farFade` dims distant particles; `lit: false` keeps them at full colour (fireflies, meteors).
 - `collide: true` ends particles on the ground, the tops of meshes and models and terrain (a 48 × 48 height grid around the camera target), with `splash: ".,'"` or `["glyphs":, "count": 1…3, "size":, "life":]` bursts or a `bounce:` hop; `rings: 0…1` adds raindrop rings to `.water` materials.
-- Budgets: 3000, 8000 or 20000 particles a scene (untrusted, user, app). A visible system keeps the scene clock running.
+- Budgets: 3000, 8000 or 20000 particles a scene and frame (untrusted, user, app), shared by up to 48 systems drawn a frame (one draw call each; collisions add at most 3 splash cards per particle).
+- Up to 256 `Particles3D` nodes a scene are candidates. Each frame the systems that follow the camera come first, then those whose box (grown by the distance their particles can travel) is in view, nearest first; each takes its `count` or what is left of the budget, and systems out of view take none.
+- Apps before plugin engine 1.9.0 drew the first 16 systems only. A visible system keeps the scene clock running.
 - `import weather from "loom:weather"` has presets written in Loom on top of it: `weather.Rain(intensity:)`, `HeavyRain`, `Hail`, `Snow`, `Debris`, `Meteors`, `Fireflies(at:, area:)`, `FallingLeaves`, `Petals` and `Dust`, plus `weather.wetness(i)` and `weather.mist(i)` for the scene. Copy one into your module to make a new effect.
 
 ### Scene weather terms

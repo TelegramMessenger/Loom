@@ -33,6 +33,8 @@ struct ParticlesSpec3D: Equatable {
     var seed: UInt32 = 1
 
     static let maxCount = 20000
+    static let maxSystems = 48
+    static let maxCandidates = 256
 
     static func budget(_ trust: LoomTrust) -> Int {
         switch trust {
@@ -56,7 +58,7 @@ struct ParticlesSpec3D: Equatable {
         return Scene3DModel.vec(v, fallback).clamped(lowerBound: F3(repeating: -limit), upperBound: F3(repeating: limit))
     }
 
-    init(_ value: Value?) {
+    init(_ value: Value?, codes: GlyphCodes3D = .ascii) {
         guard case let .record(r)? = value else { return }
         count = Int(Scene3DModel.float(r["count"], 0).clamped(0...Float(Self.maxCount)))
         followCamera = r["follow"]?.asString == "camera"
@@ -85,19 +87,19 @@ struct ParticlesSpec3D: Equatable {
         } else {
             colorStart = Scene3DModel.color(r["color"], colorStart); colorEnd = colorStart
         }
-        let g = GlyphMaterial3D.printable(r["glyphs"]?.asString ?? "*").filter { $0 > 32 }
+        let g = codes.codes(r["glyphs"]?.asString ?? "*").filter { $0 > 32 }
         glyphs = g.isEmpty ? Array("*".utf8) : g
         spin = Self.range(r["spin"], .zero, -40...40)
         collide = r["collide"]?.isTruthy ?? false
         bounce = Scene3DModel.float(r["bounce"], 0).clamped(0...1)
         if let s = r["splash"] {
             if case let .record(sr) = s {
-                splashGlyphs = GlyphMaterial3D.printable(sr["glyphs"]?.asString ?? ".,'").filter { $0 > 32 }
+                splashGlyphs = codes.codes(sr["glyphs"]?.asString ?? ".,'").filter { $0 > 32 }
                 splashCount = Int(Scene3DModel.float(sr["count"], 1).clamped(1...3))
                 splashSize = Scene3DModel.float(sr["size"], 0.12).clamped(0.01...2)
                 splashLife = Scene3DModel.float(sr["life"], 0.16).clamped(0.02...2)
             } else if let glyphs = s.asString {
-                splashGlyphs = GlyphMaterial3D.printable(glyphs).filter { $0 > 32 }
+                splashGlyphs = codes.codes(glyphs).filter { $0 > 32 }
                 splashCount = 1
             } else if s.isTruthy {
                 splashGlyphs = Array(".,'".utf8)
@@ -112,6 +114,14 @@ struct ParticlesSpec3D: Equatable {
     }
 
     var hasSplashes: Bool { collide && splashCount > 0 }
+
+    func bounds(centre: F3, windVelocity: F3) -> (lo: F3, hi: F3) {
+        if followCamera { return (centre - F3(repeating: 1000), centre + F3(repeating: 1000)) }
+        let speed = max(simd_length(velocityLow), simd_length(velocityHigh)) + simd_length(windVelocity) * wind
+        let reach = min(1000, speed * life.y + 0.5 * simd_length(gravity) * life.y * life.y + wander * life.y + max(size.x, size.y))
+        let half = area * 0.5 + F3(repeating: reach)
+        return (centre - half, centre + half)
+    }
 }
 
 struct ParticlesGPU {
