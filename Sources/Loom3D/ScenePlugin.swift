@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import Metal
 import CoreImage
 import LoomSIMD

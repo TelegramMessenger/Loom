@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 #if DEBUG
 import LoomCore
 #endif

@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 struct LoomGlassPlacementMotion {
     private static let installationKey = "loomGlassMotionInstallation"

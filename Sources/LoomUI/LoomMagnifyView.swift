@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomMagnifyView: NSView {
     public private(set) var magnify: CGFloat = 1

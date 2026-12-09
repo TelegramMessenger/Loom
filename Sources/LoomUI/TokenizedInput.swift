@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public struct LoomInputToken: Equatable {
     public var id: Int64

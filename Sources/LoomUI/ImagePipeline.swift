@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import Accelerate
 
 public final class LoomImagePipeline: LoomImageSource {

@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomImageRequest {
     private var onCancel: (() -> Void)?

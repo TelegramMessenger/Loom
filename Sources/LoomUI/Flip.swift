@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 final class LoomCardFlip {
     static let duration: Double = 0.4

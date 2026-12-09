@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import CoreText
 
 final class LoomRevealMask: CAShapeLayer {

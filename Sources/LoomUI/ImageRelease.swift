@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 enum LoomImageThumbnails {
     static let side = 24

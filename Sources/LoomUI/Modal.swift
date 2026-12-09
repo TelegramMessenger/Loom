@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public protocol LoomMorphLiveLandingSource: AnyObject {
     var morphLandingLayer: CALayer? { get }

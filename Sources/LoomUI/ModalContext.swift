@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public enum LoomModalMorphContext {
     public struct Snapshot {

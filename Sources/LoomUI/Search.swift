@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 public final class LoomSearchView: NSView, NSTextViewDelegate {
     public enum State: Equatable {

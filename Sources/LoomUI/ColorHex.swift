@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 private let loomHexUpperDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
 private let loomHexLowerDigits: [UInt8] = Array("0123456789abcdef".utf8)

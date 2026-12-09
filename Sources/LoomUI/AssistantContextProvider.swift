@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 import ObjectiveC
 
 public enum AssistantContextZone: String, Equatable, Hashable, CaseIterable {

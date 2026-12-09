@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 final class LoomOpeningPress {
     private static var dispatching: LoomOpeningPress?

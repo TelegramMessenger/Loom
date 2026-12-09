@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 enum LoomMainStall {
     static let installed: Bool = {

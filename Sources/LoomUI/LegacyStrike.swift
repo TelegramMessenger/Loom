@@ -1,4 +1,4 @@
-import AppKit
+import LoomPlatform
 
 struct LoomLegacyStrike: Equatable {
     static let key = NSAttributedString.Key("LoomLegacyStrike")
