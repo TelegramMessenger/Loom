@@ -60,17 +60,28 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | On `ports` |
 | 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | On `ports` |
 | 4a | `LoomPlatform` as `ios-port` has it; `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` import it in place of AppKit and name colours, fonts, images and insets through it, wherever `ios-port` has the same line | `ios-port` | On `ports` |
-| 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | Todo, landed by `ios-port`'s author |
+| 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | On `ports` |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
 | 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
+
+### What task 4b took
+
+`ports` took 4b from `ios-port` without its iOS work, in three steps:
+
+- **The split.** Every declaration `ios-port` keeps in a `+AppKit` file moved there with `main`'s text, 60 pairs in `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio`. Conformances to AppKit protocols moved with them, and about 120 private members the other half now reaches became internal.
+- **The hooks.** Where `ios-port`'s shared half calls a hook that its `+AppKit` half implements, and the hook does what `main` wrote in line, the shared half calls the hook too: about 60 of them, from window focus and visibility to haptics, automation keys and display links.
+- **`LoomInputEvent`.** 65 lines that name `NSEvent` in a shared half, where `ios-port`'s same line names `LoomInputEvent`.
+
+Left on `ios-port`, because each brings behaviour the Mac does not have yet or rewrites code `main` has since changed: `LoomView`'s `pointerDown(with:)`, its field helpers (`makeField`, `reshapeField`, `applyFieldAttributes`) and key hooks, the accessibility collection cache and `LoomAccessibilityRole`, `LoomFrameClock`'s fixed and pager rates, the item-list insets in swipe actions, `LoomTokenizedView`'s initializer, the `windowWillChange(to:)` hooks of navigation, sections and pointer lock, `LoomGlass.fill`, the material template helpers, tooltip regions, the colour and font shims in `ColorHex` and `SystemCompat`, the media scroll container's document overrides, the modal container's `configureView(shadow:)`, the audio engine's restart, and `LoomDisplayOptions`, `ScrollGestureArbitration` and `ScrollWindow`. About 20 lines in shared halves still name `NSEvent`; each belongs to one of those.
 
 ## API changes
 
 Each entry names the task, the declaration and what a caller writes instead.
 
 - **Task 4a.** `LoomSearchView.Style.init`'s `font:` is declared as `LoomFont`. On the Mac that is `NSFont`, so callers change nothing; the digester reports it as a type change because it compares spellings.
+- **Task 4b.** None. The members it widened became internal, not public, and `LoomInputEvent` is `NSEvent` on the Mac. The digester's one report, `MTLDevice` gaining `NSObjectProtocol`, comes from the SDK's Metal header, not from Loom.
 
 ## Behaviour changes
 
