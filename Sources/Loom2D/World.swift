@@ -765,7 +765,7 @@ public final class P2World {
     func updatePairs() {
         let n = moveBuffer.count
         guard n > 0 else { return }
-        let workers = n >= 256 ? max(1, def.workers) : 1
+        let workers = n >= 256 ? max(1, min(def.workers, P2WorkerPool.shared.maxWorkers)) : 1
         let blocks = workers
         while pairOut.count < blocks { pairOut.append(P2Buffer<SIMD2<Int32>>(capacity: 64)) }
         let moves = moveBuffer.base
@@ -899,7 +899,7 @@ public final class P2World {
         let count = contacts.count
         collideResults.resizeUninitialized(count)
         let results = collideResults.base
-        let workers = count >= 2048 ? max(1, def.workers) : 1
+        let workers = count >= 2048 ? max(1, min(def.workers, P2WorkerPool.shared.maxWorkers)) : 1
         if workers > 1 {
             let sync = stageSync(1)
             P2WorkerPool.shared.run(workers: workers) { worker in
@@ -1016,7 +1016,7 @@ public final class P2World {
         colorContacts()
         let bundleCount = bundles.count
         let awakeCount = awake.count
-        let workers = bundleCount >= 512 ? max(1, def.workers) : 1
+        let workers = bundleCount >= 512 ? max(1, min(def.workers, P2WorkerPool.shared.maxWorkers)) : 1
         let sync = stageSync(workers > 1 ? p2MaxStages : 0)
         let kernels = P2ContactKernels(st: st, bundles: bundles.base, points: bundlePoints.base)
         let awakeList = awake.base
@@ -1131,7 +1131,7 @@ public final class P2World {
                 results[k] = moved
             }
         }
-        let workers = count >= 1024 ? max(1, def.workers) : 1
+        let workers = count >= 1024 ? max(1, min(def.workers, P2WorkerPool.shared.maxWorkers)) : 1
         if workers > 1 {
             let sync = stageSync(1)
             P2WorkerPool.shared.run(workers: workers) { worker in
@@ -1217,7 +1217,7 @@ public final class P2World {
         sweepResults.resizeUninitialized(count)
         let results = sweepResults.base
         let list = fast.base
-        let workers = count >= 64 ? max(1, def.workers) : 1
+        let workers = count >= 64 ? max(1, min(def.workers, P2WorkerPool.shared.maxWorkers)) : 1
         if workers > 1 {
             let sync = stageSync(1)
             P2WorkerPool.shared.run(workers: workers) { worker in
