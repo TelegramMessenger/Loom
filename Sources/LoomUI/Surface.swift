@@ -316,7 +316,7 @@ extension Renderer {
             return
         }
         emitter.birthRate = 0
-        if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
+        if effectBudget != nil, !emitterGate.take(hostView?.userActions ?? 0) { return }
         let a = CABasicAnimation(keyPath: "birthRate")
         a.fromValue = 1
         a.toValue = 1

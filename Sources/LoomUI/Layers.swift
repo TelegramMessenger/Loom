@@ -606,7 +606,7 @@ final class TextLayer: LoomLayer {
             let next = newValue == nil ? nil : box
             if displayedBox !== next {
                 displayedBox = next
-                (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+                renderer?.hostView?.invalidateRenderedText()
             }
         }
     }
@@ -794,7 +794,7 @@ final class TextLayer: LoomLayer {
         l.setNeedsDisplay()
         if displayedBox !== box {
             displayedBox = box
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+            renderer?.hostView?.invalidateRenderedText()
         }
     }
 
@@ -824,14 +824,14 @@ final class TextLayer: LoomLayer {
         syncOnce = false
         glyphs?.removeFromSuperlayer()
         glyphs = nil
-        if revealed { (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1 }
+        if revealed { renderer?.hostView?.textVisibilityGeneration &+= 1 }
         revealed = false
         removeDust()
         removeEmoji()
         revealing?.removeFromSuperlayer()
         revealing = nil
         displayedBox = nil
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        renderer?.hostView?.invalidateRenderedText()
         box = nil
         cachedInkBox = nil
         cachedInk = nil
@@ -1285,8 +1285,8 @@ final class TextLayer: LoomLayer {
     func reveal() {
         guard let box = box, !box.spoilers.isEmpty, !revealed else { return }
         revealed = true
-        (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        renderer?.hostView?.textVisibilityGeneration &+= 1
+        renderer?.hostView?.invalidateRenderedText()
         let fading = dust
         dust = []
         let overlay = LoomCALayer()
@@ -1615,7 +1615,7 @@ final class ImageLayer: LoomLayer {
     private func applyLoaded(_ image: LoomCGImage?, animated: Bool) {
         let fromThumbnail = fadesFromThumbnail && image != nil
         if image != nil { fadesFromThumbnail = false }
-        if image != nil, let renderer = imageRenderer, renderer.imagesReleased { (renderer.hostView as? LoomView)?.rearmImageRelease() }
+        if image != nil, let renderer = imageRenderer, renderer.imagesReleased { renderer.hostView?.rearmImageRelease() }
         if animated || fromThumbnail, image != nil {
             let fade = LoomCABasicAnimation(keyPath: "contents")
             fade.duration = 0.2

@@ -1399,7 +1399,7 @@ final class Renderer {
     }
 
     func renderScroll(_ scroll: Element, host: LoomCALayer, removed: [Element] = [], asyncText: Bool) {
-        (hostView as? LoomView)?.invalidateRenderedText()
+        hostView?.invalidateRenderedText()
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1495,7 +1495,7 @@ final class Renderer {
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
-        (hostView as? LoomView)?.invalidateRenderedText()
+        hostView?.invalidateRenderedText()
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1589,7 +1589,7 @@ final class Renderer {
         if changed.isEmpty {
             return !element.touched && !hasPendingImagePriorities && liveGlassGroups.isEmpty && mediaDust.count == 0
         }
-        (hostView as? LoomView)?.invalidateRenderedText()
+        hostView?.invalidateRenderedText()
         var outer = false
         for e in changed {
             guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: Dirty.motion), e.children.isEmpty,
@@ -3090,7 +3090,7 @@ final class Renderer {
     }
 
     func recolor() -> LoomRecolorResult {
-        (hostView as? LoomView)?.invalidateRenderedText()
+        hostView?.invalidateRenderedText()
         var result = LoomRecolorResult()
         if deadBindings > 0 && deadBindings * 2 > themeBindings.count { compactBindings() }
         guard !themeBindings.isEmpty else { return result }
