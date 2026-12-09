@@ -24,7 +24,14 @@ public final class LoomAudioEngine {
     private var freeBuses: [AVAudioNodeBus] = []
     private var nextBus: AVAudioNodeBus = 0
     private var serviced: [ObjectIdentifier: () -> Void] = [:]
+    private var renderBaseline: UInt64?
+    private var pendingStarts: [(player: AVAudioPlayerNode, wanted: () -> Bool)] = []
+    private var startPoll: DispatchSourceTimer?
+    private var startPollBegan = 0.0
+    public private(set) var droppedStarts = 0
     static let offlineChunk = 1024
+    static let renderStallSeconds = 0.25
+    static let startWaitSeconds = 2.0
 
     func addService(_ owner: AnyObject, _ service: @escaping () -> Void) {
         guard offline else { return }
@@ -69,6 +76,7 @@ public final class LoomAudioEngine {
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         idleTimer?.cancel()
+        startPoll?.cancel()
         engine.stop()
     }
 
@@ -88,10 +96,53 @@ public final class LoomAudioEngine {
         do {
             try engine.start()
             starts += 1
+            renderBaseline = engine.outputNode.lastRenderTime.flatMap { $0.isHostTimeValid ? $0.hostTime : nil }
             return true
         } catch {
             return false
         }
+    }
+
+    func outputIsRendering() -> Bool {
+        guard engine.isRunning, let time = engine.outputNode.lastRenderTime, time.isHostTimeValid, time.hostTime != renderBaseline else {
+            return false
+        }
+        renderBaseline = nil
+        return AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: time.hostTime) < Self.renderStallSeconds
+    }
+
+    func start(_ player: AVAudioPlayerNode, wanted: @escaping () -> Bool) {
+        if offline || (pendingStarts.isEmpty && outputIsRendering()) {
+            player.play()
+            return
+        }
+        pendingStarts.append((player, wanted))
+        guard startPoll == nil else { return }
+        startPollBegan = CACurrentMediaTime()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(4), repeating: .milliseconds(4))
+        timer.setEventHandler { [weak self] in self?.servicePendingStarts() }
+        startPoll = timer
+        timer.resume()
+    }
+
+    private func servicePendingStarts() {
+        if outputIsRendering() {
+            let starts = pendingStarts
+            endStartPoll()
+            for start in starts where start.player.engine === engine && start.wanted() {
+                start.player.play()
+            }
+        } else if !engine.isRunning || CACurrentMediaTime() - startPollBegan > Self.startWaitSeconds {
+            droppedStarts += pendingStarts.count
+            endStartPoll()
+        }
+    }
+
+    private func endStartPoll() {
+        startPoll?.cancel()
+        startPoll = nil
+        pendingStarts.removeAll()
     }
 
     func noteIdle() {
@@ -207,6 +258,7 @@ final class LoomAudioVoice {
     var appliedVolume: Float = -1
     var appliedPan: Float = -2
     var appliedPoint = SIMD3<Float>(.nan, .nan, .nan)
+    var startRequest = 0
 
     init(spatial: Bool, format: AVAudioFormat, offline: Bool) {
         self.spatial = spatial
@@ -214,6 +266,7 @@ final class LoomAudioVoice {
     }
 
     func halt() {
+        startRequest += 1
         stream.stop()
     }
 }
@@ -271,6 +324,15 @@ public final class LoomAudioSession {
         engine.sessions += 1
         engine.configurationChanged.append { [weak self] in self?.restartAfterReset() }
         engine.addService(self) { [weak self] in self?.serviceStreams() }
+    }
+
+    private func startPlayer(_ v: LoomAudioVoice) {
+        v.startRequest += 1
+        let request = v.startRequest
+        engine.start(v.player) { [weak self, weak v] in
+            guard let self, let v else { return false }
+            return !self.closed && !self.paused && v.active && v.startRequest == request
+        }
     }
 
     private func serviceStreams() {
@@ -492,7 +554,7 @@ public final class LoomAudioSession {
         }
         v.stream.start(clip, loop: loop)
         place(v)
-        if !paused { v.player.play() }
+        if !paused { startPlayer(v) }
         stats.plays += 1
         return true
     }
@@ -708,7 +770,7 @@ public final class LoomAudioSession {
             incoming.player.volume = 0
             musicFade = (now, fade, from, to)
         }
-        if !paused { incoming.player.play() }
+        if !paused { startPlayer(incoming) }
     }
 
     public func stopMusic(fade: Double = 1) {
@@ -774,14 +836,17 @@ public final class LoomAudioSession {
         paused = want
         if want {
             pausedAt = now
-            for v in voices + decks where v.active { v.player.pause() }
+            for v in voices + decks where v.active {
+                v.startRequest += 1
+                v.player.pause()
+            }
         } else {
             let shift = now - pausedAt
             if attached { engine.ensureRunning() }
             for v in voices + decks where v.active {
                 if !v.loop { v.ends += shift }
                 if v.fading { v.fadeStart += shift }
-                v.player.play()
+                startPlayer(v)
             }
             if var fade = musicFade {
                 fade.start += shift
@@ -797,7 +862,7 @@ public final class LoomAudioSession {
         for v in voices where v.active {
             if v.loop, let clip = v.clip {
                 v.stream.start(clip, loop: true)
-                if !paused { v.player.play() }
+                if !paused { startPlayer(v) }
             } else {
                 v.halt()
                 v.active = false
@@ -808,7 +873,7 @@ public final class LoomAudioSession {
             let d = decks[deck]
             d.stream.start(clip, loop: musicLoop)
             d.ends = musicLoop ? .infinity : now + clip.duration
-            if !paused { d.player.play() }
+            if !paused { startPlayer(d) }
         }
     }
 
