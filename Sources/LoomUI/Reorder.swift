@@ -33,12 +33,6 @@ final class LoomLiftView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
 }
 
 final class LoomReorder {

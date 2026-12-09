@@ -22,7 +22,7 @@ public struct LoomMetrics {
     public var evaluations = 0
 }
 
-public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
+public final class LoomView: NSView, LoomRuntimeDelegate {
     private var storedRuntime: LoomRuntime
     public private(set) var runtime: LoomRuntime {
         get { storedRuntime }
@@ -336,9 +336,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     weak var rotateTarget: Element?
     var swipeDeltaX: CGFloat = 0
     var frameClock: LoomFrameClock?
-    private(set) var fields: [ObjectIdentifier: NSTextField] = [:]
-    private var multilineFields: Set<ObjectIdentifier> = []
-    private var pressed: Element?
+    var fields: [ObjectIdentifier: NSTextField] = [:]
+    var multilineFields: Set<ObjectIdentifier> = []
+    var pressed: Element?
     public internal(set) var focused: Element?
     let focusRing: CALayer = {
         let l = CALayer()
@@ -346,16 +346,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         l.isHidden = true
         return l
     }()
-    private var dragging: Element?
-    private var knobGrab: CGPoint?
+    var dragging: Element?
+    var knobGrab: CGPoint?
     private var sliderPending: (id: ObjectIdentifier, fraction: Double)?
-    private var segmentsTracking: Element?
-    private var chartPreviewTracking: Element?
-    private var chartScrubTracking: (element: Element, dragged: Bool)?
-    private var chartLegendPressed: (element: Element, index: Int, soloed: Bool)?
-    private var chartLegendLongPress: DispatchWorkItem?
+    var segmentsTracking: Element?
+    var chartPreviewTracking: Element?
+    var chartScrubTracking: (element: Element, dragged: Bool)?
+    var chartLegendPressed: (element: Element, index: Int, soloed: Bool)?
+    var chartLegendLongPress: DispatchWorkItem?
     private weak var hoveredNativeChart: Element?
-    private var firedOnPress = false
+    var firedOnPress = false
     private weak var hovered: Element?
     private weak var hoverHandler: Element?
     private weak var scrubHover: Element?
@@ -365,7 +365,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { duration, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
-    private final class WindowPointerPress {
+    final class WindowPointerPress {
         weak var window: NSWindow?
         let windowOrigin: CGPoint?
 
@@ -375,9 +375,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    private var windowPointerPress: WindowPointerPress?
-    private var longPress: DispatchWorkItem?
-    private var firedLongPress = false
+    var windowPointerPress: WindowPointerPress?
+    var longPress: DispatchWorkItem?
+    var firedLongPress = false
     public private(set) weak var activeElement: Element?
 
     public var backgroundToken = "background" {
@@ -500,7 +500,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     private var pendingTheme: LoomTheme?
     private var pendingThemeForced = false
     private var themeUpdateScheduled = false
-    private(set) var joinedWindow = false
+    var joinedWindow = false
 
     public func replaceTheme(_ next: LoomTheme) {
         setTheme(next, force: true)
@@ -531,7 +531,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         applyTheme(next, force: force)
     }
 
-    private func refreshAfterReveal(_ refresh: () -> Void) {
+    func refreshAfterReveal(_ refresh: () -> Void) {
         guard pendingTheme != nil, !isHiddenOrHasHiddenAncestor else {
             refresh()
             return
@@ -1208,31 +1208,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    public override var isFlipped: Bool { true }
-
     public override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         if raisedView != nil, subview !== raisedView, !(subview is LoomLiftView), !(subview is LoomGlassHostView) { raiseAboveNatives() }
-    }
-
-    public override func makeBackingLayer() -> CALayer { LoomRootLayer() }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        let s = window?.backingScaleFactor ?? 2
-        let space = LoomRasterSpace.of(window)
-        if s != renderer.scale {
-            renderer.scale = s
-            renderer.space = space
-            layoutEngine.scale = s
-            textSystem.scale = s
-            runtime.root.invalidateSubtreeLayout()
-            renderer.detach(runtime.root)
-            update(force: true)
-        } else if space !== renderer.space {
-            renderer.space = space
-            renderer.respace(runtime.root)
-        }
     }
 
     @_spi(LoomTools) public func setDeveloperRasterScale(_ factor: CGFloat?) {
@@ -1258,82 +1236,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         textSystem.scale = renderer.scale
     }
 
-    private var liveResizing = false
-    private var resizedWidthDuringLiveResize = false
-    public var isLiveResizing: Bool { liveResizing || inLiveResize }
-
-    public override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        liveResizing = true
-        resizedWidthDuringLiveResize = false
-        layoutEngine.visibleResizeOnly = true
-        layoutEngine.resizeMargin = max(250, renderer.createMargin + 50)
-        textSystem.setLiveResizing(true)
-    }
-
-    public override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        endLiveResizeState(relayout: true)
-    }
-
-    private func endLiveResizeState(relayout: Bool) {
-        liveResizing = false
-        layoutEngine.visibleResizeOnly = false
-        textSystem.setLiveResizing(false)
-        let hadDeferred = layoutEngine.takeDeferredResize()
-        if resizedWidthDuringLiveResize {
-            resizedWidthDuringLiveResize = false
-            textSystem.forgetWidths()
-            textSystem.dropSizedBoxes()
-            forgetWarmRanges()
-        }
-        guard relayout else { return }
-        if hadDeferred, committed {
-            update(force: true)
-        } else {
-            if hasTooltips { syncTooltips() }
-            schedulePrefetch()
-        }
-    }
-
-    public override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize != frame.size
-        if isLiveResizing {
-            layoutEngine.visibleResizeOnly = true
-            layoutEngine.resizeMargin = max(250, renderer.createMargin + 50)
-        }
-        if newSize.width != frame.width {
-            if isLiveResizing {
-                if !resizedWidthDuringLiveResize {
-                    resizedWidthDuringLiveResize = true
-                    textSystem.setLiveResizing(true)
-                }
-            } else if !keepsLayoutOnResize {
-                textSystem.forgetWidths()
-                textSystem.dropSizedBoxes()
-                forgetWarmRanges()
-            }
-        }
-        super.setFrameSize(newSize)
-        if changed {
-            if renderer.screenWallpapers.count > 0 {
-                for e in renderer.screenWallpapers.allObjects {
-                    e.dirty.insert(.paint)
-                    var p: Element? = e
-                    while let x = p { x.touched = true; p = x.parent }
-                }
-            }
-            let meta = runtime.document.meta
-            if let slot = meta["widthState"]?.asString {
-                runtime.set(slot, .int(Int(newSize.width)))
-            }
-            if let slot = meta["heightState"]?.asString {
-                runtime.set(slot, .int(Int(newSize.height)))
-            }
-            update(force: !keepsLayoutOnResize || !committed)
-            frameClock?.refresh()
-        }
-    }
+    var liveResizing = false
+    var resizedWidthDuringLiveResize = false
 
     private func invalidateThemedText(_ root: Element, identity: Int) {
         root.forEachDescendant { e in
@@ -1379,20 +1283,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         onEmit?(name, args)
     }
 
-    public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {
-        let center = NotificationCenter.default
-        let name = NSWindow.willCloseNotification
-        center.removeObserver(self, name: name, object: nil)
-        center.addObserver(self, selector: #selector(timerWindowWillClose(_:)), name: name, object: nil)
-    }
-
-    @objc private func timerWindowWillClose(_ notification: Notification) {
-        if let closing = notification.object as? NSWindow, closing === window {
-            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
-            runtime.cancelScheduledActions()
-        }
-    }
-
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
         guard !scheduled else { return }
         scheduled = true
@@ -1412,7 +1302,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     private var shapingInFlight = false
     private var heldUpdate: UpdateResult?
     private var heldPins: [ScrollPin]?
-    private var committed = false
+    var committed = false
     private static let shapingQueue = DispatchQueue(label: "loom.text.shape", qos: .userInitiated)
 
     public var hasPendingUpdate: Bool {
@@ -1534,7 +1424,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     func updateForReorder(animation: Double, curve: LoomCurve?) { update(force: false, animation: animation, curve: curve) }
 
-    private func update(force: Bool, animation reorderAnimation: Double? = nil, curve: LoomCurve? = nil, offMainShaping: Bool = false) {
+    func update(force: Bool, animation reorderAnimation: Double? = nil, curve: LoomCurve? = nil, offMainShaping: Bool = false) {
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         if presentationUpdate != nil {
             presentationUpdate?.renders = true
@@ -2105,7 +1995,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         CATransaction.commit()
     }
 
-    private func retire(_ control: AnyObject?) {
+    func retire(_ control: AnyObject?) {
         guard let control else { return }
         if retiredControls.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.releaseRetiredControls() }
@@ -2352,7 +2242,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return nil
     }
 
-    private func fieldId(_ e: Element) -> String? {
+    func fieldId(_ e: Element) -> String? {
         var x: Element? = e
         while let c = x {
             if !c.style.id.isEmpty { return c.style.id }
@@ -2467,7 +2357,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         layer.add(animation, forKey: "position")
     }
 
-    private func focusTextInput(near e: Element) -> Bool {
+    func focusTextInput(near e: Element) -> Bool {
         func find(_ x: Element, depth: Int) -> Element? {
             if x.kind == .textField || (x.kind.isFieldInput && x.kind != .timePicker && x.kind != .codeField) { return x }
             guard depth > 0 else { return nil }
@@ -2503,41 +2393,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     public func nativeView(for e: Element) -> NSView? { natives[ObjectIdentifier(e)]?.view }
 
     func nativeControl(for e: Element) -> LoomNativeControl? { natives[ObjectIdentifier(e)] }
-
-    public func controlTextDidChange(_ obj: Notification) {
-        guard let f = obj.object as? NSTextField, let (id, _) = fields.first(where: { $0.value === f }), let e = renderer.controls[id] else { return }
-        if !e.style.secretField.isEmpty {
-            performSecretEdit(e, .string(f.stringValue))
-            return
-        }
-        runtime.writeBinding(e, .string(f.stringValue))
-    }
-
-    public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if !multilineFields.isEmpty, let (id, _) = fields.first(where: { $0.value === control }), multilineFields.contains(id),
-           LoomMultilineField.insertsNewline(selector, modifiers: NSApp.currentEvent?.modifierFlags ?? []) {
-            textView.insertNewlineIgnoringFieldEditor(nil)
-            return true
-        }
-        guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
-        let event = ownKeyEvent(NSApp.currentEvent)
-        if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
-           let name = LoomView.fieldKeyName(selector, event: event),
-           handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])],
-                        directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true) {
-            return true
-        }
-        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        if !e.style.secretField.isEmpty {
-            performSecretSubmit(e, (control as? NSTextField)?.stringValue ?? "")
-            return true
-        }
-        if let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
-                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
-        }
-        return true
-    }
 
     func isInteractive(_ e: Element) -> Bool {
         if e.style.disabled && e.style.onTap == nil { return false }
@@ -2735,7 +2590,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         var dragged = false
     }
 
-    private func liftToggle(at p: CGPoint) {
+    func liftToggle(at p: CGPoint) {
         guard let (t, _) = hit(runtime.root, p, { $0.kind == .toggle && !$0.style.disabled }), let l = t.renderObject as? ToggleLayer else { return }
         l.setLifted(true)
         liftedToggle = l
@@ -2743,7 +2598,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         installToggleEscape()
     }
 
-    private func dropToggle() {
+    func dropToggle() {
         liftedToggle?.setDragOffset(0, animated: true)
         liftedToggle?.setLifted(false)
         liftedToggle = nil
@@ -2751,7 +2606,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         removeToggleEscape()
     }
 
-    private func dragToggle(to p: CGPoint) -> Bool {
+    func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
         let dx = p.x - d.start.x
         d.dragged = d.dragged || hypot(dx, p.y - d.start.y) >= 3
@@ -2786,21 +2641,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return true
     }
 
-    private func installToggleEscape() {
-        guard toggleEscape == nil, window != nil else { return }
-        toggleEscape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, event.keyCode == 53, self.cancelToggleDrag() else { return event }
-            return nil
-        }
-    }
-
-    private func removeToggleEscape() {
-        if let m = toggleEscape {
-            NSEvent.removeMonitor(m)
-            toggleEscape = nil
-        }
-    }
-
     private func applyStateBackground(_ e: Element, pressed on: Bool, animated: Bool = true) {
         guard let l = e.renderObject as? CALayer else { return }
         let color = renderer.stateBackground(e, pressed: on, hovered: hovered === e)
@@ -2826,7 +2666,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let e = e { applyStateBackground(e, pressed: pressed === e) }
     }
 
-    private func updateHover(_ p: CGPoint?) {
+    func updateHover(_ p: CGPoint?) {
         if runtime.hoverHandlers { updateHoverHandler(p) }
         if runtime.scrubHandlers { updateScrubHover(p) }
         updateStateHover(p)
@@ -2857,7 +2697,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         renderer.applyStateContent(target)
     }
 
-    private func setPressed(_ e: Element?, _ on: Bool) {
+    func setPressed(_ e: Element?, _ on: Bool) {
         guard let e = e, e.kind != .toggle, e.kind != .slider else { return }
         if (renderer.pressTarget === e) != on {
             renderer.pressTarget = on ? e : nil
@@ -2889,7 +2729,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         CATransaction.commit()
     }
 
-    private func beginGlassPress(_ e: Element, _ p: CGPoint) {
+    func beginGlassPress(_ e: Element, _ p: CGPoint) {
         endGlassPress(animated: false)
         guard !e.style.disabled else { return }
         guard let g = LoomGlassTouch.target(e) else {
@@ -2912,18 +2752,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let e = g.element { pressedGlass[ObjectIdentifier(e)] = nil }
     }
 
-    private func windowPointerHit(_ target: Element, in press: WindowPointerPress) -> (cursor: CGPoint, local: CGPoint)? {
-        guard let pressWindow = press.window, window === pressWindow, !isHiddenOrHasHiddenAncestor,
-              !target.style.disabled, let contentView = pressWindow.contentView else { return nil }
-        let cursor = pressWindow.mouseLocationOutsideOfEventStream
-        let point = convert(cursor, from: nil)
-        guard visibleRect.contains(point) else { return nil }
-        let contentPoint = contentView.superview?.convert(cursor, from: nil) ?? cursor
-        guard contentView.hitTest(contentPoint) === self, let local = pressedHit(target, at: point) else { return nil }
-        return (cursor, local)
-    }
-
-    private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
+    func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
         firedLongPress = false
         guard e.style.onLongPress != nil, !e.style.disabled else { longPress = nil; return }
@@ -2960,10 +2789,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         firedOnPress = false
         setPressed(e, false)
     }
-    private var glassPress: LoomGlassTouch?
+    var glassPress: LoomGlassTouch?
     public var externalGlassPress: ((Element, CATransform3D?, LoomGlassPressMotion) -> Bool)?
     private var pressPoint: CGPoint = .zero
-    private var pointer: CGPoint = .zero
+    var pointer: CGPoint = .zero
 
     static let pressScaleKey = "loom.pressScale"
 
@@ -3023,9 +2852,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     public var copyAttributedText: LoomAttributedTextCopier?
     public var originalTextForCopy: ((Element) -> NSAttributedString?)?
     public var preservesTextSelectionOnPress: ((Element, Element) -> Bool)?
-    private weak var liftedToggle: ToggleLayer?
-    private var toggleDrag: ToggleDrag?
-    private var toggleEscape: Any?
+    weak var liftedToggle: ToggleLayer?
+    var toggleDrag: ToggleDrag?
+    var toggleEscape: Any?
 
     func menuTarget(_ e: Element) -> Element? {
         var p: Element? = e
@@ -3073,16 +2902,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return openMenu(target, event: event)
     }
 
-    public override func rightMouseDown(with event: NSEvent) {
-        releasePointerLock()
-        if !openContextMenu(event, at: convert(event.locationInWindow, from: nil)) {
-            super.rightMouseDown(with: event)
-        }
-    }
-
-    private var pressedLink: (Element, String)?
-    private weak var pressedSpoiler: TextLayer?
-    private var linkCursor = false
+    var pressedLink: (Element, String)?
+    weak var pressedSpoiler: TextLayer?
+    var linkCursor = false
     let textSelection = LoomTextSelection()
     var renderedTextState: LoomRenderedTextState?
     var activeTextSearches = 0
@@ -3133,160 +2955,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         runtime.handle("link", [.string(target)])
     }
 
-    private func resolvedCursor(at p: CGPoint) -> NSCursor? {
-        if let pointerCursor { return pointerCursor(p) }
-        return textCursor(at: p) ?? elementCursor(at: p)
-    }
-
-    private func updateLinkCursor(_ p: CGPoint?) {
-        if let cursor = p.flatMap({ resolvedCursor(at: $0) }) {
-            cursor.set()
-            linkCursor = true
-        } else if linkCursor {
-            NSCursor.arrow.set()
-            linkCursor = false
-        }
-    }
-
-    private var usesTableRowPointerActivation: Bool {
+    var usesTableRowPointerActivation: Bool {
         runtime.document.meta["tableRowPointerActivation"]?.isTruthy == true
-    }
-
-    public override func mouseDown(with event: NSEvent) {
-        windowPointerPress = nil
-        if onKeyboardFocus != nil, window?.firstResponder !== self { window?.makeFirstResponder(self) }
-        let p = convert(event.locationInWindow, from: nil)
-        if let stale = pressed {
-            pressed = nil
-            setPressed(stale, false)
-        }
-        dropToggle()
-        firedOnPress = false
-        if pointerLockState == nil, runtime.lookHandlers {
-            pointerLockMouseDown(event, at: p)
-            if pointerLockState != nil { return }
-        }
-        if event.modifierFlags.contains(.control),
-           hit(runtime.root, p, isInteractive).map({ $0.0.kind == .segments && $0.0.style.overlapping }) != true {
-            if !usesNativeParagraphTextInteraction, !preservesResponderForSelectionOnlyMenu(at: p) { takeFocus(at: p) }
-            if event.clickCount == 1 { openContextMenu(event, at: p) }
-            return
-        }
-        pressBegin(at: p)
-        if event.clickCount != 1, usesTableRowPointerActivation { return }
-        if preservesResponderForSelectionOnlyMenu(at: p, passiveOnly: true) {
-            if let concealed = spoiler(at: p) {
-                clearTextSelection()
-                pressedSpoiler = concealed
-            } else {
-                pressedLink = link(at: p)
-            }
-            return
-        }
-        if revealMouseDown(p) { return }
-        if layerScrollMotion.scrollerMouseDown(at: p) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDown(self, at: p, event: event) }) { return }
-        if lazyFieldMouseDown(event, p) { return }
-        if let s = spoiler(at: p) {
-            clearTextSelection()
-            takeFocus(at: p)
-            pressedSpoiler = s
-            return
-        }
-        let keepsSelection = preservesTextSelectionOnPress != nil && textSelection.hasSelection
-            && hit(runtime.root, p, isInteractive).map { preservesSelection(on: $0.0) } == true
-        let onText = !keepsSelection && selectionMouseDown(event, p)
-        if usesNativeParagraphTextInteraction, !onText, !event.modifierFlags.contains(.shift) {
-            window?.makeFirstResponder(nil)
-        }
-        if let l = link(at: p) {
-            if !usesNativeParagraphTextInteraction { takeFocus(at: p) }
-            pressedLink = l
-            return
-        }
-        if onText || usesNativeParagraphTextInteraction { return }
-        gestureMouseDown(p)
-        reorderMouseDown(p)
-        guard let (e, local) = hit(runtime.root, p, isInteractive) else {
-            if let (target, _) = hit(runtime.root, p, { _ in true }), focusTextInput(near: target) { return }
-            takeFocus(at: p)
-            return
-        }
-        takeFocus(at: p)
-        if e.kind == .slider {
-            if e.style.knob != nil, e.style.lineWidth == nil, !e.style.vertical {
-                if event.clickCount == 2 {
-                    setSlider(e, e.style.origin ?? e.style.minValue)
-                    return
-                }
-                dragging = e
-                scrub(e, "start", nil)
-                slide(e, local)
-                return
-            }
-            dragging = e
-            if e.style.vertical {
-                knobGrab = verticalKnobHit(e, local) ? p : nil
-                return
-            }
-            if e.style.lineWidth != nil { scrub(e, "start", nil) }
-            if e.style.lineWidth == nil {
-                slide(e, local)
-            } else if let l = e.renderObject as? BarLayer, let bar = l.linear, !bar.live {
-                bar.scrub(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale), bounds: l.bounds, scale: l.contentsScale)
-                scrub(e, "move", nil)
-            }
-            return
-        }
-        if e.kind == .segments, let l = e.renderObject as? SegmentsLayer {
-            segmentsTracking = e
-            l.press(at: l.convert(p, from: content))
-            return
-        }
-        if e.kind == .chartPreview, let l = e.renderObject as? ChartPreviewLayer {
-            chartPreviewTracking = e
-            let localPt = l.convert(p, from: content)
-            if let nextRange = l.beginDrag(at: localPt, clickCount: event.clickCount) {
-                applyChartRange(e, nextRange)
-            }
-            return
-        }
-        if e.kind == .chart, let l = e.renderObject as? ChartLayer {
-            chartScrubTracking = (e, false)
-            l.hover(at: l.convert(p, from: content))
-            return
-        }
-        if e.kind == .chartLegend, let l = e.renderObject as? ChartLegendLayer {
-            let localPt = l.convert(p, from: content)
-            if let idx = l.hitChip(at: localPt) {
-                chartLegendLongPress?.cancel()
-                chartLegendPressed = (e, idx, false)
-                let work = DispatchWorkItem { [weak self, weak e] in
-                    guard let self, let e, let pressed = self.chartLegendPressed, pressed.element === e, pressed.index == idx, !pressed.soloed else { return }
-                    self.chartLegendPressed?.soloed = true
-                    if let layer = e.renderObject as? ChartLegendLayer, let ids = layer.solo(index: idx) {
-                        self.applyChartVisible(e, ids)
-                    }
-                }
-                chartLegendLongPress = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
-            }
-            return
-        }
-        pressed = e
-        if usesWindowPointerForPressTarget?(e) == true {
-            windowPointerPress = WindowPointerPress(window: window)
-        }
-        setPressed(e, true)
-        beginGlassPress(e, p)
-        liftToggle(at: p)
-        scheduleLongPress(e, at: p, windowPoint: event.locationInWindow)
-        if e.style.tapOnPress {
-            firedOnPress = true
-            LoomOpeningPress.dispatch(event, from: self) {
-                activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
-            }
-        }
     }
 
     func openingPressDidPresent() {
@@ -3307,220 +2977,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         pressEnd(at: point)
     }
 
-    private func lazyFieldMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
+    func lazyFieldMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
         guard let e = lazyField(at: p), let control = materialize(e) else { return false }
         guard let target = control.view.hitTest(p) else { return true }
         if target.acceptsFirstResponder { window?.makeFirstResponder(target) }
         target.mouseDown(with: event)
         return true
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if LoomOpeningPress.consume(event, from: self) { return }
-        if pressElement != nil { pressedPoint = convert(event.locationInWindow, from: nil) }
-        if selectionMouseDragged(event) {
-            if textSelection.hasSelection { pressedLink = nil }
-            return
-        }
-        let p = convert(event.locationInWindow, from: nil)
-        if layerScroll?.scrollerMouseDragged(at: p) == true { return }
-        if revealMouseDragged(p) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseDragged(self, at: p) }) { return }
-        if let e = dragging, e.style.vertical {
-            if let last = knobGrab {
-                knobGrab = p
-                nudgeVertical(e, by: last.y - p.y)
-            }
-            return
-        }
-        if let e = dragging, let l = e.renderObject as? CALayer {
-            let local = l.convert(CGPoint(x: p.x, y: p.y), from: content)
-            slide(e, local)
-            return
-        }
-        if let e = segmentsTracking {
-            if let l = e.renderObject as? SegmentsLayer { l.drag(to: l.convert(p, from: content)) }
-            return
-        }
-        if let e = chartPreviewTracking {
-            if let l = e.renderObject as? ChartPreviewLayer, let nextRange = l.continueDrag(to: l.convert(p, from: content)) {
-                applyChartRange(e, nextRange, dragging: true)
-            }
-            return
-        }
-        if let tracking = chartScrubTracking {
-            chartScrubTracking?.dragged = true
-            if let l = tracking.element.renderObject as? ChartLayer { l.hover(at: l.convert(p, from: content)) }
-            return
-        }
-        if let legend = chartLegendPressed {
-            if let l = legend.element.renderObject as? ChartLegendLayer, l.hitChip(at: l.convert(p, from: content)) != legend.index {
-                chartLegendLongPress?.cancel()
-                chartLegendLongPress = nil
-            }
-            return
-        }
-        if dragToggle(to: p) { return }
-        if gestureMouseDragged(p) {
-            dropToggle()
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
-            return
-        }
-        if reorderMouseDragged(p) {
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
-            return
-        }
-        glassPress?.update(p, tracking: true, animated: false)
-        if let e = pressed {
-            pointer = p
-            let inside = pressedHit(e, at: p) != nil
-            updateHover(p)
-            setPressed(e, inside)
-        }
-    }
-
-    public override func mouseUp(with event: NSEvent) {
-        if LoomOpeningPress.consume(event, from: self) { return }
-        pressEnd(at: convert(event.locationInWindow, from: nil))
-        if layerScroll?.scrollerMouseUp(at: convert(event.locationInWindow, from: nil)) == true { return }
-        let windowPress = windowPointerPress
-        windowPointerPress = nil
-        endGlassPress(animated: true)
-        if let e = segmentsTracking {
-            segmentsTracking = nil
-            if let l = e.renderObject as? SegmentsLayer, let pick = l.release(at: l.convert(convert(event.locationInWindow, from: nil), from: content)) {
-                pickSegment(e, pick.index, changed: pick.changed)
-            }
-            return
-        }
-        if let e = chartPreviewTracking {
-            chartPreviewTracking = nil
-            (e.renderObject as? ChartPreviewLayer)?.endDrag()
-            return
-        }
-        if let tracking = chartScrubTracking {
-            chartScrubTracking = nil
-            let e = tracking.element
-            if !tracking.dragged, let l = e.renderObject as? ChartLayer {
-                let pt = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                switch l.click(at: pt) {
-                case let .zoom(x, index):
-                    runtime.performChartZoom(e, x: x, index: index)
-                case .zoomOut:
-                    runtime.performChartZoomOut(e)
-                case .internalHandled, .none:
-                    break
-                }
-            }
-            return
-        }
-        if let legend = chartLegendPressed {
-            chartLegendLongPress?.cancel()
-            chartLegendLongPress = nil
-            chartLegendPressed = nil
-            if !legend.soloed, let l = legend.element.renderObject as? ChartLegendLayer {
-                let pt = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                if l.hitChip(at: pt) == legend.index, let ids = l.toggle(index: legend.index) {
-                    applyChartVisible(legend.element, ids)
-                }
-            }
-            return
-        }
-        if let e = dragging, e.style.vertical {
-            let grabbed = knobGrab != nil
-            knobGrab = nil
-            if !grabbed, let l = e.renderObject as? CALayer {
-                let local = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                if l.bounds.contains(local) { clickVertical(e, local) }
-            }
-        } else if let e = dragging, e.style.lineWidth != nil, let l = e.renderObject as? CALayer {
-            let local = l.convert(convert(event.locationInWindow, from: nil), from: content)
-            scrub(e, "end", nil)
-            if let b = l as? BarLayer, let bar = b.linear {
-                let f = bar.fraction(atX: local.x, bounds: b.bounds, scale: b.contentsScale)
-                if bar.scrubbing != nil { bar.scrub(nil, bounds: b.bounds, scale: b.contentsScale) }
-                setSlider(e, e.style.minValue + Double(Float(f)) * (e.style.maxValue - e.style.minValue))
-                scrub(e, "move", nil)
-            } else {
-                slide(e, local)
-            }
-        } else if let e = dragging, e.style.knob != nil, let l = e.renderObject as? CALayer {
-            slide(e, l.convert(convert(event.locationInWindow, from: nil), from: content))
-            scrub(e, "end", nil)
-        }
-        dragging = nil
-        let toggleDragged = toggleDrag?.dragged == true ? liftedToggle : nil
-        dropToggle()
-        if let s = pressedSpoiler {
-            pressedSpoiler = nil
-            if spoiler(at: convert(event.locationInWindow, from: nil)) === s { s.reveal() }
-            return
-        }
-        let selecting = pressed.map { preservesSelection(on: $0) } != true && selectionMouseUp(event)
-        if let (e, target) = pressedLink {
-            pressedLink = nil
-            let p = convert(event.locationInWindow, from: nil)
-            if event.clickCount == 1, !textSelection.hasSelection, let (now, again) = link(at: p), now === e,
-               usesNativeParagraphTextInteraction || again == target { openLink(e, again) }
-            return
-        }
-        if usesNativeParagraphTextInteraction, event.clickCount == 1, !event.modifierFlags.contains(.control),
-           !textSelection.hasSelection, let (element, target) = link(at: convert(event.locationInWindow, from: nil)) {
-            openLink(element, target)
-            return
-        }
-        if selecting { return }
-        if revealMouseUp(convert(event.locationInWindow, from: nil)) { return }
-        if !plugins.isEmpty, plugins.contains(where: { $0.mouseUp(self, at: convert(event.locationInWindow, from: nil)) }) { return }
-        if reorderMouseUp() { return }
-        let release = convert(event.locationInWindow, from: nil)
-        let dragged = gestureMouseUp(release)
-        if !dragged {
-            doubleTapMouseUp(release, clicks: event.clickCount)
-        }
-        longPress?.cancel()
-        longPress = nil
-        guard let e = pressed else { return }
-        pressed = nil
-        let releasesAfterActivation = scalesHostLayerOnPress && e.style.pressScale != 1
-        if !releasesAfterActivation { setPressed(e, false) }
-        defer { if releasesAfterActivation { setPressed(e, false) } }
-        if dragged {
-            firedOnPress = false
-            firedLongPress = false
-            return
-        }
-        if firedLongPress {
-            firedLongPress = false
-            return
-        }
-        let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
-        firedOnPress = false
-        guard activatesOnRelease else { return }
-        if let l = toggleDragged, e.renderObject === l {
-            if l.isOn != (e.style.value != 0) {
-                activate(e, directInput: true)
-                updateNow()
-            }
-            if l.isOn != (e.style.value != 0) { l.move(to: e.style.value != 0, animated: true) }
-            return
-        }
-        let point: CGPoint?
-        if let windowPress {
-            guard !event.modifierFlags.contains(.control),
-                  windowPress.window?.frame.origin == windowPress.windowOrigin else { return }
-            point = windowPointerHit(e, in: windowPress)?.local
-        } else {
-            let release = convert(event.locationInWindow, from: nil)
-            point = pressedHit(e, at: release)
-        }
-        guard let local = point else { return }
-        if e.kind == .pieChart {
-            if let id = (e.renderObject as? PieChartLayer)?.click(at: local), let a = e.style.onChange { runtime.perform(action: a, on: e, arguments: [.string(id)]) }
-            return
-        }
-        activate(e, directInput: true, at: local)
     }
 
     public func rect(of e: Element) -> CGRect {
@@ -3562,7 +3024,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }
 
-    private func scrub(_ e: Element, _ phase: String, _ value: Double?) {
+    func scrub(_ e: Element, _ phase: String, _ value: Double?) {
         guard let a = e.style.onScrub, !e.style.disabled else { return }
         runtime.perform(action: a, on: e, arguments: [.string(phase), value.map { .double($0) } ?? .null])
     }
@@ -3594,7 +3056,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         scrub(e, "hover", v)
     }
 
-    private func slide(_ e: Element, _ local: CGPoint) {
+    func slide(_ e: Element, _ local: CGPoint) {
         if let l = e.renderObject as? BarLayer, let bar = l.linear {
             let f = bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale)
             if e.style.onScrub != nil, dragging === e {
@@ -3622,12 +3084,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         setSlider(e, e.style.minValue + f * (e.style.maxValue - e.style.minValue))
     }
 
-    private func verticalKnobHit(_ e: Element, _ local: CGPoint) -> Bool {
+    func verticalKnobHit(_ e: Element, _ local: CGPoint) -> Bool {
         guard let l = e.renderObject as? BarLayer else { return false }
         return l.knob.frame.contains(local)
     }
 
-    private func nudgeVertical(_ e: Element, by points: CGFloat) {
+    func nudgeVertical(_ e: Element, by points: CGFloat) {
         guard points != 0, let g = (e.renderObject as? BarLayer)?.verticalGeometry(), g.length > 0 else { return }
         let span = e.style.maxValue - e.style.minValue
         guard span > 0 else { return }
@@ -3638,7 +3100,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         setSlider(e, e.style.minValue + f * span)
     }
 
-    private func clickVertical(_ e: Element, _ local: CGPoint) {
+    func clickVertical(_ e: Element, _ local: CGPoint) {
         guard let g = (e.renderObject as? BarLayer)?.verticalGeometry(), g.length > 0 else { return }
         let span = e.style.maxValue - e.style.minValue
         var fromTop = Double((local.y - g.top) / g.length)
@@ -3666,21 +3128,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     func sliderStep(_ e: Element) -> Double {
         e.style.step ?? (e.style.maxValue - e.style.minValue) / 20
-    }
-
-    public override func scrollWheel(with event: NSEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
-        scrollWheel(with: event, at: convert(event.locationInWindow, from: nil))
-    }
-
-    public override func magnify(with event: NSEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if !gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: event.phase, magnification: event.magnification) { super.magnify(with: event) }
-    }
-
-    public override func rotate(with event: NSEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if !gestureRotate(at: convert(event.locationInWindow, from: nil), phase: event.phase, degrees: CGFloat(event.rotation)) { super.rotate(with: event) }
     }
 
     public func scrollWheel(with event: NSEvent, scrolling e: Element) {
@@ -3764,7 +3211,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         TextRasterizer.shared.waitForPending()
     }
 
-    private func forgetWarmRanges() {
+    func forgetWarmRanges() {
         var fresh = WarmState()
         swap(&fresh, &warm)
     }
@@ -3958,7 +3405,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
-    private func schedulePrefetch() {
+    func schedulePrefetch() {
         guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
@@ -4029,7 +3476,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         schedulePrefetch()
     }
 
-    private func hasRowProjection(_ root: Element) -> Bool {
+    func hasRowProjection(_ root: Element) -> Bool {
         root.rendered || root.renderObject != nil || root.children.contains(where: hasRowProjection)
     }
 
@@ -4222,7 +3669,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     static let pinRowLimit = 160
-    private var settleAnchors: [ObjectIdentifier: Element] = [:]
+    var settleAnchors: [ObjectIdentifier: Element] = [:]
 
     func verticalListTop(_ fe: Element) -> (scroll: Element, top: CGFloat)? {
         guard let list = fe.layoutParent, list.kind != .hlist else { return nil }
@@ -4239,7 +3686,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     private var scrollListsCache: (generation: Int, scroll: ObjectIdentifier, lists: [Element])?
 
-    private func lazyLists(in s: Element) -> [Element] {
+    func lazyLists(in s: Element) -> [Element] {
         let generation = runtime.lazyListGeneration
         if let c = scrollListsCache, c.generation == generation, c.scroll == ObjectIdentifier(s) { return c.lists }
         let lists = runtime.lazyForEaches.filter { verticalListTop($0)?.scroll === s }
@@ -4535,7 +3982,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    private func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
+    func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
         traceGlideShift(s, y - s.scrollOffset.y, source: heldPosition != nil ? "held" : "anchor")
         s.scrollOffset.y = y
         s.sticksToBottom = y >= s.maxScrollOffset - 0.5
@@ -5478,47 +4925,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     public var usesWindowPointerForPressTarget: ((Element) -> Bool)?
     public var scalesHostLayerOnPress = false
 
-    public override var acceptsFirstResponder: Bool {
-        guard acceptsFocus else { return false }
-        guard let event = NSApp?.currentEvent, event.type == .leftMouseDown,
-              let window, event.window === window else { return true }
-        let point = convert(event.locationInWindow, from: nil)
-        if pointerDeclinesFocus(at: point) { return false }
-        guard let preservesPointerFocus else { return true }
-        return !preservesPointerFocus(point)
-    }
-
-    private func takeFocus(at point: CGPoint) {
+    func takeFocus(at point: CGPoint) {
         if acceptsFocus, !pointerDeclinesFocus(at: point), preservesPointerFocus?(point) != true {
             window?.makeFirstResponder(self)
         }
     }
 
-    private func pressedHit(_ element: Element, at point: CGPoint) -> CGPoint? {
+    func pressedHit(_ element: Element, at point: CGPoint) -> CGPoint? {
         if requiresTopmostPressTarget?(element) == true {
             guard let (target, local) = hit(runtime.root, point, isInteractive), target === element else { return nil }
             return local
         }
         return hit(runtime.root, point, { $0 === element })?.1
-    }
-
-    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    public func hasControl(at point: CGPoint) -> Bool {
-        guard !isHidden, bounds.contains(point) else { return false }
-        if hit(runtime.root, point, isInteractive) != nil { return true }
-        var native = hitTest(superview.map { convert(point, to: $0) } ?? point)
-        while let view = native, view !== self {
-            if view is NSControl || view is NSText { return true }
-            native = view.superview
-        }
-        return false
-    }
-
-    public override var mouseDownCanMoveWindow: Bool {
-        guard let window else { return super.mouseDownCanMoveWindow }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return hit(runtime.root, point, isInteractive) == nil && super.mouseDownCanMoveWindow
     }
 
     public var onKeyboardFocus: ((Bool) -> Void)?
@@ -5540,114 +4958,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return resigned
     }
 
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { releasePointerLock() }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        noteImageVisibility()
-        if window == nil {
-            runtime.cancelScheduledActions()
-            if runtime.trust < .app { runtime.cancelPendingAwaits() }
-            endLiveResizeState(relayout: false)
-        } else if !inLiveResize, liveResizing || resizedWidthDuringLiveResize || layoutEngine.visibleResizeOnly {
-            endLiveResizeState(relayout: true)
-        }
-        for plugin in plugins { plugin.windowChanged(self) }
-        if window == nil { cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures() }
-        if window == nil { finishAllReveals() }
-        if window == nil { endPaging() }
-        if window == nil { cancelToggleDrag(); removeToggleEscape() }
-        if window == nil { plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false) }
-        observeKeyWindow(window)
-        if window == nil { clearTextSelection(); updateLinkCursor(nil) }
-        if window != nil {
-            joinedWindow = true
-            refreshAfterReveal {
-                renderer.reviveAnimations()
-                frameClock?.reattach()
-                refreshFireTimers()
-            }
-        } else {
-            frameClock?.reattach()
-            refreshInlinePlayback()
-            refreshFireTimers()
-        }
-    }
-
-    public override func viewDidHide() {
-        super.viewDidHide()
-        noteImageVisibility()
-        plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
-        releasePointerLock()
-        frameClock?.refresh()
-        refreshInlinePlayback()
-        refreshFireTimers()
-    }
-
-    public override func viewDidUnhide() {
-        super.viewDidUnhide()
-        noteImageVisibility()
-        refreshAfterReveal {
-            frameClock?.refresh()
-            refreshInlinePlayback()
-            refreshFireTimers()
-        }
-    }
-
     func refreshFireTimers() {
         renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor
     }
 
-    public override func responds(to aSelector: Selector!) -> Bool {
-        if aSelector == #selector(copy(_:)) { return selectedText != nil }
-        return super.responds(to: aSelector)
-    }
-
-    private var trackingArea: NSTrackingArea?
-
-    public override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        guard trackingArea == nil else { return }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(t)
-        trackingArea = t
-    }
-
-    static var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
-
-    public override func mouseMoved(with event: NSEvent) {
-        if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if let stale = pressed, !LoomView.primaryButtonDown() {
-            pressed = nil
-            firedOnPress = false
-            setPressed(stale, false)
-        }
-        let p = convert(event.locationInWindow, from: nil)
-        withPointerHits(at: p) {
-            updateLinkCursor(p)
-            updateHover(p)
-            updateChartHover(p)
-            if !renderer.scrolls.isEmpty { layerScrollMotion.hover(at: p) }
-        }
-        for plugin in plugins { plugin.mouseMoved(self, at: p) }
-    }
-
-    public override func mouseEntered(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        updateHover(p)
-        updateChartHover(p)
-    }
-
-    public override func mouseExited(with event: NSEvent) {
-        updateLinkCursor(nil)
-        updateHover(nil)
-        updateChartHover(nil)
-        layerScroll?.hover(at: nil)
-        for plugin in plugins { plugin.mouseMoved(self, at: nil) }
-    }
+    var trackingArea: NSTrackingArea?
 
     func applyChartRange(_ e: Element, _ range: ClosedRange<Double>, dragging: Bool = false) {
         let chart = ChartSiblings.find(from: e).chart
@@ -5675,7 +4990,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
     }
 
-    private func updateChartHover(_ p: CGPoint?) {
+    func updateChartHover(_ p: CGPoint?) {
         if renderer.pieCharts.count > 0 || hoveredChart != nil {
             let target = p.flatMap { hit(runtime.root, $0) { $0.kind == .pieChart } }
             if let old = hoveredChart, old !== target?.0 { (old.renderObject as? PieChartLayer)?.hover(nil) }

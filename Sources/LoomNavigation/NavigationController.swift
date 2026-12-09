@@ -107,9 +107,6 @@ public final class LoomNavigationStage: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    public override var isFlipped: Bool { true }
-    public override var wantsDefaultClipping: Bool { false }
-
     public func startTrackingSwipe(at time: TimeInterval) {
         lastSwipeTime = time
         swipeVelocity = 0

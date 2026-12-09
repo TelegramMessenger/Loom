@@ -309,33 +309,6 @@ extension LoomView {
         (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
     }
 
-    func observeKeyWindow(_ window: NSWindow?) {
-        for o in textSelection.observers { NotificationCenter.default.removeObserver(o) }
-        textSelection.observers = []
-        guard let window = window else { return }
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                self?.refreshSelectionColor()
-                self?.refreshSpoilerPlayback()
-                self?.syncInactivePause()
-                self?.syncWindowMaterials()
-            })
-        }
-        for (name, object) in [(NSWindow.didBecomeMainNotification, window as AnyObject?), (NSWindow.didResignMainNotification, window as AnyObject?), (NSApplication.didBecomeActiveNotification, nil), (NSApplication.didResignActiveNotification, nil)] {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                self?.syncWindowMaterials()
-            })
-        }
-        if LoomView.nativeEmojiPlayback {
-            textSelection.observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-                self?.refreshInlinePlayback()
-            })
-        }
-        refreshSpoilerPlayback()
-        syncInactivePause()
-        syncWindowMaterials()
-    }
-
     func selectionMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
         let shift = event.modifierFlags.contains(.shift)
         if !shift { clearTextSelection() }
@@ -530,30 +503,10 @@ extension LoomView {
         return box.spoiler(at: CGPoint(x: local.x - o.x, y: local.y - o.y)) ? layer : nil
     }
 
-    func textCursor(at p: CGPoint) -> NSCursor? {
-        if spoiler(at: p) != nil { return .pointingHand }
-        if link(at: p) != nil { return .pointingHand }
-        if lazyField(at: p) != nil { return .iBeam }
-        guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
-        let local = textPoint(e, box, root: p)
-        guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
-        return .iBeam
-    }
-
     public var selectedAttributedText: NSAttributedString? {
         guard textSelection.hasSelection, let e = textSelection.element, let box = textBox(e) else { return nil }
         let r = textSelection.range
         guard r.location + r.length <= box.string.length, r.length > 0 else { return nil }
         return attributedText(in: r, element: e, box: box)
-    }
-
-    @objc func copy(_ sender: Any?) {
-        guard let text = selectedText else { return }
-        if let copier = copyAttributedText, let attributed = selectedAttributedText, copier(attributed) { return }
-        if copyText?(text) == true { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.declareTypes([.string], owner: nil)
-        pb.setString(text, forType: .string)
     }
 }

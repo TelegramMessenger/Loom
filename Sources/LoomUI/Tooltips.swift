@@ -2,11 +2,7 @@ import LoomPlatform
 import QuartzCore
 import LoomCore
 
-extension LoomView: NSViewToolTipOwner {
-    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        tooltipTexts[tag] ?? ""
-    }
-
+extension LoomView {
     public var tooltipRegions: [(rect: CGRect, text: String)] {
         zip(tooltipRects, tooltipTags).map { ($0, tooltipTexts[$1] ?? "") }
     }

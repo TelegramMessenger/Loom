@@ -88,11 +88,11 @@ public final class LoomCodeFieldView: NSView {
     var onSubmit: ((String) -> Void)?
 
     private(set) var digits: [Int?] = []
-    private(set) var focusedCell: Int?
+    var focusedCell: Int?
     private(set) var locked = false
-    private var cells: [CALayer] = []
+    var cells: [CALayer] = []
     private var texts: [LoomTimeTextLayer?] = []
-    private var axCells: [LoomCodeCellElement] = []
+    var axCells: [LoomCodeCellElement] = []
 
     init(style: Style, digitName: String) {
         self.style = style
@@ -106,14 +106,10 @@ public final class LoomCodeFieldView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override var isFlipped: Bool { true }
-    public override var acceptsFirstResponder: Bool { true }
-    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
     public var code: String { digits.compactMap { $0 }.map(String.init).joined() }
     var isComplete: Bool { !digits.isEmpty && digits.allSatisfy { $0 != nil } }
     private var isFocused: Bool { window?.firstResponder === self }
-    private var firstEmpty: Int? { digits.firstIndex { $0 == nil } }
+    var firstEmpty: Int? { digits.firstIndex { $0 == nil } }
     private var scale: CGFloat { window?.backingScaleFactor ?? layer?.contentsScale ?? 2 }
 
     func configure(count: Int, locked: Bool, code: String, animated: Bool) {
@@ -164,7 +160,7 @@ public final class LoomCodeFieldView: NSView {
         restyle()
     }
 
-    private func restyle() {
+    func restyle() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let focused = isFocused && !locked ? focusedCell : nil
@@ -194,12 +190,7 @@ public final class LoomCodeFieldView: NSView {
         return CGRect(x: ((LoomCodeFieldView.cell - size.width) / 2).rounded(), y: 7, width: size.width, height: size.height)
     }
 
-    public override func layout() {
-        super.layout()
-        layoutCells()
-    }
-
-    private func layoutCells() {
+    func layoutCells() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, cell) in cells.enumerated() {
@@ -213,21 +204,6 @@ public final class LoomCodeFieldView: NSView {
             }
         }
         CATransaction.commit()
-    }
-
-    public override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        layoutCells()
-    }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        restyle()
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { restyle() }
     }
 
     private func set(_ i: Int, _ digit: Int?, animated: Bool) {
@@ -313,16 +289,6 @@ public final class LoomCodeFieldView: NSView {
         cells.indices.first { cellFrame($0).contains(point) }
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
-        guard super.hitTest(point) != nil else { return nil }
-        return cell(at: convert(point, from: superview)) != nil ? self : nil
-    }
-
-    public override func mouseDown(with event: NSEvent) {
-        guard let i = cell(at: convert(event.locationInWindow, from: nil)) else { return }
-        focus(i)
-    }
-
     func focus(_ index: Int) {
         guard index < cells.count else { return }
         if isFocused {
@@ -333,42 +299,6 @@ public final class LoomCodeFieldView: NSView {
         } else {
             focusedCell = index
             if window?.makeFirstResponder(self) != true { focusedCell = nil }
-        }
-    }
-
-    public override func becomeFirstResponder() -> Bool {
-        if focusedCell == nil { focusedCell = firstEmpty ?? max(0, digits.count - 1) }
-        defer { restyle() }
-        return super.becomeFirstResponder()
-    }
-
-    public override func resignFirstResponder() -> Bool {
-        focusedCell = nil
-        defer { restyle() }
-        return super.resignFirstResponder()
-    }
-
-    private static let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
-
-    public override func keyDown(with event: NSEvent) {
-        guard !locked else { return }
-        if !event.modifierFlags.intersection([.command, .control]).isEmpty {
-            super.keyDown(with: event)
-            return
-        }
-        if let d = LoomCodeFieldView.digitKeys[event.keyCode] {
-            type(d)
-            return
-        }
-        switch event.keyCode {
-        case 51: delete()
-        case 48, 124: move(right: true, wrap: true)
-        case 123: move(right: false, wrap: true)
-        case 36, 76: invoke()
-        default:
-            guard event.characters?.isEmpty == false else { return }
-            if let i = focusedCell, i < cells.count { LoomView.addShake(to: cells[i]) }
-            NSSound.beep()
         }
     }
 
@@ -427,16 +357,6 @@ public final class LoomCodeFieldView: NSView {
         if let layer { LoomView.addShake(to: layer) }
     }
 
-    @objc public func paste(_ sender: Any?) {
-        guard !locked, let items = NSPasteboard.general.pasteboardItems else { return }
-        for item in items {
-            let digits = (item.string(forType: .string) ?? "").compactMap { $0.wholeNumberValue }
-            guard !digits.isEmpty else { continue }
-            insert(digits)
-            return
-        }
-    }
-
     func insert(_ values: [Int]) {
         guard values.count == digits.count, !locked else { return }
         for (i, v) in values.enumerated() { set(i, v, animated: true) }
@@ -447,21 +367,10 @@ public final class LoomCodeFieldView: NSView {
 
     func isCellFocused(_ index: Int) -> Bool { isFocused && focusedCell == index }
 
-    func screenFrame(_ index: Int) -> CGRect {
-        guard index < cells.count, let window else { return .zero }
-        return window.convertToScreen(convert(cellFrame(index), to: nil))
-    }
-
     func cellValue(_ index: Int) -> String {
         guard index < digits.count, let d = digits[index] else { return "" }
         return "\(d)"
     }
-
-    public override func isAccessibilityElement() -> Bool { true }
-    public override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    public override func accessibilityLabel() -> String? { label.isEmpty ? nil : label }
-    public override func accessibilityValue() -> Any? { code }
-    public override func accessibilityChildren() -> [Any]? { axCells }
 }
 
 final class LoomCodeFieldRemoval: NSObject, CAAnimationDelegate {
@@ -473,29 +382,5 @@ final class LoomCodeFieldRemoval: NSObject, CAAnimationDelegate {
 
     func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
         layer?.removeFromSuperlayer()
-    }
-}
-
-final class LoomCodeCellElement: NSAccessibilityElement {
-    weak var field: LoomCodeFieldView?
-    let index: Int
-
-    init(field: LoomCodeFieldView, index: Int) {
-        self.field = field
-        self.index = index
-        super.init()
-        setAccessibilityParent(field)
-    }
-
-    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
-    override func accessibilityLabel() -> String? {
-        guard let field else { return nil }
-        return String(format: field.digitName, index + 1, field.digits.count)
-    }
-    override func accessibilityValue() -> Any? { field?.cellValue(index) }
-    override func accessibilityFrame() -> NSRect { field?.screenFrame(index) ?? .zero }
-    override func isAccessibilityFocused() -> Bool { field?.isCellFocused(index) ?? false }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { field?.focus(index) }
     }
 }

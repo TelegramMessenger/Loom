@@ -3,7 +3,7 @@ import SpriteKit
 import LoomCore
 
 final class LoomSpriteView: SKView {
-    private var observer: NSObjectProtocol?
+    var observer: NSObjectProtocol?
     private var signature: Value = .null
 
     override init(frame: NSRect) {
@@ -19,34 +19,10 @@ final class LoomSpriteView: SKView {
         if let o = observer { NotificationCenter.default.removeObserver(o) }
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let o = observer {
-            NotificationCenter.default.removeObserver(o)
-            observer = nil
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let w = window {
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
-                self?.refreshPause()
-            }
-        }
-        refreshPause()
-    }
-
     func refreshPause() {
         let visible = window.map { $0.occlusionState.contains(.visible) } ?? false
         let paused = !visible || isHidden || bounds.isEmpty
         if isPaused != paused { isPaused = paused }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        scene?.size = newSize
-        refreshPause()
     }
 
     func configure(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {

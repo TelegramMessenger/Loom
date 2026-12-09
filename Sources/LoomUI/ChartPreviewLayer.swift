@@ -4,7 +4,7 @@ import LoomCore
 final class ChartPreviewLayer: LoomLayer {
     private static let sideInset: CGFloat = 16
     private static let verticalInset: CGFloat = 1
-    private static let handleHitRadius: CGFloat = 25
+    static let handleHitRadius: CGFloat = 25
     private static let handlePadding: CGFloat = 5
 
     enum DragMode {
@@ -54,7 +54,7 @@ final class ChartPreviewLayer: LoomLayer {
     private var configuredRange: Value = .null
     private var pieData: ChartData?
     var isPieZoomed: Bool { pieData != nil }
-    private var isPaged: Bool { isPieZoomed || options.paged }
+    var isPaged: Bool { isPieZoomed || options.paged }
     private var dragMode: DragMode?
 
     private let clipLayer = CALayer()
@@ -220,7 +220,7 @@ final class ChartPreviewLayer: LoomLayer {
         }
     }
 
-    private func previewRect() -> CGRect {
+    func previewRect() -> CGRect {
         CGRect(
             x: ChartPreviewLayer.sideInset,
             y: ChartPreviewLayer.verticalInset,
@@ -409,20 +409,5 @@ final class ChartPreviewLayer: LoomLayer {
 
     func endDrag() {
         dragMode = nil
-    }
-
-    func cursor(at point: CGPoint) -> NSCursor? {
-        let pr = previewRect()
-        guard pr.contains(point) else { return nil }
-        let selMinX = pr.minX + CGFloat(range.lowerBound) * pr.width
-        let selMaxX = pr.minX + CGFloat(range.upperBound) * pr.width
-        let hitR = ChartPreviewLayer.handleHitRadius
-        if !isPaged && (abs(selMinX - point.x - hitR / 2) < hitR || abs(selMaxX - point.x + hitR / 2) < hitR) {
-            return .resizeLeftRight
-        }
-        if point.x >= selMinX && point.x <= selMaxX {
-            return .openHand
-        }
-        return .pointingHand
     }
 }

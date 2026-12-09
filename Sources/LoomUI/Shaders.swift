@@ -643,11 +643,6 @@ final class LoomShaderState {
 
     private var rendererSpace: CGColorSpace?
 
-    var displaySpace: CGColorSpace {
-        let w = window
-        return w?.colorSpace?.cgColorSpace ?? (w?.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace ?? LoomRasterSpace.sRGB
-    }
-
     var window: NSWindow? {
         var l: CALayer? = owner
         while let x = l {
@@ -805,8 +800,8 @@ extension Renderer {
 final class LoomShaderTicker: NSObject {
     static let shared = LoomShaderTicker()
     private let states = LoomShaderSet()
-    private var timer: Timer?
-    private var link: AnyObject?
+    var timer: Timer?
+    var link: AnyObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     func add(_ s: LoomShaderState) {
@@ -856,7 +851,7 @@ final class LoomShaderTicker: NSObject {
         link = nil
     }
 
-    @objc private func step() {
+    @objc func step() {
         var any = false
         autoreleasepool {
             CATransaction.begin()

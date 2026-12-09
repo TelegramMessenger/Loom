@@ -80,30 +80,12 @@ public final class LoomAttributedText: NSView {
         update(source.text, width: width, lineLimit: source.lineLimit, alignment: source.alignment)
     }
 
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        refreshFontSmoothing()
-    }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        refreshFontSmoothing()
-    }
-
-    private func refreshFontSmoothing() {
+    func refreshFontSmoothing() {
         guard usesNativeFontSmoothing else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         let smoothing = Value.bool(scale == 1)
         guard loom.runtime.value(of: "smooth") != smoothing else { return }
         loom.runtime.set("smooth", smoothing)
         if source != nil { loom.updateNow() }
-    }
-
-    public override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    public override func isAccessibilityElement() -> Bool {
-        false
     }
 }

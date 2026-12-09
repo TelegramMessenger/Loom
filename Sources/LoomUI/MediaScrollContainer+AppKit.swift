@@ -1,0 +1,12 @@
+#if os(macOS)
+import LoomPlatform
+
+extension LoomMediaScrollContainer {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let view = super.hitTest(point)
+        return view === self ? nil : view
+    }
+    override func isAccessibilityElement() -> Bool { false }
+}
+#endif

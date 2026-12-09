@@ -18,14 +18,6 @@ final class LoomBelowView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func menu(for event: NSEvent) -> NSMenu? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { nil }
-
     func fit(_ bounds: CGRect) {
         if frame != bounds { frame = bounds }
         let inner = CGRect(origin: .zero, size: bounds.size)

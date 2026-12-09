@@ -10,7 +10,7 @@ public struct LoomInputToken: Equatable {
     }
 }
 
-public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipOwner {
+public final class LoomTokenizedView: NSView {
     public struct Style {
         public var background: NSColor
         public var grayBackground: NSColor
@@ -85,8 +85,8 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         didSet { applyStyle() }
     }
 
-    public private(set) var tokens: [LoomInputToken] = []
-    public private(set) var isFocused = false
+    public internal(set) var tokens: [LoomInputToken] = []
+    public internal(set) var isFocused = false
     public var onTokens: (([LoomInputToken]) -> Void)?
     public var onText: ((String) -> Void)?
     public var onHeight: ((CGFloat, Bool) -> Void)?
@@ -108,12 +108,12 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     let container = CALayer()
     let placeholder = CALayer()
     let placeholderText = CALayer()
-    private var knob: CALayer?
+    var knob: CALayer?
     let input: LoomSearchInput
-    private var tokenLayers: [TokenLayer] = []
-    private var failed: Set<Int64> = []
-    private var contentHeight: CGFloat = 30
-    private var clearSize = NSSize.zero
+    var tokenLayers: [TokenLayer] = []
+    var failed: Set<Int64> = []
+    var contentHeight: CGFloat = 30
+    var clearSize = NSSize.zero
     struct TitleRaster {
         let image: CGImage?
         let size: NSSize
@@ -121,8 +121,8 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         let scale: CGFloat
     }
 
-    private var titleCache: [String: TitleRaster] = [:]
-    private var selectedIndex: Int? {
+    var titleCache: [String: TitleRaster] = [:]
+    var selectedIndex: Int? {
         didSet { if selectedIndex != oldValue { paintTokens() } }
     }
 
@@ -162,46 +162,9 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override var isFlipped: Bool { true }
-    public override var wantsUpdateLayer: Bool { true }
-
     var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        titleCache.removeAll()
-        applyStyle()
-    }
-
-    private func configureInput() {
-        input.focusRingType = .none
-        input.backgroundColor = .clear
-        input.drawsBackground = false
-        input.isRichText = false
-        input.allowsUndo = false
-        input.isAutomaticTextCompletionEnabled = false
-        input.isContinuousSpellCheckingEnabled = false
-        input.isGrammarCheckingEnabled = false
-        input.isAutomaticSpellingCorrectionEnabled = false
-        input.isAutomaticTextReplacementEnabled = false
-        input.isAutomaticQuoteSubstitutionEnabled = false
-        input.isAutomaticDashSubstitutionEnabled = false
-        if #available(macOS 14.0, *) {
-            input.inlinePredictionType = .no
-        }
-        if #available(macOS 15.0, *) {
-            input.writingToolsBehavior = .none
-        }
-        input.textContainer?.maximumNumberOfLines = 1
-        input.textContainer?.widthTracksTextView = true
-        input.textContainer?.heightTracksTextView = false
-        input.isHorizontallyResizable = false
-        input.isVerticallyResizable = false
-        input.delegate = self
-        input.onResign = { [weak self] in self?.resigned() }
-    }
-
-    private func applyStyle() {
+    func applyStyle() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         titleCache.removeAll()
@@ -280,9 +243,9 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         return TitleRaster(image: image, size: size, fittingWidth: fittingWidth, scale: scale)
     }
 
-    private var maxTokenWidth: CGFloat { bounds.width - 10 - LoomTokenizedView.tokenChrome }
+    var maxTokenWidth: CGFloat { bounds.width - 10 - LoomTokenizedView.tokenChrome }
 
-    private func renderToken(_ t: TokenLayer) {
+    func renderToken(_ t: TokenLayer) {
         let key = t.token.title
         let scale = self.scale
         let image: TitleRaster
@@ -316,7 +279,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         return t.isFailed ? style.redColor.cgColor : style.accentColor.cgColor
     }
 
-    private func paintTokens() {
+    func paintTokens() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let selected = selectedIndex.flatMap { $0 < tokens.count ? tokens[$0].id : nil }
@@ -469,17 +432,6 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         tokenLayers.first { $0.token.id == id && !$0.removing }?.frame
     }
 
-    private func updateToolTips() {
-        removeAllToolTips()
-        for t in tokenLayers where !t.removing && t.toolTip != nil {
-            addToolTip(t.frame, owner: self, userData: nil)
-        }
-    }
-
-    public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        tokenLayers.first { !$0.removing && $0.frame.contains(point) }?.toolTip ?? ""
-    }
-
     public static func layout(widths: [CGFloat], width mainw: CGFloat) -> (origins: [NSPoint], end: NSPoint, contentHeight: CGFloat) {
         let between = LoomTokenizedView.between
         var point = between
@@ -502,9 +454,9 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         return min(layout(widths: widths, width: width).contentHeight, maxHeight)
     }
 
-    private var appliedHeight: CGFloat?
+    var appliedHeight: CGFloat?
 
-    private func layoutContainer(animated: Bool) {
+    func layoutContainer(animated: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let mainw = bounds.width
@@ -570,7 +522,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         if animated { l.add(LoomTokenizedView.basic("bounds", from: NSValue(rect: from), to: NSValue(rect: l.bounds)), forKey: "bounds") }
     }
 
-    private var shownBounds: NSRect?
+    var shownBounds: NSRect?
 
     private func resizeSelf(height: CGFloat, animated: Bool) {
         let from = layer?.presentation()?.bounds ?? shownBounds ?? bounds
@@ -581,29 +533,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         shownBounds = bounds
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
-        let widthChanged = newSize.width != frame.width
-        super.setFrameSize(newSize)
-        if widthChanged {
-            let previous = titleCache
-            titleCache.removeAll()
-            let width = maxTokenWidth
-            let scale = self.scale
-            for layer in tokenLayers {
-                let title = layer.token.title
-                if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,
-                   minimum <= width, previous[index].value.scale == scale, layer.title.contentsScale == scale,
-                   previous[index].key.utf8.elementsEqual(title.utf8) {
-                    titleCache[title] = previous[index].value
-                } else {
-                    renderToken(layer)
-                }
-            }
-            layoutContainer(animated: false)
-        }
-    }
-
-    private func scroll(to y: CGFloat, animated: Bool) {
+    func scroll(to y: CGFloat, animated: Bool) {
         let target = min(max(0, y), max(0, contentHeight - bounds.height))
         guard bounds.minY != target else { return }
         setBoundsOrigin(NSPoint(x: 0, y: target))
@@ -646,16 +576,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         CATransaction.commit()
     }
 
-    public override func scrollWheel(with event: NSEvent) {
-        guard contentHeight > bounds.height else {
-            super.scrollWheel(with: event)
-            return
-        }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10
-        scroll(to: bounds.minY - delta, animated: false)
-    }
-
-    private func textChanged() {
+    func textChanged() {
         let hidden = !input.string.isEmpty
         if placeholder.isHidden != hidden {
             CATransaction.begin()
@@ -668,13 +589,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         selectedIndex = nil
     }
 
-    private func setFocused(_ focused: Bool) {
-        guard focused != isFocused else { return }
-        isFocused = focused
-        onFocus?(focused)
-    }
-
-    private func resigned() {
+    func resigned() {
         setFocused(false)
     }
 
@@ -683,112 +598,14 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         textChanged()
     }
 
-    public func textDidChange(_ notification: Notification) {
-        textChanged()
-    }
+    var pressed: (token: TokenLayer, onClear: Bool)?
 
-    public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        perform(command: commandSelector)
-    }
-
-    @discardableResult
-    public func perform(command: Selector) -> Bool {
-        if command == #selector(NSResponder.insertNewline(_:)) { return true }
-        guard input.selectedRange().location == 0 else { return false }
-        if command == #selector(NSResponder.moveLeft(_:)) {
-            if let index = selectedIndex {
-                selectedIndex = max(index - 1, 0)
-            } else if !tokens.isEmpty {
-                selectedIndex = tokens.count - 1
-            }
-            return true
-        }
-        if command == #selector(NSResponder.moveRight(_:)), let index = selectedIndex {
-            if index + 1 == tokens.count {
-                selectedIndex = nil
-                input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
-            } else {
-                selectedIndex = index + 1
-            }
-            return true
-        }
-        if command == #selector(NSResponder.deleteBackward(_:)) {
-            if let index = selectedIndex {
-                removeTokens([tokens[index].id], animated: true)
-                if index != tokens.count {
-                    selectedIndex = min(index, tokens.count - 1)
-                } else {
-                    selectedIndex = nil
-                    input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
-                }
-                return true
-            }
-            if !tokens.isEmpty {
-                selectedIndex = tokens.count - 1
-                return true
-            }
-        }
-        return false
-    }
-
-    public func focus() {
-        window?.makeFirstResponder(input)
-    }
-
-    public override func becomeFirstResponder() -> Bool {
-        window?.makeFirstResponder(input)
-        return true
-    }
-
-    private var pressed: (token: TokenLayer, onClear: Bool)?
-
-    private func hit(_ event: NSEvent) -> (token: TokenLayer, onClear: Bool)? {
+    func hit(_ event: NSEvent) -> (token: TokenLayer, onClear: Bool)? {
         let p = convert(event.locationInWindow, from: nil)
         for t in tokenLayers.reversed() where !t.removing && t.frame.contains(p) {
             let local = NSPoint(x: p.x - t.frame.minX, y: p.y - t.frame.minY)
             return (t, t.clear.frame.contains(local))
         }
         return nil
-    }
-
-    public override func mouseDown(with event: NSEvent) {
-        pressed = hit(event)
-        if pressed == nil, placeholder.opacity > 0, !placeholder.isHidden, placeholder.frame.contains(convert(event.locationInWindow, from: nil)) {
-            focus()
-        }
-    }
-
-    public override func mouseUp(with event: NSEvent) {
-        defer { pressed = nil }
-        guard let pressed, let now = hit(event), now.token === pressed.token else { return }
-        if pressed.onClear, now.onClear {
-            removeTokens([pressed.token.token.id], animated: true)
-        } else {
-            selectedIndex = tokens.firstIndex(of: pressed.token.token)
-        }
-    }
-
-    public override func isAccessibilityElement() -> Bool { false }
-
-    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        for child in accessibilityChildren()?.reversed() ?? [] {
-            if let view = child as? NSView, view.accessibilityFrame().contains(point) { return view }
-            if let token = child as? NSAccessibilityElement, token.accessibilityFrame().contains(point) { return token }
-        }
-        return self
-    }
-
-    public override func accessibilityChildren() -> [Any]? {
-        var children: [Any] = tokenLayers.filter { !$0.removing }.map { t in
-            let e = NSAccessibilityElement()
-            e.setAccessibilityRole(.button)
-            e.setAccessibilityLabel(t.token.title)
-            e.setAccessibilityParent(self)
-            e.setAccessibilityFrameInParentSpace(t.frame)
-            e.setAccessibilitySelected(t.isSelected)
-            return e
-        }
-        children.append(input)
-        return children
     }
 }

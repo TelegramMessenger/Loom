@@ -5,7 +5,6 @@ public enum LoomTabGroup {
     public static var lensEnabled: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
     public static var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     public static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    public static var eventTime: () -> TimeInterval = { NSApp.currentEvent?.timestamp ?? now() }
     static let settleDuration: TimeInterval = 0.22
     static let holdDuration: TimeInterval = 0.25
     static let selectionDuration: TimeInterval = 0.4
@@ -58,7 +57,6 @@ struct LoomTabGroupLayout {
         let frame = CGRect(x: first.minX + (second.minX - first.minX) * progress, y: first.minY, width: first.width + (second.width - first.width) * progress, height: first.height)
         return lifted ? frame.insetBy(dx: nativeLens ? -10 : -8, dy: -8) : frame
     }
-
 }
 
 enum LoomTabGroupTransition: Equatable {
@@ -127,7 +125,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private weak var pickupItem: Element?
     private var pickupCleanup: DispatchWorkItem?
     private var escapeMonitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    var resignObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
     private var cursorPushed = false
     private var tint: CGColor?
@@ -455,12 +453,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         guard hits(point), let local = local(point) else { return false }
         beginSelection(at: local, timestamp: event.timestamp)
         return gesture != nil
-    }
-
-    func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool {
-        guard gesture != nil, let local = local(point) else { return false }
-        updateSelection(at: local, timestamp: LoomTabGroup.eventTime())
-        return true
     }
 
     func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool {

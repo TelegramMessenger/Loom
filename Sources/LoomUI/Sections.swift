@@ -13,8 +13,8 @@ public final class LoomSectionView: NSView {
     private var parkedIndex: Int?
     private var offset: CGFloat = 0
     private var generation = 0
-    private var paging = LoomPaging()
-    private var monitor: Any?
+    var paging = LoomPaging()
+    var monitor: Any?
 
     public init(frame: NSRect, pages: [NSView], selected: Int = 0) {
         precondition(!pages.isEmpty)
@@ -31,36 +31,12 @@ public final class LoomSectionView: NSView {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
-    public override var isFlipped: Bool { true }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        if newWindow == nil { paging.reset() }
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === self.window else { return event }
-            return self.handleScrollEvent(event) ? nil : event
-        }
-    }
-
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
-        layoutPages()
-    }
-
     private func pageFrame(_ index: Int) -> NSRect {
         let position = CGFloat(max(-1, min(1, index - selectedIndex)))
         return NSRect(x: position * bounds.width + offset, y: 0, width: bounds.width, height: bounds.height)
     }
 
-    private func layoutPages() {
+    func layoutPages() {
         for index in attached where index != parkedIndex {
             let view = pages[index]
             view.alphaValue = 1

@@ -35,8 +35,6 @@ public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
     public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         let input = element.style.value
         let value = input.isFinite ? min(1, max(0, input)) : 0
@@ -51,17 +49,7 @@ public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
         redraw(curve: curve)
     }
 
-    public override func layout() {
-        super.layout()
-        redraw()
-    }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        redraw()
-    }
-
-    private func redraw(curve: LoomCurve? = nil) {
+    func redraw(curve: LoomCurve? = nil) {
         guard let theme else { return }
         let scale = max(1, window?.backingScaleFactor ?? layer?.contentsScale ?? 1)
         CATransaction.begin()

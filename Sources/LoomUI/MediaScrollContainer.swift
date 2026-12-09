@@ -99,13 +99,6 @@ final class LoomMediaScrollContainer: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let view = super.hitTest(point)
-        return view === self ? nil : view
-    }
-    override func isAccessibilityElement() -> Bool { false }
-
     private var visibleMask: CALayer?
 
     func place(frame: CGRect, content: CALayer) {
@@ -175,7 +168,7 @@ extension LoomView {
         container.clip(toVisible: visible)
     }
 
-    private func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
+    func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
         let id = ObjectIdentifier(x)
         let container: LoomMediaScrollContainer
         if let c = mediaContainers[id] {

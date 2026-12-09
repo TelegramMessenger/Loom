@@ -75,11 +75,7 @@ public final class LoomNavigationView: NSView {
         }
     }
 
-    final class PageLayerView: NSView {
-        override var isFlipped: Bool { true }
-    }
-
-    private struct Swipe {
+    struct Swipe {
         var delta: CGFloat
         var started: Bool
     }
@@ -130,15 +126,15 @@ public final class LoomNavigationView: NSView {
 
     static let headerDuration: CFTimeInterval = 0.2
 
-    private var headers: [HeaderSlot: Header] = [:]
+    var headers: [HeaderSlot: Header] = [:]
     public var onHeaderOverflow: ((CGFloat) -> Void)?
     public private(set) var headerOverflow: CGFloat = 0
     public var headerInset: CGFloat { headers.values.reduce(0) { $0 + $1.height } }
 
     private(set) var pageViews: [Page] = []
-    private var swipe: Swipe?
-    private var monitor: Any?
-    private var moving = 0
+    var swipe: Swipe?
+    var monitor: Any?
+    var moving = 0
 
     public var pages: [NSView] { pageViews.map(\.content) }
     public var top: NSView? { pageViews.last?.content }
@@ -160,38 +156,7 @@ public final class LoomNavigationView: NSView {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
-    public override var isFlipped: Bool { true }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        if newWindow == nil, swipe != nil { endInteractivePop(commit: false, animated: false) }
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handleSwipeEvent(event)
-            return event
-        }
-    }
-
-    public override func resizeSubviews(withOldSize oldSize: NSSize) {
-        let rect = pageRect()
-        for page in pageViews where page.superview === self {
-            page.setFrameSize(rect.size)
-        }
-        if moving == 0, swipe == nil, let top = pageViews.last {
-            top.setFrameOrigin(rect.origin)
-        }
-        if !headers.isEmpty { layoutHeaders(animated: false) }
-    }
-
-    private func pageRect(x: CGFloat = 0) -> NSRect {
+    func pageRect(x: CGFloat = 0) -> NSRect {
         let inset = headerInset
         return NSRect(x: x, y: inset, width: bounds.width, height: max(0, bounds.height - inset))
     }
@@ -247,7 +212,7 @@ public final class LoomNavigationView: NSView {
         layoutHeaders(animated: animated)
     }
 
-    private func layoutHeaders(animated: Bool) {
+    func layoutHeaders(animated: Bool) {
         var reserved: CGFloat = 0
         var bottom: CGFloat = 0
         for slot in HeaderSlot.allCases {
@@ -524,36 +489,4 @@ public final class LoomNavigationView: NSView {
     public static var scrollInverted: () -> Bool = { true }
 
     public static var isScrollInverted: Bool { scrollInverted() }
-
-    private func fingerDelta(_ event: NSEvent) -> CGFloat {
-        LoomNavigationView.isScrollInverted ? event.scrollingDeltaX : -event.scrollingDeltaX
-    }
-
-    private func pointerInside(_ window: NSWindow) -> NSPoint? {
-        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return bounds.contains(p) ? p : nil
-    }
-
-    public func handleSwipeEvent(_ event: NSEvent) {
-        guard event.type == .scrollWheel, let window, event.window == nil || event.window === window else { return }
-        let phase = event.phase
-        if phase.contains(.began) {
-            guard swipe == nil, event.scrollingDeltaY == 0, event.scrollingDeltaX != 0, fingerDelta(event) > 0, let p = pointerInside(window) else { return }
-            if let shouldBeginSwipe, !shouldBeginSwipe(p) { return }
-            beginInteractivePop()
-        } else if phase.contains(.changed) {
-            guard var current = swipe, pointerInside(window) != nil else { return }
-            if current.started {
-                current.delta += fingerDelta(event)
-            } else {
-                current.started = true
-                current.delta = 0
-            }
-            swipe = current
-            updateInteractivePop(delta: current.delta)
-        } else if phase.contains(.ended) || phase.contains(.cancelled) {
-            guard swipe != nil else { return }
-            endInteractivePop()
-        }
-    }
 }

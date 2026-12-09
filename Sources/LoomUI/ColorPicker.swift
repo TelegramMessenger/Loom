@@ -79,7 +79,7 @@ final class LoomColorPickerControl: LoomNativeControl {
 }
 
 public final class LoomColorPickerView: NSView {
-    private enum Part { case color, brightness }
+    enum Part { case color, brightness }
 
     static let inset: CGFloat = 42
     static let knobSide: CGFloat = 45
@@ -114,14 +114,11 @@ public final class LoomColorPickerView: NSView {
     private let plane = LoomColorPickerView.plainLayer()
     private let bar = LoomColorPickerView.plainLayer()
     private let knob = LoomColorPickerView.plainLayer()
-    private let pointer = LoomColorPickerView.plainLayer()
-    private var part: Part?
+    let pointer = LoomColorPickerView.plainLayer()
+    var part: Part?
     private var lastEmitted = ""
     private var dirty: Dirty = .all
     private var drawn: DrawKey?
-
-    public override var isFlipped: Bool { true }
-    public override var wantsUpdateLayer: Bool { true }
 
     public init() {
         super.init(frame: .zero)
@@ -136,25 +133,10 @@ public final class LoomColorPickerView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    public override func updateLayer() {
-        flush()
-    }
-
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsDisplay = true
-    }
-
-    public override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize != frame.size
-        super.setFrameSize(newSize)
-        if changed { needsDisplay = true }
-    }
-
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     private var colorHeight: CGFloat { bounds.height - 40 }
-    private var barFrame: CGRect { CGRect(x: LoomColorPickerView.inset, y: bounds.height - 40, width: bounds.width - LoomColorPickerView.inset * 2, height: 29) }
+    var barFrame: CGRect { CGRect(x: LoomColorPickerView.inset, y: bounds.height - 40, width: bounds.width - LoomColorPickerView.inset * 2, height: 29) }
 
     func flush() {
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -248,26 +230,7 @@ public final class LoomColorPickerView: NSView {
         }
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        let location = convert(event.locationInWindow, from: nil)
-        part = barFrame.contains(location) || pointer.frame.contains(location) ? .brightness : .color
-        pick(location, clampX: false)
-        emit(force: true)
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        guard part != nil else { return }
-        pick(convert(event.locationInWindow, from: nil), clampX: true)
-        emit(force: false)
-    }
-
-    public override func mouseUp(with event: NSEvent) {
-        guard part != nil else { return }
-        emit(force: true)
-        part = nil
-    }
-
-    private func pick(_ location: CGPoint, clampX: Bool) {
+    func pick(_ location: CGPoint, clampX: Bool) {
         var next = hsv
         switch part {
         case .color:
@@ -283,7 +246,7 @@ public final class LoomColorPickerView: NSView {
         hsv = next
     }
 
-    private func emit(force: Bool) {
+    func emit(force: Bool) {
         let hex = hsv.hex
         guard force || hex != lastEmitted else { return }
         lastEmitted = hex

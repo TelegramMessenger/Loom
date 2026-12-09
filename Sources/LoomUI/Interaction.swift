@@ -16,30 +16,18 @@ public final class LoomInteractionView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override var isFlipped: Bool { true }
-
     public override var isHidden: Bool {
         didSet { if isHidden != oldValue { syncHold() } }
     }
 
-    public override func makeBackingLayer() -> CALayer {
-        let layer = LoomInteractionLayer()
-        layer.onOpacity = { [weak self] in self?.syncHold() }
-        return layer
-    }
-
     fileprivate private(set) var isHeld = false
 
-    private func syncHold() {
+    func syncHold() {
         let hold = isHidden || (layer?.opacity ?? 1) == 0
         guard hold != isHeld, let host else { return }
         isHeld = hold
         host.setInteractionHeld(hold, id: elementId)
     }
-
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    public override func accessibilityIsIgnored() -> Bool { true }
 
     public var elementSnapshot: CGImage? {
         host?.snapshot(id: elementId)

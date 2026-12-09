@@ -8,10 +8,10 @@ public final class LoomMagnifyView: NSView {
     public var onMagnify: ((CGFloat) -> Void)?
     public var onSmartSize: ((NSSize) -> Void)?
 
-    private var moveStart: NSPoint = .zero
-    private var moveContentStart: NSPoint = .zero
-    private var pendingMagnify: DispatchWorkItem?
-    private var pendingSmart: DispatchWorkItem?
+    var moveStart: NSPoint = .zero
+    var moveContentStart: NSPoint = .zero
+    var pendingMagnify: DispatchWorkItem?
+    var pendingSmart: DispatchWorkItem?
     private var lastMagnify: CGFloat = 1
     private var lastSmart: NSSize?
 
@@ -43,14 +43,9 @@ public final class LoomMagnifyView: NSView {
         return NSRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
     }
 
-    public var mouseInContent: Bool {
-        guard let window = window else { return false }
-        return contentView.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-    }
-
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
-    private var magnifiedSize: NSSize {
+    var magnifiedSize: NSSize {
         let s = scale
         return NSSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
     }
@@ -87,31 +82,9 @@ public final class LoomMagnifyView: NSView {
         reportMagnify(after: 0.2)
     }
 
-    public override func layout() {
-        super.layout()
-        updateLayout(size: frame.size, animated: false)
-    }
-
     public func updateLayout(size: NSSize, animated: Bool) {
         let target = NSRect(origin: centered(contentView.frame.size), size: contentView.frame.size)
         if animated { contentView.animator().frame = target } else { contentView.frame = target }
-    }
-
-    public override func magnify(with event: NSEvent) {
-        add(magnify: event.magnification, for: convert(event.locationInWindow, from: nil))
-        if event.phase == .ended {
-            reportSmart(magnifiedSize, after: 0.3)
-            reportMagnify(after: 0.2)
-        } else if event.phase == .began {
-            pendingSmart?.cancel()
-            pendingSmart = nil
-        }
-    }
-
-    public override func smartMagnify(with event: NSEvent) {
-        addSmart(for: convert(event.locationInWindow, from: nil))
-        reportSmart(magnifiedSize, after: 0.2)
-        reportMagnify(after: 0.2)
     }
 
     public func addSmart(for location: NSPoint) {
@@ -148,7 +121,7 @@ public final class LoomMagnifyView: NSView {
         return point
     }
 
-    private func clamp(_ point: NSPoint, x: Bool = true, y: Bool = true) -> NSPoint {
+    func clamp(_ point: NSPoint, x: Bool = true, y: Bool = true) -> NSPoint {
         var p = point
         let size = magnifiedSize
         let s = scale
@@ -157,43 +130,7 @@ public final class LoomMagnifyView: NSView {
         return p
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        moveStart = convert(event.locationInWindow, from: nil)
-        moveContentStart = contentView.frame.origin
-    }
-
-    public override func mouseUp(with event: NSEvent) {
-        moveStart = .zero
-        moveContentStart = .zero
-        super.mouseUp(with: event)
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        super.mouseDragged(with: event)
-        let size = magnifiedSize
-        if moveStart.x == 0 || moveStart.y == 0 || (frame.width > size.width && frame.height > size.height) { return }
-        let current = convert(event.locationInWindow, from: nil)
-        let moved = clamp(NSPoint(x: moveContentStart.x + current.x - moveStart.x, y: moveContentStart.y + current.y - moveStart.y))
-        var point = contentView.frame.origin
-        if size.width > frame.width { point.x = moved.x }
-        if size.height > frame.height { point.y = moved.y }
-        contentView.setFrameOrigin(point)
-    }
-
-    public override func scrollWheel(with event: NSEvent) {
-        if magnify == minMagnify { super.scrollWheel(with: event) }
-        if event.type == .smartMagnify || event.type == .magnify { return }
-        let start = contentView.frame.origin
-        let size = magnifiedSize
-        let moved = clamp(NSPoint(x: start.x + event.scrollingDeltaX, y: start.y - event.scrollingDeltaY))
-        var point = start
-        if event.scrollingDeltaX != 0 && size.width > frame.width { point.x = moved.x }
-        if event.scrollingDeltaY != 0 && size.height > frame.height { point.y = moved.y }
-        if point == start { return }
-        contentView.setFrameOrigin(point)
-    }
-
-    private func reportMagnify(after delay: Double) {
+    func reportMagnify(after delay: Double) {
         pendingMagnify?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -206,7 +143,7 @@ public final class LoomMagnifyView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    private func reportSmart(_ size: NSSize, after delay: Double) {
+    func reportSmart(_ size: NSSize, after delay: Double) {
         pendingSmart?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -217,15 +154,5 @@ public final class LoomMagnifyView: NSView {
         }
         pendingSmart = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-    }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil {
-            pendingMagnify?.cancel()
-            pendingMagnify = nil
-            pendingSmart?.cancel()
-            pendingSmart = nil
-        }
     }
 }

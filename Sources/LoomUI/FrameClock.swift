@@ -228,7 +228,7 @@ final class LoomFrameClock: NSObject {
     }
 
     @available(macOS 14.0, *)
-    @objc private func step(_ link: CADisplayLink) {
+    @objc func step(_ link: CADisplayLink) {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
         framePeriod = min(max(link.targetTimestamp - link.timestamp, 1.0 / 480), 0.1)
         guard paces || LoomFramePacing.probe != nil else {

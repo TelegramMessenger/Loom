@@ -1,4 +1,5 @@
-import AppKit
+#if os(macOS)
+import LoomPlatform
 import LoomCore
 
 public struct LoomPointerCapture {
@@ -347,3 +348,4 @@ extension LoomView {
         }
     }
 }
+#endif

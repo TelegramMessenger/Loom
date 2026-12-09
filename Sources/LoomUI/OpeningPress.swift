@@ -10,8 +10,8 @@ final class LoomOpeningPress {
     private let start: NSPoint
     private var dragged = false
     private var isProtected = false
-    private var monitor: Any?
-    private var deactivation: NSObjectProtocol?
+    var monitor: Any?
+    var deactivation: NSObjectProtocol?
     var onRelease: ((NSPoint, Bool) -> Void)?
 
     private init(event: NSEvent, source: LoomView, window: NSWindow) {
@@ -49,15 +49,6 @@ final class LoomOpeningPress {
         return press.consume(event)
     }
 
-    private func install() {
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            self?.consume(event) == true ? nil : event
-        }
-        deactivation = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
-            self?.finish(at: nil)
-        }
-    }
-
     func protect() {
         guard !isProtected else { return }
         isProtected = true
@@ -92,7 +83,7 @@ final class LoomOpeningPress {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
-    private func finish(at point: NSPoint?) {
+    func finish(at point: NSPoint?) {
         if Self.tracking === self { Self.tracking = nil }
         if let monitor {
             NSEvent.removeMonitor(monitor)

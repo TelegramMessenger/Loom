@@ -9,26 +9,11 @@ public enum LoomHapticKind: String, CaseIterable {
     public init(name: String?) {
         self = name.flatMap(LoomHapticKind.init(rawValue:)) ?? .generic
     }
-
-    var feedbackPattern: NSHapticFeedbackManager.FeedbackPattern {
-        switch self {
-        case .generic: return .generic
-        case .alignment: return .alignment
-        case .levelChange: return .levelChange
-        }
-    }
 }
 
 public enum LoomHapticTiming: String {
     case now
     case drawCompleted
-
-    var performanceTime: NSHapticFeedbackManager.PerformanceTime {
-        switch self {
-        case .now: return .now
-        case .drawCompleted: return .drawCompleted
-        }
-    }
 }
 
 public protocol LoomHapticPerformer: AnyObject {
