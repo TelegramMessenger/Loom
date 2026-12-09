@@ -5,10 +5,14 @@ package struct LoomGlideFrames: Equatable {
 
     package let phase: TimeInterval
     package let period: TimeInterval
+    package let interpolates: Bool
+    package let releaseRelative: Bool
 
-    package init(phase: TimeInterval, period: TimeInterval) {
+    package init(phase: TimeInterval, period: TimeInterval, interpolates: Bool = false, releaseRelative: Bool = false) {
         self.phase = phase
         self.period = period.isFinite && period > 0 ? period : Self.fallbackPeriod
+        self.interpolates = interpolates
+        self.releaseRelative = releaseRelative
     }
 
     package func frame(_ index: Double) -> TimeInterval {

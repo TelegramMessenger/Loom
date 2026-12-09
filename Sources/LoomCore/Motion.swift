@@ -133,15 +133,15 @@ extension LoomCurve {
             let zeta = damping / (2 * sqrt(max(0.0001, stiffness * m)))
             if zeta < 1 {
                 let wd = w0 * sqrt(1 - zeta * zeta)
-                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + zeta * w0 / wd * sin(wd * time))
+                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + (zeta * w0 - initialVelocity) / wd * sin(wd * time))
             }
             if springDuration > 0, zeta > 1 {
                 let root = sqrt(zeta * zeta - 1)
                 let slow = -w0 / (zeta + root)
                 let fast = -w0 * (zeta + root)
-                return 1 - (fast * exp(slow * time) - slow * exp(fast * time)) / (fast - slow)
+                return 1 - ((fast + initialVelocity) * exp(slow * time) - (slow + initialVelocity) * exp(fast * time)) / (fast - slow)
             }
-            return 1 - exp(-w0 * time) * (1 + w0 * time)
+            return 1 - exp(-w0 * time) * (1 + (w0 - initialVelocity) * time)
         }
     }
 
@@ -176,11 +176,17 @@ public struct LoomCurve: Hashable {
     public var kind: Kind
     public var duration: Double
     public var delay: Double
+    public var initialVelocity: Double
 
     public init(kind: Kind, duration: Double, delay: Double) {
+        self.init(kind: kind, duration: duration, delay: delay, initialVelocity: 0)
+    }
+
+    public init(kind: Kind, duration: Double, delay: Double, initialVelocity: Double) {
         self.kind = kind
         self.duration = duration
         self.delay = delay
+        self.initialVelocity = initialVelocity
     }
 
     public static func spring(response: Double, bounce: Double, delay: Double = 0) -> LoomCurve {

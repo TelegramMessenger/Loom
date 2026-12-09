@@ -118,6 +118,10 @@ package struct LoomSpringCurve: Hashable {
     }
 
     package func progress(_ t: Double) -> Double {
+        progress(t, allowsOverdamping: false)
+    }
+
+    package func progress(_ t: Double, allowsOverdamping: Bool) -> Double {
         guard mass > 0, stiffness > 0 else { return 1 }
         let t = max(0, t)
         let w0 = (stiffness / mass).squareRoot()
@@ -125,6 +129,13 @@ package struct LoomSpringCurve: Hashable {
         if zeta < 1 {
             let wd = w0 * (1 - zeta * zeta).squareRoot()
             return 1 - exp(-zeta * w0 * t) * (cos(wd * t) + (zeta * w0 - initialVelocity) / wd * sin(wd * t))
+        }
+        if zeta > 1, allowsOverdamping {
+            let root = (zeta * zeta - 1).squareRoot()
+            let fast = -w0 * (zeta + root)
+            let slow = -w0 / (zeta + root)
+            let weight = (-initialVelocity - fast) / (slow - fast)
+            return 1 - (weight * exp(slow * t) + (1 - weight) * exp(fast * t))
         }
         return 1 - exp(-w0 * t) * (1 + (w0 - initialVelocity) * t)
     }

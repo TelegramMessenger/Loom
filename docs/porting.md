@@ -62,7 +62,7 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 4a | `LoomPlatform` as `ios-port` has it; `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` import it in place of AppKit and name colours, fonts, images and insets through it, wherever `ios-port` has the same line | `ios-port` | On `ports` |
 | 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | On `ports` |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | On `ports` |
-| 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
+| 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests. `LoomGlidePlan`'s touch flight and its two tests stay on `ios-port` | `ios-port` | On `ports` |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
 | 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
 
@@ -83,6 +83,7 @@ Each entry names the task, the declaration and what a caller writes instead.
 - **Task 4a.** `LoomSearchView.Style.init`'s `font:` is declared as `LoomFont`. On the Mac that is `NSFont`, so callers change nothing; the digester reports it as a type change because it compares spellings.
 - **Task 5.** None a caller sees. Twenty types moved from `LoomUI` into `LoomUICore`, from `LoomCompilation`, `LoomFile` and `LoomUserPrelude` to the override, frame-sample and screen-resolver types. `LoomUI` re-exports `LoomUICore`, so a client that imports only `LoomUI` names all twenty unchanged; that client builds against `ports` and against `main`.
 - **Task 4b.** None. The members it widened became internal, not public, and `LoomInputEvent` is `NSEvent` on the Mac. The digester's one report, `MTLDevice` gaining `NSObjectProtocol`, comes from the SDK's Metal header, not from Loom.
+- **Task 6.** Additions only. `LoomMotionTrack`, `LoomScrollInputKind` and `LoomScrollPhysicsProfile` are public in `LoomUICore`, as they are in `LoomUI` on `ios-port`, and `LoomUI` re-exports them. `LoomCurve` gains `initialVelocity` and `init(kind:duration:delay:initialVelocity:)`; the old initializer sets it to 0, where every curve reads as before. Nothing on the Mac uses them yet.
 
 ## Behaviour changes
 

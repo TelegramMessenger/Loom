@@ -13,6 +13,7 @@ package struct LoomScrollMomentum {
     package static let elasticVelocityProbe = 0.001
     package static let freeFlightCap = 2.0
     package static let velocityVectorFloor = 1.0 / 8388608.0
+    package static let settlingVelocityFloor = 1.0
     package static let snapDistance = 0.125
 
     package let initialOrigin: Double
@@ -60,6 +61,24 @@ package struct LoomScrollMomentum {
 
     package var momentumConstant: Double {
         decelerationRate > 0 ? decelerationRate : Self.defaultMomentumConstant
+    }
+
+    package func settling(at destination: Double) -> LoomScrollMomentum {
+        var momentum = self
+        momentum.destinationOrigin = destination
+        momentum.freeFlightDestination = destination
+        momentum.durationUntilRubberBand = -1
+        momentum.rubberBandsAtEdge = false
+        let displacement = destination - initialOrigin
+        let distance = abs(displacement)
+        if distance > 0, abs(initialVelocity) >= Self.settlingVelocityFloor, displacement.sign == initialVelocity.sign {
+            momentum.decelerationRate = pow(abs(initialVelocity) / (4 * pow(distance, 0.75)), 4)
+        } else {
+            momentum.decelerationRate = 0
+            momentum.initialVelocity = copysign(4 * pow(Self.defaultMomentumConstant, 0.25) * pow(distance, 0.75), displacement)
+        }
+        momentum.calculateCachedProperties()
+        return momentum
     }
 
     package func position(at time: Double) -> Double {

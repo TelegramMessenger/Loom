@@ -63,6 +63,7 @@ package struct ScrollRubberBandModel {
     }
 
     package static let trackpadHyperbolicCoefficient = 0.075
+    package static let touchHyperbolicCoefficient = 0.55
     package static let defaultPointsPerPixel = 0.5
     package static let unboundedStretchGrowth = 998.9999999999991
     package static let linearStretchFactor = 20.0
@@ -94,6 +95,21 @@ package struct ScrollRubberBandModel {
 
     package var stretch: Double {
         return geometry.stretch(atScrollPosition: scrollPosition)
+    }
+
+    package func touchOffset(_ rawOffset: Double, inverse: Bool = false) -> Double {
+        let length = geometry.clipHeight
+        guard length > 0 else { return rawOffset }
+        let top = geometry.expandedTop
+        let bottom = top + geometry.expandedHeight - length
+        let edge = min(max(rawOffset, top), bottom)
+        let stretch = rawOffset - edge
+        guard stretch != 0 else { return rawOffset }
+        if inverse {
+            let magnitude = min(abs(stretch), length * (1 - 1e-6))
+            return edge + Self.rawStretch(forDisplayedStretch: stretch, magnitude: magnitude, length: length, coefficient: hyperbolicCoefficient)
+        }
+        return edge + Self.displayedStretch(forRawStretch: stretch, length: length, coefficient: hyperbolicCoefficient)
     }
 
     package mutating func setScrollPosition(_ position: Double) {
