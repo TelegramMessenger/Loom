@@ -353,5 +353,11 @@ extension LoomSplitView {
         delegate?.splitViewDidEndResize()
         endHandleLiveResize()
     }
+
+    typealias HandleTracking = NSTrackingArea
+
+    func setSubviewOrder(_ ordered: [NSView]) {
+        subviews = ordered
+    }
 }
 #endif

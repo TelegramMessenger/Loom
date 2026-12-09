@@ -311,7 +311,7 @@ public final class LoomSplitView: NSView {
     var handleActive = false
     var handleFrame: NSRect = .zero
     var isHandleActive: Bool { handleActive }
-    var handleTracking: NSTrackingArea?
+    var handleTracking: HandleTracking?
     var handleDown = false
     var dragStart: NSPoint = .zero
     var acceptAllDrags = false
@@ -630,7 +630,7 @@ public final class LoomSplitView: NSView {
             ordered.append(view)
         }
         if ordered.count == current.count, zip(ordered, current).allSatisfy({ $0 === $1 }) { return }
-        subviews = ordered
+        setSubviewOrder(ordered)
     }
 
     public func setTrailing(pane: LoomSplitPane?, width: CGFloat, minimumLeadingWidth: CGFloat, animated: Bool = false, overlayWhenNarrow: Bool = false, replacementIsPop: Bool = false, owner: LoomSplitTrailingOwner? = nil) {

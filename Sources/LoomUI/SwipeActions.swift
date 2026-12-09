@@ -1441,7 +1441,7 @@ extension LoomView {
         let v = velocity ?? revealVelocity(s, sampled)
         let wasArmed = s.motion.isArmed
         s.motion.change(translation: Double(translation * s.direction), velocity: Double(v * s.direction), distanceFromCommitEdge: .greatestFiniteMagnitude, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        if wasArmed != s.motion.isArmed { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        if wasArmed != s.motion.isArmed { revealArmedFeedback() }
         settleReveal(s, now)
     }
 

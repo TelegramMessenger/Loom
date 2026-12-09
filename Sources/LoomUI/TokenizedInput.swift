@@ -170,11 +170,7 @@ public final class LoomTokenizedView: NSView {
         titleCache.removeAll()
         layer?.backgroundColor = style.background.cgColor
         container.backgroundColor = style.grayBackground.cgColor
-        input.font = style.inputFont
-        input.textColor = style.textColor
-        input.insertionPointColor = style.textColor
-        input.setAccessibilityLabel(style.placeholder)
-        input.setAccessibilityPlaceholderValue(style.placeholder)
+        styleInput()
         let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: scale)
         placeholderText.contents = image.image
         placeholderText.contentsScale = scale

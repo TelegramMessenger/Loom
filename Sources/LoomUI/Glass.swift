@@ -206,12 +206,7 @@ final class LoomHostedGlassSlot {
 
     var host: LoomGlassHostView {
         if let standaloneHost { return standaloneHost }
-        let host = LoomGlassHostView(frame: .zero)
-        if #available(macOS 14.0, *) { host.clipsToBounds = false }
-        host.wantsLayer = true
-        host.layer?.masksToBounds = false
-        host.layerContentsRedrawPolicy = .never
-        host.autoresizesSubviews = false
+        let host = LoomGlassHostView.make()
         standaloneHost = host
         return host
     }

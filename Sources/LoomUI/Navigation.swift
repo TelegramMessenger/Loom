@@ -153,7 +153,7 @@ public final class LoomNavigationView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        removeSwipeMonitor()
     }
 
     func pageRect(x: CGFloat = 0) -> NSRect {

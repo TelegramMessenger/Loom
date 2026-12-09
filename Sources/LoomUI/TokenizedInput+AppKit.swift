@@ -184,5 +184,13 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
         children.append(input)
         return children
     }
+
+    func styleInput() {
+        input.font = style.inputFont
+        input.textColor = style.textColor
+        input.insertionPointColor = style.textColor
+        input.setAccessibilityLabel(style.placeholder)
+        input.setAccessibilityPlaceholderValue(style.placeholder)
+    }
 }
 #endif

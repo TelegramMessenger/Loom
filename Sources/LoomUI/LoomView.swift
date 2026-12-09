@@ -336,7 +336,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     weak var rotateTarget: Element?
     var swipeDeltaX: CGFloat = 0
     var frameClock: LoomFrameClock?
-    var fields: [ObjectIdentifier: NSTextField] = [:]
+    var fields: [ObjectIdentifier: LoomFieldView] = [:]
     var multilineFields: Set<ObjectIdentifier> = []
     var pressed: Element?
     public internal(set) var focused: Element?
@@ -1130,13 +1130,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             self.media = media
             renderer.nativeKinds.insert(.media)
         }
-        wantsLayer = true
-        layerUsesCoreImageFilters = true
-        layerContentsRedrawPolicy = .never
         content.anchorPoint = .zero
         content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
-        layer?.addSublayer(content)
+        prepareHost()
         runtime.delegate = self
         if let margin = document.meta["lazyMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyMargin = CGFloat(margin) }
         if let margin = document.meta["lazyGridMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyGridMargin = CGFloat(margin) }
@@ -1939,7 +1936,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
     }
 
-    func textField(for e: Element) -> NSTextField? { fields[ObjectIdentifier(e)] }
+    func textField(for e: Element) -> LoomFieldView? { fields[ObjectIdentifier(e)] }
 
     private func clipToRoundedAncestor(_ view: NSView, _ e: Element, _ frame: CGRect, in content: CALayer? = nil, followsScroll: Bool = false) {
         var paths: [CGPath] = []
@@ -2099,13 +2096,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         var ranks: [ObjectIdentifier: Int] = [:]
         for (i, v) in current.enumerated() { ranks[ObjectIdentifier(v)] = i }
         for (slot, item) in zip(slots, wanted) { ranks[ObjectIdentifier(item.view)] = slot }
-        withUnsafeMutablePointer(to: &ranks) { pointer in
-            sortSubviews({ a, b, context in
-                guard let ranks = context?.assumingMemoryBound(to: [ObjectIdentifier: Int].self).pointee else { return .orderedSame }
-                let x = ranks[ObjectIdentifier(a)] ?? 0, y = ranks[ObjectIdentifier(b)] ?? 0
-                return x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame
-            }, context: pointer)
-        }
+        sortSubviews(by: ranks)
     }
 
     private func showPreview(_ e: Element) -> Bool {
@@ -2764,10 +2755,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             if let windowPress {
                 guard self.windowPointerPress === windowPress,
                       let hit = self.windowPointerHit(e, in: windowPress) else { return }
-                let tolerance = CGRect(x: hit.cursor.x - 2, y: hit.cursor.y - 2, width: 4, height: 4)
-                guard NSPointInRect(windowPoint, tolerance) else { return }
+                let slop = LoomView.longPressSlop
+                let tolerance = CGRect(x: hit.cursor.x - slop, y: hit.cursor.y - slop, width: 2 * slop, height: 2 * slop)
+                guard tolerance.contains(windowPoint) else { return }
             } else {
-                guard abs(self.pointer.x - self.pressPoint.x) <= 2, abs(self.pointer.y - self.pressPoint.y) <= 2 else { return }
+                guard abs(self.pointer.x - self.pressPoint.x) <= LoomView.longPressSlop, abs(self.pointer.y - self.pressPoint.y) <= LoomView.longPressSlop else { return }
             }
             self.firedLongPress = true
             self.runtime.perform(action: action, on: e)
@@ -2979,9 +2971,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
 
     func lazyFieldMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
         guard let e = lazyField(at: p), let control = materialize(e) else { return false }
-        guard let target = control.view.hitTest(p) else { return true }
-        if target.acceptsFirstResponder { window?.makeFirstResponder(target) }
-        target.mouseDown(with: event)
+        forwardPress(event, at: p, into: control.view)
         return true
     }
 
@@ -3162,7 +3152,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         }
         guard shouldScroll?(event) ?? true else { return }
         if layerScrollMotion.wheel(event, at: p, scrolling: nil) { return }
-        super.scrollWheel(with: event)
+        passScrollWheel(event)
     }
 
     func swipeScrollWheel(_ event: NSEvent, at p: CGPoint) -> Bool {

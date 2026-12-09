@@ -180,5 +180,29 @@ extension LoomModalView {
     public override func rightMouseUp(with event: NSEvent) {
         if !isControllerSurface { super.rightMouseUp(with: event) }
     }
+
+    typealias EffectView = NSVisualEffectView
+
+    static func makeEffect(frame: CGRect) -> NSVisualEffectView {
+        let effect = NSVisualEffectView(frame: frame)
+        effect.material = NSVisualEffectView.Material(rawValue: LoomMaterialTemplates.ultraDarkRaw) ?? .titlebar
+        effect.blendingMode = .withinWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.autoresizingMask = [.width, .height]
+        return effect
+    }
+
+    func embed(in effect: NSVisualEffectView) {
+        effect.addSubview(self)
+    }
+
+    func configureView() {
+        layerContentsRedrawPolicy = .never
+    }
+
+    func didFinishClosing() {
+        overlayPresentation = nil
+    }
 }
 #endif

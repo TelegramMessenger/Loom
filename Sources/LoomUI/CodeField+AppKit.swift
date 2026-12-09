@@ -92,6 +92,10 @@ extension LoomCodeFieldView {
     public override func accessibilityLabel() -> String? { label.isEmpty ? nil : label }
     public override func accessibilityValue() -> Any? { code }
     public override func accessibilityChildren() -> [Any]? { axCells }
+
+    func announceFocus(_ index: Int) {
+        NSAccessibility.post(element: axCells[index], notification: .focusedUIElementChanged)
+    }
 }
 
 final class LoomCodeCellElement: NSAccessibilityElement {

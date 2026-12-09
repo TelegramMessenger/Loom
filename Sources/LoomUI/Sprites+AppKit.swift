@@ -25,5 +25,7 @@ extension LoomSpriteView {
         scene?.size = newSize
         refreshPause()
     }
+
+    var windowVisible: Bool { window.map { $0.occlusionState.contains(.visible) } ?? false }
 }
 #endif

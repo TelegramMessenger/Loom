@@ -169,7 +169,7 @@ public final class LoomShaders {
         guard let device = device else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         d.usage = renderTarget ? [.shaderRead, .renderTarget] : .shaderRead
-        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+        d.storageMode = LoomShaders.storageMode(device)
         return device.makeTexture(descriptor: d)
     }
 
@@ -232,7 +232,7 @@ public final class LoomShaders {
         guard pw > 0, ph > 0 else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pw, height: ph, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+        d.storageMode = LoomShaders.storageMode(device)
         guard let target = device.makeTexture(descriptor: d) else { return nil }
         var input: MTLTexture? = nil
         if let content = content, let ctx = LoomShaderState.context(pw, ph) {
@@ -827,21 +827,13 @@ final class LoomShaderTicker: NSObject {
     private func eligible(_ s: LoomShaderState) -> Bool {
         guard s.owner != nil, !systemPaused else { return false }
         if LoomShaders.ignoresVisibility { return true }
-        guard let w = s.window, w.isVisible, w.occlusionState.contains(.visible) else { return false }
+        guard let w = s.window, LoomShaderTicker.isOnScreen(w) else { return false }
         return true
     }
 
     func wake() {
         guard !isRunning, states.all.contains(where: eligible) else { return }
-        if #available(macOS 14.0, *), let screen = NSScreen.main {
-            let l = screen.displayLink(target: self, selector: #selector(step))
-            l.add(to: .main, forMode: .common)
-            link = l
-        } else {
-            let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.step() }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        start()
     }
 
     private func stop() {
@@ -874,7 +866,9 @@ final class LoomShaderTicker: NSObject {
         guard observers.isEmpty else { return }
         let wakeUp: (Notification) -> Void = { [weak self] _ in self?.wake() }
         let center = NotificationCenter.default
-        observers.append((center, center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main, using: wakeUp)))
+        for name in LoomShaderTicker.visibilityNotifications {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main, using: wakeUp)))
+        }
         if #available(macOS 12.0, *) {
             observers.append((center, center.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wakeUp)))
         }

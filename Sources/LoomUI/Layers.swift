@@ -1747,8 +1747,7 @@ final class ImageLayer: LoomLayer {
         var image: LoomImage? = nil
         let scheme = name.utf8.contains(58)
         if #available(macOS 11.0, *), !scheme, isSymbolName(name) {
-            let config = NSImage.SymbolConfiguration(pointSize: min(size.width, size.height) * 0.8, weight: LoomTheme.weight(weight ?? "regular"))
-            image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            image = LoomImage.loomSymbol(name, pointSize: min(size.width, size.height) * 0.8, weight: LoomTheme.weight(weight ?? "regular"))
         }
         if symbolsOnly && image == nil { return nil }
         if image == nil, !scheme, LoomRuntimeLimits.isPlainImageName(name) { image = LoomImage(named: name) }
@@ -1759,10 +1758,7 @@ final class ImageLayer: LoomLayer {
             let s = img.size
             let f = min(size.width / max(s.width, 1), size.height / max(s.height, 1))
             let r = CGRect(x: (size.width - s.width * f) / 2, y: (size.height - s.height * f) / 2, width: s.width * f, height: s.height * f)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            img.draw(in: r)
-            NSGraphicsContext.restoreGraphicsState()
+            img.loomDraw(in: r, context: ctx)
             ctx.setBlendMode(.sourceIn)
             ctx.setFillColor(color)
             ctx.fill(CGRect(origin: .zero, size: size))

@@ -19,4 +19,16 @@ extension LoomHapticTiming {
         }
     }
 }
+
+extension LoomSystemHapticPerformer {
+    func performSystemHaptic(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
+        NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
+    }
+}
+
+extension LoomHaptics {
+    static func appIsActive(for view: LoomView) -> Bool {
+        NSApplication.shared.isActive
+    }
+}
 #endif

@@ -68,5 +68,12 @@ extension LoomNavigationView {
             endInteractivePop()
         }
     }
+
+    func removeSwipeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
 }
 #endif

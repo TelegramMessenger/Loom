@@ -295,7 +295,7 @@ public final class LoomCodeFieldView: NSView {
             guard focusedCell != index else { return }
             focusedCell = index
             restyle()
-            NSAccessibility.post(element: axCells[index], notification: .focusedUIElementChanged)
+            announceFocus(index)
         } else {
             focusedCell = index
             if window?.makeFirstResponder(self) != true { focusedCell = nil }

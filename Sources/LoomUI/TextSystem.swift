@@ -2286,16 +2286,7 @@ public final class TextSystem: TextMeasurer {
         fieldMetricsLock.unlock()
         if let cached { return cached }
         guard Thread.isMainThread else { return nil }
-        let field = NSTextField()
-        field.isBordered = false
-        field.drawsBackground = false
-        field.cell?.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.font = font
-        field.stringValue = "Hg"
-        let height = ceil(field.intrinsicContentSize.height)
-        field.frame = NSRect(x: 0, y: 0, width: 200, height: height)
-        let metrics = (height: height, baseline: field.firstBaselineOffsetFromTop)
+        let metrics = measureFieldMetrics(font)
         fieldMetricsLock.lock()
         if fieldMetricsCache.count > 64 { fieldMetricsCache.removeAll() }
         fieldMetricsCache[key] = metrics

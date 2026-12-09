@@ -29,7 +29,7 @@ extension LoomView {
     func registerDropTypesIfNeeded() {
         guard runtime.dropTargets, !dropRegistered else { return }
         dropRegistered = true
-        registerForDraggedTypes(LoomDropSession.types)
+        registerDropDestination()
     }
 
     func accepts(_ e: Element, _ kinds: UInt8) -> Bool {

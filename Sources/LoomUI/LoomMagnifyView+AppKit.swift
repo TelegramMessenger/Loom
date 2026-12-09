@@ -74,5 +74,9 @@ extension LoomMagnifyView {
             pendingSmart = nil
         }
     }
+
+    func setContentFrame(_ frame: CGRect, animated: Bool) {
+        if animated { contentView.animator().frame = frame } else { contentView.frame = frame }
+    }
 }
 #endif

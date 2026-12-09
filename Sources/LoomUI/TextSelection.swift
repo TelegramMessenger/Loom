@@ -387,7 +387,7 @@ extension LoomView {
             return
         }
         let playbackWindow = LoomView.nativeEmojiPlayback
-            ? (window.isKeyWindow || !window.canBecomeKey) && (LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible))
+            ? (window.isKeyWindow || !window.canBecomeKey) && windowShowsContent(window)
             : window.isKeyWindow
         guard playbackWindow || renderer.viewportPlaybackHosts.count > 0 else {
             stopInlinePlayback()

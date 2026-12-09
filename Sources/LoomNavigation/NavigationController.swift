@@ -56,12 +56,8 @@ public final class LoomNavigationController<Screen: AnyObject> {
         return removed
     }
 
-    public func rememberFocus(for screen: Screen, in page: NSView, window: NSWindow) {
-        var view = window.firstResponder as? NSView
-        if let editor = view as? NSTextView, editor.isFieldEditor {
-            view = editor.delegate as? NSView
-        }
-        guard let view, view.isDescendant(of: page), view !== page else { return }
+    public func rememberFocus(for screen: Screen, in page: LoomPlatformView, window: LoomWindow) {
+        guard let view = Self.focusedView(in: window), view.isDescendant(of: page), view !== page else { return }
         focus[ObjectIdentifier(screen)] = Focus(view)
     }
 
@@ -190,7 +186,8 @@ public final class LoomNavigationStage: NSView {
             Self.animate(layer, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y, duration: Self.headerDuration, curve: .easeOut)
         }
         if bounds.size != layer.bounds.size {
-            Self.animate(layer, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds), duration: Self.headerDuration, curve: .easeOut)
+            let size = Self.pageSizeAnimation(from: bounds, to: layer.bounds)
+            Self.animate(layer, key: "loom.header.bounds", keyPath: size.keyPath, from: size.from, to: size.to, duration: Self.headerDuration, curve: .easeOut)
         }
         CATransaction.commit()
     }

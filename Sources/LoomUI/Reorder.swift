@@ -174,7 +174,7 @@ extension LoomView {
         r.pointer = p
         r.range = range
         reorder = r
-        guard hold else { return }
+        guard r.liftsOnHold else { return }
         let item = DispatchWorkItem { [weak self, weak r] in
             guard let self, let r, self.reorder === r, !r.active, !r.landing else { return }
             r.holding = nil
@@ -197,7 +197,7 @@ extension LoomView {
     func reorderMouseDragged(_ p: CGPoint) -> Bool {
         guard let r = reorder, !r.landing else { return false }
         if !r.active {
-            if r.hold {
+            if r.liftsOnHold {
                 r.pointer = p
                 return false
             }
@@ -412,12 +412,7 @@ extension LoomView {
             a.duration = r.hold ? LoomView.stripSlide.duration : LoomView.reorderDrop
             a.timingFunction = CAMediaTimingFunction(name: r.hold ? .easeOut : .default)
             lift.plate.add(a, forKey: "loom.reorder.drop")
-            if !lift.subviews.isEmpty {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = a.duration
-                    for v in lift.subviews { v.animator().setFrameOrigin(NSPoint(x: v.frame.minX + dest.minX - from.x, y: v.frame.minY + dest.minY - from.y)) }
-                }
-            }
+            if !lift.subviews.isEmpty { slideLiftedNatives(lift, from: from, to: dest, duration: a.duration) }
         }
         CATransaction.commit()
     }

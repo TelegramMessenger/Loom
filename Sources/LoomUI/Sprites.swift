@@ -20,8 +20,7 @@ final class LoomSpriteView: SKView {
     }
 
     func refreshPause() {
-        let visible = window.map { $0.occlusionState.contains(.visible) } ?? false
-        let paused = !visible || isHidden || bounds.isEmpty
+        let paused = !windowVisible || isHidden || bounds.isEmpty
         if isPaused != paused { isPaused = paused }
     }
 

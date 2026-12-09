@@ -72,7 +72,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func snapshotPNG(scale: CGFloat, drawsNativeControls: Bool = false) -> Data? {
-        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap(LoomView.pngData)
     }
 
     @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false) -> CGImage? {
@@ -164,9 +164,7 @@ extension LoomView {
         for view in views where included(view) && seen.insert(ObjectIdentifier(view)).inserted {
             guard !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0, view.isDescendant(of: self), view.bounds.width > 0, view.bounds.height > 0 else { continue }
             let visible = view.visibleRect
-            guard !visible.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            guard let image = rep.cgImage else { continue }
+            guard !visible.isEmpty, let image = cachedDisplayImage(of: view) else { continue }
             let frame = view.convert(view.bounds, to: self)
             let clip = view.convert(visible, to: self)
             ctx.saveGState()
@@ -309,11 +307,7 @@ extension LoomView {
             guard let flag = modifiers[part] else { return false }
             flags.insert(flag)
         }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: text,
-                                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) else { return false }
-        keyDown(with: event)
-        return true
+        return sendAutomationKey(code, text, flags)
     }
 
     @_spi(LoomTools) public func automationLayerCounts() -> (layers: Int, flat: Int) {

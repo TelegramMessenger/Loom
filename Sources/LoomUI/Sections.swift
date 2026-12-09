@@ -28,7 +28,7 @@ public final class LoomSectionView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        removeScrollMonitor()
     }
 
     private func pageFrame(_ index: Int) -> NSRect {

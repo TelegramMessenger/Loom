@@ -10,5 +10,18 @@ extension LoomOpeningPress {
             self?.finish(at: nil)
         }
     }
+
+    var isInstalled: Bool { monitor != nil }
+
+    func uninstall() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        if let deactivation {
+            NotificationCenter.default.removeObserver(deactivation)
+            self.deactivation = nil
+        }
+    }
 }
 #endif

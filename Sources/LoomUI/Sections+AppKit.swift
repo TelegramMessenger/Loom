@@ -25,5 +25,12 @@ extension LoomSectionView {
     public override func resizeSubviews(withOldSize oldSize: NSSize) {
         layoutPages()
     }
+
+    func removeScrollMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
 }
 #endif

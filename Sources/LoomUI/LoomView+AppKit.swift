@@ -688,5 +688,37 @@ extension LoomView: NSTextFieldDelegate {
         }
         return true
     }
+
+    func prepareHost() {
+        wantsLayer = true
+        layerUsesCoreImageFilters = true
+        layerContentsRedrawPolicy = .never
+        layer?.addSublayer(content)
+    }
+
+    func sortSubviews(by ranks: [ObjectIdentifier: Int]) {
+        var ranks = ranks
+        withUnsafeMutablePointer(to: &ranks) { pointer in
+            sortSubviews({ a, b, context in
+                guard let ranks = context?.assumingMemoryBound(to: [ObjectIdentifier: Int].self).pointee else { return .orderedSame }
+                let x = ranks[ObjectIdentifier(a)] ?? 0, y = ranks[ObjectIdentifier(b)] ?? 0
+                return x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame
+            }, context: pointer)
+        }
+    }
+
+    static let longPressSlop: CGFloat = 2
+
+    func forwardPress(_ event: NSEvent, at p: CGPoint, into view: NSView) {
+        guard let target = view.hitTest(p) else { return }
+        if target.acceptsFirstResponder { window?.makeFirstResponder(target) }
+        target.mouseDown(with: event)
+    }
+
+    func passScrollWheel(_ event: NSEvent) {
+        super.scrollWheel(with: event)
+    }
 }
+
+typealias LoomFieldView = NSTextField
 #endif

@@ -67,5 +67,9 @@ extension LoomView {
         endDropSession()
         return target != nil
     }
+
+    func registerDropDestination() {
+        registerForDraggedTypes(LoomDropSession.types)
+    }
 }
 #endif

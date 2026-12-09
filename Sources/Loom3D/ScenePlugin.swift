@@ -355,13 +355,13 @@ public final class LoomScenePlugin: LoomViewPlugin {
         visibilityObservers = []
         observedWindow = window
         guard let window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-            visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.visibilityChanged() })
+        for (name, object) in Self.visibilityNotifications(of: window) {
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in self?.visibilityChanged() })
         }
     }
 
     func visibilityChanged() {
-        let shown = view?.window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+        let shown = view?.window.map(Self.windowShows) ?? false
         pendingRelease?.cancel()
         pendingRelease = nil
         if shown {
@@ -371,7 +371,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
         } else if renderer != nil {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.view?.window.map({ $0.occlusionState.contains(.visible) && !$0.isMiniaturized }) != true else { return }
+                guard let self, self.view?.window.map(Self.windowShows) != true else { return }
                 self.renderer?.releaseOffscreenMemory()
             }
             pendingRelease = work

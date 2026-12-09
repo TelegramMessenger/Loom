@@ -60,7 +60,7 @@ final class LoomOpeningPress {
     }
 
     func consume(_ event: NSEvent) -> Bool {
-        guard monitor != nil, event.timestamp >= self.event.timestamp else { return false }
+        guard isInstalled, event.timestamp >= self.event.timestamp else { return false }
         switch event.type {
         case .leftMouseDown:
             if isOpeningDown(event) { return isProtected }
@@ -85,14 +85,7 @@ final class LoomOpeningPress {
 
     func finish(at point: NSPoint?) {
         if Self.tracking === self { Self.tracking = nil }
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        if let deactivation {
-            NotificationCenter.default.removeObserver(deactivation)
-            self.deactivation = nil
-        }
+        uninstall()
         let release = onRelease
         onRelease = nil
         if isProtected { source?.openingPressDidFinish(at: point) }

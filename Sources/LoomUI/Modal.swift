@@ -178,7 +178,7 @@ public final class LoomModalView: NSView {
     public var onParentResize: ((NSSize) -> Void)?
 
     let container: Container
-    private let effect: NSVisualEffectView?
+    private let effect: EffectView?
     private var contentSize: NSSize
     var pressedOutside = false
     var controllerPressWindowOrigin: NSPoint?
@@ -234,21 +234,16 @@ public final class LoomModalView: NSView {
         let bounds = parent.bounds.insetBy(dx: style.inset, dy: style.inset)
         let containerSize = style.fullScreen ? bounds.size : LoomModalView.containerSize(contentSize, border: style.border != nil)
         container = Container(frame: NSRect(origin: .zero, size: containerSize), style: style, scale: scale, controllerSurface: options.contains(.controllerSurface))
-        effect = style.visualEffect ? NSVisualEffectView(frame: bounds) : nil
+        effect = style.visualEffect ? LoomModalView.makeEffect(frame: bounds) : nil
         super.init(frame: bounds)
         wantsLayer = true
-        layerContentsRedrawPolicy = .never
+        configureView()
         layer?.backgroundColor = style.fullScreen ? style.background : style.dim
         layer?.cornerRadius = style.inset
         autoresizingMask = [.width, .height]
         if let effect {
-            effect.material = NSVisualEffectView.Material(rawValue: LoomMaterialTemplates.ultraDarkRaw) ?? .titlebar
-            effect.blendingMode = .withinWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.autoresizingMask = [.width, .height]
             frame = effect.bounds
-            effect.addSubview(self)
+            embed(in: effect)
         }
         if options.contains(.contentBelowBackground) {
             content.frame = NSRect(origin: .zero, size: contentSize)
@@ -484,7 +479,7 @@ public final class LoomModalView: NSView {
     }
 
     private static func hostsVisualEffect(_ view: NSView) -> Bool {
-        view is NSVisualEffectView || view.subviews.contains(where: hostsVisualEffect)
+        view is EffectView || view.subviews.contains(where: hostsVisualEffect)
     }
 
     private func releaseSource() {
@@ -588,7 +583,7 @@ public final class LoomModalView: NSView {
             root?.removeFromSuperview()
             below?.removeFromSuperview()
             self?.releaseSource()
-            self?.overlayPresentation = nil
+            self?.didFinishClosing()
             self?.onDisappear?()
             completion?()
         }

@@ -24,7 +24,7 @@ public final class LoomSystemHapticPerformer: LoomHapticPerformer {
     public init() {}
 
     public func perform(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
-        NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
+        performSystemHaptic(kind, timing: timing)
     }
 }
 
@@ -162,7 +162,7 @@ public enum LoomHaptics {
 
     static func isPresented(_ view: LoomView) -> Bool {
         if let presentedOverride { return presentedOverride }
-        return NSApplication.shared.isActive && view.loomIsVisible
+        return appIsActive(for: view) && view.loomIsVisible
     }
 }
 

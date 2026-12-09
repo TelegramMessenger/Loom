@@ -69,8 +69,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        let label = element.style.accessibilityLabel
-        if label != (picker.accessibilityLabel() ?? "") { picker.setAccessibilityLabel(label.isEmpty ? nil : label) }
+        picker.applyAccessibilityLabel(element.style.accessibilityLabel)
         guard let hex = element.style.markers.asString, let rgb = LoomHSV.rgb(hex), rgb != applied, let hsv = LoomHSV(hex: hex) else { return }
         applied = rgb
         if rgb != LoomHSV.rgb(picker.hsv.hex) || !picker.configured { picker.hsv = hsv }
@@ -123,8 +122,8 @@ public final class LoomColorPickerView: NSView {
     public init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-        let root = layer!
+        configureDrawing()
+        let root = backingLayer!
         root.actions = LoomColorPickerView.noActions
         for l in [plane, bar, knob, pointer] { root.addSublayer(l) }
         pointer.contentsGravity = .center

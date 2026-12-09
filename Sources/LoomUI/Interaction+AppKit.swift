@@ -13,5 +13,9 @@ extension LoomInteractionView {
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     public override func accessibilityIsIgnored() -> Bool { true }
+
+    func prepare() {
+        wantsLayer = true
+    }
 }
 #endif

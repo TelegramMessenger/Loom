@@ -880,8 +880,8 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     }
 
     static func focused(_ view: LoomView) -> Bool {
-        guard NSApp?.isActive == true, let window = view.window else { return false }
-        return window.isKeyWindow
+        guard let window = view.window else { return false }
+        return windowHasFocus(window)
     }
 
     func admitContinuous(_ view: LoomView, fromFrame: Bool) -> Bool {
@@ -931,10 +931,12 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             guard let self, let view = self.view, view.window != nil, self.config.continuous, self.stopFrames != nil, !self.isFocused(view) else { return }
             self.pauseContinuous(.focus)
         }
-        focusObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: wake))
-        focusObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: sleep))
-        focusObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main, using: wake))
-        focusObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main, using: sleep))
+        for name in Self.focusGainedNotifications {
+            focusObservers.append(center.addObserver(forName: name, object: nil, queue: .main, using: wake))
+        }
+        for name in Self.focusLostNotifications {
+            focusObservers.append(center.addObserver(forName: name, object: nil, queue: .main, using: sleep))
+        }
     }
 
     func dropFocusObservers() {

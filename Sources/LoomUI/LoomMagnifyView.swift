@@ -84,7 +84,7 @@ public final class LoomMagnifyView: NSView {
 
     public func updateLayout(size: NSSize, animated: Bool) {
         let target = NSRect(origin: centered(contentView.frame.size), size: contentView.frame.size)
-        if animated { contentView.animator().frame = target } else { contentView.frame = target }
+        setContentFrame(target, animated: animated)
     }
 
     public func addSmart(for location: NSPoint) {
@@ -98,7 +98,7 @@ public final class LoomMagnifyView: NSView {
         let point = origin(for: location, from: contentView.frame)
         let size = magnifiedSize
         let target = NSRect(x: point.x, y: point.y, width: size.width, height: size.height)
-        if animated { contentView.animator().frame = target } else { contentView.frame = target }
+        setContentFrame(target, animated: animated)
     }
 
     private func origin(for location: NSPoint, from past: NSRect) -> NSPoint {

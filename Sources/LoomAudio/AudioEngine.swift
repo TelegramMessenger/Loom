@@ -94,7 +94,7 @@ public final class LoomAudioEngine {
         guard !failed else { return false }
         engine.prepare()
         do {
-            try engine.start()
+            try startEngine()
             starts += 1
             renderBaseline = engine.outputNode.lastRenderTime.flatMap { $0.isHostTimeValid ? $0.hostTime : nil }
             return true
@@ -152,7 +152,7 @@ public final class LoomAudioEngine {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.idleTimer = nil
-            self.engine.pause()
+            self.pauseForIdle()
         }
         idleTimer = timer
         timer.resume()

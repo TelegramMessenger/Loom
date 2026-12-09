@@ -124,10 +124,10 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private var pickupPlate: CALayer?
     private weak var pickupItem: Element?
     private var pickupCleanup: DispatchWorkItem?
-    private var escapeMonitor: Any?
+    var escapeMonitor: Any?
     var resignObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
-    private var cursorPushed = false
+    var cursorPushed = false
     private var tint: CGColor?
     private var isDark = false
 
@@ -155,9 +155,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     deinit {
         pickupCleanup?.cancel()
-        if cursorPushed { NSCursor.pop() }
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        stopTrackingGesture()
         if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
     }
 
@@ -474,16 +472,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if heldPosition != nil {
             set(items[index], offset: center - restFrame(items[index]).midX - hostOrigin().x, scale: nil, transition: .immediate)
         }
-        if let window = view?.window {
-            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
-                self.cancelSelection(animated: true)
-                return nil
-            }
-            resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-                self?.cancelSelection(animated: true)
-            }
-        }
+        startTrackingGesture()
         updateSelection(animated: true)
         if gesture != nil, elasticSelection, !allowsReordering, !reduceMotion, let group, let layer = group.renderObject as? LoomLayer {
             elasticElement = group

@@ -9,7 +9,7 @@ public final class LoomInteractionView: NSView {
         self.host = host
         self.elementId = elementId
         super.init(frame: .zero)
-        wantsLayer = true
+        prepare()
     }
 
     required init?(coder: NSCoder) {

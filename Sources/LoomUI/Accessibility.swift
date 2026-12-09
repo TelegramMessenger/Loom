@@ -146,7 +146,7 @@ extension LoomView {
     func text(of e: Element) -> String {
         let raw: String
         if !e.style.secretText.isEmpty {
-            raw = NSWorkspace.shared.isVoiceOverEnabled ? textSystem.secretText(for: e.style.secretText) ?? "" : ""
+            raw = LoomView.isVoiceOverRunning ? textSystem.secretText(for: e.style.secretText) ?? "" : ""
         } else if let box = e.textLayout as? TextBox, box.key.host != nil {
             raw = box.string as String
         } else {
@@ -491,7 +491,7 @@ extension LoomView {
                 }
                 let proxy = proxyPolicy.flatMap { $0.id == e.style.id && wantsAccessibilityRowProxy(e) ? $0 : nil }
                 if let proxy, !proxy.includes || proxy.model == nil { return }
-                if e.style.accessibilityRole == "sensitive" && !NSWorkspace.shared.isVoiceOverEnabled { return }
+                if e.style.accessibilityRole == "sensitive" && !Self.isVoiceOverRunning { return }
                 if let native = nativeView(for: e) {
                     registerNative?(native, e)
                     out.append(native)

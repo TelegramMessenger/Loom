@@ -49,5 +49,9 @@ extension LoomView {
         pb.declareTypes([.string], owner: nil)
         pb.setString(text, forType: .string)
     }
+
+    func windowShowsContent(_ window: NSWindow) -> Bool {
+        LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)
+    }
 }
 #endif

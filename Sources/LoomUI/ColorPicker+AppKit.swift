@@ -38,5 +38,13 @@ extension LoomColorPickerView {
         emit(force: true)
         part = nil
     }
+
+    func configureDrawing() {
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    func applyAccessibilityLabel(_ label: String) {
+        if label != (accessibilityLabel() ?? "") { setAccessibilityLabel(label.isEmpty ? nil : label) }
+    }
 }
 #endif

@@ -67,5 +67,15 @@ extension LoomGlassHostView {
     override func menu(for event: NSEvent) -> NSMenu? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { nil }
+
+    static func make() -> LoomGlassHostView {
+        let host = LoomGlassHostView(frame: .zero)
+        if #available(macOS 14.0, *) { host.clipsToBounds = false }
+        host.wantsLayer = true
+        host.layer?.masksToBounds = false
+        host.layerContentsRedrawPolicy = .never
+        host.autoresizesSubviews = false
+        return host
+    }
 }
 #endif
