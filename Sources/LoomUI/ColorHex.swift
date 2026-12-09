@@ -23,7 +23,7 @@ func loomFormatRGBHex(red: CGFloat, green: CGFloat, blue: CGFloat, uppercase: Bo
     return withUnsafeBytes(of: &bytes) { String(decoding: $0, as: UTF8.self) }
 }
 
-extension NSColor {
+extension LoomColor {
     public var loomSRGBHex: String {
         loomSRGBHex(uppercase: true)
     }

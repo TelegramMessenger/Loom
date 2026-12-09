@@ -8,11 +8,11 @@ struct LoomLegacyStrike: Equatable {
     let ink: Int?
     let color: CGColor?
 
-    static func cap(_ font: NSFont) -> NSNumber {
+    static func cap(_ font: LoomFont) -> NSNumber {
         NSNumber(value: Double(CTFontGetCapHeight(font as CTFont)))
     }
 
-    static func extract(_ string: NSAttributedString, base: NSFont) -> (NSAttributedString, [LoomLegacyStrike]) {
+    static func extract(_ string: NSAttributedString, base: LoomFont) -> (NSAttributedString, [LoomLegacyStrike]) {
         let all = NSRange(location: 0, length: string.length)
         var found = false
         string.enumerateAttributes(in: all, options: []) { attributes, _, stop in
@@ -26,7 +26,7 @@ struct LoomLegacyStrike: Equatable {
         out.enumerateAttributes(in: all, options: []) { attributes, range, _ in
             guard attributes[.strikethroughStyle] != nil || attributes[key] != nil else { return }
             out.removeAttribute(.strikethroughStyle, range: range)
-            out.addAttribute(key, value: cap(attributes[.font] as? NSFont ?? base), range: range)
+            out.addAttribute(key, value: cap(attributes[.font] as? LoomFont ?? base), range: range)
         }
         var strikes: [LoomLegacyStrike] = []
         out.enumerateAttributes(in: all, options: []) { attributes, range, _ in
@@ -38,7 +38,7 @@ struct LoomLegacyStrike: Equatable {
 
     private static func color(_ value: Any?) -> CGColor? {
         guard let value else { return nil }
-        if let value = value as? NSColor { return value.cgColor }
+        if let value = value as? LoomColor { return value.cgColor }
         if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return (value as! CGColor) }
         return nil
     }

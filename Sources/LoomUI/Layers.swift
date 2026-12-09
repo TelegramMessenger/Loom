@@ -1728,7 +1728,7 @@ final class ImageLayer: LoomLayer {
         add(a, forKey: "opacity")
     }
 
-    static func nine(_ image: CGImage, insets: NSEdgeInsets, size: CGSize, scale: CGFloat) -> CGImage? {
+    static func nine(_ image: CGImage, insets: LoomEdgeInsets, size: CGSize, scale: CGFloat) -> CGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale, rounding: .towardZero), let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)
@@ -1744,14 +1744,14 @@ final class ImageLayer: LoomLayer {
     static func render(_ name: String, size: CGSize, color: CGColor, scale: CGFloat, weight: String?, symbolsOnly: Bool = false) -> CGImage? {
         guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale, rounding: .towardZero),
               !symbolsOnly || pw * ph <= 512 * 512 else { return nil }
-        var image: NSImage? = nil
+        var image: LoomImage? = nil
         let scheme = name.utf8.contains(58)
         if #available(macOS 11.0, *), !scheme, isSymbolName(name) {
             let config = NSImage.SymbolConfiguration(pointSize: min(size.width, size.height) * 0.8, weight: LoomTheme.weight(weight ?? "regular"))
             image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
         }
         if symbolsOnly && image == nil { return nil }
-        if image == nil, !scheme, LoomRuntimeLimits.isPlainImageName(name) { image = NSImage(named: name) }
+        if image == nil, !scheme, LoomRuntimeLimits.isPlainImageName(name) { image = LoomImage(named: name) }
         guard let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)
@@ -2632,7 +2632,7 @@ final class ScrollLayer: LoomLayer {
         if expanded { showIndicator() } else { flashIndicator() }
     }
 
-    var scrollerInsets = NSEdgeInsets()
+    var scrollerInsets = LoomEdgeInsets()
 
     func knobRect(offset: CGFloat, contentSize: CGSize) -> CGRect {
         let s = max(1, contentsScale)

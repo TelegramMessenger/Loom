@@ -97,7 +97,7 @@ public struct LoomHostTextLayout {
 
     private static func isSupportedAttribute(_ value: Any) -> Bool {
         switch value {
-        case is NSFont, is NSColor, is NSNumber, is NSString, is NSURL, is NSParagraphStyle:
+        case is LoomFont, is LoomColor, is NSNumber, is NSString, is NSURL, is NSParagraphStyle:
             return true
         default:
             let type = CFGetTypeID(value as CFTypeRef)

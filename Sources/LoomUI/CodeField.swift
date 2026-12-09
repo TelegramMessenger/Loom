@@ -76,9 +76,9 @@ public final class LoomCodeFieldView: NSView {
     static let cell: CGFloat = 40
     static let gap: CGFloat = 8
     static let inset: CGFloat = 10
-    static let font: NSFont = {
+    static let font: LoomFont = {
         if #available(macOS 10.15, *) { return .monospacedSystemFont(ofSize: 24, weight: .medium) }
-        return NSFont(name: "Menlo-Regular", size: 24) ?? .systemFont(ofSize: 24)
+        return LoomFont(name: "Menlo-Regular", size: 24) ?? .systemFont(ofSize: 24)
     }()
 
     var style: Style { didSet { restyle() } }

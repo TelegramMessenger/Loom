@@ -11,13 +11,13 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         public var searchImage: CGImage
         public var clearImage: CGImage
         public var placeholder: String
-        public var textColor: NSColor
-        public var placeholderColor: NSColor
-        public var font: NSFont
+        public var textColor: LoomColor
+        public var placeholderColor: LoomColor
+        public var font: LoomFont
         public var cornerRadius: CGFloat
         public var imageScale: CGFloat
 
-        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: NSColor, placeholderColor: NSColor, font: NSFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
+        public init(background: CGColor, searchImage: CGImage, clearImage: CGImage, placeholder: String, textColor: LoomColor, placeholderColor: LoomColor, font: LoomFont = .systemFont(ofSize: 13), cornerRadius: CGFloat = 15, imageScale: CGFloat = 2) {
             self.background = background
             self.searchImage = searchImage
             self.clearImage = clearImage

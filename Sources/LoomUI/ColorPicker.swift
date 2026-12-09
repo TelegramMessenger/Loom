@@ -15,7 +15,7 @@ public struct LoomHSV: Equatable {
 
     public init?(hex: String) {
         guard let rgb = LoomHSV.rgb(hex) else { return nil }
-        let color = NSColor(deviceRed: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255, blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+        let color = LoomColor(deviceRed: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255, blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
         var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0
         color.getHue(&h, saturation: &s, brightness: &v, alpha: nil)
         self.init(hue: h, saturation: s, brightness: v)
@@ -211,7 +211,7 @@ public final class LoomColorPickerView: NSView {
             let path = CGMutablePath()
             path.addRoundedRect(in: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2)
             ctx.addPath(path)
-            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.setFillColor(LoomColor.white.cgColor)
             ctx.fillPath()
             let inner = CGMutablePath()
             let rect = bounds.insetBy(dx: 1, dy: 1)
@@ -220,7 +220,7 @@ public final class LoomColorPickerView: NSView {
             ctx.clip()
             let color = LoomHSV(hue: hsv.hue, saturation: hsv.saturation, brightness: 1).cgColor
             var locations: [CGFloat] = [0, 1]
-            if let gradient = CGGradient(colorsSpace: LoomColorPickerView.deviceSpace, colors: [color, NSColor.black.cgColor] as CFArray, locations: &locations) {
+            if let gradient = CGGradient(colorsSpace: LoomColorPickerView.deviceSpace, colors: [color, LoomColor.black.cgColor] as CFArray, locations: &locations) {
                 ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.width, y: 0), options: [])
             }
         }
@@ -237,11 +237,11 @@ public final class LoomColorPickerView: NSView {
             ctx.translateBy(x: phase.x, y: phase.y)
             let bounds = CGRect(x: 0, y: 0, width: side, height: side)
             ctx.setBlendMode(.copy)
-            ctx.setFillColor(NSColor.clear.cgColor)
+            ctx.setFillColor(LoomColor.clear.cgColor)
             ctx.fill(bounds)
             if let shadow { ctx.draw(shadow, in: bounds) }
             ctx.setBlendMode(.normal)
-            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.setFillColor(LoomColor.white.cgColor)
             ctx.fillEllipse(in: bounds.insetBy(dx: 3, dy: 3))
             ctx.setFillColor(color)
             ctx.fillEllipse(in: bounds.insetBy(dx: 4, dy: 4))
@@ -325,7 +325,7 @@ public final class LoomColorPickerView: NSView {
     }
 
     static func rgb(_ v: UInt32, _ alpha: CGFloat) -> CGColor {
-        NSColor(deviceRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: alpha).cgColor
+        LoomColor(deviceRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: alpha).cgColor
     }
 
     private struct GradientKey: Hashable {
@@ -353,7 +353,7 @@ public final class LoomColorPickerView: NSView {
         if let hit = shadows[scale] { return hit }
         let image = render(CGSize(width: knobSide, height: knobSide), scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
-            ctx.setFillColor(NSColor.clear.cgColor)
+            ctx.setFillColor(LoomColor.clear.cgColor)
             ctx.fill(CGRect(origin: .zero, size: size))
             ctx.setBlendMode(.normal)
             ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4.5, color: rgb(0x000000, 0.5))
@@ -368,12 +368,12 @@ public final class LoomColorPickerView: NSView {
         if let hit = pointers[scale] { return hit }
         let image = render(pointerSize, scale: scale, space: space) { ctx, size in
             ctx.setBlendMode(.clear)
-            ctx.setFillColor(NSColor.clear.cgColor)
+            ctx.setFillColor(LoomColor.clear.cgColor)
             ctx.fill(CGRect(origin: .zero, size: size))
             ctx.setBlendMode(.normal)
             let lineWidth: CGFloat = 1
-            ctx.setFillColor(NSColor.black.cgColor)
-            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setFillColor(LoomColor.black.cgColor)
+            ctx.setStrokeColor(LoomColor.white.cgColor)
             ctx.setLineWidth(lineWidth)
             ctx.setLineCap(.round)
             let pointerHeight: CGFloat = 6

@@ -508,7 +508,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
                 t.string = "3D needs Metal"
                 t.fontSize = 13
                 t.alignmentMode = .center
-                t.foregroundColor = NSColor.secondaryLabelColor.cgColor
+                t.foregroundColor = LoomColor.secondaryLabelColor.cgColor
                 t.contentsScale = view?.window?.backingScaleFactor ?? 2
                 fallback = t
             }

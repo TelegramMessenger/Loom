@@ -222,7 +222,7 @@ public final class LoomModalMorph {
             completion()
             return nil
         }
-        shadow.shadowColor = NSColor.black.cgColor
+        shadow.shadowColor = LoomColor.black.cgColor
         shadow.shadowRadius = shadowRadius
         shadow.shadowOffset = .zero
 

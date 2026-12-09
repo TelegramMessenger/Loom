@@ -167,9 +167,9 @@ final class AsciiGlyphAtlas {
     }
 
     static func font(size: CGFloat, bold: Bool) -> CTFont {
-        let weight: NSFont.Weight = bold ? .semibold : .medium
+        let weight: LoomFont.Weight = bold ? .semibold : .medium
         if #available(macOS 10.15, *) {
-            return NSFont.monospacedSystemFont(ofSize: size, weight: weight) as CTFont
+            return LoomFont.monospacedSystemFont(ofSize: size, weight: weight) as CTFont
         }
         let name = bold ? "Menlo-Bold" : "Menlo-Regular"
         return CTFontCreateWithName(name as CFString, size, nil)

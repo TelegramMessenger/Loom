@@ -23,7 +23,7 @@ public struct LoomTheme {
     public var fontSizes: [String: (CGFloat, String)] {
         didSet { identity = LoomTheme.identity(colors, fontSizes, nativeFonts, isDark) }
     }
-    public var nativeFonts: [String: NSFont] = [:] {
+    public var nativeFonts: [String: LoomFont] = [:] {
         didSet { identity = LoomTheme.identity(colors, fontSizes, nativeFonts, isDark) }
     }
     public var isDark: Bool {
@@ -47,7 +47,7 @@ public struct LoomTheme {
         self.identity = LoomTheme.identity(colors, self.fontSizes, [:], isDark)
     }
 
-    static func identity(_ colors: [String: CGColor], _ fonts: [String: (CGFloat, String)], _ nativeFonts: [String: NSFont], _ dark: Bool) -> Int {
+    static func identity(_ colors: [String: CGColor], _ fonts: [String: (CGFloat, String)], _ nativeFonts: [String: LoomFont], _ dark: Bool) -> Int {
         var colorHash = 0
         for (k, c) in colors {
             var h = Hasher()
@@ -162,10 +162,10 @@ public struct LoomTheme {
         guard let color = NSColor(cgColor: c)?.usingColorSpace(.deviceRGB) else { return nil }
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        return NSColor(hue: hue, saturation: saturation, brightness: brightness * amount, alpha: alpha).cgColor
+        return LoomColor(hue: hue, saturation: saturation, brightness: brightness * amount, alpha: alpha).cgColor
     }
 
-    static func weight(_ name: String) -> NSFont.Weight {
+    static func weight(_ name: String) -> LoomFont.Weight {
         switch name {
         case "ultraLight": return .ultraLight
         case "thin": return .thin
@@ -192,7 +192,7 @@ public struct LoomTheme {
         "nativeRichTruncation." + style
     }
 
-    func nativeFont(_ spec: FontSpec) -> NSFont? {
+    func nativeFont(_ spec: FontSpec) -> LoomFont? {
         guard let style = spec.style, spec.digits != true, spec.monospaced != true, spec.designName == nil else { return nil }
         let variant = spec.weight.flatMap { nativeFonts["\(style).\($0)"] }
         if let variant, spec.size.map({ $0 == variant.pointSize }) ?? true { return variant }
@@ -200,26 +200,26 @@ public struct LoomTheme {
         return font
     }
 
-    public func font(_ spec: FontSpec) -> NSFont {
+    public func font(_ spec: FontSpec) -> LoomFont {
         if let nativeFont = nativeFont(spec) { return nativeFont }
         let base = fontSizes[spec.style ?? "body"] ?? fontSizes["body"]!
         let size = max(1, min(200, spec.size ?? base.0))
         let weight = LoomTheme.weight(spec.weight ?? base.1)
-        let font: NSFont
+        let font: LoomFont
         if spec.digits == true {
-            font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            font = LoomFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
         } else if spec.monospaced == true {
-            if #available(macOS 10.15, *) { font = NSFont.monospacedSystemFont(ofSize: size, weight: weight) } else { font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) }
+            if #available(macOS 10.15, *) { font = LoomFont.monospacedSystemFont(ofSize: size, weight: weight) } else { font = LoomFont.monospacedDigitSystemFont(ofSize: size, weight: weight) }
         } else {
-            font = NSFont.systemFont(ofSize: size, weight: weight)
+            font = LoomFont.systemFont(ofSize: size, weight: weight)
         }
         guard let name = spec.designName else { return font }
         return LoomTheme.font(font, design: name, size: size)
     }
 
-    static func font(_ font: NSFont, design: String, size: CGFloat) -> NSFont {
+    static func font(_ font: LoomFont, design: String, size: CGFloat) -> LoomFont {
         guard #available(macOS 10.15, *) else { return font }
-        let system: NSFontDescriptor.SystemDesign
+        let system: LoomFontDescriptor.SystemDesign
         switch design {
         case "rounded": system = .rounded
         case "serif": system = .serif

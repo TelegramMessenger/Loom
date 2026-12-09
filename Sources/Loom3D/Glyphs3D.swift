@@ -232,8 +232,8 @@ final class GlyphAtlas3D {
 
     static func font(size: CGFloat, weight: Int) -> CTFont {
         if #available(macOS 10.15, *) {
-            let w: NSFont.Weight = weight == 0 ? .medium : (weight == 1 ? .bold : .heavy)
-            return NSFont.monospacedSystemFont(ofSize: size, weight: w) as CTFont
+            let w: LoomFont.Weight = weight == 0 ? .medium : (weight == 1 ? .bold : .heavy)
+            return LoomFont.monospacedSystemFont(ofSize: size, weight: w) as CTFont
         }
         return CTFontCreateWithName((weight == 0 ? "Menlo-Regular" : "Menlo-Bold") as CFString, size, nil)
     }
