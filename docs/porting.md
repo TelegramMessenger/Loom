@@ -61,7 +61,7 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | On `ports` |
 | 4a | `LoomPlatform` as `ios-port` has it; `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` import it in place of AppKit and name colours, fonts, images and insets through it, wherever `ios-port` has the same line | `ios-port` | On `ports` |
 | 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | On `ports` |
-| 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
+| 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | On `ports` |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
 | 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
@@ -81,11 +81,12 @@ Left on `ios-port`, because each brings behaviour the Mac does not have yet or r
 Each entry names the task, the declaration and what a caller writes instead.
 
 - **Task 4a.** `LoomSearchView.Style.init`'s `font:` is declared as `LoomFont`. On the Mac that is `NSFont`, so callers change nothing; the digester reports it as a type change because it compares spellings.
+- **Task 5.** None a caller sees. Twenty types moved from `LoomUI` into `LoomUICore`, from `LoomCompilation`, `LoomFile` and `LoomUserPrelude` to the override, frame-sample and screen-resolver types. `LoomUI` re-exports `LoomUICore`, so a client that imports only `LoomUI` names all twenty unchanged; that client builds against `ports` and against `main`.
 - **Task 4b.** None. The members it widened became internal, not public, and `LoomInputEvent` is `NSEvent` on the Mac. The digester's one report, `MTLDevice` gaining `NSObjectProtocol`, comes from the SDK's Metal header, not from Loom.
 
 ## Behaviour changes
 
-- **Presented values (task 5).** A presented value comes from Loom's animation model, so an animation not yet committed reads as its start value. `presentation()` gave the committed state, or nil outside a window. One `ScrollToTests` case asserted the old reading. On iOS a scroll catch stops at the presented value by default (`catchStop: .presented`), so this touches touch scrolling too.
+- **Presented values (task 5).** A presented value comes from Loom's animation model, so an animation not yet committed reads as its start value. `presentation()` gave the committed state, or nil outside a window. One `ScrollToTests` case asserted the old reading. On iOS a scroll catch stops at the presented value by default (`catchStop: .presented`), so this touches touch scrolling too. Both ports take it: every host runs one model, and the Mac's tests check the one Windows and iOS ship.
 
 ## Cost
 
@@ -108,6 +109,5 @@ Accepted. The handler's cost is the scroll decision running in `LoomUICore` and 
 
 ## Open questions
 
-1. Do presented values change as task 5 does, on both ports?
-2. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
-3. Does this page go to `main`, or leave with the branch?
+1. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
+2. Does this page go to `main`, or leave with the branch?
