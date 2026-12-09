@@ -32,7 +32,7 @@ A model goes into `LoomUICore` when more than one host needs it and it can be wr
 - **Public API breaks are allowed when they buy something.** Loom is still evolving fast, and keeping old forms alive is not a goal of its own. A break is deliberate and loud: it is listed under [API changes](#api-changes) with what a caller changes, and it fails to compile rather than changing what runs. A protocol requirement whose old implementations would keep compiling but stop being called is never acceptable. `swift package diagnose-api-breaking-changes origin/main` reports nothing that is not listed there or a type moved into `LoomUICore`. Because the digester cannot see through a re-export, a small client package that imports `LoomUI` without `@testable` and names each moved type has to build against `ports` and against `main`.
 - **No behaviour change on the Mac,** unless it is listed under [Behaviour changes](#behaviour-changes) and both ports agree.
 - **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Sharing code may cost a handler a few hundred instructions; it may not cost anything a whole-frame bench (a list scrolled by the wheel, a screen opened or updated) or a profile of the app can see. Results go under [Cost](#cost).
-- **Portable modules build off Apple.** Once the Windows package block lands (task 3), every commit that touches `LoomCore`, `LoomCompiler` or `LoomUICore` builds and passes their tests on Windows.
+- **Portable modules build off Apple.** Off macOS the package keeps only the portable modules and a `LoomTests` without `LoomTools`. Every commit that touches them builds with no warnings and passes `LoomTests` on Windows: `swift build --build-tests -Xlinker /STACK:8388608`, then `swift test --skip-build`. A test that needs `LoomTools` or AppKit sits inside `#if canImport(AppKit)`.
 - **No platform code.** No `#if os(Windows)` branch, no UIKit file, nothing only one port calls. The package manifest's platform blocks are the exception.
 - The repository's rules hold as everywhere: no unsafe code, no comments in code, linear history, every commit builds.
 
@@ -52,13 +52,13 @@ Shared names take a `Loom` prefix, as `LoomPlatform`'s do. Two ports must never 
 
 ## Tasks
 
-In landing order. **Ready** means built and checked on a branch off `main`; **todo** means not started.
+In landing order. **On `ports`** means committed and checked there; **built** means checked on another branch; **todo** means not started.
 
 | # | Task | From | Status |
 |---|---|---|---|
-| 1 | Fixes that stand alone: the chart tick value, the theme image test provider's lock | `windows-port` | Ready |
-| 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | Ready |
-| 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | Todo |
+| 1 | Fixes that stand alone: the chart tick value, the theme image test provider's lock | `windows-port` | On `ports` |
+| 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | On `ports` |
+| 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | On `ports` |
 | 4 | `LoomPlatform` and `LoomInputEvent`: the target, its names and the AppKit side of every file that takes them | `ios-port` | Todo |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
