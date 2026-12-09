@@ -91,7 +91,7 @@ extension LoomView {
 
     public func routeGameKey(_ event: LoomKeyEvent, down: Bool) {
         if down, event.key == .escape { releasePointerLock() }
-        if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
+        if plugins.contains(where: { down ? $0.routeKeyDown(self, event) : $0.routeKeyUp(self, event) }) { return }
         let name = LoomPlugins.keyName(event)
         if down {
             if focusTakesKey(name) { keyDown(event) }
@@ -104,7 +104,7 @@ extension LoomView {
     public override func keyUp(with event: NSEvent) {
         if !plugins.isEmpty {
             let key = LoomKeyEvent(event)
-            if plugins.contains(where: { $0.keyUp(self, event: key) }) { return }
+            if plugins.contains(where: { $0.routeKeyUp(self, key) }) { return }
         }
         super.keyUp(with: event)
     }
@@ -122,7 +122,7 @@ extension LoomView {
 
     func handleKeyDown(_ event: LoomKeyEvent) -> Bool {
         if event.key == .escape { releasePointerLock() }
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return true }
+        if !plugins.isEmpty, plugins.contains(where: { $0.routeKeyDown(self, event) }) { return true }
         if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
            handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifiers)], directInput: routesShortcutKeys && !event.isRepeat) { return true }
         if focused == nil, layerScrollMotion.keyDown(event) { return true }

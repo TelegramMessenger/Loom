@@ -15,6 +15,10 @@ public protocol LoomViewPlugin: AnyObject {
     func windowChanged(_ view: LoomView)
     func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool
     func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool
+    #if canImport(AppKit)
+    func keyDown(_ view: LoomView, event: NSEvent) -> Bool
+    func keyUp(_ view: LoomView, event: NSEvent) -> Bool
+    #endif
     func didScroll(_ view: LoomView, _ scroll: Element)
     func hitTransform(for element: Element) -> CATransform3D?
     func contentTransform(for element: Element) -> CGAffineTransform?
@@ -37,6 +41,24 @@ extension LoomViewPlugin {
     public func mouseMoved(_ view: LoomView, at point: CGPoint?) {}
     public func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
+    #if canImport(AppKit)
+    public func keyDown(_ view: LoomView, event: NSEvent) -> Bool { keyDown(view, event: LoomKeyEvent(event)) }
+    public func keyUp(_ view: LoomView, event: NSEvent) -> Bool { keyUp(view, event: LoomKeyEvent(event)) }
+    #endif
+
+    func routeKeyDown(_ view: LoomView, _ event: LoomKeyEvent) -> Bool {
+        #if canImport(AppKit)
+        if let native = event.nativeEvent { return keyDown(view, event: native) }
+        #endif
+        return keyDown(view, event: event)
+    }
+
+    func routeKeyUp(_ view: LoomView, _ event: LoomKeyEvent) -> Bool {
+        #if canImport(AppKit)
+        if let native = event.nativeEvent { return keyUp(view, event: native) }
+        #endif
+        return keyUp(view, event: event)
+    }
     public func didScroll(_ view: LoomView, _ scroll: Element) {}
     public func windowChanged(_ view: LoomView) {}
     public func hitTransform(for element: Element) -> CATransform3D? { nil }
