@@ -100,10 +100,16 @@ public final class LoomMenuPanel: NSView {
     }
 
     public static var supportsGlass: Bool {
+        glassClass != nil
+    }
+
+    private static var glassClass: NSView.Type? {
         #if arch(x86_64)
-        return false
+        return nil
         #else
-        return (NSClassFromString("NSGlassEffectView") as? NSView.Type) != nil
+        guard let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
+        let setters = ["setStyle:", "setCornerRadius:", "setTintColor:", "setContentView:"]
+        return setters.allSatisfy { cls.instancesRespond(to: NSSelectorFromString($0)) } ? cls : nil
         #endif
     }
 
@@ -254,16 +260,12 @@ public final class LoomMenuPanel: NSView {
     }
 
     static func makeGlass(cornerRadius: CGFloat) -> NSView? {
-        #if arch(x86_64)
-        return nil
-        #else
-        guard let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
+        guard let cls = glassClass else { return nil }
         let glass = cls.init(frame: .zero)
         glass.setValue(0, forKey: "style")
         glass.setValue(cornerRadius, forKey: "cornerRadius")
         glass.wantsLayer = true
         return glass
-        #endif
     }
 
     public func animateAppearance(anchor: NSPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) {
