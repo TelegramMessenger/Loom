@@ -33,7 +33,7 @@ A model goes into `LoomUICore` when more than one host needs it and it can be wr
 - **No behaviour change on the Mac,** unless it is listed under [Behaviour changes](#behaviour-changes) and both ports agree.
 - **Cost.** `loombench` in Release, instructions per event, against `main`, for whatever the commit moves: wheel, hit testing, presses, text. Sharing code may cost a handler a few hundred instructions; it may not cost anything a whole-frame bench (a list scrolled by the wheel, a screen opened or updated) or a profile of the app can see. Results go under [Cost](#cost).
 - **Portable modules build off Apple.** Off macOS the package keeps only the portable modules and a `LoomTests` without `LoomTools`. Every commit that touches them builds with no warnings and passes `LoomTests` on Windows: `swift build --build-tests -Xlinker /STACK:8388608`, then `swift test --skip-build`. A test that needs `LoomTools` or AppKit sits inside `#if canImport(AppKit)`.
-- **No platform code.** No `#if os(Windows)` branch, no UIKit file, nothing only one port calls. The package manifest's platform blocks are the exception.
+- **No platform code.** No `#if os(Windows)` branch, no UIKit file, nothing only one port calls. The exceptions are the package manifest's platform blocks and `LoomPlatform`, which names each type for AppKit and for UIKit and keeps the UIKit shims those names need.
 - The repository's rules hold as everywhere: no unsafe code, no comments in code, linear history, every commit builds.
 
 ## Names
@@ -59,7 +59,8 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 1 | Fixes that stand alone: the chart tick value, the theme image test provider's lock | `windows-port` | On `ports` |
 | 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | On `ports` |
 | 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | On `ports` |
-| 4 | `LoomPlatform` and `LoomInputEvent`: the target, its names and the AppKit side of every file that takes them | `ios-port` | Todo |
+| 4a | `LoomPlatform` as `ios-port` has it; `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` import it in place of AppKit and name colours, fonts, images and insets through it, wherever `ios-port` has the same line | `ios-port` | On `ports` |
+| 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | Todo |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
@@ -67,7 +68,9 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 
 ## API changes
 
-None yet. Each entry names the task, the declaration and what a caller writes instead.
+Each entry names the task, the declaration and what a caller writes instead.
+
+- **Task 4a.** `LoomSearchView.Style.init`'s `font:` is declared as `LoomFont`. On the Mac that is `NSFont`, so callers change nothing; the digester reports it as a type change because it compares spellings.
 
 ## Behaviour changes
 
@@ -95,6 +98,6 @@ Accepted. The handler's cost is the scroll decision running in `LoomUICore` and 
 ## Open questions
 
 1. Do presented values change as task 5 does, on both ports?
-2. Does task 4 bring `LoomPlatform`'s UIKit names too, or only the AppKit ones, with UIKit following on `ios-port`?
+2. Who lands task 4b? Outside its UIKit files `ios-port` differs from `ports` in about 275 files (+16,000 lines), most of it shared scroll and input work that still changes daily, so its author is the one who can split it.
 3. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
 4. Does this page go to `main`, or leave with the branch?
