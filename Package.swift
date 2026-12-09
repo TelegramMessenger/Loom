@@ -92,6 +92,9 @@ let package = Package(
 let portableTargets: Set<String> = ["LoomSIMD", "LoomGeometry", "LoomAtomic", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomUICore", "LoomUICoreTests"]
 package.targets = package.targets.filter { portableTargets.contains($0.name) }
 package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"]))
+package.products = package.products.filter { portableTargets.contains($0.name) }
+
+#if os(Windows)
 package.targets.append(.target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"], sources: ["ArchivePayload.swift", "MetadataDecoder.swift", "ValuePayload.swift"]))
 package.targets.append(.target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"], sources: ["AssetValueBridge.swift"]))
 package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "Developer/LibraryManifest.swift", "ToolJSON.swift", "PortableToolError.swift"]))
@@ -101,6 +104,6 @@ package.dependencies.append(.package(path: "../LoomWinRT"))
 package.targets.first { $0.name == "LoomUICore" }!.dependencies.append(.product(name: "LoomWinRT", package: "LoomWinRT"))
 package.targets.append(.target(name: "LoomUIWindows", dependencies: ["LoomUICore", "LoomGeometry", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUICore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
-package.products = package.products.filter { portableTargets.contains($0.name) }
 package.products.append(.executable(name: "loomc", targets: ["loomc"]))
+#endif
 #endif
