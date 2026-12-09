@@ -60,7 +60,7 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 2 | Portable base: SHA-256 and HMAC in `LoomCore`; `LoomSIMD`; `LoomGeometry`; `LoomCore`, `LoomCompiler` and `LoomTiledImport` without Darwin | `windows-port` | On `ports` |
 | 3 | A Windows package block for the portable modules and their tests, so the rule above is checked | `windows-port` | On `ports` |
 | 4a | `LoomPlatform` as `ios-port` has it; `LoomUI`, `LoomNavigation`, `Loom2D`, `Loom3D` and `LoomAudio` import it in place of AppKit and name colours, fonts, images and insets through it, wherever `ios-port` has the same line | `ios-port` | On `ports` |
-| 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | Todo |
+| 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | Todo, landed by `ios-port`'s author |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | Built on `main`; to rebuild on 4 |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests | `ios-port` | Todo |
 | 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
@@ -98,6 +98,5 @@ Accepted. The handler's cost is the scroll decision running in `LoomUICore` and 
 ## Open questions
 
 1. Do presented values change as task 5 does, on both ports?
-2. Who lands task 4b? Outside its UIKit files `ios-port` differs from `ports` in about 275 files (+16,000 lines), most of it shared scroll and input work that still changes daily, so its author is the one who can split it.
-3. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
-4. Does this page go to `main`, or leave with the branch?
+2. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
+3. Does this page go to `main`, or leave with the branch?
