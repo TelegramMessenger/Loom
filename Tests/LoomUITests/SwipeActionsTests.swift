@@ -133,6 +133,51 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertNil(native.layer?.animation(forKey: "loom.reveal.nativePosition"))
     }
 
+    func testSurfaceOfAFlattenedRowSitsBelowTheRowAndFollowsIt() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List(spacing: 0) {
+                for item in items key item.id {
+                    ZStack(alignment: .topLeading) {
+                        Text("Channel " + str(item.id)).margin(leading: 70, top: 10)
+                    }.frame(height: 62).fillWidth()
+                        .reveal(trailing: [["id": "pin", "title": "Pin"]], trailingInset: 1, surface: "#e5e5ea") { }
+                }
+            }
+        }
+        """
+        let (view, window, _) = try make(source: source)
+        defer { window.close() }
+        let rowLayer = try XCTUnwrap(row(view, 1))
+        XCTAssertTrue(rowLayer is FlatLayer)
+        XCTAssertFalse(rowLayer.masksToBounds)
+        let parent = try XCTUnwrap(rowLayer.superlayer)
+
+        XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 92), direction: -1))
+        let session = try XCTUnwrap(view.revealSession)
+        XCTAssertTrue(session.container.superlayer === rowLayer)
+        view.updateReveal(translation: -41, velocity: 0)
+        let surface = try XCTUnwrap(session.surface)
+        XCTAssertTrue(surface.superlayer === parent)
+        let surfaceIndex = try XCTUnwrap(parent.sublayers?.firstIndex(of: surface))
+        let rowIndex = try XCTUnwrap(parent.sublayers?.firstIndex(of: rowLayer))
+        XCTAssertLessThan(surfaceIndex, rowIndex)
+        XCTAssertEqual(surface.position.x, session.rowOrigin.x + 3, accuracy: 0.001)
+        XCTAssertEqual(surface.position.y, session.rowOrigin.y + 3, accuracy: 0.001)
+        XCTAssertEqual(rowLayer.transform.m41, -41, accuracy: 0.001)
+        XCTAssertEqual(surface.transform.m41, rowLayer.transform.m41, accuracy: 0.001)
+
+        view.endReveal(translation: -41, velocity: 0)
+        Self.waitForSimulation()
+        XCTAssertNotEqual(rowLayer.transform.m41, 0)
+        XCTAssertEqual(surface.transform.m41, rowLayer.transform.m41, accuracy: 0.001)
+
+        view.closeReveal(animated: false)
+        XCTAssertNil(surface.superlayer)
+        XCTAssertEqual(rowLayer.transform.m41, 0)
+    }
+
     func testOpenSwipeRefreshesActionVariantsAndResetsOnAChangedStructure() throws {
         let source = """
         state items = []

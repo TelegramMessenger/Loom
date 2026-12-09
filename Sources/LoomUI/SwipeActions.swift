@@ -533,6 +533,7 @@ final class LoomSwipeSession {
     private let pills: Bool
     let container = CALayer()
     let containerFollowsRow: Bool
+    let surfaceFollowsRow: Bool
     var surface: CALayer?
     var surfaceInset: CGFloat = 0
     let rowSize: CGSize
@@ -572,6 +573,7 @@ final class LoomSwipeSession {
         self.element = element
         self.row = row
         containerFollowsRow = !row.masksToBounds
+        surfaceFollowsRow = containerFollowsRow && !(row is FlatLayer) && row.contents == nil
         self.direction = direction
         self.optionLists = optionLists
         self.options = options
@@ -590,7 +592,7 @@ final class LoomSwipeSession {
             let l = CALayer()
             l.actions = LoomSwipeSession.noActions
             l.anchorPoint = .zero
-            l.zPosition = containerFollowsRow ? -2 : 0
+            l.zPosition = surfaceFollowsRow ? -2 : 0
             if #available(macOS 10.15, *) { l.cornerCurve = .continuous }
             l.backgroundColor = color
             l.cornerRadius = radius
@@ -776,7 +778,7 @@ final class LoomSwipeSession {
         put(container, "bounds", Comp(kind: .size, a: strip.width, b: strip.height))
         if let s = surface {
             put(s, "opacity", Comp(kind: .number, a: surfaceOpacity))
-            if !containerFollowsRow { put(s, "transform", Comp(kind: .translation, a: offset)) }
+            if !surfaceFollowsRow { put(s, "transform", Comp(kind: .translation, a: offset)) }
         }
         for i in buttons.indices {
             let b = buttons[i], g = button(i)
@@ -808,12 +810,12 @@ final class LoomSwipeSession {
             parent.insertSublayer(container, above: row)
         }
         if let s = surface {
-            if containerFollowsRow {
+            if surfaceFollowsRow {
                 if s.superlayer !== row { row.insertSublayer(s, at: 0) }
             } else if s.superlayer !== parent {
                 parent.insertSublayer(s, below: row)
             }
-            let origin: CGPoint = containerFollowsRow ? .zero : rowOrigin
+            let origin: CGPoint = surfaceFollowsRow ? .zero : rowOrigin
             s.bounds = CGRect(x: 0, y: 0, width: max(0, size.width - 2 * surfaceInset), height: max(0, size.height - 2 * surfaceInset))
             s.position = CGPoint(x: origin.x + surfaceInset, y: origin.y + surfaceInset)
         }
@@ -1745,7 +1747,9 @@ extension LoomView {
         }
         let offsetChanged = s.applied.first.flatMap { $0 }.map { $0.a != row.transform.m41 } ?? false
         let expectedParent = s.containerFollowsRow ? row : row.superlayer
-        guard nativesChanged || offsetChanged || !s.containerFollowsRow && s.rowOrigin != s.appliedOrigin || s.container.superlayer !== expectedParent || s.rest != nil && !s.motion.isAtRest && (s.probeLayer.map { $0.animation(forKey: s.probeKey) == nil } ?? false) else { return }
+        let expectedSurfaceParent = s.surfaceFollowsRow ? row : row.superlayer
+        let surfaceMoved = s.surface.map { $0.superlayer !== expectedSurfaceParent } ?? false
+        guard nativesChanged || offsetChanged || !s.surfaceFollowsRow && s.rowOrigin != s.appliedOrigin || s.container.superlayer !== expectedParent || surfaceMoved || s.rest != nil && !s.motion.isAtRest && (s.probeLayer.map { $0.animation(forKey: s.probeKey) == nil } ?? false) else { return }
         let now = CACurrentMediaTime()
         s.catchUp(to: now)
         settleReveal(s, now)
