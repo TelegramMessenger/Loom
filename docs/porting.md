@@ -45,6 +45,7 @@ Shared names take a `Loom` prefix, as `LoomPlatform`'s do. Two ports must never 
 | `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomFontDescriptor`, `LoomImage`, `LoomEdgeInsets`, `LoomWindow`, `LoomResponder`, `LoomLayoutDirection`, `LoomInputEvent`, the accessibility types | The AppKit or UIKit type | `LoomPlatform` |
 | `LoomCoreColor`, `LoomCoreImage`, `LoomCoreFont`, `LoomCoreEdgeInsets` (proposed) | Loom's own stand-ins for the Core Graphics and Core Text types where Apple's are missing | `LoomUICore`, `LoomGeometry` |
 | `LoomCoreLayer` | A layer with Core Animation's rules, for hosts without Core Animation | `LoomUICore` |
+| `LoomCALayer`, `LoomCAAnimation`, `LoomCATransaction`, `LoomCGColor`, `LoomCGPath`, `LoomCGContext`, ... | The Core Animation or Core Graphics type on Apple, Loom's stand-in elsewhere. Shared code that has to build off Apple names these; geometry keeps `LoomGeometry`'s own names, `CGAffineTransform` and `CATransform3D` | `LoomUICore` |
 | `LoomTextFont` | The font metrics `LoomUI`'s text layout reads, over `LoomFont` | `LoomUI` |
 | `LoomCursor`, `LoomInputPhase` | Cursor shapes; input phases | `LoomUICore` |
 
@@ -63,7 +64,7 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 4b | The `+AppKit` halves of `ios-port`'s split files, the shared halves they pair with, and `LoomInputEvent` in place of `NSEvent` | `ios-port` | On `ports` |
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | On `ports` |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests. `LoomGlidePlan`'s touch flight and its two tests stay on `ios-port` | `ios-port` | On `ports` |
-| 7 | Core Animation and Core Graphics names for hosts without them (`windows-port`'s `Platform*` aliases), renamed with the `Loom` prefix and kept beside `LoomPlatform`'s | `windows-port` | Todo |
+| 7 | Core Animation and Core Graphics names for hosts without them: `windows-port`'s `Platform*` aliases as `LoomCALayer`, `LoomCGColor` and so on, in `LoomUICore`. `LoomUI` keeps naming Core Animation | `windows-port` | On `ports` |
 | 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
 
 ### What task 4b took
@@ -84,6 +85,7 @@ Each entry names the task, the declaration and what a caller writes instead.
 - **Task 5.** None a caller sees. Twenty types moved from `LoomUI` into `LoomUICore`, from `LoomCompilation`, `LoomFile` and `LoomUserPrelude` to the override, frame-sample and screen-resolver types. `LoomUI` re-exports `LoomUICore`, so a client that imports only `LoomUI` names all twenty unchanged; that client builds against `ports` and against `main`.
 - **Task 4b.** None. The members it widened became internal, not public, and `LoomInputEvent` is `NSEvent` on the Mac. The digester's one report, `MTLDevice` gaining `NSObjectProtocol`, comes from the SDK's Metal header, not from Loom.
 - **Task 6.** Additions only. `LoomMotionTrack`, `LoomScrollInputKind` and `LoomScrollPhysicsProfile` are public in `LoomUICore`, as they are in `LoomUI` on `ios-port`, and `LoomUI` re-exports them. `LoomCurve` gains `initialVelocity` and `init(kind:duration:delay:initialVelocity:)`; the old initializer sets it to 0, where every curve reads as before. Nothing on the Mac uses them yet.
+- **Task 7.** Additions only: 29 `LoomCA*` and 16 `LoomCG*` type names, each an alias for the Apple type it names, with `LoomCATransitionKey`, `LoomCGColorSpaceCreateDeviceRGB()`, `LoomCGColorSpaceCreateDeviceGray()` and `LoomCACurrentMediaTime()`.
 
 ## Behaviour changes
 
