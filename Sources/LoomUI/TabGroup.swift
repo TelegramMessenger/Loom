@@ -447,7 +447,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         return CGPath(roundedRect: bounds, cornerWidth: min(size.width, size.height) / 2, cornerHeight: min(size.width, size.height) / 2, transform: nil).contains(local)
     }
 
-    func mouseDown(_ view: LoomView, at point: CGPoint, event: NSEvent) -> Bool {
+    func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {
         guard hits(point), let local = local(point) else { return false }
         beginSelection(at: local, timestamp: event.timestamp)
         return gesture != nil

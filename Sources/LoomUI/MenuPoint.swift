@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    func menuPointArguments(_ e: Element, _ event: NSEvent) -> [Value] {
+    func menuPointArguments(_ e: Element, _ event: LoomInputEvent) -> [Value] {
         let point = convert(event.locationInWindow, from: nil)
         let frame = absoluteFrame(e)
         return [.double(Double(point.x - frame.minX)), .double(Double(point.y - frame.minY)), .double(Double(point.x)), .double(Double(point.y))]

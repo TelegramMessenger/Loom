@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomLayerScrollMotion {
-    func absorbSystemMomentum(_ event: NSEvent) -> Bool {
+    func absorbSystemMomentum(_ event: LoomInputEvent) -> Bool {
         let momentum = event.momentumPhase
         guard event.phase.isEmpty, !momentum.isEmpty else { return false }
         if LoomLayerScrolling.logsMomentum {

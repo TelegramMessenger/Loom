@@ -264,7 +264,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             runtime.root.forEachDescendant(inset)
         }
     }
-    public var shouldScroll: ((NSEvent) -> Bool)?
+    public var shouldScroll: ((LoomInputEvent) -> Bool)?
     public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphAttributedText: NSAttributedString?
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphAttributedText != nil }
@@ -272,8 +272,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     private var scrollLatched = false
     private weak var latchedStrip: Element?
     private var stripUndecided = false
-    var bufferedStripEvents: [NSEvent] = []
-    var releasedStripEvents: [NSEvent] = []
+    var bufferedStripEvents: [LoomInputEvent] = []
+    var releasedStripEvents: [LoomInputEvent] = []
     private weak var stripsChecked: LoomRuntime?
     private var hasStrips = false
     var tooltipNodes: Set<Int32>?
@@ -799,7 +799,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     weak var revealWheelCandidate: Element?
     public var allowsRevealDirection: ((CGFloat) -> Bool)?
     public var requiresHorizontalRevealStart = false
-    public var onClaimedRevealScroll: ((NSEvent) -> Void)?
+    public var onClaimedRevealScroll: ((LoomInputEvent) -> Void)?
     public var revealScrollInverted: (() -> Bool)?
     var revealSampleClock: () -> CFTimeInterval = { CACurrentMediaTime() }
     public var makeRevealIcon: LoomRevealIconFactory?
@@ -2836,7 +2836,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         for c in e.children { setPressedChildren(c, on) }
     }
 
-    public internal(set) var menuEvent: NSEvent?
+    public internal(set) var menuEvent: LoomInputEvent?
     public var textMenu: LoomTextMenuPresenter?
     public var selectionOnlyTextMenu: ((Element) -> Bool)?
     public var textSelectionColor: ((Element) -> CGColor?)?
@@ -2871,7 +2871,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     @discardableResult
-    func openMenu(_ e: Element, event: NSEvent) -> Bool {
+    func openMenu(_ e: Element, event: LoomInputEvent) -> Bool {
         guard let a = e.style.onMenu else { return false }
         menuEvent = event
         defer { menuEvent = nil }
@@ -3101,7 +3101,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         setSlider(e, e.style.minValue + max(0, min(1, 1 - fromTop)) * span)
     }
 
-    private func verticalSliderWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
+    private func verticalSliderWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard renderer.hasVerticalSlider, let (e, _) = hit(runtime.root, p, { $0.kind == .slider && $0.style.vertical && self.isInteractive($0) }) else { return false }
         if !e.style.disabled { nudgeVertical(e, by: event.scrollingDeltaY) }
         return true
@@ -3155,7 +3155,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         passScrollWheel(event)
     }
 
-    func swipeScrollWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
+    func swipeScrollWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         switch event.phase {
         case .began:
             swipeDeltaX = 0
@@ -4456,7 +4456,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return min(a, offsets.count - 1)
     }
 
-    private func horizontalTarget(_ event: NSEvent, at p: CGPoint) -> Element? {
+    private func horizontalTarget(_ event: LoomInputEvent, at p: CGPoint) -> Element? {
         let phase = event.phase, momentum = event.momentumPhase
         if phase.contains(.began) || phase.contains(.mayBegin) {
             let continuing = stripUndecided && phase.contains(.began) && !bufferedStripEvents.isEmpty
@@ -4481,7 +4481,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return e
     }
 
-    private func decideStrip(_ event: NSEvent) -> Element? {
+    private func decideStrip(_ event: LoomInputEvent) -> Element? {
         guard let strip = latchedStrip else { return nil }
         guard stripUndecided else { return strip }
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
@@ -4500,7 +4500,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
         return strip
     }
 
-    private func stripTakes(_ event: NSEvent, _ strip: Element) -> Element? {
+    private func stripTakes(_ event: LoomInputEvent, _ strip: Element) -> Element? {
         guard strip.style.stripWheel else { return strip }
         return abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? strip : nil
     }

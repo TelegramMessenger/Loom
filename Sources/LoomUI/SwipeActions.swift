@@ -35,7 +35,7 @@ final class LoomSwipeDragSession {
 
 enum LoomRevealWheelGesture {
     case idle
-    case waitingForDirection(began: NSEvent, point: CGPoint)
+    case waitingForDirection(began: LoomInputEvent, point: CGPoint)
     case tracking(translation: CGFloat, skipsNextChange: Bool)
     case suppressingMomentum
 }

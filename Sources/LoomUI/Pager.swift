@@ -34,11 +34,11 @@ extension LoomView {
         return local.x <= zone || local.x >= row.frame.width - zone
     }
 
-    public func pagerWheel(_ event: NSEvent) -> Bool {
+    public func pagerWheel(_ event: LoomInputEvent) -> Bool {
         pagerScrollWheel(event, at: convert(event.locationInWindow, from: nil))
     }
 
-    func pagerScrollWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
+    func pagerScrollWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard runtime.hasPagers else { return false }
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) { pagerTarget = pager(at: p) }
         let target = pagerTarget

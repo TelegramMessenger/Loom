@@ -104,7 +104,7 @@ final class LoomLayerScrollMotion {
         return top ? e.style.elastic.top : e.style.elastic.bottom
     }
 
-    func wheel(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         if absorbSystemMomentum(event) { return true }
         let gesture = event.hasPreciseScrollingDeltas && !event.phase.isEmpty
         if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
@@ -120,7 +120,7 @@ final class LoomLayerScrollMotion {
         return handled
     }
 
-    private func deferredToFrames(_ event: NSEvent) -> Bool {
+    private func deferredToFrames(_ event: LoomInputEvent) -> Bool {
         guard let view else { return false }
         let steady = event.phase.isEmpty || event.phase == .changed || (event.phase == .began && event.hasPreciseScrollingDeltas && defersGestureStart)
         return steady && view.canDeferToFrames
@@ -130,7 +130,7 @@ final class LoomLayerScrollMotion {
         LoomLayerScrollMotion.holdsGestureRate && framesTicking
     }
 
-    private func wheelStep(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+    private func wheelStep(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
         latched = target ?? view.layerScrollTarget(at: p)
         guard let e = latched, e.rendered else { return false }
@@ -472,7 +472,7 @@ extension LoomView {
         liveScrollObservers.removeAll { $0.id == id }
     }
 
-    public func autoscroll(_ e: Element, with event: NSEvent) {
+    public func autoscroll(_ e: Element, with event: LoomInputEvent) {
         guard e.rendered, e.maxScrollOffset > 0 else { return }
         let p = convert(event.locationInWindow, from: nil)
         let r = rect(of: e)

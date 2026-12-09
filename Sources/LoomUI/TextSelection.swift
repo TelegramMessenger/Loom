@@ -309,7 +309,7 @@ extension LoomView {
         (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
     }
 
-    func selectionMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
+    func selectionMouseDown(_ event: LoomInputEvent, _ p: CGPoint) -> Bool {
         let shift = event.modifierFlags.contains(.shift)
         if !shift { clearTextSelection() }
         guard let (e, box, local) = selectableText(at: p),
@@ -324,7 +324,7 @@ extension LoomView {
         return true
     }
 
-    func selectionMouseDragged(_ event: NSEvent) -> Bool {
+    func selectionMouseDragged(_ event: LoomInputEvent) -> Bool {
         guard let e = textSelection.anchorElement, let anchor = textSelection.anchor, let box = textBox(e) else { return false }
         if let down = textSelection.downLocation {
             let old = (ceil(down.x), ceil(down.y))
@@ -340,7 +340,7 @@ extension LoomView {
         return true
     }
 
-    func selectionMouseUp(_ event: NSEvent) -> Bool {
+    func selectionMouseUp(_ event: LoomInputEvent) -> Bool {
         let p = convert(event.locationInWindow, from: nil)
         let anchored = textSelection.anchorElement
         textSelection.anchor = nil

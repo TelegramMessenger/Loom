@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 public struct LoomTextMenu {
-    public let event: NSEvent
+    public let event: LoomInputEvent
     public let text: String
     public let link: String?
     public let attributedText: NSAttributedString?
@@ -11,7 +11,7 @@ public struct LoomTextMenu {
     public let selectionRange: NSRange?
     public let selectionOnly: Bool
 
-    public init(event: NSEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false) {
+    public init(event: LoomInputEvent, text: String, link: String?, attributedText: NSAttributedString? = nil, linkValue: Any? = nil, linkText: String? = nil, selectionRange: NSRange? = nil, selectionOnly: Bool = false) {
         self.event = event
         self.text = text
         self.link = link
@@ -66,7 +66,7 @@ extension LoomView {
     }
 
     @discardableResult
-    func openContextMenu(_ event: NSEvent, at p: CGPoint) -> Bool {
+    func openContextMenu(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard let e = contextMenuElement(at: p) else { return false }
         if e.style.onMenu != nil { return openMenu(e, event: event) }
         if openTextMenu(e, event: event, at: p) { return true }
@@ -74,7 +74,7 @@ extension LoomView {
         return openMenu(target, event: event)
     }
 
-    func openTextMenu(_ e: Element, event: NSEvent, at p: CGPoint) -> Bool {
+    func openTextMenu(_ e: Element, event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard let present = textMenu, let kind = textMenuKind(e), let box = textBox(e) else { return false }
         let local = textPoint(e, box, root: p)
         guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return false }

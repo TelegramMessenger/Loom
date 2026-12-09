@@ -4,7 +4,7 @@ final class LoomOpeningPress {
     private static var dispatching: LoomOpeningPress?
     private static var tracking: LoomOpeningPress?
 
-    let event: NSEvent
+    let event: LoomInputEvent
     private weak var source: LoomView?
     private weak var window: NSWindow?
     private let start: NSPoint
@@ -21,7 +21,7 @@ final class LoomOpeningPress {
         self.start = window.convertPoint(toScreen: event.locationInWindow)
     }
 
-    static func dispatch(_ event: NSEvent, from source: LoomView, activate: () -> Void) {
+    static func dispatch(_ event: LoomInputEvent, from source: LoomView, activate: () -> Void) {
         let previous = dispatching
         tracking?.finish(at: nil)
         let press = source.window.map { LoomOpeningPress(event: event, source: source, window: $0) }
@@ -39,12 +39,12 @@ final class LoomOpeningPress {
         return nil
     }
 
-    static func event(for source: LoomView) -> NSEvent? {
+    static func event(for source: LoomView) -> LoomInputEvent? {
         guard let press = tracking, press.source === source, press.window === source.window else { return nil }
         return press.event
     }
 
-    static func consume(_ event: NSEvent, from source: LoomView) -> Bool {
+    static func consume(_ event: LoomInputEvent, from source: LoomView) -> Bool {
         guard let press = tracking, press.source === source else { return false }
         return press.consume(event)
     }
@@ -55,11 +55,11 @@ final class LoomOpeningPress {
         source?.openingPressDidPresent()
     }
 
-    private func isOpeningDown(_ event: NSEvent) -> Bool {
+    private func isOpeningDown(_ event: LoomInputEvent) -> Bool {
         event.type == .leftMouseDown && event.timestamp == self.event.timestamp && event.eventNumber == self.event.eventNumber
     }
 
-    func consume(_ event: NSEvent) -> Bool {
+    func consume(_ event: LoomInputEvent) -> Bool {
         guard isInstalled, event.timestamp >= self.event.timestamp else { return false }
         switch event.type {
         case .leftMouseDown:
@@ -94,7 +94,7 @@ final class LoomOpeningPress {
 }
 
 public extension LoomView {
-    var pressTapEvent: NSEvent? { LoomOpeningPress.event(for: self) }
+    var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
 
     static func protectOpeningPress(in window: NSWindow?) {
         LoomOpeningPress.current(in: window)?.protect()

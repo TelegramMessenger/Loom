@@ -2,7 +2,7 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    public static func keyName(_ event: NSEvent) -> String? {
+    public static func keyName(_ event: LoomInputEvent) -> String? {
         switch event.keyCode {
         case 123: return "left"
         case 124: return "right"
@@ -21,7 +21,7 @@ extension LoomView {
         }
     }
 
-    public static func keyModifiers(_ flags: NSEvent.ModifierFlags) -> Value {
+    public static func keyModifiers(_ flags: LoomInputEvent.ModifierFlags) -> Value {
         var list: [Value] = []
         if flags.contains(.shift) { list.append("shift") }
         if flags.contains(.command) { list.append("cmd") }
@@ -30,7 +30,7 @@ extension LoomView {
         return .list(list)
     }
 
-    public static func shortcutKeyName(_ event: NSEvent) -> String? {
+    public static func shortcutKeyName(_ event: LoomInputEvent) -> String? {
         if event.keyCode == 48 { return "tab" }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard !flags.isDisjoint(with: [.control, .command]), let characters = event.charactersIgnoringModifiers?.lowercased(),

@@ -1336,14 +1336,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return extras.first { $0.scene.node(id) != nil } ?? self
     }
 
-    public func mouseDown(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
         guard !extras.isEmpty else { return press(view, at: p, event: event) }
         let target = sceneOwning(p, view) ?? self
         pressedScene = target
         return target.press(view, at: p, event: event)
     }
 
-    func press(_ view: LoomView, at p: CGPoint, event: NSEvent) -> Bool {
+    func press(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool {
         noteInteraction()
         pendingTap = nil
         if usesPanels, panelTarget(view, at: p) != nil { return false }
@@ -1455,11 +1455,11 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func r3(_ v: Float) -> Value { .double((Double(v) * 1000).rounded() / 1000) }
 
-    static func keyName(_ event: NSEvent) -> String {
+    static func keyName(_ event: LoomInputEvent) -> String {
         LoomPlugins.keyName(event)
     }
 
-    public func keyDown(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
         noteInteraction()
         guard let c = container, let root = view.runtime.root, LoomScenePlugin.contains(root, c) else { return false }
         if !event.isARepeat { heldKeyNames[event.keyCode] = LoomScenePlugin.keyName(event) }
@@ -1477,7 +1477,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return p != nil
     }
 
-    public func keyUp(_ view: LoomView, event: NSEvent) -> Bool {
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool {
         heldKeyNames[event.keyCode] = nil
         guard keysDown.remove(event.keyCode) != nil else { return false }
         if keyParameters >= 2 { _ = view.handle("key", [.string(LoomScenePlugin.keyName(event)), .bool(false)]) }
