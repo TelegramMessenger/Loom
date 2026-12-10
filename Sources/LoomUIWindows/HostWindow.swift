@@ -93,10 +93,10 @@ open class LoomHostWindow: LoomWindow {
         get { super.contentView }
         set {
             guard newValue !== super.contentView else { return }
-            super.contentView?.layer?.removeFromSuperlayer()
+            withoutActions { super.contentView?.layer?.removeFromSuperlayer() }
             super.contentView = newValue
             guard let newValue, let layer = newValue.layer else { return }
-            root.addSublayer(layer)
+            withoutActions { root.addSublayer(layer) }
             newValue.frame = CGRect(origin: .zero, size: contentSize)
         }
     }
@@ -150,12 +150,16 @@ open class LoomHostWindow: LoomWindow {
     private func resized() {
         let size = contentSize
         frame.size = size
-        LoomTransaction.begin()
-        LoomTransaction.setDisableActions(true)
-        root.frame = CGRect(origin: .zero, size: size)
-        LoomTransaction.commit()
+        withoutActions { root.frame = CGRect(origin: .zero, size: size) }
         contentView?.frame = CGRect(origin: .zero, size: size)
         LoomTransaction.flush()
+    }
+
+    private func withoutActions(_ change: () -> Void) {
+        LoomTransaction.begin()
+        LoomTransaction.setDisableActions(true)
+        change()
+        LoomTransaction.commit()
     }
 
     private func event(_ type: LoomInputEvent.EventType, _ x: Float, _ y: Float, _ modifiers: UInt32, age: Double = 0) -> LoomInputEvent {

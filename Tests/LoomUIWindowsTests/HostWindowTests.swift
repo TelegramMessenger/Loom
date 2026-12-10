@@ -68,6 +68,20 @@ final class HostWindowTests: PixelTestCase {
         return view
     }
 
+    func testContentIsPlacedWithoutFadingIn() throws {
+        let window = try window()
+        LoomTransaction.flush()
+        let root = try XCTUnwrap(recording(window).layer?.superlayer)
+        LoomTransaction.flush()
+        XCTAssertNil(root.animationKeys())
+        _ = recording(window)
+        LoomTransaction.flush()
+        XCTAssertNil(root.animationKeys())
+        window.contentView = nil
+        LoomTransaction.flush()
+        XCTAssertNil(root.animationKeys())
+    }
+
     private func page(_ source: String, in window: LoomHostWindow) throws -> LoomView {
         let document = try LoomCompiler.compile(source, trust: .app)
         let view = LoomView(document: document, frame: CGRect(origin: .zero, size: window.contentSize), trust: .app)
