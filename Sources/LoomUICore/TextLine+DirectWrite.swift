@@ -35,7 +35,7 @@ public struct LoomTextRun: Equatable {
 }
 
 package typealias LoomTextLines = [LoomTextLine]
-package typealias LoomNativeTextLine = LoomTextLine
+public typealias LoomNativeTextLine = LoomTextLine
 
 public struct LoomTextLine {
     let native: TextLine
@@ -74,6 +74,17 @@ public struct LoomTextLine {
             start += length
         }
         return (layout, start)
+    }
+
+    package var base: LoomNativeTextLine { self }
+
+    package func runs(resolving color: LoomCGColor, inks colors: [LoomCGColor]) -> [LoomTextRun] {
+        source.enumerated().map { tag, run in
+            var run = run
+            run.style.ink = .color(ink(tag, colors) ?? color)
+            run.style.inkIndex = nil
+            return run
+        }
     }
 
     public var range: NSRange { NSRange(location: Int(native.start), length: Int(native.length)) }
@@ -151,7 +162,7 @@ public struct LoomTextLine {
         return starts.indices.map { i in (starts[i], i + 1 < starts.count ? starts[i + 1] : count, widths[starts[i]] ?? 0) }
     }
 
-    static func slice(_ source: [LoomTextRun], _ lower: Int, _ upper: Int) -> [LoomTextRun] {
+    package static func slice(_ source: [LoomTextRun], _ lower: Int, _ upper: Int) -> [LoomTextRun] {
         var result: [LoomTextRun] = []
         var offset = 0
         for run in source {

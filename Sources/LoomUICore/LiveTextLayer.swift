@@ -43,17 +43,11 @@ package final class LiveTextLayer: LoomCALayer {
         anchorPoint = .zero
     }
 
-#if canImport(QuartzCore)
     package override init(layer: Any) {
         super.init(layer: layer)
     }
 
     package required init?(coder: NSCoder) { fatalError() }
-#else
-    package required init(layer: Any) {
-        super.init(layer: layer)
-    }
-#endif
 
     package override func action(forKey event: String) -> LoomCAAction? { NSNull() }
 

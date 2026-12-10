@@ -38,6 +38,27 @@ extension TextBox {
         ctx.restoreGState()
     }
 
+    package static func inkBounds(lines: [LoomTextLine], origins: [CGPoint]) -> CGRect {
+        var out = CGRect.null
+        for (line, o) in zip(lines, origins) {
+            if let bounds = line.imageBounds { out = out.union(bounds.offsetBy(dx: o.x, dy: o.y)) }
+        }
+        return out
+    }
+
+    package var singleInk: LoomCGColor?? { .none }
+
+    package func attributed(_ range: NSRange) -> NSAttributedString? {
+        guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= string.length else { return nil }
+        let out = NSMutableAttributedString(string: string.substring(with: range))
+        for link in links {
+            let common = NSIntersectionRange(link.range, range)
+            guard common.length > 0 else { continue }
+            out.addAttribute(.link, value: link.target, range: NSRange(location: common.location - range.location, length: common.length))
+        }
+        return out
+    }
+
     package func ink() -> CGRect? {
         guard backgrounds.isEmpty, images.isEmpty, spoilers.isEmpty, quotes.isEmpty else { return nil }
         let decorated = key.underline || key.strike || !key.spans.isNull || key.markdown == LoomRichMarkdown.mode

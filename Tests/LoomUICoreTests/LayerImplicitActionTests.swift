@@ -45,17 +45,11 @@ private final class Logged: LoomCALayer {
         super.init()
     }
 
-    #if canImport(QuartzCore)
     override init(layer: Any) {
         super.init(layer: layer)
     }
 
     required init?(coder: NSCoder) { nil }
-    #else
-    required init(layer: Any) {
-        super.init(layer: layer)
-    }
-    #endif
 
     override func action(forKey event: String) -> LoomCAAction? {
         journal.asked.append("\(tag) \(event)")

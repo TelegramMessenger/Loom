@@ -479,4 +479,120 @@ final class VisualDrawingTests: PixelTestCase {
         assertSpan(image.row(25, "G"), 0...49)
         XCTAssertNil(image.row(25, "R"))
     }
+
+    private func image(_ pixels: [[UInt8]], width: Int) throws -> LoomCoreImage {
+        let height = pixels.count / width
+        let provider = try XCTUnwrap(LoomDataProvider(data: Data(pixels.flatMap { $0 })))
+        let space = try XCTUnwrap(LoomColorSpace(name: LoomColorSpace.sRGB))
+        let info = LoomBitmapInfo(rawValue: LoomImageAlphaInfo.premultipliedLast.rawValue)
+        return try XCTUnwrap(LoomCoreImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent))
+    }
+
+    private func shown(_ paint: @escaping (LoomGraphicsContext) -> Void) throws -> Image {
+        try render { root in
+            root.addSublayer(painted(CGRect(x: 20, y: 30, width: 100, height: 50), paint))
+        }
+    }
+
+    func testAnImageStandsOnItsRectsTop() throws {
+        let pixels = try image([[255, 0, 0, 255], [0, 255, 0, 255]], width: 1)
+        let image = try shown { ctx in
+            ctx.interpolationQuality = .none
+            ctx.draw(pixels, in: CGRect(x: 10, y: 10, width: 40, height: 20))
+        }
+        assertSpan(image.row(45, "G"), 30...69)
+        assertSpan(image.column(50, "G"), 40...49)
+        assertSpan(image.column(50, "R"), 50...59)
+    }
+
+    func testAnImageMadeOfADrawingIsDrawnLikeItsPixels() throws {
+        let image = try shown { ctx in
+            let made = LoomGraphicsContext(width: 4, height: 4)
+            made.setFillColor(self.red)
+            made.fill(CGRect(x: 0, y: 2, width: 4, height: 2))
+            made.setFillColor(self.green)
+            made.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+            made.fill(CGRect(x: 0, y: 0, width: 100, height: 2))
+            ctx.draw(made.makeImage()!, in: CGRect(x: 10, y: 10, width: 40, height: 20))
+        }
+        assertSpan(image.row(45, "G"), 30...69)
+        assertSpan(image.column(50, "G"), 40...49)
+        assertSpan(image.column(50, "R"), 50...59)
+    }
+
+    func testAnImageDrawsAtTheContextsAlpha() throws {
+        let pixels = try image([[255, 0, 0, 255]], width: 1)
+        let image = try shown { ctx in
+            ctx.setAlpha(0.5)
+            ctx.draw(pixels, in: CGRect(x: 10, y: 10, width: 40, height: 20))
+        }
+        XCTAssertEqual(image.red(50, 50), 128, accuracy: 2)
+    }
+
+    func testAMaskLetsThroughItsOpaquePixels() throws {
+        let pixels = try image([[0, 0, 0, 255], [0, 0, 0, 0]], width: 2)
+        let image = try shown { ctx in
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 10, y: 10, width: 40, height: 20), mask: pixels)
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
+            ctx.restoreGState()
+            ctx.setFillColor(self.green)
+            ctx.fill(CGRect(x: 80, y: 0, width: 20, height: 50))
+        }
+        assertSpan(image.column(35, "R"), 40...59)
+        assertSpan(image.row(50, "R"), 30...49, within: 10)
+        XCTAssertEqual(image.name(65, 50), ".")
+        assertSpan(image.row(50, "G"), 100...119)
+    }
+
+    func testAMaskMadeOfADrawingLetsThroughWhatItPaints() throws {
+        let image = try shown { ctx in
+            let made = LoomGraphicsContext(width: 40, height: 20)
+            made.setFillColor(self.blue)
+            made.fill(CGRect(x: 0, y: 0, width: 20, height: 5))
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 10, y: 10, width: 40, height: 20), mask: made.makeImage()!)
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
+            ctx.restoreGState()
+        }
+        assertSpan(image.row(42, "R"), 30...49)
+        assertSpan(image.column(40, "R"), 40...44)
+        XCTAssertNil(image.row(42, "B"))
+    }
+
+    func testAShadowFallsBelowItsFill() throws {
+        let image = try shown { ctx in
+            ctx.setShadow(offset: CGSize(width: 0, height: -20), blur: 0, color: self.green)
+            ctx.setFillColor(self.red)
+            ctx.fill(CGRect(x: 10, y: 5, width: 40, height: 10))
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.fill(CGRect(x: 70, y: 5, width: 20, height: 10))
+        }
+        assertSpan(image.column(50, "R"), 35...44)
+        assertSpan(image.column(50, "G"), 55...64)
+        assertSpan(image.row(60, "G"), 30...69)
+    }
+
+    func testARadialGradientStopsAtItsCircles() throws {
+        let gradient = try XCTUnwrap(LoomGradient(colorsSpace: nil, colors: [red, red], locations: [0, 1]))
+        let image = try shown { ctx in
+            ctx.drawRadialGradient(gradient, startCenter: CGPoint(x: 50, y: 25), startRadius: 10, endCenter: CGPoint(x: 50, y: 25), endRadius: 20, options: [])
+        }
+        assertSpan(image.row(55, "R"), 50...89, within: 1)
+        assertSpan(image.column(70, "R"), 35...74, within: 1)
+        XCTAssertEqual(image.name(70, 55), ".")
+    }
+
+    func testARadialGradientRunsBetweenItsCircles() throws {
+        let gradient = try XCTUnwrap(LoomGradient(colorsSpace: nil, colors: [red, green], locations: [0, 1]))
+        let image = try shown { ctx in
+            ctx.scaleBy(x: 2, y: 1)
+            ctx.drawRadialGradient(gradient, startCenter: CGPoint(x: 25, y: 25), startRadius: 5, endCenter: CGPoint(x: 25, y: 25), endRadius: 15, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        assertSpan(image.row(55, "R"), 58...81, within: 3)
+        XCTAssertEqual(image.red(90, 55), 128, accuracy: 8)
+        XCTAssertEqual(image.name(110, 55), "G")
+    }
 }

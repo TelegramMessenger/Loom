@@ -5,54 +5,174 @@ import LoomUICore
 import UWP
 
 enum LoomDrawingReplay {
-    static func draw(_ drawing: LoomDrawing, into canvas: Canvas, _ thread: LoomCompositionThread) {
-        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(drawing.height))
-        try! canvas.begin(Float(drawing.width), Float(drawing.height), 1)
+    private struct State {
         var blend: Int32 = 0
+        var shaded = false
+    }
+
+    static func draw(_ drawing: LoomDrawing, into canvas: Canvas, _ thread: LoomCompositionThread) {
+        try! canvas.begin(Float(drawing.width), Float(drawing.height), 1)
+        var state = State()
+        replay(drawing, upright(drawing), &state, canvas, thread)
+        try! canvas.end()
+    }
+
+    private static func upright(_ drawing: LoomDrawing) -> CGAffineTransform {
+        CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(drawing.height))
+    }
+
+    private static func replay(_ drawing: LoomDrawing, _ flip: CGAffineTransform, _ state: inout State, _ canvas: Canvas, _ thread: LoomCompositionThread) {
         var composites: [LoomCGBlendMode] = []
-        func use(_ mode: LoomCGBlendMode) {
-            let wanted: Int32 = mode == .copy || mode == .clear ? 1 : 0
-            guard wanted != blend else { return }
-            blend = wanted
-            try! canvas.setBlend(wanted)
-        }
         for command in drawing.commands {
             switch command {
             case let .fill(path, rule, paint):
                 guard let color = color(paint) else { continue }
-                use(paint.blendMode)
+                use(paint, &state, canvas)
                 try! canvas.fillPath(builder(path, flip, thread), rule == .evenOdd, color)
             case let .stroke(path, stroke, paint):
                 guard let color = color(paint) else { continue }
-                use(paint.blendMode)
+                use(paint, &state, canvas)
                 self.stroke(path, stroke, color, flip, canvas, thread)
             case let .linearGradient(gradient):
-                use(gradient.blendMode)
+                use(gradient.blendMode, &state, canvas)
                 self.gradient(gradient, CGFloat(drawing.width), CGFloat(drawing.height), flip, canvas, thread)
+            case let .radialGradient(gradient):
+                use(gradient.blendMode, &state, canvas)
+                radial(gradient, flip, canvas, thread)
+            case let .image(drawn):
+                use(drawn.blendMode, &state, canvas)
+                image(drawn, flip, &state, canvas, thread)
             case let .clip(path, rule):
                 try! canvas.pushClip(builder(path, flip, thread), rule == .evenOdd)
             case let .clipStroke(path, stroke):
-                if let outline = outline(path, stroke, flip, thread) { try! canvas.pushClip(outline, false) }
+                try! canvas.pushClip(outline(path, stroke, flip, thread) ?? thread.graphics.createPathBuilder()!, false)
+            case let .clipImage(mask, transform):
+                self.mask(mask, transform.concatenating(flip), canvas, thread)
             case let .unclip(count):
                 for _ in 0..<count { try! canvas.popClip() }
             case let .clear(path):
                 clear(path, flip, canvas, thread)
-                if blend != 0 { try! canvas.setBlend(blend) }
+                if state.blend != 0 { try! canvas.setBlend(state.blend) }
             case let .beginLayer(alpha, mode):
                 composites.append(mode)
                 try! canvas.pushOpacity(Float(min(max(alpha, 0), 1)))
             case .endLayer:
                 guard let mode = composites.popLast() else { continue }
-                use(mode)
+                use(mode, &state, canvas)
                 try! canvas.popOpacity()
             case let .glyphs(glyphs):
                 guard let line = glyphs.line as? TextLine, let color = color(glyphs.paint) else { continue }
-                use(glyphs.paint.blendMode)
+                use(glyphs.paint, &state, canvas)
                 let m = glyphs.transform.concatenating(flip)
                 try! canvas.drawRun(line, Int32(glyphs.run), Int32(glyphs.start), Int32(glyphs.count), Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty), color)
             }
         }
-        try! canvas.end()
+    }
+
+    private static func use(_ mode: LoomCGBlendMode, _ state: inout State, _ canvas: Canvas) {
+        shade(nil, &state, canvas)
+        let wanted: Int32 = mode == .copy || mode == .clear ? 1 : 0
+        guard wanted != state.blend else { return }
+        state.blend = wanted
+        try! canvas.setBlend(wanted)
+    }
+
+    private static func use(_ paint: LoomDrawingPaint, _ state: inout State, _ canvas: Canvas) {
+        use(paint.blendMode, &state, canvas)
+        if state.blend == 0 { shade(paint.shadow, &state, canvas) }
+    }
+
+    private static func shade(_ shadow: LoomDrawingShadow?, _ state: inout State, _ canvas: Canvas) {
+        if let shadow, let color = LoomVisualBacking.color(shadow.color), color.a > 0 {
+            try! canvas.setShadow(Float(shadow.offset.width), Float(shadow.offset.height), Float(shadow.blur), color)
+            state.shaded = true
+        } else if state.shaded {
+            try! canvas.setShadow(0, 0, 0, UWP.Color(a: 0, r: 0, g: 0, b: 0))
+            state.shaded = false
+        }
+    }
+
+    private static func drawPixels(_ pixels: [UInt8], _ image: LoomCoreImage, _ placed: CGAffineTransform, _ alpha: CGFloat, _ smooth: Bool, _ canvas: Canvas) {
+        let m = pixelSpace(image).concatenating(placed)
+        try! canvas.drawPixels(pixels, Int32(image.width), Int32(image.height), Int32(image.width * 4), Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty), Float(min(max(alpha, 0), 1)), smooth)
+    }
+
+    private static func pixelSpace(_ image: LoomCoreImage) -> CGAffineTransform {
+        CGAffineTransform(a: 1 / CGFloat(image.width), b: 0, c: 0, d: -1 / CGFloat(image.height), tx: 0, ty: 1)
+    }
+
+    private static func image(_ drawn: LoomDrawingImage, _ flip: CGAffineTransform, _ state: inout State, _ canvas: Canvas, _ thread: LoomCompositionThread) {
+        let placed = drawn.transform.concatenating(flip)
+        guard let drawing = drawn.image.drawing else {
+            guard let pixels = drawn.image.premultipliedBGRA() else { return }
+            drawPixels(pixels, drawn.image, placed, drawn.alpha, drawn.interpolationQuality != .none, canvas)
+            return
+        }
+        let frame = LoomMutablePath()
+        frame.addRect(CGRect(x: 0, y: 0, width: 1, height: 1))
+        try! canvas.pushClip(builder(frame, placed, thread), false)
+        try! canvas.pushOpacity(Float(min(max(drawn.alpha, 0), 1)))
+        let scaled = CGAffineTransform(scaleX: 1 / CGFloat(drawing.width), y: 1 / CGFloat(drawing.height))
+        replay(drawing, scaled.concatenating(placed), &state, canvas, thread)
+        try! canvas.popOpacity()
+        try! canvas.popClip()
+    }
+
+    private static func mask(_ image: LoomCoreImage, _ placed: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {
+        guard placed.a * placed.d - placed.b * placed.c != 0 else {
+            try! canvas.pushClip(thread.graphics.createPathBuilder()!, false)
+            return
+        }
+        try! canvas.beginMask(Int32(image.width), Int32(image.height))
+        var state = State()
+        if let drawing = image.drawing {
+            replay(drawing, upright(drawing), &state, canvas, thread)
+        } else if let pixels = image.premultipliedBGRA() {
+            drawPixels(pixels, image, pixelSpace(image).inverted(), 1, false, canvas)
+        }
+        let m = pixelSpace(image).concatenating(placed)
+        try! canvas.endMask(Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty))
+    }
+
+    private static func radial(_ drawn: LoomDrawingRadialGradient, _ flip: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {
+        var inner = max(0, drawn.startRadius), outer = max(0, drawn.endRadius)
+        var origin = drawn.startCenter, center = drawn.endCenter
+        var before = drawn.options.contains(.drawsBeforeStartLocation), after = drawn.options.contains(.drawsAfterEndLocation)
+        let reversed = inner > outer
+        if reversed {
+            swap(&inner, &outer)
+            swap(&origin, &center)
+            swap(&before, &after)
+        }
+        let m = drawn.transform.concatenating(flip)
+        guard outer > 0, m.a * m.d - m.b * m.c != 0 else { return }
+        let bounded = !after || (inner > 0 && !before)
+        if bounded {
+            let band = LoomMutablePath()
+            if after {
+                band.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+            } else {
+                band.addEllipse(in: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2))
+            }
+            if inner > 0, !before {
+                band.addEllipse(in: CGRect(x: origin.x - inner, y: origin.y - inner, width: inner * 2, height: inner * 2))
+            }
+            try! canvas.pushClip(builder(band, m, thread), true)
+        }
+        var stops = Array(zip(drawn.gradient.colors, drawn.gradient.locations))
+        if reversed { stops = stops.reversed().map { ($0.0, 1 - $0.1) } }
+        addStops(stops.map { ($0.0, (inner + $0.1 * (outer - inner)) / outer) }, drawn.alpha, drawn.blendMode, canvas)
+        try! canvas.fillRadialGradientIn(Float(center.x), Float(center.y), Float(outer), Float(origin.x), Float(origin.y), Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty))
+        if bounded { try! canvas.popClip() }
+    }
+
+    private static func addStops(_ stops: [(LoomCGColor, CGFloat)], _ opacity: CGFloat, _ mode: LoomCGBlendMode, _ canvas: Canvas) {
+        let alpha = min(max(opacity, 0), 1)
+        for (color, location) in stops {
+            guard var value = LoomVisualBacking.color(color) else { continue }
+            value.a = mode == .clear ? 0 : UInt8((CGFloat(value.a) * alpha).rounded())
+            try! canvas.addStop(Float(location), value)
+        }
     }
 
     private static func color(_ paint: LoomDrawingPaint) -> UWP.Color? {
@@ -63,8 +183,7 @@ enum LoomDrawingReplay {
     }
 
     private static func stroke(_ path: LoomPath, _ stroke: LoomDrawingStroke, _ color: UWP.Color, _ flip: CGAffineTransform, _ canvas: Canvas, _ thread: LoomCompositionThread) {
-        let t = stroke.transform
-        guard let scale = uniformScale(t) else {
+        guard let scale = uniformScale(stroke.transform.concatenating(flip)) else {
             if let outline = outline(path, stroke, flip, thread) { try! canvas.fillPath(outline, false, color) }
             return
         }
@@ -153,13 +272,7 @@ enum LoomDrawingReplay {
             try! band.close()
             try! canvas.pushClip(band, false)
         }
-        let alpha = min(max(drawn.alpha, 0), 1)
-        let clear = drawn.blendMode == .clear
-        for (color, location) in zip(drawn.gradient.colors, drawn.gradient.locations) {
-            guard var value = LoomVisualBacking.color(color) else { continue }
-            value.a = clear ? 0 : UInt8((CGFloat(value.a) * alpha).rounded())
-            try! canvas.addStop(Float(location), value)
-        }
+        addStops(Array(zip(drawn.gradient.colors, drawn.gradient.locations)), drawn.alpha, drawn.blendMode, canvas)
         try! canvas.fillLinearGradient(Float(start.x), Float(start.y), Float(end.x), Float(end.y))
         if banded { try! canvas.popClip() }
     }
@@ -183,8 +296,9 @@ enum LoomDrawingReplay {
                 square = false
             }
         }
-        if square {
-            try! canvas.clearRect(Float(box.minX), Float(flip.ty - box.maxY), Float(box.width), Float(box.height))
+        if square, flip.b == 0, flip.c == 0 {
+            let area = box.applying(flip)
+            try! canvas.clearRect(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height))
             return
         }
         try! canvas.setBlend(1)

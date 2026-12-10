@@ -9,7 +9,7 @@ public final class LoomDataProvider: Sendable {
     }
 }
 
-public final class LoomCoreImage: Sendable {
+public final class LoomCoreImage: Hashable {
     public let width: Int
     public let height: Int
     public let bitsPerComponent: Int
@@ -20,6 +20,7 @@ public final class LoomCoreImage: Sendable {
     public let shouldInterpolate: Bool
     public let renderingIntent: LoomColorRenderingIntent
     public let dataProvider: LoomDataProvider?
+    package let drawing: LoomDrawing?
 
     public var alphaInfo: LoomImageAlphaInfo {
         LoomImageAlphaInfo(rawValue: bitmapInfo.intersection(.alphaInfoMask).rawValue) ?? .none
@@ -40,7 +41,26 @@ public final class LoomCoreImage: Sendable {
         self.shouldInterpolate = shouldInterpolate
         self.renderingIntent = intent
         self.dataProvider = provider
+        self.drawing = nil
     }
+
+    package init(drawing: LoomDrawing) {
+        width = drawing.width
+        height = drawing.height
+        bitsPerComponent = 8
+        bitsPerPixel = 32
+        bytesPerRow = drawing.width * 4
+        colorSpace = LoomColorSpace(name: LoomColorSpace.sRGB)
+        bitmapInfo = LoomBitmapInfo(rawValue: LoomImageAlphaInfo.premultipliedFirst.rawValue | LoomBitmapInfo.byteOrder32Little.rawValue)
+        shouldInterpolate = true
+        renderingIntent = .defaultIntent
+        dataProvider = nil
+        self.drawing = drawing
+    }
+
+    public static func == (lhs: LoomCoreImage, rhs: LoomCoreImage) -> Bool { lhs === rhs }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
     package func premultipliedBGRA() -> [UInt8]? {
         guard bitsPerComponent == 8, let space = colorSpace, let data = dataProvider?.data else { return nil }

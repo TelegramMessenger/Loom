@@ -11,10 +11,12 @@ private final class Tagged: LoomCoreLayer {
         super.init()
     }
 
-    required init(layer: Any) {
+    override init(layer: Any) {
         tag = (layer as? Tagged)?.tag ?? 0
         super.init(layer: layer)
     }
+
+    override func presentationCopy() -> LoomCoreLayer { Tagged(layer: self) }
 }
 
 final class LayerPresentationTests: XCTestCase {
@@ -119,7 +121,7 @@ final class LayerPresentationTests: XCTestCase {
         tagged.tag = 7
         root.addSublayer(tagged)
         LoomTransaction.flush()
-        let copy: Tagged? = tagged.presentation()
+        let copy = tagged.presentation() as? Tagged
         XCTAssertEqual(copy?.tag, 7)
     }
 

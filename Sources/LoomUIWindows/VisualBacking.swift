@@ -87,6 +87,10 @@ final class LoomVisualBacking: LoomLayerBacking {
         visual = try! thread.compositor.createSpriteVisual()
     }
 
+    deinit {
+        for backing in placed { try? container?.children.remove(backing.visual) }
+    }
+
     static func bind(_ layer: LoomCoreLayer, on thread: LoomCompositionThread) -> LoomVisualBacking {
         if let backing = layer.backing as? LoomVisualBacking { return backing }
         let backing = LoomVisualBacking(thread: thread)
@@ -315,7 +319,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     private func show(_ layer: LoomCoreLayer) {
         let contents = layer.contents as AnyObject?
-        if let image = contents as? LoomCoreImage {
+        if let image = contents as? LoomCoreImage, image.drawing == nil {
             if pictured !== image {
                 guard let pixels = image.premultipliedBGRA() else { return unshow() }
                 let target = canvas ?? (try! thread.graphics.createCanvas()!)
@@ -325,7 +329,7 @@ final class LoomVisualBacking: LoomLayerBacking {
                 picturedWidth = image.width
                 picturedHeight = image.height
             }
-        } else if let drawing = contents as? LoomDrawing {
+        } else if let drawing = contents as? LoomDrawing ?? (contents as? LoomCoreImage)?.drawing {
             if pictured !== drawing {
                 let target = canvas ?? (try! thread.graphics.createCanvas()!)
                 LoomDrawingReplay.draw(drawing, into: target, thread)

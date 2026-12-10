@@ -60,6 +60,7 @@ open class LoomCoreLayer {
 
     private var running: [RunningAnimation] = []
     private var enrolled = false
+    private var values: [String: Any] = [:]
     package private(set) var backing: LoomLayerBacking?
     package private(set) var changes: LoomLayerChanges = []
     package var isHostRoot = false {
@@ -73,7 +74,7 @@ open class LoomCoreLayer {
 
     public init() {}
 
-    public required init(layer: Any) {}
+    public init(layer: Any) {}
 
     func adopt(_ source: LoomCoreLayer) {
         geometry = source.geometry
@@ -85,6 +86,7 @@ open class LoomCoreLayer {
         timing = source.timing
         look = source.look
         style = source.style
+        values = source.values
     }
 
     package var layerGeometry: LoomLayerGeometry { geometry }
@@ -398,6 +400,9 @@ open class LoomCoreLayer {
     }
 
     open var needsDisplayOnBoundsChange = false
+    open var filters: [Any]?
+    open var backgroundFilters: [Any]?
+    open var compositingFilter: Any?
 
     open var contents: Any? {
         get { look.contents }
@@ -911,10 +916,12 @@ open class LoomCoreLayer {
     }
 
     #if !canImport(QuartzCore)
-    open func presentation() -> Self? {
+    open func presentationCopy() -> LoomCoreLayer { LoomCoreLayer(layer: self) }
+
+    open func presentation() -> LoomCoreLayer? {
         if modelLayer != nil { return self }
         guard isPresented else { return nil }
-        let copy = Self(layer: self)
+        let copy = presentationCopy()
         copy.adopt(self)
         copy.modelLayer = self
         guard let keys = animationKeys() else { return copy }
@@ -968,8 +975,54 @@ open class LoomCoreLayer {
         return animation
     }
 
-    func presentedValue(forKey event: String) -> Any? {
-        let keys = animationKeys()
+    func presentedValue(forKey event: String) -> Any? { value(of: event, animatedBy: animationKeys()) }
+
+    open func value(forKey key: String) -> Any? { value(of: key, animatedBy: nil) ?? values[key] }
+
+    open func value(forKeyPath keyPath: String) -> Any? { value(forKey: keyPath) }
+
+    open func setValue(_ value: Any?, forKey key: String) { setValue(value, forKeyPath: key) }
+
+    open func setValue(_ value: Any?, forKeyPath keyPath: String) {
+        if let dot = keyPath.firstIndex(of: "."), let number = LoomPresented.number(value) {
+            let step = LoomPresented.ComponentStep(additive: false, value: number)
+            let name = String(keyPath[keyPath.index(after: dot)...])
+            switch keyPath[..<dot] {
+            case "transform":
+                var transform = transform
+                if LoomPresented.matrixComponent(&transform, name, step) != nil { self.transform = transform }
+                return
+            case "sublayerTransform":
+                var transform = sublayerTransform
+                if LoomPresented.matrixComponent(&transform, name, step) != nil { sublayerTransform = transform }
+                return
+            case "position":
+                var position = position
+                if LoomPresented.pointComponent(&position, name, step) != nil { self.position = position }
+                return
+            case "bounds":
+                var bounds = bounds
+                if LoomPresented.rectComponent(&bounds, name, step) != nil { self.bounds = bounds }
+                return
+            default: break
+            }
+        }
+        switch keyPath {
+        case "opacity": if let number = LoomPresented.number(value) { opacity = Float(number) }
+        case "zPosition": if let number = LoomPresented.number(value) { zPosition = CGFloat(number) }
+        case "cornerRadius": if let number = LoomPresented.number(value) { cornerRadius = CGFloat(number) }
+        case "borderWidth": if let number = LoomPresented.number(value) { borderWidth = CGFloat(number) }
+        case "position": if let point = LoomPresented.point(value) { position = point }
+        case "bounds": if let rect = LoomPresented.rect(value) { bounds = rect }
+        case "transform": if let matrix = LoomPresented.matrix(value) { transform = matrix }
+        case "sublayerTransform": if let matrix = LoomPresented.matrix(value) { sublayerTransform = matrix }
+        case "backgroundColor": backgroundColor = value as? LoomCGColor
+        case "borderColor": borderColor = value as? LoomCGColor
+        default: values[keyPath] = value
+        }
+    }
+
+    func value(of event: String, animatedBy keys: [String]?) -> Any? {
         switch event {
         case "opacity": return NSNumber(value: shownOpacity(keys))
         case "bounds": return shownBounds(keys)
@@ -1100,6 +1153,40 @@ open class LoomCoreLayer {
         LoomCoreLayer.convert(point, from: self, to: layer)
     }
 
+    open func convert(_ rect: CGRect, from layer: LoomCoreLayer?) -> CGRect {
+        LoomCoreLayer.convert(rect, from: layer, to: self)
+    }
+
+    open func convert(_ rect: CGRect, to layer: LoomCoreLayer?) -> CGRect {
+        LoomCoreLayer.convert(rect, from: self, to: layer)
+    }
+
+    open func affineTransform() -> CGAffineTransform {
+        CGAffineTransform(a: transform.m11, b: transform.m12, c: transform.m21, d: transform.m22, tx: transform.m41, ty: transform.m42)
+    }
+
+    open func setAffineTransform(_ m: CGAffineTransform) {
+        var flat = LoomTransform3D.identity
+        flat.m11 = m.a
+        flat.m12 = m.b
+        flat.m21 = m.c
+        flat.m22 = m.d
+        flat.m41 = m.tx
+        flat.m42 = m.ty
+        transform = flat
+    }
+
+    private static func convert(_ rect: CGRect, from source: LoomCoreLayer?, to target: LoomCoreLayer?) -> CGRect {
+        if source === target || rect.isNull { return rect }
+        var low = CGPoint(x: CGFloat.infinity, y: CGFloat.infinity), high = CGPoint(x: -CGFloat.infinity, y: -CGFloat.infinity)
+        for corner in 0..<4 {
+            let p = convert(CGPoint(x: corner & 1 == 0 ? rect.minX : rect.maxX, y: corner & 2 == 0 ? rect.minY : rect.maxY), from: source, to: target)
+            low = CGPoint(x: min(low.x, p.x), y: min(low.y, p.y))
+            high = CGPoint(x: max(high.x, p.x), y: max(high.y, p.y))
+        }
+        return CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+    }
+
     private static func convert(_ point: CGPoint, from source: LoomCoreLayer?, to target: LoomCoreLayer?) -> CGPoint {
         if source === target { return point }
         var p = point
@@ -1197,5 +1284,15 @@ extension LoomAnimation: LoomAction {
             property.keyPath = event
         }
         layer.insertAnimation(added, forKey: added is LoomTransition ? "transition" : event)
+    }
+}
+
+extension LoomCoreLayer: Hashable {
+    public static func == (lhs: LoomCoreLayer, rhs: LoomCoreLayer) -> Bool {
+        lhs === rhs
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(self))
     }
 }

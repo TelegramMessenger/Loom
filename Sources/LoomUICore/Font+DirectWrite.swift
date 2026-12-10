@@ -91,6 +91,8 @@ public final class LoomDirectWriteFont: Hashable {
         LoomDirectWriteFont(family: "Consolas", size: size, weight: weight)
     }
 
+    public var fontName: String { "\(familyName)-\(weight.directWrite)\(isItalic ? "i" : "")" }
+
     public func withItalic() -> LoomDirectWriteFont {
         LoomDirectWriteFont(family: familyName, size: pointSize, weight: weight, italic: true, monospacedDigits: monospacedDigits)
     }

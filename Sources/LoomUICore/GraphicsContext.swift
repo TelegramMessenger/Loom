@@ -5,6 +5,33 @@ public struct LoomDrawingPaint {
     public var color: LoomCGColor
     public var alpha: CGFloat
     public var blendMode: LoomCGBlendMode
+    public var shadow: LoomDrawingShadow?
+}
+
+public struct LoomDrawingShadow {
+    public var offset: CGSize
+    public var blur: CGFloat
+    public var color: LoomCGColor
+}
+
+public struct LoomDrawingImage {
+    public var image: LoomCoreImage
+    public var transform: CGAffineTransform
+    public var alpha: CGFloat
+    public var blendMode: LoomCGBlendMode
+    public var interpolationQuality: LoomInterpolationQuality
+}
+
+public struct LoomDrawingRadialGradient {
+    public var gradient: LoomGradient
+    public var transform: CGAffineTransform
+    public var startCenter: CGPoint
+    public var startRadius: CGFloat
+    public var endCenter: CGPoint
+    public var endRadius: CGFloat
+    public var options: LoomCGGradientDrawingOptions
+    public var alpha: CGFloat
+    public var blendMode: LoomCGBlendMode
 }
 
 public struct LoomDrawingStroke {
@@ -39,6 +66,9 @@ public enum LoomDrawingCommand {
     case fill(LoomPath, LoomCGPathFillRule, LoomDrawingPaint)
     case stroke(LoomPath, LoomDrawingStroke, LoomDrawingPaint)
     case linearGradient(LoomDrawingGradient)
+    case radialGradient(LoomDrawingRadialGradient)
+    case image(LoomDrawingImage)
+    case clipImage(LoomCoreImage, CGAffineTransform)
     case clip(LoomPath, LoomCGPathFillRule)
     case clipStroke(LoomPath, LoomDrawingStroke)
     case unclip(Int)
@@ -76,6 +106,8 @@ public final class LoomGraphicsContext {
         var dashes: [CGFloat] = []
         var blendMode: LoomCGBlendMode = .normal
         var antialias = true
+        var shadow: LoomDrawingShadow?
+        var interpolationQuality: LoomInterpolationQuality = .default
     }
 
     public let width: Int
@@ -92,6 +124,11 @@ public final class LoomGraphicsContext {
 
     public convenience init(width: Int, height: Int) {
         self.init(width: width, height: height, ctm: .identity)
+    }
+
+    public convenience init?(data: Never?, width: Int, height: Int, bitsPerComponent: Int, bytesPerRow: Int, space: LoomColorSpace, bitmapInfo: UInt32) {
+        guard width > 0, height > 0 else { return nil }
+        self.init(width: width, height: height)
     }
 
     init(width: Int, height: Int, ctm: CGAffineTransform) {
@@ -402,6 +439,45 @@ public final class LoomGraphicsContext {
         consumePath()
     }
 
+    public var interpolationQuality: LoomInterpolationQuality {
+        get { state.interpolationQuality }
+        set { state.interpolationQuality = newValue }
+    }
+
+    public func setShadow(offset: CGSize, blur: CGFloat, color: LoomCGColor?) {
+        state.shadow = color.map { LoomDrawingShadow(offset: offset, blur: blur, color: $0) }
+    }
+
+    public func draw(_ image: LoomCoreImage, in rect: CGRect) {
+        commands.append(.image(LoomDrawingImage(image: image, transform: placing(rect), alpha: state.alpha, blendMode: state.blendMode, interpolationQuality: state.interpolationQuality)))
+    }
+
+    public func clip(to rect: CGRect, mask: LoomCoreImage) {
+        let box = LoomMutablePath()
+        box.addRect(rect, transform: state.ctm)
+        state.clipBox = state.clipBox.intersection(box.boundingBoxOfPath)
+        state.clips += 1
+        record(clip: .clipImage(mask, placing(rect)))
+        consumePath()
+    }
+
+    func clip(toDeviceMask mask: LoomCoreImage) {
+        state.clips += 1
+        record(clip: .clipImage(mask, CGAffineTransform(scaleX: CGFloat(width), y: CGFloat(height))))
+    }
+
+    public func drawRadialGradient(_ gradient: LoomGradient, startCenter: CGPoint, startRadius: CGFloat, endCenter: CGPoint, endRadius: CGFloat, options: LoomCGGradientDrawingOptions) {
+        commands.append(.radialGradient(LoomDrawingRadialGradient(gradient: gradient, transform: state.ctm, startCenter: startCenter, startRadius: startRadius, endCenter: endCenter, endRadius: endRadius, options: options, alpha: state.alpha, blendMode: state.blendMode)))
+    }
+
+    public func makeImage() -> LoomCoreImage? {
+        LoomCoreImage(drawing: drawing())
+    }
+
+    private func placing(_ rect: CGRect) -> CGAffineTransform {
+        CGAffineTransform(a: rect.width, b: 0, c: 0, d: rect.height, tx: rect.minX, ty: rect.minY).concatenating(state.ctm)
+    }
+
     public func clear(_ rect: CGRect) {
         let shape = LoomMutablePath()
         shape.addRect(rect, transform: state.ctm)
@@ -428,7 +504,7 @@ public final class LoomGraphicsContext {
     }
 
     private func paint(_ color: LoomCGColor) -> LoomDrawingPaint {
-        LoomDrawingPaint(color: color, alpha: state.alpha, blendMode: state.blendMode)
+        LoomDrawingPaint(color: color, alpha: state.alpha, blendMode: state.blendMode, shadow: state.shadow)
     }
 
     private func stroke(_ width: CGFloat) -> LoomDrawingStroke {

@@ -34,9 +34,15 @@ open class LoomCoreShapeLayer: LoomCoreLayer {
         super.init()
     }
 
-    public required init(layer: Any) {
+    public override init(layer: Any) {
         super.init(layer: layer)
     }
+
+#if !canImport(QuartzCore)
+    open override func presentationCopy() -> LoomCoreLayer { LoomCoreShapeLayer(layer: self) }
+
+    open override func presentation() -> LoomCoreShapeLayer? { super.presentation() as? LoomCoreShapeLayer }
+#endif
 
     override func adopt(_ source: LoomCoreLayer) {
         super.adopt(source)
@@ -123,8 +129,7 @@ open class LoomCoreShapeLayer: LoomCoreLayer {
         copy.shape.lineDashPhase = shownNumber(keys, "lineDashPhase", shape.lineDashPhase)
     }
 
-    override func presentedValue(forKey event: String) -> Any? {
-        let keys = animationKeys()
+    override func value(of event: String, animatedBy keys: [String]?) -> Any? {
         switch event {
         case "fillColor": return shownColor(keys, event, shape.fillColor)
         case "strokeColor": return shownColor(keys, event, shape.strokeColor)
@@ -133,7 +138,7 @@ open class LoomCoreShapeLayer: LoomCoreLayer {
         case "strokeStart": return NSNumber(value: Double(shownNumber(keys, event, shape.strokeStart)))
         case "strokeEnd": return NSNumber(value: Double(shownNumber(keys, event, shape.strokeEnd)))
         case "lineDashPhase": return NSNumber(value: Double(shownNumber(keys, event, shape.lineDashPhase)))
-        default: return super.presentedValue(forKey: event)
+        default: return super.value(of: event, animatedBy: keys)
         }
     }
     #endif

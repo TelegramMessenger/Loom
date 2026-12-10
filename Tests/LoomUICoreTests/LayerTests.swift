@@ -23,7 +23,7 @@ private final class Asking: LoomCoreLayer {
         LoomTransaction.commit()
     }
 
-    required init(layer: Any) {
+    override init(layer: Any) {
         journal = (layer as? Asking)?.journal ?? Journal()
         super.init(layer: layer)
     }

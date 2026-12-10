@@ -2,7 +2,7 @@
 import CoreText
 import Foundation
 
-package typealias LoomNativeTextLine = CTLine
+public typealias LoomNativeTextLine = CTLine
 
 package struct LoomTextLines: RandomAccessCollection {
     package let base: [LoomNativeTextLine]
@@ -17,6 +17,10 @@ package struct LoomTextLine {
     package let ct: LoomNativeTextLine
 
     package init(_ ct: LoomNativeTextLine) { self.ct = ct }
+
+    package var base: LoomNativeTextLine { ct }
+
+    package func draw(in ctx: LoomCGContext) { CTLineDraw(ct, ctx) }
 
     package var range: NSRange {
         let r = CTLineGetStringRange(ct)

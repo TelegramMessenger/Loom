@@ -28,9 +28,15 @@ open class LoomCoreGradientLayer: LoomCoreLayer {
         super.init()
     }
 
-    public required init(layer: Any) {
+    public override init(layer: Any) {
         super.init(layer: layer)
     }
+
+#if !canImport(QuartzCore)
+    open override func presentationCopy() -> LoomCoreLayer { LoomCoreGradientLayer(layer: self) }
+
+    open override func presentation() -> LoomCoreGradientLayer? { super.presentation() as? LoomCoreGradientLayer }
+#endif
 
     override func adopt(_ source: LoomCoreLayer) {
         super.adopt(source)
@@ -102,14 +108,13 @@ open class LoomCoreGradientLayer: LoomCoreLayer {
         copy.gradient.endPoint = shown(keys, "endPoint", gradient.endPoint, LoomPresented.point, LoomPresented.pointComponent)
     }
 
-    override func presentedValue(forKey event: String) -> Any? {
-        let keys = animationKeys()
+    override func value(of event: String, animatedBy keys: [String]?) -> Any? {
         switch event {
         case "colors": return shownColors(keys)
         case "locations": return shownLocations(keys)
         case "startPoint": return shown(keys, event, gradient.startPoint, LoomPresented.point, LoomPresented.pointComponent)
         case "endPoint": return shown(keys, event, gradient.endPoint, LoomPresented.point, LoomPresented.pointComponent)
-        default: return super.presentedValue(forKey: event)
+        default: return super.value(of: event, animatedBy: keys)
         }
     }
 

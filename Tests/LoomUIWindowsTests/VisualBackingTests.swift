@@ -174,4 +174,19 @@ final class VisualBackingTests: XCTestCase {
         drain()
         XCTAssertEqual(offset(child), [20, 30, 0])
     }
+
+    func testALayerOutlivesItsSuperlayer() throws {
+        let child = LoomCoreLayer()
+        do {
+            let root = LoomCoreLayer()
+            root.addSublayer(child)
+            child.addSublayer(LoomCoreLayer())
+            _ = LoomVisualHost(root: root, thread: Self.thread)
+        }
+        LoomTransaction.flush()
+        drain()
+        let visual = try XCTUnwrap(child.backing as? LoomVisualBacking)
+        quiet { child.sublayers = nil }
+        XCTAssertEqual(try XCTUnwrap(visual.sublayerContainer).children.count, 0)
+    }
 }

@@ -17,6 +17,10 @@ public enum LoomBlendMode: Int32, Sendable {
     case plusDarker, plusLighter
 }
 
+public enum LoomInterpolationQuality: Int32, Sendable {
+    case `default`, none, low, high, medium
+}
+
 public struct LoomGradientDrawingOptions: OptionSet, Hashable, Sendable {
     public let rawValue: UInt32
 
