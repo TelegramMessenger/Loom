@@ -1,5 +1,5 @@
-import CoreGraphics
 import Foundation
+import LoomGeometry
 
 public enum LoomSelectionShape {
     public static func radius(lineHeight: CGFloat) -> CGFloat {
@@ -95,6 +95,7 @@ public enum LoomSelectionShape {
         path.closeSubpath()
     }
 
+#if canImport(CoreGraphics)
     public static func svg(_ path: LoomCGPath, offset: CGPoint = .zero) -> String {
         var out = ""
         func f(_ v: CGFloat) -> String {
@@ -115,4 +116,5 @@ public enum LoomSelectionShape {
         }
         return out.trimmingCharacters(in: .whitespaces)
     }
+#endif
 }

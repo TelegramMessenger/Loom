@@ -159,7 +159,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         let fresh = TextSystem(theme: .dark).layout(key, width: 300, generation: nil)!
         func draw(_ b: TextBox) -> [UInt8] {
             let ctx = CGContext(data: nil, width: 200, height: 40, bitsPerComponent: 8, bytesPerRow: 800, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            b.draw(in: ctx, color: LoomTheme.dark.color(nil, default: "text"), height: 40)
+            b.draw(in: ctx, color: LoomTheme.dark.color(nil, default: "text"))
             return Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: 200 * 40 * 4))
         }
         XCTAssertFalse(resolved.isEmpty)

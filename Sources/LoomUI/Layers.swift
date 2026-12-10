@@ -568,7 +568,7 @@ final class TextLayer: LoomLayer {
         }
     }
 
-    static let outset = CGSize(width: 2, height: 3)
+    static let outset = LoomTextPlacement.outset
 
     private(set) var revealed = false
     private var dust: [LoomCAEmitterLayer] = []
@@ -740,20 +740,8 @@ final class TextLayer: LoomLayer {
         return zip(x, y).allSatisfy { abs($0 - $1) < 0.5 / 255 }
     }
 
-    static func liveFrame(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align, ink: CGRect?? = nil) -> (frame: CGRect, at: CGPoint) {
-        let o = TextLayer.outset
-        let full = bounds.insetBy(dx: -o.width, dy: -o.height)
-        let at = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
-        var r = CGRect(origin: at, size: box.size)
-        if let ink = ink ?? box.ink(), !ink.isEmpty { r = r.union(ink.offsetBy(dx: at.x, dy: at.y)) }
-        r = r.insetBy(dx: -o.width, dy: -o.height)
-        let minX = r.minX.rounded(.down), minY = r.minY.rounded(.down)
-        let snapped = CGRect(x: minX, y: minY, width: r.maxX.rounded(.up) - minX, height: r.maxY.rounded(.up) - minY).intersection(full)
-        return (snapped.isNull || snapped.isEmpty ? full : snapped, at)
-    }
-
     private func liveSpec(_ box: TextBox) -> (frame: CGRect, offset: CGPoint, key: LiveTextLayer.Key) {
-        let (frame, at) = TextLayer.liveFrame(box, bounds: bounds, inset: inset, align: align, ink: .some(boxInk(box)))
+        let (frame, at) = LoomTextPlacement.liveFrame(box, bounds: bounds, inset: inset, align: align, ink: boxInk(box))
         let offset = CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)
         let key = LiveTextLayer.Key(box: box.serial, ink: box.inkVersion, color: color, size: frame.size, scale: contentsScale, offset: offset, space: rasterSpace)
         return (frame, offset, key)
@@ -1091,23 +1079,11 @@ final class TextLayer: LoomLayer {
     }
 
     static func origin(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align) -> CGPoint {
-        let content = CGRect(x: inset.leading, y: inset.top, width: bounds.width - inset.horizontal, height: bounds.height - inset.vertical)
-        let dx: CGFloat
-        switch align {
-        case .center: dx = box.key.smooth && box.key.host == nil ? (content.width - box.size.width) / 2 : ((content.width - box.size.width) / 2).rounded()
-        case .end: dx = content.width - box.size.width
-        default: dx = 0
-        }
-        let dy = max(0, ((content.height - box.size.height) / 2).rounded())
-        return CGPoint(x: content.minX + max(0, dx), y: content.minY + dy)
+        LoomTextPlacement.origin(box, bounds: bounds, inset: inset, align: align)
     }
 
     static func drawText(_ box: TextBox, in ctx: LoomCGContext, bounds: CGRect, color: LoomCGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) {
-        let o = origin(box, bounds: bounds, inset: inset, align: align)
-        ctx.saveGState()
-        ctx.translateBy(x: bounds.minX + o.x, y: bounds.minY + o.y)
-        box.draw(in: ctx, color: color, height: box.size.height, backingScale: backingScale, selection: selection, spoiler: spoiler)
-        ctx.restoreGState()
+        LoomTextPlacement.draw(box, in: ctx, bounds: bounds, color: color, inset: inset, align: align, backingScale: backingScale, selection: selection, spoiler: spoiler)
     }
 
     private func updateDust(_ box: TextBox) {
@@ -1314,63 +1290,6 @@ final class TextLayer: LoomLayer {
         SpoilerDust.fade(overlay, from: 0, to: 1, duration: SpoilerDust.revealDuration, curve: .easeInEaseOut)
         LoomCATransaction.commit()
         box.hostSpoilerReveal?()
-    }
-}
-
-final class LiveTextLayer: LoomCALayer {
-    struct Key: Equatable {
-        let box: UInt64
-        let ink: Int
-        let color: LoomCGColor
-        let size: CGSize
-        let scale: CGFloat
-        let offset: CGPoint
-        let space: LoomCGColorSpace
-
-        static func == (l: Key, r: Key) -> Bool {
-            l.box == r.box && l.ink == r.ink && l.size == r.size && l.scale == r.scale && l.offset == r.offset
-                && (l.color === r.color || l.color == r.color) && (l.space === r.space || l.space == r.space)
-        }
-    }
-
-    var key: Key?
-    var boundsSize: CGSize = .zero
-    var inset = Insets()
-    var align: Align = .start
-    var version = 0
-    weak var box: TextBox?
-    var color: LoomCGColor = LoomTheme.rgb(0)
-    var offset: CGPoint = .zero
-
-    override init() {
-        super.init()
-        anchorPoint = .zero
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func action(forKey event: String) -> LoomCAAction? { NSNull() }
-
-    func clear() {
-        key = nil
-        box = nil
-        version &+= 1
-        contents = nil
-        if isHidden { isHidden = false }
-    }
-
-    override func draw(in ctx: LoomCGContext) {
-        guard let box = box else { return }
-        if !contentsAreFlipped() {
-            ctx.translateBy(x: 0, y: bounds.height)
-            ctx.scaleBy(x: 1, y: -1)
-        }
-        ctx.translateBy(x: offset.x, y: offset.y)
-        TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: box.size), color: color, inset: Insets(), align: .start, backingScale: contentsScale)
     }
 }
 

@@ -1,9 +1,11 @@
 #if os(Windows)
 import Foundation
+import LoomCore
 import LoomGeometry
 
 extension TextBox {
-    package func draw(in ctx: LoomGraphicsContext, color: LoomCGColor, spoiler: SpoilerMode = .hidden) {
+    package func draw(in ctx: LoomGraphicsContext, color: LoomCGColor, backingScale: CGFloat = 1, selection: (range: NSRange, color: LoomCGColor)? = nil, spoiler: SpoilerMode = .hidden) {
+        drawSelection(selection, in: ctx)
         if !quotes.isEmpty { drawQuotes(in: ctx) }
         if !backgrounds.isEmpty { drawBackgrounds(in: ctx) }
         ctx.saveGState()
@@ -34,6 +36,19 @@ extension TextBox {
             for (line, o) in zip(lines, origins) { line.drawUnderlines(at: o, color: color, inks: colors, in: ctx) }
         }
         ctx.restoreGState()
+    }
+
+    package func ink() -> CGRect? {
+        guard backgrounds.isEmpty, images.isEmpty, spoilers.isEmpty, quotes.isEmpty else { return nil }
+        let decorated = key.underline || key.strike || !key.spans.isNull || key.markdown == LoomRichMarkdown.mode
+        var out = CGRect.null
+        for (line, o) in zip(lines, origins) {
+            if let bounds = line.imageBounds { out = out.union(bounds.offsetBy(dx: o.x, dy: o.y)) }
+            guard decorated else { continue }
+            let m = line.metrics
+            out = out.union(CGRect(x: o.x, y: o.y - m.ascent, width: m.width, height: m.ascent + m.descent))
+        }
+        return out.isNull ? .zero : out
     }
 }
 #endif

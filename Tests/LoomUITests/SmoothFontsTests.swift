@@ -7,7 +7,7 @@ final class SmoothFontsTests: XCTestCase {
         let w = Int(ceil(box.size.width)) * 2 + 4, h = Int(ceil(box.size.height)) * 2 + 4
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.scaleBy(x: 2, y: 2)
-        box.draw(in: ctx, color: CGColor(gray: 0, alpha: 1), height: box.size.height)
+        box.draw(in: ctx, color: CGColor(gray: 0, alpha: 1))
         let data = ctx.data!.assumingMemoryBound(to: UInt8.self)
         var sum = 0
         for i in 0..<(ctx.bytesPerRow * h / 4) { sum += Int(data[i * 4 + 3]) }

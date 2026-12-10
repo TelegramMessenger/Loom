@@ -155,7 +155,7 @@ final class NativeTextFontTests: XCTestCase {
             }
         }
         XCTAssertFalse(expected.allSatisfy { $0 == 0 })
-        XCTAssertEqual(try raster { caption.draw(in: $0, color: ink, height: caption.size.height, backingScale: 2) }, expected)
+        XCTAssertEqual(try raster { caption.draw(in: $0, color: ink, backingScale: 2) }, expected)
     }
 
     func testNaturalRichAlignmentUsesVisibleGlyphDirection() throws {

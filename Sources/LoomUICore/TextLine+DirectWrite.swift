@@ -251,6 +251,16 @@ public struct LoomTextLine {
         return extent
     }
 
+    package var imageBounds: CGRect? {
+        var out = CGRect.null
+        for run in 0..<runs.count / 5 {
+            let b = try! native.imageBounds(Int32(run), 0, 0)
+            guard b.count == 4 else { continue }
+            out = out.union(CGRect(x: CGFloat(b[0]), y: -CGFloat(b[1] + b[3]), width: CGFloat(b[2]), height: CGFloat(b[3])))
+        }
+        return out.isNull ? nil : out
+    }
+
     public func draw(in ctx: LoomGraphicsContext) {
         for run in 0..<runs.count / 5 {
             let tag = Int(runs[run * 5 + 4])

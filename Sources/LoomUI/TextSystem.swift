@@ -7,8 +7,6 @@ final class RegisteredHostTextIdentity: HostTextIdentity {
 }
 
 extension TextBox {
-    static let inkKey = LoomTextKeys.ink
-
     func ink() -> CGRect? {
         if key.host != nil {
             if let hostInk { return hostInk }

@@ -229,4 +229,88 @@ final class TextBoxDrawingTests: PixelTestCase {
         XCTAssertEqual(alpha(-4, -2), 0)
         XCTAssertEqual(alpha(-4, 7), 128, accuracy: 30)
     }
+
+    func testASelectionIsARoundedShapeUnderItsRange() throws {
+        let box = box([LoomTextRun(text: "HHH HHH", style: style(.context))], breaks: [7], origins: [CGPoint(x: 10, y: 50)])
+        let range = NSRange(location: 4, length: 3)
+        let image = try drawn { box.draw(in: $0, color: self.red, selection: (range, self.green)) }
+        let rect = try XCTUnwrap(box.selectionRects(range).first)
+        XCTAssertEqual(image.row(51, "G"), 58...93)
+        let column = try XCTUnwrap(image.column(76, "G"))
+        XCTAssertEqual(CGFloat(column.lowerBound), rect.minY, accuracy: 1)
+        XCTAssertEqual(CGFloat(column.upperBound), rect.maxY - 1, accuracy: 1)
+        XCTAssertNotEqual(image.name(58, column.lowerBound + 1), "G")
+        XCTAssertGreaterThan(count(image, 58...94, 38...49, isRed), 30)
+    }
+
+    func testABoxsInkIsWhereItsGlyphsDraw() throws {
+        let box = box([LoomTextRun(text: "Hg", style: style(.context))], breaks: [2], origins: [CGPoint(x: 10, y: 50)])
+        let ink = try XCTUnwrap(box.ink())
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        let shown = { (x: Int, y: Int) in image.red(x, y) > 20 }
+        let xs = (0..<200).filter { x in (0..<200).contains { shown(x, $0) } }
+        let ys = (0..<200).filter { y in (0..<200).contains { shown($0, y) } }
+        XCTAssertEqual(ink.minX, CGFloat(try XCTUnwrap(xs.first)), accuracy: 1.5)
+        XCTAssertEqual(ink.maxX, CGFloat(try XCTUnwrap(xs.last)) + 1, accuracy: 1.5)
+        XCTAssertEqual(ink.minY, CGFloat(try XCTUnwrap(ys.first)), accuracy: 1.5)
+        XCTAssertEqual(ink.maxY, CGFloat(try XCTUnwrap(ys.last)) + 1, accuracy: 1.5)
+        XCTAssertGreaterThan(ink.maxY, 52)
+    }
+
+    func testADecoratedBoxsInkCoversItsLinesAndAFilledBoxHasNone() throws {
+        let plain = try XCTUnwrap(underlined(.context, key: false).ink())
+        let box = underlined(.context)
+        let ink = try XCTUnwrap(box.ink())
+        XCTAssertEqual(ink.maxY, 50 + box.lines[0].metrics.descent, accuracy: 1e-3)
+        XCTAssertLessThan(plain.maxY, 52)
+        XCTAssertNil(highlighted().ink())
+    }
+
+    private func liveBox() -> TextBox {
+        let lines = box([LoomTextRun(text: "Hg Hg", style: style(.context))], breaks: [5], origins: [CGPoint(x: 0, y: 18)])
+        let box = TextBox(key: lines.key, width: 100, lines: lines.lines, origins: lines.origins, size: CGSize(width: lines.lines[0].width, height: 24))
+        box.string = lines.string
+        box.lineHeight = 24
+        return box
+    }
+
+    private func live(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align) -> LiveTextLayer {
+        let (frame, at) = LoomTextPlacement.liveFrame(box, bounds: bounds, inset: inset, align: align, ink: box.ink())
+        let layer = LiveTextLayer()
+        layer.frame = frame
+        layer.offset = CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)
+        layer.box = box
+        layer.color = red
+        layer.setNeedsDisplay()
+        return layer
+    }
+
+    func testALiveLayerDrawsItsBoxWhereTheBoxIsPlaced() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 160, height: 100)
+        let inset = Insets(top: 10, leading: 20, bottom: 30, trailing: 5)
+        for (align, x) in [(Align.start, CGFloat(20)), (.center, 57), (.end, 95)] {
+            let box = liveBox()
+            let origin = LoomTextPlacement.origin(box, bounds: bounds, inset: inset, align: align)
+            XCTAssertEqual(origin.x, x, accuracy: 0.6, "\(align)")
+            XCTAssertEqual(origin.y, 28, "\(align)")
+            let direct = try drawn { ctx in
+                ctx.translateBy(x: origin.x, y: origin.y)
+                box.draw(in: ctx, color: self.red)
+            }
+            let image = try render { $0.addSublayer(self.live(box, bounds: bounds, inset: inset, align: align)) }
+            XCTAssertGreaterThan(count(direct, 0...199, 0...199, isRed), 30, "\(align)")
+            XCTAssertEqual(image.pixels, direct.pixels, "\(align)")
+        }
+    }
+
+    func testALiveFrameTakesInInkPastTheBoxWithinTheOutset() {
+        let box = liveBox()
+        let bounds = CGRect(x: 0, y: 0, width: 160, height: 24)
+        let plain = LoomTextPlacement.liveFrame(box, bounds: bounds, inset: Insets(leading: 20), align: .start, ink: nil).frame
+        XCTAssertEqual(plain.minX, 18)
+        let over = LoomTextPlacement.liveFrame(box, bounds: bounds, inset: Insets(leading: 20), align: .start, ink: CGRect(x: -6, y: 0, width: 80, height: 20)).frame
+        XCTAssertEqual(over.minX, 12)
+        let far = LoomTextPlacement.liveFrame(box, bounds: bounds, inset: Insets(leading: 20), align: .start, ink: CGRect(x: -60, y: 0, width: 80, height: 20)).frame
+        XCTAssertEqual(far.minX, -2)
+    }
 }

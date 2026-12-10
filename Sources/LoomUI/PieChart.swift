@@ -1027,7 +1027,7 @@ enum PieChartText {
 
     static func image(_ line: Line, size: CGSize, color: LoomCGColor, scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
         render(size: size, scale: scale, space: space) { ctx in
-            line.box.draw(in: ctx, color: color, height: line.box.size.height)
+            line.box.draw(in: ctx, color: color)
         }
     }
 
