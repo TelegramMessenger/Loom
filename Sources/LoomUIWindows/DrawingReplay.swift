@@ -31,6 +31,7 @@ enum LoomDrawingReplay {
 
     private static func replay(_ drawing: LoomDrawing, _ flip: CGAffineTransform, _ state: inout State, _ canvas: Canvas, _ thread: LoomCompositionThread) {
         var composites: [LoomCGBlendMode] = []
+        var pushed = 0
         for command in drawing.commands {
             switch command {
             case let .fill(path, rule, paint):
@@ -51,21 +52,27 @@ enum LoomDrawingReplay {
                 use(drawn.blendMode, &state, canvas)
                 image(drawn, flip, &state, canvas, thread)
             case let .clip(path, rule):
+                pushed += 1
                 try! canvas.pushClip(builder(path, flip, thread), rule == .evenOdd)
             case let .clipStroke(path, stroke):
+                pushed += 1
                 try! canvas.pushClip(outline(path, stroke, flip, thread) ?? thread.graphics.createPathBuilder()!, false)
             case let .clipImage(mask, transform):
+                pushed += 1
                 self.mask(mask, transform.concatenating(flip), canvas, thread)
             case let .unclip(count):
+                pushed -= count
                 for _ in 0..<count { try! canvas.popClip() }
             case let .clear(path):
                 clear(path, flip, canvas, thread)
                 if state.blend != 0 { try! canvas.setBlend(state.blend) }
             case let .beginLayer(alpha, mode):
                 composites.append(mode)
+                pushed += 1
                 try! canvas.pushOpacity(Float(min(max(alpha, 0), 1)))
             case .endLayer:
                 guard let mode = composites.popLast() else { continue }
+                pushed -= 1
                 use(mode, &state, canvas)
                 try! canvas.popOpacity()
             case let .glyphs(glyphs):
@@ -75,6 +82,7 @@ enum LoomDrawingReplay {
                 try! canvas.drawRun(line, Int32(glyphs.run), Int32(glyphs.start), Int32(glyphs.count), Float(m.a), Float(m.b), Float(m.c), Float(m.d), Float(m.tx), Float(m.ty), color)
             }
         }
+        for _ in 0..<max(0, pushed) { try! canvas.popClip() }
     }
 
     private static func use(_ mode: LoomCGBlendMode, _ state: inout State, _ canvas: Canvas) {

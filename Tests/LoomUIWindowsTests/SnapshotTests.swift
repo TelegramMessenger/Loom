@@ -77,6 +77,41 @@ final class SnapshotTests: PixelTestCase {
         XCTAssertGreaterThan(drawn.first ?? 0, 35)
     }
 
+    func testAnImageThatLeavesAClipOnDoesNotClipThePage() throws {
+        let image = try snapshot("""
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 100, height: 40).gradient(type: "shimmer", colors: ["#FF0000", "#FF0000"], band: 60)
+            VStack { }.frame(width: 200, height: 50).background("#00FF00")
+            Spacer()
+        }
+        """)
+        assertSpan(image.column(150, "G"), 40...89)
+    }
+
+    func testAChartShowsItsTitleAndItsPreview() throws {
+        let image = try snapshot("""
+        state days = [1704067200, 1704153600, 1704240000, 1704326400, 1704412800]
+        state rows = [["id": "a", "name": "A", "color": "#FF0000", "values": [1, 2, 3, 4, 5]]]
+        VStack(spacing: 0) {
+            ChartPreview(type: "stackedBars", x: days, series: rows).frame(width: 200, height: 60)
+            Chart(type: "line", x: days, series: [["id": "b", "name": "B", "color": "#0000FF", "values": [1, 2, 3, 4, 5]]]).frame(width: 200, height: 140)
+        }
+        """)
+        XCTAssertNotNil(image.row(55, "R"))
+        let title = (60..<100).filter { y in (20..<180).filter { image.red($0, y) < 100 && image.blue($0, y) < 100 }.count > 30 }
+        XCTAssertFalse(title.isEmpty)
+    }
+
+    func testTheHiddenFaceOfACardIsNotDrawn() throws {
+        let image = try snapshot("""
+        ZStack {
+            VStack { }.frame(width: 200, height: 200).background("#00FF00").backface(false).rotation3D(0, axis: "y", perspective: 600)
+            VStack { }.frame(width: 200, height: 200).background("#FF0000").backface(false).rotation3D(-180, axis: "y", perspective: 600)
+        }
+        """)
+        assertSpan(image.column(100, "G"), 0...199)
+    }
+
     func testAScaledSnapshotFillsItsPixels() throws {
         let image = try snapshot("""
         VStack(spacing: 0) {
@@ -140,6 +175,15 @@ final class SnapshotTests: PixelTestCase {
         XCTAssertEqual(json["ok"] as? Bool, true, text)
         XCTAssertEqual((json["width"] as? NSNumber)?.intValue, 120)
         XCTAssertEqual(try size(ofPNG: URL(fileURLWithPath: try XCTUnwrap(json["png"] as? String))), [240, 160])
+    }
+
+    func testProfileReportsItsPhases() throws {
+        _ = try write("page.loom", "state count = 0\nText(count)\n")
+        let result = loomc("profile", "page.loom")
+        XCTAssertTrue(result.ok, result.message)
+        let phases = try XCTUnwrap(result.payload["phases"] as? [[String: Any]])
+        XCTAssertEqual(phases.compactMap { $0["name"] as? String }, ["open", "update", "scroll"])
+        XCTAssertEqual((phases[1]["evaluations"] as? NSNumber)?.intValue, 1)
     }
 
     func testJSONBooleansAreNotNumbers() throws {

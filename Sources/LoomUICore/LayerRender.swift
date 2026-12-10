@@ -4,6 +4,7 @@ import LoomGeometry
 
 extension LoomCoreLayer {
     public func render(in ctx: LoomGraphicsContext) {
+        prepareToRender()
         ctx.saveGState()
         renderBody(in: ctx)
         ctx.restoreGState()
@@ -11,8 +12,10 @@ extension LoomCoreLayer {
 
     private func renderBelow(_ parent: LoomCoreLayer, in ctx: LoomGraphicsContext) {
         guard !isHidden, opacity > 0 else { return }
+        let matrix = layerGeometry.matrix(under: parent.layerGeometry)
+        guard isDoubleSided || matrix.inverted().m33 > 0 else { return }
         ctx.saveGState()
-        ctx.concatenate(Self.flat(layerGeometry.matrix(under: parent.layerGeometry)))
+        ctx.concatenate(Self.flat(matrix))
         renderBody(in: ctx)
         ctx.restoreGState()
     }

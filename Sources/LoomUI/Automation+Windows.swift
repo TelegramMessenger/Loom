@@ -16,7 +16,6 @@ extension LoomView {
         let context = LoomCGContext(width: width, height: height)
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
-        layer.displayIfNeeded()
         layer.render(in: context)
         return context.makeImage()
     }

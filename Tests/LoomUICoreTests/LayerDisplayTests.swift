@@ -72,6 +72,31 @@ final class LayerDisplayTests: XCTestCase {
         XCTAssertNotNil(a.contents)
     }
 
+    func testRenderingLaysOutAndDrawsTheWholeTree() throws {
+        let root = make("root"), a = make("a"), b = make("b"), mask = make("mask")
+        root.addSublayer(a)
+        a.addSublayer(b)
+        a.mask = mask
+        let layers = [root, a, b, mask]
+        for layer in layers { layer.layoutIfNeeded() }
+        shown = []
+        for layer in layers {
+            layer.setNeedsLayout()
+            layer.setNeedsDisplay()
+        }
+        #if canImport(QuartzCore)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 30, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        #else
+        let context = LoomCGContext(width: 30, height: 20)
+        #endif
+        root.render(in: context)
+        XCTAssertEqual(shown.prefix(4).sorted(), ["layout a", "layout b", "layout mask", "layout root"])
+        XCTAssertEqual(shown.dropFirst(4).sorted(), ["display a", "display b", "display mask", "display root"])
+        shown = []
+        root.render(in: context)
+        XCTAssertEqual(shown, [])
+    }
+
     func testTheContextMatchesCoreAnimation() {
         struct Case {
             let name: String
@@ -236,6 +261,19 @@ final class LayerDisplayTests: XCTestCase {
         LoomTransaction.flush()
         XCTAssertTrue(shown.contains("display y"))
         XCTAssertFalse(y.needsDisplay())
+    }
+
+    func testTheCommitLaysOutAndDisplaysAMask() {
+        let (_, a, _) = hosted()
+        let mask = make("mask"), below = make("below")
+        mask.addSublayer(below)
+        a.mask = mask
+        LoomTransaction.flush()
+        shown = []
+        below.setNeedsDisplay()
+        below.setNeedsLayout()
+        LoomTransaction.flush()
+        XCTAssertEqual(shown, ["layout below", "display below"])
     }
 
     func testALayoutThatDirtiesDisplayDrawsInTheSameFlush() {

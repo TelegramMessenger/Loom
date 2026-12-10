@@ -690,6 +690,11 @@ open class LoomCoreLayer {
         }
     }
 
+    func prepareToRender() {
+        layOut()
+        redraw()
+    }
+
     private func redraw() {
         if displayDirty {
             displayDirty = false
@@ -697,6 +702,7 @@ open class LoomCoreLayer {
         }
         guard displayBelow else { return }
         displayBelow = false
+        if let storedMask, storedMask.displayDirty || storedMask.displayBelow { storedMask.redraw() }
         for sublayer in storedSublayers where sublayer.displayDirty || sublayer.displayBelow { sublayer.redraw() }
     }
 
@@ -707,6 +713,7 @@ open class LoomCoreLayer {
         }
         guard layoutBelow else { return }
         layoutBelow = false
+        if let storedMask, storedMask.layoutDirty || storedMask.layoutBelow { storedMask.layOut() }
         for sublayer in storedSublayers where sublayer.layoutDirty || sublayer.layoutBelow { sublayer.layOut() }
     }
 
