@@ -39,6 +39,7 @@ public final class LoomTransaction {
         var frames: [Frame] = []
         var participants: [LoomTransactionParticipant] = []
         var implicitScheduled = false
+        var commits = 0
     }
 
     private static let main = Stack()
@@ -46,6 +47,7 @@ public final class LoomTransaction {
 
     package static var schedule: (@escaping () -> Void) -> Void = { _ in }
     package static var willCommit: (() -> Void)?
+    package static var commits: Int { main.commits }
     package static var now: () -> Double = { LoomCACurrentMediaTime() }
 
     private static var stack: Stack {
@@ -186,6 +188,7 @@ public final class LoomTransaction {
         guard !stack.participants.isEmpty else { return }
         let participants = stack.participants
         stack.participants = []
+        stack.commits += 1
         let time = now()
         for participant in participants {
             participant.transactionDidCommit(at: time)

@@ -288,6 +288,92 @@ final class HostWindowTests: PixelTestCase {
         XCTAssertEqual(try capture(window)(150, 190), 0x0000FF)
     }
 
+    private func scrollingPage(in window: LoomHostWindow) throws -> LoomView {
+        let view = try page("""
+        ScrollView(id: "list") {
+            List(spacing: 0) {
+                for i in range(500) {
+                    HStack {
+                        Circle().frame(width: 20, height: 20).background("#3497ED")
+                        Text("Row \\(i)")
+                    }.frame(width: 300, height: 40)
+                }
+            }
+        }
+        """, in: window)
+        try window.show(activate: false)
+        try pump(400)
+        return view
+    }
+
+    private struct Work: Equatable {
+        let ticks: Int
+        let commits: Int
+        let renders: Int
+        let evaluations: Int
+    }
+
+    private func work(_ view: LoomView) -> Work {
+        Work(ticks: Self.thread.links.ticks, commits: LoomTransaction.commits, renders: view.renderPasses, evaluations: view.runtime.stats.evaluations)
+    }
+
+    func testAPageAtRestDoesNoWork() throws {
+        let window = try window()
+        let view = try scrollingPage(in: window)
+        var scheduled = 0
+        let schedule = LoomTransaction.schedule
+        LoomTransaction.schedule = { work in
+            scheduled += 1
+            schedule(work)
+        }
+        defer { LoomTransaction.schedule = schedule }
+        let before = work(view)
+        try LoomCompositionThread.run(milliseconds: 700)
+        XCTAssertEqual(work(view), before)
+        XCTAssertEqual(scheduled, 0)
+    }
+
+    private func wheel(_ window: LoomHostWindow, _ delta: Int16) throws {
+        let origin = window.native.origin, scale = window.backingScaleFactor
+        let x = Int64((CGFloat(origin.x) + 150) * scale), y = Int64((CGFloat(origin.y) + 100) * scale)
+        try send(window, Message.wheel, UInt64(UInt16(bitPattern: delta)) << 16, x & 0xFFFF | (y & 0xFFFF) << 16)
+    }
+
+    func testAScrollCommitsAtMostOncePerFrame() throws {
+        let window = try window()
+        let view = try scrollingPage(in: window)
+        let schedule = LoomTransaction.schedule
+        LoomTransaction.schedule = { DispatchQueue.main.async(execute: $0) }
+        defer { LoomTransaction.schedule = schedule }
+        let before = work(view)
+        for _ in 0..<60 {
+            for _ in 0..<3 { try wheel(window, -10) }
+            try LoomCompositionThread.run(milliseconds: 4)
+        }
+        try LoomCompositionThread.run(milliseconds: 600)
+        let after = work(view)
+        let list = try XCTUnwrap(view.elements(where: { $0.kind == .scroll }, limit: 1).first)
+        XCTAssertGreaterThan(list.scrollOffset.y, 500)
+        XCTAssertLessThanOrEqual(after.commits - before.commits, 62)
+        XCTAssertLessThanOrEqual(after.commits - before.commits, after.ticks - before.ticks)
+        XCTAssertLessThanOrEqual(after.renders - before.renders, after.commits - before.commits)
+        try LoomCompositionThread.run(milliseconds: 400)
+        XCTAssertEqual(work(view), after)
+    }
+
+    func testAGlideIsLeftToTheCompositor() throws {
+        let window = try window()
+        let view = try scrollingPage(in: window)
+        let schedule = LoomTransaction.schedule
+        LoomTransaction.schedule = { DispatchQueue.main.async(execute: $0) }
+        defer { LoomTransaction.schedule = schedule }
+        let before = work(view)
+        try wheel(window, -360)
+        try LoomCompositionThread.run(milliseconds: 800)
+        XCTAssertGreaterThan(work(view).ticks, before.ticks)
+        XCTAssertLessThanOrEqual(work(view).commits - before.commits, 3)
+    }
+
     func testKeysCarryMacCodes() throws {
         let window = try window()
         let view = recording(window)
