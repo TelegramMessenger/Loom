@@ -12,6 +12,10 @@ extension LoomTabGroupPlugin {
         return true
     }
 
+    func pushGrabCursor() { NSCursor.closedHand.push() }
+
+    func popGrabCursor() { NSCursor.pop() }
+
     func startTrackingGesture() {
         if let window = view?.window {
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

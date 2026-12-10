@@ -102,8 +102,8 @@ struct LoomNativeMotion {
             a.duration = duration
             a.timingFunction = timing
         }
-        a.fromValue = NSValue(caTransform3D: from)
-        a.toValue = NSValue(caTransform3D: to)
+        a.fromValue = LoomCATransformValue(from)
+        a.toValue = LoomCATransformValue(to)
         return a
     }
 
@@ -115,8 +115,8 @@ struct LoomNativeMotion {
         s.duration = 0.5
         s.timingFunction = LoomCAMediaTimingFunction(name: .linear)
         s.speed = Float(0.5 / max(0.001, duration))
-        s.fromValue = NSValue(caTransform3D: from)
-        s.toValue = NSValue(caTransform3D: to)
+        s.fromValue = LoomCATransformValue(from)
+        s.toValue = LoomCATransformValue(to)
         return s
     }
 
@@ -162,13 +162,8 @@ struct LoomNativeMotion {
         layer.add(opacity(from: 0, to: layer.opacity, duration: duration, timing: timing), forKey: "loom.appearOpacity")
     }
 
-    func move(_ view: NSView, to frame: CGRect) {
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = duration
-            ctx.timingFunction = timing
-            ctx.allowsImplicitAnimation = true
-            view.animator().frame = frame
-        }
+    func move(_ view: LoomPlatformView, to frame: CGRect) {
+        view.animateFrame(to: frame, duration: duration, timing: timing)
     }
 
     var curve: LoomCurve? {
@@ -209,16 +204,11 @@ struct LoomNativeMotion {
         }
     }
 
-    private static func animate(_ view: NSView, to frame: CGRect, duration: Double, timing: LoomCAMediaTimingFunction) {
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = duration
-            ctx.timingFunction = timing
-            ctx.allowsImplicitAnimation = true
-            view.animator().frame = frame
-        }
+    private static func animate(_ view: LoomPlatformView, to frame: CGRect, duration: Double, timing: LoomCAMediaTimingFunction) {
+        view.animateFrame(to: frame, duration: duration, timing: timing)
     }
 
-    func leave(_ view: NSView, live: @escaping (NSView) -> Bool) {
+    func leave(_ view: LoomPlatformView, live: @escaping (LoomPlatformView) -> Bool) {
         guard let exit, let layer = view.layer else {
             view.removeFromSuperview()
             return

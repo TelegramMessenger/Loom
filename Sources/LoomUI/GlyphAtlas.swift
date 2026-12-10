@@ -1,5 +1,8 @@
+#if canImport(CoreText)
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -38,9 +41,9 @@ struct LoomGlyphAtlas {
     private static func style(_ run: CTRun) -> Int {
         let attributes = CTRunGetAttributes(run) as NSDictionary
         var hash = 0
-        if let font = attributes[kCTFontAttributeName as String] { hash = Int(bitPattern: UInt(CFHash(font as CFTypeRef))) }
+        if let font = attributes[kCTFontAttributeName as String] { hash = Int(bitPattern: UInt(CFHash(font as AnyObject))) }
         if let color = attributes[kCTForegroundColorAttributeName as String] ?? attributes[NSAttributedString.Key.foregroundColor.rawValue] {
-            hash = hash &* 31 &+ Int(bitPattern: UInt(CFHash(color as CFTypeRef)))
+            hash = hash &* 31 &+ Int(bitPattern: UInt(CFHash(color as AnyObject)))
         }
         return hash
     }
@@ -177,3 +180,4 @@ struct LoomGlyphAtlas {
         return .atlas(LoomGlyphAtlas(image: image, glyphs: glyphs, at: at))
     }
 }
+#endif

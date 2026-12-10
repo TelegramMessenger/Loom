@@ -496,7 +496,7 @@ final class LoomSwipeButton {
         ctx.setShouldSmoothFonts(false)
         ctx.scaleBy(x: scale, y: scale)
         ctx.textPosition = CGPoint(x: 0, y: descent)
-        CTLineDraw(line.ct, ctx)
+        line.draw(in: ctx)
         return (ctx.makeImage(), size)
     }
 }
@@ -558,13 +558,13 @@ final class LoomSwipeSession {
     var animated: [Bool] = []
     var targets: [Target] = []
     weak var view: LoomView?
-    var timer: CFRunLoopTimer?
+    var timer: Timer?
     var timerGeneration = 0
     var timerFire: CFTimeInterval = .infinity
     var idlePending = false
     var idleDeadline: CFTimeInterval = 0
     private struct NativePlacement {
-        weak var view: NSView?
+        weak var view: LoomPlatformView?
         var x: CGFloat
     }
     private var nativePlacements: [NativePlacement] = []
@@ -750,12 +750,12 @@ final class LoomSwipeSession {
         var b: CGFloat = 0
         var c: CGFloat = 0
 
-        var object: NSObject {
+        var object: Any {
             switch kind {
             case .point: return NSValue(point: CGPoint(x: a, y: b))
             case .size: return NSValue(rect: CGRect(x: 0, y: 0, width: a, height: b))
             case .number: return NSNumber(value: Float(a))
-            case .translation: return NSValue(caTransform3D: CATransform3DMakeTranslation(a, 0, 0))
+            case .translation: return LoomCATransformValue(CATransform3DMakeTranslation(a, 0, 0))
             case .scale: return NSNumber(value: Double(a))
             }
         }
@@ -833,7 +833,7 @@ final class LoomSwipeSession {
         }
     }
 
-    func syncNativeViews(_ views: [NSView]) -> Bool {
+    func syncNativeViews(_ views: [LoomPlatformView]) -> Bool {
         let changed = nativePlacements.count != views.count || zip(nativePlacements, views).contains { $0.view !== $1 }
         if changed {
             for placement in nativePlacements where !views.contains(where: { $0 === placement.view }) {
@@ -932,12 +932,12 @@ final class LoomSwipeSession {
             }
         }
 
-        func value(_ c: Comp) -> NSObject {
+        func value(_ c: Comp) -> Any {
             scalar && c.kind != .number ? NSNumber(value: Double(c.a)) : c.object
         }
 
         func values(relativeTo origin: CGFloat? = nil) -> NSArray {
-            func valueForTrack(_ component: Comp) -> NSObject {
+            func valueForTrack(_ component: Comp) -> Any {
                 if let origin { return NSNumber(value: Double(component.a - origin)) }
                 return value(component)
             }
@@ -1079,11 +1079,13 @@ final class LoomSwipeSession {
             return
         }
         let generation = self.generation
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
             guard let self = self, self.generation == generation else { return }
             self.renderNow(now)
         }
+        #if canImport(Darwin)
         CFRunLoopWakeUp(CFRunLoopGetMain())
+        #endif
     }
 
     private func updateIcons(_ motion: LoomSwipeMotion) {
@@ -1117,18 +1119,18 @@ final class LoomSwipeSession {
 
     func arm(in remaining: Double) {
         timerFire = LoomCACurrentMediaTime() + remaining
-        let fire = CFAbsoluteTimeGetCurrent() + remaining
+        let fire = Date(timeIntervalSinceNow: remaining)
         if let t = timer {
-            CFRunLoopTimerSetNextFireDate(t, fire)
+            t.fireDate = fire
             return
         }
-        let t = CFRunLoopTimerCreateWithHandler(nil, fire, 1_000_000, 0, 0) { [weak self] _ in self?.timerFired() }
-        CFRunLoopAddTimer(CFRunLoopGetMain(), t, .commonModes)
+        let t = Timer(fire: fire, interval: 1_000_000, repeats: true) { [weak self] _ in self?.timerFired() }
+        RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
     func timerFired() {
-        timer.map { CFRunLoopTimerSetNextFireDate($0, CFAbsoluteTimeGetCurrent() + 1_000_000) }
+        timer?.fireDate = Date(timeIntervalSinceNow: 1_000_000)
         timerFire = .infinity
         if idlePending {
             guard motion.state == .dragging, let view = view, view.isLiveReveal(self) else {
@@ -1150,7 +1152,7 @@ final class LoomSwipeSession {
     }
 
     func invalidateTimer() {
-        if let t = timer { CFRunLoopTimerInvalidate(t) }
+        timer?.invalidate()
         timer = nil
         timerFire = .infinity
         idlePending = false
@@ -1320,7 +1322,7 @@ extension LoomView {
         guard options[side]?.isTruthy == true else { return false }
         if let s = revealSession {
             revealSession = nil
-            closeOther(s, CACurrentMediaTime())
+            closeOther(s, LoomCACurrentMediaTime())
         }
         if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
         let session = LoomSwipeDragSession(element: e, width: rect(of: e).width)
@@ -1635,7 +1637,7 @@ extension LoomView {
         return true
     }
 
-    public func handleRevealScrollWheel(_ event: NSEvent, at point: CGPoint?) -> Bool {
+    public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool {
         handleRevealScrollWheel(LoomScrollEvent(event), at: point)
     }
 
@@ -1765,8 +1767,8 @@ extension LoomView {
         settleReveal(s, now)
     }
 
-    private func revealNativeViews(in element: Element) -> [NSView] {
-        var views: [NSView] = []
+    private func revealNativeViews(in element: Element) -> [LoomPlatformView] {
+        var views: [LoomPlatformView] = []
         func collect(_ element: Element) {
             if let view = nativeControl(for: element)?.view ?? textField(for: element), view.superview != nil {
                 view.wantsLayer = true

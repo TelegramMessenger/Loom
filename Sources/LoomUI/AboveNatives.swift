@@ -35,7 +35,14 @@ final class LoomOverMediaMark {
     }
 }
 
-final class LoomScrollRaisedView: NSView {
+final class LoomScrollRaisedView: LoomPlatformView {
+    #if os(Windows)
+    override func hitTest(_ point: CGPoint) -> LoomPlatformView? {
+        guard let owner, let scroll, !isHidden else { return nil }
+        return owner.renderer.scrollRaisedHit(convert(point, from: superview), scroll: scroll) ? owner : nil
+    }
+    #endif
+
     weak var owner: LoomView?
     weak var scroll: Element?
     let content = LoomCALayer()
@@ -63,7 +70,15 @@ final class LoomScrollRaisedView: NSView {
     }
 }
 
-final class LoomRaisedView: NSView {
+final class LoomRaisedView: LoomPlatformView {
+    #if os(Windows)
+    override func hitTest(_ point: CGPoint) -> LoomPlatformView? {
+        guard let owner, !isHidden else { return nil }
+        if let v = super.hitTest(point), v !== self { return v }
+        return owner.renderer.raisedHit(convert(point, from: superview), in: content) ? owner : nil
+    }
+    #endif
+
     weak var owner: LoomView?
     weak var scroll: Element?
     weak var space: LoomCALayer?
@@ -572,7 +587,7 @@ extension LoomView {
         }
     }
 
-    func raisedParent(for e: Element) -> NSView? {
+    func raisedParent(for e: Element) -> LoomPlatformView? {
         guard !renderer.raised.isEmpty, raisedView != nil || !scrollRaisedViews.isEmpty else { return nil }
         var p: Element? = e
         while let x = p {
@@ -630,7 +645,7 @@ extension LoomView {
         }
     }
 
-    private func keepAboveNatives(_ c: NSView) {
+    private func keepAboveNatives(_ c: LoomPlatformView) {
         let ceiling = raisedView.flatMap { $0.superview === self ? $0 : nil } ?? subviews.first { $0 is LoomLiftView }
         if let ceiling {
             guard let i = subviews.firstIndex(of: c), let j = subviews.firstIndex(of: ceiling), i != j - 1 else { return }

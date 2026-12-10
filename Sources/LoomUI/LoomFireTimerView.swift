@@ -1,6 +1,6 @@
 import LoomPlatform
 
-public final class LoomFireTimerView: NSView {
+public final class LoomFireTimerView: LoomPlatformView {
     public var reachedTimeout: (() -> Void)? {
         didSet { listen() }
     }
@@ -32,18 +32,54 @@ public final class LoomFireTimerView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    #if os(Windows)
+    var scale: CGFloat { max(1, window?.backingScaleFactor ?? 1) }
+
+    public override func layout() {
+        super.layout()
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        timer.frame = bounds
+        LoomCATransaction.commit()
+        timer.resize(bounds.size, scale: scale)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        timer.contentsScale = scale
+        timer.resize(bounds.size, scale: scale)
+        refreshVisibility()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        timer.contentsScale = scale
+        timer.resize(bounds.size, scale: scale)
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        refreshVisibility()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshVisibility()
+    }
+    #endif
+
     deinit {
         valueTimer?.invalidate()
         timer.reset()
     }
 
-    public func update(color: NSColor, timeout: Double, deadlineTimestamp: Double?, lineWidth: CGFloat = 2.0) {
+    public func update(color: LoomColor, timeout: Double, deadlineTimestamp: Double?, lineWidth: CGFloat = 2.0) {
         let key = FireTimerLayer.Key(deadline: deadlineTimestamp ?? .infinity, timeout: timeout, colors: [color.cgColor], lineWidth: lineWidth, disc: 0, size: bounds.size, scale: scale)
         timer.set(key, paused: isPaused, restart: true)
         refreshValues()
     }
 
-    public func updateColor(_ color: NSColor) {
+    public func updateColor(_ color: LoomColor) {
         guard var key = timer.key else { return }
         key.colors = [color.cgColor]
         timer.set(key, paused: isPaused, restart: false)

@@ -1,6 +1,11 @@
+#if canImport(Metal)
 import LoomPlatform
+#if canImport(Metal)
 import Metal
+#endif
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -644,10 +649,10 @@ final class LoomShaderState {
 
     private var rendererSpace: LoomCGColorSpace?
 
-    var window: NSWindow? {
+    var window: LoomWindow? {
         var l: LoomCALayer? = owner
         while let x = l {
-            if let v = x.delegate as? NSView { return v.window }
+            if let v = x.delegate as? LoomPlatformView { return v.window }
             l = x.superlayer
         }
         return nil
@@ -882,3 +887,4 @@ final class LoomShaderTicker: NSObject {
         observers.removeAll()
     }
 }
+#endif

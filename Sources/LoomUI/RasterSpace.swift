@@ -27,6 +27,7 @@ enum LoomRasterSpace {
         return (max(c[0], c[1], c[2]) - min(c[0], c[1], c[2])) * 255 > 24
     }
 
+    #if !os(Windows)
     static func isChromatic(_ image: LoomCGImage) -> Bool {
         let w = image.width, h = image.height
         guard w > 0, h > 0, w * h <= 1 << 20 else { return false }
@@ -45,6 +46,7 @@ enum LoomRasterSpace {
         }
         return false
     }
+    #endif
 
     static func drawn(_ image: LoomCGImage, space: LoomCGColorSpace) -> LoomCGImage {
         guard isChromatic(image), let bitmap = LoomBitmap(width: image.width, height: image.height, space: space, bitsPerComponent: 16, bitmapInfo: LoomCGImageAlphaInfo.premultipliedLast.rawValue | LoomCGBitmapInfo.byteOrder16Little.rawValue) else { return image }
@@ -86,8 +88,8 @@ extension LoomRasterSpace {
     }
 
     static func isDeep(_ contents: Any?) -> Bool {
-        guard let c = contents, CFGetTypeID(c as CFTypeRef) == LoomCGImage.typeID else { return false }
-        return (c as! LoomCGImage).bitsPerComponent > 8
+        guard let image = LoomCGImageValue(contents) else { return false }
+        return image.bitsPerComponent > 8
     }
 
     static func holdsDeepRaster(_ layer: LoomCALayer, depth: Int = 0) -> Bool {

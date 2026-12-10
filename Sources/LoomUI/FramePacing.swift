@@ -19,17 +19,23 @@ enum LoomFramePacing {
 
     static func observeSystem() {
         guard observers.isEmpty else { return }
+        #if canImport(Darwin)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { _ in readSystem() })
         if #available(macOS 12.0, *) {
             observers.append(center.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in readSystem() })
         }
         readSystem()
+        #endif
     }
 
     static func readSystem() {
         let info = ProcessInfo.processInfo
+        #if canImport(Darwin)
         let hot = info.thermalState == .serious || info.thermalState == .critical
+        #else
+        let hot = false
+        #endif
         systemCapped = hot || info.loomLowPowerMode
     }
 }

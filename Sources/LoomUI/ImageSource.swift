@@ -45,10 +45,7 @@ public enum LoomImageLoad {
     }
 
     public static var shownImage: LoomCGImage? {
-        guard let layer = loading, let contents = layer.contents else { return nil }
-        let object = contents as AnyObject
-        guard CFGetTypeID(object) == LoomCGImage.typeID else { return nil }
-        let image = unsafeBitCast(object, to: LoomCGImage.self)
+        guard let layer = loading, let image = LoomCGImageValue(layer.contents) else { return nil }
         offered = image
         return image
     }
@@ -83,11 +80,11 @@ public struct LoomImageOptions: Hashable {
 public protocol LoomInlineMedia: AnyObject {
     var layer: LoomCALayer { get }
     func setPlayable(_ playable: Bool)
-    func hosted(in view: PlatformView?)
+    func hosted(in view: LoomPlatformView?)
 }
 
 public extension LoomInlineMedia {
-    func hosted(in view: PlatformView?) {}
+    func hosted(in view: LoomPlatformView?) {}
 }
 
 public protocol LoomImageSource: LoomImageSizing {
@@ -97,7 +94,7 @@ public protocol LoomImageSource: LoomImageSizing {
     func inlineMedia(_ id: String, size: CGSize, tint: LoomCGColor) -> LoomInlineMedia?
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool
     func contentIdentity(_ name: String) -> String
-    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage?
+    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> LoomCGImage?
 }
 
 public extension LoomImageSource {

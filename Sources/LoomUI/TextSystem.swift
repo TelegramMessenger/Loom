@@ -1,11 +1,14 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 
 final class RegisteredHostTextIdentity: HostTextIdentity {
     var raster: (key: TextRasterizer.Key, image: LoomCGImage)?
 }
 
+#if canImport(CoreText)
 extension TextBox {
     func ink() -> CGRect? {
         if key.host != nil {
@@ -26,6 +29,7 @@ extension TextBox {
         return glyphInk(decorated: decorated)
     }
 }
+#endif
 
 public final class TextSystem: TextMeasurer {
     let engine: LoomTextEngine
@@ -89,6 +93,7 @@ public final class TextSystem: TextMeasurer {
         engine = LoomTextEngine(theme: theme, host: LoomHostTextBridge(registry: hostTextRegistry))
     }
 
+    #if canImport(CoreText)
     public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat) -> LoomHostTextLayout? {
         prepareSingleLine(text, maxWidth: maxWidth, centered: true)
     }
@@ -124,12 +129,14 @@ public final class TextSystem: TextMeasurer {
     public static func prepareParagraph(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool) -> LoomHostTextLayout? {
         return shapeAttributedText(text, maxWidth: maxWidth, alignment: centered ? .center : .leading)
     }
+    #endif
 
     public static func singleLineHeight(for font: LoomFont) -> CGFloat {
         let height = LoomTextFont(font).lineHeight
         return height + floor(height * 0.12)
     }
 
+    #if canImport(CoreText)
     private static func lastAttributedLine(_ text: NSAttributedString, shaper: LoomTextShaper,
                                            font: LoomFont, start: Int, maxWidth: CGFloat,
                                            truncation: LoomTextTruncation, useContextColor: Bool = false) -> (line: LoomTextLine, truncated: Bool, source: LoomTextLine?) {
@@ -199,6 +206,7 @@ public final class TextSystem: TextMeasurer {
         return LoomHostTextLayout(lines: lines, origins: origins, size: size, lineHeight: lineHeight,
                                   string: text, paletteIdentity: 0, supported: true)
     }
+    #endif
 
     public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
         if element.kind == .media { return measureMedia?(element, maxWidth) }
@@ -209,7 +217,9 @@ public final class TextSystem: TextMeasurer {
                 return CGSize(width: segments.overlappingFrames.last?.maxX ?? 0, height: height)
             }
         }
+        #if canImport(AppKit)
         if element.kind == .tokenField { return LoomTokenFieldControl.measure(element, maxWidth: maxWidth, theme: theme) }
+        #endif
         if element.kind == .chartLegend { return ChartLegendLayer.measure(element, maxWidth: maxWidth) }
         if element.kind == .chart { return ChartLegendLayer.measureChart(element, maxWidth: maxWidth) }
         if let m = measureNativeControl?(element, maxWidth) { return m }

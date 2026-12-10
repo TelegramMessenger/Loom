@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(Metal)
 import Metal
+#endif
 
 public extension LoomCALayer {
     var loomContinuousCorners: Bool {
@@ -17,6 +19,7 @@ public extension LoomCALayer {
     }
 }
 
+#if canImport(AppKit) || canImport(UIKit)
 public extension LoomFont {
     static func loomMonospaced(ofSize size: CGFloat, weight: LoomFont.Weight) -> LoomFont {
         if #available(macOS 10.15, *) { return monospacedSystemFont(ofSize: size, weight: weight) }
@@ -29,33 +32,38 @@ public extension LoomFont {
     }
 }
 
-public extension NSColor {
-    static var loomSeparator: NSColor {
+public extension LoomColor {
+    static var loomSeparator: LoomColor {
         if #available(macOS 10.14, *) { return separatorColor }
         return gridColor
     }
 
-    static var loomIndigo: NSColor {
+    static var loomIndigo: LoomColor {
         if #available(macOS 10.15, *) { return systemIndigo }
-        return NSColor(srgbRed: 88 / 255, green: 86 / 255, blue: 214 / 255, alpha: 1)
+        return LoomColor(srgbRed: 88 / 255, green: 86 / 255, blue: 214 / 255, alpha: 1)
     }
 
-    static var loomAccent: NSColor {
+    static var loomAccent: LoomColor {
         if #available(macOS 10.14, *) { return controlAccentColor }
         return selectedControlColor
     }
 }
+#endif
 
+#if canImport(Metal)
 public extension MTLDevice {
     var loomUnifiedMemory: Bool {
         if #available(macOS 10.15, *) { return hasUnifiedMemory }
         return false
     }
 }
+#endif
 
 public extension ProcessInfo {
     var loomLowPowerMode: Bool {
+        #if canImport(Darwin)
         if #available(macOS 12.0, *) { return isLowPowerModeEnabled }
+        #endif
         return false
     }
 }

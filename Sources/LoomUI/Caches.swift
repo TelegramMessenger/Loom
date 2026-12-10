@@ -95,7 +95,9 @@ final class LoomImageCache<Key: Hashable> {
 }
 
 public enum LoomCaches {
+    #if canImport(Darwin)
     private static var pressure: DispatchSourceMemoryPressure?
+    #endif
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int { ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes }
@@ -104,7 +106,9 @@ public enum LoomCaches {
     public static func purge() {
         TextRasterizer.shared.purge()
         LoomSharedTextBoxes.shared.removeAll()
+        #if canImport(CoreText)
         LoomGlyphInk.shared.purge()
+        #endif
         ImageLayer.cache.removeAll()
         LoomDrawnBox.cache.removeAll()
         FlatImageKey.cache.removeAll()
@@ -120,10 +124,12 @@ public enum LoomCaches {
     }
 
     static func watchMemoryPressure() {
+        #if canImport(Darwin)
         guard pressure == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { purge() }
         source.resume()
         pressure = source
+        #endif
     }
 }

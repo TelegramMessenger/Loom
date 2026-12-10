@@ -1,6 +1,11 @@
+#if canImport(AVFoundation)
 import LoomPlatform
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
+#if canImport(CoreMedia)
 import CoreMedia
+#endif
 import LoomCore
 
 final class LoomCaptureMask: AVSampleBufferDisplayLayer {
@@ -91,3 +96,4 @@ final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         return sample
     }()
 }
+#endif

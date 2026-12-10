@@ -32,7 +32,7 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | Module | Lines | What they are |
 |---|---:|---|
 | `Loom3DPhysics` | 81 | Solver, collision and broad-phase loops over engine buffers ([below](#physics-2d-game-and-3d)) |
-| `LoomUI` | 80 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
+| `LoomUI` | 77 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
 | `Loom2D` | 64 | Solver, collision and particle loops over engine buffers |
 | `LoomCore` | 46 | The field-access cache word, identity tests, layout scratch and `vDSP`, chart min/max, SHA-256 ([below](#document-execution)) |
 | `LoomGame` | 43 | Tile collider, blocked-grid and A* loops |
@@ -93,8 +93,8 @@ Untrusted values reach these loops only through admission points that check or c
 | Text comparison | `TextMorph` prefix and suffix | 256-unit scratch filled by `getCharacters` with ranges inside both strings |
 | Parallel rasterisation | `Flatten`, `Layers` | A buffer of exactly the job count, initialised before `concurrentPerform` writes each index once, then copied out and freed |
 | Colour formatting | `ColorHex` | `withUnsafeBytes(of:)` reads a local nine-byte tuple (`#` and eight hex digits) as UTF-8; each digit comes from a checked array lookup of a value in 0…15 |
-| Objective-C and CF interop | `Glass`, `Spoilers`, `Shaders`, `ImageSource`, `ModalMorph`, `LoomView` | `IMP`s are cast to their declared C signatures; the shader subclass's methods downcast to `LoomLayer` because only `LoomLayer` instances are given that subclass; CF values are cast after their type is known (`CFGetTypeID`, `CTRun` attributes); `sortSubviews` gets a pointer to a local that outlives the call |
-| Ownership and locks | `LoomBitmap`, `ThemeImages`, `HostText`, `SwipeActions` | `calloc` backing is released once, by the `CGDataProvider` callback; `os_unfair_lock` storage lives as long as its object; a swipe track index is checked against the track count |
+| Objective-C and CF interop | `Glass`, `Spoilers`, `Shaders`, `ModalMorph`, `LoomView` | `IMP`s are cast to their declared C signatures; the shader subclass's methods downcast to `LoomLayer` because only `LoomLayer` instances are given that subclass; CF values are cast after their type is known (`CFGetTypeID`, `CTRun` attributes); `sortSubviews` gets a pointer to a local that outlives the call |
+| Ownership and locks | `LoomBitmap`, `HostText`, `SwipeActions` | `calloc` backing is released once, by the `CGDataProvider` callback; `os_unfair_lock` storage lives as long as its object; a swipe track index is checked against the track count |
 | Signatures required by AppKit | `Tooltips`, `TokenizedInput` | The `userData` pointer parameter is unused |
 
 ## Parsers and helper processes

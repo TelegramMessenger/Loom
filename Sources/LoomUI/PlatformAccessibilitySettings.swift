@@ -8,4 +8,18 @@ public enum PlatformAccessibilitySettings {
     public static var notificationCenter: NotificationCenter { NSWorkspace.shared.notificationCenter }
     public static let displayOptionsDidChangeNotification = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
 }
+#elseif os(Windows)
+import Foundation
+
+public enum PlatformAccessibilitySettings {
+    public static var reduceMotion = false { didSet { if reduceMotion != oldValue { changed() } } }
+    public static var reduceTransparency = false { didSet { if reduceTransparency != oldValue { changed() } } }
+    public static var isScreenReaderRunning = false
+    public static let notificationCenter = NotificationCenter.default
+    public static let displayOptionsDidChangeNotification = Notification.Name("LoomAccessibilityDisplayOptionsDidChange")
+
+    private static func changed() {
+        notificationCenter.post(name: displayOptionsDidChangeNotification, object: nil)
+    }
+}
 #endif

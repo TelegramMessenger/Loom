@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -44,7 +46,7 @@ public final class LoomLetters {
     }
 
     func matches(_ box: TextBox, _ color: LoomCGColor, _ size: CGSize, _ scale: CGFloat, _ inset: Insets, _ align: Align) -> Bool {
-        self.box == box.serial && size == self.size && scale == self.scale && inset == self.inset && align == self.align && CFEqual(color, self.color)
+        self.box == box.serial && size == self.size && scale == self.scale && inset == self.inset && align == self.align && color == self.color
     }
 
     deinit {

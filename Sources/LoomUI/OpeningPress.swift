@@ -6,7 +6,7 @@ final class LoomOpeningPress {
 
     let event: LoomInputEvent
     private weak var source: LoomView?
-    private weak var window: NSWindow?
+    private weak var window: LoomWindow?
     private let start: CGPoint
     private var dragged = false
     private var isProtected = false
@@ -14,7 +14,7 @@ final class LoomOpeningPress {
     var deactivation: NSObjectProtocol?
     var onRelease: ((CGPoint, Bool) -> Void)?
 
-    private init(event: NSEvent, source: LoomView, window: NSWindow) {
+    private init(event: LoomInputEvent, source: LoomView, window: LoomWindow) {
         self.event = event
         self.source = source
         self.window = window
@@ -32,7 +32,7 @@ final class LoomOpeningPress {
         activate()
     }
 
-    static func current(in window: NSWindow?, event: NSEvent? = nil) -> LoomOpeningPress? {
+    static func current(in window: LoomWindow?, event: LoomInputEvent? = nil) -> LoomOpeningPress? {
         guard let window, let press = tracking, press.window === window else { return nil }
         if press === dispatching { return press }
         if let event, press.isOpeningDown(event) { return press }
@@ -79,7 +79,7 @@ final class LoomOpeningPress {
         }
     }
 
-    private func screenPoint(of event: NSEvent) -> CGPoint {
+    private func screenPoint(of event: LoomInputEvent) -> CGPoint {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
@@ -96,7 +96,7 @@ final class LoomOpeningPress {
 public extension LoomView {
     var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
 
-    static func protectOpeningPress(in window: NSWindow?) {
+    static func protectOpeningPress(in window: LoomWindow?) {
         LoomOpeningPress.current(in: window)?.protect()
     }
 }

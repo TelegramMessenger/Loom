@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomGeometry
 
@@ -125,18 +126,18 @@ public final class LoomModalMorph {
         return t * t * (3 - 2 * t)
     }
 
-    private let host: NSView
-    private let bubbleView: NSView
+    private let host: LoomPlatformView
+    private let bubbleView: LoomPlatformView
     private let maskLayer: LoomCAShapeLayer
     private let controlLayer: LoomCALayer
-    private weak var realView: NSView?
+    private weak var realView: LoomPlatformView?
     private let opening: Bool
     private let control: CGRect
     private let cornerRadius: CGFloat
     private let controlCornerRadius: CGFloat
     private let controlCorners: LoomCACornerMask
     private let hasControl: Bool
-    private let liveControl: (layer: LoomCALayer, host: NSView)?
+    private let liveControl: (layer: LoomCALayer, host: LoomPlatformView)?
     private let borderWidth: CGFloat
     private let backgroundColor: LoomCGColor?
     private let contentAnchor: CGPoint
@@ -155,7 +156,7 @@ public final class LoomModalMorph {
         return bubbleView.layer?.presentation()?.frame ?? control
     }
 
-    private init(host: NSView, bubbleView: NSView, shadowView: NSView, maskLayer: LoomCAShapeLayer, controlLayer: LoomCALayer, realView: NSView?, opening: Bool, control: CGRect, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, hasControl: Bool, liveControl: (layer: LoomCALayer, host: NSView)?, borderWidth: CGFloat, backgroundColor: LoomCGColor?, contentAnchor: CGPoint, completion: @escaping () -> Void) {
+    private init(host: LoomPlatformView, bubbleView: LoomPlatformView, shadowView: LoomPlatformView, maskLayer: LoomCAShapeLayer, controlLayer: LoomCALayer, realView: LoomPlatformView?, opening: Bool, control: CGRect, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, hasControl: Bool, liveControl: (layer: LoomCALayer, host: LoomPlatformView)?, borderWidth: CGFloat, backgroundColor: LoomCGColor?, contentAnchor: CGPoint, completion: @escaping () -> Void) {
         self.host = host
         self.bubbleView = bubbleView
         self.extraView = shadowView
@@ -176,17 +177,17 @@ public final class LoomModalMorph {
     }
 
     @discardableResult
-    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, from controlRect: CGRect, to modalRect: CGRect, completion: @escaping () -> Void) -> LoomModalMorph? {
+    public static func open(host: LoomPlatformView, realView: LoomPlatformView?, liveContent: LoomPlatformView?, restoreLiveContent: ((LoomPlatformView) -> Void)? = nil, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, from controlRect: CGRect, to modalRect: CGRect, completion: @escaping () -> Void) -> LoomModalMorph? {
         return run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: true, completion: completion)
     }
 
     @discardableResult
-    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, to controlRect: CGRect, from modalRect: CGRect, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: CGRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
+    public static func close(host: LoomPlatformView, realView: LoomPlatformView?, liveContent: LoomPlatformView?, restoreLiveContent: ((LoomPlatformView) -> Void)? = nil, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat = 0, borderColor: LoomCGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask = LoomModalMorph.allCorners, to controlRect: CGRect, from modalRect: CGRect, liveControl: (layer: LoomCALayer, host: LoomPlatformView)? = nil, startingFrame: CGRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
         return run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: false, liveControl: liveControl, startingFrame: startingFrame, completion: completion)
     }
 
-    private static func run(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)?, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat, borderColor: LoomCGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: LoomCALayer, host: NSView)? = nil, startingFrame: CGRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
-        let liveView: NSView? = (liveContent?.frame.width ?? 0) >= 1 && (liveContent?.frame.height ?? 0) >= 1 ? liveContent : nil
+    private static func run(host: LoomPlatformView, realView: LoomPlatformView?, liveContent: LoomPlatformView?, restoreLiveContent: ((LoomPlatformView) -> Void)?, controlImage: LoomCGImage?, modalImage: LoomCGImage?, backgroundColor: LoomCGColor?, borderWidth: CGFloat, borderColor: LoomCGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: LoomCACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: LoomCALayer, host: LoomPlatformView)? = nil, startingFrame: CGRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
+        let liveView: LoomPlatformView? = (liveContent?.frame.width ?? 0) >= 1 && (liveContent?.frame.height ?? 0) >= 1 ? liveContent : nil
         let modalImg = liveView != nil ? nil : (modalImage ?? realView.flatMap { snapshotImage($0) })
         guard !reduceMotion(), liveView != nil || modalImg != nil, control.width >= 1, control.height >= 1, modal.width >= 1, modal.height >= 1 else {
             completion()
@@ -194,7 +195,7 @@ public final class LoomModalMorph {
         }
         let scale = host.window?.backingScaleFactor ?? 2
 
-        let bubbleView = NSView(frame: modal)
+        let bubbleView = LoomPlatformView(frame: modal)
         bubbleView.wantsLayer = true
         guard let bubble = bubbleView.layer else {
             completion()
@@ -217,7 +218,7 @@ public final class LoomModalMorph {
         maskLayer.contentsScale = scale
         maskLayer.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()]
 
-        let shadowView = NSView(frame: modal)
+        let shadowView = LoomPlatformView(frame: modal)
         shadowView.wantsLayer = true
         guard let shadow = shadowView.layer else {
             completion()
@@ -443,7 +444,7 @@ public final class LoomModalMorph {
             let contentOriginX = (width - contentSize.width * contentScale) / 2
             let contentOriginY = (height - contentSize.height * contentScale) / 2
             contentPositions.append(NSValue(point: NSMakePoint(contentOriginX + contentAnchor.x * contentSize.width * contentScale, contentOriginY + contentAnchor.y * contentSize.height * contentScale)))
-            contentTransforms.append(NSValue(caTransform3D: CATransform3DMakeScale(contentScale, contentScale, 1)))
+            contentTransforms.append(LoomCATransformValue(CATransform3DMakeScale(contentScale, contentScale, 1)))
         }
 
         let contentLayer = self.liveContent?.layer
@@ -471,7 +472,7 @@ public final class LoomModalMorph {
         controlLayer.opacity = (controlOpacities.last as? NSNumber)?.floatValue ?? 0
         if let contentLayer = contentLayer {
             contentLayer.position = (contentPositions.last as? NSValue)?.pointValue ?? .zero
-            contentLayer.transform = (contentTransforms.last as? NSValue)?.caTransform3DValue ?? CATransform3DIdentity
+            contentLayer.transform = LoomCATransform(contentTransforms.last) ?? CATransform3DIdentity
             contentLayer.opacity = (contentOpacities.last as? NSNumber)?.floatValue ?? 1
         }
         LoomCATransaction.commit()
@@ -531,14 +532,14 @@ public final class LoomModalMorph {
         }
     }
 
-    private var extraView: NSView?
-    private var liveContent: NSView?
-    private var restoreLiveContent: ((NSView) -> Void)?
-    private var liveContentSuperview: NSView?
+    private var extraView: LoomPlatformView?
+    private var liveContent: LoomPlatformView?
+    private var restoreLiveContent: ((LoomPlatformView) -> Void)?
+    private var liveContentSuperview: LoomPlatformView?
     private var liveContentFrame: CGRect = .zero
-    private var liveContentAutoresizing: NSView.AutoresizingMask = []
+    private var liveContentAutoresizing: LoomPlatformView.AutoresizingMask = []
 
-    static func displayedBounds(_ view: NSView) -> CGRect {
+    static func displayedBounds(_ view: LoomPlatformView) -> CGRect {
         let bounds = view.bounds
         guard let layer = view.layer else {
             return bounds
@@ -619,3 +620,4 @@ public final class LoomModalMorph {
         self.finish()
     }
 }
+#endif

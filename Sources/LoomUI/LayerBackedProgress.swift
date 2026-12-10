@@ -1,7 +1,21 @@
 import LoomPlatform
 import LoomCore
 
-public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
+public final class LoomLayerBackedProgressView: LoomPlatformView, LoomNativeControl {
+    #if os(Windows)
+    public override func hitTest(_ point: CGPoint) -> LoomPlatformView? { nil }
+
+    public override func layout() {
+        super.layout()
+        redraw()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        redraw()
+    }
+    #endif
+
     private let bar = LoomLinearBar()
     private var theme: LoomTheme?
     private let style: Style
@@ -9,7 +23,7 @@ public final class LoomLayerBackedProgressView: NSView, LoomNativeControl {
     private let progressCurve: LoomCurve?
     private var progress: CGFloat = 0
 
-    public var view: NSView { self }
+    public var view: LoomPlatformView { self }
 
     public init(tint: ColorRef, backdrop: ColorRef, curve: LoomCurve? = nil) {
         var style = Style()

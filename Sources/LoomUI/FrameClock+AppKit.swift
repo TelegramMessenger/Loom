@@ -14,6 +14,8 @@ extension LoomFrameClock {
         window?.screen?.loomMaximumFramesPerSecond
     }
 
+    static var mainScreenRate: Int? { NSScreen.main?.loomMaximumFramesPerSecond }
+
     @available(macOS 14.0, *)
     func displayLink(for view: NSView) -> CADisplayLink {
         view.displayLink(target: self, selector: #selector(step(_:)))

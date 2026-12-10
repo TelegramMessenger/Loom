@@ -1,5 +1,8 @@
+#if canImport(CoreText)
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 
 extension TextSystem {
     public struct AttributedParagraphBlock {
@@ -173,3 +176,4 @@ extension TextSystem {
         return AttributedParagraphShape(lines: lines, blocks: merged, size: size, lineHeight: height, truncated: truncated)
     }
 }
+#endif

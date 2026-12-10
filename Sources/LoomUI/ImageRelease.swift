@@ -4,9 +4,9 @@ enum LoomImageThumbnails {
     static let side = 24
     static let queue = DispatchQueue(label: "loom.image-thumbnails", qos: .utility)
 
-    static func makeBatch(_ images: [CGImage]) -> [CGImage?] {
+    static func makeBatch(_ images: [LoomCGImage]) -> [LoomCGImage?] {
         guard images.count > 1 else { return images.map(make) }
-        var thumbnails: [ObjectIdentifier: CGImage?] = [:]
+        var thumbnails: [ObjectIdentifier: LoomCGImage?] = [:]
         return images.map { image in
             let identity = ObjectIdentifier(image)
             if let cached = thumbnails[identity] { return cached }
@@ -16,14 +16,14 @@ enum LoomImageThumbnails {
         }
     }
 
-    static func make(_ image: CGImage) -> CGImage? {
+    static func make(_ image: LoomCGImage) -> LoomCGImage? {
         let width = image.width, height = image.height
         guard width > 0, height > 0 else { return nil }
         let factor = Swift.min(1, CGFloat(side) / CGFloat(Swift.max(width, height)))
         let w = Swift.max(1, Int((CGFloat(width) * factor).rounded()))
         let h = Swift.max(1, Int((CGFloat(height) * factor).rounded()))
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        guard let context = LoomCGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB,
+                                      bitmapInfo: LoomCGImageAlphaInfo.premultipliedFirst.rawValue | LoomCGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return context.makeImage()
@@ -71,7 +71,7 @@ extension LoomView {
     }
 
     private func releaseImages() {
-        var shown: [(layer: ImageLayer, image: CGImage)] = []
+        var shown: [(layer: ImageLayer, image: LoomCGImage)] = []
         if let root = layer { collectReleasableImages(root, into: &shown) }
         renderer.imagesReleased = true
         imageReleaseGeneration &+= 1
@@ -79,40 +79,40 @@ extension LoomView {
         guard !shown.isEmpty else { return }
         let generation = imageReleaseGeneration
         let images = shown.map(\.image)
-        let finish: ([CGImage?]) -> Void = { [weak self] thumbnails in self?.finishImageRelease(generation: generation, thumbnails: thumbnails) }
+        let finish: ([LoomCGImage?]) -> Void = { [weak self] thumbnails in self?.finishImageRelease(generation: generation, thumbnails: thumbnails) }
         LoomImageThumbnails.queue.async {
             let thumbnails = LoomImageThumbnails.makeBatch(images)
             DispatchQueue.main.async { finish(thumbnails) }
         }
     }
 
-    private func finishImageRelease(generation: Int, thumbnails: [CGImage?]) {
+    private func finishImageRelease(generation: Int, thumbnails: [LoomCGImage?]) {
         guard imageReleaseGeneration == generation, !showsImages else { return }
         let shown = pendingImageRelease
         pendingImageRelease = []
         guard shown.count == thumbnails.count else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         for (entry, thumbnail) in zip(shown, thumbnails) { _ = entry.layer.releaseContents(showing: entry.image, thumbnail: thumbnail) }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
     private func restoreImages() {
         renderer.imagesReleased = false
         guard let root = layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
         restoreReleasedImages(root)
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 
-    private func collectReleasableImages(_ layer: CALayer, into shown: inout [(layer: ImageLayer, image: CGImage)]) {
+    private func collectReleasableImages(_ layer: LoomCALayer, into shown: inout [(layer: ImageLayer, image: LoomCGImage)]) {
         if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
         if let image = layer as? ImageLayer, image.imageRenderer === renderer, let contents = image.releasableImage { shown.append((image, contents)) }
         layer.sublayers?.forEach { collectReleasableImages($0, into: &shown) }
     }
 
-    private func restoreReleasedImages(_ layer: CALayer) {
+    private func restoreReleasedImages(_ layer: LoomCALayer) {
         if let view = (layer.delegate as AnyObject?) as? LoomView, view !== self { return }
         if let image = layer as? ImageLayer, image.imageRenderer === renderer, image.released { image.restoreContents() }
         layer.sublayers?.forEach { restoreReleasedImages($0) }

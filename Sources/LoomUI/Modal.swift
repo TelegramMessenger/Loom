@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomGeometry
 
@@ -16,7 +17,7 @@ public protocol LoomMorphCornerProviding: AnyObject {
 
 public protocol LoomFloatingAboveModals: AnyObject {}
 
-public final class LoomModalView: NSView {
+public final class LoomModalView: LoomPlatformView {
     public struct Options: OptionSet {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -64,25 +65,25 @@ public final class LoomModalView: NSView {
         case common
         case noneDelayed(CFTimeInterval)
         case noMorph
-        case scaleToRect(CGRect, NSView)
+        case scaleToRect(CGRect, LoomPlatformView)
     }
 
-    final class Container: NSView {
+    final class Container: LoomPlatformView {
         let clip: FlippedView
         let border: LoomCALayer?
-        let borderBackingView: NSView?
+        let borderBackingView: LoomPlatformView?
 
         init(frame: CGRect, style: Style, scale: CGFloat, controllerSurface: Bool) {
             clip = FlippedView(frame: .zero)
-            let backingView: NSView?
+            let backingView: LoomPlatformView?
             if controllerSurface, style.border != nil {
-                let view = NSView(frame: .zero)
+                let view = LoomPlatformView(frame: .zero)
                 view.wantsLayer = true
                 view.layerContentsRedrawPolicy = .onSetNeedsDisplay
                 view.autoresizesSubviews = false
                 view.layer?.isOpaque = true
                 view.layer?.masksToBounds = true
-                view.layer?.backgroundColor = NSColor.clear.cgColor
+                view.layer?.backgroundColor = LoomColor.clear.cgColor
                 backingView = view
             } else {
                 backingView = nil
@@ -111,7 +112,7 @@ public final class LoomModalView: NSView {
             if style.shadow {
                 let shadow = NSShadow()
                 shadow.shadowBlurRadius = 20
-                shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+                shadow.shadowColor = LoomColor.black.withAlphaComponent(0.3)
                 shadow.shadowOffset = .zero
                 self.shadow = shadow
             }
@@ -142,8 +143,8 @@ public final class LoomModalView: NSView {
         override func resizeSubviews(withOldSize oldSize: CGSize) {}
     }
 
-    final class FlippedView: NSView {
-        weak var accessibilityHeader: NSView?
+    final class FlippedView: LoomPlatformView {
+        weak var accessibilityHeader: LoomPlatformView?
 
         override var isFlipped: Bool { true }
 
@@ -162,12 +163,12 @@ public final class LoomModalView: NSView {
     static var presented: [Weak] = []
 
     public static var reduceMotion: () -> Bool = { false }
-    public static var parentViewRedirect: ((NSWindow) -> NSView?)?
-    public static var installWindowEscapeHandler: ((NSWindow, @escaping () -> Void) -> (() -> Void)?)?
-    public static var isExternalOverlayRoot: ((NSView) -> Bool)?
-    public static var floatsAboveModals: (NSView) -> Bool = { $0 is LoomFloatingAboveModals }
+    public static var parentViewRedirect: ((LoomWindow) -> LoomPlatformView?)?
+    public static var installWindowEscapeHandler: ((LoomWindow, @escaping () -> Void) -> (() -> Void)?)?
+    public static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)?
+    public static var floatsAboveModals: (LoomPlatformView) -> Bool = { $0 is LoomFloatingAboveModals }
 
-    public let content: NSView
+    public let content: LoomPlatformView
     public let style: Style
     public let options: Options
     public internal(set) var key: String?
@@ -186,14 +187,14 @@ public final class LoomModalView: NSView {
     var monitor: Any?
     var removeWindowEscapeHandler: (() -> Void)?
     var windowCloseObserver: NSObjectProtocol?
-    var morphSource: (() -> NSView?)?
+    var morphSource: (() -> LoomPlatformView?)?
     private var morph: LoomModalMorph?
-    private weak var heldSource: NSView?
+    private weak var heldSource: LoomPlatformView?
     private var heldHidden = false
     private var heldOpacity: Float = 1
     private var heldViaOpacity = false
     private var sourceImage: LoomCGImage?
-    weak var preparedSource: NSView?
+    weak var preparedSource: LoomPlatformView?
     var preparedImage: LoomCGImage?
     private var closeMorphRect: CGRect?
     private var closeMorphCorner: CGFloat = 0
@@ -204,10 +205,10 @@ public final class LoomModalView: NSView {
 
     public var isPresented: Bool { superview != nil && !isClosing }
     public var containerFrame: CGRect { container.frame }
-    public var containerView: NSView { container }
-    public var clippedContainerView: NSView { container.clip }
+    public var containerView: LoomPlatformView { container }
+    public var clippedContainerView: LoomPlatformView { container.clip }
 
-    public func mountControllerChrome(header: NSView?, footer: NSView) {
+    public func mountControllerChrome(header: LoomPlatformView?, footer: LoomPlatformView) {
         if let header {
             container.clip.addSubview(header)
         }
@@ -215,16 +216,16 @@ public final class LoomModalView: NSView {
         container.clip.accessibilityHeader = header
     }
 
-    var root: NSView { effect ?? self }
+    var root: LoomPlatformView { effect ?? self }
 
-    private static func scale(_ view: NSView) -> CGFloat {
+    private static func scale(_ view: LoomPlatformView) -> CGFloat {
         view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     }
 
     private var contentBelow: Bool { options.contains(.contentBelowBackground) }
     var isControllerSurface: Bool { options.contains(.controllerSurface) }
 
-    init(content: NSView, size: CGSize, parent: NSView, style: Style, options: Options) {
+    init(content: LoomPlatformView, size: CGSize, parent: LoomPlatformView, style: Style, options: Options) {
         self.content = content
         self.style = style
         self.options = options
@@ -292,30 +293,30 @@ public final class LoomModalView: NSView {
         return dim
     }
 
-    public static func makeControllerSurface(_ content: NSView, size: CGSize, in parent: NSView, style: Style) -> LoomModalView {
+    public static func makeControllerSurface(_ content: LoomPlatformView, size: CGSize, in parent: LoomPlatformView, style: Style) -> LoomModalView {
         LoomModalView(content: content, size: size, parent: parent, style: style, options: .controllerSurface)
     }
 
-    public static func hasModals(in window: NSWindow) -> Bool {
+    public static func hasModals(in window: LoomWindow) -> Bool {
         presented.contains { $0.modal?.isClosing == false && $0.modal?.isPresented(in: window) == true }
     }
 
-    public static func closeAll(in window: NSWindow? = nil) {
+    public static func closeAll(in window: LoomWindow? = nil) {
         for modal in presented.compactMap(\.modal) where modal.style.closable && (window.map { modal.isPresented(in: $0) } ?? true) {
             modal.close()
         }
     }
 
-    public static func isOverlayRoot(_ view: NSView) -> Bool {
+    public static func isOverlayRoot(_ view: LoomPlatformView) -> Bool {
         presented.contains { $0.modal?.options.contains(.overlay) == true && $0.modal?.root === view }
     }
 
-    private static func belowView(in parent: NSView) -> NSView? {
+    private static func belowView(in parent: LoomPlatformView) -> LoomPlatformView? {
         parent.subviews.first { isOverlayRoot($0) || isExternalOverlayRoot?($0) == true }
             ?? parent.subviews.first(where: floatsAboveModals)
     }
 
-    func show(in parent: NSView, appear: Appear, animated: Bool) {
+    func show(in parent: LoomPlatformView, appear: Appear, animated: Bool) {
         let window = parent.window
         let dimmedBelow = LoomModalView.lastDim(in: window, except: self)
         LoomModalView.presented.removeAll { $0.modal == nil }
@@ -391,7 +392,7 @@ public final class LoomModalView: NSView {
         installEventHandlers()
     }
 
-    static func prepareMorphImage(_ source: () -> NSView?, parent: NSView, animated: Bool, style: Style) -> (view: NSView, image: LoomCGImage)? {
+    static func prepareMorphImage(_ source: () -> LoomPlatformView?, parent: LoomPlatformView, animated: Bool, style: Style) -> (view: LoomPlatformView, image: LoomCGImage)? {
         guard animated, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen, let window = parent.window else { return nil }
         guard let view = source(), view.window === window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
         LoomCATransaction.flush()
@@ -399,7 +400,7 @@ public final class LoomModalView: NSView {
         return (view, image)
     }
 
-    private func morphCandidate() -> NSView? {
+    private func morphCandidate() -> LoomPlatformView? {
         guard presentedAnimated, let morphSource, !contentBelow, !LoomModalView.reduceMotion(), !LoomModalMorph.reduceMotion(), !style.fullScreen else { return nil }
         guard let source = morphSource(), source.window === window, source === heldSource || !source.isHiddenOrHasHiddenAncestor, source.bounds.width >= 1, source.bounds.height >= 1 else { return nil }
         return source
@@ -410,7 +411,7 @@ public final class LoomModalView: NSView {
         return (border.borderWidth, border.borderColor)
     }
 
-    private func startOpenMorph(from source: NSView) {
+    private func startOpenMorph(from source: LoomPlatformView) {
         let sourceRect = convert(source.bounds, from: source)
         let displayed = convert(LoomModalMorph.displayedBounds(source), from: source)
         sourceImage = source === preparedSource ? preparedImage : LoomModalMorph.controlImage(source)
@@ -427,7 +428,7 @@ public final class LoomModalView: NSView {
         })
     }
 
-    private func startSnapshotMorph(_ snapshot: (image: LoomCGImage, screenRect: CGRect), in window: NSWindow) {
+    private func startSnapshotMorph(_ snapshot: (image: LoomCGImage, screenRect: CGRect), in window: LoomWindow) {
         morphSnapshot = nil
         let rect = convert(window.convertFromScreen(snapshot.screenRect), from: nil)
         let border = morphBorder
@@ -436,12 +437,12 @@ public final class LoomModalView: NSView {
         })
     }
 
-    private func reattach(_ view: NSView) {
+    private func reattach(_ view: LoomPlatformView) {
         view.frame = container.contentFrame(for: container.bounds.size)
         container.addSubview(view)
     }
 
-    static func controlShape(_ view: NSView) -> (radius: CGFloat, corners: LoomCACornerMask) {
+    static func controlShape(_ view: LoomPlatformView) -> (radius: CGFloat, corners: LoomCACornerMask) {
         let circle = min(view.bounds.width, view.bounds.height) / 2
         guard circle > 0 else { return (0, LoomModalMorph.allCorners) }
         let threshold = min(view.bounds.width, view.bounds.height) * 0.7
@@ -452,7 +453,7 @@ public final class LoomModalView: NSView {
             }
             return radius
         }
-        func scan(_ v: NSView) -> (CGFloat, LoomCACornerMask) {
+        func scan(_ v: LoomPlatformView) -> (CGFloat, LoomCACornerMask) {
             if let provider = v as? LoomMorphCornerProviding { return (provider.morphCornerRadius, provider.morphCorners) }
             var best = (v.layer.map(scan) ?? 0, LoomModalMorph.allCorners)
             for sub in v.subviews where min(sub.bounds.width, sub.bounds.height) >= threshold {
@@ -465,7 +466,7 @@ public final class LoomModalView: NSView {
         return (min(circle, hit.0), hit.1)
     }
 
-    private func holdSource(_ view: NSView) {
+    private func holdSource(_ view: LoomPlatformView) {
         heldSource = view
         if LoomModalView.hostsVisualEffect(view) {
             heldViaOpacity = false
@@ -479,7 +480,7 @@ public final class LoomModalView: NSView {
         (view as? LoomMorphHoldObserving)?.morphHoldDidChange(true)
     }
 
-    private static func hostsVisualEffect(_ view: NSView) -> Bool {
+    private static func hostsVisualEffect(_ view: LoomPlatformView) -> Bool {
         view is EffectView || view.subviews.contains(where: hostsVisualEffect)
     }
 
@@ -504,7 +505,7 @@ public final class LoomModalView: NSView {
         LoomModalView.presented.last(where: { $0.modal?.window === window && $0.modal?.isClosing == false })?.modal === self
     }
 
-    private static func lastDim(in window: NSWindow?, except: LoomModalView?) -> LoomModalView? {
+    private static func lastDim(in window: LoomWindow?, except: LoomModalView?) -> LoomModalView? {
         presented.compactMap(\.modal).last { $0 !== except && $0.window === window && !$0.isClosing && $0.dimColor != nil }
     }
 
@@ -625,7 +626,7 @@ public final class LoomModalView: NSView {
         var target: CGRect?
         var corner: CGFloat = 0
         var corners = LoomModalMorph.allCorners
-        var live: (layer: LoomCALayer, host: NSView)?
+        var live: (layer: LoomCALayer, host: LoomPlatformView)?
         if morphSource != nil {
             if let source = morphCandidate() {
                 if let landing = source as? LoomMorphLiveLandingSource, source === heldSource, container.clip.frame.width >= 1, container.clip.frame.height >= 1, let layer = landing.morphLandingLayer, let host = source.superview {
@@ -676,13 +677,13 @@ public final class LoomModalView: NSView {
         return true
     }
 
-    func outside(_ event: NSEvent, requiresBackground: Bool = true) -> Bool {
+    func outside(_ event: LoomInputEvent, requiresBackground: Bool = true) -> Bool {
         let location = isControllerSurface ? window?.mouseLocationOutsideOfEventStream ?? event.locationInWindow : event.locationInWindow
         let point = convert(location, from: nil)
         return (!requiresBackground || bounds.contains(point)) && !container.frame.contains(point)
     }
 
-    static func prepare(_ views: [NSView], attach: () -> Void) -> () -> Void {
+    static func prepare(_ views: [LoomPlatformView], attach: () -> Void) -> () -> Void {
         let layers = views.compactMap(\.layer).filter { $0.superlayer == nil }
         let opacities = layers.map(\.opacity)
         layers.forEach { $0.opacity = 0 }
@@ -731,15 +732,15 @@ public final class LoomModalView: NSView {
         func transform(_ s: CGFloat) -> CATransform3D {
             CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), s, s, 1), -cx, -cy, 0)
         }
-        a.fromValue = NSValue(caTransform3D: transform(from))
-        a.toValue = NSValue(caTransform3D: transform(1))
+        a.fromValue = LoomCATransformValue(transform(from))
+        a.toValue = LoomCATransformValue(transform(1))
         a.isRemovedOnCompletion = true
         a.fillMode = .forwards
         a.speed = Float(a.duration / duration)
         layer.add(a, forKey: "transform")
     }
 
-    static func change(_ view: NSView, to frame: CGRect, duration: CFTimeInterval?) {
+    static func change(_ view: LoomPlatformView, to frame: CGRect, duration: CFTimeInterval?) {
         if let duration, let layer = view.layer {
             if frame.origin != view.frame.origin {
                 var from = view.frame.origin
@@ -781,3 +782,4 @@ public final class LoomModalView: NSView {
         }
     }
 }
+#endif

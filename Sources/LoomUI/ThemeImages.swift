@@ -6,8 +6,8 @@ public final class LoomThemeImages {
     private static let imageKeys: Set<PropKey> = [.image, .checkmark, .cancelIcon]
 
     private let provider: (String) -> LoomCGImage?
-    private let providerLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
-    private let stateLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    private let providerLock = NSLock()
+    private let stateLock = NSLock()
     private var landed: [String: LoomCGImage?] = [:]
     private var inFlight: [String: Bool] = [:]
     private var requested: Set<String> = []
@@ -16,39 +16,30 @@ public final class LoomThemeImages {
 
     public init(_ provider: @escaping (String) -> LoomCGImage?) {
         self.provider = provider
-        providerLock.initialize(to: os_unfair_lock())
-        stateLock.initialize(to: os_unfair_lock())
-    }
-
-    deinit {
-        providerLock.deinitialize(count: 1)
-        providerLock.deallocate()
-        stateLock.deinitialize(count: 1)
-        stateLock.deallocate()
     }
 
     public func image(_ name: String) -> LoomCGImage? {
-        os_unfair_lock_lock(stateLock)
+        stateLock.lock()
         if let hit = landed[name] {
-            os_unfair_lock_unlock(stateLock)
+            stateLock.unlock()
             return hit
         }
         let started = inFlight[name]
         if started == false {
             inFlight[name] = nil
         }
-        os_unfair_lock_unlock(stateLock)
+        stateLock.unlock()
         switch started {
         case false?:
             lockProviderForVisible()
             return generateLocked(name, lands: true)
         case true?:
             lockProviderForVisible()
-            os_unfair_lock_lock(stateLock)
+            stateLock.lock()
             let hit = landed[name]
-            os_unfair_lock_unlock(stateLock)
+            stateLock.unlock()
             if let hit {
-                os_unfair_lock_unlock(providerLock)
+                providerLock.unlock()
                 return hit
             }
             return generateLocked(name, lands: true)
@@ -61,21 +52,21 @@ public final class LoomThemeImages {
     public func prefetch(_ names: [String]) {
         guard !names.isEmpty else { return }
         var claimed: [String] = []
-        os_unfair_lock_lock(stateLock)
+        stateLock.lock()
         for name in names where requested.insert(name).inserted {
             if claimed.isEmpty { landed.removeAll() }
             inFlight[name] = false
             claimed.append(name)
         }
-        os_unfair_lock_unlock(stateLock)
+        stateLock.unlock()
         for name in claimed {
             LoomThemeImages.queue.async { [weak self] in self?.land(name) }
         }
     }
 
     var landedCount: Int {
-        os_unfair_lock_lock(stateLock)
-        defer { os_unfair_lock_unlock(stateLock) }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return landed.count
     }
 
@@ -83,19 +74,19 @@ public final class LoomThemeImages {
         visibleGate.lock()
         while visibleWaiters > 0 { visibleGate.wait() }
         visibleGate.unlock()
-        os_unfair_lock_lock(stateLock)
+        stateLock.lock()
         guard inFlight[name] == false else {
-            os_unfair_lock_unlock(stateLock)
+            stateLock.unlock()
             return
         }
         inFlight[name] = true
-        os_unfair_lock_unlock(stateLock)
-        os_unfair_lock_lock(providerLock)
-        os_unfair_lock_lock(stateLock)
+        stateLock.unlock()
+        providerLock.lock()
+        stateLock.lock()
         let done = landed[name] != nil
-        os_unfair_lock_unlock(stateLock)
+        stateLock.unlock()
         if done {
-            os_unfair_lock_unlock(providerLock)
+            providerLock.unlock()
             return
         }
         _ = generateLocked(name, lands: true)
@@ -116,7 +107,7 @@ public final class LoomThemeImages {
         visibleWaiters += 1
         visibleGate.broadcast()
         visibleGate.unlock()
-        os_unfair_lock_lock(providerLock)
+        providerLock.lock()
         visibleGate.lock()
         visibleWaiters -= 1
         if visibleWaiters == 0 { visibleGate.broadcast() }
@@ -126,12 +117,12 @@ public final class LoomThemeImages {
     private func generateLocked(_ name: String, lands: Bool) -> LoomCGImage? {
         let image = provider(name)
         if lands {
-            os_unfair_lock_lock(stateLock)
+            stateLock.lock()
             inFlight[name] = nil
             landed[name] = .some(image)
-            os_unfair_lock_unlock(stateLock)
+            stateLock.unlock()
         }
-        os_unfair_lock_unlock(providerLock)
+        providerLock.unlock()
         return image
     }
 

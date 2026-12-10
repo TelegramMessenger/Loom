@@ -15,13 +15,13 @@ final class LoomFrameClock: NSObject {
         }
     }
 
-    weak var view: NSView?
+    weak var view: LoomPlatformView?
     private var subscribers: [Int: Subscriber] = [:]
     private var nextId = 0
     private var link: AnyObject?
     private var timer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
-    private weak var observedWindow: NSWindow?
+    private weak var observedWindow: LoomWindow?
     private weak var animationLayer: LoomCALayer?
     private var animationsPaused = false
     private var batchesFrames = false
@@ -36,7 +36,7 @@ final class LoomFrameClock: NSObject {
     private(set) var frameTarget: CFTimeInterval = 0
     private(set) var framePeriod: CFTimeInterval = 0
 
-    init(view: NSView) {
+    init(view: LoomPlatformView) {
         self.view = view
     }
 
@@ -107,7 +107,7 @@ final class LoomFrameClock: NSObject {
         refresh()
     }
 
-    private func observe(_ window: NSWindow?) {
+    private func observe(_ window: LoomWindow?) {
         guard window !== observedWindow else { return }
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
@@ -168,7 +168,7 @@ final class LoomFrameClock: NSObject {
         let paced = pacedRate
         if wantsFast {
             if let paced { return LoomFrameClock.steadyRange(paced) }
-            return LoomFrameClock.fastRange(screenRate: screenRate, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ?? .default
+            return LoomFrameClock.fastRange(screenRate: screenRate, lowPower: ProcessInfo.processInfo.loomLowPowerMode) ?? .default
         }
         let rate = paced ?? maxRate
         return rate > 0 ? LoomCAFrameRateRange(minimum: min(rate, 10), maximum: rate, preferred: rate) : .default
@@ -185,10 +185,14 @@ final class LoomFrameClock: NSObject {
         let paced = pacedRate
         rateDivisor = paced == nil ? 1 : divisor
         paces = LoomFramePacing.mode == .auto && screenRate >= LoomFramePacing.pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
+        #if canImport(QuartzCore)
         if #available(macOS 14.0, *), let link = link as? CADisplayLink {
             let range = frameRateRange
             if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
-        } else if let timer {
+            return
+        }
+        #endif
+        if let timer {
             let rate = desiredTimerRate
             if rate != timerRate {
                 timerRate = rate
@@ -202,23 +206,27 @@ final class LoomFrameClock: NSObject {
         LoomFramePacing.observeSystem()
         pacer.resume(at: LoomCACurrentMediaTime())
         extraWork = 0
+        #if canImport(QuartzCore)
         if #available(macOS 14.0, *), let view = view {
             let link = displayLink(for: view)
             link.add(to: .main, forMode: .common)
             self.link = link
-        } else {
-            let rate = desiredTimerRate
-            timerRate = rate
-            let t = DispatchSource.makeTimerSource(queue: .main)
-            t.schedule(deadline: .now() + 1 / rate, repeating: 1 / rate, leeway: .milliseconds(2))
-            t.setEventHandler { [weak self] in self?.timerStep() }
-            t.resume()
-            timer = t
+            return
         }
+        #endif
+        let rate = desiredTimerRate
+        timerRate = rate
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 1 / rate, repeating: 1 / rate, leeway: .milliseconds(2))
+        t.setEventHandler { [weak self] in self?.timerStep() }
+        t.resume()
+        timer = t
     }
 
     private func stop() {
+        #if canImport(QuartzCore)
         if #available(macOS 14.0, *), let link = link as? CADisplayLink { link.invalidate() }
+        #endif
         link = nil
         timer?.cancel()
         timer = nil
@@ -226,6 +234,7 @@ final class LoomFrameClock: NSObject {
         syncBatching()
     }
 
+    #if canImport(QuartzCore)
     @available(macOS 14.0, *)
     @objc func step(_ link: CADisplayLink) {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
@@ -238,6 +247,7 @@ final class LoomFrameClock: NSObject {
         deliver(link.targetTimestamp)
         paced(timestamp: link.timestamp, target: link.targetTimestamp, start: start)
     }
+    #endif
 
     private func timerStep() {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
@@ -325,7 +335,7 @@ extension LoomView: LoomFrameDriver {
     }
 
     var screenFramesPerSecond: Int {
-        window?.screen?.loomMaximumFramesPerSecond ?? NSScreen.main?.loomMaximumFramesPerSecond ?? 60
+        LoomFrameClock.screenRate(of: window) ?? LoomFrameClock.mainScreenRate ?? 60
     }
 
     func loomScrollFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {

@@ -799,13 +799,13 @@ enum PieChartParticles {
         layer.transform = CATransform3DMakeScale(first.scale, first.scale, 1)
         let total = track.cycle.reduce(0) { $0 + $1.duration }
         var positions: [NSValue] = [], positionTimes: [NSNumber] = []
-        var alphas: [NSNumber] = [], scales: [NSValue] = [], times: [NSNumber] = []
+        var alphas: [NSNumber] = [], scales: [Any] = [], times: [NSNumber] = []
         var t: CFTimeInterval = 0
         for life in track.cycle {
             positions += [point(track, life.start), point(track, 110)]
             positionTimes += [NSNumber(value: t / total), NSNumber(value: (t + life.duration) / total)]
             alphas.append(NSNumber(value: life.alpha))
-            scales.append(NSValue(caTransform3D: CATransform3DMakeScale(life.scale, life.scale, 1)))
+            scales.append(LoomCATransformValue(CATransform3DMakeScale(life.scale, life.scale, 1)))
             times.append(NSNumber(value: t / total))
             t += life.duration
         }
@@ -880,7 +880,7 @@ enum PieChartText {
         var spec = baseFont
         spec.size = size
         let key = TextKey(text: text, font: spec, lineLimit: 1, align: align, strike: false, underline: false)
-        let b = TextBox(key: key, width: width, lines: [line.ct], origins: [CGPoint(x: x, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
+        let b = TextBox(key: key, width: width, lines: [line.base], origins: [CGPoint(x: x, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
         b.string = text as NSString
         b.lineHeight = lh
         b.truncated = truncated
@@ -931,7 +931,7 @@ enum PieChartText {
         var spec = baseFont
         spec.size = font.pointSize
         let key = TextKey(text: text, font: spec, lineLimit: 0, align: .start, strike: false, underline: false)
-        let b = TextBox(key: key, width: .greatestFiniteMagnitude, lines: [line.ct], origins: [CGPoint(x: 0, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
+        let b = TextBox(key: key, width: .greatestFiniteMagnitude, lines: [line.base], origins: [CGPoint(x: 0, y: floor(lh - spacing * 2))], size: CGSize(width: ceil(w), height: lh))
         b.string = text as NSString
         b.lineHeight = lh
         return Line(box: b, labelSize: CGSize(width: ceil(w), height: lh + spacing))

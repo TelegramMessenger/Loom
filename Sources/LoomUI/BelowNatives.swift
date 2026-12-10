@@ -1,7 +1,11 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomBelowView: NSView {
+final class LoomBelowView: LoomPlatformView {
+    #if os(Windows)
+    override func hitTest(_ point: CGPoint) -> LoomPlatformView? { nil }
+    #endif
+
     let content = LoomCALayer()
 
     override init(frame frameRect: CGRect) {

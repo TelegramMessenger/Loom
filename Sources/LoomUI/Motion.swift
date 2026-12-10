@@ -82,7 +82,7 @@ extension LoomLayer {
         if event == "position", LoomLayer.actionShift != 0, let p = (from as? NSValue)?.pointValue {
             from = NSValue(point: CGPoint(x: p.x, y: p.y + LoomLayer.actionShift))
         }
-        if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
+        if event == "transform", let a = LoomCATransform(from) {
             return LoomTransformAction(curve: curve, from: a)
         }
         let animation = curve.animation(keyPath: event, from: from)
@@ -129,7 +129,7 @@ final class LoomTransformAction: NSObject, LoomCAAction {
         if let axis = LoomLayer.scaleAxis(from, layer.transform) {
             layer.add(curve.animation(keyPath: axis.path, from: NSNumber(value: Double(axis.from))), forKey: event)
         } else {
-            layer.add(curve.animation(keyPath: event, from: NSValue(caTransform3D: from)), forKey: event)
+            layer.add(curve.animation(keyPath: event, from: LoomCATransformValue(from)), forKey: event)
         }
     }
 }
@@ -547,13 +547,13 @@ final class LoomPixelStepAction: NSObject, LoomCAAction {
     func run(forKey event: String, object anObject: Any, arguments dict: [AnyHashable: Any]?) {
         guard let layer = anObject as? LoomCALayer else { return }
         let scale = layer.contentsScale
-        if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
+        if event == "transform", let a = LoomCATransform(from) {
             let b = layer.transform
             var t = a
             t.m41 = b.m41
             t.m42 = b.m42
             guard CATransform3DEqualToTransform(t, b) else {
-                layer.add(curve.animation(keyPath: event, from: NSValue(caTransform3D: a)), forKey: event)
+                layer.add(curve.animation(keyPath: event, from: LoomCATransformValue(a)), forKey: event)
                 return
             }
             if let x = LoomPixelStepAction.track(keyPath: "transform.translation.x", from: Double(a.m41), to: Double(b.m41), scale: scale, curve: curve) { layer.add(x, forKey: "transform.x") }

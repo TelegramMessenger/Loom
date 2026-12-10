@@ -1,9 +1,9 @@
 import LoomPlatform
 
-public final class LoomSectionView: NSView {
+public final class LoomSectionView: LoomPlatformView {
     public static let settleDuration: CFTimeInterval = LoomPaging.settleDuration
 
-    public private(set) var pages: [NSView]
+    public private(set) var pages: [LoomPlatformView]
     public private(set) var selectedIndex: Int
     public var onSelect: ((Int) -> Void)?
     public var onPosition: ((CGFloat, Bool) -> Void)?
@@ -16,7 +16,7 @@ public final class LoomSectionView: NSView {
     var paging = LoomPaging()
     var monitor: Any?
 
-    public init(frame: CGRect, pages: [NSView], selected: Int = 0) {
+    public init(frame: CGRect, pages: [LoomPlatformView], selected: Int = 0) {
         precondition(!pages.isEmpty)
         self.pages = pages
         self.selectedIndex = max(0, min(selected, pages.count - 1))
@@ -26,6 +26,33 @@ public final class LoomSectionView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    #if os(Windows)
+    public override func viewWillMove(toWindow newWindow: LoomWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        removeScrollMonitor()
+        if newWindow == nil { paging.reset() }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, monitor == nil else { return }
+        monitor = LoomInputEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            return self.handleScrollEvent(event) ? nil : event
+        }
+    }
+
+    public override func resizeSubviews(withOldSize oldSize: CGSize) {
+        layoutPages()
+    }
+
+    func removeScrollMonitor() {
+        guard let monitor else { return }
+        LoomInputEvent.removeMonitor(monitor)
+        self.monitor = nil
+    }
+    #endif
 
     deinit {
         removeScrollMonitor()
@@ -89,7 +116,7 @@ public final class LoomSectionView: NSView {
         layoutPages()
     }
 
-    private func move(_ view: NSView, to origin: CGPoint, completion: ((Bool) -> Void)? = nil) {
+    private func move(_ view: LoomPlatformView, to origin: CGPoint, completion: ((Bool) -> Void)? = nil) {
         var from = view.frame.origin
         if let layer = view.layer, layer.animation(forKey: "position") != nil { from = LoomPresented.frame(layer).origin }
         view.layer?.removeAnimation(forKey: "position")

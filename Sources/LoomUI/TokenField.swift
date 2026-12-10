@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomCore
 
@@ -25,8 +26,8 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     private var applying = false
     var onSubmit: ((String) -> Void)?
 
-    var view: NSView { field }
-    var responder: NSResponder? { field.responder }
+    var view: LoomPlatformView { field }
+    var responder: LoomResponder? { field.responder }
 
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -108,7 +109,7 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomTokenizedView.Style {
-        func color(_ c: LoomCGColor) -> NSColor { NSColor(cgColor: c) ?? .textColor }
+        func color(_ c: LoomCGColor) -> LoomColor { LoomColor(cgColor: c) ?? .textColor }
         let clearColor = color(key.accentText).withAlphaComponent(0.7)
         let themeImage = theme.images?("icon.searchClear")
         let imageScale = themeImage != nil ? theme.resolvedImageScale(fallback: 2) : 2
@@ -144,3 +145,4 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
         return rendered
     }
 }
+#endif

@@ -139,6 +139,7 @@ enum LoomWallpaperGradient {
         return made
     }
 
+    #if !os(Windows)
     static func image(size: CGSize, colors: [[Float]], positions: [CGPoint]) -> LoomCGImage? {
         let width = Int(max(1, size.width)), height = Int(max(1, size.height))
         guard let ctx = LoomRasterSpace.context(width: width, height: height), let data = ctx.data else { return nil }
@@ -195,6 +196,51 @@ enum LoomWallpaperGradient {
             y += 1
         }
     }
+
+    #else
+    static func image(size: CGSize, colors: [[Float]], positions: [CGPoint]) -> LoomCGImage? {
+        struct Point {
+            let x: Float, y: Float, r: Float, g: Float, b: Float
+        }
+        let width = Int(max(1, size.width)), height = Int(max(1, size.height))
+        let points = zip(colors, positions).map { color, position in
+            Point(x: Float(position.x), y: Float(1 - position.y), r: color.count > 0 ? color[0] : 0, g: color.count > 1 ? color[1] : 0, b: color.count > 2 ? color[2] : 0)
+        }
+        var pixels: [UInt8] = []
+        pixels.reserveCapacity(width * height * 4)
+        for y in 0 ..< height {
+            let distanceY = Float(y) / Float(height) - 0.5
+            for x in 0 ..< width {
+                let distanceX = Float(x) / Float(width) - 0.5
+                let swirl = 0.35 * sqrt(distanceX * distanceX + distanceY * distanceY)
+                let theta = swirl * swirl * 0.8 * 8.0
+                let sinTheta = sin(theta), cosTheta = cos(theta)
+                let pixelX = max(0, min(1, 0.5 + distanceX * cosTheta - distanceY * sinTheta))
+                let pixelY = max(0, min(1, 0.5 + distanceX * sinTheta + distanceY * cosTheta))
+                var sum: Float = 0, r: Float = 0, g: Float = 0, b: Float = 0
+                for point in points {
+                    let dx = pixelX - point.x, dy = pixelY - point.y
+                    var distance = max(0, 0.92 - sqrt(dx * dx + dy * dy))
+                    distance = distance * distance * distance
+                    sum += distance
+                    r += distance * point.r
+                    g += distance * point.g
+                    b += distance * point.b
+                }
+                guard sum > 0 else {
+                    pixels += [0, 0, 0, 0xff]
+                    continue
+                }
+                pixels.append(UInt8(min(b / sum * 255, 255)))
+                pixels.append(UInt8(min(g / sum * 255, 255)))
+                pixels.append(UInt8(min(r / sum * 255, 255)))
+                pixels.append(0xff)
+            }
+        }
+        guard let provider = LoomCGDataProvider(data: Data(pixels)) else { return nil }
+        return LoomCGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB, bitmapInfo: LoomCGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+    #endif
 
     static func curve(_ x: CGFloat) -> CGFloat {
         let x1: CGFloat = 0.23, y1: CGFloat = 1.0, x2: CGFloat = 0.32, y2: CGFloat = 1.0

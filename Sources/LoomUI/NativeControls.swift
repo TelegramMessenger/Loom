@@ -3,7 +3,7 @@ import LoomCore
 import LoomGeometry
 
 public protocol LoomNativeControl: AnyObject {
-    var view: NSView { get }
+    var view: LoomPlatformView { get }
     func update(_ element: Element, theme: LoomTheme, animated: Bool)
     func frame(for rect: CGRect) -> CGRect
     var followsAncestorOpacity: Bool { get }
@@ -38,7 +38,7 @@ public extension LoomHostFramedControl {
 }
 
 public protocol LoomNativeTextInput: LoomNativeControl {
-    var responder: NSResponder? { get }
+    var responder: LoomResponder? { get }
     var onSubmit: ((String) -> Void)? { get set }
     func shake()
     func shake(silent: Bool)
@@ -97,7 +97,7 @@ public enum LoomHostedGlassLayout {
 }
 
 public protocol LoomHostedGlass: AnyObject {
-    var view: NSView { get }
+    var view: LoomPlatformView { get }
     func update(_ spec: LoomGlassSpec, size: CGSize, transition: LoomGlassTransition?)
     func update(_ spec: LoomGlassSpec, size: CGSize, transition: LoomGlassTransition?, layout: LoomHostedGlassLayout)
 }
@@ -111,7 +111,7 @@ public extension LoomHostedGlass {
 public typealias LoomGlassFactory = (_ spec: LoomGlassSpec) -> LoomHostedGlass?
 
 public protocol LoomHostedGlassGroup: AnyObject {
-    var view: NSView { get }
+    var view: LoomPlatformView { get }
     func add(_ glass: LoomHostedGlass)
     func remove(_ glass: LoomHostedGlass)
     func setOrder(_ glasses: [LoomHostedGlass]) -> Bool

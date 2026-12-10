@@ -1,15 +1,11 @@
+import LoomPlatform
 import LoomGeometry
 import LoomUICore
-#if canImport(AppKit)
-import AppKit
-#endif
 
 public struct LoomPointerEvent {
     public var location: CGPoint
     public var windowLocation: CGPoint
-    #if canImport(AppKit)
-    public var nativeEvent: NSEvent?
-    #endif
+    public var nativeEvent: LoomInputEvent?
     var storedClickCount: Int?
     var storedModifiers: LoomModifierFlags?
 
@@ -23,9 +19,7 @@ public struct LoomPointerEvent {
     public var clickCount: Int {
         get {
             if let storedClickCount { return storedClickCount }
-            #if canImport(AppKit)
             if let nativeEvent { return nativeEvent.clickCount }
-            #endif
             return 1
         }
         set { storedClickCount = newValue }
@@ -34,25 +28,13 @@ public struct LoomPointerEvent {
     public var modifiers: LoomModifierFlags {
         get {
             if let storedModifiers { return storedModifiers }
-            #if canImport(AppKit)
             if let nativeEvent { return LoomModifierFlags(nativeEvent.modifierFlags) }
-            #endif
             return []
         }
         set { storedModifiers = newValue }
     }
 
-    var platformEvent: PlatformPointerEvent? {
-        #if canImport(AppKit)
-        nativeEvent
-        #else
-        self
-        #endif
-    }
+    var platformEvent: PlatformPointerEvent? { nativeEvent }
 }
 
-#if canImport(AppKit)
-public typealias PlatformPointerEvent = NSEvent
-#else
-public typealias PlatformPointerEvent = LoomPointerEvent
-#endif
+public typealias PlatformPointerEvent = LoomInputEvent

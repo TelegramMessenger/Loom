@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(ObjectiveC)
 import ObjectiveC
+#endif
 
 public enum AssistantContextZone: String, Equatable, Hashable, CaseIterable {
     case editor
@@ -46,8 +48,8 @@ public struct AssistantDropTarget {
     public let symbol: String
     public let highlightRectInWindow: CGRect
     public let cornerRadius: CGFloat
-    public weak var view: NSView?
-    public weak var window: NSWindow?
+    public weak var view: LoomPlatformView?
+    public weak var window: LoomWindow?
     public let conversationKey: String?
     public let contextSummary: () -> String?
     public let metadata: [String: String]
@@ -69,8 +71,8 @@ public struct AssistantDropTarget {
         symbol: String? = nil,
         highlightRectInWindow: CGRect,
         cornerRadius: CGFloat = 10,
-        view: NSView?,
-        window: NSWindow? = nil,
+        view: LoomPlatformView?,
+        window: LoomWindow? = nil,
         conversationKey: String? = nil,
         metadata: [String: String] = [:],
         contextSummary: @escaping () -> String?
@@ -111,26 +113,34 @@ public final class AssistantContextAttachmentBox: NSObject {
 
 private var assistantContextProviderAssociationKey: UInt8 = 0
 
-public extension NSView {
+public extension LoomPlatformView {
     var assistantContextProvider: (any AssistantContextProviding)? {
         get {
+            #if canImport(ObjectiveC)
             (objc_getAssociatedObject(self, &assistantContextProviderAssociationKey) as? AssistantContextAttachmentBox)?.provider
+            #else
+            attachments["assistantContextProvider"] as? any AssistantContextProviding
+            #endif
         }
         set {
+            #if canImport(ObjectiveC)
             objc_setAssociatedObject(
                 self,
                 &assistantContextProviderAssociationKey,
                 newValue.map(AssistantContextAttachmentBox.init),
                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC
             )
+            #else
+            attachments["assistantContextProvider"] = newValue
+            #endif
         }
     }
 }
 
 public enum AssistantContextResolver {
-    public static var windowProviders: [(NSWindow, CGPoint) -> AssistantDropTarget?] = []
+    public static var windowProviders: [(LoomWindow, CGPoint) -> AssistantDropTarget?] = []
 
-    static func resolveInSubtree(_ view: NSView, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
+    static func resolveInSubtree(_ view: LoomPlatformView, atWindowPoint point: CGPoint) -> AssistantDropTarget? {
         guard !view.isHidden, view.alphaValue > 0.01 else { return nil }
         let local = view.convert(point, from: nil)
         guard view.bounds.contains(local) else { return nil }

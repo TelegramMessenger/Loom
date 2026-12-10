@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import Foundation
+#endif
 
 enum LoomFrameCommit {
     private static var deliveries: [() -> Void] = []

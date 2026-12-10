@@ -33,7 +33,7 @@ extension ScrollLayer {
         a.isAdditive = true
         a.fillMode = .both
         a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(screenRate), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) { a.preferredFrameRateRange = range }
+        if #available(macOS 12.0, *), let range = LoomFrameClock.fastRange(screenRate: Float(screenRate), lowPower: ProcessInfo.processInfo.loomLowPowerMode) { a.preferredFrameRateRange = range }
         dropTrackingBlend()
         let key = LoomLayerScrolling.glideKey
         content.add(a, forKey: key)
@@ -421,7 +421,7 @@ enum LoomGlideTrace {
     #if DEBUG || LOOM_BENCH
     private static let file: FileHandle? = {
         guard let path = ProcessInfo.processInfo.environment["LOOM_GLIDE_TRACE_FILE"], !path.isEmpty else { return nil }
-        FileManager.default.createFile(atPath: path, contents: nil)
+        _ = FileManager.default.createFile(atPath: path, contents: nil)
         return FileHandle(forWritingAtPath: path)
     }()
 

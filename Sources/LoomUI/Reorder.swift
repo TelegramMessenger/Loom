@@ -1,7 +1,11 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomLiftView: NSView {
+final class LoomLiftView: LoomPlatformView {
+    #if os(Windows)
+    override func hitTest(_ point: CGPoint) -> LoomPlatformView? { nil }
+    #endif
+
     let plate = LoomCALayer()
     let content = LoomCALayer()
     let shape = LoomCAShapeLayer()
@@ -561,18 +565,18 @@ extension LoomView {
         }
     }
 
-    func moveActions(for e: Element) -> [NSAccessibilityCustomAction] {
+    func moveActions(for e: Element) -> [LoomPlatformAccessibilityCustomAction] {
         guard reorder == nil, let (fe, group) = reorderItem(containing: e), let index = reorderIndex(fe, group), let range = moveRange(fe, around: index) else { return [] }
         let horizontal = group.layoutChildren.first?.layoutParent.map(LoomView.lineIsHorizontal) ?? false
-        var result: [NSAccessibilityCustomAction] = []
+        var result: [LoomPlatformAccessibilityCustomAction] = []
         if index > range.lowerBound {
-            result.append(NSAccessibilityCustomAction(name: horizontal ? localizedMove("VoiceOver.Common.MoveEarlier", "Move Earlier") : localizedMove("VoiceOver.Common.MoveUp", "Move Up"), handler: { [weak self, weak group] in
+            result.append(LoomPlatformAccessibilityCustomAction(name: horizontal ? localizedMove("VoiceOver.Common.MoveEarlier", "Move Earlier") : localizedMove("VoiceOver.Common.MoveUp", "Move Up"), handler: { [weak self, weak group] in
                 guard let self = self, let group = group else { return false }
                 return self.accessibilityMove(group, by: -1)
             }))
         }
         if index < range.upperBound {
-            result.append(NSAccessibilityCustomAction(name: horizontal ? localizedMove("VoiceOver.Common.MoveLater", "Move Later") : localizedMove("VoiceOver.Common.MoveDown", "Move Down"), handler: { [weak self, weak group] in
+            result.append(LoomPlatformAccessibilityCustomAction(name: horizontal ? localizedMove("VoiceOver.Common.MoveLater", "Move Later") : localizedMove("VoiceOver.Common.MoveDown", "Move Down"), handler: { [weak self, weak group] in
                 guard let self = self, let group = group else { return false }
                 return self.accessibilityMove(group, by: 1)
             }))
@@ -591,7 +595,7 @@ extension LoomView {
         guard let range = moveRange(fe, around: from), range.contains(to), runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(fe, from: from, to: to)
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+        postAccessibilityLayoutChange()
         return true
     }
 }

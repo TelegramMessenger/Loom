@@ -1,14 +1,15 @@
-#if canImport(AppKit)
-import AppKit
+import LoomPlatform
+import LoomGeometry
+import LoomUICore
 
 extension LoomInputPhase {
-    public init(_ phase: NSEvent.Phase) {
+    public init(_ phase: LoomInputEvent.Phase) {
         self.init(rawValue: phase.rawValue)
     }
 }
 
 extension LoomModifierFlags {
-    public init(_ flags: NSEvent.ModifierFlags) {
+    public init(_ flags: LoomInputEvent.ModifierFlags) {
         self.init(rawValue: flags.rawValue)
     }
 }
@@ -36,7 +37,7 @@ extension LoomKey {
 }
 
 extension LoomKeyEvent {
-    public init(_ event: NSEvent) {
+    public init(_ event: LoomInputEvent) {
         self.init(
             key: LoomKey(macKeyCode: event.keyCode),
             charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
@@ -49,7 +50,7 @@ extension LoomKeyEvent {
 }
 
 extension LoomPointerEvent {
-    public init(_ event: NSEvent, in view: NSView) {
+    public init(_ event: LoomInputEvent, in view: LoomPlatformView) {
         let windowLocation = event.locationInWindow
         self.init(location: view.convert(windowLocation, from: nil), windowLocation: windowLocation)
         storedClickCount = nil
@@ -59,7 +60,7 @@ extension LoomPointerEvent {
 }
 
 extension LoomScrollEvent {
-    public init(_ event: NSEvent) {
+    public init(_ event: LoomInputEvent) {
         self.init(
             deltaX: event.scrollingDeltaX,
             deltaY: event.scrollingDeltaY,
@@ -73,4 +74,3 @@ extension LoomScrollEvent {
         nativeEvent = event
     }
 }
-#endif

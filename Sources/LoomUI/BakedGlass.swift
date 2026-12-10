@@ -69,7 +69,7 @@ enum LoomBakedGlass {
             ctx.clip()
             let top = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.22 : 0.9)
             let bottom = LoomCGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: key.dark ? 0.06 : 0.35)
-            if let g = LoomCGGradient(colorsSpace: LoomRasterSpace.sRGB, colors: [top, bottom] as CFArray, locations: [0, 1]) {
+            if let g = LoomCGGradientMake(LoomRasterSpace.sRGB, [top, bottom], [0, 1]) {
                 ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
             }
             ctx.restoreGState()
@@ -116,7 +116,7 @@ extension Renderer {
         let frame = CGRect(origin: .zero, size: size).insetBy(dx: -LoomBakedGlass.pad, dy: -LoomBakedGlass.pad)
         if b.frame != frame { b.frame = frame }
         guard let image = LoomBakedGlass.image(key) else { return }
-        if b.contents as CFTypeRef? !== image as CFTypeRef? {
+        if b.contents as AnyObject? !== image as AnyObject? {
             let side = 2 * (LoomBakedGlass.pad + radius) + 1
             let edge = (LoomBakedGlass.pad + radius) / side
             b.contents = image

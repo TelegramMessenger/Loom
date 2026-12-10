@@ -14,17 +14,17 @@ public enum LoomModalMorphContext {
     public static let snapshotMaxAge: CFAbsoluteTime = 0.4
     public static let ownerMaxAge: CFAbsoluteTime = 60
 
-    public static var acceptsOwner: (NSView) -> Bool = { _ in true }
+    public static var acceptsOwner: (LoomPlatformView) -> Bool = { _ in true }
 
-    public private(set) static var current: (() -> NSView?)?
+    public private(set) static var current: (() -> LoomPlatformView?)?
 
     private static var pending: Snapshot?
     private static var pendingTime: CFAbsoluteTime = 0
     private static var generation = 0
-    private static weak var owner: NSView?
+    private static weak var owner: LoomPlatformView?
     private static var ownerTime: CFAbsoluteTime = 0
 
-    public static func withSource<Result>(_ source: (() -> NSView?)?, perform action: () throws -> Result) rethrows -> Result {
+    public static func withSource<Result>(_ source: (() -> LoomPlatformView?)?, perform action: () throws -> Result) rethrows -> Result {
         let previous = current
         current = source
         defer { current = previous }
@@ -53,7 +53,7 @@ public enum LoomModalMorphContext {
         return pending
     }
 
-    public static func registerOwner(_ view: NSView) {
+    public static func registerOwner(_ view: LoomPlatformView) {
         guard acceptsOwner(view) else {
             owner = nil
             return
@@ -62,11 +62,11 @@ public enum LoomModalMorphContext {
         ownerTime = CFAbsoluteTimeGetCurrent()
     }
 
-    public static func clearOwner(_ view: NSView) {
+    public static func clearOwner(_ view: LoomPlatformView) {
         if owner === view { owner = nil }
     }
 
-    public static func consumeOwner() -> NSView? {
+    public static func consumeOwner() -> LoomPlatformView? {
         defer { owner = nil }
         guard let view = owner, CFAbsoluteTimeGetCurrent() - ownerTime < ownerMaxAge, view.window != nil, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
         return view

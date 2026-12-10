@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomCore
 import LoomGeometry
@@ -41,7 +42,7 @@ public struct LoomTimeValue: Equatable {
 
 extension LoomView {
     public var focusesKeyField: Bool {
-        guard let field = window?.firstResponder as? NSView, field is LoomTimePickerView || field is LoomCodeFieldView else { return false }
+        guard let field = window?.firstResponder as? LoomPlatformView, field is LoomTimePickerView || field is LoomCodeFieldView else { return false }
         return field.isDescendant(of: self)
     }
 
@@ -65,7 +66,7 @@ final class LoomTimePickerControl: LoomNativeTextInput {
     private let changed: (Value) -> Void
     var onSubmit: ((String) -> Void)?
 
-    var view: NSView { picker }
+    var view: LoomPlatformView { picker }
 
     init(_ element: Element, theme: LoomTheme, names: LoomTimePickerView.Names, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -86,7 +87,7 @@ final class LoomTimePickerControl: LoomNativeTextInput {
     func shake(silent: Bool) {
         picker.wantsLayer = true
         if let layer = picker.layer { LoomView.addShake(to: layer) }
-        if !silent { NSSound.beep() }
+        if !silent { LoomSound.beep() }
     }
 
     static func style(_ theme: LoomTheme) -> LoomTimePickerView.Style {
@@ -186,10 +187,10 @@ final class LoomTimeTextLayer: LoomCALayer {
 
 extension LoomTimePickerView {
     public struct Style: Equatable {
-        public var text: CGColor
-        public var separator: CGColor
-        public var accent: CGColor
-        public var selected: CGColor
+        public var text: LoomCGColor
+        public var separator: LoomCGColor
+        public var accent: LoomCGColor
+        public var selected: LoomCGColor
     }
 
     public struct Names {
@@ -202,5 +203,6 @@ extension LoomTimePickerView {
         }
     }
 
-    static let font = NSFont.systemFont(ofSize: 13)
+    static let font = LoomFont.systemFont(ofSize: 13)
 }
+#endif

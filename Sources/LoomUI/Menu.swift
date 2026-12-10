@@ -1,5 +1,9 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -48,6 +52,7 @@ public struct LoomMenuEntry {
     }
 }
 
+#if !os(Windows)
 extension LoomMenuPresenter {
     struct Weak {
         weak var presenter: LoomMenuPresenter?
@@ -76,3 +81,4 @@ extension LoomMenuPresenter {
         close()
     }
 }
+#endif

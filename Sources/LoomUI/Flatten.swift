@@ -115,7 +115,7 @@ final class FlatLayer: LoomLayer {
             if let key = FlatImageKey(local, size: box.size, scale: scale, space: rasterSpace) {
                 o.generation += 1
                 let image = key.image(local, size: box.size, scale: scale)
-                if o.contents as CFTypeRef? !== image as CFTypeRef? { o.contents = image }
+                if o.contents as AnyObject? !== image as AnyObject? { o.contents = image }
             } else {
                 FlatRasterizer.shared.render(o, ops: local, size: box.size, scale: scale, async: async, repaint: repaint)
             }

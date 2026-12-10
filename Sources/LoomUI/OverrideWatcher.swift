@@ -47,8 +47,12 @@ public final class LoomOverrideWatcher {
     private let lock = NSLock()
     private var subscriptions: [ObjectIdentifier: (id: String, handler: () -> Void)] = [:]
     private var started = false
+    #if canImport(Darwin)
     private var source: DispatchSourceFileSystemObject?
     private var fileSources: [String: (inode: UInt64, source: DispatchSourceFileSystemObject)] = [:]
+    #else
+    private var source: DispatchSourceTimer?
+    #endif
     private var pending: DispatchWorkItem?
     private var snapshot: [String: Data] = [:]
     private var warm: ((String) -> Void)?
@@ -73,11 +77,17 @@ public final class LoomOverrideWatcher {
         queue.async { [self] in
             self.warm = warm
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            #if canImport(Darwin)
             let fd = open(directory.path, O_EVTONLY)
             guard fd >= 0 else { return }
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend, .attrib], queue: queue)
             source.setEventHandler { [weak self] in self?.schedule() }
             source.setCancelHandler { close(fd) }
+            #else
+            let source = DispatchSource.makeTimerSource(queue: queue)
+            source.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
+            source.setEventHandler { [weak self] in self?.schedule() }
+            #endif
             self.source = source
             source.resume()
             let changed = scan()
@@ -95,8 +105,10 @@ public final class LoomOverrideWatcher {
             pending = nil
             source?.cancel()
             source = nil
+            #if canImport(Darwin)
             for (_, file) in fileSources { file.source.cancel() }
             fileSources = [:]
+            #endif
         }
     }
 
@@ -176,10 +188,13 @@ public final class LoomOverrideWatcher {
             if let id = LoomOverrideWatcher.screenId(ofFile: name) { changed.insert(id) }
         }
         snapshot = next
+        #if canImport(Darwin)
         if source != nil { watchFiles(Set(next.keys)) }
+        #endif
         return changed
     }
 
+    #if canImport(Darwin)
     private func watchFiles(_ names: Set<String>) {
         for (name, file) in fileSources where !names.contains(name) {
             file.source.cancel()
@@ -204,6 +219,7 @@ public final class LoomOverrideWatcher {
             source.resume()
         }
     }
+    #endif
 
     private func deliver(_ changed: Set<String>) {
         guard !changed.isEmpty else { return }

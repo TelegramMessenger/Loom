@@ -58,7 +58,9 @@ final class LoomGlass {
                 l.delegate = LoomActionlessDelegate.shared
                 if l.frame == template { sized.append(l) }
                 if l.cornerRadius == LoomGlassTemplates.side / 2 { rounded.append(l) }
+                #if canImport(CoreImage)
                 if (l.filters as? [NSObject])?.contains(where: { ($0.value(forKey: "name") as? String) == "glassBackground" }) == true { backdrop = l }
+                #endif
                 for s in l.sublayers ?? [] { walk(s) }
             }
             for p in parts {
@@ -71,7 +73,9 @@ final class LoomGlass {
             root.backgroundColor = tint
             root.borderColor = border
             root.borderWidth = 0.5
+            #if canImport(CoreImage)
             if let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 20]) { root.backgroundFilters = [f] }
+            #endif
             root.masksToBounds = true
         }
     }
@@ -178,7 +182,7 @@ final class LoomRootLayer: LoomCALayer {
 
 final class LoomGlassHostLayer: LoomCALayer {}
 
-final class LoomGlassHostView: NSView {
+final class LoomGlassHostView: LoomPlatformView {
 }
 
 final class LoomHostedGlassSlot {

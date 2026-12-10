@@ -8,21 +8,21 @@ This page is the plan: scope, rules, tasks and what is still open. What iOS supp
 
 - **One engine.** Documents, the runtime, layout and the models behind scrolling, gestures, hit testing and animation are the same code on every host.
 - **The Mac keeps working.** Telegram for macOS pins Loom at a commit from `main` and moves the pin forward, so whatever lands on `main` reaches the app. Nothing on `ports` changes the app's behaviour or costs it anything a frame can show, and an API change the app has to follow is listed, so moving the pin is a known edit.
-- **Each port keeps only its platform.** AppKit and UIKit files in `LoomUI` (the `+AppKit`/`+UIKit` pairs), the Windows host in `LoomUIWindows`.
+- **Each port keeps only its platform.** The `+AppKit`, `+UIKit` and `+Windows` files in `LoomUI`, and what talks to WinRT in `LoomUIWindows`.
 - **Small steps.** Every task can be reviewed on its own and lands on `main` before much depends on it.
 
 ## Layering
 
-The two ports work at different layers, so they stack. `ios-port` keeps Core Animation, Core Text and Core Graphics, which iOS has, and abstracts AppKit against UIKit. `windows-port` does not build `LoomUI`; it builds `LoomUICore`, which uses no Apple UI framework, under its own host.
+The two ports work at different layers, so they stack. `ios-port` keeps Core Animation, Core Text and Core Graphics, which iOS has, and abstracts AppKit against UIKit. `windows-port` builds the same `LoomUI` over Loom's own layers, text and views from `LoomUICore` and `LoomPlatform`, and `LoomUIWindows` shows those layers through Windows' compositor.
 
 | Module | Builds on | Holds | macOS | iOS | Windows |
 |---|---|---|---|---|---|
 | `LoomSIMD`, `LoomGeometry` | simd and Core Graphics on Apple, their own types elsewhere | Vectors, points, sizes, rects, transforms | yes | yes | yes |
 | `LoomCore`, `LoomCompiler` | Foundation, `LoomSIMD`, `LoomGeometry` | Documents, runtime, layout, the compiler | yes | yes | yes |
 | `LoomUICore` | `LoomCore`; on Apple also `LoomPlatform` and Core Text | The models every host shares: scroll velocity, momentum and rubber band, glide plans, paging, frame pacing, transforms, hit testing, gesture state, presented values, overrides and the screen resolver; themes and text layout; layers, animations, paths and colours for hosts without Core Animation | yes | yes | yes |
-| `LoomPlatform` | AppKit or UIKit | The names shared Apple code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomInputEvent`, ... | AppKit | UIKit | no |
-| `LoomUI` | `LoomUICore`, `LoomPlatform`, Core Animation, Core Text | The Apple host | AppKit | UIKit | no |
-| `LoomUIWindows` | `LoomUICore` | The Windows host | no | no | yes, on `windows-port` |
+| `LoomPlatform` | AppKit or UIKit on Apple, `LoomUICore` on Windows | The names shared code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomInputEvent`, ... On Windows these are Loom's own classes, with a view tree over Loom's layers | AppKit | UIKit | yes, on `windows-port` |
+| `LoomUI` | `LoomUICore`, `LoomPlatform`; on Apple also Core Animation and Core Text | The renderer and `LoomView` | AppKit | UIKit | yes, on `windows-port` |
+| `LoomUIWindows` | `LoomUICore` | Loom's layers on Windows' compositor, and the window that hosts them | no | no | yes, on `windows-port` |
 
 A model goes into `LoomUICore` when more than one host needs it and it can be written without AppKit, UIKit or Core Animation. Anything that touches those, or WinRT, stays in its host. Text is the exception: its Core Text half sits in `LoomUICore` inside `#if canImport(CoreText)`, taking fonts and colours from `LoomPlatform`, because the layout above it is the same on every host. A host without Core Text supplies `LoomFont`, `LoomTextLine`, `LoomTextShaper` and `LoomStyledText` itself. `LoomUI` re-exports `LoomUICore`, so `import LoomUI` keeps seeing every type that moves there under the same name.
 
@@ -94,6 +94,8 @@ Each entry names the task, the declaration and what a caller writes instead.
 - **Moved to `LoomUICore` (tasks 5 and 8).** `LoomCompilation`, `LoomFrameRateMode`, `LoomFrameSample`, `LoomHostTextDecoration`, `LoomLiveRevisions`, `LoomServedSource`, `LoomSourceCatalog`, `LoomTextMerge`, `LoomOverrideReconciler`, `LoomOverrideBase`, `LoomOverrideVersioning`, `LoomOverrideRecord`, `LoomOverrideSignature`, `LoomOverrideError`, `LoomOverrideSigner`, `LoomOverrideCompileCache`, `LoomFile`, `LoomScreenOrigin`, `LoomModules`, `LoomScreenResolver`, `TextKey`, `LoomMarkdown`, `LoomWallpaperMode`, `LoomUserPrelude`, `LoomTheme` with all its members, and `CGColor.loomSRGB(red:green:blue:alpha:)`. All stay public and `LoomUI` re-exports `LoomUICore`, so `import LoomUI` still finds them. The digester reports them removed from `LoomUI`.
 - **`LoomImageSource` (task 5).** `handles(_:)` and `imageSize(_:scale:)` moved to `LoomImageSizing`, which `LoomImageSource` now inherits and which is also class-only. Conformers change nothing.
 - **Names for the same types (task 7).** `LoomView.init`'s `frame:` is `CGRect` (`NSRect` is `CGRect`); `LoomModalMorph.open` and `close` take `controlCorners:` as `LoomCACornerMask` (`CACornerMask`); `LoomSearchView.Style.init`'s `font:`, `LoomTokenizedView.Style.init`'s `font:` and `inputFont:`, and `LoomTokenizedView.height(titles:width:font:)` take `LoomFont` (`NSFont`). The digester compares spellings; callers change nothing.
+
+- **`LoomUI` on Windows (`windows-port`).** Nothing a caller on Apple changes. `LoomView.pointerCursor` and `scrollElasticity` name their AppKit types through the new aliases `LoomPlatformCursor` and `LoomScrollElasticity`, and accessibility code names `LoomAccessibilityRole`. On Windows `LoomUI` leaves out the modal, the search, token, code and time fields, the colour picker, the split view and `LoomMenuPresenter`; text fields draw but cannot be edited yet.
 
 ## Behaviour changes
 

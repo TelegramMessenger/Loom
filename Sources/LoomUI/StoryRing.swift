@@ -104,10 +104,9 @@ struct LoomStoryRingModel: Equatable {
         guard !colors.isEmpty else { return nil }
         let space = LoomCGColorSpaceCreateDeviceRGB()
         if colors.count == 2 {
-            var locations: [CGFloat] = [0, 1]
-            return LoomCGGradient(colorsSpace: space, colors: colors as CFArray, locations: &locations)
+            return LoomCGGradientMake(space, colors, [0, 1])
         }
-        return LoomCGGradient(colorsSpace: space, colors: (colors.count == 1 ? [colors[0], colors[0]] : colors) as CFArray, locations: nil)
+        return LoomCGGradientMake(space, colors.count == 1 ? [colors[0], colors[0]] : colors, nil)
     }
 
     func segments(size: CGSize) -> (seen: LoomCGPath, unseen: LoomCGPath)? {

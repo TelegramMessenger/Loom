@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomGeometry
 #if DEBUG
@@ -34,7 +35,7 @@ public struct LoomSplitProportion: Equatable {
 }
 
 public protocol LoomSplitPane: AnyObject {
-    var splitPaneView: NSView { get }
+    var splitPaneView: LoomPlatformView { get }
     var splitPaneIsLoaded: Bool { get }
     var splitPaneInsets: PlatformEdgeInsets { get }
     func splitPanePrepare(frame: CGRect)
@@ -67,7 +68,7 @@ public extension LoomSplitPane {
 public protocol LoomSplitTrailingOwner: AnyObject {
     var splitOwnerIsCovered: Bool { get }
     var splitOwnerNavigationMinY: CGFloat { get }
-    func splitTrailingHost(reservedWidth: CGFloat?) -> NSView?
+    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomPlatformView?
 }
 
 public protocol LoomSplitViewDelegate: AnyObject {
@@ -163,7 +164,7 @@ private final class LoomSplitTween {
     }
 }
 
-final class LoomSplitBackdrop: NSView {
+final class LoomSplitBackdrop: LoomPlatformView {
     var onClick: (() -> Void)?
     var pressed = false
 }
@@ -234,7 +235,7 @@ final class LoomSplitTicker {
     }
 }
 
-public final class LoomSplitView: NSView {
+public final class LoomSplitView: LoomPlatformView {
     final class Entry {
         weak var pane: LoomSplitPane?
         var proportion: LoomSplitProportion
@@ -284,7 +285,7 @@ public final class LoomSplitView: NSView {
         }
     }
 
-    public var backgroundColor: NSColor = .clear {
+    public var backgroundColor: LoomColor = .clear {
         didSet {
             layer?.backgroundColor = backgroundColor.cgColor
         }
@@ -340,7 +341,7 @@ public final class LoomSplitView: NSView {
     var lastLayoutLeading: CGFloat = 0
     var lastLayoutOverlay = false
     var inLayout = false
-    private var trailingContainer: NSView?
+    private var trailingContainer: LoomPlatformView?
     private var backdrop: LoomSplitBackdrop?
     private var showTween: LoomSplitTween?
     private var replacementTween: LoomSplitTween?
@@ -554,7 +555,7 @@ public final class LoomSplitView: NSView {
     }
 
     public func updateSidebarLayout(animated: Bool, _ update: () -> Void) {
-        let paneViews = entries.dropLast().compactMap { entry -> NSView? in
+        let paneViews = entries.dropLast().compactMap { entry -> LoomPlatformView? in
             guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
             return pane.splitPaneView
         }
@@ -601,7 +602,7 @@ public final class LoomSplitView: NSView {
         return CGPoint(x: bounds.maxX - point.x + fixedLeadingWidth - accessoryWidth(collapsed: state == .minimisize), y: point.y)
     }
 
-    func setFrame(_ view: NSView, _ rect: CGRect) {
+    func setFrame(_ view: LoomPlatformView, _ rect: CGRect) {
         let current = view.frame
         if current.size == rect.size {
             if current.origin != rect.origin {
@@ -616,7 +617,7 @@ public final class LoomSplitView: NSView {
         guard orderDirty else { return }
         orderDirty = false
         let current = subviews
-        var ordered: [NSView] = []
+        var ordered: [LoomPlatformView] = []
         ordered.reserveCapacity(current.count)
         for entry in entries.reversed() {
             if let pane = entry.pane, pane.splitPaneIsLoaded {
@@ -805,7 +806,7 @@ public final class LoomSplitView: NSView {
         } else {
             view = LoomSplitBackdrop(frame: bounds)
             view.wantsLayer = true
-            view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+            view.layer?.backgroundColor = LoomColor.black.withAlphaComponent(0.22).cgColor
             view.onClick = { [weak self] in
                 self?.trailingPane?.splitPaneDismissOverlay()
             }
@@ -827,9 +828,9 @@ public final class LoomSplitView: NSView {
         }
     }
 
-    private func makeTrailingContainer() -> NSView {
+    private func makeTrailingContainer() -> LoomPlatformView {
         if let trailingContainer { return trailingContainer }
-        let container = NSView(frame: .zero)
+        let container = LoomPlatformView(frame: .zero)
         container.wantsLayer = true
         container.layer?.cornerRadius = 20
         if #available(macOS 10.15, *) {
@@ -855,7 +856,7 @@ public final class LoomSplitView: NSView {
         pane.splitPaneSetOverlayMode(overlay)
         let insets = pane.splitPaneInsets
         let contentWidth = trailingContentWidth(available: lastPaneAvailableWidth, overlay: overlay)
-        let host: NSView
+        let host: LoomPlatformView
         if !overlay, let owner = trailingOwner, let navigationHost = owner.splitTrailingHost(reservedWidth: reserved + lastTrailingOccupied) {
             host = navigationHost
         } else {
@@ -950,4 +951,5 @@ extension LoomSplitSidebarSide {
         self = document?.meta["layout"]?.asString.flatMap(Self.init(rawValue:)) ?? .leading
     }
 }
+#endif
 #endif

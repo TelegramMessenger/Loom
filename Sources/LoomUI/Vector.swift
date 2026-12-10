@@ -36,15 +36,17 @@ final class VectorPrepared {
             for n in shapes {
                 var t = c.transform(n.transform)
                 guard let p = LoomVectorRender.path(c, n).copy(using: &t) else { continue }
+                #if canImport(CoreGraphics)
                 if #available(macOS 13, *) {
                     let normal = p.normalized(using: n.evenOdd ? .evenOdd : .winding)
                     union = union.map { $0.union(normal) } ?? normal
-                } else {
-                    let m = (union?.mutableCopy()) ?? LoomCGMutablePath()
-                    m.addPath(p)
-                    union = m
-                    layerable = false
+                    continue
                 }
+                #endif
+                let m = (union?.mutableCopy()) ?? LoomCGMutablePath()
+                m.addPath(p)
+                union = m
+                layerable = false
             }
             clipPaths.append(union ?? LoomCGMutablePath())
             clipEvenOdd.append(false)

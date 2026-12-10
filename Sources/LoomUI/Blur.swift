@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreImage)
 import CoreImage
+#endif
 import LoomCore
 
 enum LoomBlur {
@@ -7,6 +9,7 @@ enum LoomBlur {
     static let animationKey = "loom.blur"
     static let keyframeKey = "loom.kf.blur"
 
+    #if canImport(CoreImage)
     private static let factory: (NSObjectProtocol, Selector)? = {
         guard let type = NSClassFromString("CAFilter"), let cls = type as AnyObject as? NSObjectProtocol else { return nil }
         for name in ["filterWithType:", "filterWithName:"] {
@@ -25,6 +28,7 @@ enum LoomBlur {
         f.name = "gaussianBlur"
         return f
     }
+    #endif
 
     static func radius(_ layer: LoomCALayer) -> CGFloat {
         guard layer.filters?.isEmpty == false, let n = layer.value(forKeyPath: keyPath) as? NSNumber else { return 0 }
@@ -38,6 +42,9 @@ enum LoomBlur {
 
     static func install(_ l: LoomLayer, radius: CGFloat) {
         l.filters = [filter(radius)]
+        #if os(Windows)
+        l.setValue(NSNumber(value: Double(radius)), forKeyPath: keyPath)
+        #endif
         l.hasFilters = true
     }
 

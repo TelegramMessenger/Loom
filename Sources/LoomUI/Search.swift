@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomGeometry
 
@@ -113,7 +114,7 @@ extension LoomSearchView {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: LoomFont, color: NSColor, scale: CGFloat) -> (image: LoomCGImage?, size: CGSize) {
+    static func placeholderImage(_ string: String, font: LoomFont, color: LoomColor, scale: CGFloat) -> (image: LoomCGImage?, size: CGSize) {
         let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(attr)
         let lineHeight = LoomTextFont(font).lineHeight
@@ -253,3 +254,4 @@ extension LoomSearchView {
         if state == .focus { cancelSearch() } else { change(state: .focus, animated: animated) }
     }
 }
+#endif

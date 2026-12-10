@@ -16,8 +16,8 @@ public protocol LoomViewPlugin: AnyObject {
     func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool
     func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool
     #if canImport(AppKit)
-    func keyDown(_ view: LoomView, event: NSEvent) -> Bool
-    func keyUp(_ view: LoomView, event: NSEvent) -> Bool
+    func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool
+    func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool
     #endif
     func didScroll(_ view: LoomView, _ scroll: Element)
     func hitTransform(for element: Element) -> CATransform3D?
@@ -42,8 +42,8 @@ extension LoomViewPlugin {
     public func keyDown(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
     public func keyUp(_ view: LoomView, event: LoomKeyEvent) -> Bool { false }
     #if canImport(AppKit)
-    public func keyDown(_ view: LoomView, event: NSEvent) -> Bool { keyDown(view, event: LoomKeyEvent(event)) }
-    public func keyUp(_ view: LoomView, event: NSEvent) -> Bool { keyUp(view, event: LoomKeyEvent(event)) }
+    public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool { keyDown(view, event: LoomKeyEvent(event)) }
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { keyUp(view, event: LoomKeyEvent(event)) }
     #endif
 
     func routeKeyDown(_ view: LoomView, _ event: LoomKeyEvent) -> Bool {

@@ -1,3 +1,4 @@
+#if canImport(QuartzCore)
 import LoomPlatform
 import LoomCore
 
@@ -73,8 +74,8 @@ final class LoomVariableBlur {
 
     static let gradient: LoomCGGradient? = {
         let norm = alphas.max() ?? 1
-        let colors = alphas.map { LoomCGColor(gray: 0, alpha: $0 / norm) } as CFArray
-        return LoomCGGradient(colorsSpace: LoomCGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations)
+        let colors = alphas.map { LoomCGColor(gray: 0, alpha: $0 / norm) }
+        return LoomCGGradientMake(LoomCGColorSpaceCreateDeviceRGB(), colors, locations)
     }()
 
     private static let backdropClass: LoomCALayer.Type? = NSClassFromString("CABackdropLayer") as? LoomCALayer.Type
@@ -219,3 +220,4 @@ extension Renderer {
         blur.update(size: l.bounds.size, edgeSize: edgeSize, fade: fade, scale: scale, curve: l.animating ? l.curve : nil)
     }
 }
+#endif

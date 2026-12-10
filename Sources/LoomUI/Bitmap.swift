@@ -1,4 +1,7 @@
+#if !os(Windows)
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 final class LoomBitmap {
@@ -82,3 +85,4 @@ final class LoomBitmap {
         #endif
     }
 }
+#endif

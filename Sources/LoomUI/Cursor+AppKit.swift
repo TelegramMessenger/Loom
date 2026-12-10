@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import LoomUICore
 
@@ -39,3 +40,4 @@ extension LoomView {
         LoomCursor(named: name)?.nsCursor
     }
 }
+#endif

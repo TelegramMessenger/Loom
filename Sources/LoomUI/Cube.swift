@@ -64,8 +64,8 @@ extension Renderer {
             let from = previous ?? 0
             let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeRotation(state.direction * (.pi / 2) * from, 0, 1, 0), CATransform3DMakeTranslation(state.direction * half * from, 0, -half * from)), Renderer.cubePerspective)
             let settle = LoomCABasicAnimation(keyPath: "sublayerTransform")
-            settle.fromValue = NSValue(caTransform3D: start)
-            settle.toValue = NSValue(caTransform3D: sublayer)
+            settle.fromValue = LoomCATransformValue(start)
+            settle.toValue = LoomCATransformValue(sublayer)
             settle.duration = 0.25
             settle.timingFunction = Renderer.cubeSettleCurve
             l.add(settle, forKey: "cube")

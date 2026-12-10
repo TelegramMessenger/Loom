@@ -138,8 +138,7 @@ enum LoomShimmer {
         ctx.fill(rect)
         ctx.clip(to: rect)
         let clear = key.shine.copy(alpha: 0) ?? key.shine
-        var locations: [CGFloat] = [0, 0.5, 1]
-        guard let gradient = LoomCGGradient(colorsSpace: key.space, colors: [clear, key.shine, clear] as CFArray, locations: &locations) else { return nil }
+        guard let gradient = LoomCGGradientMake(key.space, [clear, key.shine, clear], [0, 0.5, 1]) else { return nil }
         ctx.drawLinearGradient(gradient, start: .zero, end: key.vertical ? CGPoint(x: 0, y: size.height) : CGPoint(x: size.width, y: 0), options: [])
         return ctx.makeImage()
     }

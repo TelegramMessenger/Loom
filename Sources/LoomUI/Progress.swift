@@ -774,11 +774,10 @@ final class RadialPartLayer: LoomCALayer {
 }
 
 final class RadialTicker {
-    private static var key = 0
     private let layers = PlatformHashTable<RadialProgressLayer>.weakObjects()
     private var cancel: (() -> Void)?
 
-    static func ticker(for view: LoomView) -> RadialTicker? { objc_getAssociatedObject(view, &key) as? RadialTicker }
+    static func ticker(for view: LoomView) -> RadialTicker? { view.radialTicker }
 
     static func add(_ layer: RadialProgressLayer, view: LoomView) -> RadialTicker {
         let ticker: RadialTicker
@@ -786,7 +785,7 @@ final class RadialTicker {
             ticker = t
         } else {
             ticker = RadialTicker()
-            objc_setAssociatedObject(view, &key, ticker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            view.radialTicker = ticker
         }
         ticker.layers.add(layer)
         if ticker.cancel == nil {

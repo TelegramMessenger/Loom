@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -51,6 +53,7 @@ final class TextRoll {
     let size: CGSize
     private var columns: [Column] = []
 
+    #if canImport(CoreText)
     init?(box: TextBox, color: LoomCGColor, turns: Int, scale: CGFloat, space: LoomCGColorSpace) {
         guard box.lines.count == 1, let line = box.lines.first, let origin = box.origins.first, !box.truncated else { return nil }
         let string = box.string
@@ -137,7 +140,7 @@ final class TextRoll {
             let steps = d.value + 10 * min(turns, prefix / 10)
             var run = NSRange()
             let glyphAttributes = attributed.attributes(at: d.index, effectiveRange: &run)
-            let font: CTFont? = glyphAttributes[.font].flatMap { CFGetTypeID($0 as CFTypeRef) == CTFontGetTypeID() ? ($0 as! CTFont) : nil }
+            let font: CTFont? = glyphAttributes[.font].flatMap { CFGetTypeID($0 as AnyObject) == CTFontGetTypeID() ? ($0 as! CTFont) : nil }
             let finalAdvance = CTLineGetOffsetForStringIndex(line, d.index + 1, nil) - CTLineGetOffsetForStringIndex(line, d.index, nil)
             let variants = (0...min(steps, 9)).map { value -> CTLine in
                 guard let contextualDigits else {
@@ -211,6 +214,83 @@ final class TextRoll {
         return bitmap.makeImage()
     }
 
+    #else
+    init?(box: TextBox, color: LoomCGColor, turns: Int, scale: CGFloat, space: LoomCGColorSpace) {
+        guard box.lines.count == 1, let line = box.lines.first, let origin = box.origins.first, !box.truncated else { return nil }
+        let string = box.string
+        let digits = (0..<string.length).compactMap { i -> (index: Int, value: Int)? in
+            let c = Int(string.character(at: i))
+            return c >= 48 && c <= 57 ? (i, c - 48) : nil
+        }
+        guard !digits.isEmpty, digits.count <= TextRoll.maxDigits else { return nil }
+        self.string = string
+        self.size = box.size
+        let runs = line.runs(resolving: color, inks: box.inkColors ?? [])
+        let window = CGRect(x: 0, y: -3, width: box.size.width, height: box.size.height + 6)
+        let baseline = origin.y - window.minY
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        container.bounds = CGRect(origin: .zero, size: box.size)
+        if digits.count < string.length {
+            var rest: [LoomTextRun] = []
+            var from = 0
+            for d in digits {
+                rest += LoomTextLine.slice(runs, from, d.index)
+                rest += LoomTextLine.slice(runs, d.index, d.index + 1).map { run in
+                    var hidden = run
+                    hidden.style.ink = .color(LoomColor.clear.cgColor)
+                    return hidden
+                }
+                from = d.index + 1
+            }
+            rest += LoomTextLine.slice(runs, from, string.length)
+            let layer = LoomCALayer()
+            layer.frame = window
+            layer.contentsScale = scale
+            layer.contents = TextRoll.render(LoomTextLine(runs: rest), at: CGPoint(x: origin.x, y: baseline), size: window.size, scale: scale, space: space)
+            container.addSublayer(layer)
+        }
+        var prefix = 0
+        for d in digits {
+            prefix = min(prefix * 10 + d.value, 1_000_000)
+            let steps = d.value + 10 * min(turns, prefix / 10)
+            guard let style = LoomTextLine.slice(runs, d.index, d.index + 1).first?.style else { continue }
+            let variants = (0...min(steps, 9)).map { LoomTextLine("\($0)", style: style) }
+            let start = line.offset(at: d.index)
+            let finalAdvance = line.offset(at: d.index + 1) - start
+            let widest = max(finalAdvance, variants.map(\.width).max() ?? 0)
+            let center = origin.x + start + finalAdvance / 2
+            let minX = floor(center - widest / 2) - 2
+            let frame = CGRect(x: minX, y: window.minY, width: ceil(center + widest / 2) + 2 - minX, height: window.height)
+            let mid = baseline - style.font.capHeight / 2
+            let images = variants.map { TextRoll.render($0, at: CGPoint(x: center - $0.width / 2 - minX, y: baseline), size: frame.size, scale: scale, space: space) }
+            let cells = (0...steps).map { step -> LoomCALayer in
+                let cell = LoomCALayer()
+                cell.contentsScale = scale
+                cell.anchorPoint = CGPoint(x: (center - minX) / frame.width, y: mid / frame.height)
+                cell.frame = frame
+                cell.contents = images[step % 10]
+                cell.opacity = step == 0 ? 1 : 0
+                container.addSublayer(cell)
+                return cell
+            }
+            if steps > 0 { columns.append(Column(cells: cells, steps: steps, height: style.font.ascent + style.font.descent)) }
+        }
+        LoomCATransaction.commit()
+    }
+
+    static func render(_ line: LoomTextLine, at position: CGPoint, size: CGSize, scale: CGFloat, space: LoomCGColorSpace) -> LoomCGImage? {
+        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
+        guard pw > 0, ph > 0, pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
+        let ctx = bitmap.context
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: position.x, y: size.height - position.y)
+        line.draw(in: ctx)
+        return bitmap.makeImage()
+    }
+    #endif
+
     @inline(__always)
     static func morph(_ distance: CGFloat, height: CGFloat) -> (CATransform3D, Float) {
         let amount = min(1, abs(distance))
@@ -256,7 +336,7 @@ final class TextRoll {
                 let morphs = progress.map { TextRoll.morph(CGFloat(step) - CGFloat($0) * CGFloat(column.steps), height: column.height) }
                 guard morphs.contains(where: { $0.1 > 0 }) else { continue }
                 let transform = LoomCAKeyframeAnimation(keyPath: "transform")
-                transform.values = morphs.map { NSValue(caTransform3D: $0.0) }
+                transform.values = morphs.map { LoomCATransformValue($0.0) }
                 let opacity = LoomCAKeyframeAnimation(keyPath: "opacity")
                 opacity.values = morphs.map { NSNumber(value: $0.1) }
                 for a in [transform, opacity] {

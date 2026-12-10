@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -1437,7 +1439,11 @@ final class ChartLayer: LoomLayer {
         let prefixW: CGFloat = type == .percent ? 45 : 0
 
         func valueWidth(_ text: String) -> CGFloat {
+            #if canImport(CoreText)
             ceil((text as NSString).size(withAttributes: [.font: valueFont]).width)
+            #else
+            ceil(LoomTextLine(text, style: LoomTextStyle(font: valueFont)).width)
+            #endif
         }
         let valueColumn = rows.map { valueWidth($0.value) + ($0.currencyIcon.isEmpty ? 0 : 11) }.max() ?? 0
         let labelColumn = rows.map { ChartTextCache.measureWidth($0.label, size: 12, weight: .regular) }.max() ?? 0
@@ -1467,7 +1473,7 @@ final class ChartLayer: LoomLayer {
             ctx.saveGState()
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(line.ct, ctx)
+            line.draw(in: ctx)
             ctx.restoreGState()
         }
 

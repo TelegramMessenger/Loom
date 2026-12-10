@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 enum SpoilerDust {
     static let hideDuration: Double = 0.2
@@ -13,16 +15,25 @@ enum SpoilerDust {
             data[i * 2] = UInt8(Int(gray[i]) * Int(alpha[i]) / 255)
             data[i * 2 + 1] = alpha[i]
         }
-        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.genericGrayGamma2_2), let provider = LoomCGDataProvider(data: Data(data) as CFData) else { return nil }
+        #if canImport(CoreGraphics)
+        let bytes = Data(data) as CFData
+        #else
+        let bytes = Data(data)
+        #endif
+        guard let space = LoomCGColorSpace(name: LoomCGColorSpace.genericGrayGamma2_2), let provider = LoomCGDataProvider(data: bytes) else { return nil }
         return LoomCGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: LoomCGBitmapInfo(rawValue: LoomCGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
 
-    static func behavior(_ type: String) -> NSObject? {
+    static func behavior(_ type: String) -> LoomCAEmitterBehavior? {
+        #if canImport(ObjectiveC)
         guard let cls = NSClassFromString("CAEmitterBehavior") as? NSObject.Type else { return nil }
         let selector = NSSelectorFromString("behaviorWithType:")
         guard cls.responds(to: selector), let method = cls.method(for: selector) else { return nil }
         typealias Make = @convention(c) (AnyObject, Selector, AnyObject?) -> NSObject?
         return unsafeBitCast(method, to: Make.self)(cls, selector, type as NSString)
+        #else
+        return nil
+        #endif
     }
 
     static func make() -> LoomCAEmitterLayer {
@@ -48,7 +59,7 @@ enum SpoilerDust {
         layer.seed = arc4random()
         layer.emitterSize = CGSize(width: 1, height: 1)
         layer.emitterShape = LoomCAEmitterLayerEmitterShape(rawValue: "rectangles")
-        var behaviors: [NSObject] = []
+        var behaviors: [LoomCAEmitterBehavior] = []
         if let finger = behavior("simpleAttractor") {
             finger.setValue("fingerAttractor", forKey: "name")
             behaviors.append(finger)
@@ -199,7 +210,7 @@ final class LoomMediaDustLayer: LoomEmitterLayer {
         cell.setValue("point", forKey: "particleType")
         cell.setValue(1.0, forKey: "mass")
         cell.setValue(0.01, forKey: "massRange")
-        var behaviors: [NSObject] = []
+        var behaviors: [LoomCAEmitterBehavior] = []
         if mode == .moving {
             for name in ["randomAttractor0", "randomAttractor1"] {
                 guard let b = SpoilerDust.behavior("simpleAttractor") else { continue }

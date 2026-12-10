@@ -1,18 +1,23 @@
 import LoomPlatform
+#if canImport(ObjectiveC)
 import ObjectiveC
+#endif
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import LoomGeometry
 
+#if canImport(QuartzCore)
 final class LoomLensRuntime {
     static let shared = LoomLensRuntime()
 
-    static var portalType: CALayer.Type? {
+    static var portalType: LoomCALayer.Type? {
         guard #available(macOS 26.0, *), LoomGlassTemplates.available else { return nil }
         return validatedPortalType
     }
 
-    private static let validatedPortalType: CALayer.Type? = {
-        guard let type = NSClassFromString("CAPortalLayer") as? CALayer.Type,
+    private static let validatedPortalType: LoomCALayer.Type? = {
+        guard let type = NSClassFromString("CAPortalLayer") as? LoomCALayer.Type,
               supports(type, setters: ["sourceLayer": "@", "hidesSourceLayer": "B", "matchesPosition": "B", "matchesTransform": "B"]) else { return nil }
         return type
     }()
@@ -125,6 +130,7 @@ final class LoomLensRuntime {
         return field
     }
 }
+#endif
 
 enum LoomLensAnimation {
     case immediate
@@ -184,6 +190,7 @@ struct LoomLensSource {
     let magnificationCenter: CGPoint
 }
 
+#if canImport(QuartzCore)
 final class LoomLensPortal {
     let layer: LoomCALayer
 
@@ -475,7 +482,7 @@ final class LoomLensSurface {
             let position = CGPoint(x: source.magnificationCenter.x + (source.frame.midX - source.magnificationCenter.x) * magnification - frame.minX, y: source.magnificationCenter.y + (source.frame.midY - source.magnificationCenter.y) * magnification - frame.minY)
             animation.update(portal.layer, key: "bounds", value: NSValue(rect: source.bounds))
             animation.update(portal.layer, key: "position", value: NSValue(point: position))
-            animation.update(portal.layer, key: "transform", value: NSValue(caTransform3D: CATransform3DMakeScale(magnification, magnification, 1)))
+            animation.update(portal.layer, key: "transform", value: LoomCATransformValue(CATransform3DMakeScale(magnification, magnification, 1)))
         }
     }
 
@@ -641,3 +648,4 @@ final class LoomLensLayers {
         LoomCATransaction.commit()
     }
 }
+#endif

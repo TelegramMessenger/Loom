@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 
 extension TextBox {
@@ -106,7 +108,11 @@ extension TextBox {
 
     private func map(_ index: Int, byWord: Bool, forward: Bool) -> Int {
         guard byWord, string.length > 0 else { return index }
+        #if canImport(AppKit)
         let r = NSAttributedString(string: string as String).doubleClick(at: min(max(0, index), string.length - 1))
+        #else
+        let r = LoomWordRange.word(in: string, at: min(max(0, index), string.length - 1))
+        #endif
         return forward ? r.location + r.length : r.location
     }
 

@@ -101,7 +101,7 @@ extension LoomView {
             for (layer, sublayers) in reordered { layer.sublayers = sublayers }
             LoomCATransaction.commit()
         }
-        var raisedViews: [NSView] = []
+        var raisedViews: [LoomPlatformView] = []
         if let raisedView { raisedViews.append(raisedView) }
         for container in mediaContainers.values where container.superview === self {
             if let raised = container.document.raised, raised.superview === container.document { raisedViews.append(raised) }
@@ -157,10 +157,10 @@ extension LoomView {
         return changed
     }
 
-    private func drawNativeControls(in ctx: LoomCGContext, where included: (NSView) -> Bool) {
+    private func drawNativeControls(in ctx: LoomCGContext, where included: (LoomPlatformView) -> Bool) {
         let flippedSpace = content.isGeometryFlipped == false && isFlipped
         var seen = Set<ObjectIdentifier>()
-        let views = natives.values.map(\.view) + fields.values.map { $0 as NSView }
+        let views = natives.values.map(\.view) + fields.values.map { $0 as LoomPlatformView }
         for view in views where included(view) && seen.insert(ObjectIdentifier(view)).inserted {
             guard !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0, view.isDescendant(of: self), view.bounds.width > 0, view.bounds.height > 0 else { continue }
             let visible = view.visibleRect

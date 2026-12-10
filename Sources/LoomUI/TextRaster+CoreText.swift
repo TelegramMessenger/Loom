@@ -1,5 +1,10 @@
+#if canImport(CoreText)
+#if canImport(AppKit)
 import AppKit
+#endif
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -106,3 +111,4 @@ extension TextBox {
         return out.isNull ? .zero : out
     }
 }
+#endif

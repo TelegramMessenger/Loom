@@ -303,14 +303,14 @@ final class LoomLayerScrollMotion {
 
     func holdGestureRate(_ e: Element) {
         guard LoomLayerScrollMotion.holdsGestureRate, #available(macOS 12.0, *), let view, let layer = e.renderObject as? ScrollLayer else { return }
-        let now = CACurrentMediaTime()
+        let now = LoomCACurrentMediaTime()
         if rateHold === layer, now < rateHoldEnd - LoomLayerScrollMotion.rateHoldSpan / 2, layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil { return }
-        guard let range = LoomFrameClock.fastRange(screenRate: Float(view.window?.screen?.loomMaximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) else {
+        guard let range = LoomFrameClock.fastRange(screenRate: Float(LoomFrameClock.screenRate(of: view.window) ?? 60), lowPower: ProcessInfo.processInfo.loomLowPowerMode) else {
             releaseGestureRate()
             return
         }
         if rateHold !== layer { releaseGestureRate() }
-        let a = CABasicAnimation(keyPath: "position")
+        let a = LoomCABasicAnimation(keyPath: "position")
         a.fromValue = NSValue(point: .zero)
         a.toValue = NSValue(point: .zero)
         a.isAdditive = true

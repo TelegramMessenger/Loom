@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -156,7 +158,7 @@ enum ChartTextCache {
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = CGPoint(x: iconLead + 0.5, y: ceil(ascent) + 0.5)
-        CTLineDraw(line.ct, ctx)
+        line.draw(in: ctx)
         ctx.restoreGState()
 
         guard let img = bitmap.makeImage() else { return nil }

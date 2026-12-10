@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomUICore
 import LoomGeometry
@@ -528,7 +530,7 @@ final class CounterLayer: LoomLayer {
         g.opacity = opacity
         g.morphFrom = (fromTransform, fromOpacity)
         g.morphTo = (transform, opacity)
-        g.add(CounterLayer.basic(CounterLayer.transformTemplate, from: NSValue(caTransform3D: fromTransform), to: NSValue(caTransform3D: transform)), forKey: "transform")
+        g.add(CounterLayer.basic(CounterLayer.transformTemplate, from: LoomCATransformValue(fromTransform), to: LoomCATransformValue(transform)), forKey: "transform")
         g.add(CounterLayer.basic(CounterLayer.opacityTemplate, from: fromOpacity, to: opacity), forKey: "opacity")
     }
 

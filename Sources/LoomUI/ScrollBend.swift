@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 final class LoomScrollBend {
     static let depth: CGFloat = 25
@@ -7,19 +9,20 @@ final class LoomScrollBend {
     static let fade: CGFloat = 6
     private static let strips = 8
 
-    let clip = CALayer()
-    let viewport = CALayer()
-    let edge = CALayer()
-    private let edgeMask = CAGradientLayer()
-    private var parts: [(strip: CALayer, portal: CALayer)] = []
+    let clip = LoomCALayer()
+    let viewport = LoomCALayer()
+    let edge = LoomCALayer()
+    private let edgeMask = LoomCAGradientLayer()
+    private var parts: [(strip: LoomCALayer, portal: LoomCALayer)] = []
     private var size = CGSize.zero
 
     init?() {
+        #if canImport(QuartzCore)
         guard let type = LoomLensRuntime.portalType else { return nil }
         clip.masksToBounds = true
         clip.addSublayer(viewport)
         for _ in 0 ..< Self.strips {
-            let strip = CALayer()
+            let strip = LoomCALayer()
             strip.anchorPoint = CGPoint(x: 0.5, y: 0)
             strip.masksToBounds = true
             strip.edgeAntialiasingMask = []
@@ -34,10 +37,13 @@ final class LoomScrollBend {
         }
         let stops = (0 ... 5).map { CGFloat($0) / 5 }
         edgeMask.locations = stops.map { NSNumber(value: Double($0)) }
-        edgeMask.colors = stops.map { CGColor(gray: 0, alpha: 1 - $0 * $0) }
+        edgeMask.colors = stops.map { LoomCGColor(gray: 0, alpha: 1 - $0 * $0) }
         edgeMask.startPoint = CGPoint(x: 0, y: 1 - Self.fade / Self.depth)
         edgeMask.endPoint = CGPoint(x: 0, y: 1)
         edge.mask = edgeMask
+        #else
+        return nil
+        #endif
     }
 
     func remove() {
@@ -49,9 +55,9 @@ final class LoomScrollBend {
     func layout(_ size: CGSize) {
         guard self.size != size else { return }
         self.size = size
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
         let depth = Self.depth
         let start = max(0, size.height - depth + Self.lead)
         let full = CGRect(origin: .zero, size: size)

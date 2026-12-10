@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomUICore
 
@@ -60,6 +62,7 @@ struct LoomFindGlyph {
     let line: Int
 }
 
+#if canImport(CoreText)
 extension TextBox {
     static let truncationTokenKey = LoomTextKeys.truncationToken
 
@@ -77,7 +80,7 @@ extension TextBox {
         return result
     }
 
-    func findGlyphs(revealed: Bool, color: CGColor, budget: inout Int) -> [LoomFindGlyph] {
+    func findGlyphs(revealed: Bool, color: LoomCGColor, budget: inout Int) -> [LoomFindGlyph] {
         var truncatedClusterEnds: [Int: Int] = [:]
         if let source = truncationSource {
             let count = CTLineGetGlyphCount(source)
@@ -131,11 +134,12 @@ extension TextBox {
         return result
     }
 }
+#endif
 
 final class LoomRenderedTextState {
     struct Entry {
         weak var element: Element?
-        weak var layer: CALayer?
+        weak var layer: LoomCALayer?
         weak var box: TextBox?
         let sourceRange: NSRange
         let glyphs: [LoomFindGlyph]
@@ -145,7 +149,7 @@ final class LoomRenderedTextState {
 
     var generation = UUID()
     var entries: [Entry] = []
-    var overlays: [CAShapeLayer] = []
+    var overlays: [LoomCAShapeLayer] = []
     var notificationPending = false
 
     func clearHighlights() {
@@ -173,7 +177,7 @@ extension LoomView {
         return Self.collectRenderedText(runtime.root, rootLayer: layer, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor, theme: theme)
     }
 
-    static func collectRenderedText(_ root: Element, rootLayer: CALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme) -> LoomRenderedTextSnapshot {
+    static func collectRenderedText(_ root: Element, rootLayer: LoomCALayer?, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, theme: LoomTheme) -> LoomRenderedTextSnapshot {
         var segments: [LoomRenderedTextSegment] = []
         var omissions: Set<LoomRenderedTextSnapshot.Omission> = []
         func visit(_ element: Element, flat: FlatLayer? = nil, offset: CGPoint = .zero) {
@@ -184,7 +188,7 @@ extension LoomView {
             let offset = ownFlat != nil ? CGPoint.zero : (element.kind.isTransparent ? offset : CGPoint(x: offset.x + element.frame.minX, y: offset.y + element.frame.minY))
             if element.kind == .text, let box = element.textLayout as? TextBox, !box.key.secret {
                 let textLayer = element.renderObject as? TextLayer
-                let layer: CALayer? = textLayer ?? flat
+                let layer: LoomCALayer? = textLayer ?? flat
                 if let layer, (textLayer?.displayedBox === box || (flat?.displayedGeneration == flat?.generation && flat?.paintedContents != nil)) {
                     if box.key.host != nil || textLayer?.roll != nil || textLayer?.letters != nil || textLayer?.morph != nil || textLayer?.shader != nil {
                         omissions.insert(.unsupportedContent)
@@ -284,15 +288,15 @@ extension LoomView {
     }
 
     @discardableResult
-    public func setFindHighlights(_ matches: [LoomRenderedTextMatch], selected: LoomRenderedTextMatch? = nil, color: CGColor, selectedColor: CGColor) -> Bool {
+    public func setFindHighlights(_ matches: [LoomRenderedTextMatch], selected: LoomRenderedTextMatch? = nil, color: LoomCGColor, selectedColor: LoomCGColor) -> Bool {
         precondition(Thread.isMainThread)
         guard let state = renderedTextState else { return matches.isEmpty && selected == nil }
         state.clearHighlights()
         guard matches.allSatisfy({ findEntry($0) != nil }), selected.map({ matches.contains($0) }) ?? true else { return false }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        var paths: [ObjectIdentifier: (CALayer, CGMutablePath, CGMutablePath)] = [:]
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        defer { LoomCATransaction.commit() }
+        var paths: [ObjectIdentifier: (LoomCALayer, LoomCGMutablePath, LoomCGMutablePath)] = [:]
         for match in matches {
             guard let entry = findEntry(match), let layer = entry.layer, let root = self.layer,
                   let clip = findClip(in: layer, viewport: true) else { continue }
@@ -301,14 +305,14 @@ extension LoomView {
             let destination = root.presentation() ?? root
             guard rects.contains(where: { !presented.convert($0, to: destination).intersection(bounds).isEmpty }) else { continue }
             let key = ObjectIdentifier(layer)
-            let pathsForLayer = paths[key] ?? (layer, CGMutablePath(), CGMutablePath())
+            let pathsForLayer = paths[key] ?? (layer, LoomCGMutablePath(), LoomCGMutablePath())
             let path = match == selected ? pathsForLayer.2 : pathsForLayer.1
             for rect in rects { path.addRect(rect) }
             paths[key] = pathsForLayer
         }
         for (_, (layer, normal, active)) in paths {
             for (path, fill) in [(normal, color), (active, selectedColor)] where !path.isEmpty {
-                let overlay = CAShapeLayer()
+                let overlay = LoomCAShapeLayer()
                 overlay.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
                 overlay.path = path
                 overlay.fillColor = fill
@@ -372,14 +376,14 @@ extension LoomView {
         return result
     }
 
-    private func findClip(in source: CALayer, viewport: Bool) -> CGRect? {
+    private func findClip(in source: LoomCALayer, viewport: Bool) -> CGRect? {
         Self.findClip(in: source, root: layer, viewport: viewport)
     }
 
-    private static func findClip(in source: CALayer, root: CALayer?, viewport: Bool) -> CGRect? {
+    private static func findClip(in source: LoomCALayer, root: LoomCALayer?, viewport: Bool) -> CGRect? {
         guard let root else { return nil }
         var clip = source is TextLayer ? source.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : source.bounds
-        var current: CALayer? = source
+        var current: LoomCALayer? = source
         while let ancestor = current {
             guard !ancestor.isHidden, ancestor.opacity > 0, ancestor.mask == nil,
                   (ancestor as? LoomLayer)?.shader == nil, (ancestor as? LoomLayer)?.hasFilters != true,

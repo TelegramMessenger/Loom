@@ -83,14 +83,14 @@ enum LoomNativeFollow {
     }
 
     private static func negateTranslation(_ animation: LoomCABasicAnimation, ySign: Double) -> Bool {
-        guard var from = (animation.fromValue as? NSValue)?.caTransform3DValue, var to = (animation.toValue as? NSValue)?.caTransform3DValue,
+        guard var from = LoomCATransform(animation.fromValue), var to = LoomCATransform(animation.toValue),
               isTranslation(from), isTranslation(to) else { return false }
         from.m41 = -from.m41
         to.m41 = -to.m41
         from.m42 *= CGFloat(ySign)
         to.m42 *= CGFloat(ySign)
-        animation.fromValue = NSValue(caTransform3D: from)
-        animation.toValue = NSValue(caTransform3D: to)
+        animation.fromValue = LoomCATransformValue(from)
+        animation.toValue = LoomCATransformValue(to)
         return true
     }
 
@@ -137,17 +137,17 @@ enum LoomNativeFollow {
         }
     }
 
-    static func matchedMirrors(position: LoomCAAnimation, size: LoomCAAnimation?, source: CALayer, target: CALayer, space: CALayer, stamp: LoomFollowStamp) -> [String: LoomCAAnimation] {
-        guard let basic = position as? CABasicAnimation, !basic.isAdditive, let from = (basic.fromValue as? NSValue)?.pointValue,
+    static func matchedMirrors(position: LoomCAAnimation, size: LoomCAAnimation?, source: LoomCALayer, target: LoomCALayer, space: LoomCALayer, stamp: LoomFollowStamp) -> [String: LoomCAAnimation] {
+        guard let basic = position as? LoomCABasicAnimation, !basic.isAdditive, let from = (basic.fromValue as? NSValue)?.pointValue,
               let g = Geometry(source: source, target: target, space: space) else { return [:] }
         let endSize = source.bounds.size
-        let startSize = ((size as? CABasicAnimation)?.fromValue as? NSValue)?.sizeValue ?? endSize
+        let startSize = ((size as? LoomCABasicAnimation)?.fromValue as? NSValue)?.sizeValue ?? endSize
         let anchor = source.anchorPoint
         let dx = ((from.x - source.position.x) - (startSize.width - endSize.width) * anchor.x) * g.sx
         let dy = ((from.y - source.position.y) - (startSize.height - endSize.height) * anchor.y) * g.sy
         var result: [String: LoomCAAnimation] = [:]
         for (suffix, path, delta) in [(".x", "position.x", dx), (".y", "position.y", dy)] where abs(delta) >= 0.01 {
-            guard let axis = basic.copy() as? CABasicAnimation else { continue }
+            guard let axis = basic.copy() as? LoomCABasicAnimation else { continue }
             axis.keyPath = path
             axis.fromValue = NSNumber(value: Double(delta))
             axis.toValue = NSNumber(value: 0)
@@ -158,13 +158,13 @@ enum LoomNativeFollow {
         return result
     }
 
-    static func pressMirror(_ animation: LoomCAAnimation, source: CALayer, target: CALayer, space: CALayer) -> LoomCAAnimation? {
-        guard let basic = animation as? CABasicAnimation, basic.keyPath == "transform.scale",
+    static func pressMirror(_ animation: LoomCAAnimation, source: LoomCALayer, target: LoomCALayer, space: LoomCALayer) -> LoomCAAnimation? {
+        guard let basic = animation as? LoomCABasicAnimation, basic.keyPath == "transform.scale",
               let from = (basic.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }), let to = (basic.toValue as? NSNumber).map({ CGFloat($0.doubleValue) }),
-              let geometry = Geometry(source: source, target: target, space: space), let copy = basic.copy() as? CABasicAnimation else { return nil }
+              let geometry = Geometry(source: source, target: target, space: space), let copy = basic.copy() as? LoomCABasicAnimation else { return nil }
         copy.keyPath = "transform"
-        copy.fromValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(from, from, 1)))
-        copy.toValue = NSValue(caTransform3D: geometry.relative(CATransform3DMakeScale(to, to, 1)))
+        copy.fromValue = LoomCATransformValue(geometry.relative(CATransform3DMakeScale(from, from, 1)))
+        copy.toValue = LoomCATransformValue(geometry.relative(CATransform3DMakeScale(to, to, 1)))
         copy.byValue = nil
         copy.isAdditive = true
         copy.delegate = nil
@@ -276,13 +276,13 @@ enum LoomNativeFollow {
     }
 
     private static func transform(_ copy: LoomCAPropertyAnimation, source: LoomCALayer, geometry g: Geometry) -> [(String, LoomCAAnimation)] {
-        guard let basic = copy as? LoomCABasicAnimation, let from = (basic.fromValue as? NSValue)?.caTransform3DValue else { return [] }
-        let to = (basic.toValue as? NSValue)?.caTransform3DValue ?? source.transform
+        guard let basic = copy as? LoomCABasicAnimation, let from = LoomCATransform(basic.fromValue) else { return [] }
+        let to = LoomCATransform(basic.toValue) ?? source.transform
         guard LoomNativeFollow.isPlain(from), LoomNativeFollow.isPlain(to) else { return [] }
         let delta = g.relative(CATransform3DConcat(CATransform3DInvert(to), from))
         guard !CATransform3DIsIdentity(delta) else { return [] }
-        basic.fromValue = NSValue(caTransform3D: delta)
-        basic.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        basic.fromValue = LoomCATransformValue(delta)
+        basic.toValue = LoomCATransformValue(CATransform3DIdentity)
         basic.byValue = nil
         basic.isAdditive = true
         return [("", basic)]
@@ -290,19 +290,19 @@ enum LoomNativeFollow {
 
     private static func scale(_ copy: LoomCAPropertyAnimation, path: String, source: LoomCALayer, geometry g: Geometry, x: Bool, y: Bool) -> [(String, LoomCAAnimation)] {
         let model = number(source.value(forKeyPath: path)).flatMap { $0 != 0 ? CGFloat($0) : nil } ?? 1
-        func matrix(_ value: Any?) -> NSValue? {
+        func matrix(_ value: Any?) -> Any? {
             guard let v = number(value) else { return nil }
             let relative = CGFloat(v) / model
             let scaled = CATransform3DMakeScale(x ? relative : 1, y ? relative : 1, 1)
-            return NSValue(caTransform3D: g.relative(scaled))
+            return LoomCATransformValue(g.relative(scaled))
         }
         if let basic = copy as? LoomCABasicAnimation {
             guard let from = matrix(basic.fromValue) else { return [] }
             basic.fromValue = from
-            basic.toValue = matrix(basic.toValue) ?? NSValue(caTransform3D: CATransform3DIdentity)
+            basic.toValue = matrix(basic.toValue) ?? LoomCATransformValue(CATransform3DIdentity)
             basic.byValue = nil
         } else if let keyframes = copy as? LoomCAKeyframeAnimation {
-            keyframes.values = keyframes.values?.map { matrix($0) ?? NSValue(caTransform3D: CATransform3DIdentity) }
+            keyframes.values = keyframes.values?.map { matrix($0) ?? LoomCATransformValue(CATransform3DIdentity) }
         } else {
             return []
         }
@@ -364,14 +364,14 @@ extension LoomView {
         renderer.followHub.pending.insert(id)
     }
 
-    func leavesVisibly(_ view: NSView) -> Bool {
+    func leavesVisibly(_ view: LoomPlatformView) -> Bool {
         if view.superview === self { return true }
         if let raised = view.superview as? LoomRaisedView, raised.owner === self { return true }
         guard let document = view.superview as? LoomMediaScrollContainer.Document, let container = document.superview as? LoomMediaScrollContainer else { return false }
         return view.frame.offsetBy(dx: document.frame.minX, dy: document.frame.minY).intersects(container.bounds)
     }
 
-    func resetFollowedOpacity(_ view: NSView) {
+    func resetFollowedOpacity(_ view: LoomPlatformView) {
         guard followedOpacity.object(forKey: view) != nil else { return }
         followedOpacity.removeObject(forKey: view)
         guard let layer = view.layer, layer.opacity != 1 else { return }
@@ -394,7 +394,7 @@ extension LoomView {
         storeFollowedOpacity(previous, on: view)
     }
 
-    private func storeFollowedOpacity(_ value: Float?, on view: NSView) {
+    private func storeFollowedOpacity(_ value: Float?, on view: LoomPlatformView) {
         if let value { followedOpacity.setObject(NSNumber(value: value), forKey: view) } else { followedOpacity.removeObject(forKey: view) }
     }
 
@@ -580,7 +580,7 @@ extension LoomView {
             for (key, stamp) in source.followStamps where !skipsAppear(key, element, own, appearing) {
                 guard let animation = source.animation(forKey: key) else { continue }
                 if LoomNativeFollow.animatesOpacity(animation), animatedLayer != ObjectIdentifier(source) { continue }
-                let mirrors: [String: CAAnimation]
+                let mirrors: [String: LoomCAAnimation]
                 if key == LoomNativeFollow.matchedPositionKey {
                     guard transforms else { continue }
                     mirrors = LoomNativeFollow.matchedMirrors(position: animation, size: source.animation(forKey: LoomNativeFollow.matchedSizeKey), source: source, target: target, space: space, stamp: stamp)
@@ -618,7 +618,7 @@ extension LoomView {
 extension LoomView {
     static let pressFollowKey = "loom.pressFollow"
 
-    func followPress(of pressed: Element, layer source: CALayer) {
+    func followPress(of pressed: Element, layer source: LoomCALayer) {
         guard !natives.isEmpty, let animation = source.animation(forKey: LoomView.pressScaleKey) else { return }
         for (id, control) in natives where control.followsAncestorMotion {
             guard let e = renderer.controls[id], e.kind == .media, LoomView.descends(e, from: pressed), let superview = control.view.superview,

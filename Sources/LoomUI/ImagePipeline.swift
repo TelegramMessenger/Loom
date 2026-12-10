@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import LoomGeometry
 
 public final class LoomImagePipeline: LoomImageSource {
@@ -364,10 +366,15 @@ public enum LoomImageTransform {
         ctx.interpolationQuality = .medium
         let bounds = CGRect(origin: .zero, size: size)
         let rect = drawRect(CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale), in: bounds, mode: options.contentMode)
+        #if os(Windows)
+        clipCorners(ctx, size: size, options: options)
+        #endif
         ctx.setBlendMode(.copy)
         ctx.draw(image, in: rect)
+        #if !os(Windows)
         if options.blur > 0 { blur(ctx, radius: options.blur * scale) }
         if options.hasCorners { addCorners(ctx, size: size, scale: scale, options: options) }
+        #endif
         return bitmap.makeImage()
     }
 
@@ -443,6 +450,7 @@ public enum LoomImageTransform {
         }
     }
 
+    #if !os(Windows)
     private static func blur(_ ctx: LoomCGContext, radius: CGFloat) {
         guard let data = ctx.data else { return }
         var src = vImage_Buffer(data: data, height: vImagePixelCount(ctx.height), width: vImagePixelCount(ctx.width), rowBytes: ctx.bytesPerRow)
@@ -524,4 +532,19 @@ public enum LoomImageTransform {
             }
         }
     }
+    #else
+    private static func clipCorners(_ ctx: LoomCGContext, size: CGSize, options: LoomImageOptions) {
+        guard options.hasCorners else { return }
+        let path = LoomCGMutablePath()
+        let w = size.width, h = size.height
+        path.move(to: CGPoint(x: w / 2, y: h))
+        path.addArc(tangent1End: CGPoint(x: w, y: h), tangent2End: CGPoint(x: w, y: h / 2), radius: options.topRight)
+        path.addArc(tangent1End: CGPoint(x: w, y: 0), tangent2End: CGPoint(x: w / 2, y: 0), radius: options.bottomRight)
+        path.addArc(tangent1End: CGPoint(x: 0, y: 0), tangent2End: CGPoint(x: 0, y: h / 2), radius: options.bottomLeft)
+        path.addArc(tangent1End: CGPoint(x: 0, y: h), tangent2End: CGPoint(x: w / 2, y: h), radius: options.topLeft)
+        path.closeSubpath()
+        ctx.addPath(path)
+        ctx.clip()
+    }
+    #endif
 }

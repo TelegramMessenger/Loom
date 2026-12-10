@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 
 final class LoomRevealMask: LoomCAShapeLayer {
     override func action(forKey event: String) -> LoomCAAction? { NSNull() }
@@ -22,7 +24,7 @@ extension TextBox {
         var bands: [(range: NSRange, rect: CGRect)] = []
         var top: CGFloat = 0
         return counts.map { count in
-            let path = CGMutablePath()
+            let path = LoomCGMutablePath()
             guard count > 0 else { return path }
             for i in lines.indices {
                 if i == bands.count {

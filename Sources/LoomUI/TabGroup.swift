@@ -391,11 +391,11 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         case .immediate:
             break
         case let .spring(d):
-            l.add(SegmentsLayer.spring("transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: l.transform), duration: d), forKey: "loom.tabGroup.transform")
+            l.add(SegmentsLayer.spring("transform", from: LoomCATransformValue(from), to: LoomCATransformValue(l.transform), duration: d), forKey: "loom.tabGroup.transform")
         case let .easeOut(d):
             let a = LoomCABasicAnimation(keyPath: "transform")
-            a.fromValue = NSValue(caTransform3D: from)
-            a.toValue = NSValue(caTransform3D: l.transform)
+            a.fromValue = LoomCATransformValue(from)
+            a.toValue = LoomCATransformValue(l.transform)
             a.duration = d
             a.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
             a.isRemovedOnCompletion = true
@@ -542,7 +542,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             guard updatesFrames else { return }
             if startedDragging {
                 if !cursorPushed {
-                    NSCursor.closedHand.push()
+                    pushGrabCursor()
                     cursorPushed = true
                 }
                 updateSelection(animated: false)
@@ -642,14 +642,14 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             }
             if previous.reordersTabs {
                 if cursorPushed {
-                    NSCursor.pop()
+                    popGrabCursor()
                     cursorPushed = false
                 }
                 settlePickup(transition: transition)
             }
         }
         if let escapeMonitor {
-            NSEvent.removeMonitor(escapeMonitor)
+            LoomInputEvent.removeMonitor(escapeMonitor)
             self.escapeMonitor = nil
         }
         if let resignObserver {

@@ -13,6 +13,7 @@ enum LoomMultilineField {
 
     static func lines(_ text: String, font: LoomFont, width: CGFloat, limit: Int) -> Int {
         guard !text.isEmpty else { return 1 }
+        #if canImport(AppKit)
         let line = lineHeight(font)
         let storage = NSTextStorage(string: text, attributes: [.font: font])
         let manager = NSLayoutManager()
@@ -24,6 +25,10 @@ enum LoomMultilineField {
         var used = manager.usedRect(for: container).height
         if manager.extraLineFragmentTextContainer != nil { used = max(used, manager.extraLineFragmentRect.maxY) }
         let count = Int((used / max(1, line)).rounded())
+        #else
+        let style = LoomTextStyle(font: font)
+        let count = text.components(separatedBy: "\n").reduce(0) { $0 + max(1, Int(ceil(LoomTextLine($1, style: style).width / max(1, width)))) }
+        #endif
         return min(max(1, count), max(1, limit))
     }
 

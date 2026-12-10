@@ -1,5 +1,11 @@
+#if canImport(CoreText)
+import LoomPlatform
+#if canImport(AppKit)
 import AppKit
+#endif
+#if canImport(CoreText)
 import CoreText
+#endif
 
 enum LoomTextInk: Equatable {
     case none
@@ -8,10 +14,10 @@ enum LoomTextInk: Equatable {
 }
 
 struct LoomTextStyle: Equatable {
-    var font: NSFont
+    var font: LoomFont
     var ink: LoomTextInk
 
-    init(font: NSFont, ink: LoomTextInk = .none) {
+    init(font: LoomFont, ink: LoomTextInk = .none) {
         self.font = font
         self.ink = ink
     }
@@ -23,7 +29,7 @@ struct LoomTextStyle: Equatable {
         case .context:
             return [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true]
         case let .color(color):
-            return [.font: font, .foregroundColor: NSColor(cgColor: color) ?? NSColor.labelColor]
+            return [.font: font, .foregroundColor: LoomColor(cgColor: color) ?? LoomColor.labelColor]
         }
     }
 }
@@ -49,3 +55,4 @@ extension LoomTextLine {
         return LoomTextLine(CTLineCreateTruncatedLine(ct, Double(width), .end, token) ?? token)
     }
 }
+#endif

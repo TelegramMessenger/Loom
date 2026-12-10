@@ -1,7 +1,8 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomCore
 
-public final class LoomAttributedText: NSView {
+public final class LoomAttributedText: LoomPlatformView {
     private static let inkInset = CGSize(width: 2, height: 3)
     private static let document = Document(
         state: [StateSlot(name: "content", initial: .list([])), StateSlot(name: "smooth", initial: .bool(false))],
@@ -89,3 +90,4 @@ public final class LoomAttributedText: NSView {
         if source != nil { loom.updateNow() }
     }
 }
+#endif

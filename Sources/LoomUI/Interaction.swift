@@ -1,7 +1,7 @@
 import LoomPlatform
 import LoomCore
 
-public final class LoomInteractionView: NSView {
+public final class LoomInteractionView: LoomPlatformView {
     weak var host: LoomView?
     let elementId: String
 
@@ -15,6 +15,18 @@ public final class LoomInteractionView: NSView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    #if os(Windows)
+    public override func makeBackingLayer() -> LoomCALayer {
+        let layer = LoomInteractionLayer()
+        layer.onOpacity = { [weak self] in self?.syncHold() }
+        return layer
+    }
+
+    public override func hitTest(_ point: CGPoint) -> LoomPlatformView? { nil }
+
+    func prepare() {}
+    #endif
 
     public override var isHidden: Bool {
         didSet { if isHidden != oldValue { syncHold() } }
@@ -34,7 +46,7 @@ public final class LoomInteractionView: NSView {
     }
 
     public override func copy() -> Any {
-        let view = NSView(frame: bounds)
+        let view = LoomPlatformView(frame: bounds)
         view.wantsLayer = true
         view.layer?.contents = elementSnapshot
         view.layer?.contentsGravity = .resize
@@ -55,7 +67,7 @@ final class LoomInteractionLayer: LoomCALayer {
 }
 
 public extension LoomView {
-    func interactionView(id: String) -> NSView? {
+    func interactionView(id: String) -> LoomPlatformView? {
         guard let e = element(id: id) else {
             dropInteractionProxy(id: id)
             return nil
@@ -132,8 +144,8 @@ public extension LoomView {
 
     func snapshot(id: String) -> LoomCGImage? {
         guard let e = element(id: id) else { return nil }
-        if let layer = e.renderObject as? LoomCALayer, layer.sublayers?.isEmpty ?? true, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == LoomCGImage.typeID {
-            return (contents as! LoomCGImage)
+        if let layer = e.renderObject as? LoomCALayer, layer.sublayers?.isEmpty ?? true, let image = LoomCGImageValue(layer.contents) {
+            return image
         }
         let frame = rect(of: e)
         guard frame.width > 0, frame.height > 0, let root = layer else { return nil }

@@ -57,8 +57,8 @@ enum LoomCheckboxMotion {
         a.duration = settlingDuration
         a.speed = Float(settlingDuration / scaleDuration)
         a.timingFunction = linear
-        a.fromValue = NSValue(caTransform3D: from)
-        a.toValue = NSValue(caTransform3D: to)
+        a.fromValue = LoomCATransformValue(from)
+        a.toValue = LoomCATransformValue(to)
         return a
     }
 }

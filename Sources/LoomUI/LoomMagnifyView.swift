@@ -1,10 +1,10 @@
 import LoomPlatform
 
-public final class LoomMagnifyView: NSView {
+public final class LoomMagnifyView: LoomPlatformView {
     public private(set) var magnify: CGFloat = 1
     public var maxMagnify: CGFloat = 8
     public var minMagnify: CGFloat = 1
-    public private(set) var contentView: NSView
+    public private(set) var contentView: LoomPlatformView
     public var onMagnify: ((CGFloat) -> Void)?
     public var onSmartSize: ((CGSize) -> Void)?
 
@@ -23,7 +23,7 @@ public final class LoomMagnifyView: NSView {
         }
     }
 
-    public init(_ contentView: NSView, contentSize: CGSize) {
+    public init(_ contentView: LoomPlatformView, contentSize: CGSize) {
         self.contentView = contentView
         self.contentSize = contentSize
         contentView.setFrameSize(contentSize)
@@ -43,7 +43,57 @@ public final class LoomMagnifyView: NSView {
         return CGRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
     }
 
+    #if os(Windows)
+    private var scale: CGFloat { window?.backingScaleFactor ?? 1 }
+
+    public override func layout() {
+        super.layout()
+        updateLayout(size: frame.size, animated: false)
+    }
+
+    public override func magnify(with event: LoomInputEvent) {
+        add(magnify: event.magnification, for: convert(event.locationInWindow, from: nil))
+        if event.phase == .ended {
+            reportSmart(magnifiedSize, after: 0.3)
+            reportMagnify(after: 0.2)
+        } else if event.phase == .began {
+            pendingSmart?.cancel()
+            pendingSmart = nil
+        }
+    }
+
+    public override func mouseDown(with event: LoomInputEvent) {
+        moveStart = convert(event.locationInWindow, from: nil)
+        moveContentStart = contentView.frame.origin
+    }
+
+    public override func mouseUp(with event: LoomInputEvent) {
+        moveStart = .zero
+        moveContentStart = .zero
+        super.mouseUp(with: event)
+    }
+
+    public override func mouseDragged(with event: LoomInputEvent) {
+        super.mouseDragged(with: event)
+        dragContent(to: convert(event.locationInWindow, from: nil))
+    }
+
+    public override func scrollWheel(with event: LoomInputEvent) {
+        if magnify == minMagnify { super.scrollWheel(with: event) }
+        scrollContent(x: event.scrollingDeltaX, y: event.scrollingDeltaY)
+    }
+
+    public override func viewWillMove(toWindow newWindow: LoomWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil else { return }
+        pendingMagnify?.cancel()
+        pendingMagnify = nil
+        pendingSmart?.cancel()
+        pendingSmart = nil
+    }
+    #else
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    #endif
 
     var magnifiedSize: CGSize {
         let s = scale
@@ -58,7 +108,7 @@ public final class LoomMagnifyView: NSView {
         CGPoint(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2))
     }
 
-    public func swapView(_ newView: NSView) {
+    public func swapView(_ newView: LoomPlatformView) {
         contentView.removeFromSuperview()
         newView.removeFromSuperview()
         contentView = newView

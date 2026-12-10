@@ -96,25 +96,25 @@ extension LoomView {
 }
 
 final class LoomFieldSecretInput: LoomSecretInput {
-    let field: NSTextField
+    let field: LoomFieldView
     private weak var owner: LoomView?
     private weak var element: Element?
     var onSubmit: ((String) -> Void)?
 
-    init(field: NSTextField, owner: LoomView, element: Element) {
+    init(field: LoomFieldView, owner: LoomView, element: Element) {
         self.field = field
         self.owner = owner
         self.element = element
     }
 
-    var view: NSView { field }
+    var view: LoomPlatformView { field }
 
-    var responder: NSResponder? { field }
+    var responder: LoomResponder? { field }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 
     func shake() {
-        NSSound.beep()
+        LoomSound.beep()
     }
 
     var secretText: String { field.stringValue }
@@ -130,7 +130,7 @@ final class LoomFieldSecretInput: LoomSecretInput {
 }
 
 extension LoomView {
-    func attachFallbackSecret(_ e: Element, _ field: NSTextField, id: ObjectIdentifier) {
+    func attachFallbackSecret(_ e: Element, _ field: LoomFieldView, id: ObjectIdentifier) {
         guard !e.style.secretField.isEmpty else { return }
         let input = LoomFieldSecretInput(field: field, owner: self, element: e)
         fallbackSecrets[id] = input

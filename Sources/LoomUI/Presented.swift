@@ -1,4 +1,6 @@
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import LoomGeometry
 import LoomUICore
 
@@ -151,13 +153,13 @@ extension LoomPresented {
         switch key {
         case "position": return NSValue(point: position(layer))
         case "bounds": return NSValue(rect: bounds(layer))
-        case "transform": return NSValue(caTransform3D: transform(layer))
+        case "transform": return LoomCATransformValue(transform(layer))
         case "opacity": return NSNumber(value: opacity(layer))
         default: break
         }
         let model = layer.value(forKeyPath: key)
         if model is NSNumber { return NSNumber(value: Double(number(layer, key))) }
-        if let model, CFGetTypeID(model as CFTypeRef) == LoomCGColor.typeID { return color(layer, key) }
+        if LoomCGColorValue(model) != nil { return color(layer, key) }
         if model == nil, animatesColor(layer, key) { return nil }
         return (layer.presentation() ?? layer).value(forKeyPath: key)
     }
@@ -182,14 +184,13 @@ extension LoomPresented {
 
     private static func animatesColor(_ layer: LoomCALayer, _ key: String) -> Bool {
         layer.animationKeys()?.contains { name in
-            guard let a = layer.animation(forKey: name) as? LoomCABasicAnimation, path(a) == key, let v = a.fromValue ?? a.toValue else { return false }
-            return CFGetTypeID(v as CFTypeRef) == LoomCGColor.typeID
+            guard let a = layer.animation(forKey: name) as? LoomCABasicAnimation, path(a) == key else { return false }
+            return LoomCGColorValue(a.fromValue ?? a.toValue) != nil
         } ?? false
     }
 
     private static func cgColor(raw: Any?) -> LoomCGColor? {
-        guard let raw, CFGetTypeID(raw as CFTypeRef) == LoomCGColor.typeID else { return nil }
-        return (raw as! LoomCGColor)
+        LoomCGColorValue(raw)
     }
 
     private static func componentsOverAFlip(_ layer: LoomCALayer, _ keys: [String], _ keyPath: String, _ transform: CATransform3D) -> Bool {

@@ -2,8 +2,13 @@ import LoomPlatform
 import LoomCore
 
 extension LoomView {
-    public override func hitTest(_ point: CGPoint) -> NSView? {
-        let view = super.hitTest(point)
+    #if !os(Windows)
+    public override func hitTest(_ point: CGPoint) -> LoomPlatformView? {
+        passThrough(super.hitTest(point), at: point)
+    }
+    #endif
+
+    func passThrough(_ view: LoomPlatformView?, at point: CGPoint) -> LoomPlatformView? {
         guard passesThroughUnpainted, view === self else { return view }
         return takesClick(at: convert(point, from: superview)) ? self : nil
     }

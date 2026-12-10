@@ -33,6 +33,7 @@ enum LoomMaterialTemplates {
 
     static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw }
 
+    #if !os(Windows)
     static func data(_ key: LoomMaterialKey) -> Data? {
         if let d = cache[key] { return d }
         guard !key.reduced, !missing.contains(key) else { return nil }
@@ -48,7 +49,7 @@ enum LoomMaterialTemplates {
         if let color = fills[key] { return color }
         guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = LoomWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance.loom(dark: key.dark)
         let view = NSVisualEffectView(frame: rect)
@@ -79,7 +80,7 @@ enum LoomMaterialTemplates {
     private static func capture(_ key: LoomMaterialKey) -> Data? {
         guard let material = NSVisualEffectView.Material(rawValue: key.material) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = LoomWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance.loom(dark: key.dark)
         let view = NSVisualEffectView(frame: rect)
@@ -130,6 +131,7 @@ enum LoomMaterialTemplates {
         for s in l.sublayers ?? [] { if let f = find(s) { return f } }
         return nil
     }
+    #endif
 
     static func captured(_ key: LoomMaterialKey) -> Bool {
         key.reduced ? fills[key] != nil : cache[key] != nil
@@ -140,6 +142,7 @@ enum LoomMaterialTemplates {
         return key.inactive ? cloneExact(key.with(inactive: false)) : nil
     }
 
+    #if !os(Windows)
     private static func cloneExact(_ key: LoomMaterialKey) -> LoomCALayer? {
         if key.reduced {
             guard let color = fill(key) else { return nil }
@@ -153,6 +156,7 @@ enum LoomMaterialTemplates {
         u?.requiresSecureCoding = false
         return u?.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? LoomCALayer
     }
+    #endif
 }
 
 public enum LoomMaterialWarmup {
@@ -196,7 +200,9 @@ final class LoomMaterial {
         backdrop = LoomMaterialTemplates.clone(key)
         if let b = backdrop {
             b.delegate = LoomActionlessDelegate.shared
+            #if canImport(AppKit)
             b.autoresizingMask = []
+            #endif
             b.anchorPoint = .zero
             b.frame = CGRect(origin: .zero, size: size)
             for s in full ? b.sublayers ?? [] : [] {

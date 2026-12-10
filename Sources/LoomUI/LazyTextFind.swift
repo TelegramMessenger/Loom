@@ -4,9 +4,9 @@ import LoomCore
 public struct LoomTextFindProjection {
     public var localize: ((String, [Value]) -> String?)?
     public var evaluate: ((String, [Value]) -> Value?)?
-    public var image: ((String) -> CGImage?)?
+    public var image: ((String) -> LoomCGImage?)?
 
-    public init(localize: ((String, [Value]) -> String?)? = nil, evaluate: ((String, [Value]) -> Value?)? = nil, image: ((String) -> CGImage?)? = nil) {
+    public init(localize: ((String, [Value]) -> String?)? = nil, evaluate: ((String, [Value]) -> Value?)? = nil, image: ((String) -> LoomCGImage?)? = nil) {
         self.localize = localize
         self.evaluate = evaluate
         self.image = image
@@ -116,9 +116,9 @@ public final class LoomLazyTextSearch {
         guard status == .searching, validate(), let view, let list, let runtime else { return }
         let end = min(totalRows, processedRows + min(max(1, maximumRows), 64))
         let first = processedRows
-        let deadline = CACurrentMediaTime() + 0.008
+        let deadline = LoomCACurrentMediaTime() + 0.008
         while processedRows < end {
-            if processedRows > first, CACurrentMediaTime() >= deadline { return }
+            if processedRows > first, LoomCACurrentMediaTime() >= deadline { return }
             let index = processedRows
             processedRows += 1
             guard remainingGlyphs > 0, results.count < maximumResults else { omitted = true; status = .incomplete; return }
@@ -141,7 +141,7 @@ public final class LoomLazyTextSearch {
             let size = layout.size(root, CGSize(width: width, height: .infinity))
             guard size.width.isFinite, size.height.isFinite, size.height > 0, size.height <= 32_768 else { omitted = true; continue }
             layout.place(root, CGRect(x: 0, y: 0, width: width, height: size.height))
-            let layer = CALayer()
+            let layer = LoomCALayer()
             layer.bounds = CGRect(x: 0, y: 0, width: width, height: size.height)
             let renderer = Renderer(theme: projectionTheme, root: layer)
             renderer.scale = view.renderer.scale

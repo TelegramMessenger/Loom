@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomAtomic
 import LoomCore
 
@@ -12,7 +14,7 @@ public final class LoomHostGlyphInk {
 }
 
 public struct LoomHostTextLayout {
-    public let lines: [CTLine]
+    public let lines: [LoomNativeTextLine]
     public let origins: [CGPoint]
     public let size: CGSize
     public let lineHeight: CGFloat
@@ -36,7 +38,7 @@ public struct LoomHostTextLayout {
     private(set) var glyphInk: LoomHostGlyphInk?
 
     public init?(
-        lines: [CTLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat,
+        lines: [LoomNativeTextLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat,
         string: NSAttributedString, paletteIdentity: Int, supported: Bool,
         links: [(range: NSRange, target: String)] = [], fills: [(rect: CGRect, color: LoomCGColor)] = [],
         backgroundFills: [(rect: CGRect, color: LoomCGColor)] = [], vouchedKeys: Set<String> = [],
@@ -60,6 +62,7 @@ public struct LoomHostTextLayout {
 
         var glyphCount = 0
         for line in lines {
+            #if canImport(CoreText)
             for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 for (key, value) in attributes {
@@ -68,6 +71,9 @@ public struct LoomHostTextLayout {
                 }
             }
             glyphCount += CTLineGetGlyphCount(line)
+            #else
+            glyphCount += line.glyphCount
+            #endif
         }
 
         self.lines = lines
@@ -95,21 +101,27 @@ public struct LoomHostTextLayout {
         self.estimatedCost = string.length * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, LoomCGColor)>.stride + extraCost
     }
 
+    #if canImport(CoreText)
     private static func isSupportedAttribute(_ value: Any) -> Bool {
         switch value {
         case is LoomFont, is LoomColor, is NSNumber, is NSString, is NSURL, is NSParagraphStyle:
             return true
         default:
-            let type = CFGetTypeID(value as CFTypeRef)
+            let type = CFGetTypeID(value as AnyObject)
             return type == CTFontGetTypeID() || type == LoomCGColor.typeID
         }
     }
+    #else
+    private static func isSupportedAttribute(_ value: Any) -> Bool {
+        value is LoomFont || value is LoomColor || value is LoomCGColor || value is NSNumber || value is String || value is URL
+    }
+    #endif
 
     public func embeddedRect(for range: NSRange) -> CGRect? {
         guard range.location >= 0, range.location < string.length,
               range.length > 0, range.length <= string.length - range.location,
               lines.count == origins.count else { return nil }
-        return LoomTextGeometry.embeddedRects([range], lines: LoomTextLines(base: lines), origins: origins)[0]
+        return LoomTextGeometry.embeddedRects([range], lines: LoomTextLines(lines), origins: origins)[0]
     }
 
     public func measuredGlyphInk() -> LoomHostGlyphInk {
@@ -549,9 +561,10 @@ public struct LoomHostTextContentFilter: LoomTextContentFiltering {
         self.applyBGRA = applyBGRA
     }
 
+    #if canImport(CoreText)
     public func draw(_ run: CTRun, in ctx: LoomCGContext, range: CFRange) {
         let attributes = CTRunGetAttributes(run) as NSDictionary
-        if let value = attributes[kCTFontAttributeName], CFGetTypeID(value as CFTypeRef) == CTFontGetTypeID(),
+        if let value = attributes[kCTFontAttributeName], CFGetTypeID(value as AnyObject) == CTFontGetTypeID(),
            CTFontGetSymbolicTraits(value as! CTFont).contains(.traitColorGlyphs), drawColorGlyphs(run, in: ctx, range: range) {
             return
         }
@@ -590,4 +603,5 @@ public struct LoomHostTextContentFilter: LoomTextContentFiltering {
         ctx.restoreGState()
         return true
     }
+    #endif
 }

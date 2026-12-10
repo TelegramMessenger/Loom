@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import LoomCore
 import LoomGeometry
 

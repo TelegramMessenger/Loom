@@ -1,21 +1,23 @@
 import LoomPlatform
 import LoomCore
 
-final class LoomMediaScrollContainer: NSView {
-    final class Document: NSView {
+final class LoomMediaScrollContainer: LoomPlatformView {
+    final class Document: LoomPlatformView {
         override var isFlipped: Bool { true }
-        override func hitTest(_ point: CGPoint) -> NSView? {
+        override func hitTest(_ point: CGPoint) -> LoomPlatformView? {
             let view = super.hitTest(point)
             return view === self ? nil : view
         }
+        #if canImport(AppKit)
         override func isAccessibilityElement() -> Bool { false }
+        #endif
 
-        weak var overlay: NSView?
+        weak var overlay: LoomPlatformView?
         var raised: LoomScrollRaisedView?
         private var placingMedia = false
         private var restacking = false
 
-        func addMedia(_ view: NSView) {
+        func addMedia(_ view: LoomPlatformView) {
             placingMedia = true
             defer { placingMedia = false }
             if let raised, raised.superview === self {
@@ -45,7 +47,7 @@ final class LoomMediaScrollContainer: NSView {
             return v.content
         }
 
-        private var raisedCeiling: NSView? {
+        private var raisedCeiling: LoomPlatformView? {
             subviews.first { $0 is LoomRaisedView || ($0 === overlay && overlay != nil) }
         }
 
@@ -62,7 +64,7 @@ final class LoomMediaScrollContainer: NSView {
             raised = nil
         }
 
-        override func didAddSubview(_ subview: NSView) {
+        override func didAddSubview(_ subview: LoomPlatformView) {
             super.didAddSubview(subview)
             guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
             restacking = true
@@ -114,14 +116,14 @@ final class LoomMediaScrollContainer: NSView {
             visibleMask = nil
             return
         }
-        let mask = visibleMask ?? CALayer()
+        let mask = visibleMask ?? LoomCALayer()
         visibleMask = mask
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.backgroundColor = CGColor(gray: 0, alpha: 1)
+        LoomCATransaction.begin()
+        LoomCATransaction.setDisableActions(true)
+        mask.backgroundColor = LoomCGColor(gray: 0, alpha: 1)
         mask.frame = visible.isNull ? .zero : visible
         if layer.mask !== mask { layer.mask = mask }
-        CATransaction.commit()
+        LoomCATransaction.commit()
     }
 }
 
@@ -154,7 +156,7 @@ extension LoomView {
 }
 
 extension LoomView {
-    func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
+    func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: LoomCALayer) {
         guard let space = container.layer else { return }
         var visible: CGRect?
         var ancestor = scroll.superlayer

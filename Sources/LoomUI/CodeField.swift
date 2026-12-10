@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomCore
 import LoomGeometry
@@ -20,8 +21,8 @@ final class LoomCodeFieldControl: LoomSecretInput {
     private let changed: (Value) -> Void
     var onSubmit: ((String) -> Void)?
 
-    var view: NSView { field }
-    var responder: NSResponder? { field }
+    var view: LoomPlatformView { field }
+    var responder: LoomResponder? { field }
 
     init(_ element: Element, theme: LoomTheme, digitName: String, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -54,7 +55,7 @@ final class LoomCodeFieldControl: LoomSecretInput {
 
     func shake() {
         field.shakeWhole()
-        NSSound.beep()
+        LoomSound.beep()
     }
 
     func shake(silent: Bool) {
@@ -66,7 +67,7 @@ final class LoomCodeFieldControl: LoomSecretInput {
     }
 }
 
-public final class LoomCodeFieldView: NSView {
+public final class LoomCodeFieldView: LoomPlatformView {
     public struct Style: Equatable {
         public var text: LoomCGColor
         public var locked: LoomCGColor
@@ -246,8 +247,8 @@ public final class LoomCodeFieldView: NSView {
         spring.damping = 88
         spring.duration = spring.settlingDuration
         spring.timingFunction = LoomCAMediaTimingFunction(name: .linear)
-        spring.fromValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(0.1, f.size, scale))
-        spring.toValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(1, f.size, scale))
+        spring.fromValue = LoomCATransformValue(LoomCodeFieldView.scaled(0.1, f.size, scale))
+        spring.toValue = LoomCATransformValue(LoomCodeFieldView.scaled(1, f.size, scale))
         spring.isRemovedOnCompletion = true
         spring.fillMode = .forwards
         spring.speed = Float(spring.duration / 0.2)
@@ -270,8 +271,8 @@ public final class LoomCodeFieldView: NSView {
         alpha.delegate = LoomCodeFieldRemoval(t)
         t.add(alpha, forKey: "opacity")
         let shrink = LoomCABasicAnimation(keyPath: "transform")
-        shrink.fromValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(1, t.bounds.size, scale))
-        shrink.toValue = NSValue(caTransform3D: LoomCodeFieldView.scaled(0.01, t.bounds.size, scale))
+        shrink.fromValue = LoomCATransformValue(LoomCodeFieldView.scaled(1, t.bounds.size, scale))
+        shrink.toValue = LoomCATransformValue(LoomCodeFieldView.scaled(0.01, t.bounds.size, scale))
         shrink.duration = 0.2
         shrink.timingFunction = LoomCAMediaTimingFunction(name: .easeOut)
         shrink.isRemovedOnCompletion = false
@@ -385,3 +386,4 @@ final class LoomCodeFieldRemoval: NSObject, LoomCAAnimationDelegate {
         layer?.removeFromSuperlayer()
     }
 }
+#endif

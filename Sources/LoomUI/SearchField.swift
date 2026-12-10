@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomCore
 
@@ -20,8 +21,8 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
     var onFocus: ((_ focused: Bool, _ responder: Bool, _ animated: Bool) -> Void)?
     private var border: (width: CGFloat, color: LoomCGColor?) = (0, nil)
 
-    var view: NSView { search }
-    var responder: NSResponder? { search.makeInput() }
+    var view: LoomPlatformView { search }
+    var responder: LoomResponder? { search.makeInput() }
 
     init(_ element: Element, theme: LoomTheme, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -82,7 +83,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         let searchImage = key.tint.map { tint in themeImage.flatMap { recolor($0, tint) } ?? glyph(clear: false, color: tint, scale: imageScale) } ?? themeImage ?? glyph(clear: false, color: iconColor, scale: imageScale)
         let clearImage = theme.images?("icon.searchClear") ?? glyph(clear: true, color: iconColor, scale: imageScale)
         return LoomSearchView.Style(background: key.background, searchImage: searchImage, clearImage: clearImage, placeholder: key.title,
-                                    textColor: NSColor(cgColor: key.text) ?? .textColor, placeholderColor: NSColor(cgColor: key.tint ?? key.placeholder) ?? .secondaryLabelColor, imageScale: imageScale)
+                                    textColor: LoomColor(cgColor: key.text) ?? .textColor, placeholderColor: LoomColor(cgColor: key.tint ?? key.placeholder) ?? .secondaryLabelColor, imageScale: imageScale)
     }
 
     private static func recolor(_ image: LoomCGImage, _ color: LoomCGColor) -> LoomCGImage? {
@@ -125,3 +126,4 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         return rendered
     }
 }
+#endif

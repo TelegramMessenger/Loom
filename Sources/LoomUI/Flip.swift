@@ -47,7 +47,11 @@ final class LoomCardFlip {
     }
 
     static func running(on layer: LoomCALayer) -> LoomCardFlip? {
+        #if canImport(ObjectiveC)
         objc_getAssociatedObject(layer, &key) as? LoomCardFlip
+        #else
+        layer.value(forKey: "loomCardFlip") as? LoomCardFlip
+        #endif
     }
 
     static func finish(on layer: LoomCALayer) {
@@ -64,7 +68,11 @@ final class LoomCardFlip {
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
         flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius, continuousCorners: continuousCorners)
+        #if canImport(ObjectiveC)
         objc_setAssociatedObject(host, &key, flip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        #else
+        host.setValue(flip, forKey: "loomCardFlip")
+        #endif
         return flip
     }
 
@@ -153,7 +161,11 @@ final class LoomCardFlip {
     func finish() {
         guard let host = host else { container.removeFromSuperlayer(); return }
         self.host = nil
+        #if canImport(ObjectiveC)
         objc_setAssociatedObject(host, &LoomCardFlip.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        #else
+        host.setValue(nil, forKey: "loomCardFlip")
+        #endif
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
         let moved = host.frame != CGRect(origin: .zero, size: savedFrame.size)

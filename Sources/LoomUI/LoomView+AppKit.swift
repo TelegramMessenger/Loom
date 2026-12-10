@@ -366,6 +366,25 @@ extension LoomView: NSTextFieldDelegate {
         layer?.addSublayer(content)
     }
 
+    func makeField() -> LoomFieldView {
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.delegate = self
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        return field
+    }
+
+    func postAccessibilityLayoutChange() {
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    func show(_ cursor: LoomCursor) {
+        cursor.nsCursor?.set()
+    }
+
     func sortSubviews(by ranks: [ObjectIdentifier: Int]) {
         var ranks = ranks
         withUnsafeMutablePointer(to: &ranks) { pointer in
@@ -391,4 +410,6 @@ extension LoomView: NSTextFieldDelegate {
 }
 
 typealias LoomFieldView = NSTextField
+public typealias LoomPlatformCursor = NSCursor
+public typealias LoomScrollElasticity = NSScrollView.Elasticity
 #endif

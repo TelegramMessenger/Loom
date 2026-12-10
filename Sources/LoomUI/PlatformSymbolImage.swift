@@ -25,4 +25,17 @@ struct PlatformSymbolImage {
         NSGraphicsContext.restoreGraphicsState()
     }
 }
+#elseif os(Windows)
+import Foundation
+import LoomUICore
+
+struct PlatformSymbolImage {
+    let size: CGSize
+
+    static func symbol(_ name: String, pointSize: CGFloat, weight: String) -> PlatformSymbolImage? { nil }
+
+    static func named(_ name: String) -> PlatformSymbolImage? { nil }
+
+    func draw(in ctx: LoomCGContext, rect: CGRect) {}
+}
 #endif

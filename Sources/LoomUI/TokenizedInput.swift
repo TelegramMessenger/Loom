@@ -1,3 +1,4 @@
+#if !os(Windows)
 import LoomPlatform
 import LoomGeometry
 
@@ -11,23 +12,23 @@ public struct LoomInputToken: Equatable {
     }
 }
 
-public final class LoomTokenizedView: NSView {
+public final class LoomTokenizedView: LoomPlatformView {
     public struct Style {
-        public var background: NSColor
-        public var grayBackground: NSColor
-        public var textColor: NSColor
-        public var grayTextColor: NSColor
-        public var underSelectColor: NSColor
-        public var accentColor: NSColor
-        public var accentSelectColor: NSColor
-        public var redColor: NSColor
+        public var background: LoomColor
+        public var grayBackground: LoomColor
+        public var textColor: LoomColor
+        public var grayTextColor: LoomColor
+        public var underSelectColor: LoomColor
+        public var accentColor: LoomColor
+        public var accentSelectColor: LoomColor
+        public var redColor: LoomColor
         public var clearImage: LoomCGImage
         public var placeholder: String
         public var font: LoomFont
         public var inputFont: LoomFont
         public var imageScale: CGFloat
 
-        public init(background: NSColor, grayBackground: NSColor, textColor: NSColor, grayTextColor: NSColor, underSelectColor: NSColor, accentColor: NSColor, accentSelectColor: NSColor, redColor: NSColor, clearImage: LoomCGImage, placeholder: String, font: LoomFont = .systemFont(ofSize: 14), inputFont: LoomFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
+        public init(background: LoomColor, grayBackground: LoomColor, textColor: LoomColor, grayTextColor: LoomColor, underSelectColor: LoomColor, accentColor: LoomColor, accentSelectColor: LoomColor, redColor: LoomColor, clearImage: LoomCGImage, placeholder: String, font: LoomFont = .systemFont(ofSize: 14), inputFont: LoomFont = .systemFont(ofSize: 13), imageScale: CGFloat = 2) {
             self.background = background
             self.grayBackground = grayBackground
             self.textColor = textColor
@@ -94,7 +95,7 @@ public final class LoomTokenizedView: NSView {
     public var onFocus: ((Bool) -> Void)?
 
     public var query: String { input.string }
-    public var responder: NSResponder? { input }
+    public var responder: LoomResponder? { input }
 
     static let between = CGPoint(x: 5, y: 4)
     static let tokenHeight: CGFloat = 22
@@ -192,7 +193,7 @@ public final class LoomTokenizedView: NSView {
         CGRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
     }
 
-    static func line(_ string: String, font: LoomFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
+    static func line(_ string: String, font: LoomFont, color: LoomColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
         if let color { attributes[.foregroundColor] = color }
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
@@ -214,7 +215,7 @@ public final class LoomTokenizedView: NSView {
         return (lineHeight + spacing, floor(lineHeight - spacing * 2))
     }
 
-    static func lineImage(_ string: String, font: LoomFont, color: NSColor, maxWidth: CGFloat, scale: CGFloat) -> TitleRaster {
+    static func lineImage(_ string: String, font: LoomFont, color: LoomColor, maxWidth: CGFloat, scale: CGFloat) -> TitleRaster {
         let (line, width, fullWidth) = LoomTokenizedView.line(string, font: font, color: color, maxWidth: maxWidth)
         let metrics = lineHeight(font)
         let baseline = metrics.baseline
@@ -268,7 +269,7 @@ public final class LoomTokenizedView: NSView {
             if t.isFailed {
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
                 (style.redColor.usingColorSpace(.sRGB) ?? style.redColor).getRed(&r, green: &g, blue: &b, alpha: &a)
-                return NSColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
+                return LoomColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
             }
             return style.accentSelectColor.cgColor
         }
@@ -357,7 +358,7 @@ public final class LoomTokenizedView: NSView {
             let shrunk = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
             let current = LoomPresented.transform(t)
             t.transform = shrunk
-            let shrink = LoomTokenizedView.basic("transform", from: NSValue(caTransform3D: current), to: NSValue(caTransform3D: shrunk))
+            let shrink = LoomTokenizedView.basic("transform", from: LoomCATransformValue(current), to: LoomCATransformValue(shrunk))
             shrink.timingFunction = LoomCAMediaTimingFunction(name: .easeIn)
             t.add(shrink, forKey: "transform")
         }
@@ -399,7 +400,7 @@ public final class LoomTokenizedView: NSView {
         paintTokens()
         let shaking = tokenLayers.filter { failed.contains($0.token.id) && !$0.removing }
         shaking.forEach(shake)
-        if !shaking.isEmpty { NSSound.beep() }
+        if !shaking.isEmpty { LoomSound.beep() }
     }
 
     public func removeAllFailed(animated: Bool) {
@@ -473,7 +474,7 @@ public final class LoomTokenizedView: NSView {
                 t.clear.add(fadeIn, forKey: "opacity")
                 if springs {
                     let popped = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
-                    t.add(LoomTokenizedView.spring("transform", from: NSValue(caTransform3D: popped), to: NSValue(caTransform3D: CATransform3DIdentity)), forKey: "transform")
+                    t.add(LoomTokenizedView.spring("transform", from: LoomCATransformValue(popped), to: LoomCATransformValue(CATransform3DIdentity)), forKey: "transform")
                 }
             }
             t.fresh = false
@@ -549,7 +550,7 @@ public final class LoomTokenizedView: NSView {
             l.anchorPoint = .zero
             l.cornerRadius = 3
             l.loomContinuousCorners = true
-            l.backgroundColor = NSColor(white: 0, alpha: 0.5).cgColor
+            l.backgroundColor = LoomColor(white: 0, alpha: 0.5).cgColor
             l.edgeAntialiasingMask = []
             l.opacity = 0
             layer?.addSublayer(l)
@@ -596,7 +597,7 @@ public final class LoomTokenizedView: NSView {
 
     var pressed: (token: TokenLayer, onClear: Bool)?
 
-    func hit(_ event: NSEvent) -> (token: TokenLayer, onClear: Bool)? {
+    func hit(_ event: LoomInputEvent) -> (token: TokenLayer, onClear: Bool)? {
         let p = convert(event.locationInWindow, from: nil)
         for t in tokenLayers.reversed() where !t.removing && t.frame.contains(p) {
             let local = CGPoint(x: p.x - t.frame.minX, y: p.y - t.frame.minY)
@@ -605,3 +606,4 @@ public final class LoomTokenizedView: NSView {
         return nil
     }
 }
+#endif

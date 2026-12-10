@@ -6,7 +6,7 @@ final class LoomPressedGlass {
     weak var element: Element?
     weak var layer: LoomCALayer?
     var press: CATransform3D
-    let views = PlatformHashTable<NSView>.weakObjects()
+    let views = PlatformHashTable<LoomPlatformView>.weakObjects()
 
     init(element: Element, layer: LoomCALayer, press: CATransform3D) {
         self.element = element
@@ -19,7 +19,7 @@ extension LoomView {
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
         let id = ObjectIdentifier(glass)
         let entry: LoomPressedGlass?
-        let inside: [NSView]
+        let inside: [LoomPlatformView]
         if let press, let layer = glass.renderObject as? LoomCALayer {
             let pressed: LoomPressedGlass
             if let existing = pressedGlass[id], existing.element === glass {
@@ -84,7 +84,7 @@ extension LoomView {
         return (c, CGPoint(x: m.x - o.x, y: m.y - o.y))
     }
 
-    func followPress(_ view: NSView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
+    func followPress(_ view: LoomPlatformView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
         guard let layer = view.layer else { return }
         var target = CATransform3DIdentity
         if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? view.superview?.layer {
@@ -104,7 +104,7 @@ extension LoomView {
         layer.transform = target
         if let spring, !CATransform3DEqualToTransform(from, target) {
             let curve = LoomCurve(kind: .spring(mass: Double(spring.mass), stiffness: Double(spring.stiffness), damping: Double(spring.damping)), duration: 0, delay: 0)
-            let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: target))
+            let a = curve.animation(keyPath: "transform", from: LoomCATransformValue(from), to: LoomCATransformValue(target))
             a.fillMode = .both
             layer.add(a, forKey: LoomGlassTouch.key)
         }

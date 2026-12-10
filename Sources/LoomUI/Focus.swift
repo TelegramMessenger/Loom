@@ -85,7 +85,7 @@ extension LoomView {
         LoomCATransaction.commit()
     }
 
-    public func routeGameKey(_ event: NSEvent, down: Bool) {
+    public func routeGameKey(_ event: LoomInputEvent, down: Bool) {
         routeGameKey(LoomKeyEvent(event), down: down)
     }
 
@@ -101,7 +101,8 @@ extension LoomView {
         }
     }
 
-    public override func keyUp(with event: NSEvent) {
+    #if !os(Windows)
+    public override func keyUp(with event: LoomInputEvent) {
         if !plugins.isEmpty {
             let key = LoomKeyEvent(event)
             if plugins.contains(where: { $0.routeKeyUp(self, key) }) { return }
@@ -109,9 +110,10 @@ extension LoomView {
         super.keyUp(with: event)
     }
 
-    public override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: LoomInputEvent) {
         if !handleKeyDown(LoomKeyEvent(event)) { super.keyDown(with: event) }
     }
+    #endif
 
     func keyDown(_ event: LoomKeyEvent) {
         if handleKeyDown(event) { return }

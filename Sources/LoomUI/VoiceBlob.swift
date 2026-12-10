@@ -438,8 +438,8 @@ final class VoiceBlobLayer: LoomLayer {
         }
         a.initialVelocity = 0
         a.timingFunction = VoiceBlobShape.linear
-        a.fromValue = NSValue(caTransform3D: centered(from))
-        a.toValue = NSValue(caTransform3D: centered(to))
+        a.fromValue = LoomCATransformValue(centered(from))
+        a.toValue = LoomCATransformValue(centered(to))
         a.isRemovedOnCompletion = bounce
         a.fillMode = .forwards
         a.speed = Float(a.duration / 0.6)

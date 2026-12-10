@@ -1,3 +1,4 @@
+import LoomPlatform
 import LoomGeometry
 import LoomUICore
 #if canImport(AppKit)
@@ -12,9 +13,7 @@ public struct LoomScrollEvent {
     public var momentumPhase: LoomInputPhase
     public var modifiers: LoomModifierFlags
     public var timestamp: TimeInterval
-    #if canImport(AppKit)
-    public var nativeEvent: NSEvent?
-    #endif
+    public var nativeEvent: LoomInputEvent?
     var storedUnaccelerated: Unaccelerated?
 
     public init(
@@ -85,17 +84,7 @@ public struct LoomScrollEvent {
         LoomPaging.Input(phase: phase, momentumPhase: momentumPhase, deltaX: deltaX, deltaY: deltaY, timestamp: timestamp)
     }
 
-    var platformEvent: PlatformScrollEvent? {
-        #if canImport(AppKit)
-        nativeEvent
-        #else
-        self
-        #endif
-    }
+    var platformEvent: PlatformScrollEvent? { nativeEvent }
 }
 
-#if canImport(AppKit)
-public typealias PlatformScrollEvent = NSEvent
-#else
-public typealias PlatformScrollEvent = LoomScrollEvent
-#endif
+public typealias PlatformScrollEvent = LoomInputEvent

@@ -1,5 +1,8 @@
+#if !os(Windows)
 import LoomPlatform
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import LoomCore
 
 public struct LoomHSV: Equatable {
@@ -61,7 +64,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     private let changed: (Value) -> Void
     private var applied: UInt32?
 
-    var view: NSView { picker }
+    var view: LoomPlatformView { picker }
 
     init(_ element: Element, changed: @escaping (Value) -> Void) {
         self.changed = changed
@@ -77,7 +80,7 @@ final class LoomColorPickerControl: LoomNativeControl {
     }
 }
 
-public final class LoomColorPickerView: NSView {
+public final class LoomColorPickerView: LoomPlatformView {
     enum Part { case color, brightness }
 
     static let inset: CGFloat = 42
@@ -150,7 +153,7 @@ public final class LoomColorPickerView: NSView {
             for l in [plane, bar, knob, pointer] where l.contentsScale != key.scale { l.contentsScale = key.scale }
             pointer.contents = LoomColorPickerView.pointerImage(scale: key.scale, space: LoomColorPickerView.deviceSpace)
         }
-        layer?.backgroundColor = NSColor(white: hsv.brightness, alpha: 1).cgColor
+        layer?.backgroundColor = LoomColor(white: hsv.brightness, alpha: 1).cgColor
         if dirty.contains(.plane) { drawPlane(key) }
         if dirty.contains(.bar) { drawBar(key) }
         if dirty.contains(.knob) { drawKnob(key) }
@@ -200,8 +203,8 @@ public final class LoomColorPickerView: NSView {
             ctx.addPath(inner)
             ctx.clip()
             let color = LoomHSV(hue: hsv.hue, saturation: hsv.saturation, brightness: 1).cgColor
-            var locations: [CGFloat] = [0, 1]
-            if let gradient = LoomCGGradient(colorsSpace: LoomColorPickerView.deviceSpace, colors: [color, LoomColor.black.cgColor] as CFArray, locations: &locations) {
+            let locations: [CGFloat] = [0, 1]
+            if let gradient = LoomCGGradientMake(LoomColorPickerView.deviceSpace, [color, LoomColor.black.cgColor], locations) {
                 ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.width, y: 0), options: [])
             }
         }
@@ -276,12 +279,12 @@ public final class LoomColorPickerView: NSView {
 
     static func drawGradient(_ ctx: LoomCGContext, _ size: CGSize) {
         let colors = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000].map { rgb($0, 1) }
-        var locations: [CGFloat] = [0.0, 0.16667, 0.33333, 0.5, 0.66667, 0.83334, 1.0]
-        if let gradient = LoomCGGradient(colorsSpace: deviceSpace, colors: colors as CFArray, locations: &locations) {
+        let locations: [CGFloat] = [0.0, 0.16667, 0.33333, 0.5, 0.66667, 0.83334, 1.0]
+        if let gradient = LoomCGGradientMake(deviceSpace, colors, locations) {
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: 0), options: [])
         }
-        var overlayLocations: [CGFloat] = [0, 1]
-        if let overlay = LoomCGGradient(colorsSpace: deviceSpace, colors: [rgb(0xffffff, 0), rgb(0xffffff, 1)] as CFArray, locations: &overlayLocations) {
+        let overlayLocations: [CGFloat] = [0, 1]
+        if let overlay = LoomCGGradientMake(deviceSpace, [rgb(0xffffff, 0), rgb(0xffffff, 1)], overlayLocations) {
             ctx.drawLinearGradient(overlay, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
         }
     }
@@ -393,3 +396,4 @@ final class PlaneBitmap {
         return ok ? ctx.makeImage() : nil
     }
 }
+#endif

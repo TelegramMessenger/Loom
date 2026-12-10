@@ -1,7 +1,5 @@
+import LoomPlatform
 import LoomUICore
-#if canImport(AppKit)
-import AppKit
-#endif
 
 public enum LoomKey: String, Sendable {
     case left, right, down, up
@@ -15,9 +13,7 @@ public struct LoomKeyEvent {
     public var keyCode: UInt16
     public var modifiers: LoomModifierFlags
     public var isRepeat: Bool
-    #if canImport(AppKit)
-    public var nativeEvent: NSEvent?
-    #endif
+    public var nativeEvent: LoomInputEvent?
 
     public init(key: LoomKey?, charactersIgnoringModifiers: String, keyCode: UInt16, modifiers: LoomModifierFlags = [], isRepeat: Bool = false) {
         self.key = key

@@ -1,5 +1,7 @@
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -449,8 +451,8 @@ final class TextMorph {
     private static func transform(_ l: LoomCALayer, from: CATransform3D, to: CATransform3D, duration d: Double, delay: Double = 0) {
         l.transform = to
         let t = LoomCABasicAnimation(keyPath: "transform")
-        t.fromValue = NSValue(caTransform3D: from)
-        t.toValue = NSValue(caTransform3D: to)
+        t.fromValue = LoomCATransformValue(from)
+        t.toValue = LoomCATransformValue(to)
         t.duration = d
         t.timingFunction = timing
         l.add(delayed(t, delay), forKey: "morph.transform")
@@ -476,7 +478,7 @@ final class TextMorph {
             partner[i] = j
             taken[j] = true
         }
-        let sameInk = CFEqual(old.color, new.color)
+        let sameInk = old.color == new.color
         let duration = min(0.6, max(0.15, curve?.duration ?? TextMorph.duration))
         let fades = max(duration, TextMorph.duration)
         let fadeOut = fades * 0.35
@@ -630,7 +632,7 @@ final class TextMorph {
     static func windowed(from old: Side, to new: Side, window: TextMorphDiff.Window, shift: CGPoint, scale rawScale: CGFloat, space: LoomCGColorSpace, curve: LoomCurve?) -> TextMorph? {
         guard LoomGlyphAtlas.supports(old.box), LoomGlyphAtlas.supports(new.box),
               !old.box.truncated, !new.box.truncated,
-              CFEqual(old.color, new.color),
+              old.color == new.color,
               old.box.key.font == new.box.key.font,
               old.box.origins.count >= old.box.lines.count,
               new.box.origins.count >= new.box.lines.count,
@@ -1052,7 +1054,7 @@ final class TextMorph {
 
         var prefixLines = 0
         var suffixLines = 0
-        if let window, !old.box.truncated, !new.box.truncated, CFEqual(old.color, new.color), old.box.key.font == new.box.key.font,
+        if let window, !old.box.truncated, !new.box.truncated, old.color == new.color, old.box.key.font == new.box.key.font,
            old.box.origins.count >= old.box.lines.count, new.box.origins.count >= new.box.lines.count {
             let rangesA = old.box.textLines.map(\.range)
             let rangesB = new.box.textLines.map(\.range)

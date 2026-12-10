@@ -381,9 +381,11 @@ final class TextRasterizer {
         guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
         let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
         guard pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, pw * ph <= LoomRuntimeLimits.bitmapPixels else { return nil }
+        #if canImport(CoreText)
         if size == PickerEmojiRaster.size, let image = PickerEmojiRaster.raster(box, color: color, scale: scale, inset: inset, width: pw, height: ph, space: space) {
             return image
         }
+        #endif
         guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph) else {
             return draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
         }
@@ -1354,7 +1356,7 @@ final class ImageLayer: LoomLayer {
     private var deliveredNow = false
     private var sourceResizes: Bool?
     private(set) var released = false
-    private var releasedThumbnail: CGImage?
+    private var releasedThumbnail: LoomCGImage?
     private var fadesFromThumbnail = false
 
     var isSourceBacked: Bool { sourceKey != nil }
@@ -1392,14 +1394,12 @@ final class ImageLayer: LoomLayer {
         fadesFromThumbnail = false
     }
 
-    var releasableImage: CGImage? {
-        guard isSourceBacked, !released, source != nil, let shown = contents else { return nil }
-        let object = shown as AnyObject
-        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
-        return (object as! CGImage)
+    var releasableImage: LoomCGImage? {
+        guard isSourceBacked, !released, source != nil else { return nil }
+        return LoomCGImageValue(contents)
     }
 
-    func releaseContents(showing image: CGImage, thumbnail: CGImage?) -> Bool {
+    func releaseContents(showing image: LoomCGImage, thumbnail: LoomCGImage?) -> Bool {
         guard isSourceBacked, !released, let shown = contents, (shown as AnyObject) === image else { return false }
         endRequest()
         removeAnimation(forKey: "contents")
@@ -2428,9 +2428,9 @@ final class ScrollLayer: LoomLayer {
     var bendsBottom = false {
         didSet {
             guard bendsBottom != oldValue else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
+            LoomCATransaction.begin()
+            LoomCATransaction.setDisableActions(true)
+            defer { LoomCATransaction.commit() }
             if bendsBottom, let bend = LoomScrollBend() {
                 self.bend = bend
                 insertSublayer(bend.clip, below: indicator)
@@ -2444,7 +2444,7 @@ final class ScrollLayer: LoomLayer {
         }
     }
 
-    static func holding(_ content: CALayer) -> ScrollLayer? {
+    static func holding(_ content: LoomCALayer) -> ScrollLayer? {
         let parent = content.superlayer
         let scroll = parent as? ScrollLayer ?? parent?.superlayer?.superlayer as? ScrollLayer
         return scroll?.content === content ? scroll : nil

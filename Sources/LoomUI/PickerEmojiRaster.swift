@@ -1,5 +1,8 @@
+#if canImport(CoreText)
 import LoomPlatform
+#if canImport(CoreText)
 import CoreText
+#endif
 import LoomCore
 import LoomGeometry
 
@@ -35,7 +38,7 @@ enum PickerEmojiRaster {
         let run = unsafeBitCast(CFArrayGetValueAtIndex(runs, 0), to: CTRun.self)
         let count = CTRunGetGlyphCount(run)
         guard (1 ... 2).contains(count), CTRunGetTextMatrix(run).isIdentity,
-              let font = font(of: run), CFEqual(font, verifiedFont) else { return nil }
+              let font = font(of: run), font == verifiedFont else { return nil }
         return withUnsafeTemporaryAllocation(of: LoomCGGlyph.self, capacity: count) { glyphs in
             withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: count) { positions in
                 let range = CFRange(location: 0, length: count)
@@ -60,3 +63,4 @@ enum PickerEmojiRaster {
         }
     }
 }
+#endif

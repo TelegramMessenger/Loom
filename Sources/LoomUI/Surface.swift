@@ -100,12 +100,16 @@ enum LoomSurfaceValues {
 
     static let blendModes: Set<String> = ["multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "sourceAtop", "sourceIn", "sourceOut", "sourceOver", "linearBurn", "linearDodge", "subtract", "divide"]
 
+    #if canImport(CoreImage)
     static func blendFilter(_ name: String) -> CIFilter? {
         guard blendModes.contains(name) else { return nil }
         let base = name.prefix(1).uppercased() + name.dropFirst()
         if name.hasPrefix("source") { return CIFilter(name: "CI\(base)Compositing") }
         return CIFilter(name: "CI\(base)BlendMode")
     }
+    #else
+    static func blendFilter(_ name: String) -> Any? { nil }
+    #endif
 
     static func lineCap(_ s: String) -> LoomCAShapeLayerLineCap {
         switch s {
@@ -125,7 +129,11 @@ enum LoomSurfaceValues {
 
     static func elementCount(_ path: LoomCGPath?) -> Int {
         var n = 0
+        #if canImport(CoreGraphics)
         path?.applyWithBlock { _ in n += 1 }
+        #else
+        n = path?.elements.count ?? 0
+        #endif
         return n
     }
 }
@@ -163,10 +171,12 @@ extension Renderer {
         }
         var filters: [Any] = []
         let blur = min(limits.blur, LoomSurfaceValues.number(s.backdrop, "blur", "value", default: s.backdrop.asDouble.map { CGFloat($0) } ?? 20))
+        #if canImport(CoreImage)
         if blur > 0, let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]) { filters.append(f) }
         let saturation = LoomSurfaceValues.number(s.backdrop, "saturation", default: 1)
         let brightness = LoomSurfaceValues.number(s.backdrop, "brightness", default: 0)
         if saturation != 1 || brightness != 0, let f = CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness]) { filters.append(f) }
+        #endif
         l.backgroundFilters = filters
         l.masksToBounds = true
     }
@@ -317,7 +327,7 @@ extension Renderer {
         }
         emitter.birthRate = 0
         if effectBudget != nil, !emitterGate.take(hostView?.userActions ?? 0) { return }
-        let a = CABasicAnimation(keyPath: "birthRate")
+        let a = LoomCABasicAnimation(keyPath: "birthRate")
         a.fromValue = 1
         a.toValue = 1
         a.duration = max(0.02, seconds)

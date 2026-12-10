@@ -1,7 +1,11 @@
 import LoomPlatform
 import LoomCore
 
-public final class LoomPresentationHost: NSView {
+public final class LoomPresentationHost: LoomPlatformView {
+    #if os(Windows)
+    public override func hitTest(_ point: CGPoint) -> LoomPlatformView? { nil }
+    #endif
+
     let foreground = LoomCALayer()
 
     public override init(frame: CGRect) {

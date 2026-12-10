@@ -34,7 +34,7 @@ extension SegmentsLayer {
     }
 }
 
-final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
+final class LoomSegmentAccessibilityItem: LoomPlatformAccessibilityElement {
     let id: String
     weak var view: LoomView?
     weak var element: Element?
