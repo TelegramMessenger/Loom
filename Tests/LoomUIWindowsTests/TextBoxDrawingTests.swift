@@ -159,4 +159,74 @@ final class TextBoxDrawingTests: PixelTestCase {
         XCTAssertGreaterThan(count(image, 10...46, 38...42, isRed), 10)
         XCTAssertEqual(image.row(44, "B"), 10...46)
     }
+
+    private func highlighted(badge: Bool = false) -> TextBox {
+        let box = box([LoomTextRun(text: "HHH HHH", style: style(.context))], breaks: [7], origins: [CGPoint(x: 10, y: 50)])
+        box.backgrounds = [(NSRange(location: 4, length: 3), green, 15, 5, badge, false, 4)]
+        return box
+    }
+
+    func testAHighlightIsARoundedRectUnderItsRunsGlyphsPaddedBeforeIt() throws {
+        let box = highlighted()
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(image.row(51, "G"), 54...93)
+        XCTAssertEqual(image.column(57, "G"), 34...55)
+        XCTAssertNotEqual(image.name(54, 34), "G")
+        XCTAssertGreaterThan(count(image, 58...94, 38...49, isRed), 30)
+        XCTAssertEqual(count(image, 0...53, 0...199, isGreen), 0)
+    }
+
+    func testABadgeIsAPillTheHeightOfItsLine() throws {
+        let box = highlighted(badge: true)
+        let m = box.lines[0].metrics
+        let height = m.ascent + m.descent + m.leading + TextBox.badgeGrow
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(image.row(45, "G")?.lowerBound, 58)
+        let right = try XCTUnwrap(image.row(45, "G")?.upperBound)
+        XCTAssertEqual(CGFloat(right), 94 + TextBox.badgeTrail - 1, accuracy: 1)
+        let column = try XCTUnwrap(image.column(77, "G"))
+        XCTAssertEqual(CGFloat(column.lowerBound), 45 - height / 2, accuracy: 1)
+        XCTAssertEqual(CGFloat(column.upperBound), 45 + height / 2 - 1, accuracy: 1)
+        XCTAssertNotEqual(image.name(60, column.lowerBound + 1), "G")
+    }
+
+    func testAdjacentBlocksOfOneColourDrawAsOneShape() throws {
+        let box = box([LoomTextRun(text: "HHH HHH", style: style(.context))], breaks: [4, 7], origins: [CGPoint(x: 10, y: 50), CGPoint(x: 10, y: 74)])
+        box.backgrounds = [(NSRange(location: 0, length: 4), green, 15, 5, false, true, 4), (NSRange(location: 4, length: 3), green, 15, 5, false, true, 4)]
+        let image = try drawn { box.draw(in: $0, color: self.red) }
+        XCTAssertEqual(image.name(6, 58), "G")
+        XCTAssertEqual(image.row(58, "G"), 5...50)
+        XCTAssertNotEqual(image.name(5, 34), "G")
+        XCTAssertNotEqual(image.name(5, 82), "G")
+        XCTAssertGreaterThan(count(image, 10...46, 38...49, isRed), 30)
+        XCTAssertGreaterThan(count(image, 10...46, 62...73, isRed), 30)
+    }
+
+    private func blockAlpha(_ lines: [CGRect]) throws -> (Int, Int) -> Int {
+        let image = try drawn(on: white) { ctx in
+            ctx.translateBy(x: 10, y: 10)
+            TextBox.fillBlock(LoomTextGeometry.blockShape(lines), color: LoomCoreColor(gray: 0, alpha: 0.5), in: ctx)
+        }
+        return { x, y in 255 - image.red(x + 10, y + 10) }
+    }
+
+    func testABlockIsOneTranslucentShapeWithRoundedOuterAndConcaveInnerCorners() throws {
+        let alpha = try blockAlpha([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 180, height: 15)])
+        XCTAssertEqual(alpha(50, 2), 128, accuracy: 2)
+        XCTAssertEqual(alpha(50, 15), 128, accuracy: 2)
+        XCTAssertEqual(alpha(150, 25), 128, accuracy: 2)
+        XCTAssertEqual(alpha(-5, -3), 0)
+        XCTAssertEqual(alpha(184, 32), 0)
+        XCTAssertEqual(alpha(106, 12), 128, accuracy: 2)
+        XCTAssertEqual(alpha(109, 9), 0)
+        XCTAssertEqual(alpha(150, 5), 0)
+        XCTAssertEqual(alpha(-7, 11), 0)
+    }
+
+    func testABlockOfOneLineIsAPill() throws {
+        let alpha = try blockAlpha([CGRect(x: 0, y: 0, width: 100, height: 15)])
+        XCTAssertEqual(alpha(50, 7), 128, accuracy: 2)
+        XCTAssertEqual(alpha(-4, -2), 0)
+        XCTAssertEqual(alpha(-4, 7), 128, accuracy: 30)
+    }
 }

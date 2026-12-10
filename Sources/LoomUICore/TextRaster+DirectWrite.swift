@@ -5,6 +5,7 @@ import LoomGeometry
 extension TextBox {
     package func draw(in ctx: LoomGraphicsContext, color: LoomCGColor, spoiler: SpoilerMode = .hidden) {
         if !quotes.isEmpty { drawQuotes(in: ctx) }
+        if !backgrounds.isEmpty { drawBackgrounds(in: ctx) }
         ctx.saveGState()
         if !spoilers.isEmpty, spoiler != .shown {
             let rects = spoilerRects()
