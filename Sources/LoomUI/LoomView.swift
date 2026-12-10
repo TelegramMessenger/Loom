@@ -546,7 +546,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     private func applyTheme(_ next: LoomTheme, force: Bool = false) {
         let old = appliedTheme
-        if !force {
+        let resizedImages = textSystem.themedImagesResized(under: next)
+        if !force, resizedImages.isEmpty {
             let sameWallpaper = next.wallpaper == old.wallpaper && next.wallpaperPhase == old.wallpaperPhase && (!renderer.readsThemeWallpaper || (next.wallpaperProvider == nil && old.wallpaperProvider == nil))
             if next.samePalette(old), next.hostTextContentFilter?.id == old.hostTextContentFilter?.id, sameWallpaper, renderer.screenWallpapers.count == 0 {
                 themeStats.skipped += 1
@@ -557,8 +558,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         defer {
             if preservesTextSelectionOnThemeChange { refreshSelectionColor() }
         }
+        for element in resizedImages { element.invalidateLayout() }
         if !force, next.sameFonts(old), next.imageScale == old.imageScale {
-            recolor()
+            recolor(relayout: !resizedImages.isEmpty)
             return
         }
         themeStats.full += 1
@@ -586,7 +588,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         applyTheme(next, force: true)
     }
 
-    private func recolor() {
+    private func recolor(relayout: Bool = false) {
         themeStats.recolored += 1
         textSystem.theme = appliedTheme
         renderer.theme = appliedTheme
@@ -606,7 +608,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         themeStats.boundLayers += result.layers
         themeStats.boundProperties += result.properties
         themeStats.reshaped += result.reshaped
-        if result.reshaped > 0 { update(force: true) }
+        if result.reshaped > 0 || relayout { update(force: true) }
     }
 
     private func recolorNatives() {

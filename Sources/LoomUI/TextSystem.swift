@@ -1002,6 +1002,12 @@ public final class TextSystem: TextMeasurer {
         let name: String
         let scale: CGFloat
     }
+    private struct MeasuredThemedImage {
+        weak var element: Element?
+        let size: CGSize
+    }
+    private var measuredThemedImages: [ObjectIdentifier: MeasuredThemedImage] = [:]
+    private var themedImagePruneThreshold = 256
     private var current: LoomTheme
     private var paletteKey: Int?
     private var imageSizes: [ImageSizeKey: CGSize] = [:]
@@ -2432,17 +2438,56 @@ public final class TextSystem: TextMeasurer {
                     lock.unlock()
                     return resolved
                 }
-            } else if let img = theme.images?(s.image) {
-                let check = s.checkmark
-                if !check.isEmpty, let mark = theme.images?(check) {
-                    return CGSize(width: CGFloat(max(img.width, mark.width)) / imageScale, height: CGFloat(max(img.height, mark.height)) / imageScale)
-                }
-                return CGSize(width: CGFloat(img.width) / imageScale, height: CGFloat(img.height) / imageScale)
+            } else if let size = TextSystem.themedImageSize(image: s.image, checkmark: s.checkmark, theme: theme, scale: scale) {
+                noteThemedImage(element, size: size)
+                return size
             }
         }
         let w = s.width.flatMap { $0.isFinite ? $0 : nil }
         let h = s.height.flatMap { $0.isFinite ? $0 : nil }
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
+    }
+
+    static func themedImageSize(image: String, checkmark: String, theme: LoomTheme, scale: CGFloat) -> CGSize? {
+        guard let img = theme.images?(image) else { return nil }
+        let imageScale = theme.resolvedImageScale(fallback: scale)
+        if !checkmark.isEmpty, let mark = theme.images?(checkmark) {
+            return CGSize(width: CGFloat(max(img.width, mark.width)) / imageScale, height: CGFloat(max(img.height, mark.height)) / imageScale)
+        }
+        return CGSize(width: CGFloat(img.width) / imageScale, height: CGFloat(img.height) / imageScale)
+    }
+
+    private func noteThemedImage(_ element: Element, size: CGSize) {
+        lock.lock()
+        defer { lock.unlock() }
+        measuredThemedImages[ObjectIdentifier(element)] = MeasuredThemedImage(element: element, size: size)
+        guard measuredThemedImages.count >= themedImagePruneThreshold else { return }
+        measuredThemedImages = measuredThemedImages.filter { $0.value.element != nil }
+        themedImagePruneThreshold = max(256, measuredThemedImages.count * 2)
+    }
+
+    func themedImagesResized(under next: LoomTheme) -> [Element] {
+        lock.lock()
+        let measured = measuredThemedImages
+        lock.unlock()
+        guard !measured.isEmpty else { return [] }
+        var sizes: [String: CGSize?] = [:]
+        var resized: [Element] = []
+        for entry in measured.values {
+            guard let element = entry.element else { continue }
+            let s = element.style
+            guard s.width == nil, s.height == nil, !s.image.isEmpty, images?.handles(s.image) != true else { continue }
+            let key = s.checkmark.isEmpty ? s.image : s.image + "\n" + s.checkmark
+            let size: CGSize?
+            if let known = sizes[key] {
+                size = known
+            } else {
+                size = TextSystem.themedImageSize(image: s.image, checkmark: s.checkmark, theme: next, scale: scale)
+                sizes[key] = size
+            }
+            if size != entry.size { resized.append(element) }
+        }
+        return resized
     }
 }
 

@@ -56,4 +56,67 @@ final class ThemeImageScaleTests: XCTestCase {
         XCTAssertEqual((shown as! CGImage).width, 24)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
+
+    private func probeView(_ theme: LoomTheme) throws -> (LoomView, Element) {
+        let source = """
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Text("Pinned chat")
+                Image("icon.archiveScaleProbe").id("icon")
+            }
+        }
+        """
+        let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
+        let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        view.wantsLayer = true
+        view.setDeveloperRasterScale(2)
+        view.updateNow()
+        return (view, try XCTUnwrap(view.element(id: "icon")))
+    }
+
+    func testIconMeasuredWithAStaleScaleShrinksBackWhenTheScreenThemeArrives() throws {
+        let retina = icon(pixels: 48)
+        let (view, element) = try probeView(theme(scale: 1, image: retina))
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 48, height: 48))
+
+        view.theme = theme(scale: 2, image: retina)
+        view.updateNow()
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+    }
+
+    func testIconMeasuredFromAStaleBitmapGrowsBackWhenAThemeWithTheSamePaletteArrives() throws {
+        let (view, element) = try probeView(theme(scale: 2, image: icon(pixels: 24)))
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 12, height: 12))
+
+        view.theme = theme(scale: 2, image: icon(pixels: 48))
+        view.updateNow()
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+    }
+
+    func testReappliedThemeWhoseProviderNowBakesAtTheRightScaleRemeasuresTheIcon() throws {
+        var baked = icon(pixels: 24)
+        var drifting = LoomTheme.light
+        drifting.images = { $0 == "icon.archiveScaleProbe" ? baked : nil }
+        drifting.imageScale = 2
+        let (view, element) = try probeView(drifting)
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 12, height: 12))
+
+        baked = icon(pixels: 48)
+        view.theme = drifting
+        view.updateNow()
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+    }
+
+    func testPaletteSwitchWithUnchangedIconSizesDoesNotRemeasure() throws {
+        let retina = icon(pixels: 48)
+        let (view, element) = try probeView(theme(scale: 2, image: retina))
+        let measures = view.layoutMeasures
+        var dark = LoomTheme.dark
+        dark.images = { $0 == "icon.archiveScaleProbe" ? retina : nil }
+        dark.imageScale = 2
+        view.theme = dark
+        view.updateNow()
+        XCTAssertEqual(view.layoutMeasures, measures)
+        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+    }
 }
