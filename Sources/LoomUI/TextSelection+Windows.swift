@@ -54,7 +54,7 @@ extension LoomView {
     func textCursor(at p: CGPoint) -> LoomCursor? {
         if spoiler(at: p) != nil { return .pointingHand }
         if link(at: p) != nil { return .pointingHand }
-        if lazyField(at: p) != nil { return .iBeam }
+        if lazyField(at: p) != nil || textField(at: p) != nil { return .iBeam }
         guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return nil }
         let local = textPoint(e, box, root: p)
         guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }

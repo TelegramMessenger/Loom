@@ -1919,7 +1919,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 if field.placeholderAttributedString != placeholder { field.placeholderAttributedString = placeholder }
                 field.font = font
                 field.textColor = LoomColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
-                if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
+                if e.style.secretField.isEmpty { field.adopt(e.style.text) }
+                #if os(Windows)
+                field.isSecure = e.style.secure || !e.style.secretField.isEmpty
+                #endif
             }
             let r: CGRect
             if multiline {
@@ -1929,6 +1932,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
                 r = CGRect(x: rect.minX + 8, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 16), height: h)
             }
             if field.frame != r { field.frame = r }
+            #if os(Windows)
+            field.slot = rect
+            #endif
         }
         for (id, f) in fields where !live.contains(id) {
             f.removeFromSuperview()

@@ -410,6 +410,13 @@ extension LoomView: NSTextFieldDelegate {
 }
 
 typealias LoomFieldView = NSTextField
+
+extension NSTextField {
+    func adopt(_ text: String) {
+        if stringValue != text, currentEditor() == nil { stringValue = text }
+    }
+}
+
 public typealias LoomPlatformCursor = NSCursor
 public typealias LoomScrollElasticity = NSScrollView.Elasticity
 #endif

@@ -32,6 +32,12 @@ enum LoomKeyMap {
 
     static func characters(of code: UInt16) -> String? { named[code] }
 
+    static func latin(_ virtualKey: UInt32, _ plain: String, _ modifiers: LoomInputEvent.ModifierFlags) -> String {
+        guard modifiers.contains(.command), (0x41...0x5A).contains(virtualKey), plain.unicodeScalars.first?.isASCII != true,
+              let letter = Unicode.Scalar(virtualKey + 32) else { return plain }
+        return String(letter)
+    }
+
     static func flags(of code: UInt16) -> LoomInputEvent.ModifierFlags {
         switch code {
         case 0x7B...0x7E: return [.numericPad, .function]

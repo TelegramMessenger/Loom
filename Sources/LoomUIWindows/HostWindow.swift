@@ -224,7 +224,7 @@ open class LoomHostWindow: LoomWindow {
         event.modifierFlags.formUnion(LoomKeyMap.flags(of: code))
         let named = LoomKeyMap.characters(of: code)
         event.characters = named ?? characters
-        event.charactersIgnoringModifiers = named ?? plain
+        event.charactersIgnoringModifiers = named ?? LoomKeyMap.latin(input.virtualKey, plain, event.modifierFlags)
         event.isARepeat = input.repeat
         sendEvent(event)
     }

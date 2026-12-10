@@ -23,7 +23,11 @@ extension LoomView {
         layer?.addSublayer(content)
     }
 
-    func makeField() -> LoomFieldView { LoomFieldView() }
+    func makeField() -> LoomFieldView {
+        let field = LoomFieldView(frame: .zero)
+        field.owner = self
+        return field
+    }
 
     func postAccessibilityLayoutChange() {}
 

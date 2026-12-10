@@ -5,7 +5,11 @@ enum LoomMultilineField {
     static let minimumHeight: CGFloat = 28
     static let horizontalInset: CGFloat = 8
     static let verticalInset: CGFloat = 6
+    #if os(Windows)
+    static let textPadding: CGFloat = 0
+    #else
     static let textPadding: CGFloat = 2
+    #endif
 
     static func applies(_ e: Element) -> Bool {
         e.kind == .textField && e.style.lineLimit >= 2 && !e.style.secure
@@ -26,8 +30,7 @@ enum LoomMultilineField {
         if manager.extraLineFragmentTextContainer != nil { used = max(used, manager.extraLineFragmentRect.maxY) }
         let count = Int((used / max(1, line)).rounded())
         #else
-        let style = LoomTextStyle(font: font)
-        let count = text.components(separatedBy: "\n").reduce(0) { $0 + max(1, Int(ceil(LoomTextLine($1, style: style).width / max(1, width)))) }
+        let count = LoomFieldLayout(text, style: LoomTextStyle(font: font), lineHeight: lineHeight(font), wrapping: max(1, width)).rows.count
         #endif
         return min(max(1, count), max(1, limit))
     }

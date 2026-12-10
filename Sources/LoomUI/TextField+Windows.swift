@@ -3,46 +3,492 @@ import Foundation
 import LoomPlatform
 import LoomCore
 import LoomGeometry
+import LoomUICore
 
 final class LoomFieldView: LoomPlatformView {
-    var stringValue = "" { didSet { if stringValue != oldValue { needsDisplay = true } } }
-    var placeholderAttributedString: NSAttributedString? { didSet { needsDisplay = true } }
-    var font: LoomFont? { didSet { needsDisplay = true } }
-    var textColor: LoomColor? { didSet { needsDisplay = true } }
-    var isEnabled = true
-    var wraps = false
-
-    var intrinsicContentSize: CGSize {
-        let font = font ?? .systemFont(ofSize: 13)
-        return CGSize(width: -1, height: ceil(font.ascent + font.descent))
+    private enum Key {
+        static let left: UInt16 = 0x7B
+        static let right: UInt16 = 0x7C
+        static let up: UInt16 = 0x7E
+        static let down: UInt16 = 0x7D
+        static let home: UInt16 = 0x73
+        static let end: UInt16 = 0x77
+        static let pageUp: UInt16 = 0x74
+        static let pageDown: UInt16 = 0x79
+        static let backspace: UInt16 = 0x33
+        static let delete: UInt16 = 0x75
+        static let insert: UInt16 = 0x72
+        static let enter: UInt16 = 0x24
+        static let keypadEnter: UInt16 = 0x4C
+        static let tab: UInt16 = 0x30
+        static let escape: UInt16 = 0x35
+        static let space: UInt16 = 0x31
     }
+
+    private static let caretWidth: CGFloat = 1
+    private static let blinkingTime: TimeInterval = 5
+
+    weak var owner: LoomView?
+    var slot = CGRect.null
+    private(set) var editor = LoomTextEditor()
+    private(set) var isEditing = false
+    let caret = LoomCALayer()
+    private var cached: LoomFieldLayout?
+    private var scroll = CGPoint.zero
+    private var column: CGFloat?
+    private var pressed: NSRange?
+    private var pressClicks = 1
+    private var blinks = 0
+    private var observers: [NSObjectProtocol] = []
+    private var adopted: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        withoutActions {
+            caret.isHidden = true
+            layer?.addSublayer(caret)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    var stringValue: String {
+        get { editor.text }
+        set {
+            guard newValue != editor.text else { return }
+            editor.setText(newValue)
+            textChanged()
+        }
+    }
+
+    var placeholderAttributedString: NSAttributedString? { didSet { needsDisplay = true } }
+    var font: LoomFont? { didSet { if font != oldValue { textChanged() } } }
+    var textColor: LoomColor? { didSet { if textColor != oldValue { textChanged() } } }
+    var isSecure = false { didSet { if isSecure != oldValue { textChanged() } } }
+
+    var isEnabled = true {
+        didSet { if isEnabled != oldValue { selectionChanged() } }
+    }
+
+    var wraps = false {
+        didSet {
+            guard wraps != oldValue else { return }
+            editor.multiline = wraps
+            textChanged()
+        }
+    }
+
+    func adopt(_ text: String) {
+        guard text != adopted else { return }
+        adopted = text
+        stringValue = text
+    }
+
+    private var face: LoomFont { font ?? .systemFont(ofSize: 13) }
+
+    private var lineHeight: CGFloat { wraps ? LoomMultilineField.lineHeight(face) : ceil(face.ascent + face.descent) }
+
+    var intrinsicContentSize: CGSize { CGSize(width: -1, height: lineHeight) }
 
     func currentEditor() -> LoomResponder? {
         window?.firstResponder === self ? self : nil
     }
 
     @discardableResult
-    func abortEditing() -> Bool { false }
+    func abortEditing() -> Bool {
+        guard currentEditor() != nil else { return false }
+        return window?.makeFirstResponder(nil) ?? false
+    }
+
+    private func withoutActions(_ change: () -> Void) {
+        LoomTransaction.begin()
+        LoomTransaction.setDisableActions(true)
+        change()
+        LoomTransaction.commit()
+    }
+
+    private var ink: LoomCGColor { (textColor ?? .textColor).cgColor }
+
+    private var rows: LoomFieldLayout {
+        if let cached { return cached }
+        let text = isSecure ? String(repeating: "\u{25CF}", count: editor.length) : editor.text
+        let layout = LoomFieldLayout(text, style: LoomTextStyle(font: face, ink: .color(ink)), lineHeight: lineHeight, wrapping: wraps ? bounds.width : nil)
+        cached = layout
+        return layout
+    }
+
+    private var top: CGFloat { wraps ? 0 : (bounds.height - lineHeight) / 2 }
+
+    var caretFrame: CGRect {
+        let spot = rows.caret(at: editor.head)
+        return CGRect(x: spot.minX - scroll.x, y: top + spot.minY - scroll.y, width: Self.caretWidth, height: spot.height)
+    }
+
+    private func offset(at point: CGPoint) -> Int {
+        rows.offset(at: CGPoint(x: point.x + scroll.x, y: point.y - top + scroll.y))
+    }
+
+    private func textChanged() {
+        cached = nil
+        column = nil
+        selectionChanged()
+    }
+
+    private func selectionChanged() {
+        reveal()
+        syncCaret()
+        needsDisplay = true
+    }
+
+    private func reveal() {
+        let rows = rows
+        let size = rows.size, spot = rows.caret(at: editor.head)
+        let width = max(0, bounds.width - Self.caretWidth)
+        if isEditing {
+            scroll.x = min(max(scroll.x, spot.minX - width), spot.minX)
+            scroll.y = min(max(scroll.y, spot.maxY - bounds.height), spot.minY)
+        }
+        scroll.x = wraps ? 0 : min(max(scroll.x, 0), max(0, size.width - width))
+        scroll.y = wraps ? min(max(scroll.y, 0), max(0, size.height - bounds.height)) : 0
+    }
+
+    private var showsCaret: Bool {
+        isEditing && isEnabled && !editor.hasSelection && window?.isKeyWindow == true
+    }
+
+    private func syncCaret() {
+        blinks += 1
+        let shows = showsCaret
+        withoutActions {
+            caret.isHidden = !shows
+            caret.opacity = 1
+            guard shows else { return }
+            var frame = caretFrame
+            frame.origin.x = min(max(frame.origin.x, 0), max(0, bounds.width - frame.width))
+            caret.frame = frame
+            caret.backgroundColor = ink
+        }
+        guard shows, let period = LoomCaretBlink.period else { return }
+        blink(blinks, period, left: Int(Self.blinkingTime / period))
+    }
+
+    private func blink(_ turn: Int, _ period: TimeInterval, left: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + period) { [weak self] in
+            guard let self, self.blinks == turn else { return }
+            self.withoutActions { self.caret.opacity = left > 0 && self.caret.opacity > 0 ? 0 : 1 }
+            if left > 0 { self.blink(turn, period, left: left - 1) }
+        }
+    }
+
+    override func setFrameSize(_ newSize: CGSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed else { return }
+        if wraps { cached = nil }
+        selectionChanged()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        if let window {
+            for name in [LoomWindow.didBecomeKeyNotification, LoomWindow.didResignKeyNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                    self?.syncCaret()
+                })
+            }
+        }
+        syncCaret()
+    }
 
     override func draw(_ dirtyRect: CGRect, in context: LoomCGContext) {
-        let placeholder = stringValue.isEmpty ? placeholderAttributedString : nil
-        let text = placeholder?.string ?? stringValue
-        guard !text.isEmpty, let font else { return }
-        var color = textColor
-        if let placeholder { color = placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? LoomColor }
-        let style = LoomTextStyle(font: font, ink: .color((color ?? .textColor).cgColor))
-        let lines = (wraps ? text.components(separatedBy: "\n") : [text]).map { LoomTextLine($0, style: style) }
-        let lineHeight = ceil(font.ascent + font.descent)
         if layer?.contentsAreFlipped() == true {
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
         }
-        var baseline = (wraps ? bounds.height : (bounds.height + lineHeight) / 2) - ceil(font.ascent)
-        for line in lines {
-            context.textPosition = CGPoint(x: 0, y: baseline)
-            line.draw(in: context)
-            baseline -= lineHeight
+        let ascent = ceil(face.ascent)
+        if editor.text.isEmpty, let placeholder = placeholderAttributedString, placeholder.length > 0 {
+            let color = placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? LoomColor ?? .gray
+            context.textPosition = CGPoint(x: 0, y: bounds.height - top - ascent)
+            LoomTextLine(placeholder.string, style: LoomTextStyle(font: face, ink: .color(color.cgColor))).draw(in: context)
+            return
         }
+        guard !editor.text.isEmpty else { return }
+        let rows = rows
+        if isEditing, editor.hasSelection {
+            context.setFillColor(LoomColor.selectedTextBackgroundColor.cgColor)
+            for rect in rows.rects(for: editor.selection) {
+                context.fill(CGRect(x: rect.minX - scroll.x, y: bounds.height - top - rect.maxY + scroll.y, width: rect.width, height: rect.height))
+            }
+        }
+        for (index, row) in rows.rows.enumerated() {
+            let y = top + CGFloat(index) * lineHeight - scroll.y
+            guard y < bounds.height, y + lineHeight > 0 else { continue }
+            context.textPosition = CGPoint(x: -scroll.x, y: bounds.height - y - ascent)
+            row.line.draw(in: context)
+        }
+    }
+
+    override func hitTest(_ point: CGPoint) -> LoomCoreView? {
+        guard isEnabled, !isHidden, alphaValue > 0 else { return nil }
+        return frame.union(slot).contains(point) ? self : nil
+    }
+
+    override var acceptsFirstResponder: Bool { isEnabled }
+
+    override func becomeFirstResponder() -> Bool {
+        guard isEnabled else { return false }
+        isEditing = true
+        editor.selectAll()
+        owner?.fieldFocusChanged(self)
+        selectionChanged()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isEditing = false
+        pressed = nil
+        editor.move(to: editor.head, extending: false)
+        owner?.fieldFocusChanged(self)
+        selectionChanged()
+        return true
+    }
+
+    private func range(at offset: Int, clicks: Int) -> NSRange {
+        switch (clicks - 1) % 3 {
+        case 0: return NSRange(location: offset, length: 0)
+        case 1 where !isSecure: return editor.word(at: offset)
+        default: return wraps && !isSecure ? editor.paragraph(at: offset) : NSRange(location: 0, length: editor.length)
+        }
+    }
+
+    override func mouseDown(with event: LoomInputEvent) {
+        let offset = offset(at: convert(event.locationInWindow, from: nil))
+        pressClicks = max(1, event.clickCount)
+        if event.modifierFlags.contains(.shift), pressClicks == 1 {
+            pressed = NSRange(location: editor.anchor, length: 0)
+            editor.move(to: offset, extending: true)
+        } else {
+            let range = range(at: offset, clicks: pressClicks)
+            pressed = range
+            editor.select(from: range.location, to: NSMaxRange(range))
+        }
+        column = nil
+        selectionChanged()
+    }
+
+    override func mouseDragged(with event: LoomInputEvent) {
+        guard let pressed else { return }
+        let range = range(at: offset(at: convert(event.locationInWindow, from: nil)), clicks: pressClicks)
+        if range.location < pressed.location {
+            editor.select(from: NSMaxRange(pressed), to: range.location)
+        } else {
+            editor.select(from: pressed.location, to: max(NSMaxRange(range), NSMaxRange(pressed)))
+        }
+        column = nil
+        selectionChanged()
+    }
+
+    override func mouseUp(with event: LoomInputEvent) {
+        pressed = nil
+    }
+
+    override func keyDown(with event: LoomInputEvent) {
+        if !isEnabled || !take(event) { super.keyDown(with: event) }
+    }
+
+    private func take(_ event: LoomInputEvent) -> Bool {
+        let shift = event.modifierFlags.contains(.shift), option = event.modifierFlags.contains(.option)
+        let command = event.modifierFlags.contains(.command)
+        let step: LoomTextEditor.Step = command ? .word : .character
+        switch event.keyCode {
+        case Key.left where !option, Key.right where !option:
+            let forward = event.keyCode == Key.right
+            if isSecure, command {
+                move(to: forward ? editor.length : 0, extending: shift)
+            } else {
+                editor.move(forward: forward, step, extending: shift)
+                column = nil
+                selectionChanged()
+            }
+        case Key.home, Key.end:
+            let end = event.keyCode == Key.end
+            let row = rows.rows[rows.row(of: editor.head)]
+            move(to: command ? (end ? editor.length : 0) : (end ? row.lastCaret : row.start), extending: shift)
+        case Key.up where !command && !option, Key.down where !command && !option:
+            let down = event.keyCode == Key.down
+            if owner?.field(self, takes: down ? "down" : "up", event) == true { return true }
+            if wraps {
+                moveRows(down ? 1 : -1, extending: shift)
+            } else {
+                move(to: down ? editor.next(editor.head, .character) : editor.previous(editor.head, .character), extending: shift)
+            }
+        case Key.pageUp, Key.pageDown:
+            let down = event.keyCode == Key.pageDown
+            if owner?.field(self, takes: down ? "pageDown" : "pageUp", event) == true { return true }
+            guard wraps else { return false }
+            moveRows((down ? 1 : -1) * max(1, Int(bounds.height / lineHeight)), extending: shift)
+        case Key.backspace where option:
+            undo()
+        case Key.backspace:
+            delete(forward: false, step)
+        case Key.delete where shift:
+            cutSelection()
+        case Key.delete:
+            delete(forward: true, step)
+        case Key.insert where command:
+            copySelection()
+        case Key.insert where shift:
+            paste()
+        case Key.enter, Key.keypadEnter:
+            if wraps, shift || option {
+                insert("\n")
+            } else {
+                owner?.fieldSubmitted(self, event)
+            }
+        case Key.tab:
+            if owner?.field(self, takes: "tab", event) == true { return true }
+            owner?.fieldFocusChanged(self)
+            return false
+        case Key.escape:
+            return owner?.field(self, takes: "escape", event) == true
+        default:
+            if command, !option, shortcut(event, shift: shift) { return true }
+            if command, let name = LoomView.shortcutKeyName(event) { return owner?.field(self, takes: name, event) == true }
+            let typed = (event.characters ?? "").unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) }
+            guard !command, !option, !event.modifierFlags.contains(.control), !typed.isEmpty else { return event.keyCode == Key.space }
+            insert(String(String.UnicodeScalarView(typed)))
+        }
+        return true
+    }
+
+    private func shortcut(_ event: LoomInputEvent, shift: Bool) -> Bool {
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "a":
+            editor.selectAll()
+            selectionChanged()
+        case "c": copySelection()
+        case "x": cutSelection()
+        case "v": paste()
+        case "z": if shift { redo() } else { undo() }
+        case "y": redo()
+        default: return false
+        }
+        return true
+    }
+
+    private func move(to offset: Int, extending: Bool) {
+        editor.move(to: offset, extending: extending)
+        column = nil
+        selectionChanged()
+    }
+
+    private func moveRows(_ count: Int, extending: Bool) {
+        let rows = rows
+        let row = rows.row(of: editor.head)
+        let x = column ?? rows.caret(at: editor.head).minX
+        let target = row + count
+        if target < 0 {
+            editor.move(to: 0, extending: extending)
+        } else if target >= rows.rows.count {
+            editor.move(to: editor.length, extending: extending)
+        } else {
+            editor.move(to: rows.offset(x: x, row: target), extending: extending)
+        }
+        column = x
+        selectionChanged()
+    }
+
+    private func edited() {
+        textChanged()
+        owner?.fieldChanged(self)
+    }
+
+    func insert(_ text: String) {
+        if editor.insert(text) { edited() }
+    }
+
+    private func delete(forward: Bool, _ step: LoomTextEditor.Step) {
+        if isSecure, step == .word, !editor.hasSelection { editor.select(from: editor.head, to: forward ? editor.length : 0) }
+        if editor.delete(forward: forward, step) { edited() }
+    }
+
+    private func undo() {
+        if editor.undo() { edited() }
+    }
+
+    private func redo() {
+        if editor.redo() { edited() }
+    }
+
+    private func copySelection() {
+        guard !isSecure, editor.hasSelection else { return }
+        LoomClipboard.text = editor.selectedText
+    }
+
+    private func cutSelection() {
+        guard !isSecure, editor.hasSelection else { return }
+        copySelection()
+        delete(forward: true, .character)
+    }
+
+    private func paste() {
+        let text = LoomClipboard.text
+        guard !text.isEmpty, owner?.paste(text) != true else { return }
+        insert(text)
+    }
+}
+
+extension LoomView {
+    private func element(of field: LoomFieldView) -> Element? {
+        fields.first { $0.value === field }.flatMap { renderer.controls[$0.key] }
+    }
+
+    func textField(at p: CGPoint) -> LoomFieldView? {
+        fields.values.first { field in field.superview.map { field.hitTest(convert(p, to: $0)) != nil } == true }
+    }
+
+    func fieldFocusChanged(_ field: LoomFieldView) {
+        guard let e = element(of: field) else { return }
+        if field.isEditing {
+            guard focused !== e else { return }
+            focused = e
+        } else {
+            guard focused === e else { return }
+            focused = nil
+        }
+        focusRing.isHidden = true
+    }
+
+    func fieldChanged(_ field: LoomFieldView) {
+        guard let e = element(of: field) else { return }
+        guard e.style.secretField.isEmpty else {
+            performSecretEdit(e, .string(field.stringValue))
+            return
+        }
+        runtime.writeBinding(e, .string(field.stringValue))
+    }
+
+    func fieldSubmitted(_ field: LoomFieldView, _ event: LoomInputEvent) {
+        updateNow()
+        guard let e = element(of: field) else { return }
+        guard e.style.secretField.isEmpty else {
+            performSecretSubmit(e, field.stringValue)
+            return
+        }
+        if let action = e.style.onTap {
+            runtime.perform(action: action, on: e, arguments: [.string(field.stringValue)], directInput: routesShortcutKeys && !event.isARepeat)
+        }
+    }
+
+    func field(_ field: LoomFieldView, takes name: String, _ event: LoomInputEvent) -> Bool {
+        guard routesShortcutKeys, let e = element(of: field), e.style.secretField.isEmpty, let id = fieldId(e) else { return false }
+        return handleTaking("fieldKey", [.string(name), .string(id), .bool(false), LoomView.keyModifiers(event.modifierFlags)], directInput: !event.isARepeat)
     }
 }
 #endif
