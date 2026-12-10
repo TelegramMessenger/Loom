@@ -62,6 +62,20 @@ final class LoomViewTests: PixelTestCase {
         XCTAssertNil((80..<200).first { image.row($0, "G") != nil })
     }
 
+    func testAFieldsTextStandsUpright() throws {
+        let view = try view("""
+        state name = "____"
+        VStack(spacing: 0, alignment: .leading) {
+            TextField("", text: $name).font(size: 40).foreground("#00FF00").frame(width: 200, height: 60)
+            Spacer()
+        }
+        """)
+        let image = try render { $0.addSublayer(view.layer!) }
+        let drawn = (0..<60).filter { image.row($0, "G") != nil }
+        XCTAssertFalse(drawn.isEmpty)
+        XCTAssertGreaterThan(drawn.first ?? 0, 35)
+    }
+
     func testAButtonTakesItsClick() throws {
         let view = try view("""
         state on = false
