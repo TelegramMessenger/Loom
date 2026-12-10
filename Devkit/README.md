@@ -92,6 +92,10 @@ A host that runs third-party documents keeps these parts on its side:
 - Never accept bytecode from outside the app bundle or your own compiler process.
 - Parse plugin archives, metadata and signatures in an App Sandbox helper with `LoomAssetServer` and `LoomCMSVerifierServer`, and read their replies through `LoomAssetClient`, which checks them again.
 
+## Write a Windows app
+
+[Templates/windows-app](Templates/windows-app) is a whole app on Loom for Windows: the window, the document, and a script that builds a folder to run or an MSIX package.
+
 ## Further reading
 
 - [start](../Sources/LoomCompiler/Docs/start.md), [state](../Sources/LoomCompiler/Docs/state.md) and [language](../Sources/LoomCompiler/Docs/language.md): the model, state and actions, components, modules, types and `await`

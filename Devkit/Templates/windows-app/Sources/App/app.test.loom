@@ -1,0 +1,13 @@
+test "a new task goes to the top" {
+    expect(element("add").disabled)
+    type("draft", "Buy milk")
+    tap("add")
+    expect(state("tasks")[0].title == "Buy milk")
+    expect(state("draft") == "")
+}
+
+test "a task is ticked" {
+    tap("done-2")
+    expect(state("tasks")[1].done)
+    expect(!state("tasks")[0].done)
+}

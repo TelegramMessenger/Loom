@@ -1,0 +1,38 @@
+title "Tasks"
+
+state tasks = map(range(200), i => ["id": i + 1, "title": "Task \(i + 1)", "done": false])
+state draft = ""
+state next = 201
+
+func add() {
+    let title = trim(draft)
+    if title != "" {
+        withAnimation(0.25) { tasks = [["id": next, "title": title, "done": false]] + tasks }
+        next += 1
+        draft = ""
+    }
+}
+
+func toggle(id) {
+    let i = findIndex(tasks, t => t.id == id)
+    tasks[i].done.toggle()
+}
+
+VStack(spacing: 0) {
+    HStack(spacing: 8) {
+        TextField("New task", text: $draft).fillWidth().onTap { add() }.accessibilityLabel("New task").id("draft")
+        Button("Add") { add() }.disabled(trim(draft) == "").id("add")
+    }.padding(16)
+    ScrollView {
+        List(spacing: 0) {
+            for t in tasks key t.id {
+                HStack(spacing: 12) {
+                    Text(t.title).color(t.done ? .secondary : .text)
+                    Spacer()
+                    Toggle(value: t.done).onTap { toggle(t.id) }.accessibilityLabel(t.title).id("done-\(t.id)")
+                }.padding(h: 16, v: 8).fillWidth().id("task-\(t.id)")
+                    .transition("grow@0.9|shrink@0.9")
+            }
+        }
+    }.grow().id("list")
+}

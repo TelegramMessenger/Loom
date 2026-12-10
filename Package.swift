@@ -107,6 +107,7 @@ package.targets.append(.target(name: "LoomPlatform", dependencies: ["LoomGeometr
 package.targets.append(.target(name: "LoomUI", dependencies: ["LoomSIMD", "LoomGeometry", "LoomCore", "LoomAtomic", "LoomPlatform", "LoomUICore"]))
 package.targets.append(.target(name: "LoomUIWindows", dependencies: ["LoomUICore", "LoomGeometry", "LoomPlatform", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUI", "LoomTools", "LoomPlatform", "LoomUICore", "LoomCore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
+package.products += ["LoomPlatform", "LoomUI", "LoomUIWindows"].map { .library(name: $0, targets: [$0]) }
 package.products.append(.executable(name: "loomc", targets: ["loomc"]))
 #endif
 #endif
