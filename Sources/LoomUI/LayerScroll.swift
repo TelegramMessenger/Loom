@@ -425,8 +425,10 @@ final class LoomLayerScrollMotion {
         return true
     }
 
+    private static let line: CGFloat = 40
+
     func keyDown(_ event: LoomKeyEvent) -> Bool {
-        guard let view, let e = view.layerScrollTarget(at: nil), e.maxScrollOffset > 0 else { return false }
+        guard let view, let e = view.keyScrollTarget, e.maxScrollOffset > 0 else { return false }
         let page = max(1, e.frame.height - 24)
         let y = e.scrollOffset.y
         let target: CGFloat
@@ -436,6 +438,10 @@ final class LoomLayerScrollMotion {
         case .home?: target = 0
         case .end?: target = e.maxScrollOffset
         case .space?: target = event.modifiers.contains(.shift) ? y - page : y + page
+        #if os(Windows)
+        case .up?: target = y - LoomLayerScrollMotion.line
+        case .down?: target = y + LoomLayerScrollMotion.line
+        #endif
         default: return false
         }
         view.scroll(e, toOffset: target, animated: !event.isRepeat)
@@ -450,6 +456,15 @@ extension LoomView {
         let m = LoomLayerScrollMotion(view: self)
         layerScroll = m
         return m
+    }
+
+    fileprivate var keyScrollTarget: Element? {
+        var element = focused?.layoutParent
+        while let current = element {
+            if current.kind == .scroll, current.maxScrollOffset > 0 { return current }
+            element = current.layoutParent
+        }
+        return layerScrollTarget(at: nil)
     }
 
     func layerScrollTarget(at p: CGPoint?, bouncing: Bool = false) -> Element? {

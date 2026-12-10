@@ -25,6 +25,23 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertNil(runtime.realizeRow(withId: "even-11"))
     }
 
+    func testRowsCreatedOutOfOrderAreReadInOrder() throws {
+        let document = try LoomCompiler.compile(#"""
+        state rows = range(16)
+        List {
+            for i in rows key i { Text("Row").id("row-\(i)") }
+        }
+        """#)
+        let runtime = LoomRuntime(document: document, trust: .app)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        XCTAssertEqual(list.orderedChildren.count, list.children.count)
+        for row in [12, 3, 7] { XCTAssertNotNil(runtime.realize(list, row: row)) }
+        let keys = list.orderedChildren.map { runtime.rowKey(of: $0) }
+        XCTAssertEqual(list.orderedChildren.count, list.children.count)
+        XCTAssertEqual(keys, keys.sorted { ($0?.asInt ?? -1) < ($1?.asInt ?? -1) })
+        XCTAssertEqual(Array(keys.suffix(1)), [12])
+    }
+
     func testMissingRowEvaluatesEachDynamicIDOnce() throws {
         let library = LoomLibrary(name: "probe", summary: "Test row IDs.", functions: [
             LoomFunction("rowId", ["index"], kind: .pure, access: .public, summary: "Get the row ID.")

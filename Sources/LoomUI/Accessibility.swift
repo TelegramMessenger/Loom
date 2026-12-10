@@ -564,7 +564,7 @@ extension LoomView {
                     for page in e.layoutChildren where page.rendered { visit(page) }
                     return
                 }
-                for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
+                for c in e.orderedChildren where e.hostsChosenAlternative(c) { visit(c) }
             }
             elements.forEach(visit)
             guard leaves.count > 1 else { return out }

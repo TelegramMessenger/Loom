@@ -1604,6 +1604,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
+        placeFocusRing()
         if !accessibilityElements.isEmpty { accessibilityContentChanged(structural: structural) }
         let t3 = LoomCACurrentMediaTime()
         metrics.lastFlush = (t1 - t0) * 1000

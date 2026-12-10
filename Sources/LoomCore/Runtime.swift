@@ -299,6 +299,11 @@ public final class Element {
         return s.realizedLo <= s.realizedHi ? s.realizedLo...s.realizedHi : nil
     }
 
+    public var orderedChildren: [Element] {
+        guard let rows = scroll?.lazyRows, let span = realizedSpan, span.upperBound < rows.count else { return children }
+        return rows[span].compactMap { $0 }
+    }
+
     func setLazyRow(_ i: Int, _ row: Element?) {
         let s = scrollState
         let known = s.realizedKnown

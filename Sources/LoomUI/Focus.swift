@@ -13,7 +13,7 @@ extension LoomView {
             if e.kind == .fits {
                 if let chosen = e.chosenAlternative { visit(chosen) }
             } else {
-                e.children.forEach(visit)
+                e.orderedChildren.forEach(visit)
             }
         }
         visit(runtime.root)
@@ -73,14 +73,33 @@ extension LoomView {
             let s = absoluteFrame(scroll)
             if f.minY < s.minY { self.scroll(scroll, by: f.minY - s.minY - 8) } else if f.maxY > s.maxY { self.scroll(scroll, by: f.maxY - s.maxY + 8) }
         }
+        focusRing.isHidden = false
+        placeFocusRing()
+    }
+
+    func placeFocusRing() {
+        guard !focusRing.isHidden, let e = focused, e.rendered else { return }
+        var f = absoluteFrame(e).insetBy(dx: -3, dy: -3)
+        var host = content
+        var p = e.layoutParent
+        while let x = p {
+            if x.kind.isScroll, let scroll = x.renderObject as? ScrollLayer {
+                let origin = absoluteFrame(x).origin
+                f = f.offsetBy(dx: x.scrollOffset.x - origin.x, dy: x.scrollOffset.y - origin.y)
+                host = scroll.content
+                let area = CGRect(x: 0, y: 0, width: max(x.contentSize.width, x.frame.width), height: max(x.contentSize.height, x.frame.height))
+                let inside = f.intersection(area)
+                if !inside.isNull { f = inside }
+                break
+            }
+            p = x.layoutParent
+        }
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
-        let f = absoluteFrame(e).insetBy(dx: -3, dy: -3)
         focusRing.frame = f
         focusRing.cornerRadius = max(4, min(e.style.cornerRadius + 3, f.height / 2))
         focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
-        focusRing.isHidden = false
-        if focusRing.superlayer == nil { content.addSublayer(focusRing) }
+        if focusRing.superlayer !== host { host.addSublayer(focusRing) }
         focusRing.zPosition = 1000
         LoomCATransaction.commit()
     }
@@ -144,8 +163,19 @@ extension LoomView {
         case .escape?:
             focus(nil)
             return true
+        #if os(Windows)
+        case .up?, .down?:
+            guard let e = focused, e.kind == .slider else { return layerScrollMotion.keyDown(event) }
+            let step = sliderStep(e)
+            setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (event.key == .up ? step : -step))))
+            return true
+        #endif
         default:
+            #if os(Windows)
+            return layerScrollMotion.keyDown(event)
+            #else
             return false
+            #endif
         }
     }
 }
