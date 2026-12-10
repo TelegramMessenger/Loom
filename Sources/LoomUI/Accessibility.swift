@@ -150,7 +150,7 @@ extension LoomView {
         } else if let box = e.textLayout as? TextBox, box.key.host != nil {
             raw = box.string as String
         } else {
-            raw = TextSystem.hasMarkup(e) ? TextSystem.markup(e).string : e.style.text
+            raw = LoomTextMarkup.hasMarkup(e) ? LoomTextMarkup.markup(e).string : e.style.text
         }
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -270,8 +270,8 @@ extension LoomView {
     func accessibilityTextLinks(_ e: Element) -> (string: NSString, links: [(range: NSRange, target: String)])? {
         guard e.kind == .text else { return nil }
         if let box = e.textLayout as? TextBox, box.key.host != nil { return (box.string, box.links) }
-        guard TextSystem.hasMarkup(e) else { return nil }
-        let markup = TextSystem.markup(e)
+        guard LoomTextMarkup.hasMarkup(e) else { return nil }
+        let markup = LoomTextMarkup.markup(e)
         return (markup.string as NSString, markup.links)
     }
 

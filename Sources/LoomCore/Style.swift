@@ -54,6 +54,14 @@ public enum ColorRef: Hashable {
         }
     }
 
+    public var isLiteral: Bool {
+        switch self {
+        case .rgba: return true
+        case let .alpha(base, _): return base.isLiteral
+        case .token, .themed: return false
+        }
+    }
+
     public static func withOpacity(_ c: ColorRef, _ opacity: Double) -> ColorRef {
         let o = opacity.isFinite ? Swift.max(0, Swift.min(1, opacity)) : 1
         switch c {

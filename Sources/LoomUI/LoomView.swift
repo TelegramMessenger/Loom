@@ -2852,7 +2852,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
             return (hit.element, hit.target)
         }
         guard !usesNativeParagraphTextInteraction else { return nil }
-        guard let (e, local) = hitTextInteraction(at: p, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }), let box = e.textLayout as? TextBox, !box.links.isEmpty else { return nil }
+        guard let (e, local) = hitTextInteraction(at: p, matching: { $0.kind == .text && !$0.style.disabled && LoomTextMarkup.hasMarkup($0) }), let box = e.textLayout as? TextBox, !box.links.isEmpty else { return nil }
         let inset = e.style.padding
         let content = CGRect(x: inset.leading, y: inset.top, width: e.frame.width - inset.horizontal, height: e.frame.height - inset.vertical)
         let dx: CGFloat
@@ -2872,7 +2872,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate {
     }
 
     private func nativeParagraphLinkHit(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
-        guard let (element, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }),
+        guard let (element, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && LoomTextMarkup.hasMarkup($0) }),
               let box = textBox(element),
               let link = box.nativeParagraphLink(at: textPoint(element, box, root: point)) else { return nil }
         let offset = textPoint(element, box, root: .zero)

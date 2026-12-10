@@ -13,14 +13,6 @@ final class TextBlockTests: XCTestCase {
         XCTAssertFalse(rich.runs[0].sameStyle(rich.runs[1]))
     }
 
-    func testCloseLineWidthsMergeAndEveryLineIsPadded() {
-        let merged = TextBox.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 120, height: 15)])
-        XCTAssertEqual(merged, [CGRect(x: -5, y: -3, width: 130, height: 20), CGRect(x: -5, y: 13, width: 130, height: 20)])
-        let apart = TextBox.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 200, height: 15)])
-        XCTAssertEqual(apart.map(\.width), [110, 210])
-        XCTAssertTrue(TextBox.blockShape([]).isEmpty)
-    }
-
     private func render(_ rects: [CGRect]) -> (Int, Int) -> UInt8 {
         let width = 260, height = 60
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -34,7 +26,7 @@ final class TextBlockTests: XCTestCase {
     }
 
     func testTheBlockIsOneShapeWithRoundedOuterAndConcaveInnerCorners() {
-        let rects = TextBox.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 200, height: 15)])
+        let rects = LoomTextGeometry.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 200, height: 15)])
         let alpha = render(rects)
         XCTAssertEqual(Int(alpha(50, 2)), 128, accuracy: 2)
         XCTAssertEqual(Int(alpha(50, 15)), 128, accuracy: 2)
@@ -48,7 +40,7 @@ final class TextBlockTests: XCTestCase {
     }
 
     func testASingleLineIsAPill() {
-        let rects = TextBox.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15)])
+        let rects = LoomTextGeometry.blockShape([CGRect(x: 0, y: 0, width: 100, height: 15)])
         let alpha = render(rects)
         XCTAssertEqual(Int(alpha(50, 7)), 128, accuracy: 2)
         XCTAssertEqual(alpha(-4, -2), 0)

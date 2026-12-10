@@ -720,7 +720,7 @@ final class TextLayer: LoomLayer {
             textChanges += 1
             if changesText { return false }
         }
-        if let other = box.liveLayer, other !== self, other.box === box, let k = other.live?.key,
+        if let other = box.liveLayer as? TextLayer, other !== self, other.box === box, let k = other.live?.key,
            k.ink == box.inkVersion, k.scale == contentsScale,
            (k.color === color || k.color == color), (k.space === rasterSpace || k.space == rasterSpace) {
             if (other.bounds.size == bounds.size && other.inset == inset && other.align == align) || k == liveSpec(box).key {

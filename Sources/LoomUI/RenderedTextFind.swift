@@ -1,6 +1,7 @@
 import LoomPlatform
 import CoreText
 import LoomCore
+import LoomUICore
 
 public struct LoomRenderedTextID: Hashable {
     let generation: UUID
@@ -60,7 +61,7 @@ struct LoomFindGlyph {
 }
 
 extension TextBox {
-    static let truncationTokenKey = NSAttributedString.Key("LoomTruncationToken")
+    static let truncationTokenKey = LoomTextKeys.truncationToken
 
     static func clusterEnds(in line: CTLine) -> [Int: Int] {
         var result: [Int: Int] = [:]

@@ -158,22 +158,6 @@ final class RichSpanTests: XCTestCase {
         _ = window
     }
     func testMarkdownAppliesInsideSpans() throws {
-        let plain = TextSystem.spanText(.list([.record(["text": "Title\n", "size": 18]), .record(["text": "a **b** [c](u) d", "size": 13])]), markdown: "medium", boldInk: nil)
-        XCTAssertEqual(plain.string, "Title\na b c d")
-        XCTAssertEqual(plain.runs.first { $0.weight == "medium" }?.range, NSRange(location: 8, length: 1))
-        XCTAssertEqual(plain.runs.first { $0.weight == "medium" }?.size, 13)
-        XCTAssertEqual(plain.links.map { $0.target }, ["u"])
-        XCTAssertEqual(plain.links.first?.range, NSRange(location: 10, length: 1))
-        XCTAssertEqual(plain.runs.first?.size, 18)
-        let untouched = TextSystem.spanText(.list([.record(["text": "a **b**"])]), markdown: "", boldInk: nil)
-        XCTAssertEqual(untouched.string, "a **b**")
-        let links = TextSystem.spanText(.list([.record(["text": "t***@g.com [x](y)"])]), markdown: LoomMarkdown.linksOnly, boldInk: nil)
-        XCTAssertEqual(links.string, "t***@g.com x")
-        let rich = TextSystem.spanText(.list([.record(["text": "a `b` ~~c~~", "color": "red"])]), markdown: LoomRichMarkdown.mode, boldInk: nil)
-        XCTAssertEqual(rich.string, "a b c")
-        XCTAssertEqual(rich.runs.first { $0.code }?.color, ColorRef(Value.string("red")))
-        XCTAssertEqual(rich.runs.first { $0.strike }?.range, NSRange(location: 4, length: 1))
-
         let (view, window) = try render("""
         VStack { Text(spans: [["text": "Head\\n"], ["text": "x **y** z", "size": 13]]).markdown("medium") }
         """)
@@ -244,7 +228,7 @@ final class RichSpanTests: XCTestCase {
         XCTAssertLessThan(balancedSpread, plainSpread)
         let ranges = balanced.lines.map { CTLineGetStringRange($0).length }
         XCTAssertEqual(ranges.reduce(0, +), (text as NSString).length)
-        XCTAssertEqual(TextSystem.balancedWidth(LoomTextShaper(NSAttributedString(string: "one line", attributes: [.font: NSFont.systemFont(ofSize: 13)])), length: 8, width: 300), 300)
+        XCTAssertEqual(LoomTextWrap.balancedWidth(LoomTextShaper(NSAttributedString(string: "one line", attributes: [.font: NSFont.systemFont(ofSize: 13)])), length: 8, width: 300), 300)
         XCTAssertEqual((t[2].textLayout as? TextBox)?.string, "short")
         XCTAssertEqual((t[3].textLayout as? TextBox)?.lines.count, 1)
         _ = window

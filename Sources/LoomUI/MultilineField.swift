@@ -11,7 +11,7 @@ enum LoomMultilineField {
         e.kind == .textField && e.style.lineLimit >= 2 && !e.style.secure
     }
 
-    static func lines(_ text: String, font: NSFont, width: CGFloat, limit: Int) -> Int {
+    static func lines(_ text: String, font: LoomFont, width: CGFloat, limit: Int) -> Int {
         guard !text.isEmpty else { return 1 }
         let line = lineHeight(font)
         let storage = NSTextStorage(string: text, attributes: [.font: font])
@@ -27,7 +27,7 @@ enum LoomMultilineField {
         return min(max(1, count), max(1, limit))
     }
 
-    static func size(_ e: Element, font: NSFont, maxWidth: CGFloat) -> CGSize {
+    static func size(_ e: Element, font: LoomFont, maxWidth: CGFloat) -> CGSize {
         let width = maxWidth.isFinite ? maxWidth : 200
         let textWidth = width - 2 * horizontalInset - 2 * textPadding
         let count = lines(e.style.text, font: font, width: textWidth, limit: e.style.lineLimit)

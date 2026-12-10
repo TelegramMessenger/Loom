@@ -17,16 +17,6 @@ public extension CALayer {
     }
 }
 
-public extension CGColor {
-    static func loomSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> CGColor {
-        if #available(macOS 10.15, *) { return CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
-        if let space = CGColorSpace(name: CGColorSpace.sRGB), let color = CGColor(colorSpace: space, components: [red, green, blue, alpha]) {
-            return color
-        }
-        return CGColor(red: red, green: green, blue: blue, alpha: alpha)
-    }
-}
-
 public extension NSFont {
     static func loomMonospaced(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont {
         if #available(macOS 10.15, *) { return monospacedSystemFont(ofSize: size, weight: weight) }

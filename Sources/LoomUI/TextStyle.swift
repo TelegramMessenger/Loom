@@ -44,8 +44,6 @@ extension LoomTextLine {
         self.init(CTLineCreateWithAttributedString(string))
     }
 
-    var trimmedWidth: CGFloat { width - trailingWhitespaceWidth }
-
     func truncated(to width: CGFloat, token style: LoomTextStyle) -> LoomTextLine {
         let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: style.attributes))
         return LoomTextLine(CTLineCreateTruncatedLine(ct, Double(width), .end, token) ?? token)

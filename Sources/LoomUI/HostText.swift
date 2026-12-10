@@ -109,7 +109,7 @@ public struct LoomHostTextLayout {
         guard range.location >= 0, range.location < string.length,
               range.length > 0, range.length <= string.length - range.location,
               lines.count == origins.count else { return nil }
-        return TextBox.embeddedRects([range], lines: LoomTextLines(base: lines), origins: origins)[0]
+        return LoomTextGeometry.embeddedRects([range], lines: LoomTextLines(base: lines), origins: origins)[0]
     }
 
     public func measuredGlyphInk() -> LoomHostGlyphInk {
@@ -168,50 +168,6 @@ public struct LoomHostTextLayout {
 
     func matchesPalette(_ identity: Int) -> Bool {
         usesFixedColors || paletteIdentity == identity
-    }
-}
-
-public struct LoomHostTextDecoration {
-    public enum Pass {
-        case full
-        case glyphsOnly
-    }
-
-    public struct SelectionGeometry {
-        let paintX: (Int, CGPoint) -> CGFloat
-        let dragX: (Int) -> CGFloat
-        let constrainsLeadingEdge: (Int) -> Bool
-
-        public init(paintX: @escaping (Int, CGPoint) -> CGFloat, dragX: @escaping (Int) -> CGFloat,
-                    constrainsLeadingEdge: @escaping (Int) -> Bool) {
-            self.paintX = paintX
-            self.dragX = dragX
-            self.constrainsLeadingEdge = constrainsLeadingEdge
-        }
-    }
-
-    public let bounds: CGRect
-    public let cost: Int
-    let selectionGeometry: SelectionGeometry?
-    let drawsLiveWithConcealedSpoilers: Bool
-    let clipsGlyphsToSelection: Bool
-    let draw: (CGContext, Pass, () -> Void) -> Void
-
-    public init(bounds: CGRect, cost: Int = 1024, selectionGeometry: SelectionGeometry? = nil,
-                drawsLiveWithConcealedSpoilers: Bool = false, draw: @escaping (CGContext, Pass, () -> Void) -> Void) {
-        self.init(bounds: bounds, cost: cost, selectionGeometry: selectionGeometry, drawsLiveWithConcealedSpoilers: drawsLiveWithConcealedSpoilers,
-                  clipsGlyphsToSelection: false, draw: draw)
-    }
-
-    public init(bounds: CGRect, cost: Int = 1024, selectionGeometry: SelectionGeometry? = nil,
-                drawsLiveWithConcealedSpoilers: Bool = false, clipsGlyphsToSelection: Bool,
-                draw: @escaping (CGContext, Pass, () -> Void) -> Void) {
-        self.bounds = bounds
-        self.cost = max(0, cost)
-        self.selectionGeometry = selectionGeometry
-        self.drawsLiveWithConcealedSpoilers = drawsLiveWithConcealedSpoilers
-        self.clipsGlyphsToSelection = clipsGlyphsToSelection
-        self.draw = draw
     }
 }
 
@@ -581,14 +537,10 @@ public final class LoomHostText {
         .list([span(id: id, generation: Int(generation), text: text)])
     }
 
-    static func id(_ spans: Value) -> String? {
-        guard case let .list(items) = spans, items.count == 1, case let .record(record) = items[0],
-              let id = record["host"]?.asString, !id.isEmpty else { return nil }
-        return id
-    }
+    static func id(_ spans: Value) -> String? { TextKey.hostID(spans) }
 }
 
-public struct LoomHostTextContentFilter {
+public struct LoomHostTextContentFilter: LoomTextContentFiltering {
     public let id: AnyHashable
     let applyBGRA: (UnsafeMutableRawPointer, Int, Int, Int) -> Void
 

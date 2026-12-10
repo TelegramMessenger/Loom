@@ -40,7 +40,7 @@ extension LoomView {
     func textMenuKind(_ e: Element) -> LoomTextMenuKind? {
         guard e.kind == .text, !e.style.hidden else { return nil }
         if e.style.onLink != nil { return .anywhere }
-        if TextSystem.hasMarkup(e), let box = e.textLayout as? TextBox, !box.links.isEmpty {
+        if LoomTextMarkup.hasMarkup(e), let box = e.textLayout as? TextBox, !box.links.isEmpty {
             var p = e.parent
             while let x = p {
                 if x.style.onLink != nil { return .anywhere }

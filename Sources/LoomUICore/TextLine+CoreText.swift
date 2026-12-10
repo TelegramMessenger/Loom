@@ -1,31 +1,43 @@
+#if canImport(CoreText)
 import CoreText
 import Foundation
 
-typealias LoomNativeTextLine = CTLine
+package typealias LoomNativeTextLine = CTLine
 
-struct LoomTextLine {
-    let ct: LoomNativeTextLine
+package struct LoomTextLines: RandomAccessCollection {
+    package let base: [LoomNativeTextLine]
+    package init(base: [LoomNativeTextLine]) { self.base = base }
+    package init(_ base: [LoomNativeTextLine]) { self.base = base }
+    package var startIndex: Int { 0 }
+    package var endIndex: Int { base.count }
+    package subscript(i: Int) -> LoomTextLine { LoomTextLine(base[i]) }
+}
 
-    init(_ ct: LoomNativeTextLine) { self.ct = ct }
+package struct LoomTextLine {
+    package let ct: LoomNativeTextLine
 
-    var range: NSRange {
+    package init(_ ct: LoomNativeTextLine) { self.ct = ct }
+
+    package var range: NSRange {
         let r = CTLineGetStringRange(ct)
         return NSRange(location: r.location, length: r.length)
     }
 
-    var width: CGFloat { CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil)) }
+    package var width: CGFloat { CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil)) }
 
-    var metrics: LoomTextLineMetrics {
+    package var metrics: LoomTextLineMetrics {
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let width = CTLineGetTypographicBounds(ct, &ascent, &descent, &leading)
         return LoomTextLineMetrics(width: CGFloat(width), ascent: ascent, descent: descent, leading: leading)
     }
 
-    var trailingWhitespaceWidth: CGFloat { CGFloat(CTLineGetTrailingWhitespaceWidth(ct)) }
+    package var trailingWhitespaceWidth: CGFloat { CGFloat(CTLineGetTrailingWhitespaceWidth(ct)) }
 
-    var glyphCount: Int { CTLineGetGlyphCount(ct) }
+    package var trimmedWidth: CGFloat { width - trailingWhitespaceWidth }
 
-    var isLeftToRight: Bool {
+    package var glyphCount: Int { CTLineGetGlyphCount(ct) }
+
+    package var isLeftToRight: Bool {
         for run in CTLineGetGlyphRuns(ct) as? [CTRun] ?? [] {
             let status = CTRunGetStatus(run)
             if status.contains(.rightToLeft) || status.contains(.nonMonotonic) { return false }
@@ -33,17 +45,17 @@ struct LoomTextLine {
         return true
     }
 
-    func offset(at index: Int) -> CGFloat { CTLineGetOffsetForStringIndex(ct, index, nil) }
+    package func offset(at index: Int) -> CGFloat { CTLineGetOffsetForStringIndex(ct, index, nil) }
 
-    func index(at point: CGPoint) -> Int { CTLineGetStringIndexForPosition(ct, point) }
+    package func index(at point: CGPoint) -> Int { CTLineGetStringIndexForPosition(ct, point) }
 
-    func carets(at index: Int) -> LoomTextCarets {
+    package func carets(at index: Int) -> LoomTextCarets {
         var secondary: CGFloat = 0
         let primary = CTLineGetOffsetForStringIndex(ct, index, &secondary)
         return LoomTextCarets(primary: primary, secondary: secondary)
     }
 
-    func glyphExtent(from start: Int, to end: Int) -> LoomTextExtent? {
+    package func glyphExtent(from start: Int, to end: Int) -> LoomTextExtent? {
         var extent: LoomTextExtent?
         for run in CTLineGetGlyphRuns(ct) as! [CTRun] {
             let runRange = CTRunGetStringRange(run)
@@ -63,31 +75,4 @@ struct LoomTextLine {
         return extent
     }
 }
-
-struct LoomTextExtent {
-    var lower: CGFloat
-    var upper: CGFloat
-}
-
-struct LoomTextCarets {
-    var primary: CGFloat
-    var secondary: CGFloat
-}
-
-struct LoomTextLineMetrics {
-    var width: CGFloat
-    var ascent: CGFloat
-    var descent: CGFloat
-    var leading: CGFloat
-}
-
-struct LoomTextLines: RandomAccessCollection {
-    let base: [LoomNativeTextLine]
-    var startIndex: Int { 0 }
-    var endIndex: Int { base.count }
-    subscript(i: Int) -> LoomTextLine { LoomTextLine(base[i]) }
-}
-
-extension TextBox {
-    var textLines: LoomTextLines { LoomTextLines(base: lines) }
-}
+#endif

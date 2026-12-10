@@ -23,16 +23,6 @@ public struct LoomRecolorResult {
     public var reshaped = 0
 }
 
-extension ColorRef {
-    var isLiteral: Bool {
-        switch self {
-        case .rgba: return true
-        case let .alpha(base, _): return base.isLiteral
-        case .token, .themed: return false
-        }
-    }
-}
-
 struct LoomListRowCrossfade {
     let outgoing: Element?
     let incoming: Element?

@@ -285,7 +285,7 @@ extension TextBox {
         }
     }
 
-    static let underlineKey = NSAttributedString.Key("LoomUnderline")
+    static let underlineKey = LoomTextKeys.underline
 
     func attributed(_ range: NSRange) -> NSAttributedString? {
         guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= string.length else { return nil }
@@ -340,11 +340,6 @@ extension TextBox {
             CTFontDrawGlyphs(font as! CTFont, glyphs, positions, count, ctx)
         }
         ctx.setFillColor(color)
-    }
-
-    var underlined: Bool {
-        if key.underline { return true }
-        return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
     }
 
     private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: CGColor, in ctx: CGContext) {

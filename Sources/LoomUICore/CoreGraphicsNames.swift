@@ -21,7 +21,19 @@ public typealias LoomCGGlyph = CGGlyph
 
 @inlinable public func LoomCGColorSpaceCreateDeviceRGB() -> LoomCGColorSpace { CGColorSpaceCreateDeviceRGB() }
 @inlinable public func LoomCGColorSpaceCreateDeviceGray() -> LoomCGColorSpace { CGColorSpaceCreateDeviceGray() }
+
+public extension CGColor {
+    static func loomSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> CGColor {
+        if #available(macOS 10.15, *) { return CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+        if let space = CGColorSpace(name: CGColorSpace.sRGB), let color = CGColor(colorSpace: space, components: [red, green, blue, alpha]) {
+            return color
+        }
+        return CGColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
+}
 #else
+import Foundation
+
 public typealias LoomCGColor = LoomCoreColor
 public typealias LoomCGColorSpace = LoomColorSpace
 public typealias LoomCGImage = LoomCoreImage
@@ -42,4 +54,10 @@ public typealias LoomCGGlyph = UInt16
 
 public func LoomCGColorSpaceCreateDeviceRGB() -> LoomCGColorSpace { LoomColorSpace(name: LoomColorSpace.deviceRGB)! }
 public func LoomCGColorSpaceCreateDeviceGray() -> LoomCGColorSpace { LoomColorSpace(name: LoomColorSpace.deviceGray)! }
+
+public extension LoomCoreColor {
+    static func loomSRGB(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) -> LoomCoreColor {
+        LoomCoreColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
+    }
+}
 #endif

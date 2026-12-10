@@ -1,4 +1,5 @@
 import LoomPlatform
+import LoomUICore
 
 public final class LoomImageRequest {
     private var onCancel: (() -> Void)?
@@ -89,14 +90,12 @@ public extension LoomInlineMedia {
     func hosted(in view: NSView?) {}
 }
 
-public protocol LoomImageSource: AnyObject {
-    func handles(_ name: String) -> Bool
+public protocol LoomImageSource: LoomImageSizing {
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
     func appliesTransforms(_ name: String) -> Bool
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: CGImage?, _ animated: Bool) -> Void) -> LoomImageRequest?
     func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia?
     func drawsRowThumbInWindowSpace(_ name: String) -> Bool
-    func imageSize(_ name: String, scale: CGFloat) -> CGSize?
     func contentIdentity(_ name: String) -> String
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage?
 }
