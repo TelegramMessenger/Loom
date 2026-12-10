@@ -102,6 +102,7 @@ package.targets.append(.target(name: "LoomCommandLine", dependencies: ["LoomComp
 package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomCommandLine"], linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608"])]))
 package.dependencies.append(.package(path: "../LoomWinRT"))
 package.targets.first { $0.name == "LoomUICore" }!.dependencies.append(.product(name: "LoomWinRT", package: "LoomWinRT"))
+package.targets.append(.target(name: "LoomPlatform", dependencies: ["LoomGeometry", "LoomUICore"]))
 package.targets.append(.target(name: "LoomUIWindows", dependencies: ["LoomUICore", "LoomGeometry", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUICore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.products.append(.executable(name: "loomc", targets: ["loomc"]))

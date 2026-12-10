@@ -13,7 +13,7 @@ public typealias LoomPlatformAccessibilityElement = NSAccessibilityElement
 public typealias LoomPlatformAccessibilityCustomAction = NSAccessibilityCustomAction
 public typealias LoomInputEvent = NSEvent
 public typealias LoomLayoutDirection = NSUserInterfaceLayoutDirection
-#else
+#elseif canImport(UIKit)
 @_exported import UIKit
 
 public typealias LoomPlatformView = UIView
@@ -27,4 +27,10 @@ public typealias LoomResponder = UIResponder
 public typealias LoomPlatformAccessibilityElement = UIAccessibilityElement
 public typealias LoomPlatformAccessibilityCustomAction = UIAccessibilityCustomAction
 public typealias LoomLayoutDirection = UIUserInterfaceLayoutDirection
+#else
+@_exported import Foundation
+@_exported import LoomGeometry
+@_exported import LoomUICore
+
+public typealias LoomEdgeInsets = LoomCoreEdgeInsets
 #endif

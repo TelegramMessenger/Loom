@@ -4,7 +4,7 @@ import AppKit
 extension NSView {
     package var backingScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 }
-#else
+#elseif canImport(UIKit)
 import UIKit
 
 extension UIView {

@@ -1,0 +1,136 @@
+#if os(Windows)
+import Foundation
+import LoomGeometry
+import LoomUICore
+
+public typealias LoomWindow = LoomCoreWindow
+
+open class LoomCoreWindow: LoomResponder {
+    public static let didBecomeKeyNotification = Notification.Name("LoomWindowDidBecomeKey")
+    public static let didResignKeyNotification = Notification.Name("LoomWindowDidResignKey")
+    public static let didChangeOcclusionStateNotification = Notification.Name("LoomWindowDidChangeOcclusionState")
+    public static let didMoveNotification = Notification.Name("LoomWindowDidMove")
+    public static let willCloseNotification = Notification.Name("LoomWindowWillClose")
+
+    private var storedScale: CGFloat
+    private var storedContentView: LoomCoreView?
+    private var storedFirstResponder: LoomResponder?
+    private var storedKey = false
+    private var storedVisible = true
+    private var storedResizing = false
+
+    open var frame: CGRect = .zero
+    open var mouseLocationOutsideOfEventStream: CGPoint = .zero
+    open var currentEvent: LoomInputEvent?
+    open var canBecomeKey = true
+    open var isMiniaturized = false
+    open var maximumFramesPerSecond = 60
+    open var pressedMouseButtons = 0
+    open var cursor: LoomCursor = .arrow
+    package var capturesPointer = false
+
+    public init(backingScaleFactor: CGFloat = 1) {
+        storedScale = backingScaleFactor
+        super.init()
+    }
+
+    open var backingScaleFactor: CGFloat {
+        get { storedScale }
+        set {
+            guard newValue != storedScale else { return }
+            storedScale = newValue
+            storedContentView?.scaleChanged(newValue)
+        }
+    }
+
+    open var contentView: LoomCoreView? {
+        get { storedContentView }
+        set {
+            guard newValue !== storedContentView else { return }
+            if let old = storedContentView {
+                storedContentView = nil
+                old.nextResponder = nil
+                old.join(nil)
+            }
+            newValue?.removeFromSuperview()
+            storedContentView = newValue
+            newValue?.nextResponder = self
+            newValue?.join(self)
+        }
+    }
+
+    open var isKeyWindow: Bool {
+        get { storedKey }
+        set {
+            guard newValue != storedKey else { return }
+            storedKey = newValue
+            post(newValue ? Self.didBecomeKeyNotification : Self.didResignKeyNotification)
+        }
+    }
+
+    open var isVisible: Bool {
+        get { storedVisible }
+        set {
+            guard newValue != storedVisible else { return }
+            storedVisible = newValue
+            post(Self.didChangeOcclusionStateNotification)
+        }
+    }
+
+    package var inLiveResize: Bool {
+        get { storedResizing }
+        set {
+            guard newValue != storedResizing else { return }
+            storedResizing = newValue
+            storedContentView?.liveResizeChanged(newValue)
+        }
+    }
+
+    package func post(_ name: Notification.Name) {
+        NotificationCenter.default.post(name: name, object: self)
+    }
+
+    open var firstResponder: LoomResponder? { storedFirstResponder ?? self }
+
+    @discardableResult
+    open func makeFirstResponder(_ responder: LoomResponder?) -> Bool {
+        let target = responder ?? self
+        guard target !== firstResponder else { return true }
+        if let storedFirstResponder {
+            guard storedFirstResponder.resignFirstResponder() else { return false }
+        }
+        storedFirstResponder = nil
+        guard target !== self else { return true }
+        guard target.acceptsFirstResponder, target.becomeFirstResponder() else { return false }
+        storedFirstResponder = target
+        return true
+    }
+
+    func resign(_ responder: LoomResponder) {
+        guard storedFirstResponder === responder else { return }
+        _ = responder.resignFirstResponder()
+        storedFirstResponder = nil
+    }
+
+    package func hosts(_ responder: LoomResponder) -> Bool {
+        if let view = responder as? LoomCoreView { return view.window === self }
+        return responder === self
+    }
+
+    open func convertPoint(toScreen point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x + frame.minX, y: point.y + frame.minY)
+    }
+
+    open func convertPoint(fromScreen point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    }
+
+    open func convertToScreen(_ rect: CGRect) -> CGRect {
+        CGRect(origin: convertPoint(toScreen: rect.origin), size: rect.size)
+    }
+
+    open func convertFromScreen(_ rect: CGRect) -> CGRect {
+        CGRect(origin: convertPoint(fromScreen: rect.origin), size: rect.size)
+    }
+}
+#endif

@@ -1,4 +1,8 @@
-#if !os(macOS)
+#if os(macOS)
+import AppKit
+
+public typealias LoomAccessibilityRole = NSAccessibility.Role
+#elseif canImport(UIKit)
 import UIKit
 
 extension UIAccessibilityElement {

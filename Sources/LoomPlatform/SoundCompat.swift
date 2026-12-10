@@ -6,12 +6,20 @@ package enum LoomSound {
         NSSound.beep()
     }
 }
-#else
+#elseif canImport(UIKit)
 import UIKit
 
 package enum LoomSound {
     package static func beep() {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+}
+#elseif os(Windows)
+import WinSDK
+
+package enum LoomSound {
+    package static func beep() {
+        MessageBeep(UINT(MB_OK))
     }
 }
 #endif

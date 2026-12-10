@@ -28,7 +28,7 @@ extension NSView {
         layer.add(animation("bounds", NSValue(rect: bounds), NSValue(rect: layer.bounds)), forKey: "bounds")
     }
 }
-#else
+#elseif canImport(UIKit)
 import UIKit
 
 extension UIView {
