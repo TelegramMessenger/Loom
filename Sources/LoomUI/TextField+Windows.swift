@@ -299,6 +299,8 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         return frame.union(slot).contains(point) ? self : nil
     }
 
+    override func mouseDownCanMoveWindow(at point: CGPoint) -> Bool { false }
+
     override var acceptsFirstResponder: Bool { isEnabled }
 
     override func becomeFirstResponder() -> Bool {

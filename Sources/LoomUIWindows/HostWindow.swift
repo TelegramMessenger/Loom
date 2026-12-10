@@ -7,6 +7,11 @@ import UWP
 import WindowsFoundation
 
 open class LoomHostWindow: LoomWindow {
+    public enum TitleBar: Equatable {
+        case system
+        case page(height: CGFloat)
+    }
+
     public private(set) static var windows: [LoomHostWindow] = []
     public static var lastWindowClosed: (() -> Void)?
 
@@ -95,6 +100,29 @@ open class LoomHostWindow: LoomWindow {
 
     public func setTitle(_ title: String) throws {
         try native.setTitle(title)
+    }
+
+    public var titleBar: TitleBar = .system {
+        didSet {
+            guard titleBar != oldValue else { return }
+            guard case .page(let height) = titleBar, height > 0 else {
+                try? native.setTitleBar(0, nil)
+                return
+            }
+            try? native.setTitleBar(Float(height)) { [weak self] x, y in
+                self?.canDrag(from: CGPoint(x: CGFloat(x), y: CGFloat(y))) ?? true
+            }
+        }
+    }
+
+    public var captionButtonsFrame: CGRect {
+        let frame = native.captionFrame
+        return CGRect(x: CGFloat(frame.x), y: CGFloat(frame.y), width: CGFloat(frame.width), height: CGFloat(frame.height))
+    }
+
+    open func canDrag(from point: CGPoint) -> Bool {
+        guard let view = contentView?.hitTest(point) else { return true }
+        return view.mouseDownCanMoveWindow(at: view.convert(point, from: nil))
     }
 
     public func setContentSize(_ size: CGSize) throws {

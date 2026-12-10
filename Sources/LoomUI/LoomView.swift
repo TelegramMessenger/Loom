@@ -5315,6 +5315,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     #if os(Windows)
     public override var tracksPointer: Bool { true }
+
+    public override func mouseDownCanMoveWindow(at point: CGPoint) -> Bool { hit(runtime.root, point, isInteractive) == nil }
     #endif
 
     public override func mouseMoved(with event: LoomInputEvent) {

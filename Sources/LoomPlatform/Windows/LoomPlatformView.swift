@@ -426,6 +426,8 @@ open class LoomCoreView: LoomResponder {
         return visible.isNull ? .zero : visible
     }
 
+    open func mouseDownCanMoveWindow(at point: CGPoint) -> Bool { true }
+
     open func hitTest(_ point: CGPoint) -> LoomCoreView? {
         guard !storedHidden, alphaValue > 0 else { return nil }
         let local = CGPoint(x: point.x - storedFrame.minX + boundsOrigin.x, y: point.y - storedFrame.minY + boundsOrigin.y)
