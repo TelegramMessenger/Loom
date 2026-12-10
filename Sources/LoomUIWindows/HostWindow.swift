@@ -57,6 +57,9 @@ open class LoomHostWindow: LoomWindow {
             guard let self, self.native.isOpen else { return nil }
             return try? LoomHostWindow(popupOver: self)
         }
+        showEditMenu = { [native] commands, point in
+            LoomEditCommands(rawValue: (try? native.showEditMenu(commands.rawValue, Float(point.x), Float(point.y))) ?? 0)
+        }
         workArea = { [native] point in
             guard let area = try? native.workArea(Float(point.x), Float(point.y)) else { return .infinite }
             return CGRect(x: CGFloat(area.x), y: CGFloat(area.y), width: CGFloat(area.width), height: CGFloat(area.height))

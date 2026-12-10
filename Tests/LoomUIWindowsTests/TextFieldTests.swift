@@ -439,4 +439,131 @@ final class TextFieldTests: PixelTestCase {
         try ClipboardText.write("")
         XCTAssertEqual(try ClipboardText.read(), "")
     }
+
+    private var offered: LoomEditCommands?
+    private var offeredAt = CGPoint.zero
+
+    private func answerMenus(of window: LoomHostWindow, with command: LoomEditCommands = []) {
+        offered = nil
+        window.showEditMenu = { [unowned self] commands, point in
+            offered = commands
+            offeredAt = point
+            return command
+        }
+    }
+
+    func testARightClickOffersWhatTheFieldCanDo() throws {
+        let (window, view) = try page(form)
+        let field = try field(view)
+        answerMenus(of: window)
+        mouse(window, .rightMouseDown, place(field, 0))
+        XCTAssertEqual(offered, [])
+        XCTAssertTrue(field.isEditing)
+        type(window, "one two")
+        mouse(window, .rightMouseDown, place(field, 5))
+        XCTAssertEqual(offeredAt, place(field, 5))
+        XCTAssertEqual(offered, [.undo, .selectAll])
+        XCTAssertEqual(field.editor.selection, NSRange(location: 5, length: 0))
+        shortcut(window, "a")
+        clipboard = "three"
+        mouse(window, .rightMouseDown, place(field, 2))
+        XCTAssertEqual(offered, [.undo, .cut, .copy, .paste, .delete])
+        XCTAssertEqual(field.editor.selection, NSRange(location: 0, length: 7))
+        mouse(window, .rightMouseDown, CGPoint(x: place(field, 7).x + 40, y: place(field, 7).y))
+        XCTAssertEqual(offered, [.undo, .paste, .selectAll])
+        XCTAssertEqual(field.editor.selection, NSRange(location: 7, length: 0))
+    }
+
+    func testAPickedCommandRuns() throws {
+        let (window, view) = try page(form)
+        let field = try field(view)
+        XCTAssertTrue(view.focusField(id: "field"))
+        type(window, "one")
+        func pick(_ command: LoomEditCommands) {
+            answerMenus(of: window, with: command)
+            mouse(window, .rightMouseDown, place(field, min(1, field.editor.length)))
+        }
+        pick(.selectAll)
+        XCTAssertEqual(field.editor.selectedText, "one")
+        pick(.copy)
+        XCTAssertEqual(clipboard, "one")
+        pick(.delete)
+        XCTAssertEqual(state(view), "")
+        pick(.undo)
+        XCTAssertEqual(state(view), "one")
+        clipboard = ""
+        pick(.selectAll)
+        pick(.cut)
+        XCTAssertEqual(clipboard, "one")
+        XCTAssertEqual(state(view), "")
+        clipboard = "two"
+        pick(.paste)
+        XCTAssertEqual(state(view), "two")
+    }
+
+    func testASecretFieldOffersNoCopy() throws {
+        let (window, view) = try page("""
+        state word = ""
+        TextField("Password", text: $word).secure().frame(width: 200, height: 40).id("field")
+        """)
+        XCTAssertTrue(view.focusField(id: "field"))
+        type(window, "secret")
+        shortcut(window, "a")
+        answerMenus(of: window)
+        mouse(window, .rightMouseDown, place(try field(view), 1))
+        XCTAssertEqual(offered, [.undo, .delete])
+    }
+
+    func testTheMenuKeyOpensTheMenuAtTheCaret() throws {
+        let (window, view) = try page(form)
+        let field = try field(view)
+        XCTAssertTrue(view.focusField(id: "field"))
+        type(window, "one")
+        for (code, modifiers) in [(UInt16(0x6E), LoomInputEvent.ModifierFlags()), (0x6D, .shift)] {
+            answerMenus(of: window)
+            press(window, code, modifiers)
+            XCTAssertEqual(offered, [.undo, .selectAll])
+            let caret = field.convert(field.caretFrame, to: nil)
+            XCTAssertEqual(offeredAt, CGPoint(x: caret.minX, y: caret.maxY))
+        }
+        answerMenus(of: window)
+        press(window, 0x6D)
+        XCTAssertNil(offered)
+    }
+
+    func testTheMenuClosesAndThePageRunsMeanwhile() throws {
+        let cancelMode: UInt32 = 0x001F
+        let (window, _) = try page(form)
+        try window.show(activate: false)
+        let native = window.native
+        var ran = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            ran = true
+            _ = try? native.send(cancelMode, 0, 0)
+        }
+        let started = Date()
+        let rescue = DispatchWorkItem { _ = try? native.send(cancelMode, 0, 0) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: rescue)
+        let picked = window.showEditMenu?([.paste, .selectAll], CGPoint(x: 20, y: 20))
+        rescue.cancel()
+        XCTAssertEqual(picked, [])
+        XCTAssertTrue(ran)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    }
+
+    func testTheMenuKeyOpensAPagesOwnMenu() throws {
+        let (window, view) = try page("""
+        state opened = "no"
+        VStack(spacing: 10) {
+            Button("One") { }
+            Button("Two") { }.onMenu { opened = "yes" }
+        }
+        """)
+        press(window, Code.tab)
+        press(window, 0x6E)
+        XCTAssertEqual(state(view, "opened"), "no")
+        press(window, Code.tab)
+        press(window, 0x6E)
+        XCTAssertEqual(state(view, "opened"), "yes")
+    }
 }

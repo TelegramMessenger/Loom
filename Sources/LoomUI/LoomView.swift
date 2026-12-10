@@ -5345,7 +5345,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     public override func keyDown(with event: LoomInputEvent) {
         if copySelection(for: event) { return }
-        if !handleKeyDown(LoomKeyEvent(event)) { super.keyDown(with: event) }
+        if handleKeyDown(LoomKeyEvent(event)) { return }
+        if openKeyboardMenu(for: event) { return }
+        super.keyDown(with: event)
     }
 
     public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {

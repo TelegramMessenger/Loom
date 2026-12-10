@@ -46,6 +46,19 @@ package protocol LoomPopup: AnyObject {
     func close()
 }
 
+package struct LoomEditCommands: OptionSet, Hashable {
+    package let rawValue: UInt32
+
+    package init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    package static let undo = LoomEditCommands(rawValue: 1 << 0)
+    package static let cut = LoomEditCommands(rawValue: 1 << 1)
+    package static let copy = LoomEditCommands(rawValue: 1 << 2)
+    package static let paste = LoomEditCommands(rawValue: 1 << 3)
+    package static let delete = LoomEditCommands(rawValue: 1 << 4)
+    package static let selectAll = LoomEditCommands(rawValue: 1 << 5)
+}
+
 package protocol LoomTextInputLink: AnyObject {
     func focus(_ client: (any LoomTextInputClient)?)
     func changed()
@@ -76,6 +89,7 @@ open class LoomCoreWindow: LoomResponder {
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
     package var capturesPointer = false
+    package var showEditMenu: ((LoomEditCommands, CGPoint) -> LoomEditCommands)?
     package var makePopup: (() -> (any LoomPopup)?)?
     package var workArea: ((CGPoint) -> CGRect)?
     package var registerDrops: (() -> Void)?

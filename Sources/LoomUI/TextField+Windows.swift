@@ -23,6 +23,8 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         static let tab: UInt16 = 0x30
         static let escape: UInt16 = 0x35
         static let space: UInt16 = 0x31
+        static let menu: UInt16 = 0x6E
+        static let f10: UInt16 = 0x6D
     }
 
     private static let caretWidth: CGFloat = 1
@@ -345,6 +347,49 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         pressed = nil
     }
 
+    override func rightMouseDown(with event: LoomInputEvent) {
+        if composition != nil { input?.endComposition() }
+        let point = convert(event.locationInWindow, from: nil)
+        let keepsSelection = isEditing && selectionContains(point)
+        guard window?.makeFirstResponder(self) == true else { return }
+        if !keepsSelection { move(to: offset(at: point), extending: false) }
+        showMenu(at: event.locationInWindow)
+    }
+
+    private func selectionContains(_ point: CGPoint) -> Bool {
+        let point = CGPoint(x: point.x + scroll.x, y: point.y - top + scroll.y)
+        return editor.hasSelection && rows.rects(for: editor.selection).contains { $0.contains(point) }
+    }
+
+    private func showMenu(at point: CGPoint) {
+        guard let window, let show = window.showEditMenu else { return }
+        var commands: LoomEditCommands = []
+        if editor.canUndo { commands.insert(.undo) }
+        if editor.hasSelection {
+            commands.insert(.delete)
+            if !isSecure { commands.formUnion([.cut, .copy]) }
+        }
+        if !LoomClipboard.text.isEmpty { commands.insert(.paste) }
+        if editor.selection.length < editor.length { commands.insert(.selectAll) }
+        let picked = show(commands, point)
+        guard isEditing, self.window === window else { return }
+        switch picked {
+        case .undo: undo()
+        case .cut: cutSelection()
+        case .copy: copySelection()
+        case .paste: paste()
+        case .delete: delete(forward: true, .character)
+        case .selectAll: selectAll()
+        default: break
+        }
+    }
+
+    private func selectAll() {
+        editor.selectAll()
+        column = nil
+        selectionChanged()
+    }
+
     override func keyDown(with event: LoomInputEvent) {
         if composition != nil { input?.endComposition() }
         if !isEnabled || !take(event) { super.keyDown(with: event) }
@@ -393,6 +438,9 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
             copySelection()
         case Key.insert where shift:
             paste()
+        case Key.menu, Key.f10 where shift:
+            let spot = convert(caretFrame, to: nil)
+            showMenu(at: CGPoint(x: spot.minX, y: spot.maxY))
         case Key.enter, Key.keypadEnter:
             if wraps, shift || option {
                 insert("\n")
@@ -417,9 +465,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 
     private func shortcut(_ event: LoomInputEvent, shift: Bool) -> Bool {
         switch event.charactersIgnoringModifiers?.lowercased() {
-        case "a":
-            editor.selectAll()
-            selectionChanged()
+        case "a": selectAll()
         case "c": copySelection()
         case "x": cutSelection()
         case "v": paste()
