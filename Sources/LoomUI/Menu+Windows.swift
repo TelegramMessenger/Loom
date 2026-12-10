@@ -215,6 +215,7 @@ public final class LoomMenuPresenter {
 
         func vanish(animated: Bool) {
             release()
+            popup.popupWindow.accessibility?.menuClosed()
             guard animated, popup.popupWindow.isVisible else {
                 popup.close()
                 return
@@ -325,6 +326,7 @@ public final class LoomMenuPresenter {
         levels.append(level)
         level.frame = rootFrame(level.panel.frame.size)
         level.popup.present()
+        level.popup.popupWindow.accessibility?.menuOpened()
         switch appearMode {
         case .click: level.panel.appear(from: level.local(point), scale: LoomMenuPanel.appearScale)
         case .hover: level.panel.fade(from: 0.1, to: 1)
@@ -593,6 +595,12 @@ public final class LoomMenuPresenter {
         level.selected = row
         level.content.runtime.set("selected", .int(row ?? -1))
         if let row { level.content.reveal(id: "menu.\(row)", animated: true, flash: false) }
+        announce(level)
+    }
+
+    private func announce(_ level: Level) {
+        guard let link = level.popup.popupWindow.accessibility, link.isListening else { return }
+        link.menuHighlighted(level.selected.flatMap { level.content.element(id: "menu.\($0)") }.flatMap(level.content.accessibleNode))
     }
 
     func activate(_ level: Level, row: Int, byMouse: Bool) {
@@ -691,6 +699,7 @@ public final class LoomMenuPresenter {
         levels.removeSubrange(index...)
         if !keepingSelection, let parent = levels.last, parent.selected == removed[0].parentRow { select(parent, nil) }
         for level in removed { level.vanish(animated: true) }
+        if let parent = levels.last { announce(parent) }
     }
 
     func presentSubmenu(from level: Level, row: Int) {
@@ -713,6 +722,7 @@ public final class LoomMenuPresenter {
         levels.append(child)
         child.frame = frame
         child.popup.present()
+        child.popup.popupWindow.accessibility?.menuOpened()
         let anchor = CGPoint(x: frame.midX >= item.midX ? 0 : frame.width, y: min(max(item.midY - frame.minY, 0), frame.height))
         child.panel.appear(from: anchor, scale: LoomMenuPanel.submenuAppearScale)
     }
@@ -757,6 +767,7 @@ public final class LoomMenuPresenter {
         levels.removeAll()
         teardown()
         for level in closing { level.vanish(animated: animated) }
+        parentWindow?.accessibility?.focusChanged()
         onClose?()
     }
 

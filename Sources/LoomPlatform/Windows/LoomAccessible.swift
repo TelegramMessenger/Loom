@@ -23,6 +23,7 @@ package struct LoomAccessibleTraits: OptionSet, Hashable {
     package static let reveals = LoomAccessibleTraits(rawValue: 1 << 13)
     package static let hasMenu = LoomAccessibleTraits(rawValue: 1 << 14)
     package static let scrolls = LoomAccessibleTraits(rawValue: 1 << 15)
+    package static let reads = LoomAccessibleTraits(rawValue: 1 << 16)
 }
 
 package struct LoomAccessibleState: Equatable {
@@ -58,10 +59,47 @@ package enum LoomAccessibleAction {
     case scrollTo(Double)
 }
 
+package enum LoomAccessibleTextUnit {
+    case character
+    case word
+    case line
+    case paragraph
+}
+
+package enum LoomAccessibleTextQuery {
+    case selection
+    case caret
+    case unit(LoomAccessibleTextUnit, Int)
+    case part(NSRange)
+    case offset(CGPoint)
+    case select(NSRange)
+    case reveal(NSRange)
+}
+
+package struct LoomAccessibleTextPart {
+    package var range: NSRange
+    package var frame: CGRect
+
+    package init(_ range: NSRange, frame: CGRect = .zero) {
+        self.range = range
+        self.frame = frame
+    }
+}
+
+package enum LoomAccessibleTextChange {
+    case selection
+    case content
+}
+
 package protocol LoomAccessible: LoomPlatformAccessibilityElement {
     var accessibleState: LoomAccessibleState? { get }
     var accessibleNodes: [any LoomAccessible] { get }
     func performAccessible(_ action: LoomAccessibleAction) -> Bool
+    func accessibleText(_ query: LoomAccessibleTextQuery) -> LoomAccessibleTextPart?
+}
+
+extension LoomAccessible {
+    package func accessibleText(_ query: LoomAccessibleTextQuery) -> LoomAccessibleTextPart? { nil }
 }
 
 package protocol LoomAccessibleView: LoomCoreView {
@@ -75,6 +113,10 @@ package protocol LoomAccessibilityLink: AnyObject {
     func structureChanged()
     func focusChanged()
     func contentChanged()
+    func textChanged(_ element: any LoomAccessible, _ change: LoomAccessibleTextChange)
+    func menuOpened()
+    func menuClosed()
+    func menuHighlighted(_ element: (any LoomAccessible)?)
 }
 
 package enum LoomScreenReader {

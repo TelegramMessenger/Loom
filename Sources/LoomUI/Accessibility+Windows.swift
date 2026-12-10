@@ -90,6 +90,7 @@ extension LoomAccessibilityElement: LoomAccessible {
             state.traits.insert(.hasText)
             if isField(element), !element.style.disabled { state.traits.insert(.edits) }
             if secure { state.traits.insert(.secure) } else { state.text = field?.stringValue ?? text }
+            if field != nil, !secure { state.traits.insert(.reads) }
         case .slider, .progressIndicator, .levelIndicator:
             if element.kind == .slider || element.kind == .progress {
                 state.traits.insert(.hasNumber)
@@ -181,6 +182,12 @@ extension LoomAccessibilityElement: LoomAccessible {
             view.scroll(element, toOffset: element.maxScrollOffset * CGFloat(fraction), animated: false)
             return true
         }
+    }
+
+    func accessibleText(_ query: LoomAccessibleTextQuery) -> LoomAccessibleTextPart? {
+        guard isMounted, link == nil, let view, let element, isField(element), let field = view.textField(for: element), !field.isSecure else { return nil }
+        if case .reveal = query { view.reveal(element, allScrollAncestors: true) }
+        return field.accessibleText(query)
     }
 
     private func press(_ view: LoomView, _ element: Element) -> Bool {
@@ -343,6 +350,17 @@ extension LoomView: LoomAccessibleView {
         guard let link = window?.accessibility else { return }
         if structural { link.structureChanged() }
         link.contentChanged()
+    }
+
+    func accessibleNode(in element: Element) -> (any LoomAccessible)? {
+        _ = accessibleNodes
+        return firstAccessible(in: element).flatMap { accessibilityElements[ObjectIdentifier($0)] }
+    }
+
+    func accessibilityTextChanged(_ field: LoomFieldView, _ change: LoomAccessibleTextChange) {
+        guard let link = window?.accessibility, link.isListening, let element = element(of: field),
+              let node = accessibilityElements[ObjectIdentifier(element)] else { return }
+        link.textChanged(node, change)
     }
 
     func accessibilityFocusChanged() {

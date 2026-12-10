@@ -100,6 +100,11 @@ package struct LoomTextEditor {
         return at
     }
 
+    package func character(at offset: Int) -> NSRange {
+        let start = aligned(offset)
+        return NSRange(location: start, length: after(start) - start)
+    }
+
     package func word(at offset: Int) -> NSRange {
         let offset = aligned(offset)
         var start = offset

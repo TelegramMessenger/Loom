@@ -10,6 +10,7 @@ import LoomPlatform
 @testable import LoomUIWindows
 
 final class AccessibilityTests: PixelTestCase {
+    private static let down: UInt16 = 125
     private static let notAvailable = Int32(bitPattern: 0x80040201)
 
     private var window: LoomHostWindow!
@@ -311,6 +312,164 @@ final class AccessibilityTests: PixelTestCase {
         view.runtime.set("alerts", .bool(true))
         view.updateNow()
         XCTAssertEqual(view.accessibleNodes.map { $0.accessibleID }, before)
+    }
+
+    private func text(_ name: String, _ query: AccessibleTextQuery, _ move: Int32 = 0, from find: String = "") throws -> String {
+        try probe.text(name, query, move, find)
+    }
+
+    private func focusField(_ name: String) throws -> LoomFieldView {
+        window.isKeyWindow = true
+        XCTAssertEqual(try act(name, .focus), 0)
+        return try XCTUnwrap(window.firstResponder as? LoomFieldView)
+    }
+
+    func testAReaderGoesThroughAFieldsText() throws {
+        try open(Self.form)
+        view.runtime.set("name", .string("Ann Lee, 3"))
+        view.updateNow()
+        try fresh()
+        XCTAssertEqual(try text("Name", .character, from: "A"), "0:A")
+        XCTAssertEqual(try text("Name", .character, 4, from: "A"), "4:L")
+        XCTAssertEqual(try text("Name", .character, 50, from: "A"), "9:3")
+        XCTAssertEqual(try text("Name", .character, -1, from: "L"), "-1: ")
+        XCTAssertEqual(try text("Name", .word, from: "nn"), "0:Ann ")
+        XCTAssertEqual(try text("Name", .word, 1, from: "nn"), "1:Lee")
+        XCTAssertEqual(try text("Name", .word, 9, from: "nn"), "3:3")
+        XCTAssertEqual(try text("Name", .word, -1, from: "Lee"), "-1:Ann ")
+        XCTAssertEqual(try text("Name", .line, from: "Lee"), "0:Ann Lee, 3")
+        XCTAssertEqual(try text("Name", .character, from: "Zed"), "not found")
+    }
+
+    func testAReaderFollowsAndMovesTheCaret() throws {
+        try open(Self.form)
+        let field = try focusField("Name")
+        XCTAssertEqual(try text("Name", .selection), "Ann")
+        XCTAssertEqual(try text("Name", .select, from: "nn"), "")
+        XCTAssertEqual(field.editor.selection, NSRange(location: 1, length: 2))
+        XCTAssertEqual(try text("Name", .selection), "nn")
+        field.selectInput(NSRange(location: 1, length: 0))
+        XCTAssertEqual(try text("Name", .character), "0:n")
+    }
+
+    func testTypingAndCaretMovesAreReported() throws {
+        try open(Self.form)
+        let field = try focusField("Name")
+        _ = try tree()
+        let moves = try events { field.selectInput(NSRange(location: 0, length: 0)) }
+        XCTAssertTrue(moves.contains("caret Name"), "\(moves)")
+        XCTAssertFalse(moves.contains("typed Name"), "\(moves)")
+        let typing = try events { field.insert("J") }
+        XCTAssertTrue(typing.contains("typed Name"), "\(typing)")
+        XCTAssertTrue(typing.contains("caret Name"), "\(typing)")
+        XCTAssertEqual(try text("Name", .line), "0:JAnn")
+    }
+
+    func testAFieldsLinesAndParagraphs() throws {
+        try open("""
+        state draft = "one two three four five"
+        VStack { TextField("", text: $draft).lineLimit(4).accessibilityLabel("Note").frame(width: 80) }
+        """)
+        view.runtime.set("draft", .string("one two three four\n\nlast"))
+        view.updateNow()
+        try fresh()
+        let lines = try (0..<3).map { try text("Note", .line, Int32($0), from: "one") }
+        XCTAssertTrue(lines[0].hasPrefix("0:one"), "\(lines)")
+        XCTAssertTrue(lines[1].hasPrefix("1:"), "\(lines)")
+        XCTAssertNotEqual(lines[0].dropFirst(2), lines[1].dropFirst(2))
+        XCTAssertEqual(try text("Note", .paragraph, from: "two"), "0:one two three four\n")
+        XCTAssertEqual(try text("Note", .paragraph, 1, from: "two"), "1:\n")
+        XCTAssertEqual(try text("Note", .paragraph, 5, from: "two"), "2:last")
+        XCTAssertEqual(try text("Note", .paragraph, -2, from: "last"), "-2:one two three four\n")
+    }
+
+    func testAnEmptyLastLineIsALine() throws {
+        try open("""
+        state draft = "x"
+        VStack { TextField("", text: $draft).lineLimit(4).accessibilityLabel("Note").frame(width: 200) }
+        """)
+        view.runtime.set("draft", .string("one\n"))
+        view.updateNow()
+        try fresh()
+        XCTAssertEqual(try text("Note", .line, 1, from: "one"), "1:")
+        XCTAssertEqual(try text("Note", .line, 2, from: "one"), "1:")
+    }
+
+    func testTheFrameOfTextIsWhereItIsDrawn() throws {
+        try open(Self.form)
+        let words = try words("Name")
+        let field = try XCTUnwrap(words.first { $0.hasPrefix("at=") }?.dropFirst(3).split(separator: ",").compactMap { Int($0) })
+        func frame(_ part: String) throws -> [Int] {
+            let rects = try text("Name", .part, from: part).split(separator: ";")
+            XCTAssertEqual(rects.count, 1)
+            return rects.first.map { $0.split(separator: ",").compactMap { Int($0) } } ?? []
+        }
+        let whole = try frame("Ann"), start = try frame("A"), end = try frame("nn")
+        XCTAssertEqual(start[0], whole[0])
+        XCTAssertEqual(start[0] + start[2], end[0], accuracy: 1)
+        XCTAssertEqual(end[0] + end[2], whole[0] + whole[2], accuracy: 1)
+        XCTAssertGreaterThanOrEqual(whole[1], field[1] - 1)
+        XCTAssertLessThanOrEqual(whole[1] + whole[3], field[1] + field[3] + 1)
+    }
+
+    func testOnlyAReadableFieldHasText() throws {
+        try open(Self.form)
+        XCTAssertEqual(try text("Password", .line), "none")
+        XCTAssertEqual(try text("Save", .line), "none")
+        XCTAssertEqual(try text("Name", .line, from: "Ann"), "0:Ann")
+    }
+
+    private func press(_ keyCode: UInt16) {
+        window.sendEvent(LoomInputEvent(type: .keyDown, locationInWindow: .zero, timestamp: ProcessInfo.processInfo.systemUptime, window: window, modifierFlags: [], keyCode: keyCode, characters: "", charactersIgnoringModifiers: ""))
+    }
+
+    func testAMenuSaysWhereItIs() throws {
+        try open(Self.form)
+        let page = try LoomCompiler.compile("""
+        state items = []
+        state selected = -1
+        VStack {
+            HStack { Text("Copy") }.frame(width: 120, height: 30).id("menu.0").onTap { emit("menuPick", 0) }
+            HStack { Text("Paste") }.frame(width: 120, height: 30).id("menu.1").onTap { emit("menuPick", 1) }
+        }
+        """)
+        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "Copy"), LoomMenuEntry(title: "Paste")], style: .init(backdrop: .veil, dark: false, fill: red)) { _ in LoomView(document: page) }
+        var picked: [Int] = []
+        menu.onPick = { picked = $0 }
+        menu.show(event: LoomInputEvent(type: .rightMouseDown, locationInWindow: CGPoint(x: 40, y: 40), timestamp: ProcessInfo.processInfo.systemUptime, window: window), from: view)
+        defer { menu.close() }
+        let popup = try XCTUnwrap(menu.levels.first?.popup.popupWindow as? LoomHostWindow)
+        try pump()
+        try probe.close()
+        probe = AccessibilityProbe(popup.native)
+        XCTAssertEqual(try tree(), ["menuItem Copy", "menuItem Paste"])
+        XCTAssertFalse(try words("Copy").contains("focused"))
+        let first = try events { press(Self.down) }
+        XCTAssertTrue(first.contains("focus Copy"), "\(first)")
+        XCTAssertTrue(try words("Copy").contains("focused"))
+        let second = try events { press(Self.down) }
+        XCTAssertTrue(second.contains("focus Paste"), "\(second)")
+        XCTAssertFalse(try words("Copy").contains("focused"))
+        XCTAssertEqual(try act("Paste", .press), 0)
+        try wait { picked == [1] }
+    }
+
+    func testAClosingMenuSaysSoAndGivesFocusBack() throws {
+        try open(Self.form)
+        window.isKeyWindow = true
+        _ = try tree()
+        view.moveFocus(forward: true)
+        let page = try LoomCompiler.compile("state items = []\nVStack { Rect().frame(width: 120, height: 30).id(\"menu.0\").onTap { emit(\"menuPick\", 0) } }")
+        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "Copy")], style: .init(backdrop: .veil, dark: false, fill: red)) { _ in LoomView(document: page) }
+        menu.show(event: LoomInputEvent(type: .rightMouseDown, locationInWindow: CGPoint(x: 40, y: 40), timestamp: ProcessInfo.processInfo.systemUptime, window: window), from: view)
+        let popup = try XCTUnwrap(menu.levels.first?.popup.popupWindow as? LoomHostWindow)
+        try pump()
+        let inside = AccessibilityProbe(popup.native)
+        _ = try inside.tree()
+        let closing = try events { menu.close() }
+        XCTAssertTrue(closing.contains("focus Alerts"), "\(closing)")
+        XCTAssertTrue(try inside.events().contains("menu closed"))
+        try inside.close()
     }
 
     func testAClosedWindowAnswersNothing() throws {

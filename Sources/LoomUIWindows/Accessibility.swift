@@ -22,6 +22,8 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
     private var built: TimeInterval?
     private var watched: [(id: Int64, state: LoomAccessibleState)] = []
     private var focusPending = false
+    private var isMenu = false
+    private var highlighted: Int64?
 
     init(window: LoomCoreWindow, native owner: NativeWindow) {
         self.window = window
@@ -31,7 +33,8 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
             { [weak self] id, which in self?.text(id, which) ?? "" },
             { [weak self] id, direction in self?.navigate(id, direction) ?? Self.none },
             { [weak self] x, y in self?.hit(CGPoint(x: CGFloat(x), y: CGFloat(y))) ?? Self.none },
-            { [weak self] id, action, number, text in self?.act(id, action, number, text) ?? false }
+            { [weak self] id, action, number, text in self?.act(id, action, number, text) ?? false },
+            { [weak self] id, query, start, end, x, y in self?.part(id, query, Int(start), Int(end), CGPoint(x: CGFloat(x), y: CGFloat(y))) ?? AccessibleTextPart() }
         )
     }
 
@@ -77,6 +80,25 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
         }
     }
 
+    func textChanged(_ element: any LoomAccessible, _ change: LoomAccessibleTextChange) {
+        raise(element.accessibleID, change == .selection ? .textSelection : .textContent)
+    }
+
+    func menuOpened() {
+        isMenu = true
+        raise(0, .menuOpened)
+    }
+
+    func menuClosed() {
+        highlighted = nil
+        raise(0, .menuClosed)
+    }
+
+    func menuHighlighted(_ element: (any LoomAccessible)?) {
+        highlighted = element?.accessibleID
+        if highlighted != nil { focusChanged() }
+    }
+
     private func raise(_ id: Int64, _ event: AccessibleEvent) {
         if isListening { try? native?.raise(id, event) }
     }
@@ -117,7 +139,11 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
     private func state(_ id: Int64) -> LoomAccessibleState? {
         guard let state = element(id)?.accessibleState else { return nil }
         if watched.last?.id != id { watch(id) }
-        return state
+        guard isMenu else { return state }
+        var row = state
+        if row.role == .button { row.role = .menuItem }
+        if highlighted == id { row.traits.formUnion([.focusable, .focused]) }
+        return row
     }
 
     private func text(_ id: Int64, _ which: AccessibleText) -> String {
@@ -133,6 +159,7 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
 
     private var focus: Int64 {
         refresh()
+        if let highlighted { return nodes[highlighted] == nil ? Self.none : highlighted }
         var view = window?.firstResponder as? LoomCoreView ?? window?.contentView
         while let current = view {
             if let accessible = current as? any LoomAccessibleView {
@@ -190,6 +217,34 @@ final class LoomWindowAccessibility: LoomAccessibilityLink {
         case .scrollTo: return traits.contains(.scrolls) && element.performAccessible(.scrollTo(number))
         default: return false
         }
+    }
+
+    private func part(_ id: Int64, _ query: AccessibleTextQuery, _ start: Int, _ end: Int, _ point: CGPoint) -> AccessibleTextPart {
+        let range = NSRange(location: start, length: max(0, end - start))
+        let asked: LoomAccessibleTextQuery
+        switch query {
+        case .selection: asked = .selection
+        case .caret: asked = .caret
+        case .character: asked = .unit(.character, start)
+        case .word: asked = .unit(.word, start)
+        case .line: asked = .unit(.line, start)
+        case .paragraph: asked = .unit(.paragraph, start)
+        case .part: asked = .part(range)
+        case .offset: asked = .offset(point)
+        case .select: asked = .select(range)
+        case .reveal: asked = .reveal(range)
+        default: return AccessibleTextPart()
+        }
+        guard let part = element(id)?.accessibleText(asked) else { return AccessibleTextPart() }
+        return AccessibleTextPart(
+            present: true,
+            start: Int32(part.range.location),
+            end: Int32(NSMaxRange(part.range)),
+            x: Float(part.frame.minX),
+            y: Float(part.frame.minY),
+            width: Float(part.frame.width),
+            height: Float(part.frame.height)
+        )
     }
 
     private func later(_ element: any LoomAccessible, _ action: LoomAccessibleAction) {

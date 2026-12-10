@@ -43,6 +43,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private var blinks = 0
     private var observers: [NSObjectProtocol] = []
     private var adopted: String?
+    private var announced = NSRange(location: 0, length: 0)
     private weak var input: (any LoomTextInputLink)?
     private(set) var composition: NSRange?
     private var target: NSRange?
@@ -71,6 +72,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
             if composition != nil { input?.endComposition() }
             editor.setText(newValue)
             textChanged()
+            announceText()
         }
     }
 
@@ -171,6 +173,14 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         syncCaret()
         needsDisplay = true
         input?.changed()
+        let selection = NSRange(location: editor.anchor, length: editor.head - editor.anchor)
+        guard selection != announced else { return }
+        announced = selection
+        if isEditing { owner?.accessibilityTextChanged(self, .selection) }
+    }
+
+    private func announceText() {
+        if !isSecure { owner?.accessibilityTextChanged(self, .content) }
     }
 
     private func attachInput() {
@@ -180,10 +190,14 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     }
 
     private func reveal() {
+        reveal(isEditing ? editor.head : nil)
+    }
+
+    private func reveal(_ offset: Int?) {
         let rows = rows
-        let size = rows.size, spot = rows.caret(at: editor.head)
+        let size = rows.size
         let width = max(0, bounds.width - Self.caretWidth)
-        if isEditing {
+        if let spot = offset.map(rows.caret) {
             scroll.x = min(max(scroll.x, spot.minX - width), spot.minX)
             scroll.y = min(max(scroll.y, spot.maxY - bounds.height), spot.minY)
         }
@@ -438,7 +452,8 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
             copySelection()
         case Key.insert where shift:
             paste()
-        case Key.menu, Key.f10 where shift:
+        case Key.menu,
+             Key.f10 where shift:
             let spot = convert(caretFrame, to: nil)
             showMenu(at: CGPoint(x: spot.minX, y: spot.maxY))
         case Key.enter, Key.keypadEnter:
@@ -500,6 +515,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 
     private func edited() {
         textChanged()
+        announceText()
         owner?.fieldChanged(self)
     }
 
@@ -532,6 +548,55 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         let rects = rows.rects(for: range)
         let area = rects.dropFirst().reduce(rects.first ?? rows.caret(at: range.location)) { $0.union($1) }
         return convert(area.offsetBy(dx: -scroll.x, dy: top - scroll.y), to: nil)
+    }
+
+    func accessibleText(_ query: LoomAccessibleTextQuery) -> LoomAccessibleTextPart? {
+        switch query {
+        case .selection: return LoomAccessibleTextPart(editor.selection)
+        case .caret: return LoomAccessibleTextPart(NSRange(location: editor.head, length: 0))
+        case .unit(let unit, let offset): return LoomAccessibleTextPart(self.unit(unit, at: min(max(offset, 0), editor.length)))
+        case .part(let range):
+            let range = NSIntersectionRange(range, NSRange(location: 0, length: editor.length))
+            let line = NSIntersectionRange(range, unit(.line, at: range.location))
+            guard line.length > 0 else { return LoomAccessibleTextPart(NSRange(location: range.location, length: 0)) }
+            let shown = inputBounds(line).intersection(convert(bounds, to: nil))
+            return LoomAccessibleTextPart(line, frame: shown.isNull ? .zero : window?.convertToScreen(shown) ?? .zero)
+        case .offset(let point):
+            guard let window else { return nil }
+            return LoomAccessibleTextPart(NSRange(location: offset(at: convert(window.convertPoint(fromScreen: point), from: nil)), length: 0))
+        case .select(let range):
+            if composition != nil { input?.endComposition() }
+            selectInput(range)
+            return LoomAccessibleTextPart(range)
+        case .reveal(let range):
+            reveal(min(max(range.location, 0), editor.length))
+            syncCaret()
+            needsDisplay = true
+            return LoomAccessibleTextPart(range)
+        }
+    }
+
+    private func unit(_ unit: LoomAccessibleTextUnit, at offset: Int) -> NSRange {
+        let start: Int, end: Int
+        switch unit {
+        case .character:
+            start = editor.character(at: offset).location
+            end = NSMaxRange(editor.character(at: offset))
+        case .word:
+            guard offset < editor.length else { return NSRange(location: offset, length: 0) }
+            start = editor.previous(NSMaxRange(editor.character(at: offset)), .word)
+            end = editor.next(start, .word)
+        case .line:
+            let rows = rows.rows
+            let row = self.rows.row(of: offset)
+            start = rows[row].start
+            end = row + 1 < rows.count ? rows[row + 1].start : editor.length
+        case .paragraph:
+            let range = editor.paragraph(at: offset)
+            start = range.location
+            end = editor.next(NSMaxRange(range), .character)
+        }
+        return NSRange(location: start, length: max(0, end - start))
     }
 
     func insert(_ text: String) {
@@ -570,7 +635,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 }
 
 extension LoomView {
-    private func element(of field: LoomFieldView) -> Element? {
+    func element(of field: LoomFieldView) -> Element? {
         fields.first { $0.value === field }.flatMap { renderer.controls[$0.key] }
     }
 
