@@ -134,6 +134,7 @@ extension LoomView {
             plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
         }
         observeKeyWindow(window)
+        if dropRegistered { registerDropDestination() }
         if window != nil {
             joinedWindow = true
             refreshAfterReveal {

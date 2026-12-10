@@ -11,6 +11,9 @@ final class LoomDropSession {
     let text: String
     let pasteboard: String
     var targets: [Target] = []
+    #if os(Windows)
+    weak var field: LoomFieldView?
+    #endif
 
     init(kinds: UInt8, files: [String], text: String, pasteboard: String) {
         self.kinds = kinds

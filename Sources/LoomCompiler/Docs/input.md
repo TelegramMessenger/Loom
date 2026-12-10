@@ -318,4 +318,4 @@ A test: `tap("row-17")`, five `key("down")`, then `expect(state("sel") == 22 && 
 
 ### onDrop
 
-`onDrop { actions }`: the innermost accepting view under the pointer takes the drop, with `kinds`, `files` (paths), `text` and `pasteboard` (the drag pasteboard's name, for a library). Native text fields take drags over themselves.
+`onDrop { actions }`: the innermost accepting view under the pointer takes the drop, with `kinds`, `files` (paths), `text` and `pasteboard` (the drag pasteboard's name, for a library; empty on Windows). Native text fields take drags over themselves.

@@ -18,6 +18,9 @@ open class LoomHostWindow: LoomWindow {
     private var hovered: [LoomCoreView] = []
     private var gesture = LoomTouchpadGesture()
     private var gestureTarget: LoomCoreView?
+    private(set) var drops: WindowDrop?
+    private var dropContent: LoomDropContent?
+    private weak var dropDestination: (any LoomDropDestination)?
 
     public init(title: String, size: CGSize, thread: LoomCompositionThread) throws {
         self.thread = thread
@@ -28,6 +31,7 @@ open class LoomHostWindow: LoomWindow {
         try native.content.children.insertAtTop(host.visual)
         isVisible = false
         textInput = input
+        registerDrops = { [weak self] in self?.acceptDrops() }
         frameLink = { [links = thread.links] in links.add($0) }
         maximumFramesPerSecond = Int(native.refreshRate)
         moved()
@@ -83,6 +87,9 @@ open class LoomHostWindow: LoomWindow {
         isKeyWindow = false
         contentView = nil
         input.close()
+        dropContent = nil
+        try? drops?.close()
+        drops = nil
         pressTarget = nil
         gestureTarget = nil
         hovered = []
@@ -222,6 +229,50 @@ open class LoomHostWindow: LoomWindow {
             sendEvent(event)
         }
         if !gesture.isActive { gestureTarget = nil }
+    }
+
+    private func acceptDrops() {
+        guard drops == nil, native.isOpen else { return }
+        drops = WindowDrop(native) { [weak self] input, files, text in self?.drop(input, files, text) ?? false }
+    }
+
+    private func drop(_ input: DropInput, _ files: String, _ text: String) -> Bool {
+        let point = CGPoint(x: CGFloat(input.x), y: CGFloat(input.y))
+        switch input.action {
+        case .entered:
+            leaveDrop()
+            dropContent = LoomDropContent(files: files.split(separator: "\n").map(String.init), text: text, hasText: input.text, hasImage: input.image)
+            return moveDrop(to: point)
+        case .moved:
+            return moveDrop(to: point)
+        case .dropped:
+            guard moveDrop(to: point), let dropContent, let dropDestination else {
+                leaveDrop()
+                return false
+            }
+            self.dropContent = nil
+            self.dropDestination = nil
+            return dropDestination.drop(dropContent, at: point)
+        default:
+            leaveDrop()
+            return false
+        }
+    }
+
+    private func moveDrop(to point: CGPoint) -> Bool {
+        guard let dropContent else { return false }
+        var view = contentView?.hitTest(point)
+        while let current = view, !(current is any LoomDropDestination) { view = current.superview }
+        let destination = view as? any LoomDropDestination
+        if destination !== dropDestination { dropDestination?.dropLeft() }
+        dropDestination = destination
+        return destination?.dropMoved(dropContent, at: point) ?? false
+    }
+
+    private func leaveDrop() {
+        dropContent = nil
+        dropDestination?.dropLeft()
+        dropDestination = nil
     }
 
     private func key(_ input: KeyInput, _ characters: String, _ plain: String) {

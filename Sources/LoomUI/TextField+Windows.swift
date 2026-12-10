@@ -44,6 +44,9 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private weak var input: (any LoomTextInputLink)?
     private(set) var composition: NSRange?
     private var target: NSRange?
+    var dropPoint: CGPoint? {
+        didSet { if dropPoint != oldValue { syncCaret() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -134,12 +137,25 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private var top: CGFloat { wraps ? 0 : (bounds.height - lineHeight) / 2 }
 
     var caretFrame: CGRect {
-        let spot = rows.caret(at: editor.head)
+        let spot = rows.caret(at: dropOffset ?? editor.head)
         return CGRect(x: spot.minX - scroll.x, y: top + spot.minY - scroll.y, width: Self.caretWidth, height: spot.height)
     }
 
     private func offset(at point: CGPoint) -> Int {
         rows.offset(at: CGPoint(x: point.x + scroll.x, y: point.y - top + scroll.y))
+    }
+
+    private var dropOffset: Int? {
+        dropPoint.map { offset(at: convert($0, from: nil)) }
+    }
+
+    func drop(_ text: String) -> Bool {
+        guard let offset = dropOffset, window?.makeFirstResponder(self) == true else { return false }
+        dropPoint = nil
+        editor.move(to: offset, extending: false)
+        insert(text.replacingOccurrences(of: "\r\n", with: "\n"))
+        selectionChanged()
+        return true
     }
 
     private func textChanged() {
@@ -174,7 +190,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     }
 
     private var showsCaret: Bool {
-        isEditing && isEnabled && !editor.hasSelection && window?.isKeyWindow == true
+        dropPoint != nil || isEditing && isEnabled && !editor.hasSelection && window?.isKeyWindow == true
     }
 
     private func syncCaret() {
@@ -189,7 +205,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
             caret.frame = frame
             caret.backgroundColor = ink
         }
-        guard shows, let period = LoomCaretBlink.period else { return }
+        guard shows, dropPoint == nil, let period = LoomCaretBlink.period else { return }
         blink(blinks, period, left: Int(Self.blinkingTime / period))
     }
 
@@ -214,6 +230,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         if let window {
+            window.registerDrops?()
             for name in [LoomWindow.didBecomeKeyNotification, LoomWindow.didResignKeyNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
                     self?.syncCaret()

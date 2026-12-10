@@ -19,6 +19,26 @@ package protocol LoomTextInputClient: AnyObject {
     func inputBounds(_ range: NSRange?) -> CGRect
 }
 
+package struct LoomDropContent {
+    package let files: [String]
+    package let text: String
+    package let hasText: Bool
+    package let hasImage: Bool
+
+    package init(files: [String], text: String, hasText: Bool, hasImage: Bool) {
+        self.files = files
+        self.text = text
+        self.hasText = hasText
+        self.hasImage = hasImage
+    }
+}
+
+package protocol LoomDropDestination: AnyObject {
+    func dropMoved(_ content: LoomDropContent, at point: CGPoint) -> Bool
+    func dropLeft()
+    func drop(_ content: LoomDropContent, at point: CGPoint) -> Bool
+}
+
 package protocol LoomTextInputLink: AnyObject {
     func focus(_ client: (any LoomTextInputClient)?)
     func changed()
@@ -48,6 +68,7 @@ open class LoomCoreWindow: LoomResponder {
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
     package var capturesPointer = false
+    package var registerDrops: (() -> Void)?
     package var textInput: (any LoomTextInputLink)?
     package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?
 
