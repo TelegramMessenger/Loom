@@ -5307,6 +5307,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if !openContextMenu(event, at: convert(event.locationInWindow, from: nil)) { super.rightMouseDown(with: event) }
     }
 
+    #if os(Windows)
+    public override var tracksPointer: Bool { true }
+    #endif
+
     public override func mouseMoved(with event: LoomInputEvent) {
         pointerMoved(to: convert(event.locationInWindow, from: nil))
     }

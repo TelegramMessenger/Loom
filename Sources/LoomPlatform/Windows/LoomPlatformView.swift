@@ -154,6 +154,7 @@ open class LoomCoreView: LoomResponder {
     }
 
     open var isFlipped: Bool { true }
+    open var tracksPointer: Bool { false }
     open var inLiveResize: Bool { storedWindow?.inLiveResize ?? false }
 
     open var isHidden: Bool {

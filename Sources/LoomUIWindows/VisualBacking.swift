@@ -99,6 +99,14 @@ final class LoomVisualBacking: LoomLayerBacking {
         return backing
     }
 
+    static func redraw(_ layer: LoomCoreLayer) {
+        guard let backing = layer.backing as? LoomVisualBacking else { return }
+        backing.pictured = nil
+        backing.wheelStops = []
+        backing.apply(layer, [.contents, .gradient])
+        for sublayer in layer.sublayers ?? [] { redraw(sublayer) }
+    }
+
     func layerDidCommit(_ layer: LoomCoreLayer, changes: LoomLayerChanges) {
         apply(layer, changes)
     }

@@ -1,0 +1,311 @@
+import Foundation
+import LoomGeometry
+import LoomGraphics
+import LoomPlatform
+import LoomUICore
+import UWP
+
+open class LoomHostWindow: LoomWindow {
+    public private(set) static var windows: [LoomHostWindow] = []
+    public static var lastWindowClosed: (() -> Void)?
+
+    let native: NativeWindow
+    private let thread: LoomCompositionThread
+    private let root = LoomCoreLayer()
+    private let host: LoomVisualHost
+    private var pressTarget: LoomCoreView?
+    private var hovered: [LoomCoreView] = []
+    private var gesture = LoomTouchpadGesture()
+    private var gestureTarget: LoomCoreView?
+
+    public init(title: String, size: CGSize, thread: LoomCompositionThread) throws {
+        self.thread = thread
+        native = NativeWindow(thread.compositor, title, Float(size.width), Float(size.height))
+        host = LoomVisualHost(root: root, thread: thread)
+        super.init(backingScaleFactor: CGFloat(native.scale))
+        try native.content.children.insertAtTop(host.visual)
+        isVisible = false
+        frameLink = { [links = thread.links] in links.add($0) }
+        maximumFramesPerSecond = Int(native.refreshRate)
+        moved()
+        resized()
+        Self.windows.append(self)
+        try native.observe(
+            { [weak self] change in self?.changed(change) },
+            { [weak self] input in self?.pointer(input) },
+            { [weak self] input in self?.wheel(input) },
+            { [weak self] input in self?.touchpad(input) },
+            { [weak self] input, characters, plain in self?.key(input, characters, plain) }
+        )
+    }
+
+    public var isOpen: Bool { native.isOpen }
+
+    public func show(activate: Bool = true) throws {
+        try native.show(activate)
+    }
+
+    public func hide() throws {
+        try native.hide()
+    }
+
+    public func setTitle(_ title: String) throws {
+        try native.setTitle(title)
+    }
+
+    public func setContentSize(_ size: CGSize) throws {
+        try native.setClientSize(Float(size.width), Float(size.height))
+    }
+
+    public func setBackground(_ color: LoomCoreColor, dark: Bool) throws {
+        guard let value = LoomVisualBacking.color(color) else { return }
+        try native.setBackground(value, dark)
+    }
+
+    open func closeRequested() {
+        close()
+    }
+
+    public func close() {
+        guard finish() else { return }
+        try? native.close()
+        if Self.windows.isEmpty { Self.lastWindowClosed?() }
+    }
+
+    private func finish() -> Bool {
+        guard let index = Self.windows.firstIndex(where: { $0 === self }) else { return false }
+        Self.windows.remove(at: index)
+        post(Self.willCloseNotification)
+        isVisible = false
+        isKeyWindow = false
+        contentView = nil
+        pressTarget = nil
+        gestureTarget = nil
+        hovered = []
+        return true
+    }
+
+    open override var contentView: LoomCoreView? {
+        get { super.contentView }
+        set {
+            guard newValue !== super.contentView else { return }
+            super.contentView?.layer?.removeFromSuperlayer()
+            super.contentView = newValue
+            guard let newValue, let layer = newValue.layer else { return }
+            root.addSublayer(layer)
+            newValue.frame = CGRect(origin: .zero, size: contentSize)
+        }
+    }
+
+    public var contentSize: CGSize {
+        CGSize(width: CGFloat(native.clientWidth), height: CGFloat(native.clientHeight))
+    }
+
+    open override var mouseLocationOutsideOfEventStream: CGPoint {
+        get {
+            let point = native.pointer
+            return CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))
+        }
+        set {}
+    }
+
+    open override var cursor: LoomCursor {
+        didSet { if cursor != oldValue { try? native.setCursor(cursor.resource) } }
+    }
+
+    private func changed(_ change: WindowChange) {
+        switch change {
+        case .resized: resized()
+        case .scaled:
+            backingScaleFactor = CGFloat(native.scale)
+            moved()
+            LoomTransaction.flush()
+        case .moved: moved()
+        case .activated: isKeyWindow = true
+        case .deactivated: isKeyWindow = false
+        case .shown, .hidden:
+            isMiniaturized = native.isMinimized
+            isVisible = native.isVisible
+        case .resizeStarted: inLiveResize = true
+        case .resizeEnded: inLiveResize = false
+        case .closeRequested: closeRequested()
+        case .closed:
+            if finish(), Self.windows.isEmpty { Self.lastWindowClosed?() }
+        default: break
+        }
+    }
+
+    private func moved() {
+        let origin = native.origin
+        frame = CGRect(origin: CGPoint(x: CGFloat(origin.x), y: CGFloat(origin.y)), size: contentSize)
+        maximumFramesPerSecond = Int(native.refreshRate)
+        post(Self.didMoveNotification)
+    }
+
+    private func resized() {
+        let size = contentSize
+        frame.size = size
+        LoomTransaction.begin()
+        LoomTransaction.setDisableActions(true)
+        root.frame = CGRect(origin: .zero, size: size)
+        LoomTransaction.commit()
+        contentView?.frame = CGRect(origin: .zero, size: size)
+        LoomTransaction.flush()
+    }
+
+    private func event(_ type: LoomInputEvent.EventType, _ x: Float, _ y: Float, _ modifiers: UInt32, age: Double = 0) -> LoomInputEvent {
+        LoomInputEvent(
+            type: type,
+            locationInWindow: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+            timestamp: ProcessInfo.processInfo.systemUptime - age,
+            window: self,
+            modifierFlags: LoomInputEvent.ModifierFlags(native: modifiers)
+        )
+    }
+
+    private func pointer(_ input: PointerInput) {
+        pressedMouseButtons = Int(input.buttons)
+        switch input.action {
+        case .pressed:
+            let event = event(input.button == 0 ? .leftMouseDown : .rightMouseDown, input.x, input.y, input.modifiers, age: input.age)
+            event.clickCount = Int(input.clickCount)
+            sendEvent(event)
+        case .released:
+            guard input.button == 0 else { return }
+            let event = event(.leftMouseUp, input.x, input.y, input.modifiers, age: input.age)
+            event.clickCount = Int(input.clickCount)
+            sendEvent(event)
+        case .moved:
+            guard input.buttons == 0 || input.buttons & 1 != 0 else { return }
+            let event = event(input.buttons == 0 ? .mouseMoved : .leftMouseDragged, input.x, input.y, input.modifiers, age: input.age)
+            event.clickCount = Int(input.clickCount)
+            sendEvent(event)
+        case .left:
+            sendEvent(event(.mouseExited, input.x, input.y, input.modifiers))
+        default:
+            pressTarget = nil
+        }
+    }
+
+    private func wheel(_ input: WheelInput) {
+        let event = event(.scrollWheel, input.x, input.y, input.modifiers, age: input.age)
+        event.scrollingDeltaX = CGFloat(input.deltaX)
+        event.scrollingDeltaY = CGFloat(input.deltaY)
+        event.hasPreciseScrollingDeltas = input.precise
+        sendEvent(event)
+    }
+
+    func touchpad(_ input: TouchpadInput) {
+        let steps: [LoomTouchpadGesture.Step]
+        if input.moved {
+            steps = gesture.moved(input.status, dx: CGFloat(input.deltaX), dy: CGFloat(input.deltaY), ratio: CGFloat(input.ratio)).map { [$0] } ?? []
+        } else {
+            steps = gesture.status(input.status)
+        }
+        for step in steps {
+            let event = event(step.magnifies ? .magnify : .scrollWheel, input.x, input.y, input.modifiers)
+            event.phase = step.phase
+            event.momentumPhase = step.momentum
+            event.scrollingDeltaX = step.dx
+            event.scrollingDeltaY = step.dy
+            event.magnification = step.magnification
+            if step.phase == .began || gestureTarget == nil { gestureTarget = contentView?.hitTest(event.locationInWindow) }
+            sendEvent(event)
+        }
+        if !gesture.isActive { gestureTarget = nil }
+    }
+
+    private func key(_ input: KeyInput, _ characters: String, _ plain: String) {
+        let code = LoomKeyMap.code(scan: input.scanCode)
+        guard !LoomKeyMap.isModifier(code) else { return }
+        let point = native.pointer
+        let event = event(input.down ? .keyDown : .keyUp, point.x, point.y, input.modifiers, age: input.age)
+        event.keyCode = code
+        event.modifierFlags.formUnion(LoomKeyMap.flags(of: code))
+        let named = LoomKeyMap.characters(of: code)
+        event.characters = named ?? characters
+        event.charactersIgnoringModifiers = named ?? plain
+        event.isARepeat = input.repeat
+        sendEvent(event)
+    }
+
+    open func sendEvent(_ event: LoomInputEvent) {
+        guard let event = LoomInputEvent.filter(event) else { return }
+        currentEvent = event
+        let point = event.locationInWindow
+        switch event.type {
+        case .leftMouseDown:
+            guard let view = contentView?.hitTest(point) else { return }
+            if view.acceptsFirstResponder { makeFirstResponder(view) }
+            pressTarget = view
+            view.mouseDown(with: event)
+        case .leftMouseDragged:
+            pressTarget?.mouseDragged(with: event)
+        case .leftMouseUp:
+            let view = pressTarget
+            pressTarget = nil
+            view?.mouseUp(with: event)
+            let moved = LoomInputEvent(type: .mouseMoved, locationInWindow: point, timestamp: event.timestamp, window: self, modifierFlags: event.modifierFlags)
+            hover(at: contentView?.bounds.contains(point) == true ? point : nil, with: moved)
+        case .rightMouseDown:
+            contentView?.hitTest(point)?.rightMouseDown(with: event)
+        case .mouseMoved:
+            hover(at: point, with: event)
+        case .mouseExited:
+            hover(at: nil, with: event)
+        case .scrollWheel:
+            (gestureTarget ?? contentView?.hitTest(point))?.scrollWheel(with: event)
+        case .magnify:
+            (gestureTarget ?? contentView?.hitTest(point))?.magnify(with: event)
+        case .rotate:
+            (gestureTarget ?? contentView?.hitTest(point))?.rotate(with: event)
+        case .keyDown:
+            keyTarget?.keyDown(with: event)
+        case .keyUp:
+            keyTarget?.keyUp(with: event)
+        }
+    }
+
+    private var keyTarget: LoomResponder? {
+        firstResponder === self ? contentView : firstResponder
+    }
+
+    private func hover(at point: CGPoint?, with event: LoomInputEvent) {
+        var under: [LoomCoreView] = []
+        var view = point.flatMap { contentView?.hitTest($0) }
+        while let current = view {
+            if current.tracksPointer { under.append(current) }
+            view = current.superview
+        }
+        let left = hovered.filter { old in !under.contains { $0 === old } }
+        hovered = under
+        for view in left { view.mouseExited(with: event) }
+        for view in under { view.mouseMoved(with: event) }
+    }
+}
+
+extension LoomInputEvent.ModifierFlags {
+    init(native: UInt32) {
+        let flags: [LoomInputEvent.ModifierFlags] = [.shift, .command, .option, .control, .capsLock]
+        self = flags.indices.reduce(into: []) { result, index in
+            if native & 1 << UInt32(index) != 0 { result.insert(flags[index]) }
+        }
+    }
+}
+
+extension LoomCursor {
+    var resource: Int32 {
+        switch self {
+        case .arrow, .contextualMenu, .disappearingItem, .dragCopy: return 32512
+        case .iBeam, .iBeamVertical: return 32513
+        case .crosshair: return 32515
+        case .resizeNorthWestSouthEast: return 32642
+        case .resizeNorthEastSouthWest: return 32643
+        case .resizeLeftRight, .resizeLeft, .resizeRight: return 32644
+        case .resizeUpDown, .resizeUp, .resizeDown: return 32645
+        case .openHand, .closedHand: return 32646
+        case .operationNotAllowed: return 32648
+        case .pointingHand, .dragLink: return 32649
+        }
+    }
+}
