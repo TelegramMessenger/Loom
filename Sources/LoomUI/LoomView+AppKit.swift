@@ -377,9 +377,11 @@ extension LoomView: NSTextFieldDelegate {
         return field
     }
 
-    func postAccessibilityLayoutChange() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+    func accessibilityContentChanged(structural: Bool) {
+        if structural { NSAccessibility.post(element: self, notification: .layoutChanged) }
     }
+
+    func accessibilityFocusChanged() {}
 
     func show(_ cursor: LoomCursor) {
         cursor.nsCursor?.set()

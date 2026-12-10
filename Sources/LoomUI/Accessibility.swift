@@ -18,6 +18,10 @@ final class LoomAccessibilityElement: LoomPlatformAccessibilityElement {
     var groupChildren: [Any]?
     var scrollArea = false
     var tabChildren: [ObjectIdentifier: LoomAccessibilityElement] = [:]
+    #if os(Windows)
+    var accessibleLinks: [LoomAccessibilityElement] = []
+    var accessibleActions: [String: LoomAccessibleActionItem] = [:]
+    #endif
     private var rowProxyPolicyID: String?
     private weak var rowProxyModel: AnyObject?
     var hasRowProxyModel: Bool { rowProxyPolicyID != nil }

@@ -29,8 +29,6 @@ extension LoomView {
         return field
     }
 
-    func postAccessibilityLayoutChange() {}
-
     func releasePointerLock() {}
 
     func hideInputCaptureHint() {}

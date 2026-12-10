@@ -94,6 +94,7 @@ open class LoomCoreWindow: LoomResponder {
     package var workArea: ((CGPoint) -> CGRect)?
     package var registerDrops: (() -> Void)?
     package var textInput: (any LoomTextInputLink)?
+    package var accessibility: (any LoomAccessibilityLink)?
     package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?
 
     public init(backingScaleFactor: CGFloat = 1) {

@@ -349,7 +349,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     var fields: [ObjectIdentifier: LoomFieldView] = [:]
     var multilineFields: Set<ObjectIdentifier> = []
     var pressed: Element?
-    public internal(set) var focused: Element?
+    public internal(set) var focused: Element? { didSet { if focused !== oldValue { accessibilityFocusChanged() } } }
     let focusRing: LoomCALayer = {
         let l = LoomCALayer()
         l.borderWidth = 2
@@ -1604,7 +1604,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
-        if structural && !accessibilityElements.isEmpty { postAccessibilityLayoutChange() }
+        if !accessibilityElements.isEmpty { accessibilityContentChanged(structural: structural) }
         let t3 = LoomCACurrentMediaTime()
         metrics.lastFlush = (t1 - t0) * 1000
         metrics.lastLayout = (t2 - t1) * 1000

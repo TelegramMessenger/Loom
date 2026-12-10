@@ -23,6 +23,7 @@ open class LoomHostWindow: LoomWindow {
     private var gesture = LoomTouchpadGesture()
     private var gestureTarget: LoomCoreView?
     private(set) var drops: WindowDrop?
+    private(set) var reader: LoomWindowAccessibility?
     private var dropContent: LoomDropContent?
     private weak var dropDestination: (any LoomDropDestination)?
 
@@ -65,6 +66,10 @@ open class LoomHostWindow: LoomWindow {
             return CGRect(x: CGFloat(area.x), y: CGFloat(area.y), width: CGFloat(area.width), height: CGFloat(area.height))
         }
         registerDrops = { [weak self] in self?.acceptDrops() }
+        let reader = LoomWindowAccessibility(window: self, native: native)
+        accessibility = reader
+        self.reader = reader
+        LoomScreenReader.isRunning = { WindowAccessibility.screenReader }
         frameLink = { [links = thread.links] in links.add($0) }
         maximumFramesPerSecond = Int(native.refreshRate)
         moved()
@@ -124,6 +129,7 @@ open class LoomHostWindow: LoomWindow {
         isKeyWindow = false
         contentView = nil
         input.close()
+        reader?.close()
         dropContent = nil
         try? drops?.close()
         drops = nil
@@ -169,7 +175,9 @@ open class LoomHostWindow: LoomWindow {
             moved()
             LoomTransaction.flush()
         case .moved: moved()
-        case .activated: isKeyWindow = true
+        case .activated:
+            isKeyWindow = true
+            reader?.focusChanged()
         case .deactivated: isKeyWindow = false
         case .shown, .hidden:
             isMiniaturized = native.isMinimized

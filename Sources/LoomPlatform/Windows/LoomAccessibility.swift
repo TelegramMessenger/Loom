@@ -31,6 +31,7 @@ public struct LoomAccessibilityRole: RawRepresentable, Hashable, Sendable {
     public static let menu = LoomAccessibilityRole(rawValue: "menu")
     public static let heading = LoomAccessibilityRole(rawValue: "heading")
     public static let tabGroup = LoomAccessibilityRole(rawValue: "tabGroup")
+    public static let tab = LoomAccessibilityRole(rawValue: "tab")
     public static let toolbar = LoomAccessibilityRole(rawValue: "toolbar")
     public static let disclosureTriangle = LoomAccessibilityRole(rawValue: "disclosureTriangle")
     public static let textArea = LoomAccessibilityRole(rawValue: "textArea")
@@ -42,9 +43,14 @@ public struct LoomAccessibilityRole: RawRepresentable, Hashable, Sendable {
 }
 
 open class LoomPlatformAccessibilityElement: NSObject {
+    private static var lastID: Int64 = 0
+
+    package let accessibleID: Int64
     private weak var parent: AnyObject?
 
     public override init() {
+        Self.lastID += 1
+        accessibleID = Self.lastID
         super.init()
     }
 

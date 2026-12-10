@@ -10,11 +10,12 @@ public enum PlatformAccessibilitySettings {
 }
 #elseif os(Windows)
 import Foundation
+import LoomPlatform
 
 public enum PlatformAccessibilitySettings {
     public static var reduceMotion = false { didSet { if reduceMotion != oldValue { changed() } } }
     public static var reduceTransparency = false { didSet { if reduceTransparency != oldValue { changed() } } }
-    public static var isScreenReaderRunning = false
+    public static var isScreenReaderRunning: Bool { LoomScreenReader.isRunning() }
     public static let notificationCenter = NotificationCenter.default
     public static let displayOptionsDidChangeNotification = Notification.Name("LoomAccessibilityDisplayOptionsDidChange")
 

@@ -595,7 +595,7 @@ extension LoomView {
         guard let range = moveRange(fe, around: from), range.contains(to), runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(fe, from: from, to: to)
-        postAccessibilityLayoutChange()
+        accessibilityContentChanged(structural: true)
         return true
     }
 }
