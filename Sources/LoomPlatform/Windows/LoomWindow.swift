@@ -5,6 +5,10 @@ import LoomUICore
 
 public typealias LoomWindow = LoomCoreWindow
 
+package protocol LoomFrameLink: AnyObject {
+    func invalidate()
+}
+
 open class LoomCoreWindow: LoomResponder {
     public static let didBecomeKeyNotification = Notification.Name("LoomWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomWindowDidResignKey")
@@ -28,6 +32,7 @@ open class LoomCoreWindow: LoomResponder {
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
     package var capturesPointer = false
+    package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?
 
     public init(backingScaleFactor: CGFloat = 1) {
         storedScale = backingScaleFactor

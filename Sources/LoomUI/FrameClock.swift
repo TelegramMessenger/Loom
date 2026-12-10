@@ -33,6 +33,9 @@ final class LoomFrameClock: NSObject {
     private var pacingGeneration = -1
     private var nativeRate: Float = 60
     private var timerRate: Double = 0
+    #if os(Windows)
+    private var linkFrames = 0
+    #endif
     private(set) var frameTarget: CFTimeInterval = 0
     private(set) var framePeriod: CFTimeInterval = 0
 
@@ -214,6 +217,13 @@ final class LoomFrameClock: NSObject {
             return
         }
         #endif
+        #if os(Windows)
+        if let link = view?.window?.frameLink?({ [weak self] timestamp, target in self?.linkStep(timestamp, target) }) {
+            linkFrames = 0
+            self.link = link
+            return
+        }
+        #endif
         let rate = desiredTimerRate
         timerRate = rate
         let t = DispatchSource.makeTimerSource(queue: .main)
@@ -226,6 +236,9 @@ final class LoomFrameClock: NSObject {
     private func stop() {
         #if canImport(QuartzCore)
         if #available(macOS 14.0, *), let link = link as? CADisplayLink { link.invalidate() }
+        #endif
+        #if os(Windows)
+        (link as? LoomFrameLink)?.invalidate()
         #endif
         link = nil
         timer?.cancel()
@@ -246,6 +259,19 @@ final class LoomFrameClock: NSObject {
         let start = LoomCACurrentMediaTime()
         deliver(link.targetTimestamp)
         paced(timestamp: link.timestamp, target: link.targetTimestamp, start: start)
+    }
+    #endif
+
+    #if os(Windows)
+    private func linkStep(_ timestamp: Double, _ target: Double) {
+        if pacingGeneration != LoomFramePacing.generation { updateRate() }
+        linkFrames += 1
+        guard linkFrames % rateDivisor == 0 else { return }
+        framePeriod = min(max((target - timestamp) * Double(rateDivisor), 1.0 / 480), 0.1)
+        let start = LoomCACurrentMediaTime()
+        deliver(target)
+        guard paces || LoomFramePacing.probe != nil else { return }
+        paced(timestamp: target - framePeriod, target: target, start: start)
     }
     #endif
 
