@@ -13,6 +13,7 @@ open class LoomHostWindow: LoomWindow {
     private let thread: LoomCompositionThread
     private let root = LoomCoreLayer()
     private let host: LoomVisualHost
+    let input: LoomWindowTextInput
     private var pressTarget: LoomCoreView?
     private var hovered: [LoomCoreView] = []
     private var gesture = LoomTouchpadGesture()
@@ -22,9 +23,11 @@ open class LoomHostWindow: LoomWindow {
         self.thread = thread
         native = NativeWindow(thread.compositor, title, Float(size.width), Float(size.height))
         host = LoomVisualHost(root: root, thread: thread)
+        input = LoomWindowTextInput(window: native)
         super.init(backingScaleFactor: CGFloat(native.scale))
         try native.content.children.insertAtTop(host.visual)
         isVisible = false
+        textInput = input
         frameLink = { [links = thread.links] in links.add($0) }
         maximumFramesPerSecond = Int(native.refreshRate)
         moved()
@@ -79,6 +82,7 @@ open class LoomHostWindow: LoomWindow {
         isVisible = false
         isKeyWindow = false
         contentView = nil
+        input.close()
         pressTarget = nil
         gestureTarget = nil
         hovered = []
@@ -140,6 +144,7 @@ open class LoomHostWindow: LoomWindow {
         frame = CGRect(origin: CGPoint(x: CGFloat(origin.x), y: CGFloat(origin.y)), size: contentSize)
         maximumFramesPerSecond = Int(native.refreshRate)
         post(Self.didMoveNotification)
+        input.layoutChanged()
     }
 
     private func resized() {

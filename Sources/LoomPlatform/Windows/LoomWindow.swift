@@ -9,6 +9,22 @@ package protocol LoomFrameLink: AnyObject {
     func invalidate()
 }
 
+package protocol LoomTextInputClient: AnyObject {
+    var inputText: String { get }
+    var inputAnchor: Int { get }
+    var inputHead: Int { get }
+    func replaceInput(_ range: NSRange, with text: String, selecting selection: NSRange)
+    func selectInput(_ range: NSRange)
+    func composeInput(_ range: NSRange?, target: NSRange?)
+    func inputBounds(_ range: NSRange?) -> CGRect
+}
+
+package protocol LoomTextInputLink: AnyObject {
+    func focus(_ client: (any LoomTextInputClient)?)
+    func changed()
+    func endComposition()
+}
+
 open class LoomCoreWindow: LoomResponder {
     public static let didBecomeKeyNotification = Notification.Name("LoomWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomWindowDidResignKey")
@@ -32,6 +48,7 @@ open class LoomCoreWindow: LoomResponder {
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
     package var capturesPointer = false
+    package var textInput: (any LoomTextInputLink)?
     package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?
 
     public init(backingScaleFactor: CGFloat = 1) {

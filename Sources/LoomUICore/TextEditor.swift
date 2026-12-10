@@ -15,6 +15,7 @@ package struct LoomTextEditor {
     private enum Edit {
         case typing
         case deleting
+        case composing
     }
 
     private enum Kind {
@@ -33,6 +34,7 @@ package struct LoomTextEditor {
     private var done: [State] = []
     private var undone: [State] = []
     private var current: Edit?
+    private var composing = false
 
     package init() {}
 
@@ -173,6 +175,31 @@ package struct LoomTextEditor {
         record(step == .character ? .deleting : nil)
         replace(NSRange(location: min(head, other), length: abs(head - other)), with: "")
         return true
+    }
+
+    package mutating func beginComposition() {
+        composing = true
+        current = nil
+    }
+
+    package mutating func endComposition() {
+        composing = false
+        if current == .composing, done.last?.text == text { done.removeLast() }
+        current = nil
+    }
+
+    package mutating func replace(_ range: NSRange, with string: String, selecting selection: NSRange) {
+        let start = min(max(range.location, 0), length)
+        let end = min(max(start, range.location + range.length), length)
+        record(composing ? .composing : nil)
+        replace(NSRange(location: start, length: end - start), with: sanitized(string))
+        place(selection)
+    }
+
+    package mutating func place(_ selection: NSRange) {
+        anchor = aligned(selection.location)
+        head = aligned(selection.location + selection.length)
+        if !composing { current = nil }
     }
 
     @discardableResult

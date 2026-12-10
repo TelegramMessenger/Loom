@@ -5,7 +5,7 @@ import LoomCore
 import LoomGeometry
 import LoomUICore
 
-final class LoomFieldView: LoomPlatformView {
+final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private enum Key {
         static let left: UInt16 = 0x7B
         static let right: UInt16 = 0x7C
@@ -41,6 +41,9 @@ final class LoomFieldView: LoomPlatformView {
     private var blinks = 0
     private var observers: [NSObjectProtocol] = []
     private var adopted: String?
+    private weak var input: (any LoomTextInputLink)?
+    private(set) var composition: NSRange?
+    private var target: NSRange?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -60,6 +63,7 @@ final class LoomFieldView: LoomPlatformView {
         get { editor.text }
         set {
             guard newValue != editor.text else { return }
+            if composition != nil { input?.endComposition() }
             editor.setText(newValue)
             textChanged()
         }
@@ -68,7 +72,13 @@ final class LoomFieldView: LoomPlatformView {
     var placeholderAttributedString: NSAttributedString? { didSet { needsDisplay = true } }
     var font: LoomFont? { didSet { if font != oldValue { textChanged() } } }
     var textColor: LoomColor? { didSet { if textColor != oldValue { textChanged() } } }
-    var isSecure = false { didSet { if isSecure != oldValue { textChanged() } } }
+    var isSecure = false {
+        didSet {
+            guard isSecure != oldValue else { return }
+            if isEditing { attachInput() }
+            textChanged()
+        }
+    }
 
     var isEnabled = true {
         didSet { if isEnabled != oldValue { selectionChanged() } }
@@ -142,6 +152,13 @@ final class LoomFieldView: LoomPlatformView {
         reveal()
         syncCaret()
         needsDisplay = true
+        input?.changed()
+    }
+
+    private func attachInput() {
+        input?.focus(nil)
+        input = isEditing && !isSecure ? window?.textInput : nil
+        input?.focus(self)
     }
 
     private func reveal() {
@@ -232,6 +249,16 @@ final class LoomFieldView: LoomPlatformView {
             context.textPosition = CGPoint(x: -scroll.x, y: bounds.height - y - ascent)
             row.line.draw(in: context)
         }
+        underline(composition, 1, rows, in: context)
+        underline(target, 2, rows, in: context)
+    }
+
+    private func underline(_ range: NSRange?, _ thickness: CGFloat, _ rows: LoomFieldLayout, in context: LoomCGContext) {
+        guard let range else { return }
+        context.setFillColor(ink)
+        for rect in rows.rects(for: range) {
+            context.fill(CGRect(x: rect.minX - scroll.x, y: bounds.height - top - rect.maxY + scroll.y, width: rect.width, height: thickness))
+        }
     }
 
     override func hitTest(_ point: CGPoint) -> LoomCoreView? {
@@ -246,12 +273,14 @@ final class LoomFieldView: LoomPlatformView {
         isEditing = true
         editor.selectAll()
         owner?.fieldFocusChanged(self)
+        attachInput()
         selectionChanged()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         isEditing = false
+        attachInput()
         pressed = nil
         editor.move(to: editor.head, extending: false)
         owner?.fieldFocusChanged(self)
@@ -268,6 +297,7 @@ final class LoomFieldView: LoomPlatformView {
     }
 
     override func mouseDown(with event: LoomInputEvent) {
+        if composition != nil { input?.endComposition() }
         let offset = offset(at: convert(event.locationInWindow, from: nil))
         pressClicks = max(1, event.clickCount)
         if event.modifierFlags.contains(.shift), pressClicks == 1 {
@@ -299,6 +329,7 @@ final class LoomFieldView: LoomPlatformView {
     }
 
     override func keyDown(with event: LoomInputEvent) {
+        if composition != nil { input?.endComposition() }
         if !isEnabled || !take(event) { super.keyDown(with: event) }
     }
 
@@ -407,6 +438,37 @@ final class LoomFieldView: LoomPlatformView {
     private func edited() {
         textChanged()
         owner?.fieldChanged(self)
+    }
+
+    var inputText: String { editor.text }
+    var inputAnchor: Int { editor.anchor }
+    var inputHead: Int { editor.head }
+
+    func replaceInput(_ range: NSRange, with text: String, selecting selection: NSRange) {
+        editor.replace(range, with: text, selecting: selection)
+        edited()
+    }
+
+    func selectInput(_ range: NSRange) {
+        editor.place(range)
+        column = nil
+        selectionChanged()
+    }
+
+    func composeInput(_ range: NSRange?, target: NSRange?) {
+        if composition == nil, range != nil { editor.beginComposition() }
+        if composition != nil, range == nil { editor.endComposition() }
+        composition = range
+        self.target = target
+        needsDisplay = true
+    }
+
+    func inputBounds(_ range: NSRange?) -> CGRect {
+        guard let range else { return convert(bounds, to: nil) }
+        let rows = rows
+        let rects = rows.rects(for: range)
+        let area = rects.dropFirst().reduce(rects.first ?? rows.caret(at: range.location)) { $0.union($1) }
+        return convert(area.offsetBy(dx: -scroll.x, dy: top - scroll.y), to: nil)
     }
 
     func insert(_ text: String) {
