@@ -12,6 +12,15 @@ open class LoomHostWindow: LoomWindow {
         case page(height: CGFloat)
     }
 
+    public enum Backdrop {
+        case none
+        case mica
+        case acrylic
+        case tabbed
+    }
+
+    public static let systemThemeDidChangeNotification = Notification.Name("LoomSystemThemeDidChange")
+
     public private(set) static var windows: [LoomHostWindow] = []
     public static var lastWindowClosed: (() -> Void)?
 
@@ -22,6 +31,8 @@ open class LoomHostWindow: LoomWindow {
     private weak var owner: LoomHostWindow?
     private let isPopup: Bool
     private var isFinished = false
+    private var isSystemDark = LoomHostWindow.isSystemDark
+    private var frameAutosaveName = ""
     let input: LoomWindowTextInput
     private var pressTarget: LoomCoreView?
     private var hovered: [LoomCoreView] = []
@@ -115,6 +126,46 @@ open class LoomHostWindow: LoomWindow {
         }
     }
 
+    public var contentMinSize: CGSize = .zero {
+        didSet {
+            if contentMinSize != oldValue { try? native.setMinimumSize(Float(contentMinSize.width), Float(contentMinSize.height)) }
+        }
+    }
+
+    public static var isSystemDark: Bool { NativeWindow.systemDark }
+
+    @discardableResult
+    public func setBackdrop(_ backdrop: Backdrop) throws -> Bool {
+        switch backdrop {
+        case .none: return try native.setBackdrop(.none)
+        case .mica: return try native.setBackdrop(.mica)
+        case .acrylic: return try native.setBackdrop(.acrylic)
+        case .tabbed: return try native.setBackdrop(.tabbed)
+        }
+    }
+
+    private static func autosaveKey(_ name: String) -> String { "LoomWindow Frame \(name)" }
+
+    @discardableResult
+    public func setFrameAutosaveName(_ name: String) -> Bool {
+        frameAutosaveName = name
+        guard !name.isEmpty, let saved = UserDefaults.standard.string(forKey: Self.autosaveKey(name)) else { return false }
+        native.placement = saved
+        return true
+    }
+
+    private func saveFrame() {
+        guard !frameAutosaveName.isEmpty, native.isOpen else { return }
+        UserDefaults.standard.set(native.placement, forKey: Self.autosaveKey(frameAutosaveName))
+    }
+
+    private func themeChanged() {
+        let dark = Self.isSystemDark
+        guard dark != isSystemDark else { return }
+        isSystemDark = dark
+        post(Self.systemThemeDidChangeNotification)
+    }
+
     public var captionButtonsFrame: CGRect {
         let frame = native.captionFrame
         return CGRect(x: CGFloat(frame.x), y: CGFloat(frame.y), width: CGFloat(frame.width), height: CGFloat(frame.height))
@@ -151,6 +202,7 @@ open class LoomHostWindow: LoomWindow {
     private func finish() -> Bool {
         guard !isFinished else { return false }
         isFinished = true
+        saveFrame()
         Self.windows.removeAll { $0 === self }
         post(Self.willCloseNotification)
         isVisible = false
@@ -215,6 +267,7 @@ open class LoomHostWindow: LoomWindow {
         case .closeRequested: closeRequested()
         case .closed:
             if finish() { closed() }
+        case .themeChanged: themeChanged()
         case .framePressed: post(Self.didPressFrameNotification)
         default: break
         }
