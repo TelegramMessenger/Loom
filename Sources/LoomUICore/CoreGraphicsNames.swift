@@ -21,4 +21,25 @@ public typealias LoomCGGlyph = CGGlyph
 
 @inlinable public func LoomCGColorSpaceCreateDeviceRGB() -> LoomCGColorSpace { CGColorSpaceCreateDeviceRGB() }
 @inlinable public func LoomCGColorSpaceCreateDeviceGray() -> LoomCGColorSpace { CGColorSpaceCreateDeviceGray() }
+#else
+public typealias LoomCGColor = LoomCoreColor
+public typealias LoomCGColorSpace = LoomColorSpace
+public typealias LoomCGImage = LoomCoreImage
+public typealias LoomCGDataProvider = LoomDataProvider
+public typealias LoomCGPath = LoomPath
+public typealias LoomCGMutablePath = LoomMutablePath
+public typealias LoomCGGradient = LoomGradient
+public typealias LoomCGContext = LoomGraphicsContext
+
+public typealias LoomCGLineJoin = LoomLineJoin
+public typealias LoomCGLineCap = LoomLineCap
+public typealias LoomCGPathFillRule = LoomPathFillRule
+public typealias LoomCGBlendMode = LoomBlendMode
+public typealias LoomCGGradientDrawingOptions = LoomGradientDrawingOptions
+public typealias LoomCGImageAlphaInfo = LoomImageAlphaInfo
+public typealias LoomCGBitmapInfo = LoomBitmapInfo
+public typealias LoomCGGlyph = UInt16
+
+public func LoomCGColorSpaceCreateDeviceRGB() -> LoomCGColorSpace { LoomColorSpace(name: LoomColorSpace.deviceRGB)! }
+public func LoomCGColorSpaceCreateDeviceGray() -> LoomCGColorSpace { LoomColorSpace(name: LoomColorSpace.deviceGray)! }
 #endif

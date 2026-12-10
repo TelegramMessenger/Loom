@@ -22,6 +22,23 @@ final class Transform3DTests: XCTestCase {
         XCTAssertTrue(affine.concatenating(.identity) == affine && LoomTransform3D.identity.concatenating(affine) == affine)
     }
 
+    func testInverseUndoesTheTransform() {
+        let t = LoomTransform3D(rotationAngle: 0.7, x: 1, y: 2, z: 3).translatedBy(x: 10, y: -4, z: 2).scaledBy(x: 2, y: 3, z: 1)
+        let p = t.concatenating(t.inverted())
+        let product = [p.m11, p.m12, p.m13, p.m14, p.m21, p.m22, p.m23, p.m24, p.m31, p.m32, p.m33, p.m34, p.m41, p.m42, p.m43, p.m44]
+        let identity: [CGFloat] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        for (x, y) in zip(product, identity) { XCTAssertEqual(x, y, accuracy: 1e-12) }
+        let flat = LoomTransform3D(scaleX: 0, y: 1, z: 1)
+        XCTAssertEqual(flat.inverted(), flat)
+        XCTAssertEqual(flat.determinant, 0)
+        XCTAssertEqual(LoomTransform3D(scaleX: 2, y: 3, z: 4).translatedBy(x: 5, y: 6, z: 7).determinant, 24)
+        XCTAssertEqual(t.determinant, 6, accuracy: 1e-12)
+        XCTAssertTrue(LoomTransform3D(translationX: 3, y: 4, z: 0).isAffine)
+        XCTAssertFalse(LoomTransform3D(translationX: 0, y: 0, z: 1).isAffine)
+        let affine = CGAffineTransform(a: 1, b: 2, c: 3, d: 4, tx: 5, ty: 6)
+        XCTAssertEqual(LoomTransform3D(affine: affine).affineTransform, affine)
+    }
+
     #if canImport(QuartzCore)
     private func values(_ t: CATransform3D) -> [CGFloat] {
         [t.m11, t.m12, t.m13, t.m14, t.m21, t.m22, t.m23, t.m24, t.m31, t.m32, t.m33, t.m34, t.m41, t.m42, t.m43, t.m44]
@@ -41,13 +58,13 @@ final class Transform3DTests: XCTestCase {
         func random(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
         var exact = [String: Int]()
         var worst = [String: CGFloat]()
-        func record(_ name: String, _ ours: LoomTransform3D, _ theirs: CATransform3D) {
+        func record(_ name: String, _ ours: LoomTransform3D, _ theirs: CATransform3D, tolerance: CGFloat = 1e-12) {
             let a = values(ours), b = values(theirs)
             var error: CGFloat = 0
             for (x, y) in zip(a, b) where x != y { error = max(error, abs(x - y) / max(1, abs(y))) }
             if error == 0 { exact[name, default: 0] += 1 }
             worst[name] = max(worst[name] ?? 0, error)
-            XCTAssertLessThanOrEqual(error, 1e-12, name)
+            XCTAssertLessThanOrEqual(error, tolerance, name)
         }
         for _ in 0..<2000 {
             var base = CATransform3DIdentity
@@ -66,7 +83,16 @@ final class Transform3DTests: XCTestCase {
             record("concat", ours.concatenating(loom(other)), CATransform3DConcat(base, other))
             record("affine", LoomTransform3D(affine: CGAffineTransform(a: sx, b: tx, c: ty, d: sy, tx: tz, ty: angle)),
                    CATransform3DMakeAffineTransform(CGAffineTransform(a: sx, b: tx, c: ty, d: sy, tx: tz, ty: angle)))
+            record("make translation", LoomTransform3D(translationX: tx, y: ty, z: tz), CATransform3DMakeTranslation(tx, ty, tz))
+            record("make scale", LoomTransform3D(scaleX: sx, y: sy, z: sz), CATransform3DMakeScale(sx, sy, sz))
+            record("invert", ours.inverted(), CATransform3DInvert(base), tolerance: 1e-9)
+            let flat = CATransform3DMakeAffineTransform(CGAffineTransform(a: sx, b: tx, c: ty, d: sy, tx: tz, ty: angle))
+            XCTAssertEqual(ours.isAffine, CATransform3DIsAffine(base))
+            XCTAssertEqual(loom(flat).isAffine, CATransform3DIsAffine(flat))
+            XCTAssertEqual(loom(flat).affineTransform, CATransform3DGetAffineTransform(flat))
         }
+        let singular = CATransform3DMakeScale(0, 1, 1)
+        XCTAssertEqual(values(loom(singular).inverted()), values(CATransform3DInvert(singular)))
         for name in worst.keys.sorted() {
             print("LoomTransform3D vs Core Animation:", name, "bit-exact", exact[name, default: 0], "of 2000, worst relative error", worst[name] ?? 0)
         }

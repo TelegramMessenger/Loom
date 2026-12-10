@@ -94,6 +94,72 @@ public struct LoomTransform3D: Equatable, Sendable {
     public func rotatedBy(angle: CGFloat, x: CGFloat, y: CGFloat, z: CGFloat) -> LoomTransform3D {
         LoomTransform3D(rotationAngle: angle, x: x, y: y, z: z).concatenating(self)
     }
+
+    public init(translationX tx: CGFloat, y ty: CGFloat, z tz: CGFloat) {
+        self.init()
+        m41 = tx
+        m42 = ty
+        m43 = tz
+    }
+
+    public init(scaleX sx: CGFloat, y sy: CGFloat, z sz: CGFloat) {
+        self.init()
+        m11 = sx
+        m22 = sy
+        m33 = sz
+    }
+
+    public var isAffine: Bool {
+        m13 == 0 && m14 == 0 && m23 == 0 && m24 == 0 && m31 == 0 && m32 == 0 && m33 == 1 && m34 == 0 && m43 == 0 && m44 == 1
+    }
+
+    public var affineTransform: CGAffineTransform {
+        CGAffineTransform(a: m11, b: m12, c: m21, d: m22, tx: m41, ty: m42)
+    }
+
+    public var determinant: CGFloat {
+        let e0 = Double(m11), e1 = Double(m12), e2 = Double(m13), e3 = Double(m14)
+        let e4 = Double(m21), e5 = Double(m22), e6 = Double(m23), e7 = Double(m24)
+        let e8 = Double(m31), e9 = Double(m32), e10 = Double(m33), e11 = Double(m34)
+        let e12 = Double(m41), e13 = Double(m42), e14 = Double(m43), e15 = Double(m44)
+        let i0: Double = e5 * e10 * e15 - e5 * e11 * e14 - e9 * e6 * e15 + e9 * e7 * e14 + e13 * e6 * e11 - e13 * e7 * e10
+        let i4: Double = -e4 * e10 * e15 + e4 * e11 * e14 + e8 * e6 * e15 - e8 * e7 * e14 - e12 * e6 * e11 + e12 * e7 * e10
+        let i8: Double = e4 * e9 * e15 - e4 * e11 * e13 - e8 * e5 * e15 + e8 * e7 * e13 + e12 * e5 * e11 - e12 * e7 * e9
+        let i12: Double = -e4 * e9 * e14 + e4 * e10 * e13 + e8 * e5 * e14 - e8 * e6 * e13 - e12 * e5 * e10 + e12 * e6 * e9
+        return CGFloat(e0 * i0 + e1 * i4 + e2 * i8 + e3 * i12)
+    }
+
+    public func inverted() -> LoomTransform3D {
+        let e0 = Double(m11), e1 = Double(m12), e2 = Double(m13), e3 = Double(m14)
+        let e4 = Double(m21), e5 = Double(m22), e6 = Double(m23), e7 = Double(m24)
+        let e8 = Double(m31), e9 = Double(m32), e10 = Double(m33), e11 = Double(m34)
+        let e12 = Double(m41), e13 = Double(m42), e14 = Double(m43), e15 = Double(m44)
+        let i0: Double = e5 * e10 * e15 - e5 * e11 * e14 - e9 * e6 * e15 + e9 * e7 * e14 + e13 * e6 * e11 - e13 * e7 * e10
+        let i4: Double = -e4 * e10 * e15 + e4 * e11 * e14 + e8 * e6 * e15 - e8 * e7 * e14 - e12 * e6 * e11 + e12 * e7 * e10
+        let i8: Double = e4 * e9 * e15 - e4 * e11 * e13 - e8 * e5 * e15 + e8 * e7 * e13 + e12 * e5 * e11 - e12 * e7 * e9
+        let i12: Double = -e4 * e9 * e14 + e4 * e10 * e13 + e8 * e5 * e14 - e8 * e6 * e13 - e12 * e5 * e10 + e12 * e6 * e9
+        let det: Double = e0 * i0 + e1 * i4 + e2 * i8 + e3 * i12
+        guard det != 0, det.isFinite else { return self }
+        let i1: Double = -e1 * e10 * e15 + e1 * e11 * e14 + e9 * e2 * e15 - e9 * e3 * e14 - e13 * e2 * e11 + e13 * e3 * e10
+        let i5: Double = e0 * e10 * e15 - e0 * e11 * e14 - e8 * e2 * e15 + e8 * e3 * e14 + e12 * e2 * e11 - e12 * e3 * e10
+        let i9: Double = -e0 * e9 * e15 + e0 * e11 * e13 + e8 * e1 * e15 - e8 * e3 * e13 - e12 * e1 * e11 + e12 * e3 * e9
+        let i13: Double = e0 * e9 * e14 - e0 * e10 * e13 - e8 * e1 * e14 + e8 * e2 * e13 + e12 * e1 * e10 - e12 * e2 * e9
+        let i2: Double = e1 * e6 * e15 - e1 * e7 * e14 - e5 * e2 * e15 + e5 * e3 * e14 + e13 * e2 * e7 - e13 * e3 * e6
+        let i6: Double = -e0 * e6 * e15 + e0 * e7 * e14 + e4 * e2 * e15 - e4 * e3 * e14 - e12 * e2 * e7 + e12 * e3 * e6
+        let i10: Double = e0 * e5 * e15 - e0 * e7 * e13 - e4 * e1 * e15 + e4 * e3 * e13 + e12 * e1 * e7 - e12 * e3 * e5
+        let i14: Double = -e0 * e5 * e14 + e0 * e6 * e13 + e4 * e1 * e14 - e4 * e2 * e13 - e12 * e1 * e6 + e12 * e2 * e5
+        let i3: Double = -e1 * e6 * e11 + e1 * e7 * e10 + e5 * e2 * e11 - e5 * e3 * e10 - e9 * e2 * e7 + e9 * e3 * e6
+        let i7: Double = e0 * e6 * e11 - e0 * e7 * e10 - e4 * e2 * e11 + e4 * e3 * e10 + e8 * e2 * e7 - e8 * e3 * e6
+        let i11: Double = -e0 * e5 * e11 + e0 * e7 * e9 + e4 * e1 * e11 - e4 * e3 * e9 - e8 * e1 * e7 + e8 * e3 * e5
+        let i15: Double = e0 * e5 * e10 - e0 * e6 * e9 - e4 * e1 * e10 + e4 * e2 * e9 + e8 * e1 * e6 - e8 * e2 * e5
+        let s = 1 / det
+        return LoomTransform3D(
+            m11: CGFloat(i0 * s), m12: CGFloat(i1 * s), m13: CGFloat(i2 * s), m14: CGFloat(i3 * s),
+            m21: CGFloat(i4 * s), m22: CGFloat(i5 * s), m23: CGFloat(i6 * s), m24: CGFloat(i7 * s),
+            m31: CGFloat(i8 * s), m32: CGFloat(i9 * s), m33: CGFloat(i10 * s), m34: CGFloat(i11 * s),
+            m41: CGFloat(i12 * s), m42: CGFloat(i13 * s), m43: CGFloat(i14 * s), m44: CGFloat(i15 * s)
+        )
+    }
 }
 
 #if !canImport(QuartzCore)
@@ -118,4 +184,24 @@ public func CATransform3DRotate(_ t: CATransform3D, _ angle: CGFloat, _ x: CGFlo
 }
 
 public func CATransform3DMakeAffineTransform(_ m: CGAffineTransform) -> CATransform3D { LoomTransform3D(affine: m) }
+
+public func CATransform3DIsAffine(_ t: CATransform3D) -> Bool { t.isAffine }
+
+public func CATransform3DGetAffineTransform(_ t: CATransform3D) -> CGAffineTransform { t.affineTransform }
+
+public func CATransform3DInvert(_ t: CATransform3D) -> CATransform3D { t.inverted() }
+
+public func CATransform3DEqualToTransform(_ a: CATransform3D, _ b: CATransform3D) -> Bool { a == b }
+
+public func CATransform3DMakeTranslation(_ tx: CGFloat, _ ty: CGFloat, _ tz: CGFloat) -> CATransform3D {
+    LoomTransform3D(translationX: tx, y: ty, z: tz)
+}
+
+public func CATransform3DMakeScale(_ sx: CGFloat, _ sy: CGFloat, _ sz: CGFloat) -> CATransform3D {
+    LoomTransform3D(scaleX: sx, y: sy, z: sz)
+}
+
+public func CATransform3DMakeRotation(_ angle: CGFloat, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CATransform3D {
+    LoomTransform3D(rotationAngle: angle, x: x, y: y, z: z)
+}
 #endif

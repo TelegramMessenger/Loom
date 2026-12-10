@@ -42,6 +42,21 @@ public let LoomCATransitionKey = kCATransition
 import Dispatch
 import Foundation
 
+public typealias LoomCAMediaTimingFunction = LoomMediaTimingFunction
+public typealias LoomCAMediaTimingFunctionName = LoomMediaTimingFunctionName
+public typealias LoomCAFrameRateRange = LoomFrameRateRange
+
+public typealias LoomCACornerMask = LoomCornerMask
+public typealias LoomCAEdgeAntialiasingMask = LoomEdgeAntialiasingMask
+public typealias LoomCALayerContentsGravity = LoomLayerContentsGravity
+public typealias LoomCALayerCornerCurve = LoomLayerCornerCurve
+public typealias LoomCALayerContentsFilter = LoomLayerContentsFilter
+public typealias LoomCAShapeLayerLineJoin = LoomShapeLayerLineJoin
+public typealias LoomCAShapeLayerLineCap = LoomShapeLayerLineCap
+public typealias LoomCAEmitterLayerEmitterShape = LoomEmitterLayerEmitterShape
+public typealias LoomCAEmitterLayerEmitterMode = LoomEmitterLayerEmitterMode
+public typealias LoomCAEmitterLayerRenderMode = LoomEmitterLayerRenderMode
+
 @inlinable public func LoomCACurrentMediaTime() -> TimeInterval {
     Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
 }
