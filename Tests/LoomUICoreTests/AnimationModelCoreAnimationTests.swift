@@ -34,7 +34,7 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
     private func cases(begin: Double) -> [Case<Double>] {
         var cases: [Case<Double>] = []
         for (name, f) in [("linear", LoomTimingFunction.linear), ("easeIn", .easeIn), ("easeOut", .easeOut), ("easeInEaseOut", .easeInEaseOut), ("(0.2, 0.8, 0.2, 1)", LoomTimingFunction(0.2, 0.8, 0.2, 1))] {
-            cases.append(Case(name: "basic \(name)", tolerance: 0.05, model: 0, animations: [held(basic(0, 100, f, begin: begin, duration: 0.5))]))
+            cases.append(Case(name: "basic \(name)", tolerance: 0.01, model: 0, animations: [held(basic(0, 100, f, begin: begin, duration: 0.5))]))
         }
         for (damping, velocity) in [(10.0, 0.0), (20, 0), (35, 0), (60, 0), (120, 0), (20, 8), (14, -3)] {
             let a = CASpringAnimation(keyPath: "position.x")
@@ -46,7 +46,7 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
             a.toValue = 100
             a.duration = 1
             let spring = LoomSpringCurve(mass: 1, stiffness: 300, damping: damping, initialVelocity: velocity)
-            cases.append(Case(name: "spring c\(Int(damping)) v\(Int(velocity))", tolerance: 0.05, model: 0, animations: [held((a, LoomAnimationModel(from: 0, to: 100, curve: .spring(spring), begin: begin, duration: 1)))]))
+            cases.append(Case(name: "spring c\(Int(damping)) v\(Int(velocity))", tolerance: 0.01, model: 0, animations: [held((a, LoomAnimationModel(from: 0, to: 100, curve: .spring(spring), begin: begin, duration: 1)))]))
         }
         let k = CAKeyframeAnimation(keyPath: "position.x")
         let curves: [LoomTimingFunction] = [.easeOut, .linear, .easeInEaseOut]
@@ -54,19 +54,19 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
         k.keyTimes = [0, 0.3, 0.6, 1]
         k.timingFunctions = curves.map { CAMediaTimingFunction(controlPoints: Float($0.x1), Float($0.y1), Float($0.x2), Float($0.y2)) }
         k.duration = 0.8
-        cases.append(Case(name: "key frames", tolerance: 0.05, model: 0, animations: [held((k, LoomAnimationModel(keyFrames: [0, 80, 30, 100], keyTimes: [0, 0.3, 0.6, 1], curves: curves.map { .timing($0) }, begin: begin, duration: 0.8)))]))
+        cases.append(Case(name: "key frames", tolerance: 0.01, model: 0, animations: [held((k, LoomAnimationModel(keyFrames: [0, 80, 30, 100], keyTimes: [0, 0.3, 0.6, 1], curves: curves.map { .timing($0) }, begin: begin, duration: 0.8)))]))
         let steep = CAKeyframeAnimation(keyPath: "position.x")
         let steepCurves: [LoomTimingFunction] = [LoomTimingFunction(0.2, 0.8, 0.2, 1), .easeIn]
         steep.values = [0.0, 60, 100]
         steep.keyTimes = [0, 0.5, 1]
         steep.timingFunctions = steepCurves.map { CAMediaTimingFunction(controlPoints: Float($0.x1), Float($0.y1), Float($0.x2), Float($0.y2)) }
         steep.duration = 0.8
-        cases.append(Case(name: "key frames, steep ends", tolerance: 0.05, model: 0, animations: [held((steep, LoomAnimationModel(keyFrames: [0, 60, 100], keyTimes: [0, 0.5, 1], curves: steepCurves.map { .timing($0) }, begin: begin, duration: 0.8)))]))
+        cases.append(Case(name: "key frames, steep ends", tolerance: 0.01, model: 0, animations: [held((steep, LoomAnimationModel(keyFrames: [0, 60, 100], keyTimes: [0, 0.5, 1], curves: steepCurves.map { .timing($0) }, begin: begin, duration: 0.8)))]))
         let wide = CAKeyframeAnimation(keyPath: "position.x")
         wide.values = [0.0, 1000]
         wide.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)]
         wide.duration = 0.8
-        cases.append(Case(name: "key frames, 0 to 1000", tolerance: 0.2, model: 0, animations: [held((wide, LoomAnimationModel(keyFrames: [0, 1000], keyTimes: nil, curves: [.timing(.easeInEaseOut)], begin: begin, duration: 0.8)))]))
+        cases.append(Case(name: "key frames, 0 to 1000", tolerance: 0.05, model: 0, animations: [held((wide, LoomAnimationModel(keyFrames: [0, 1000], keyTimes: nil, curves: [.timing(.easeInEaseOut)], begin: begin, duration: 0.8)))]))
         var first = basic(-50, 0, .easeOut, begin: begin, duration: 0.5)
         (first.0 as? CAPropertyAnimation)?.isAdditive = true
         first.1.additive = true
@@ -77,13 +77,13 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
         second.1.additive = true
         second.0.fillMode = .forwards
         second.1.fill = .forwards
-        cases.append(Case(name: "additive pair over 100", tolerance: 0.05, model: 100, animations: [first, second]))
+        cases.append(Case(name: "additive pair over 100", tolerance: 0.01, model: 100, animations: [first, second]))
         var looped = held(basic(0, 100, .easeIn, begin: begin, duration: 0.25))
         looped.0.repeatCount = 1.5
         looped.0.autoreverses = true
         looped.1.repeatCount = 1.5
         looped.1.autoreverses = true
-        cases.append(Case(name: "repeat 1.5 autoreversed, held", tolerance: 0.05, model: 0, animations: [looped]))
+        cases.append(Case(name: "repeat 1.5 autoreversed, held", tolerance: 0.01, model: 0, animations: [looped]))
         return cases
     }
 
@@ -105,24 +105,24 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
         var tilted = CATransform3DIdentity
         tilted.m34 = -1 / 500
         var cases: [Case<CATransform3D>] = [
-            Case(name: "scale 1 to 3", tolerance: 0.1, model: identity, animations: [move(identity, CATransform3DMakeScale(3, 3, 1), .easeInEaseOut)]),
-            Case(name: "turn 90", tolerance: 0.1, model: identity, animations: [move(identity, z(90))]),
-            Case(name: "turn 270", tolerance: 0.1, model: identity, animations: [move(identity, z(270))]),
-            Case(name: "turn -150 to 150", tolerance: 0.1, model: identity, animations: [move(z(-150), z(150))]),
-            Case(name: "scaled and moved to turned and moved", tolerance: 0.1, model: identity,
+            Case(name: "scale 1 to 3", tolerance: 0.01, model: identity, animations: [move(identity, CATransform3DMakeScale(3, 3, 1), .easeInEaseOut)]),
+            Case(name: "turn 90", tolerance: 0.01, model: identity, animations: [move(identity, z(90))]),
+            Case(name: "turn 270", tolerance: 0.01, model: identity, animations: [move(identity, z(270))]),
+            Case(name: "turn -150 to 150", tolerance: 0.01, model: identity, animations: [move(z(-150), z(150))]),
+            Case(name: "scaled and moved to turned and moved", tolerance: 0.01, model: identity,
                  animations: [move(CATransform3DScale(CATransform3DMakeTranslation(10, 0, 0), 2, 2, 1), CATransform3DTranslate(z(60), -20, 30, 0), .easeOut)]),
-            Case(name: "perspective tilt 0 to 60 about y", tolerance: 0.1, model: identity, animations: [move(tilted, CATransform3DRotate(tilted, .pi / 3, 0, 1, 0))]),
+            Case(name: "perspective tilt 0 to 60 about y", tolerance: 0.01, model: identity, animations: [move(tilted, CATransform3DRotate(tilted, .pi / 3, 0, 1, 0))]),
         ]
         var additive = move(CATransform3DMakeScale(2, 2, 1), identity)
         (additive.0 as? CAPropertyAnimation)?.isAdditive = true
         additive.1.additive = true
-        cases.append(Case(name: "additive scale over a translation", tolerance: 0.1, model: CATransform3DMakeTranslation(30, 0, 0), animations: [additive]))
+        cases.append(Case(name: "additive scale over a translation", tolerance: 0.01, model: CATransform3DMakeTranslation(30, 0, 0), animations: [additive]))
         let k = CAKeyframeAnimation(keyPath: "transform")
         let frames = [identity, z(90), CATransform3DMakeScale(2, 1, 1)]
         k.values = frames
         k.timingFunctions = [timing(.linear), timing(.easeIn)]
         k.duration = 0.8
-        cases.append(Case(name: "key frames", tolerance: 0.1, model: identity, animations: [held((k, LoomAnimationModel(keyFrames: frames, keyTimes: nil, curves: [.linear, .timing(.easeIn)], begin: 0, duration: 0.8)))]))
+        cases.append(Case(name: "key frames", tolerance: 0.01, model: identity, animations: [held((k, LoomAnimationModel(keyFrames: frames, keyTimes: nil, curves: [.linear, .timing(.easeIn)], begin: 0, duration: 0.8)))]))
         return cases
     }
 
@@ -151,7 +151,8 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             apply(layer, test.model)
-            let begin = CACurrentMediaTime() + 0.05
+            layer.speed = 0
+            let begin = 1.0
             var models: [LoomAnimationModel<Value>] = []
             for (i, (animation, model)) in test.animations.enumerated() {
                 animation.beginTime = begin + model.begin
@@ -164,16 +165,15 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
             CATransaction.flush()
             let end = models.map { $0.end }.max() ?? begin
             var maxError = 0.0, samples = 0, worstAt = 0.0
-            while CACurrentMediaTime() < end + 0.08 {
-                let now = CACurrentMediaTime()
-                renderer.beginFrame(atTime: now, timeStamp: nil)
-                renderer.render()
-                renderer.endFrame()
+            for step in 0... {
+                let at = begin - 0.05 + Double(step) * 0.0037
+                guard at < end + 0.08 else { break }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.timeOffset = at
+                CATransaction.commit()
                 CATransaction.flush()
-                let before = CACurrentMediaTime()
-                let presented = layer.presentation()
-                let at = (before + CACurrentMediaTime()) / 2
-                if let presented, let value = read(presented) {
+                if let presented = layer.presentation(), let value = read(presented) {
                     let error = distance(value, LoomPresentation.value(model: test.model, animations: models, at: at))
                     if error > maxError {
                         maxError = error
@@ -181,7 +181,6 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
                     }
                     samples += 1
                 }
-                usleep(3000)
             }
             print("LoomAnimationModel vs Core Animation:", test.name, "samples", samples, "max error", maxError, "at", worstAt)
             XCTAssertGreaterThan(samples, 20, test.name)
@@ -212,7 +211,7 @@ final class AnimationModelCoreAnimationTests: XCTestCase {
         a.timingFunction = timing(.easeInEaseOut)
         a.duration = 0.5
         let pair = held((a as CAAnimation, LoomAnimationModel(from: red, to: blue, curve: .timing(.easeInEaseOut), begin: 0, duration: 0.5)))
-        try run([Case(name: "red to translucent blue", tolerance: 0.005, model: red, animations: [pair])], apply: { $0.backgroundColor = color($1) }, read: { layer in
+        try run([Case(name: "red to translucent blue", tolerance: 0.0001, model: red, animations: [pair])], apply: { $0.backgroundColor = color($1) }, read: { layer in
             guard let c = layer.backgroundColor?.converted(to: space, intent: .defaultIntent, options: nil), let v = c.components, v.count == 4 else { return nil }
             return LoomColorValue(red: Double(v[0]), green: Double(v[1]), blue: Double(v[2]), alpha: Double(v[3]))
         }, distance: { a, b in max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue), abs(a.alpha - b.alpha)) })
