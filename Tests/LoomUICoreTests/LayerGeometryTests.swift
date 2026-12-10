@@ -324,6 +324,42 @@ final class LayerGeometryTests: XCTestCase {
         layer.isDoubleSided = node.isDoubleSided
     }
 
+    private func coreAnimationMultiplies(by w: CGFloat) -> Bool {
+        let off = abs(w - 1)
+        return off > 1e-12 && off < 1.01e-6
+    }
+
+    private func coreAnimationMultipliesInFrame(of g: LoomLayerGeometry) -> Bool {
+        (0..<4).contains { corner in
+            let x = (CGFloat(corner & 1) - g.anchorPoint.x) * g.bounds.width
+            let y = (CGFloat(corner >> 1) - g.anchorPoint.y) * g.bounds.height
+            let m = g.transform
+            return coreAnimationMultiplies(by: x * m.m14 + y * m.m24 - g.anchorPointZ * m.m34 + m.m44)
+        }
+    }
+
+    private func coreAnimationMultipliesConverting(_ point: CGPoint, from source: LoomCoreLayer, to target: LoomCoreLayer?) -> Bool {
+        for end in [source, target] {
+            var node = end
+            while let layer = node {
+                let p = source.convert(point, to: layer)
+                let m = layer.layerGeometry.matrix(under: layer.superlayer?.layerGeometry)
+                if coreAnimationMultiplies(by: p.x * m.m14 + p.y * m.m24 + m.m44) { return true }
+                node = layer.superlayer
+            }
+        }
+        return false
+    }
+
+    func testFrameDividesByAPerspectiveNearOne() {
+        for divisor in [1 + 9e-7, 1 - 9e-7, 1 + 1.1e-6, 1 - 1.1e-6] as [CGFloat] {
+            var t = LoomTransform3D.identity
+            t.m14 = (divisor - 1) / 100
+            let geometry = LoomLayerGeometry(bounds: CGRect(x: 0, y: 0, width: 100, height: 100), anchorPoint: .zero, transform: t)
+            XCTAssertEqual(geometry.frame.maxX, 100 / divisor, accuracy: 1e-9)
+        }
+    }
+
     func testMatchesCoreAnimationOverRandomTrees() {
         var generator = SystemRandomNumberGenerator()
         func random(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
@@ -360,7 +396,7 @@ final class LayerGeometryTests: XCTestCase {
             n.isDoubleSided = chance(0.7)
             return n
         }
-        var frames = 0, setters = 0, conversions = 0, looser = 0, hits = 0, misses = 0
+        var frames = 0, setters = 0, conversions = 0, multiplied = 0, hits = 0, misses = 0
         var worstFrame: CGFloat = 0, worstConversion: CGFloat = 0
         func error(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a == b ? 0 : abs(a - b) / max(1, abs(b)) }
         func usable(_ values: CGFloat...) -> Bool { values.allSatisfy { $0.isFinite && abs($0) < 1e6 } }
@@ -394,7 +430,9 @@ final class LayerGeometryTests: XCTestCase {
             layers[0].opacity = 1
             for (n, layer) in zip(nodes, layers) {
                 let ours = n.frame, theirs = layer.frame
-                if usable(ours.minX, ours.minY, ours.maxX, ours.maxY, theirs.minX, theirs.minY, theirs.maxX, theirs.maxY) {
+                if coreAnimationMultipliesInFrame(of: n.layerGeometry) {
+                    multiplied += 1
+                } else if usable(ours.minX, ours.minY, ours.maxX, ours.maxY, theirs.minX, theirs.minY, theirs.maxX, theirs.maxY) {
                     frames += 1
                     for (a, b) in [(ours.minX, theirs.minX), (ours.minY, theirs.minY), (ours.maxX, theirs.maxX), (ours.maxY, theirs.maxY)] {
                         worstFrame = max(worstFrame, error(a, b))
@@ -417,21 +455,14 @@ final class LayerGeometryTests: XCTestCase {
                     let b = index < 0 ? nil : nodes[index]
                     let lb = index < 0 ? nil : layers[index]
                     let p = CGPoint(x: random(-100...300), y: random(-100...300))
+                    if coreAnimationMultipliesConverting(p, from: a, to: b) {
+                        multiplied += 1
+                        continue
+                    }
                     let ours = a.convert(p, to: b), theirs = la.convert(p, to: lb)
                     guard usable(ours.x, ours.y, theirs.x, theirs.y) else { continue }
                     conversions += 1
-                    let difference = max(error(ours.x, theirs.x), error(ours.y, theirs.y))
-                    if difference > 1e-6, let b, let lb {
-                        let start = a.convert(p, to: nodes[0]), back = b.convert(ours, to: nodes[0])
-                        let theirStart = la.convert(p, to: layers[0]), theirBack = lb.convert(theirs, to: layers[0])
-                        let ourResidual = max(error(back.x, start.x), error(back.y, start.y))
-                        let theirResidual = max(error(theirBack.x, theirStart.x), error(theirBack.y, theirStart.y))
-                        if ourResidual <= max(theirResidual, 1e-9) {
-                            looser += 1
-                            continue
-                        }
-                    }
-                    worstConversion = max(worstConversion, difference)
+                    worstConversion = max(worstConversion, error(ours.x, theirs.x), error(ours.y, theirs.y))
                 }
             }
             for _ in 0..<200 {
@@ -442,9 +473,9 @@ final class LayerGeometryTests: XCTestCase {
                 if ours != theirs { misses += 1 }
             }
         }
-        print("layer geometry: \(frames) frames worst \(worstFrame), \(setters) setters, \(conversions) conversions worst \(worstConversion) (\(looser) where Core Animation's inverse is less exact), \(hits) hits \(misses) misses")
+        print("layer geometry: \(frames) frames worst \(worstFrame), \(setters) setters, \(conversions) conversions worst \(worstConversion), \(multiplied) skipped where Core Animation multiplies by the perspective, \(hits) hits \(misses) misses")
         XCTAssertLessThanOrEqual(worstFrame, 1e-9)
-        XCTAssertLessThanOrEqual(worstConversion, 1e-6)
+        XCTAssertLessThanOrEqual(worstConversion, 1e-9)
         XCTAssertEqual(misses, 0)
     }
     #endif
