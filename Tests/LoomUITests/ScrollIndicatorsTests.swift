@@ -20,9 +20,10 @@ final class ScrollIndicatorsTests: XCTestCase {
 
     private func make(_ modifier: String) throws -> (LoomView, NSWindow) {
         let source = """
+        state count = 60
         ScrollView {
             VStack(spacing: 0) {
-                for i in range(60) { Text("Row \\(i)").frame(height: 40).fillWidth() }
+                for i in range(count) { Text("Row \\(i)").frame(height: 40).fillWidth() }
             }
         }\(modifier)
         """
@@ -64,6 +65,27 @@ final class ScrollIndicatorsTests: XCTestCase {
         XCTAssertNil(layer.indicator.animation(forKey: "flash"))
         view.scroll(scroll, toOffset: 200, animated: false)
         XCTAssertEqual(layer.indicator.opacity, 0)
+    }
+
+    func testDraggingTheThumbReachesTheBottomAfterTheListGrows() throws {
+        let (view, window) = try make(".anchor(.bottom)")
+        defer { window.close() }
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        view.scroll(scroll, toOffset: scroll.maxScrollOffset / 2, animated: false)
+        let x = view.bounds.maxX - 5
+        let start = layer.knobRect(offset: scroll.scrollOffset.y, contentSize: scroll.contentSize)
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: x, y: start.midY)))
+
+        let oldMaximum = scroll.maxScrollOffset
+        view.runtime.set("count", .int(120))
+        view.updateNow()
+        XCTAssertGreaterThan(scroll.maxScrollOffset, oldMaximum)
+
+        let end = layer.knobRect(offset: scroll.maxScrollOffset, contentSize: scroll.contentSize)
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDragged(at: CGPoint(x: x, y: end.midY)))
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset, accuracy: 1)
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseUp(at: CGPoint(x: x, y: end.midY)))
     }
 
     func testTheIndicatorFollowsAStateToggle() throws {

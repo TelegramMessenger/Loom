@@ -56,7 +56,7 @@ final class LoomLayerScrollMotion {
     private var rateHoldEnd: CFTimeInterval = 0
     private var lastDirectStep: CFTimeInterval = 0
     weak var latched: Element?
-    private var knobDrag: (element: Element, startY: CGFloat, startOffset: CGFloat)?
+    private var knobDrag: (element: Element, grabFraction: CGFloat)?
     private weak var hovered: ScrollLayer?
     var pending: Pending?
     private var tracking = false
@@ -387,15 +387,13 @@ final class LoomLayerScrollMotion {
         }
         l.setIndicatorExpanded(true)
         let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize).offsetBy(dx: r.minX, dy: r.minY)
-        if p.y >= knob.minY && p.y <= knob.maxY {
-            knobDrag = (e, p.y, e.scrollOffset.y)
+        if knob.height > 0, p.y >= knob.minY && p.y <= knob.maxY {
+            knobDrag = (e, (p.y - knob.minY) / knob.height)
             return true
         }
         if NSEvent.modifierFlags.contains(.option) {
-            let h = r.height - l.scrollerInsets.top - l.scrollerInsets.bottom, travel = max(1, h - knob.height)
-            let fraction = max(0, min(1, (p.y - r.minY - l.scrollerInsets.top - knob.height / 2) / travel))
-            view.scroll(e, toOffset: fraction * e.maxScrollOffset, animated: false)
-            knobDrag = (e, p.y, e.scrollOffset.y)
+            knobDrag = (e, 0.5)
+            return scrollerMouseDragged(at: p)
         } else {
             let page = max(1, r.height - 24)
             view.scroll(e, toOffset: e.scrollOffset.y + (p.y < knob.minY ? -page : page), animated: true)
@@ -407,11 +405,13 @@ final class LoomLayerScrollMotion {
         guard let view, let drag = knobDrag else { return false }
         let e = drag.element
         guard let l = e.renderObject as? ScrollLayer else { knobDrag = nil; return false }
-        let h = e.frame.height - l.scrollerInsets.top - l.scrollerInsets.bottom
+        let r = view.rect(of: e)
+        let trackTop = r.minY + l.scrollerInsets.top
+        let trackHeight = r.height - l.scrollerInsets.top - l.scrollerInsets.bottom
         let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize)
-        let travel = max(1, h - knob.height)
-        let y = drag.startOffset + (p.y - drag.startY) * e.maxScrollOffset / travel
-        view.scroll(e, toOffset: y, animated: false)
+        let travel = max(1, trackHeight - knob.height)
+        let fraction = (p.y - trackTop - knob.height * drag.grabFraction) / travel
+        view.scroll(e, toOffset: fraction * e.maxScrollOffset, animated: false)
         l.showIndicator()
         return true
     }
