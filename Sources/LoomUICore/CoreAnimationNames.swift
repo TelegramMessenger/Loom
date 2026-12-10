@@ -42,20 +42,39 @@ public let LoomCATransitionKey = kCATransition
 import Dispatch
 import Foundation
 
+public typealias LoomCALayer = LoomCoreLayer
+public typealias LoomCALayerDelegate = LoomLayerDelegate
+public typealias LoomCAAction = LoomAction
+public typealias LoomCAShapeLayer = LoomCoreShapeLayer
+public typealias LoomCAGradientLayer = LoomCoreGradientLayer
+
+public typealias LoomCAAnimation = LoomAnimation
+public typealias LoomCAPropertyAnimation = LoomPropertyAnimation
+public typealias LoomCABasicAnimation = LoomBasicAnimation
+public typealias LoomCASpringAnimation = LoomSpringAnimation
+public typealias LoomCAKeyframeAnimation = LoomKeyframeAnimation
+public typealias LoomCAAnimationGroup = LoomAnimationGroup
+public typealias LoomCATransition = LoomTransition
+public typealias LoomCAAnimationDelegate = LoomAnimationDelegate
 public typealias LoomCAMediaTimingFunction = LoomMediaTimingFunction
 public typealias LoomCAMediaTimingFunctionName = LoomMediaTimingFunctionName
 public typealias LoomCAFrameRateRange = LoomFrameRateRange
+public typealias LoomCATransaction = LoomTransaction
 
 public typealias LoomCACornerMask = LoomCornerMask
 public typealias LoomCAEdgeAntialiasingMask = LoomEdgeAntialiasingMask
 public typealias LoomCALayerContentsGravity = LoomLayerContentsGravity
 public typealias LoomCALayerCornerCurve = LoomLayerCornerCurve
 public typealias LoomCALayerContentsFilter = LoomLayerContentsFilter
+public typealias LoomCAGradientLayerType = LoomGradientLayerType
+public typealias LoomCAShapeLayerFillRule = LoomShapeLayerFillRule
 public typealias LoomCAShapeLayerLineJoin = LoomShapeLayerLineJoin
 public typealias LoomCAShapeLayerLineCap = LoomShapeLayerLineCap
 public typealias LoomCAEmitterLayerEmitterShape = LoomEmitterLayerEmitterShape
 public typealias LoomCAEmitterLayerEmitterMode = LoomEmitterLayerEmitterMode
 public typealias LoomCAEmitterLayerRenderMode = LoomEmitterLayerRenderMode
+
+public let LoomCATransitionKey = LoomTransitionKey
 
 @inlinable public func LoomCACurrentMediaTime() -> TimeInterval {
     Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000

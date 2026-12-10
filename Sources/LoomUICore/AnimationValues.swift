@@ -173,22 +173,6 @@ package struct LoomTransformComponents: Equatable {
     }
 }
 
-package enum LoomLayerGeometry {
-    package static func frame(position: CGPoint, size: CGSize, anchor: CGPoint, anchorZ: CGFloat, transform m: LoomTransform3D) -> CGRect {
-        let origin = CGPoint(x: -anchor.x * size.width, y: -anchor.y * size.height)
-        if m == .identity { return CGRect(x: position.x + origin.x, y: position.y + origin.y, width: size.width, height: size.height) }
-        var minX = CGFloat.infinity, minY = CGFloat.infinity, maxX = -CGFloat.infinity, maxY = -CGFloat.infinity
-        for corner in 0..<4 {
-            let x = origin.x + (corner & 1 == 0 ? 0 : size.width), y = origin.y + (corner & 2 == 0 ? 0 : size.height), z = -anchorZ
-            let w = x * m.m14 + y * m.m24 + z * m.m34 + m.m44
-            guard w > 0 else { return .null }
-            let px = (x * m.m11 + y * m.m21 + z * m.m31 + m.m41) / w, py = (x * m.m12 + y * m.m22 + z * m.m32 + m.m42) / w
-            minX = min(minX, px); maxX = max(maxX, px); minY = min(minY, py); maxY = max(maxY, py)
-        }
-        return CGRect(x: position.x + minX, y: position.y + minY, width: maxX - minX, height: maxY - minY)
-    }
-}
-
 extension LoomTransform3D: LoomAnimatable {
     package func interpolated(to other: LoomTransform3D, by fraction: Double) -> LoomTransform3D {
         guard let a = LoomDecomposedTransform(self), let b = LoomDecomposedTransform(other) else { return fraction < 0.5 ? self : other }

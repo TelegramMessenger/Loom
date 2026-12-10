@@ -23,6 +23,13 @@ extension CGPoint: LoomAnimatable {
     @inlinable package func adding(_ other: CGPoint) -> CGPoint { CGPoint(x: x + other.x, y: y + other.y) }
 }
 
+extension Array: LoomAnimatable where Element: LoomAnimatable {
+    package func interpolated(to other: [Element], by fraction: Double) -> [Element] {
+        zip(self, other).map { $0.interpolated(to: $1, by: fraction) }
+    }
+    package func adding(_ other: [Element]) -> [Element] { zip(self, other).map { $0.adding($1) } }
+}
+
 extension CGSize: LoomAnimatable {
     @inlinable package func interpolated(to other: CGSize, by fraction: Double) -> CGSize {
         CGSize(width: width.interpolated(to: other.width, by: fraction), height: height.interpolated(to: other.height, by: fraction))

@@ -1,6 +1,12 @@
 // swift-tools-version:5.9
 import PackageDescription
 
+#if os(macOS)
+let applePlatform: [Target.Dependency] = ["LoomPlatform"]
+#else
+let applePlatform: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "Loom",
     platforms: [.macOS(.v10_13), .iOS(.v15)],
@@ -40,7 +46,7 @@ let package = Package(
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
         .target(name: "LoomCore", dependencies: ["LoomGeometry", "LoomSIMD", "LoomAtomic", "LoomGame", "LoomWireBytes"]),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport"], resources: [.copy("Docs")]),
-        .target(name: "LoomUICore", dependencies: ["LoomSIMD", "LoomGeometry", "LoomCore", "LoomAtomic"]),
+        .target(name: "LoomUICore", dependencies: ["LoomSIMD", "LoomGeometry", "LoomCore", "LoomAtomic"] + applePlatform),
         .target(name: "LoomUI", dependencies: ["LoomSIMD", "LoomCore", "LoomAtomic", "LoomPlatform", "LoomUICore"]),
         .target(name: "LoomNavigation", dependencies: ["LoomPlatform"]),
         .target(name: "Loom2DAtomics"),
