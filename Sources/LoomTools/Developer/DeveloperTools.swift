@@ -1,4 +1,7 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -330,7 +333,9 @@ final class LoomDeveloperSession {
                      trust: trust, startsSources: false, rendersInitially: false)
         }
         view = diagnostics.map { $0.withRecording(make) } ?? make()
+#if canImport(AppKit)
         view.userInterfaceLayoutDirection = scenario.direction == "rtl" ? .rightToLeft : .leftToRight
+#endif
         view.shapesOffMain = false
         view.routesKeys = true
         view.onEmit = { [weak self] name, args in
@@ -345,7 +350,7 @@ final class LoomDeveloperSession {
     }
 
     func settle() {
-        RunLoop.current.run(mode: .default, before: Date.distantPast)
+        _ = RunLoop.current.run(mode: .default, before: Date.distantPast)
         view.updateNow()
     }
 

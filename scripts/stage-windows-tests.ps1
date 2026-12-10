@@ -21,7 +21,7 @@ $manifest = @(
     '  </file>'
     '</assembly>'
 ) -join "`r`n"
-foreach ($runner in Get-ChildItem $products -Filter '*-test-runner.exe') {
+foreach ($runner in Get-ChildItem $products -Filter '*.exe' | Where-Object { $_.Name -like '*-test-runner.exe' -or $_.Name -eq 'loomc.exe' }) {
     $path = "$($runner.FullName).manifest"
     if ((Test-Path $path) -and ((Get-Content $path -Raw) -eq $manifest)) { continue }
     Set-Content -Path $path -Value $manifest -NoNewline -Encoding utf8NoBOM

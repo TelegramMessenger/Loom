@@ -41,7 +41,7 @@ extension LoomView {
                     if !e.style.text.isEmpty { item["text"] = LoomRuntime.redacted }
                 } else {
                     if !e.style.text.isEmpty { item["text"] = redactor.text(e.style.text) }
-                    if e.style.binding != nil || e.kind == .toggle { item["value"] = e.style.value }
+                    if e.style.binding != nil || e.kind == .toggle { item["value"] = Double(e.style.value) }
                 }
                 if !e.style.id.isEmpty { item["id"] = e.style.id }
                 if isInteractive(e) { item["tappable"] = true }

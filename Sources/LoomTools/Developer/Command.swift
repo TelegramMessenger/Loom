@@ -1,4 +1,7 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -145,12 +148,16 @@ public struct LoomDeveloperCommand {
             return result(LoomDeveloperTools.describeTree(elements), ["elements": elements])
         case "profile":
             try require(1...1)
+#if !canImport(AppKit)
+            throw LoomToolError("\(program) profile needs the macOS build for now")
+#else
             let report = try tools.profile(screen(positionals[0]), scenario: scenario)
             let top = try values["--top"].map { value in
                 guard let count = Int(value), count > 0 else { throw LoomToolError("--top takes a positive number") }
                 return count
             } ?? 15
             return result(report.summary(top: top), try object(report))
+#endif
         case "run":
             try require(1...1)
             guard let path = values["--journal"] else { throw LoomToolError("\(program) run requires --journal <out.json>") }
@@ -454,10 +461,18 @@ public struct LoomDeveloperCommand {
         return issues
     }
 
+    private static func tellsCaseApart(_ folder: URL) -> Bool {
+#if os(Windows)
+        false
+#else
+        (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames != false
+#endif
+    }
+
     private func runShotAll(_ file: URL, folder: URL, tools: LoomDeveloperTools) throws -> Result {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stem = file.deletingPathExtension().lastPathComponent
-        let caseSensitive = (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames != false
+        let caseSensitive = Self.tellsCaseApart(folder)
         let locale = Locale(identifier: "en_US_POSIX")
         let scenarios = try LoomScenarioFile.load(beside: file)
         var outputs: [(name: String, scenario: LoomScenario, dark: Bool, url: URL)] = []

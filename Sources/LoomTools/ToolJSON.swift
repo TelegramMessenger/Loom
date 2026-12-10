@@ -6,6 +6,16 @@ import LoomAssetClient
 import LoomAssetWire
 import LoomCore
 
+extension NSNumber {
+    var isBoolean: Bool {
+#if canImport(Darwin)
+        CFGetTypeID(self) == CFBooleanGetTypeID()
+#else
+        String(cString: objCType) == "c"
+#endif
+    }
+}
+
 enum LoomToolJSON {
     static func read(_ url: URL) throws -> Value {
         let limits = LoomAssetValuePayload.Limits.pluginMetadata

@@ -1,4 +1,7 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomAssetClient
 import LoomAssetWire
 import LoomCompiler
@@ -263,6 +266,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public func demo(source: String, title: String, id: String?) {
         if let onDemo = onDemo { return onDemo(source, title, id) }
+#if canImport(AppKit)
         let completion = LoomCompletionData(prelude: prelude, colorTokens: vocabulary.colors, fontStyles: vocabulary.fonts, images: vocabulary.images, localizationKeys: Array(table().keys))
         if let id = id, let url = bundled()[id], var config = LoomEditorConfiguration.bundledScreen(id: id, bundledURL: url, resolver: resolver, context: context, completion: completion, themes: themes) {
             config.source = source
@@ -271,18 +275,21 @@ public final class LoomDirectoryHost: LoomAgentHost {
             return
         }
         LoomEditorWindow.present(LoomEditorConfiguration(title: title, source: source, context: context, prelude: [prelude, components()].compactMap { $0 }.joined(separator: "\n"), completion: completion, themes: themes))
+#endif
     }
 
     public static func loadStrings(_ url: URL) -> [String: String] {
         (NSDictionary(contentsOf: url) as? [String: String]) ?? [:]
     }
 
+#if canImport(AppKit)
     public static func loadCheckoutStrings(_ url: URL) throws -> [String: String] {
         let operation = LoomAssetServiceInterface.Operation.localization
         let bytes = try LoomToolJSON.readBytes(url, limit: operation.maxInputBytes)
         let result = try LoomAssetClient.shared.value(bytes, operation: operation)
         return try LoomAssetMetadataDecoder.decode([String: String].self, from: result)
     }
+#endif
 }
 
 extension LoomDirectoryHost {

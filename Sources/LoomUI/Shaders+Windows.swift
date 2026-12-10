@@ -9,6 +9,8 @@ public final class LoomShaders {
 
     public static var isAvailable: Bool { false }
 
+    public static func compileError(_ document: Document, file: String = "screen.loom") -> (message: String, line: Int, column: Int)? { nil }
+
     static func contentsChanged() {}
 
     static func refresh() {}

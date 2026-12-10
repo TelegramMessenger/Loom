@@ -1,10 +1,13 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 @_spi(LoomTools) import LoomUI
 
 extension LoomTheme {
     public var exported: [String: Any] {
         var colors: [String: String] = [:]
-        if let srgb = CGColorSpace(name: CGColorSpace.sRGB) {
+        if let srgb = LoomCGColorSpace(name: LoomCGColorSpace.sRGB) {
             for (name, color) in self.colors {
                 guard let c = color.converted(to: srgb, intent: .defaultIntent, options: nil), let p = c.components, p.count >= 3 else { continue }
                 let a = p.count > 3 ? p[3] : 1
@@ -18,7 +21,7 @@ extension LoomTheme {
 
     public init?(exported: [String: Any]) {
         guard let colors = exported["colors"] as? [String: String] else { return nil }
-        var cg: [String: CGColor] = [:]
+        var cg: [String: LoomCGColor] = [:]
         for (name, hex) in colors {
             guard hex.hasPrefix("#"), hex.count == 7 || hex.count == 9, let value = UInt32(hex.dropFirst(), radix: 16) else { continue }
             let has8 = hex.count == 9
@@ -50,7 +53,7 @@ extension LoomTheme {
         try? data.write(to: themesFile, options: .atomic)
         guard let lookup = themes.first?.theme.images else { return }
         for name in imageNames {
-            guard let image = lookup(name), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+            guard let image = lookup(name), let png = LoomView.pngData(image) else { continue }
             try? png.write(to: images.appendingPathComponent(name + ".png"), options: .atomic)
         }
     }
@@ -58,13 +61,17 @@ extension LoomTheme {
     public static func importThemes(from directory: URL) -> [(name: String, theme: LoomTheme)] {
         guard let json = (try? LoomToolJSON.read(directory.appendingPathComponent("themes.json")))?.json as? [String: Any] else { return [] }
         let images = directory.appendingPathComponent("images")
-        var cache: [String: CGImage?] = [:]
-        let lookup: (String) -> CGImage? = { name in
+        var cache: [String: LoomCGImage?] = [:]
+        let lookup: (String) -> LoomCGImage? = { name in
             if let hit = cache[name] { return hit }
-            let image = NSImage(contentsOf: images.appendingPathComponent(name + ".png")).flatMap { img -> CGImage? in
+#if canImport(AppKit)
+            let image = NSImage(contentsOf: images.appendingPathComponent(name + ".png")).flatMap { img -> LoomCGImage? in
                 var rect = CGRect(origin: .zero, size: img.size)
                 return img.cgImage(forProposedRect: &rect, context: nil, hints: nil)
             }
+#else
+            let image: LoomCGImage? = nil
+#endif
             cache[name] = image
             return image
         }

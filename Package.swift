@@ -97,15 +97,15 @@ package.products = package.products.filter { portableTargets.contains($0.name) }
 #if os(Windows)
 package.targets.append(.target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"], sources: ["ArchivePayload.swift", "MetadataDecoder.swift", "ValuePayload.swift"]))
 package.targets.append(.target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"], sources: ["AssetValueBridge.swift"]))
-package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "Developer/LibraryManifest.swift", "ToolJSON.swift", "PortableToolError.swift"]))
-package.targets.append(.target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUICore", "LoomTools"]))
+package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "InProcessCompiler.swift", "ToolJSON.swift", "Agent/LoomAgentTools.swift", "Agent/LoomDirectoryHost.swift", "Agent/ThemeExport.swift", "Developer/Command.swift", "Developer/DeveloperTools.swift", "Developer/Journal.swift", "Developer/LibraryManifest.swift", "Developer/Scenarios.swift"]))
+package.targets.append(.target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUI", "LoomUIWindows", "LoomTools"]))
 package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomCommandLine"], linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608"])]))
 package.dependencies.append(.package(path: "../LoomWinRT"))
 package.targets.first { $0.name == "LoomUICore" }!.dependencies.append(.product(name: "LoomWinRT", package: "LoomWinRT"))
 package.targets.append(.target(name: "LoomPlatform", dependencies: ["LoomGeometry", "LoomUICore"]))
 package.targets.append(.target(name: "LoomUI", dependencies: ["LoomSIMD", "LoomGeometry", "LoomCore", "LoomAtomic", "LoomPlatform", "LoomUICore"]))
 package.targets.append(.target(name: "LoomUIWindows", dependencies: ["LoomUICore", "LoomGeometry", "LoomPlatform", .product(name: "LoomWinRT", package: "LoomWinRT")]))
-package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUI", "LoomPlatform", "LoomUICore", "LoomCore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
+package.targets.append(.testTarget(name: "LoomUIWindowsTests", dependencies: ["LoomUIWindows", "LoomUI", "LoomTools", "LoomPlatform", "LoomUICore", "LoomCore", "LoomGeometry", "LoomCompiler", .product(name: "LoomWinRT", package: "LoomWinRT")]))
 package.products.append(.executable(name: "loomc", targets: ["loomc"]))
 #endif
 #endif

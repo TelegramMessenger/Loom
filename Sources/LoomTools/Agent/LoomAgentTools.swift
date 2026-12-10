@@ -1,4 +1,7 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomUI
 import LoomCore
@@ -242,10 +245,14 @@ public final class LoomAgentTools {
             try host.revertComponents()
             return applied(LoomOverrideHistory.componentsID, diff: LoomAgentTools.shortDiff(from: before, to: host.components(), name: LoomOverrideHistory.componentsID))
         case "loom_demo":
+#if !canImport(AppKit)
+            throw LoomToolError("loom_demo needs the macOS build for now")
+#else
             let id = try args["id"] == nil ? nil : screenId(args)
             guard let source = (args["source"] as? String) ?? id.flatMap({ host.source(of: $0) }) else { throw LoomToolError("pass source or id") }
             host.demo(source: source, title: (args["title"] as? String) ?? id ?? "Loom demo", id: id)
             return ["shown": true]
+#endif
         default:
             throw LoomToolError("unknown tool \(name); tools: \(LoomAgentTools.specs.map { $0.name }.joined(separator: ", "))")
         }
@@ -267,7 +274,7 @@ public final class LoomAgentTools {
 
     private func count(_ args: [String: Any], _ key: String) throws -> Int? {
         guard let value = args[key] else { return nil }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(),
+        guard let number = value as? NSNumber, !number.isBoolean, number.doubleValue == number.doubleValue.rounded(),
               number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a whole number") }
         return number.intValue
     }
@@ -343,7 +350,7 @@ public final class LoomAgentTools {
 
     func check(_ source: String, id: String?) throws -> [String: Any] {
         if let id, let problem = host.changeRefusal(id: id) { throw LoomToolError(problem) }
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomCACurrentMediaTime()
         var out: [String: Any] = [:]
         if let id, let current = host.source(of: id) {
             let diff = LoomAgentTools.shortDiff(from: current, to: source, name: id)
@@ -351,12 +358,12 @@ public final class LoomAgentTools {
         }
         if let id, host.moduleImporters(of: id) != nil {
             out.merge(host.checkModule(id: id, source: source)) { _, new in new }
-            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            out["compileMs"] = round((LoomCACurrentMediaTime() - t0) * 10000) / 10
             return out
         }
         do {
             let doc = try compile(source, id: id, useCurrentSource: false)
-            out["compileMs"] = round((CACurrentMediaTime() - t0) * 10000) / 10
+            out["compileMs"] = round((LoomCACurrentMediaTime() - t0) * 10000) / 10
             out["nodes"] = doc.nodes.count
             out["bytes"] = doc.encoded().count
             out["state"] = doc.state.map { $0.name }
@@ -473,8 +480,8 @@ public final class LoomAgentTools {
         }
         let size = CGSize(width: dimension("width", 400), height: dimension("height", 700))
         let state = ((args["state"] as? [String: Any]) ?? [:]).mapValues { Value(json: $0) }
-        let t0 = CACurrentMediaTime()
-        let view = LoomView(document: doc, context: context, initialState: state, frame: NSRect(origin: .zero, size: size))
+        let t0 = LoomCACurrentMediaTime()
+        let view = LoomView(document: doc, context: context, initialState: state, frame: CGRect(origin: .zero, size: size))
         view.trust = .user
         var events: [[String: Any]] = []
         view.onEmit = { [unowned view] name, values in
@@ -482,7 +489,7 @@ public final class LoomAgentTools {
             events.append(["event": name, "args": values.map { redactor.value($0).json }])
         }
         view.updateNow()
-        let firstMs = (CACurrentMediaTime() - t0) * 1000
+        let firstMs = (LoomCACurrentMediaTime() - t0) * 1000
         var notes: [String] = []
         for action in (args["actions"] as? [[String: Any]]) ?? [] {
             if let target = action["tap"] as? String {
@@ -506,7 +513,7 @@ public final class LoomAgentTools {
         let redactor = view.runtime.redactor()
         var finalState: [String: Any] = [:]
         for slot in doc.state { finalState[slot.name] = view.runtime.value(of: slot.name).map { redactor.slot(slot.name, $0).json } ?? NSNull() }
-        var out: [String: Any] = ["png": url.path, "width": size.width, "height": size.height, "renderMs": round(firstMs * 10) / 10, "layers": view.metrics.liveLayers, "events": events, "state": finalState, "tree": view.agentTree(limit: 400)]
+        var out: [String: Any] = ["png": url.path, "width": Double(size.width), "height": Double(size.height), "renderMs": round(firstMs * 10) / 10, "layers": view.metrics.liveLayers, "events": events, "state": finalState, "tree": view.agentTree(limit: 400)]
         if !notes.isEmpty { out["notes"] = notes }
         if !skippedActions.isEmpty { out["skippedActions"] = skippedActions }
         return out
@@ -516,7 +523,7 @@ public final class LoomAgentTools {
 extension Value {
     public init(json: Any) {
         switch json {
-        case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): self = .bool(n.boolValue)
+        case let n as NSNumber where n.isBoolean: self = .bool(n.boolValue)
         case let n as NSNumber: self = n.doubleValue == n.doubleValue.rounded() && abs(n.doubleValue) < 1e15 ? .int(n.intValue) : .double(n.doubleValue)
         case let s as String: self = .string(s)
         case let a as [Any]: self = .list(a.map { Value(json: $0) })
