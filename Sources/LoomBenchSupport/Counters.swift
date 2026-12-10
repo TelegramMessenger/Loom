@@ -1,3 +1,16 @@
+#if os(Windows)
+import WinSDK
+
+public enum LoomBenchCounters {
+    public static func footprintKB() -> Double {
+        var info = PROCESS_MEMORY_COUNTERS()
+        guard K32GetProcessMemoryInfo(GetCurrentProcess(), &info, DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)) else { return 0 }
+        return Double(info.PagefileUsage) / 1024
+    }
+
+    public static func counters() -> (instructions: UInt64, cycles: UInt64)? { nil }
+}
+#else
 import Darwin
 
 public enum LoomBenchCounters {
@@ -20,3 +33,4 @@ public enum LoomBenchCounters {
         return r == 0 ? (buf.0, buf.1) : nil
     }
 }
+#endif

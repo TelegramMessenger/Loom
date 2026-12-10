@@ -148,16 +148,12 @@ public struct LoomDeveloperCommand {
             return result(LoomDeveloperTools.describeTree(elements), ["elements": elements])
         case "profile":
             try require(1...1)
-#if !canImport(AppKit)
-            throw LoomToolError("\(program) profile needs the macOS build for now")
-#else
             let report = try tools.profile(screen(positionals[0]), scenario: scenario)
             let top = try values["--top"].map { value in
                 guard let count = Int(value), count > 0 else { throw LoomToolError("--top takes a positive number") }
                 return count
             } ?? 15
             return result(report.summary(top: top), try object(report))
-#endif
         case "run":
             try require(1...1)
             guard let path = values["--journal"] else { throw LoomToolError("\(program) run requires --journal <out.json>") }

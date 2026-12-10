@@ -95,9 +95,10 @@ package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore",
 package.products = package.products.filter { portableTargets.contains($0.name) }
 
 #if os(Windows)
+package.targets.append(.target(name: "LoomBenchSupport"))
 package.targets.append(.target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"], sources: ["ArchivePayload.swift", "MetadataDecoder.swift", "ValuePayload.swift"]))
 package.targets.append(.target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"], sources: ["AssetValueBridge.swift"]))
-package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "InProcessCompiler.swift", "ToolJSON.swift", "Agent/LoomAgentTools.swift", "Agent/LoomDirectoryHost.swift", "Agent/ThemeExport.swift", "Developer/Command.swift", "Developer/DeveloperTools.swift", "Developer/Journal.swift", "Developer/LibraryManifest.swift", "Developer/Scenarios.swift"]))
+package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomBenchSupport", "LoomAssetClient", "LoomAssetWire"], sources: ["Exports.swift", "HostProfileFile.swift", "InProcessCompiler.swift", "ToolJSON.swift", "Agent/LoomAgentTools.swift", "Agent/LoomDirectoryHost.swift", "Agent/ThemeExport.swift", "Developer/Command.swift", "Developer/DeveloperTools.swift", "Developer/Journal.swift", "Developer/LibraryManifest.swift", "Developer/Profile.swift", "Developer/Scenarios.swift"]))
 package.targets.append(.target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUI", "LoomUIWindows", "LoomTools"]))
 package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomCommandLine"], linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608"])]))
 package.dependencies.append(.package(path: "../LoomWinRT"))

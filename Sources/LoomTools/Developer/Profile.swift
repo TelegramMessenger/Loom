@@ -1,4 +1,7 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomBenchSupport
 import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -31,8 +34,8 @@ public struct LoomProfileReport: Encodable {
     public func summary(top: Int) -> String {
         let measured = phases.map { phase in
             let instructions = phase.instructions.map(String.init) ?? "?"
-            return String(format: "%@  %@ instructions  %.2f ms  %d layers (%d flat)  %d evaluations  %+.0f KiB",
-                          phase.name, instructions, phase.milliseconds, phase.layers, phase.flatLayers,
+            return "\(phase.name)  \(instructions) instructions" + String(format: "  %.2f ms  %d layers (%d flat)  %d evaluations  %+.0f KiB",
+                          phase.milliseconds, phase.layers, phase.flatLayers,
                           phase.evaluations, Double(phase.memoryDeltaBytes) / 1024)
         }
         let tables = functions.map { "\n" + $0.text(top: top) }
@@ -124,12 +127,12 @@ extension LoomDeveloperTools {
 
         func sample<T>(_ work: () throws -> T) rethrows -> (T, UInt64?, Double, Int) {
             let memory = LoomBenchCounters.footprintKB()
-            let start = CACurrentMediaTime()
+            let start = LoomCACurrentMediaTime()
             let count = LoomBenchCounters.counters()
             let result = try autoreleasepool(invoking: work)
-            CATransaction.flush()
+            LoomCATransaction.flush()
             let end = LoomBenchCounters.counters()
-            let elapsed = (CACurrentMediaTime() - start) * 1000
+            let elapsed = (LoomCACurrentMediaTime() - start) * 1000
             let instructions = count.flatMap { start in end.map { $0.instructions &- start.instructions } }
             return (result, instructions, elapsed, Int((LoomBenchCounters.footprintKB() - memory) * 1024))
         }

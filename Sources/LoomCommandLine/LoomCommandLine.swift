@@ -168,12 +168,12 @@ public struct LoomCommandLine {
     private mutating func run() -> Never {
         LoomHostProfile.current = host.profile
 #if !canImport(AppKit)
-        let unavailable: Set<String> = ["fuzz", "fuzz-run", "profile"]
+        let unavailable: Set<String> = ["fuzz", "fuzz-run"]
         if args.count > 1, unavailable.contains(args[1]) {
             FileHandle.standardError.write(Data("\(host.command) \(args[1]): needs the macOS build for now\n".utf8))
             exit(2)
         }
-        let drawing: Set<String> = ["shot", "test", "tree", "run", "tool"]
+        let drawing: Set<String> = ["shot", "test", "tree", "profile", "run", "tool"]
         if args.count > 1, drawing.contains(args[1]) { _ = Self.compositionThread }
 #endif
         LoomCompilation.useInProcessCompiler()
