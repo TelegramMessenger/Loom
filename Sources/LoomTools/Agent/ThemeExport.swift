@@ -69,6 +69,8 @@ extension LoomTheme {
                 var rect = CGRect(origin: .zero, size: img.size)
                 return img.cgImage(forProposedRect: &rect, context: nil, hints: nil)
             }
+#elseif os(Windows)
+            let image = (try? Data(contentsOf: images.appendingPathComponent(name + ".png"))).flatMap { LoomCGImage(encoded: $0) }
 #else
             let image: LoomCGImage? = nil
 #endif

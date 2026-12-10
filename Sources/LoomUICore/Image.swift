@@ -79,6 +79,7 @@ public final class LoomCoreImage: Hashable {
         }
         let colors = space.numberOfComponents
         let hasAlpha = alpha != .none
+        if colors == 3, bytes == 4, reversed, alpha == .premultipliedFirst, bytesPerRow == width * 4 { return [UInt8](data.prefix(bytesPerRow * height)) }
         guard bytes == colors + (hasAlpha ? 1 : 0) else { return nil }
         let alphaFirst: Bool
         switch alpha {

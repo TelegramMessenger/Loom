@@ -186,6 +186,43 @@ final class SnapshotTests: PixelTestCase {
         XCTAssertEqual((phases[1]["evaluations"] as? NSNumber)?.intValue, 1)
     }
 
+    private func picture() throws -> LoomCoreImage {
+        let context = LoomCGContext(width: 8, height: 4)
+        context.setFillColor(LoomCoreColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        context.setFillColor(LoomCoreColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5))
+        context.fill(CGRect(x: 4, y: 2, width: 4, height: 2))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    func testAPictureSurvivesAFile() throws {
+        let png = try XCTUnwrap(LoomView.pngData(try picture()))
+        let image = try XCTUnwrap(LoomCoreImage(encoded: png))
+        XCTAssertEqual(image.width, 8)
+        XCTAssertEqual(image.height, 4)
+        let pixels = try XCTUnwrap(image.premultipliedBGRA())
+        XCTAssertEqual(Array(pixels[0..<4]), [0, 0, 255, 255])
+        XCTAssertEqual(pixels[4 * 4 + 3], 128, accuracy: 1)
+        XCTAssertEqual(pixels[4 * 4], pixels[4 * 4 + 3], accuracy: 1)
+        XCTAssertEqual(Array(pixels[(3 * 8 + 5) * 4..<(3 * 8 + 6) * 4]), [0, 0, 0, 0])
+    }
+
+    func testAThemesPicturesComeFromItsFolder() throws {
+        let picture = try picture()
+        var theme = LoomTheme.light
+        theme.images = { $0 == "dot" ? picture : nil }
+        LoomTheme.exportThemes([("Light", theme)], to: folder, imageNames: ["dot", "gone"])
+        XCTAssertEqual(LoomTheme.exportedImageNames(in: folder), ["dot"])
+        let imported = try XCTUnwrap(LoomTheme.importThemes(from: folder).first?.theme)
+        XCTAssertNil(imported.images?("gone"))
+        let document = try LoomCompiler.compile("Image(\"dot\").frame(width: 200, height: 200)", trust: .app)
+        let view = LoomView(document: document, context: LoomUIContext(theme: imported, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        view.updateNow()
+        let image = try XCTUnwrap(view.snapshotImage(scale: 1, drawsNativeControls: true))
+        let bytes = try LoomDrawingReplay.pixels(try XCTUnwrap(image.drawing), Self.thread)
+        XCTAssertEqual(Array(bytes[(100 * 200 + 40) * 4..<(100 * 200 + 41) * 4]), [0, 0, 255, 255])
+    }
+
     func testJSONBooleansAreNotNumbers() throws {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data("{\"a\": true, \"b\": 1, \"c\": 1.5}".utf8)) as? [String: Any])
         XCTAssertEqual(Value(json: json), .record(["a": .bool(true), "b": .int(1), "c": .double(1.5)]))

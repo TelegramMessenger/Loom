@@ -127,4 +127,35 @@ final class ImageTests: XCTestCase {
         }
     }
     #endif
+
+    #if os(Windows)
+    private let bitmap = Data([0x42, 0x4D, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0]
+        + [UInt8](repeating: 0, count: 24) + [0, 255, 0, 255, 0, 0, 0, 0])
+
+    func testABitmapFileIsDecoded() throws {
+        let image = try XCTUnwrap(LoomCoreImage(encoded: bitmap))
+        XCTAssertEqual(image.width, 2)
+        XCTAssertEqual(image.height, 1)
+        XCTAssertEqual(image.premultipliedBGRA(), [0, 255, 0, 255, 255, 0, 0, 255])
+    }
+
+    func testPicturesAreDecodedOnManyThreadsAtOnce() {
+        let bitmap = bitmap
+        let lock = NSLock()
+        var decoded = 0
+        DispatchQueue.concurrentPerform(iterations: 64) { _ in
+            let image = LoomCoreImage(encoded: bitmap)
+            lock.lock()
+            if image?.premultipliedBGRA() == [0, 255, 0, 255, 255, 0, 0, 255] { decoded += 1 }
+            lock.unlock()
+        }
+        XCTAssertEqual(decoded, 64)
+    }
+
+    func testAFileThatIsNotAPictureIsNotDecoded() {
+        XCTAssertNil(LoomCoreImage(encoded: Data()))
+        XCTAssertNil(LoomCoreImage(encoded: Data("not a picture".utf8)))
+        XCTAssertNil(LoomCoreImage(encoded: bitmap.prefix(20)))
+    }
+    #endif
 }
