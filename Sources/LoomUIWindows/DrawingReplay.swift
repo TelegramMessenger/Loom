@@ -17,6 +17,14 @@ enum LoomDrawingReplay {
         try! canvas.end()
     }
 
+    static func pixels(_ drawing: LoomDrawing, _ thread: LoomCompositionThread) throws -> [UInt8] {
+        let canvas = try thread.graphics.createCanvas()!
+        try canvas.beginPixels(Int32(drawing.width), Int32(drawing.height))
+        var state = State()
+        replay(drawing, upright(drawing), &state, canvas, thread)
+        return try canvas.endPixels()
+    }
+
     private static func upright(_ drawing: LoomDrawing) -> CGAffineTransform {
         CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(drawing.height))
     }

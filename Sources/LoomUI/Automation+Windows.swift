@@ -3,9 +3,10 @@ import Foundation
 import LoomPlatform
 import LoomCore
 import LoomGeometry
+import LoomUICore
 
 extension LoomView {
-    static func pngData(_ image: LoomCGImage) -> Data? { nil }
+    @_spi(LoomTools) public static func pngData(_ image: LoomCGImage) -> Data? { LoomCoreImage.encodePNG?(image) }
 
     func cachedDisplayImage(of view: LoomPlatformView) -> LoomCGImage? {
         guard let layer = view.layer else { return nil }
@@ -15,6 +16,7 @@ extension LoomView {
         let context = LoomCGContext(width: width, height: height)
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
+        layer.displayIfNeeded()
         layer.render(in: context)
         return context.makeImage()
     }

@@ -3,6 +3,7 @@ import Foundation
 import LoomGraphics
 import LoomUICore
 import UWP
+import WinSDK
 
 public final class LoomCompositionThread {
     public let compositor: Compositor
@@ -18,11 +19,13 @@ public final class LoomCompositionThread {
     private let controller: DispatcherQueueController?
 
     public init() throws {
+        _ = CoInitializeEx(nil, DWORD(COINIT_APARTMENTTHREADED.rawValue))
         controller = try DispatcherQueue.getForCurrentThread() == nil ? CompositionThread.createDispatcherQueue() : nil
         compositor = Compositor()
         clock = LoomCompositionClock(compositor: compositor)
         frames = LoomFrameClock(clock: clock)
         links = LoomWindowFrames(clock: clock)
+        LoomCoreImage.encodePNG = { [weak self] image in self.flatMap { try? $0.png(of: image) } }
         if Thread.isMainThread { LoomTransaction.schedule = { DispatchQueue.main.async(execute: $0) } }
     }
 
@@ -36,6 +39,11 @@ public final class LoomCompositionThread {
 
     public static func quit() throws {
         try CompositionThread.quit()
+    }
+
+    func png(of image: LoomCoreImage) throws -> Data? {
+        guard let pixels = try image.drawing.map({ try LoomDrawingReplay.pixels($0, self) }) ?? image.premultipliedBGRA() else { return nil }
+        return try Data(ImageCodec.encodePng(pixels, Int32(image.width), Int32(image.height)))
     }
 
     private struct Host {

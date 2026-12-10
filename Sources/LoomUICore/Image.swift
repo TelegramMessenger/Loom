@@ -21,6 +21,9 @@ public final class LoomCoreImage: Hashable {
     public let renderingIntent: LoomColorRenderingIntent
     public let dataProvider: LoomDataProvider?
     package let drawing: LoomDrawing?
+    #if os(Windows)
+    package static var encodePNG: ((LoomCoreImage) -> Data?)?
+    #endif
 
     public var alphaInfo: LoomImageAlphaInfo {
         LoomImageAlphaInfo(rawValue: bitmapInfo.intersection(.alphaInfoMask).rawValue) ?? .none

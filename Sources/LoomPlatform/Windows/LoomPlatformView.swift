@@ -69,6 +69,7 @@ open class LoomCoreView: LoomResponder {
         LoomTransaction.setDisableActions(true)
         layer.anchorPoint = .zero
         layer.delegate = backingDelegate
+        layer.flipsWhenUnhosted = isFlipped
         layer.contentsScale = storedWindow?.backingScaleFactor ?? 1
         layer.isHidden = storedHidden
         layer.bounds = CGRect(origin: boundsOrigin, size: storedFrame.size)

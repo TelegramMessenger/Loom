@@ -63,6 +63,7 @@ open class LoomCoreLayer {
     private var values: [String: Any] = [:]
     package private(set) var backing: LoomLayerBacking?
     package private(set) var changes: LoomLayerChanges = []
+    package var flipsWhenUnhosted = false
     package var isHostRoot = false {
         didSet {
             if isHostRoot {
@@ -219,6 +220,7 @@ open class LoomCoreLayer {
         var node: LoomCoreLayer? = self
         while let current = node {
             if current.geometry.isGeometryFlipped { flipped.toggle() }
+            if current.flipsWhenUnhosted, current.superlayer == nil { flipped.toggle() }
             node = current.superlayer
         }
         return flipped

@@ -2,7 +2,7 @@
 import LoomPlatform
 
 extension LoomView {
-    static func pngData(_ image: CGImage) -> Data? {
+    @_spi(LoomTools) public static func pngData(_ image: CGImage) -> Data? {
         NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
