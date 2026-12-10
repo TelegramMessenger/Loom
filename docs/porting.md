@@ -19,12 +19,12 @@ The two ports work at different layers, so they stack. `ios-port` keeps Core Ani
 |---|---|---|---|---|---|
 | `LoomSIMD`, `LoomGeometry` | simd and Core Graphics on Apple, their own types elsewhere | Vectors, points, sizes, rects, transforms | yes | yes | yes |
 | `LoomCore`, `LoomCompiler` | Foundation, `LoomSIMD`, `LoomGeometry` | Documents, runtime, layout, the compiler | yes | yes | yes |
-| `LoomUICore` | `LoomCore` | The models every host shares: scroll velocity, momentum and rubber band, glide plans, paging, frame pacing, transforms, hit testing, gesture state, presented values, overrides and the screen resolver | yes | yes | yes |
+| `LoomUICore` | `LoomCore`; on Apple also `LoomPlatform` and Core Text | The models every host shares: scroll velocity, momentum and rubber band, glide plans, paging, frame pacing, transforms, hit testing, gesture state, presented values, overrides and the screen resolver; themes and text layout; layers, animations, paths and colours for hosts without Core Animation | yes | yes | yes |
 | `LoomPlatform` | AppKit or UIKit | The names shared Apple code uses: `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomImage`, `LoomInputEvent`, ... | AppKit | UIKit | no |
 | `LoomUI` | `LoomUICore`, `LoomPlatform`, Core Animation, Core Text | The Apple host | AppKit | UIKit | no |
 | `LoomUIWindows` | `LoomUICore` | The Windows host | no | no | yes, on `windows-port` |
 
-A model goes into `LoomUICore` when more than one host needs it and it can be written without AppKit, UIKit or Core Animation. Anything that touches those, or WinRT, stays in its host. `LoomUI` re-exports `LoomUICore`, so `import LoomUI` keeps seeing every type that moves there under the same name.
+A model goes into `LoomUICore` when more than one host needs it and it can be written without AppKit, UIKit or Core Animation. Anything that touches those, or WinRT, stays in its host. Text is the exception: its Core Text half sits in `LoomUICore` inside `#if canImport(CoreText)`, taking fonts and colours from `LoomPlatform`, because the layout above it is the same on every host. A host without Core Text supplies `LoomFont`, `LoomTextLine`, `LoomTextShaper` and `LoomStyledText` itself. `LoomUI` re-exports `LoomUICore`, so `import LoomUI` keeps seeing every type that moves there under the same name.
 
 ## Rules for every commit
 
@@ -43,10 +43,10 @@ Shared names take a `Loom` prefix, as `LoomPlatform`'s do. Two ports must never 
 | Name | What it is | Where |
 |---|---|---|
 | `LoomPlatformView`, `LoomColor`, `LoomFont`, `LoomFontDescriptor`, `LoomImage`, `LoomEdgeInsets`, `LoomWindow`, `LoomResponder`, `LoomLayoutDirection`, `LoomInputEvent`, the accessibility types | The AppKit or UIKit type | `LoomPlatform` |
-| `LoomCoreColor`, `LoomCoreImage`, `LoomCoreFont`, `LoomCoreEdgeInsets` (proposed) | Loom's own stand-ins for the Core Graphics and Core Text types where Apple's are missing | `LoomUICore`, `LoomGeometry` |
-| `LoomCoreLayer` | A layer with Core Animation's rules, for hosts without Core Animation | `LoomUICore` |
+| `LoomCoreColor`, `LoomCoreImage`, `LoomPath`, `LoomGradient`, `LoomGraphicsContext`, ... | Loom's own stand-ins for the Core Graphics types where Apple's are missing | `LoomUICore` |
+| `LoomCoreLayer`, `LoomCoreShapeLayer`, `LoomCoreGradientLayer`, `LoomAnimation`, `LoomTransaction`, ... | Layers and animations with Core Animation's rules, for hosts without Core Animation | `LoomUICore` |
 | `LoomCALayer`, `LoomCAAnimation`, `LoomCATransaction`, `LoomCGColor`, `LoomCGPath`, `LoomCGContext`, ... | The Core Animation or Core Graphics type on Apple, Loom's stand-in elsewhere. Shared code that has to build off Apple names these; geometry keeps `LoomGeometry`'s own names, `CGAffineTransform` and `CATransform3D` | `LoomUICore` |
-| `LoomTextFont` | The font metrics `LoomUI`'s text layout reads, over `LoomFont` | `LoomUI` |
+| `LoomTextFont` | The font metrics text layout reads, over `LoomFont` | `LoomUICore` |
 | `LoomCursor`, `LoomInputPhase` | Cursor shapes; input phases | `LoomUICore` |
 
 **Input.** `LoomInputEvent` is the event the Apple host passes around: `NSEvent` on the Mac, an `NSEvent`-shaped class on iOS. `LoomUICore` takes plain values (points, deltas, phases), so the Windows host feeds the same models without it. `LoomInputPhase`'s bits are `NSEvent.Phase`'s (began `0x1` to mayBegin `0x20`), which the iOS phase also uses, so `LoomUI` converts by raw value. `windows-port`'s own event types (`LoomScrollEvent`, `LoomPointerEvent`, `LoomKeyEvent`) are dropped, and with them the change of the plugins' key handlers from `NSEvent`.
@@ -65,7 +65,7 @@ In landing order. **On `ports`** means committed and checked there; **built** me
 | 5 | `LoomUICore` and its first models: scroll models, overrides and the screen resolver; frame pacer, glide plan and paging; transforms, hit testing and gesture state; presented values; Core Text behind Loom's text types; the wheel bench | `windows-port` | On `ports` |
 | 6 | `ios-port`'s portable scroll logic into `LoomUICore`: `TouchScrollDriver`, `TouchScrollPhysics`, `LoomMotionTrack`, `ScrollPhysicsProfile` and their tests. `LoomGlidePlan`'s touch flight and its two tests stay on `ios-port` | `ios-port` | On `ports` |
 | 7 | Core Animation and Core Graphics names for hosts without them: `windows-port`'s `Platform*` aliases as `LoomCALayer`, `LoomCGColor` and so on, in `LoomUICore`. `LoomUI` keeps naming Core Animation | `windows-port` | On `ports` |
-| 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | Open |
+| 8 | Loom's own types behind those names, and text in `LoomUICore` | `windows-port` | On `ports` |
 
 ### What task 4b took
 
@@ -86,6 +86,7 @@ Each entry names the task, the declaration and what a caller writes instead.
 - **Task 4b.** None. The members it widened became internal, not public, and `LoomInputEvent` is `NSEvent` on the Mac. The digester's one report, `MTLDevice` gaining `NSObjectProtocol`, comes from the SDK's Metal header, not from Loom.
 - **Task 6.** Additions only. `LoomMotionTrack`, `LoomScrollInputKind` and `LoomScrollPhysicsProfile` are public in `LoomUICore`, as they are in `LoomUI` on `ios-port`, and `LoomUI` re-exports them. `LoomCurve` gains `initialVelocity` and `init(kind:duration:delay:initialVelocity:)`; the old initializer sets it to 0, where every curve reads as before. Nothing on the Mac uses them yet.
 - **Task 7.** Additions only: 29 `LoomCA*` and 16 `LoomCG*` type names, each an alias for the Apple type it names, with `LoomCATransitionKey`, `LoomCGColorSpaceCreateDeviceRGB()`, `LoomCGColorSpaceCreateDeviceGray()` and `LoomCACurrentMediaTime()`.
+- **Task 8.** Nothing a caller changes. `LoomTheme`, `LoomWallpaperMode`, `LoomMarkdown`, `LoomHostTextDecoration` and `TextKey` moved from `LoomUI` into `LoomUICore`, with `CGColor.loomSRGB`, and `LoomUI` re-exports them; `LoomTheme.hostTextContentFilter` stays in `LoomUI` as an extension. `LoomImageSource` now refines the new `LoomImageSizing`, which takes over `handles(_:)` and `imageSize(_:scale:)`: a class that conforms to `LoomImageSource` conforms as before, and `imageSize` keeps its default. A client that imports only `LoomUI`, names all of these and conforms to `LoomImageSource` builds against `ports` and against `main`. Additions: `HostTextIdentity` as an open class, `ColorRef.isLiteral`, `CATransform3D`'s members in `LoomGeometry`, and Loom's layers, animations, colours, paths and images, which are there on Apple too but which `LoomUI` does not use.
 
 ## Behaviour changes
 
@@ -104,6 +105,18 @@ Task 5 as built on `main`, `loombench` in Release on a Mac mini, instructions pe
 
 Accepted. The handler's cost is the scroll decision running in `LoomUICore` and handing back what to deliver: about 0.2 µs per wheel event, where a frame at 120 Hz is 8,300 µs, and scrolling a whole list measures the same as `main`. The hit tester lost a closure-specialized copy of its walk when it moved, about 200 instructions per hit. Getting these back would mean keeping the scroll decision in each host, which is the duplication `LoomUICore` exists to remove. The benches stay, so a cost that does reach a frame shows up. The wheel pager bench is left out: without a window it skips work a windowed `main` does, so it does not compare.
 
+Task 8 against task 7, the same way:
+
+| Bench | Task 7 | Task 8 | Change |
+|---|---:|---:|---|
+| Wheel, list | 561,504 | 560,365 | noise |
+| Wheel, handler | 22,936 | 22,950 | noise |
+| Hit testing, chat, per move | 17,783 | 17,789 | noise |
+| Creating a view, 2,405 nodes | 1,232,000 | 1,237,000 | +0.4% |
+| First population of a list, average of 12 | 5,990,000 | 6,150,000 | +2.7% |
+
+Text layout and themes are now in another module, which the compiler optimizes across less. Its effect on a list's first population is about 0.04 ms. A presented value read during an animation costs 1,000 to 5,000 instructions more for the same reason.
+
 ## Landing
 
 - Until a slice lands, `ports` is rebased onto `main`, never merged. After it lands, `ports` is rebased and drops it.
@@ -112,5 +125,4 @@ Accepted. The handler's cost is the scroll decision running in `LoomUICore` and 
 
 ## Open questions
 
-1. Does task 8 belong on `ports`, or stay on `windows-port` until Windows ships? On the Mac only its tests would use it.
-2. Does this page go to `main`, or leave with the branch?
+1. Does this page go to `main`, or leave with the branch?
