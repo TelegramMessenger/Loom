@@ -179,7 +179,7 @@ extension LoomView {
         if hit(runtime.root, point, isInteractive) != nil { return true }
         var native = hitTest(superview.map { convert(point, to: $0) } ?? point)
         while let view = native, view !== self {
-            if view is LoomFieldView { return true }
+            if view is LoomFieldView || view is any LoomKeyFieldView { return true }
             native = view.superview
         }
         return false

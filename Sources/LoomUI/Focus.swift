@@ -48,6 +48,9 @@ extension LoomView {
         if e.kind == .textField || e.kind.isFieldInput, let input = materializedInput(e), let responder = input.responder {
             window?.makeFirstResponder(responder)
             focusRing.isHidden = true
+            #if os(Windows)
+            scrollToFocused()
+            #endif
             return
         } else if e.kind == .textField, let field = textField(for: e) {
             window?.makeFirstResponder(field)
@@ -58,6 +61,13 @@ extension LoomView {
     }
 
     func revealFocused() {
+        guard focused != nil else { return }
+        scrollToFocused()
+        focusRing.isHidden = false
+        placeFocusRing()
+    }
+
+    private func scrollToFocused() {
         guard let e = focused else { return }
         var p = e.layoutParent
         while let x = p, x.kind != .scroll {
@@ -73,8 +83,6 @@ extension LoomView {
             let s = absoluteFrame(scroll)
             if f.minY < s.minY { self.scroll(scroll, by: f.minY - s.minY - 8) } else if f.maxY > s.maxY { self.scroll(scroll, by: f.maxY - s.maxY + 8) }
         }
-        focusRing.isHidden = false
-        placeFocusRing()
     }
 
     func placeFocusRing() {

@@ -747,10 +747,10 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         #if !os(Windows)
         if e.kind == .searchField { return makeNative?(e, changed) ?? LoomSearchFieldControl(e, theme: appliedTheme, changed: changed) }
         if e.kind == .tokenField { return makeNative?(e, changed) ?? LoomTokenFieldControl(e, theme: appliedTheme, changed: changed) }
-        if e.kind == .timePicker { return LoomTimePickerControl(e, theme: appliedTheme, names: timePickerNames, changed: changed) }
         if e.kind == .colorPicker { return LoomColorPickerControl(e, changed: changed) }
-        if e.kind == .codeField { return LoomCodeFieldControl(e, theme: appliedTheme, digitName: codeFieldDigitName, changed: changed) }
         #endif
+        if e.kind == .timePicker { return LoomTimePickerControl(e, theme: appliedTheme, names: timePickerNames, changed: changed) }
+        if e.kind == .codeField { return LoomCodeFieldControl(e, theme: appliedTheme, digitName: codeFieldDigitName, changed: changed) }
         guard e.kind == .media else { return makeNative?(e, changed) }
         if var list = reusableMedia[e.style.image], let reused = list.popLast() {
             reusableMedia[e.style.image] = list.isEmpty ? nil : list

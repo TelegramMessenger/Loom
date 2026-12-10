@@ -1,4 +1,4 @@
-#if !os(Windows)
+import Foundation
 import LoomPlatform
 import LoomCore
 import LoomGeometry
@@ -39,6 +39,9 @@ final class LoomCodeFieldControl: LoomSecretInput {
         let style = LoomCodeFieldControl.style(theme)
         if style != field.style { field.style = style }
         field.label = element.style.accessibilityLabel
+        #if os(Windows)
+        field.isSecret = !element.style.secretField.isEmpty
+        #endif
         let code = element.style.secretField.isEmpty ? element.style.text : field.code
         field.configure(count: max(1, element.style.columns), locked: element.style.disabled, code: code, animated: animated)
     }
@@ -110,7 +113,11 @@ public final class LoomCodeFieldView: LoomPlatformView {
 
     public var code: String { digits.compactMap { $0 }.map(String.init).joined() }
     var isComplete: Bool { !digits.isEmpty && digits.allSatisfy { $0 != nil } }
+    #if os(Windows)
+    var isFocused = false
+    #else
     private var isFocused: Bool { window?.firstResponder === self }
+    #endif
     var firstEmpty: Int? { digits.firstIndex { $0 == nil } }
     private var scale: CGFloat { window?.backingScaleFactor ?? layer?.contentsScale ?? 2 }
 
@@ -373,6 +380,62 @@ public final class LoomCodeFieldView: LoomPlatformView {
         guard index < digits.count, let d = digits[index] else { return "" }
         return "\(d)"
     }
+
+    #if os(Windows)
+    var isSecret = false
+    lazy var accessibleGroup = LoomFieldGroupElement(self)
+
+    public override var acceptsFirstResponder: Bool { true }
+
+    public override func layout() {
+        super.layout()
+        layoutCells()
+    }
+
+    public override func setFrameSize(_ newSize: CGSize) {
+        super.setFrameSize(newSize)
+        layoutCells()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        restyle()
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { restyle() }
+    }
+
+    public override func hitTest(_ point: CGPoint) -> LoomPlatformView? {
+        guard super.hitTest(point) != nil else { return nil }
+        return cell(at: convert(point, from: superview)) != nil ? self : nil
+    }
+
+    public override func mouseDownCanMoveWindow(at point: CGPoint) -> Bool { false }
+
+    public override func mouseDown(with event: LoomInputEvent) {
+        if let index = cell(at: convert(event.locationInWindow, from: nil)) { focus(index) }
+    }
+
+    public override func mouseDragged(with event: LoomInputEvent) {}
+
+    public override func mouseUp(with event: LoomInputEvent) {}
+
+    public override func becomeFirstResponder() -> Bool {
+        startEditing()
+        return super.becomeFirstResponder()
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        stopEditing()
+        return super.resignFirstResponder()
+    }
+
+    public override func keyDown(with event: LoomInputEvent) {
+        if !take(event) { super.keyDown(with: event) }
+    }
+    #endif
 }
 
 final class LoomCodeFieldRemoval: NSObject, LoomCAAnimationDelegate {
@@ -386,4 +449,3 @@ final class LoomCodeFieldRemoval: NSObject, LoomCAAnimationDelegate {
         layer?.removeFromSuperlayer()
     }
 }
-#endif
