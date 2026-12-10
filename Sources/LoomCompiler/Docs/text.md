@@ -34,7 +34,7 @@ Fonts, line height, truncation, alignment, selection, markdown, spans from code 
 
 ### selectable
 
-`selectable()` lets the user select the text (drag, double click for a word, triple click for a paragraph) and copy it with Cmd+C; `selectable("all")` selects the whole text on a double click.
+`selectable()` lets the user select the text (drag, double click for a word, triple click for a paragraph) and copy it with Cmd+C (Ctrl+C on Windows); `selectable("all")` selects the whole text on a double click.
 
 ### lineBreak
 

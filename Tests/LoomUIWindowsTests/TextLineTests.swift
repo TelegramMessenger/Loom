@@ -154,6 +154,16 @@ final class TextLineTests: XCTestCase {
         XCTAssertEqual(hit(abc, abc.width + 5), 3)
     }
 
+    func testOnlyAPointPastTheTextTakesItsLineBreak() throws {
+        for lineBreak in ["\n", "\r\n"] {
+            let broken = line("abc" + lineBreak)
+            let c = try extent(broken, 2)
+            XCTAssertEqual(hit(broken, c.lower + 0.5), 2)
+            XCTAssertEqual(hit(broken, c.upper - 0.5), 3)
+            XCTAssertEqual(hit(broken, c.upper + 5), 3 + lineBreak.utf16.count)
+        }
+    }
+
     func testRightToLeftCaretsStartAtTheRight() throws {
         let hebrew = line(alef + bet + gimel)
         let first = try extent(hebrew, 0), second = try extent(hebrew, 1)

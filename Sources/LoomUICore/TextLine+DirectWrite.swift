@@ -199,12 +199,17 @@ public struct LoomTextLine {
             let x = CGFloat(glyphs[g]), advance = CGFloat(glyphs[g + 2])
             guard point.x >= x, point.x < x + advance else { continue }
             let start = Int(glyphs[g + 3])
-            let after = clusterStart(atOrAfter: start + 1) ?? end
+            let after = clusterStart(atOrAfter: start + 1) ?? max(start + 1, end - hardBreak)
             let span = extent(ofClusterAt: start)
             let leftHalf = point.x < (span.lower + span.upper) / 2
             return leftHalf == isRightToLeft(glyph: g / 5) ? after : start
         }
         return (point.x < 0) == rightToLeft ? end : first
+    }
+
+    private var hardBreak: Int {
+        guard let last = source.last?.text.last, last.isNewline else { return 0 }
+        return last.utf16.count
     }
 
     private func clusterStart(containing index: Int) -> Int? {

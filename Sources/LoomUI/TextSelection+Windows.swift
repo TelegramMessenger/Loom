@@ -3,6 +3,7 @@ import Foundation
 import LoomPlatform
 import LoomCore
 import LoomGeometry
+import LoomUICore
 
 enum LoomWordRange {
     static func word(in string: NSString, at index: Int) -> NSRange {
@@ -59,6 +60,14 @@ extension LoomView {
         let local = textPoint(e, box, root: p)
         guard local.x >= 0, local.y >= 0, local.x <= box.size.width, local.y <= box.size.height else { return nil }
         return .iBeam
+    }
+
+    func copySelection(for event: LoomInputEvent) -> Bool {
+        let copies = event.keyCode == 0x72 || event.charactersIgnoringModifiers?.lowercased() == "c"
+        guard copies, event.modifierFlags.contains(.command), event.modifierFlags.isDisjoint(with: [.shift, .option, .control]), let text = selectedText else { return false }
+        if let copier = copyAttributedText, let attributed = selectedAttributedText, copier(attributed) { return true }
+        if copyText?(text) != true { LoomClipboard.text = text }
+        return true
     }
 
     func elementCursor(at p: CGPoint) -> LoomCursor? {
