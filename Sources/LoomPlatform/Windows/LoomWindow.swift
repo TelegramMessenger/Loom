@@ -39,6 +39,13 @@ package protocol LoomDropDestination: AnyObject {
     func drop(_ content: LoomDropContent, at point: CGPoint) -> Bool
 }
 
+package protocol LoomPopup: AnyObject {
+    var popupWindow: LoomCoreWindow { get }
+    func place(_ frame: CGRect, body: CGRect)
+    func present()
+    func close()
+}
+
 package protocol LoomTextInputLink: AnyObject {
     func focus(_ client: (any LoomTextInputClient)?)
     func changed()
@@ -50,6 +57,7 @@ open class LoomCoreWindow: LoomResponder {
     public static let didResignKeyNotification = Notification.Name("LoomWindowDidResignKey")
     public static let didChangeOcclusionStateNotification = Notification.Name("LoomWindowDidChangeOcclusionState")
     public static let didMoveNotification = Notification.Name("LoomWindowDidMove")
+    package static let didPressFrameNotification = Notification.Name("LoomWindowDidPressFrame")
     public static let willCloseNotification = Notification.Name("LoomWindowWillClose")
 
     private var storedScale: CGFloat
@@ -68,6 +76,8 @@ open class LoomCoreWindow: LoomResponder {
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
     package var capturesPointer = false
+    package var makePopup: (() -> (any LoomPopup)?)?
+    package var workArea: ((CGPoint) -> CGRect)?
     package var registerDrops: (() -> Void)?
     package var textInput: (any LoomTextInputLink)?
     package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?

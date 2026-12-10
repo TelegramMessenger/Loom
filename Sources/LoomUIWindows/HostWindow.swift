@@ -4,6 +4,7 @@ import LoomGraphics
 import LoomPlatform
 import LoomUICore
 import UWP
+import WindowsFoundation
 
 open class LoomHostWindow: LoomWindow {
     public private(set) static var windows: [LoomHostWindow] = []
@@ -13,6 +14,9 @@ open class LoomHostWindow: LoomWindow {
     private let thread: LoomCompositionThread
     private let root = LoomCoreLayer()
     private let host: LoomVisualHost
+    private weak var owner: LoomHostWindow?
+    private let isPopup: Bool
+    private var isFinished = false
     let input: LoomWindowTextInput
     private var pressTarget: LoomCoreView?
     private var hovered: [LoomCoreView] = []
@@ -24,19 +28,44 @@ open class LoomHostWindow: LoomWindow {
 
     public init(title: String, size: CGSize, thread: LoomCompositionThread) throws {
         self.thread = thread
+        isPopup = false
         native = NativeWindow(thread.compositor, title, Float(size.width), Float(size.height))
         host = LoomVisualHost(root: root, thread: thread)
         input = LoomWindowTextInput(window: native)
         super.init(backingScaleFactor: CGFloat(native.scale))
+        try begin()
+        Self.windows.append(self)
+    }
+
+    private init(popupOver owner: LoomHostWindow) throws {
+        thread = owner.thread
+        isPopup = true
+        self.owner = owner
+        native = NativeWindow(owner.thread.compositor, owner.native)
+        host = LoomVisualHost(root: root, thread: owner.thread)
+        input = LoomWindowTextInput(window: native)
+        super.init(backingScaleFactor: CGFloat(native.scale))
+        canBecomeKey = false
+        try begin()
+    }
+
+    private func begin() throws {
         try native.content.children.insertAtTop(host.visual)
         isVisible = false
         textInput = input
+        makePopup = { [weak self] in
+            guard let self, self.native.isOpen else { return nil }
+            return try? LoomHostWindow(popupOver: self)
+        }
+        workArea = { [native] point in
+            guard let area = try? native.workArea(Float(point.x), Float(point.y)) else { return .infinite }
+            return CGRect(x: CGFloat(area.x), y: CGFloat(area.y), width: CGFloat(area.width), height: CGFloat(area.height))
+        }
         registerDrops = { [weak self] in self?.acceptDrops() }
         frameLink = { [links = thread.links] in links.add($0) }
         maximumFramesPerSecond = Int(native.refreshRate)
         moved()
         resized()
-        Self.windows.append(self)
         try native.observe(
             { [weak self] change in self?.changed(change) },
             { [weak self] input in self?.pointer(input) },
@@ -76,12 +105,17 @@ open class LoomHostWindow: LoomWindow {
     public func close() {
         guard finish() else { return }
         try? native.close()
-        if Self.windows.isEmpty { Self.lastWindowClosed?() }
+        closed()
+    }
+
+    private func closed() {
+        if !isPopup, Self.windows.isEmpty { Self.lastWindowClosed?() }
     }
 
     private func finish() -> Bool {
-        guard let index = Self.windows.firstIndex(where: { $0 === self }) else { return false }
-        Self.windows.remove(at: index)
+        guard !isFinished else { return false }
+        isFinished = true
+        Self.windows.removeAll { $0 === self }
         post(Self.willCloseNotification)
         isVisible = false
         isKeyWindow = false
@@ -141,7 +175,8 @@ open class LoomHostWindow: LoomWindow {
         case .resizeEnded: inLiveResize = false
         case .closeRequested: closeRequested()
         case .closed:
-            if finish(), Self.windows.isEmpty { Self.lastWindowClosed?() }
+            if finish() { closed() }
+        case .framePressed: post(Self.didPressFrameNotification)
         default: break
         }
     }
@@ -341,6 +376,19 @@ open class LoomHostWindow: LoomWindow {
         hovered = under
         for view in left { view.mouseExited(with: event) }
         for view in under { view.mouseMoved(with: event) }
+    }
+}
+
+extension LoomHostWindow: LoomPopup {
+    package var popupWindow: LoomCoreWindow { self }
+
+    package func place(_ frame: CGRect, body: CGRect) {
+        try? native.place(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height))
+        try? native.setBody(Float(body.minX), Float(body.minY), Float(body.width), Float(body.height))
+    }
+
+    package func present() {
+        if owner?.isVisible == true { try? native.show(false) }
     }
 }
 

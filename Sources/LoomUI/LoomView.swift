@@ -3041,7 +3041,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         scheduleLongPress(e, at: p, windowPoint: event.windowLocation)
         if e.style.tapOnPress {
             firedOnPress = true
-            #if canImport(AppKit)
+            #if canImport(AppKit) || os(Windows)
             if let native = event.nativeEvent {
                 LoomOpeningPress.dispatch(native, from: self) {
                     activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
