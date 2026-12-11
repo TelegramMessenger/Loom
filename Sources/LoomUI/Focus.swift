@@ -13,12 +13,30 @@ extension LoomView {
             }
             if e.kind == .fits {
                 if let chosen = e.chosenAlternative { visit(chosen) }
+            } else if e.isPager {
+                if let selected = selectedFocusPage(in: e) { visit(selected) }
             } else {
                 e.children.forEach(visit)
             }
         }
         visit(runtime.root)
         return out
+    }
+
+    private func selectedFocusPage(in pager: Element) -> Element? {
+        let pages = pager.layoutChildren
+        return pages.isEmpty ? nil : pages[pager.selectedPage]
+    }
+
+    func clearFocusOnUnselectedPage() {
+        guard runtime.hasPagers, var element = focused else { return }
+        while let parent = element.layoutParent {
+            if parent.isPager, selectedFocusPage(in: parent) !== element {
+                focus(nil)
+                return
+            }
+            element = parent
+        }
     }
 
     public func absoluteFrame(_ e: Element) -> CGRect {
