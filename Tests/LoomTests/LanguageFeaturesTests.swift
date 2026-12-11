@@ -137,6 +137,23 @@ final class LanguageFeaturesTests: XCTestCase {
         """))
     }
 
+    func testEnumComparisonsCheckShorthandOnEitherSide() throws {
+        let declarations = """
+        enum Tab { all, unread }
+        state tab: Tab = .unread
+        """
+        let document = try compile("""
+        \(declarations)
+        VStack { Text(tab == .unread ? "yes" : "no"); Text(.all != tab ? "yes" : "no") }
+        """)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["yes", "yes"])
+        for comparison in ["tab == .missing", ".missing != tab"] {
+            XCTAssertThrowsError(try compile("\(declarations)\nText(\(comparison))")) { error in
+                XCTAssertTrue(String(describing: error).contains("unknown case missing on Tab"))
+            }
+        }
+    }
+
     func testStandardLibraryValuesAndRegexBounds() throws {
         let document = try compile("""
         state grouped = groupBy([1, 2, 3], x => x % 2)
