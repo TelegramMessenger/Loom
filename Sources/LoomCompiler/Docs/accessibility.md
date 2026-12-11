@@ -30,6 +30,7 @@ VStack(spacing: 12) {
 `accessibility("label", role:, value:, help:, selected:, unclippedFrame:)` (also `accessibilityLabel`, `label`; `accessibilityRole`, `accessibilityValue`, `accessibilityHelp`, `accessibilitySelected`)
 
 Sets what VoiceOver reads. `role` is `"button"`, `"checkBox"`, `"radioButton"`, `"staticText"`, `"link"`, `"image"`, `"slider"`, `"levelIndicator"`, `"progressIndicator"`, `"group"`, `"groupWithChildren"` (a named group with its children), `"sensitive"` (text shown to accessibility only while VoiceOver runs, for secrets) or `"none"` (hides the view and its subtree).
+Child queries for named groups reuse the current accessibility tree within the same render. Loom refreshes it after edits, scrolling, or changes to its native accessibility context.
 `selected` exposes the selected state separately from the value.
 An app-trusted element can set `unclippedFrame: true` (`accessibilityUnclippedFrame`) to report its whole frame while partly visible.
 
