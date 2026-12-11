@@ -18,6 +18,8 @@ Loom is built so that the work an update, a scroll event or a theme switch does 
 - **String slices.** `substring` walks to the requested grapheme boundaries and copies the selected text. Short previews avoid traversing the rest of the string.
 - **Shared static styles.** A node's leading constant modifiers (`Rect().fill(.surface).frame(width: 40, height: 40).cornerRadius(20)`, a stack's `spacing` and `padding`) are applied once into a shared style the second time the node is instantiated; later instances copy it and apply only the props after that prefix. The prefix stops at the first expression, binding or action, so source order is always respected. The shared style keeps colour tokens, so a theme switch recolours it like any other style. Writing constant modifiers before dynamic ones lets more of a repeated row share its style.
 
+Individual host list edits append to their pending batch in place when several updates share a flush.
+
 ## Documents
 
 The lexer classifies ASCII identifier characters by byte value. Other graphemes use Unicode letter and number checks, and token locations retain their UTF-16 offsets and grapheme columns.

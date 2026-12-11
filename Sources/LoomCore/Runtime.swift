@@ -2687,7 +2687,7 @@ public final class LoomRuntime {
             return true
         }
 
-        if var existing = pendingListOps[target] {
+        if var existing = pendingListOps.removeValue(forKey: target) {
             existing.ops.append(contentsOf: resolved)
             existing.rekeyedLists.formUnion(rekeyedLists)
             if structural { existing.structural = true }
