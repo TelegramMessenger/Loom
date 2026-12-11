@@ -98,6 +98,18 @@ final class LoomRegexTests: XCTestCase {
         XCTAssertEqual(LoomRegex.findAll("hello world", pattern: "world$", limit: 10), ["world"])
     }
 
+    func testAnchoredMatchesKeepLiveAlternativesAndEndChecks() {
+        let suffix = String(repeating: "📦", count: 512)
+        XCTAssertEqual(LoomRegex.matches("x" + suffix + "ok", pattern: "^ok"), false)
+        XCTAssertEqual(LoomRegex.matches("x" + suffix + "ok", pattern: "^no|ok$"), true)
+        XCTAssertEqual(LoomRegex.matches("ab", pattern: "^(a|ab)$"), true)
+        XCTAssertEqual(LoomRegex.matches("ab!", pattern: "^(a|ab)$"), false)
+        XCTAssertEqual(LoomRegex.matches("", pattern: "^a*$"), true)
+        XCTAssertEqual(LoomRegex.matches("a", pattern: "^a*$"), true)
+        XCTAssertEqual(LoomRegex.matches("x", pattern: "^$"), false)
+        XCTAssertNil(LoomRegex.matches("x" + String(repeating: "a", count: 4096), pattern: "^ok"))
+    }
+
     func testFilterMatchesWholeInputOnly() throws {
         let digits = try XCTUnwrap(LoomRegex.filter("[0-9]"))
         XCTAssertTrue(LoomRegex.matches("", program: digits))
