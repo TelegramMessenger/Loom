@@ -51,7 +51,7 @@ struct Parser {
         return s
     }
 
-    mutating func file() throws -> FileAST {
+    mutating func file(allowingComponentOverrides: Bool = false) throws -> FileAST {
         var f = FileAST()
         var handlerNames: Set<String> = []
         var functionNames: Set<String> = []
@@ -171,7 +171,11 @@ struct Parser {
                 f.shaders.append((name, source, l))
             } else if isIdent("component") {
                 next()
+                let declaration = loc
                 let name = try ident()
+                guard allowingComponentOverrides || f.components[name] == nil else {
+                    throw CompileError(message: "duplicate component \(name)", line: declaration.line, column: declaration.column)
+                }
                 var params: [(String, ExprAST?)] = []
                 var annotations: [String: LoomType] = [:]
                 if isSymbol("(") {

@@ -65,6 +65,7 @@ MessagePanel(row: ["text": "Hello"]) {
 ```
 
 - Parameters are expressions; a default can use an earlier parameter. A parameter can carry a binding: `component Field(text) { TextField(text: text) }` used as `Field(text: $name)`.
+- Component names must be unique within a document or module.
 - `content` is where the caller's trailing `{ … }` goes. `slot name { fallback }` declares a named slot; a declaration with no block must be supplied by the caller. `slot name(args)` passes arguments to the caller's block, which binds them by position and can read the caller's locals.
 - Modifiers at the call site apply to the component's root view after its own, so a call-site `.id("a")` replaces the `.id` the component gives its root. Give each call its own id at the call site.
 

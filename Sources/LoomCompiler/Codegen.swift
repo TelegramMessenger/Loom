@@ -16,7 +16,7 @@ public enum LoomCompiler {
         public init(_ source: String) throws {
             var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
             var parser = Parser(try lexer.tokens())
-            let file = try parser.file()
+            let file = try parser.file(allowingComponentOverrides: true)
             components = file.components
             constants = file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) }
         }

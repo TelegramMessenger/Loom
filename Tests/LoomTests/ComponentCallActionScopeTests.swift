@@ -60,4 +60,29 @@ final class ComponentCallActionScopeTests: XCTestCase {
         let events = try run(source, id: "part-a", kind: { $0.style.onHover }, arguments: [.bool(true)])
         XCTAssertEqual(events.first?.1, [.string("a"), .bool(true)])
     }
+
+    func testDuplicateDocumentComponentsAreRejectedButPreludeOverridesStillWork() throws {
+        let components = #"""
+        component Header { Text("First") }
+        export component Header { Text("Second") }
+        """#
+        let source = components + "\nHeader()"
+        XCTAssertThrowsError(try LoomCompiler.compile(source)) { error in
+            let failure = error as? CompileError
+            XCTAssertEqual(failure?.message, "duplicate component Header")
+            XCTAssertEqual(failure?.line, 2)
+            XCTAssertEqual(failure?.column, 18)
+        }
+        let imported = #"import parts from "./parts.loom"; parts.Header()"#
+        XCTAssertThrowsError(try LoomCompiler.compile(imported, modules: { path, _ in
+            LoomModuleSource(id: path, text: components)
+        })) { error in
+            XCTAssertTrue(String(describing: error).contains("duplicate component Header"))
+        }
+        let prelude = try LoomCompiler.PreparedPrelude(components)
+        let document = try LoomCompiler.compile("Header()", prelude: prelude)
+        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Second")
+        let local = try LoomCompiler.compile(#"component Header { Text("Local") }; Header()"#, prelude: prelude)
+        XCTAssertEqual(LoomRuntime(document: local).root.style.text, "Local")
+    }
 }
