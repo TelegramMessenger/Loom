@@ -355,7 +355,7 @@ final class LoomMockSession {
     private func response(_ name: String, _ arguments: [Value], _ script: Value?) -> Response? {
         record(name, arguments)
         guard var value = script else { return nil }
-        if let sequence = value.fixtureFields?["sequence"] {
+        if case let .record(record) = value, let sequence = record["sequence"] {
             let index = cursors[name, default: 0]
             guard let replies = sequence.asList, index < replies.count else {
                 errors.append("\(name): mock responses exhausted at call \(index + 1)")
@@ -364,14 +364,18 @@ final class LoomMockSession {
             value = replies[index]
             cursors[name] = index + 1
         }
-        let fields = value.fixtureFields
-        let failure = fields?["error"]
-        guard let fields, fields.keys.contains(where: { ["value", "reply", "replies", "publish"].contains($0) }) else {
+        guard case let .record(fields) = value else { return Response(value: value) }
+        let failure = fields["error"]
+        let result = fields["value"]
+        let reply = fields["reply"]
+        let replyList = fields["replies"]
+        let publish = fields["publish"]
+        guard result != nil || reply != nil || replyList != nil || publish != nil else {
             return Response(value: value, failure: failure)
         }
-        var replies = fields["replies"]?.asList?.compactMap(\.fixtureFields) ?? []
-        if let reply = fields["reply"]?.fixtureFields { replies.insert(reply, at: 0) }
-        return Response(value: fields["value"], failure: failure, replies: replies, publications: fields["publish"]?.asList?.compactMap(\.fixtureFields) ?? [])
+        var replies = replyList?.asList?.compactMap(\.fixtureFields) ?? []
+        if let reply = reply?.fixtureFields { replies.insert(reply, at: 0) }
+        return Response(value: result, failure: failure, replies: replies, publications: publish?.asList?.compactMap(\.fixtureFields) ?? [])
     }
 
     private func delay(_ value: Value?, _ name: String) -> Double? {
