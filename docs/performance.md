@@ -35,6 +35,8 @@ Type checking a fully populated record literal validates each supplied field onc
 
 The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
 
+The inliner reuses the expanded size of a function body at the same remaining depth during one compilation. Argument substitutions are still counted at each call site.
+
 After the compiler emits a theme warning, repeated component expansions reuse the diagnostic decision for the same source location and token. Distinct tokens and source locations still produce their own warnings.
 
 Building the documentation search index reuses the stem of recurring ASCII words across its sections. The temporary cache holds up to 4,096 words of at most 64 bytes and is released after each index build.

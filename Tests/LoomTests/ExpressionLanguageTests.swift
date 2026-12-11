@@ -3,6 +3,26 @@ import XCTest
 @testable import LoomCore
 
 final class ExpressionLanguageTests: XCTestCase {
+
+    func testSharedAndRecursiveInlineEstimatesKeepRuntimeValues() throws {
+        let source = #"""
+        state input = 3
+        func seed(x) = x * 2
+        func coarse(x) = seed(x) + seed(x)
+        func fine(x) = coarse(x) + coarse(x)
+        func tree(n) = n <= 0 ? 1 : tree(n - 1) + tree(n - 1)
+        VStack { Text(str(fine(input))); Text(str(coarse(input))); Text(str(tree(input))) }
+        """#
+        let mapped = try LoomCompiler.compileWithSourceMap(source)
+        let simple = try LoomCompiler.compile(source)
+        XCTAssertEqual(mapped.document.encoded(), simple.encoded())
+        let runtime = LoomRuntime(document: simple)
+        XCTAssertEqual(runtime.root.children.map(\.style.text), ["24", "12", "8"])
+        runtime.set("input", .int(4))
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.root.children.map(\.style.text), ["32", "16", "16"])
+    }
+
     func texts(_ e: Element) -> [String] {
         var out: [String] = []
         if e.kind == .text { out.append(e.style.text) }
