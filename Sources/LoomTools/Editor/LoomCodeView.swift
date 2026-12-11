@@ -379,6 +379,7 @@ final class LoomCodeTextView: NSTextView {
 
     static let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}"]
     static let closers: Set<Character> = [")", "]", "}"]
+    static let ignoredBracket = NSAttributedString.Key("LoomIgnoredBracket")
     private static let openToCloseUTF16: [unichar: unichar] = [40: 41, 91: 93, 123: 125]
     private static let closeToOpenUTF16: [unichar: unichar] = [41: 40, 93: 91, 125: 123]
 
@@ -463,29 +464,33 @@ final class LoomCodeTextView: NSTextView {
         guard len > 1 else { return nil }
         let candidates = [sel.location - 1, sel.location].filter { $0 >= 0 && $0 < len }
         let maxScan = 4096
+        let storage = textStorage
+        func ignoresBracket(at index: Int) -> Bool {
+            storage?.attribute(Self.ignoredBracket, at: index, effectiveRange: nil) != nil
+        }
         for idx in candidates {
             let ch = ns.character(at: idx)
-            if let close = Self.openToCloseUTF16[ch] {
+            if let close = Self.openToCloseUTF16[ch], !ignoresBracket(at: idx) {
                 var depth = 1
                 let limit = min(len, idx + maxScan)
                 var i = idx + 1
                 while i < limit {
                     let cur = ns.character(at: i)
-                    if cur == ch { depth += 1 }
-                    else if cur == close {
+                    if cur == ch, !ignoresBracket(at: i) { depth += 1 }
+                    else if cur == close, !ignoresBracket(at: i) {
                         depth -= 1
                         if depth == 0 { return (idx, i) }
                     }
                     i += 1
                 }
-            } else if let open = Self.closeToOpenUTF16[ch] {
+            } else if let open = Self.closeToOpenUTF16[ch], !ignoresBracket(at: idx) {
                 var depth = 1
                 let limit = max(0, idx - maxScan)
                 var i = idx - 1
                 while i >= limit {
                     let cur = ns.character(at: i)
-                    if cur == ch { depth += 1 }
-                    else if cur == open {
+                    if cur == ch, !ignoresBracket(at: i) { depth += 1 }
+                    else if cur == open, !ignoresBracket(at: i) {
                         depth -= 1
                         if depth == 0 { return (i, idx) }
                     }

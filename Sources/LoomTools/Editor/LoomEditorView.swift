@@ -1674,6 +1674,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return NSMaxRange(token.range) > NSMaxRange(firstLine) ? token.range : nil
         }
         applyHighlight(text, range: NSRange(location: 0, length: source.length), tokens: tokens)
+        codeView.updateBracketMatch()
     }
 
     private func visibleHighlightRange(in ns: NSString) -> NSRange {
@@ -1745,10 +1746,14 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let font = LoomCodeTextView.codeFont()
         let para = LoomCodeTextView.codeParagraphStyle()
         storage.beginEditing()
+        storage.removeAttribute(LoomCodeTextView.ignoredBracket, range: range)
         storage.addAttributes([.foregroundColor: palette.text, .font: font, .paragraphStyle: para], range: range)
         for token in config.highlightsSyntax ? (tokens ?? LoomSyntax.tokens(text)) : [] where token.kind != .identifier && NSMaxRange(token.range) <= range.length {
             let span = NSRange(location: range.location + token.range.location, length: token.range.length)
             storage.addAttribute(.foregroundColor, value: palette.color(token.kind), range: span)
+            if token.kind == .string || token.kind == .comment || token.kind == .interpolation {
+                storage.addAttribute(LoomCodeTextView.ignoredBracket, value: true, range: span)
+            }
         }
         storage.endEditing()
     }

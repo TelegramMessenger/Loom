@@ -1,4 +1,5 @@
 import AppKit
+import LoomUI
 import XCTest
 @testable import LoomTools
 
@@ -83,6 +84,55 @@ final class LoomCodeScannerTests: XCTestCase {
             LoomCodeTextView.scanInlineImageCalls(in: "Image(\n  \"multi\")"),
             ["multi"]
         )
+    }
+
+    func testBracketMatchingSkipsLoomStringsAndCommentsAndTracksEdits() throws {
+        let source = #"""
+        VStack {
+            Text("🧭 )")
+            /* } */
+            Text("[")
+        }
+        """#
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        let editor = LoomEditorView(.init(title: "Bracket matching", source: source, context: LoomUIContext(theme: .light, localize: { $0 })), frame: frame, backgroundCompilation: false)
+        let view = editor.codeView
+        let text = source as NSString
+        let blockOpen = text.range(of: "{").location
+        let blockClose = text.range(of: "}", options: .backwards).location
+        let callOpen = text.range(of: "(").location
+        let literalClose = text.range(of: ")").location
+        let callClose = text.range(of: ")", options: [], range: NSRange(location: literalClose + 1, length: text.length - literalClose - 1)).location
+        func match(at location: Int) -> [Int]? {
+            view.setSelectedRange(NSRange(location: location, length: 0))
+            return view.findMatchingBrackets().map { [$0.0, $0.1] }
+        }
+
+        XCTAssertEqual(match(at: blockOpen), [blockOpen, blockClose])
+        XCTAssertEqual(match(at: blockClose + 1), [blockOpen, blockClose])
+        XCTAssertEqual(match(at: callOpen), [callOpen, callClose])
+        XCTAssertNil(match(at: literalClose))
+        XCTAssertNil(match(at: text.range(of: "/* }").location + 3))
+
+        view.insertText(" ", replacementRange: NSRange(location: literalClose, length: 1))
+        XCTAssertEqual(match(at: callOpen), [callOpen, callClose])
+        view.insertText(")", replacementRange: NSRange(location: literalClose, length: 1))
+        XCTAssertNil(match(at: literalClose))
+    }
+
+    func testBracketMatchingSkipsBracketsInJSONKeysAndValues() throws {
+        let source = #"{"}": ["]"]}"#
+        let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        editor.setText(source, language: .json)
+        let scroll = try XCTUnwrap(editor.subviews.compactMap { $0 as? NSScrollView }.first)
+        let view = try XCTUnwrap(scroll.documentView as? LoomCodeTextView)
+        let text = source as NSString
+        let arrayOpen = text.range(of: "[").location
+        let arrayClose = text.range(of: "]", options: .backwards).location
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertEqual(view.findMatchingBrackets().map { [$0.0, $0.1] }, [0, text.length - 1])
+        view.setSelectedRange(NSRange(location: arrayOpen, length: 0))
+        XCTAssertEqual(view.findMatchingBrackets().map { [$0.0, $0.1] }, [arrayOpen, arrayClose])
     }
 
     func testBracketMatchingHandlesNestingBoundariesAndNonMatches() {
