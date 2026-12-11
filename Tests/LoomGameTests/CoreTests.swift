@@ -61,6 +61,12 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testPixelArtMixedRunsAndSinglePixels() {
+        XCTAssertEqual(LoomPixelArt.decode("A1B2CBA", width: 3, height: 2, colors: 3), [0, 1, 2, 2, 1, 0])
+        XCTAssertNil(LoomPixelArt.decode("A1B2CBD", width: 3, height: 2, colors: 3))
+        XCTAssertNil(LoomPixelArt.decode("A1B2CBAA", width: 3, height: 2, colors: 3))
+    }
+
     func testPixelArtPremultipliesPaletteChannelsIndependently() {
         let art = LoomPixelArt(width: 4, height: 2,
                                palette: [0xFFFFFFFF, 0xFE010580, 0xFA8040FF, 0xABCDEF00],

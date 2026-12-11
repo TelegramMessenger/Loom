@@ -104,7 +104,11 @@ public struct LoomPixelArt: Equatable {
             guard v >= 0, v < colors else { return nil }
             let n = max(run, 1)
             guard out.count + n <= total else { return nil }
-            out.append(contentsOf: repeatElement(UInt8(v), count: n))
+            if n == 1 {
+                out.append(UInt8(v))
+            } else {
+                out.append(contentsOf: repeatElement(UInt8(v), count: n))
+            }
             run = 0
         }
         guard run == 0, out.count == total else { return nil }
