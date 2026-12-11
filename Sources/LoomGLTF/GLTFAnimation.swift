@@ -124,8 +124,23 @@ struct GLTFAnimationSet {
             var cache: [Int: GLTFSamplerData] = [:]
             var tracks: [ModelPreviewPayload.AnimationTrack] = []
             var duration: Float = 0
+            var sampledTracks: [[Int?]: Int] = [:]
+            func append(_ track: ModelPreviewPayload.AnimationTrack, for node: Int) throws {
+                for joint in nodeJoints[node] {
+                    totalKeys += track.times.count
+                    guard totalKeys <= limits.maxTotalKeyframes else { throw GLTFError.limitExceeded("more than \(limits.maxTotalKeyframes) keyframes") }
+                    var copy = track
+                    copy.jointIndex = UInt32(joint)
+                    tracks.append(copy)
+                }
+            }
             for node in byNode.keys.sorted() {
                 let slots = byNode[node]!
+                let key = slots.map { $0?.sampler }
+                if let existing = sampledTracks[key] {
+                    try append(tracks[existing], for: node)
+                    continue
+                }
                 var samplers: [GLTFSamplerData?] = [nil, nil, nil]
                 for p in 0 ..< 3 {
                     guard let c = slots[p] else { continue }
@@ -168,11 +183,8 @@ struct GLTFAnimationSet {
                         scales.append(v.x); scales.append(v.y); scales.append(v.z)
                     }
                 }
-                for joint in nodeJoints[node] {
-                    totalKeys += times.count
-                    guard totalKeys <= limits.maxTotalKeyframes else { throw GLTFError.limitExceeded("more than \(limits.maxTotalKeyframes) keyframes") }
-                    tracks.append(ModelPreviewPayload.AnimationTrack(jointIndex: UInt32(joint), times: times, translations: translations, rotations: rotations, scales: scales))
-                }
+                sampledTracks[key] = tracks.count
+                try append(ModelPreviewPayload.AnimationTrack(jointIndex: UInt32(nodeJoints[node][0]), times: times, translations: translations, rotations: rotations, scales: scales), for: node)
             }
             guard !tracks.isEmpty else { continue }
             guard duration <= limits.maxAnimationDuration else { throw GLTFError.limitExceeded("animation \(ai) is longer than \(limits.maxAnimationDuration) s") }
