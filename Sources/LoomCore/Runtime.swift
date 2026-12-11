@@ -3640,6 +3640,7 @@ public final class LoomRuntime {
 
         let group = race.map { LoomAsyncGroup(parent: token, race: $0, count: branches.count) }
         for index in bodies.indices {
+            if index > 0, token.isCancelled { break }
             let branchToken = group?.tokens[index] ?? token
             let call = LoomCall(id: callId, origin: delegate, trust: trust, token: branchToken, send: { [weak self] name, values in
                 DispatchQueue.main.async {
