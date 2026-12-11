@@ -3377,7 +3377,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let e = pressed {
             pointer = p
             let inside = pressedHit(e, at: p) != nil
-            updateHover(p)
+            if trackPointerHover(at: event.locationInWindow) { updateHover(p) }
             setPressed(e, inside)
         }
     }
@@ -5609,6 +5609,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     private var trackingArea: NSTrackingArea?
+    private var hasPointerHover = false
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -5620,6 +5621,29 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     static var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
 
+    private func trackPointerHover(at windowPoint: CGPoint) -> Bool {
+        if isCoveredByViewAbove(at: windowPoint) {
+            if hasPointerHover { clearPointerHover() }
+            return false
+        }
+        hasPointerHover = true
+        return true
+    }
+
+    private func isCoveredByViewAbove(at windowPoint: CGPoint) -> Bool {
+        var child: NSView = self
+        while child !== window?.contentView, let parent = child.superview {
+            if let index = parent.subviews.firstIndex(of: child) {
+                let pointInParent = parent.convert(windowPoint, from: nil)
+                for sibling in parent.subviews[(index + 1)...] where sibling.hitTest(pointInParent) != nil {
+                    return true
+                }
+            }
+            child = parent
+        }
+        return false
+    }
+
     public override func mouseMoved(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if let stale = pressed, !LoomView.primaryButtonDown() {
@@ -5627,7 +5651,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             firedOnPress = false
             setPressed(stale, false)
         }
-        let p = convert(event.locationInWindow, from: nil)
+        let windowPoint = event.locationInWindow
+        guard trackPointerHover(at: windowPoint) else { return }
+        let p = convert(windowPoint, from: nil)
         withPointerHits(at: p) {
             updateLinkCursor(p)
             updateHover(p)
@@ -5638,12 +5664,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     public override func mouseEntered(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
+        let windowPoint = event.locationInWindow
+        guard trackPointerHover(at: windowPoint) else { return }
+        let p = convert(windowPoint, from: nil)
         updateHover(p)
         updateChartHover(p)
     }
 
     public override func mouseExited(with event: NSEvent) {
+        clearPointerHover()
+    }
+
+    private func clearPointerHover() {
+        hasPointerHover = false
         updateLinkCursor(nil)
         updateHover(nil)
         updateChartHover(nil)
