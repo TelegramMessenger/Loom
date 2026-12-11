@@ -6,7 +6,8 @@ extension LoomView {
         var out: [Element] = []
         func visit(_ e: Element) {
             if e.style.hidden { return }
-            if isInteractive(e) || e.kind == .textField || e.kind.isFieldInput {
+            let field = e.kind == .textField || e.kind.isFieldInput
+            if field ? !e.style.disabled : isInteractive(e) {
                 out.append(e)
                 if e.kind == .button || e.style.onTap != nil { return }
             }
@@ -40,6 +41,7 @@ extension LoomView {
     }
 
     public func focus(_ e: Element?) {
+        if let e, e.style.disabled, e.kind == .textField || e.kind.isFieldInput { return }
         focused = e
         guard let e = e else {
             focusRing.isHidden = true
