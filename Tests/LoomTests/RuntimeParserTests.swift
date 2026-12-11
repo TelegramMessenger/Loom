@@ -70,6 +70,8 @@ final class RuntimeParserTests: XCTestCase {
         }
         XCTAssertEqual(decode([2, 255, 255, 255, 255, 15], count: 2), [UInt32.max, UInt32.max])
         XCTAssertEqual(decode([1, 0, 2, 12], count: 3), [0, 12, 12])
+        XCTAssertEqual(decode([1, 255, 255, 255, 255, 15, 2, 0, 1, 128, 1], count: 4), [UInt32.max, 0, 0, 128])
+        XCTAssertNil(decode([1, 7, 1, 128], count: 2))
         for bytes: [UInt8] in [[], [0, 1], [2, 1], [1, 128], [1, 128, 128, 128, 128, 16], [1, 3, 1, 4], [1, 0, 0]] {
             XCTAssertNil(decode(bytes))
         }

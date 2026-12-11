@@ -29,7 +29,11 @@ enum LoomGIDPayload {
         while cursor < bytes.count {
             guard let run = varint(bytes, cursor: &cursor), run > 0, run <= count - result.count,
                   let gid = varint(bytes, cursor: &cursor) else { return nil }
-            result.append(contentsOf: repeatElement(gid, count: Int(run)))
+            if run == 1 {
+                result.append(gid)
+            } else {
+                result.append(contentsOf: repeatElement(gid, count: Int(run)))
+            }
         }
         return result.count == count ? result : nil
     }
@@ -66,7 +70,11 @@ enum LoomGIDPayload {
         }
         while cursor < bytes.endIndex {
             guard let run = varint(), run > 0, run <= count - result.count, let gid = varint() else { return nil }
-            result.append(contentsOf: repeatElement(gid, count: Int(run)))
+            if run == 1 {
+                result.append(gid)
+            } else {
+                result.append(contentsOf: repeatElement(gid, count: Int(run)))
+            }
         }
         return result.count == count ? result : nil
     }
