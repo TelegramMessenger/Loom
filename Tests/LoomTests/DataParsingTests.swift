@@ -48,6 +48,19 @@ final class DataParsingTests: XCTestCase {
         XCTAssertEqual(seconds(LoomDate.parse("1582-10-15T12:00:00Z")), -12_219_249_600)
     }
 
+    func testParsedSecondsAcrossGregorianYearsAndCenturyBoundaries() {
+        XCTAssertNil(seconds(LoomDate.parse("1500-04-31T00:00:00Z")))
+        XCTAssertNil(seconds(LoomDate.parse("1582-10-10T12:00:00Z")))
+        XCTAssertEqual(seconds(LoomDate.parse("1582-12-31T23:59:59Z")), -12_212_553_601)
+        XCTAssertEqual(seconds(LoomDate.parse("1583-01-01T00:00:00Z")), -12_212_553_600)
+        XCTAssertEqual(seconds(LoomDate.parse("1600-02-29T00:00:00Z")), -11_670_998_400)
+        XCTAssertEqual(seconds(LoomDate.parse("1900-03-01T00:00:00Z")), -2_203_891_200)
+        XCTAssertEqual(seconds(LoomDate.parse("1970-01-01T00:00:00+00:01")), -60)
+        XCTAssertEqual(seconds(LoomDate.parse("2000-02-29T23:59:59.125Z")), 951_868_799.125)
+        XCTAssertEqual(seconds(LoomDate.parse("2100-03-01T00:00:00Z")), 4_107_542_400)
+        XCTAssertEqual(seconds(LoomDate.parse("2400-02-29T23:30:00-00:30")), 13_574_649_600)
+    }
+
     func testParseRejectsMalformedInputs() {
         let invalid = [
             "",
