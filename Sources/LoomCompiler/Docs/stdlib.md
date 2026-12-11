@@ -33,7 +33,9 @@ Functions can also use method syntax, for example `names.unique().join(", ")`.
 
 `parseInt` and `parseDouble` skip trimming when the input starts and ends with printable nonspace ASCII. Other string inputs still trim whitespace and newlines before conversion.
 
-A regex searches for a substring unless anchored. It supports literals, dot,
+A regex searches for a substring unless anchored. Extraction includes empty matches.
+For example, `regexFindAll("receipt", "$")` returns `[""]` with one match at the end.
+It supports literals, dot,
 character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
 It runs without backtracking. The pattern limit is 128 UTF-8 bytes and the
 input limit is 4,096 UTF-8 bytes. The product of their lengths plus one per

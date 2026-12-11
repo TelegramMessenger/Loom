@@ -190,7 +190,7 @@ package enum LoomRegex {
             } else if group == 0, fullStart >= 0, fullEnd >= fullStart, fullEnd <= scalars.count {
                 results.append(String(String.UnicodeScalarView(scalars[fullStart..<fullEnd])))
             }
-            if fullEnd > searchFrom {
+            if fullEnd > fullStart {
                 searchFrom = fullEnd
             } else {
                 searchFrom = max(searchFrom, fullStart) + 1
@@ -295,8 +295,8 @@ package enum LoomRegex {
         var best: [Int]?
         let scalarCount = scalars.count
 
-        for position in origin...scalarCount {
-            if workRemaining <= 0 { break }
+        var position = origin
+        while position <= scalarCount && workRemaining > 0 {
             let startGen = scratch.generation
             scratch.generation += 1
             for thread in scratch.current { scratch.visited[thread.pc] = startGen }
@@ -313,7 +313,11 @@ package enum LoomRegex {
                     workRemaining: &workRemaining
                 )
             }
-            if scratch.current.isEmpty { break }
+            if scratch.current.isEmpty {
+                if position == scalarCount { break }
+                position = scalarCount
+                continue
+            }
             scratch.next.removeAll(keepingCapacity: true)
             let nextGen = scratch.generation
             scratch.generation += 1
@@ -344,6 +348,7 @@ package enum LoomRegex {
             }
             swap(&scratch.current, &scratch.next)
             if scratch.current.isEmpty && best != nil { break }
+            position += 1
         }
         return best
     }
