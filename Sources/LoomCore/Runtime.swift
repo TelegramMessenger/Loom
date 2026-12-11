@@ -6513,7 +6513,8 @@ public final class LoomRuntime {
         var next: [Element] = []
         next.reserveCapacity(items.count)
         var structural = items.count != current.count
-        var old: [Value: [Element]] = [:]
+        var first: [Value: Element] = [:]
+        var duplicates: [Value: [Element]] = [:]
         var inOrder = true
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
@@ -6529,12 +6530,18 @@ public final class LoomRuntime {
                     match = current[i]
                 } else {
                     inOrder = false
-                    for row in current[min(i, current.count)...] { old[row.key, default: []].append(row) }
+                    for row in current[i...].reversed() {
+                        if let later = first.updateValue(row, forKey: row.key) {
+                            duplicates[row.key, default: []].append(later)
+                        }
+                    }
                 }
             }
-            if !inOrder, var bucket = old[key], !bucket.isEmpty {
-                match = bucket.removeFirst()
-                old[key] = bucket
+            if !inOrder {
+                match = first.removeValue(forKey: key)
+                if !duplicates.isEmpty, let later = duplicates[key]?.popLast() {
+                    first[key] = later
+                }
             }
             if let row = match {
                 if !structural && (i >= current.count || current[i] !== row) { structural = true }
@@ -6551,7 +6558,12 @@ public final class LoomRuntime {
         if inOrder {
             for row in current[min(items.count, current.count)...] { remove(row) }
         } else {
-            for bucket in old.values { for row in bucket { remove(row) } }
+            for (key, row) in first {
+                remove(row)
+                if let rest = duplicates[key] {
+                    for other in rest.reversed() { remove(other) }
+                }
+            }
         }
         e.children = next
         if structural { mark(e, .children) }

@@ -35,6 +35,35 @@ final class LoopKeyDefaultTests: XCTestCase {
         XCTAssertTrue(after[1] === before[0])
     }
 
+    func testEagerReorderConsumesRepeatedKeysInOriginalOrder() throws {
+        let rt = try runtime("""
+        state items = []
+        VStack { for item in items key item { Text(item) } }
+        """)
+        func update(_ keys: [Int]) throws -> [Element] {
+            rt.set("items", .list(keys.map(Value.int)))
+            _ = rt.flush()
+            let rows = try XCTUnwrap(loop(rt)).children
+            XCTAssertEqual(rows.map(\.key), keys.map(Value.int))
+            return rows
+        }
+
+        let original = try update([9, 1, 2, 1, 3, 1, 2])
+        let moved = try update([9, 2, 1, 1, 2, 2])
+        for (i, old) in [0, 2, 1, 3, 6].enumerated() {
+            XCTAssertTrue(moved[i] === original[old])
+        }
+        XCTAssertFalse(original.contains { $0 === moved[5] })
+        XCTAssertNil(original[4].parent)
+        XCTAssertNil(original[5].parent)
+
+        let appended = try update([9, 2, 1, 1, 2, 2, 7])
+        XCTAssertTrue(zip(moved, appended).allSatisfy { $0 === $1 })
+        let trimmed = try update([9])
+        XCTAssertTrue(trimmed.first === original.first)
+        XCTAssertTrue(appended.dropFirst().allSatisfy { $0.parent == nil })
+    }
+
     func testRecordsWithAKeyFieldAreKeyedByIt() throws {
         let rt = try runtime("""
         state items = []
