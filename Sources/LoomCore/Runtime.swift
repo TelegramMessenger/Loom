@@ -2416,7 +2416,7 @@ public final class LoomRuntime {
         let needsFullReconcile = changedSlots.contains(slot) && pendingListOps[target] == nil
             && (field.flatMap { changedFields[slot]?.contains($0) } ?? true)
         let extractor = keyExtractor(for: target)
-        if needsFullReconcile, case .expr = extractor {
+        if case let .expr(_, _, itemOnly) = extractor, needsFullReconcile || !itemOnly {
             return applyListOpsWithExpressionKey(slot: slot, field: field, extractor: extractor, ops)
         }
         #if DEBUG || LOOM_DIAGNOSTICS
