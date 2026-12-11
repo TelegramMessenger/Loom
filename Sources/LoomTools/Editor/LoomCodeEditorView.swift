@@ -382,6 +382,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         highlightedTokens = language == .loom ? all : []
         highlightedLength = storage.length
         applyHighlight(all, within: range, storage: storage)
+        codeView.updateBracketMatch()
     }
 
     private func highlightEdit() -> Bool {
@@ -448,10 +449,14 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         let dark = codeView.isDarkAppearance
         let palette = EditorPalette.current(dark: dark)
         storage.beginEditing()
+        storage.removeAttribute(LoomCodeTextView.ignoredBracket, range: range)
         storage.addAttributes([.foregroundColor: palette.text, .font: LoomCodeTextView.codeFont(), .paragraphStyle: LoomCodeTextView.codeParagraphStyle()], range: range)
         for token in tokens where NSMaxRange(token.range) <= range.length {
             let span = NSRange(location: range.location + token.range.location, length: token.range.length)
             storage.addAttribute(.foregroundColor, value: Self.color(token.kind, dark: dark), range: span)
+            if token.kind == .string || token.kind == .key || token.kind == .comment || token.kind == .interpolation {
+                storage.addAttribute(LoomCodeTextView.ignoredBracket, value: true, range: span)
+            }
         }
         storage.endEditing()
         ruler.needsDisplay = true
