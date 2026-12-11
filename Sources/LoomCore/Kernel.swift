@@ -1347,7 +1347,8 @@ enum KMath {
     static func lt(_ a: KS, _ b: KS) -> KS {
         let k = KS.pair(a, b)
         if k == KS.dd { return .bool(a.d < b.d) }
-        if mixed(a, b) { return .bool(real(a) < real(b)) }
+        if k == KS.ii { return .bool(a.i < b.i) }
+        if mixed(a, b) { return .bool(mixedOrder(a, b) < 0) }
         return slow(.lt, a, b)
     }
 
@@ -1355,8 +1356,8 @@ enum KMath {
     static func le(_ a: KS, _ b: KS) -> KS {
         let k = KS.pair(a, b)
         if k == KS.dd { return .bool(!(a.d > b.d)) }
-        if k == KS.ii { return .bool(Double(a.i) <= Double(b.i)) }
-        if mixed(a, b) { return .bool(!(real(a) > real(b))) }
+        if k == KS.ii { return .bool(a.i <= b.i) }
+        if mixed(a, b) { return .bool(mixedOrder(a, b) <= 0) }
         return slow(.le, a, b)
     }
 
@@ -1364,7 +1365,8 @@ enum KMath {
     static func gt(_ a: KS, _ b: KS) -> KS {
         let k = KS.pair(a, b)
         if k == KS.dd { return .bool(a.d > b.d) }
-        if mixed(a, b) { return .bool(real(a) > real(b)) }
+        if k == KS.ii { return .bool(a.i > b.i) }
+        if mixed(a, b) { return .bool(mixedOrder(a, b) > 0) }
         return slow(.gt, a, b)
     }
 
@@ -1372,8 +1374,8 @@ enum KMath {
     static func ge(_ a: KS, _ b: KS) -> KS {
         let k = KS.pair(a, b)
         if k == KS.dd { return .bool(!(a.d < b.d)) }
-        if k == KS.ii { return .bool(Double(a.i) >= Double(b.i)) }
-        if mixed(a, b) { return .bool(!(real(a) < real(b))) }
+        if k == KS.ii { return .bool(a.i >= b.i) }
+        if mixed(a, b) { return .bool(mixedOrder(a, b) >= 0) }
         return slow(.ge, a, b)
     }
 
@@ -1381,7 +1383,10 @@ enum KMath {
     static func equal(_ a: KS, _ b: KS) -> Bool {
         let k = KS.pair(a, b)
         if k == KS.ii { return a.i == b.i }
-        if mixed(a, b) { return real(a) == real(b) }
+        if k == KS.dd { return a.d == b.d }
+        if mixed(a, b) {
+            return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
+        }
         return slowEqual(a, b)
     }
 
@@ -1391,7 +1396,15 @@ enum KMath {
     }
 
     @inline(__always)
+    private static func mixedOrder(_ a: KS, _ b: KS) -> Int {
+        a.tag == KS.tInt ? VM.integerDoubleOrder(a.i, b.d) : -VM.integerDoubleOrder(b.i, a.d)
+    }
+
+    @inline(__always)
     static func compare(_ a: KS, _ b: KS) -> Int? {
+        let k = KS.pair(a, b)
+        if k == KS.ii { return a.i < b.i ? -1 : (a.i > b.i ? 1 : 0) }
+        if k != KS.dd, mixed(a, b) { return mixedOrder(a, b) }
         guard let x = a.asDouble, let y = b.asDouble else { return nil }
         return x < y ? -1 : (x > y ? 1 : 0)
     }
