@@ -93,6 +93,54 @@ final class PagerTests: XCTestCase {
         XCTAssertFalse(view.pagerBlocksSwipeBack)
     }
 
+    func testKeyboardFocusStaysOnTheSelectedPage() throws {
+        let view = try make(source: """
+        state page = 0
+        state used = ""
+        VStack(spacing: 0) {
+            Button("Before") {}.id("before")
+            Pager(selection: $page) {
+                VStack { Button("First page") { used = "first" }.id("first") }
+                VStack { Button("Second page") { used = "second" }.id("second") }
+            }.frame(height: 160).id("pager")
+            Button("After") {}.id("after")
+        }
+        """)
+        let window = try XCTUnwrap(window)
+        let before = try element(view, "before")
+        let first = try element(view, "first")
+        let second = try element(view, "second")
+        let after = try element(view, "after")
+        let pager = try element(view, "pager")
+        func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code))
+            view.keyDown(with: event)
+        }
+
+        view.focus(before)
+        try key(48, "\t")
+        XCTAssertTrue(view.focused === first)
+        try key(48, "\t")
+        XCTAssertTrue(view.focused === after)
+        XCTAssertEqual(pager.scrollOffset.x, 0)
+        try key(48, "\t", flags: .shift)
+        XCTAssertTrue(view.focused === first)
+
+        view.runtime.set("page", .int(1))
+        view.updateNow()
+        try key(36, "\r")
+        XCTAssertEqual(view.runtime.value(of: "used"), .string(""))
+        view.focus(before)
+        try key(48, "\t")
+        XCTAssertTrue(view.focused === second)
+        try key(36, "\r")
+        XCTAssertEqual(view.runtime.value(of: "used"), .string("second"))
+        try key(48, "\t")
+        XCTAssertTrue(view.focused === after)
+    }
+
     func testDragParksTheNeighbourOnTheFirstEventThenFollowsTheFinger() throws {
         let view = try make()
         let pager = try element(view, "pager"), p1 = try element(view, "p1")

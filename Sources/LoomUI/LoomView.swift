@@ -1723,6 +1723,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if belowView != nil || !renderer.lowered.isEmpty { syncBelowView(animation: animation) }
         if inactivePaused { syncInactivePause() }
         syncFields(animation: animation, resizeOnly: result.changed.isEmpty && isLiveResizing)
+        clearFocusOnUnselectedPage()
         if animation > 0 {
             if tracksListMoveRows { fadeInListMoves(crossfades, duration: animation) }
             if !crossfadesListMoves {
