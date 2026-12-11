@@ -95,7 +95,11 @@ final class LoomGame2D {
     var tilemapIndex: [ObjectIdentifier: Int] = [:]
     var tileBodies: [Int32: Int] = [:]
     var atlases: [String: CGImage] = [:]
-    var crops: [String: [CGImage?]] = [:]
+    struct TileCrops {
+        let layout: (Int, Int, Int, Int, Int, Int)
+        var images: [CGImage?] = []
+    }
+    var crops: [String: TileCrops] = [:]
     var loading: [String: LoomImageRequest] = [:]
     var heldKeys: Set<String> = []
     var notes: [(String, [Value])] = []
@@ -575,24 +579,25 @@ extension LoomPhysicsPlugin {
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    func cachedCrop(_ key: String, _ i: Int) -> CGImage? {
-        guard let list = game.crops[key], list.indices.contains(i) else { return nil }
-        return list[i]
-    }
-
     func crop(_ key: String, _ ts: LoomTileset, _ local: UInt32) -> CGImage? {
         guard let atlas = game.atlases[key], local < 1 << 20 else { return nil }
         let i = Int(local)
-        if let cached = cachedCrop(key, i) { return cached }
+        let layout = (ts.tileWidth, ts.tileHeight, ts.columns, ts.margin, ts.spacing, ts.tileCount)
+        if let cache = game.crops[key], cache.layout == layout, cache.images.indices.contains(i), let image = cache.images[i] {
+            return image
+        }
         let r = ts.sourceRect(local: local)
         guard r.x >= 0, r.y >= 0, r.width > 0, r.height > 0,
               r.width <= atlas.width, r.height <= atlas.height,
               r.x <= atlas.width - r.width, r.y <= atlas.height - r.height else { return nil }
         let c = atlas.cropping(to: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
         guard i < 16_384 else { return c }
-        let have = game.crops[key]?.count ?? 0
-        if have <= i { game.crops[key, default: []].append(contentsOf: repeatElement(nil, count: i + 1 - have)) }
-        game.crops[key]?[i] = c
+        if game.crops[key].map({ $0.layout == layout }) != true {
+            game.crops[key] = LoomGame2D.TileCrops(layout: layout)
+        }
+        let have = game.crops[key]?.images.count ?? 0
+        if have <= i { game.crops[key]?.images.append(contentsOf: repeatElement(nil, count: i + 1 - have)) }
+        game.crops[key]?.images[i] = c
         return c
     }
 

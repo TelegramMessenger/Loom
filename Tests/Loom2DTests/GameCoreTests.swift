@@ -459,6 +459,30 @@ final class GameCoreTests: XCTestCase {
         withExtendedLifetime(v) {}
     }
 
+    func testTileCropsRespectTheLayoutOfEachTileset() throws {
+        let (v, p) = try view(GameCoreTests.art + """
+        import p2d
+        Physics(bounds: false) {
+            Sprite("hero", clip: "idle").id("s")
+        }.frame(width: 100, height: 100)
+        """)
+        defer { withExtendedLifetime(v) {} }
+        let key = try XCTUnwrap(p.game.sprites.first?.atlas)
+        var tiles = LoomTileset(image: "heroArt", tileWidth: 8, tileHeight: 8, columns: 2, tileCount: 2)
+        let large = try XCTUnwrap(p.crop(key, tiles, 1))
+        XCTAssertEqual(large.width, 8)
+        XCTAssertTrue(p.crop(key, tiles, 1) === large)
+        tiles.tileWidth = 4
+        let small = try XCTUnwrap(p.crop(key, tiles, 1))
+        XCTAssertEqual(small.width, 4)
+        XCTAssertTrue(p.crop(key, tiles, 1) === small)
+        tiles.spacing = 12
+        XCTAssertNil(p.crop(key, tiles, 1))
+        tiles.spacing = 0
+        tiles.tileCount = 1
+        XCTAssertNil(p.crop(key, tiles, 1))
+    }
+
     func testTilemapChunksDrawNormalAndVerticallyFlippedTiles() throws {
         let gids = (["1"] + Array(repeating: "0", count: 32) + [String(LoomTilemap.flipVertical | 1)]).joined(separator: ",")
         let source = """
