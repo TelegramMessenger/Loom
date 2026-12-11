@@ -289,8 +289,8 @@ final class InteractionTests: XCTestCase {
         }.fillWidth().fillHeight()
         """, window: window)
         let body = try XCTUnwrap(view.element(id: "body"))
-        let outer = CGPoint(x: 15, y: 25)
-        let inner = CGPoint(x: 105, y: 25)
+        let outer = CGPoint(x: 89, y: 25)
+        let inner = CGPoint(x: 91, y: 25)
 
         func release(from down: CGPoint, to up: CGPoint) throws {
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: down))
@@ -307,7 +307,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "body"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "child"), .int(0))
 
-        try release(from: outer, to: CGPoint(x: 35, y: 25))
+        try release(from: outer, to: outer)
         try release(from: inner, to: inner)
         try release(from: inner, to: outer)
         XCTAssertEqual(view.runtime.value(of: "body"), .int(2))

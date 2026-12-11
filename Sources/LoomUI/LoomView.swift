@@ -367,11 +367,38 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
     private final class WindowPointerPress {
         weak var window: NSWindow?
-        let windowOrigin: CGPoint?
+        let checksWindowHit: Bool
+        private let windowOrigin: CGPoint?
+        private let start: CGPoint
+        private var didDrag = false
+        private var moveObserver: NSObjectProtocol?
 
-        init(window: NSWindow?) {
+        init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
             self.window = window
+            self.start = start
+            self.checksWindowHit = checksWindowHit
             windowOrigin = window?.frame.origin
+            if let window {
+                moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
+                    guard let self, self.window?.frame.origin != self.windowOrigin else { return }
+                    self.didDrag = true
+                }
+            }
+        }
+
+        deinit {
+            if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        }
+
+        var hasDragged: Bool {
+            didDrag || window?.frame.origin != windowOrigin
+        }
+
+        func trackDrag(to point: CGPoint, threshold: CGFloat) {
+            guard !didDrag, point != start else { return }
+            let dx = point.x - start.x
+            let dy = point.y - start.y
+            didDrag = dx * dx + dy * dy >= threshold * threshold
         }
     }
 
@@ -2932,11 +2959,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         pressPoint = p
         pointer = p
         let windowPress = windowPointerPress
-        let item = DispatchWorkItem { [weak self, weak e] in
-            guard let self = self, let e = e, self.pressed === e, let action = e.style.onLongPress else { return }
-            if let windowPress {
-                guard self.windowPointerPress === windowPress,
-                      let hit = self.windowPointerHit(e, in: windowPress) else { return }
+        let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
+            guard let self, let e, self.pressed === e, let action = e.style.onLongPress,
+                  let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
+            if windowPress.checksWindowHit {
+                guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
                 let tolerance = CGRect(x: hit.cursor.x - 2, y: hit.cursor.y - 2, width: 4, height: 4)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
             } else {
@@ -2955,6 +2982,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     func cancelPressForReorder() {
+        windowPointerPress = nil
         longPress?.cancel()
         longPress = nil
         guard let e = pressed else { return }
@@ -3276,9 +3304,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             return
         }
         pressed = e
-        if usesWindowPointerForPressTarget?(e) == true {
-            windowPointerPress = WindowPointerPress(window: window)
-        }
+        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: usesWindowPointerForPressTarget?(e) == true)
         setPressed(e, true)
         beginGlassPress(e, p)
         liftToggle(at: p)
@@ -3301,7 +3327,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         let point = screenPoint.flatMap { point in
             window.map { convert($0.convertPoint(fromScreen: point), from: nil) }
         }
-        windowPointerPress = nil
         dragGesture = nil
         dropToggle()
         endGlassPress(animated: true)
@@ -3320,6 +3345,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     public override func mouseDragged(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
+        windowPointerPress?.trackDrag(to: event.locationInWindow, threshold: dragThreshold)
         if pressElement != nil { pressedPoint = convert(event.locationInWindow, from: nil) }
         if selectionMouseDragged(event) {
             if textSelection.hasSelection { pressedLink = nil }
@@ -3384,10 +3410,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func mouseUp(with event: NSEvent) {
         if LoomOpeningPress.consume(event, from: self) { return }
-        pressEnd(at: convert(event.locationInWindow, from: nil))
-        if layerScroll?.scrollerMouseUp(at: convert(event.locationInWindow, from: nil)) == true { return }
         let windowPress = windowPointerPress
         windowPointerPress = nil
+        pressEnd(at: convert(event.locationInWindow, from: nil))
+        if layerScroll?.scrollerMouseUp(at: convert(event.locationInWindow, from: nil)) == true { return }
         endGlassPress(animated: true)
         if let e = segmentsTracking {
             segmentsTracking = nil
@@ -3478,7 +3504,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if reorderMouseUp() { return }
         let release = convert(event.locationInWindow, from: nil)
         let dragged = gestureMouseUp(release)
-        if !dragged {
+        if !dragged, windowPress?.hasDragged != true {
             doubleTapMouseUp(release, clicks: event.clickCount)
         }
         longPress?.cancel()
@@ -3508,10 +3534,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             if l.isOn != (e.style.value != 0) { l.move(to: e.style.value != 0, animated: true) }
             return
         }
+        guard windowPress?.hasDragged != true else { return }
         let point: CGPoint?
-        if let windowPress {
-            guard !event.modifierFlags.contains(.control),
-                  windowPress.window?.frame.origin == windowPress.windowOrigin else { return }
+        if let windowPress, windowPress.checksWindowHit {
+            guard !event.modifierFlags.contains(.control) else { return }
             point = windowPointerHit(e, in: windowPress)?.local
         } else {
             let release = convert(event.locationInWindow, from: nil)
@@ -5543,7 +5569,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { releasePointerLock() }
+        if newWindow !== window {
+            cancelPressForReorder()
+            releasePointerLock()
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 

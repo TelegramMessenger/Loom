@@ -12,7 +12,8 @@ final class DragThresholdTests: XCTestCase {
         windows = []
     }
 
-    func makeView(threshold: CGFloat? = nil) throws -> LoomView {
+    func makeView(threshold: CGFloat? = nil, handlesDrag: Bool = true) throws -> LoomView {
+        let dragHandler = handlesDrag ? ".onDrag { if ended { ends += 1 } else { drags += 1 } }" : ""
         let doc = try Document(data: LoomCompiler.compile("""
         state drags = 0
         state ends = 0
@@ -20,7 +21,7 @@ final class DragThresholdTests: XCTestCase {
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50)
                 .onTap { taps += 1 }
-                .onDrag { if ended { ends += 1 } else { drags += 1 } }
+                \(dragHandler)
                 .id("handle")
         }
         """).encoded())
@@ -59,6 +60,36 @@ final class DragThresholdTests: XCTestCase {
         XCTAssertEqual(value(view, "drags"), 1)
         XCTAssertEqual(value(view, "ends"), 1)
         XCTAssertEqual(value(view, "taps"), 1)
+    }
+
+    func testPlainTapDoesNotActivateAfterDraggingBackToThePressPoint() throws {
+        let view = try makeView(handlesDrag: false)
+        let start = CGPoint(x: 130, y: 70)
+        press(view, from: start, to: CGPoint(x: 132, y: 70))
+        XCTAssertEqual(value(view, "taps"), 1)
+
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 142, y: 70)))
+        view.mouseDragged(with: event(view, .leftMouseDragged, start))
+        view.mouseUp(with: event(view, .leftMouseUp, start))
+        XCTAssertEqual(value(view, "taps"), 1)
+
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        view.mouseUp(with: event(view, .leftMouseUp, start))
+        XCTAssertEqual(value(view, "taps"), 2)
+    }
+
+    func testWindowMovingBackToItsOriginalPositionCancelsTheTap() throws {
+        let view = try makeView(handlesDrag: false)
+        let window = try XCTUnwrap(view.window)
+        let origin = window.frame.origin
+        let start = CGPoint(x: 130, y: 70)
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        window.setFrameOrigin(CGPoint(x: origin.x + 50, y: origin.y))
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: window)
+        window.setFrameOrigin(origin)
+        view.mouseUp(with: event(view, .leftMouseUp, start))
+        XCTAssertEqual(value(view, "taps"), 0)
     }
 
     func testAZeroThresholdDragsFromTheFirstMovedPixel() throws {
