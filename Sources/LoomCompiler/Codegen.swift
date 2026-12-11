@@ -242,6 +242,7 @@ struct Codegen {
     var generatedActionCount = 0
     var asyncTempCounter = 0
     var foldable: [Int32: Bool] = [:]
+    private var jsonSchemas: [String: Value] = [:]
     var resources: ((String) -> String?)?
     var vectors: [LoomVector] = []
     var vectorIndex: [UInt64: Int] = [:]
@@ -2274,8 +2275,7 @@ struct Codegen {
         guard let fn = Builtin.named(name) else { throw error("unknown function \(name)" + Codegen.conversionHint(name), l) }
         if fn == .jsonDecode {
             guard args.count == 2, case let .ident(type, _) = args[1] else { throw error("use jsonDecode(text, Type)", l) }
-            var budget = 1024
-            let schema = try jsonSchema(.named(type), depth: 0, budget: &budget, loc: l)
+            let schema = try jsonSchema(named: type, loc: l)
             try emit(args[0], scope, &code)
             code.append(.push(schema))
             code.append(.call(fn, 2))
@@ -2325,7 +2325,15 @@ struct Codegen {
         code.append(.index)
     }
 
-    func jsonSchema(_ type: LoomType, depth: Int, budget: inout Int, loc: Location) throws -> Value {
+    private mutating func jsonSchema(named name: String, loc: Location) throws -> Value {
+        if let schema = jsonSchemas[name] { return schema }
+        var budget = 1024
+        let schema = try jsonSchema(.named(name), depth: 0, budget: &budget, loc: loc)
+        jsonSchemas[name] = schema
+        return schema
+    }
+
+    private func jsonSchema(_ type: LoomType, depth: Int, budget: inout Int, loc: Location) throws -> Value {
         guard depth < 14, budget > 0 else { throw error("JSON type is recursive or too large", loc) }
         budget -= 1
         switch type {
