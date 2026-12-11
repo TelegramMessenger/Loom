@@ -77,6 +77,7 @@ final class LoomTimePickerControl: LoomNativeTextInput {
         let style = LoomTimePickerControl.style(theme)
         if style != picker.style { picker.style = style }
         picker.label = element.style.accessibilityLabel
+        picker.isEnabled = !element.style.disabled
         let time = LoomTimeValue(element.style.markers)
         if time != picker.time { picker.time = time }
     }
@@ -115,6 +116,11 @@ public final class LoomTimePickerView: NSView {
     var style: Style { didSet { redraw() } }
     let names: Names
     var label = ""
+    var isEnabled = true {
+        didSet {
+            if !isEnabled, isFocused { window?.makeFirstResponder(nil) }
+        }
+    }
     var onChange: ((LoomTimeValue) -> Void)?
 
     private(set) var focusedField: Int?
@@ -154,11 +160,11 @@ public final class LoomTimePickerView: NSView {
     }
 
     public override var isFlipped: Bool { true }
-    public override var acceptsFirstResponder: Bool { true }
+    public override var acceptsFirstResponder: Bool { isEnabled }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         guard super.hitTest(point) != nil else { return nil }
-        return field(at: convert(point, from: superview)) != nil ? self : pad
+        return isEnabled && field(at: convert(point, from: superview)) != nil ? self : pad
     }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -247,7 +253,7 @@ public final class LoomTimePickerView: NSView {
     }
 
     func focus(_ index: Int) {
-        guard index < fieldLayers.count else { return }
+        guard isEnabled, fieldLayers.indices.contains(index) else { return }
         if isFocused {
             if focusedField != index {
                 focusedField = index
@@ -262,6 +268,7 @@ public final class LoomTimePickerView: NSView {
     }
 
     public override func becomeFirstResponder() -> Bool {
+        guard isEnabled else { return false }
         if focusedField == nil { focusedField = 0 }
         first = true
         defer { redraw() }
@@ -278,6 +285,7 @@ public final class LoomTimePickerView: NSView {
     private static let digits: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
 
     public override func keyDown(with event: NSEvent) {
+        guard isEnabled else { return }
         let wasFirst = first
         first = false
         if let d = LoomTimePickerView.digits[event.keyCode] {
@@ -321,10 +329,11 @@ public final class LoomTimePickerView: NSView {
         onChange?(value)
     }
 
-    func adjust(_ index: Int, up: Bool) {
-        guard index < time.fields.count else { return }
+    func adjust(_ index: Int, up: Bool) -> Bool {
+        guard isEnabled, time.fields.indices.contains(index) else { return false }
         let v = time.fields[index], max = index == 0 ? 23 : 59
         apply(time.setting(index, up ? (v >= max ? 0 : v + 1) : (v <= 0 ? max : v - 1)))
+        return true
     }
 
     var accessibilityTimeValue: String {
@@ -339,6 +348,7 @@ public final class LoomTimePickerView: NSView {
     }
 
     public override func isAccessibilityElement() -> Bool { true }
+    public override func isAccessibilityEnabled() -> Bool { isEnabled }
     public override func accessibilityRole() -> NSAccessibility.Role? { .group }
     public override func accessibilityLabel() -> String? { label.isEmpty ? names.time : label }
     public override func accessibilityValue() -> Any? { accessibilityTimeValue }
@@ -364,6 +374,7 @@ final class LoomTimeFieldElement: NSAccessibilityElement {
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .incrementor }
+    override func isAccessibilityEnabled() -> Bool { picker?.isEnabled == true }
     override func accessibilityLabel() -> String? {
         guard let names = picker?.names.units, index < names.count else { return nil }
         return names[index]
@@ -378,12 +389,10 @@ final class LoomTimeFieldElement: NSAccessibilityElement {
         if focused { picker?.focus(index) }
     }
     override func accessibilityPerformIncrement() -> Bool {
-        picker?.adjust(index, up: true)
-        return true
+        picker?.adjust(index, up: true) ?? false
     }
     override func accessibilityPerformDecrement() -> Bool {
-        picker?.adjust(index, up: false)
-        return true
+        picker?.adjust(index, up: false) ?? false
     }
 }
 

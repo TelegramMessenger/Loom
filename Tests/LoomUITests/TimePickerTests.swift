@@ -304,6 +304,59 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
+    func testDisablingTheTimePickerEndsEditingAndBlocksNativeActions() throws {
+        let doc = try LoomCompiler.compile("""
+        state locked = false
+        state time = ["hours": 9, "minutes": 5]
+        state changes = 0
+        TimePicker(time: time).frame(width: 120, height: 30).id("t").disabled(locked).onChange {
+            time = newValue
+            changes = changes + 1
+        }
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 100)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let picker = try picker(view)
+        let hour = try XCTUnwrap(picker.accessibilityChildren()?.first as? LoomTimeFieldElement)
+        XCTAssertTrue(view.focusField(id: "t"))
+        XCTAssertTrue(window.firstResponder === picker)
+        XCTAssertTrue(hour.accessibilityPerformIncrement())
+        view.updateNow()
+        XCTAssertEqual(picker.accessibilityTimeValue, "10:05")
+        XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
+
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(window.firstResponder === picker)
+        XCTAssertFalse(hour.isAccessibilityEnabled())
+        XCTAssertFalse(hour.accessibilityPerformIncrement())
+        XCTAssertFalse(hour.accessibilityPerformDecrement())
+        hour.setAccessibilityFocused(true)
+        digit(5, picker)
+        let hoursFrame = try XCTUnwrap(picker.layer?.sublayers?.compactMap { $0 as? LoomTimeTextLayer }.first { $0.radius == 4 }).frame
+        let point = picker.convert(CGPoint(x: hoursFrame.midX, y: hoursFrame.midY), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        picker.mouseDown(with: event)
+        view.updateNow()
+        XCTAssertFalse(window.firstResponder === picker)
+        XCTAssertEqual(picker.accessibilityTimeValue, "10:05")
+        XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        picker.mouseDown(with: event)
+        XCTAssertTrue(window.firstResponder === picker)
+        digit(5, picker)
+        view.updateNow()
+        XCTAssertEqual(picker.accessibilityTimeValue, "05:05")
+        XCTAssertEqual(view.runtime.value(of: "changes"), .int(2))
+    }
+
     func testThemeChangeRecolours() throws {
         let (w, view) = try make()
         let p = try picker(view)
