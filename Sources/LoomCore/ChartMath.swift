@@ -911,11 +911,29 @@ public enum ChartMath {
             guard weight > 0.001 else { continue }
             var total = 0.0
             let vals = data.series[si].values
+            let size = ChartSeries.blockSize
             var i = window.lowerBound
-            while i < window.upperBound {
-                let v = vals[i]
-                if v > 0 { total += v }
-                i += 1
+            if window.count >= size * 2 && !data.series[si].blockMaxs.isEmpty {
+                let maxima = data.series[si].blockMaxs
+                while i < window.upperBound {
+                    let block = i / size
+                    let end = Swift.min(window.upperBound, (block + 1) * size)
+                    if maxima[block] <= 0 {
+                        i = end
+                        continue
+                    }
+                    while i < end {
+                        let v = vals[i]
+                        if v > 0 { total += v }
+                        i += 1
+                    }
+                }
+            } else {
+                while i < window.upperBound {
+                    let v = vals[i]
+                    if v > 0 { total += v }
+                    i += 1
+                }
             }
             let weighted = total * weight
             sums[si] = weighted

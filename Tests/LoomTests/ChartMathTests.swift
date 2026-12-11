@@ -57,6 +57,24 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(metadata.series[1].color, ColorRef(string: "#ABCDEF"))
     }
 
+    func testPieWindowPreservesFractionalTotalsAcrossInactiveBlocks() {
+        let x = (0...1024).map { Double($0) }
+        var a = [Double](repeating: -1, count: x.count)
+        a[126] = 77
+        a[127] = 0.1
+        a[512] = 0.2
+        a[897] = 0.3
+        a[898] = 77
+        let b = [Double](repeating: 1, count: x.count)
+        let series = [a, b].map { ChartSeries(id: "", name: "", color: nil, darkColor: nil, values: $0) }
+        let data = ChartData(x: x, series: series)
+        let range = (127.0 / 1024)...(897.0 / 1024)
+        let slices = ChartMath.pieSlices(data: data, visible: [], weights: [0.5, 1], range: range)
+        XCTAssertEqual(slices.map(\.sum), [(0.1 + 0.2 + 0.3) * 0.5, 771])
+        XCTAssertEqual(ChartMath.pieSlices(data: data, visible: [true, false], range: range, selectedIndex: 512).first?.sum, 0.2)
+        XCTAssertTrue(ChartMath.pieSlices(data: data, visible: [true, false], range: range, selectedIndex: 513).isEmpty)
+    }
+
     func testPiePagingSelectsOneSampleAndClampsTheSevenDayWindow() {
         XCTAssertEqual(ChartMath.pieZoomWindow(around: 0, count: 30), 0..<7)
         XCTAssertEqual(ChartMath.pieZoomWindow(around: 12, count: 30), 9..<16)
