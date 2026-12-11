@@ -104,7 +104,7 @@ final class LoomGame2D {
     var pathScratch: [SIMD2<Int32>] = []
 
     var wantsClock: Bool {
-        !controllers.isEmpty || fixedTicking || sprites.contains { $0.playing && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
+        !controllers.isEmpty || fixedTicking || sprites.contains { $0.playing && $0.animator.speed > 0 && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
     }
 
     func bits(_ v: Value?) -> UInt32? {

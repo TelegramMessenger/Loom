@@ -153,6 +153,29 @@ final class GameCoreTests: XCTestCase {
         }
     }
 
+    func testFrozenSpriteStopsRequestingTicksUntilSpeedChanges() throws {
+        let (v, p) = try view(GameCoreTests.art + """
+        import p2d
+        state rate = 0
+        Physics(bounds: false) {
+            Sprite("hero", clip: "run", speed: rate).id("s")
+        }.frame(width: 100, height: 100)
+        """)
+        XCTAssertFalse(p.game.wantsClock)
+        p.stepSprites(0.11)
+        p.drawSprite(0)
+        XCTAssertEqual(p.game.sprites.first?.shown, 0)
+        v.runtime.set("rate", .int(1))
+        v.updateNow()
+        XCTAssertTrue(p.game.wantsClock)
+        p.stepSprites(0.11)
+        p.drawSprite(0)
+        XCTAssertEqual(p.game.sprites.first?.shown, 1)
+        v.runtime.set("rate", .int(0))
+        v.updateNow()
+        XCTAssertFalse(p.game.wantsClock)
+    }
+
     func testPauseAndTimeScale() throws {
         let (v, p) = try view(platformerSource(extra: "state slow = false"))
         run(p, frames: 60, hz: 60)
