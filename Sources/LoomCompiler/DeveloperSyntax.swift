@@ -265,11 +265,13 @@ public enum LoomSourceIndex {
             switch name {
             case "import":
                 if i + 1 < tokens.count, case let .ident(library) = tokens[i + 1].kind { imports.append(library) }
-            case "l10n", "tr":
-                if i + 3 < tokens.count, tokens[i + 1].kind == .symbol("("),
+            case "l10n", "tr", "l10nPlural":
+                if (i == 0 || tokens[i - 1].kind != .symbol(".")),
+                   i + 3 < tokens.count, tokens[i + 1].kind == .symbol("("),
                    case let .string(key) = tokens[i + 2].kind, !key.contains("\u{1}"),
                    tokens[i + 3].kind == .symbol(")") || tokens[i + 3].kind == .symbol(",") {
-                    strings.append((key, tokens[i].loc.line))
+                    let catalogKey = name == "l10nPlural" && !key.hasSuffix("_other") ? key + "_other" : key
+                    strings.append((catalogKey, tokens[i].loc.line))
                 }
             default:
                 break

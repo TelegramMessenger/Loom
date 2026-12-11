@@ -64,4 +64,28 @@ final class HostFormattedL10nTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["2 items"])
     }
+
+    func testStaticLocalizationReferencesUseTheRuntimePluralKey() throws {
+        let source = #"""
+        state count = 3
+        state key = "Dynamic"
+        VStack {
+            Text(l10n("Title"))
+            Text(l10nPlural("Files", count))
+            Text(l10nPlural("Files_other", count))
+            Text(l10nPlural(key, count))
+            Text(tr("Done"))
+        }
+        """#
+        let prelude = try LoomCompiler.PreparedPrelude("")
+        var references: [(key: String, line: Int)] = []
+        let document = try LoomCompiler.compile(source, prelude: prelude, libraries: .standard, trust: .app, resources: nil, modules: nil, theme: nil, warnings: nil, localizationReferences: { references = $0 })
+        XCTAssertEqual(references.map(\.key), ["Title", "Files_other", "Files_other", "Done"])
+        XCTAssertEqual(references.map(\.line), [4, 5, 6, 8])
+        XCTAssertEqual(try LoomSourceIndex.scan(source).strings.map(\.key), references.map(\.key))
+        let environment = PluralEnvironment()
+        let runtime = LoomRuntime(document: document, environment: environment)
+        XCTAssertEqual(texts(runtime.root)[1], "3 files")
+        XCTAssertEqual(environment.calls.first?.0, "Files_other")
+    }
 }
