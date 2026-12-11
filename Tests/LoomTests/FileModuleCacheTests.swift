@@ -117,4 +117,35 @@ final class FileModuleCacheTests: XCTestCase {
         rejection = nil
         try verify("Changed", leaf: "other")
     }
+
+    func testNestedModuleParseErrorKeepsItsOwnFileAndCoordinates() throws {
+        let root = #"import "./panel.loom"; Heading()"#
+        let modules: LoomModuleResolver = { path, _ in
+            switch path {
+            case "./panel.loom":
+                return LoomModuleSource(id: "panel.loom", text: #"import "./labels.loom"; component Heading { Text(label()) }"#)
+            default:
+                return LoomModuleSource(id: "labels.loom", text: "\n\nfunc label() = )")
+            }
+        }
+        func verify(_ error: Error) {
+            let failure = error as? CompileError
+            XCTAssertEqual(failure?.file, "labels.loom")
+            XCTAssertEqual(failure?.line, 3)
+            XCTAssertEqual(failure?.column, 16)
+            XCTAssertEqual(failure?.message, "expected an expression")
+        }
+        XCTAssertThrowsError(try LoomCompiler.compile(root, modules: modules, sourceID: "screen.loom")) { verify($0) }
+        let prelude = LoomCompiler.PreludeCache()
+        let cache = ModuleParseCache()
+        XCTAssertThrowsError(try LoomCompiler.compileWithSourceMap(root, prelude: nil, preludeCache: prelude, libraries: nil, trust: .app, modules: modules, sourceID: "screen.loom", moduleParseCache: cache, warnings: nil)) { verify($0) }
+        struct Missing: Error {}
+        XCTAssertThrowsError(try LoomCompiler.compile(root, modules: { _, _ in throw Missing() }, sourceID: "screen.loom")) { error in
+            let failure = error as? CompileError
+            XCTAssertNil(failure?.file)
+            XCTAssertEqual(failure?.line, 1)
+            XCTAssertEqual(failure?.column, 8)
+            XCTAssertTrue(failure?.message.hasPrefix("./panel.loom:") == true)
+        }
+    }
 }

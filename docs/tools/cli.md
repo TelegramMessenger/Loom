@@ -30,6 +30,8 @@ On its own, `loomc` runs the engine's profile: no prelude components, only engin
 | `loomc find <visible text> --repo <path>` | Matches the host's English strings and localization keys, then shows referring Loom files, Swift hosts and library candidates. The search ranks prefix matches first, then matches with all words in the key, then matches that also need the value. Within each group shorter keys come first, with ties sorted by key. It needs a repository and a host profile whose tooling names the strings file and host sources. |
 | `loomc docs [topic]` | Lists topics or prints the requested topic. `loomc docs Toggle` prints one entry, `loomc docs lists sticky` one section, `loomc docs search scroll bottom` the lines that contain every word, in any order. With `--repo`, `loomc docs cli` prints that checkout's copy of this guide. |
 
+Syntax errors in imported modules report the module file and its own line and column. A failure to resolve an import is reported at the import declaration.
+
 Scaffolding a screen and looking up developer CLI documentation (including `docs --json` and `docs cli`) do not load the host localization catalog or build the runtime library registry.
 
 When a generated component name matches a built-in view, `loomc new component` adds `Component` to the declaration and preview call. For example, `loomc new component text` puts `TextComponent` in `text.loom`.

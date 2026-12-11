@@ -18,6 +18,9 @@ extension LoomCompilation {
             if trust == .app, let e = LoomShaders.compileError(document) { throw Failure(message: e.message, line: e.line, column: e.column) }
             return (try Document(data: document.encoded()), map)
         } catch let e as CompileError {
+            if let file = e.file, file != sourceID {
+                throw Failure(message: "\(file):\(e)")
+            }
             throw Failure(message: e.message, line: e.line, column: e.column)
         }
     }
