@@ -1,4 +1,6 @@
 import AppKit
+import LoomCompiler
+import XCTest
 @testable import LoomUI
 
 extension LoomView {
@@ -10,5 +12,63 @@ extension LoomView {
             }
         }
         return flatten(accessibilityChildren() ?? [])
+    }
+}
+
+final class AccessibilityScrollAreaTests: XCTestCase {
+    func testHorizontalScrollAreaPagesWithoutMovingTheOuterScroll() throws {
+        let doc = try LoomCompiler.compile("""
+        state wide = true
+        ScrollView {
+            VStack(spacing: 0) {
+                ScrollView(.horizontal) {
+                    if wide { Rect().frame(width: 720, height: 50) }
+                    Button("Browse") {}.frame(width: 100, height: 50)
+                }.frame(width: 240, height: 50).id("strip")
+                Rect().frame(height: 800)
+            }
+        }.id("outer")
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 180)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+
+        let outer = try XCTUnwrap(view.element(id: "outer"))
+        let strip = try XCTUnwrap(view.element(id: "strip"))
+        let outerArea = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        let pageUp = NSAccessibility.Action(rawValue: "AXScrollUpByPage")
+        let pageDown = NSAccessibility.Action(rawValue: "AXScrollDownByPage")
+        XCTAssertEqual(outerArea.accessibilityActionNames(), [pageUp, pageDown])
+        outerArea.accessibilityPerformAction(pageDown)
+        XCTAssertEqual(outer.scrollOffset.y, 156)
+        outerArea.accessibilityPerformAction(pageUp)
+        XCTAssertEqual(outer.scrollOffset.y, 0)
+        let area = try XCTUnwrap(outerArea.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        let left = NSAccessibility.Action(rawValue: "AXScrollLeftByPage")
+        let right = NSAccessibility.Action(rawValue: "AXScrollRightByPage")
+        XCTAssertEqual(area.accessibilityRole(), .scrollArea)
+        XCTAssertEqual(area.accessibilityActionNames(), [left, right])
+        XCTAssertEqual(area.accessibilityValue() as? Double, 0)
+        XCTAssertEqual((area.accessibilityChildren()?.first as? LoomAccessibilityElement)?.accessibilityLabel(), "Browse")
+        area.accessibilityPerformAction(right)
+        XCTAssertEqual(strip.scrollOffset.x, 216)
+        XCTAssertEqual(outer.scrollOffset.y, 0)
+        XCTAssertEqual(area.accessibilityValue() as? Double, 216.0 / 580.0)
+        area.accessibilityPerformAction(right)
+        area.accessibilityPerformAction(right)
+        XCTAssertEqual(strip.scrollOffset.x, 580)
+        XCTAssertEqual(area.accessibilityValue() as? Double, 1)
+        area.accessibilityPerformAction(left)
+        XCTAssertEqual(strip.scrollOffset.x, 364)
+
+        view.runtime.set("wide", .bool(false))
+        view.updateNow()
+        let child = try XCTUnwrap((view.accessibilityChildren()?.first as? LoomAccessibilityElement)?.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        XCTAssertEqual(child.accessibilityRole(), .button)
+        XCTAssertEqual(child.accessibilityLabel(), "Browse")
     }
 }

@@ -60,7 +60,11 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return label
     }
     override func accessibilityValue() -> Any? {
-        if scrollArea, let element { return NSNumber(value: element.maxScrollOffset > 0 ? Double(element.scrollOffset.y / element.maxScrollOffset) : 0) }
+        if scrollArea, let element {
+            let maximum = Self.maximumScrollOffset(element)
+            let offset = element.kind == .hscroll ? element.scrollOffset.x : element.scrollOffset.y
+            return NSNumber(value: maximum > 0 ? Double(offset / maximum) : 0)
+        }
         return info?.value
     }
     override func accessibilityHelp() -> String? { info?.help }
@@ -187,6 +191,12 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     private static let scrollToVisibleAction = NSAccessibility.Action(rawValue: "AXScrollToVisible")
     private static let pageUpAction = NSAccessibility.Action(rawValue: "AXScrollUpByPage")
     private static let pageDownAction = NSAccessibility.Action(rawValue: "AXScrollDownByPage")
+    private static let pageLeftAction = NSAccessibility.Action(rawValue: "AXScrollLeftByPage")
+    private static let pageRightAction = NSAccessibility.Action(rawValue: "AXScrollRightByPage")
+
+    static func maximumScrollOffset(_ element: Element) -> CGFloat {
+        element.kind == .hscroll ? max(0, element.contentSize.width - element.frame.width) : element.maxScrollOffset
+    }
 
     private var exposesRowProxyActions: Bool {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return false }
@@ -201,7 +211,9 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityActionNames() -> [NSAccessibility.Action] {
-        if scrollArea { return [Self.pageUpAction, Self.pageDownAction] }
+        if scrollArea {
+            return element?.kind == .hscroll ? [Self.pageLeftAction, Self.pageRightAction] : [Self.pageUpAction, Self.pageDownAction]
+        }
         guard exposesRowProxyActions else { return [] }
         var actions: [NSAccessibility.Action] = []
         if isAccessibilitySelectorAllowed(#selector(accessibilityPerformPress)) { actions.append(.press) }
@@ -212,9 +224,15 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
         if scrollArea, let view, let element {
-            let page = max(1, element.frame.height - 24)
-            if action == Self.pageUpAction { view.scroll(element, toOffset: element.scrollOffset.y - page, animated: true) }
-            if action == Self.pageDownAction { view.scroll(element, toOffset: element.scrollOffset.y + page, animated: true) }
+            if element.kind == .hscroll {
+                let page = max(1, element.frame.width - 24)
+                if action == Self.pageLeftAction { view.scrollAxis(element, to: element.scrollOffset.x - page, animated: true) }
+                if action == Self.pageRightAction { view.scrollAxis(element, to: element.scrollOffset.x + page, animated: true) }
+            } else {
+                let page = max(1, element.frame.height - 24)
+                if action == Self.pageUpAction { view.scrollAxis(element, to: element.scrollOffset.y - page, animated: true) }
+                if action == Self.pageDownAction { view.scrollAxis(element, to: element.scrollOffset.y + page, animated: true) }
+            }
             return
         }
         guard exposesRowProxyActions, let view = view, let element = element else { return }
@@ -676,7 +694,7 @@ extension LoomView {
                     out.append(native)
                     return
                 }
-                if e.kind == .scroll, e.style.accessibilityRole.isEmpty, e.maxScrollOffset > 0 {
+                if e.kind.isScroll, !e.isPager, e.style.accessibilityRole.isEmpty, LoomAccessibilityElement.maximumScrollOffset(e) > 0 {
                     let id = ObjectIdentifier(e)
                     let ax: LoomAccessibilityElement
                     if let cached = accessibilityElements[id], cached.element === e, cached.scrollArea { ax = cached } else { ax = LoomAccessibilityElement() }

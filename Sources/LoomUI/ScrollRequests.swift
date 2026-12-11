@@ -61,7 +61,7 @@ extension LoomView {
         }
     }
 
-    private func scrollAxis(_ scroll: Element, to offset: CGFloat, animated: Bool) {
+    func scrollAxis(_ scroll: Element, to offset: CGFloat, animated: Bool) {
         if scroll.kind == .hscroll {
             let current = scroll.scrollOffset.x
             let target = min(max(0, offset), max(0, scroll.contentSize.width - scroll.frame.width))
