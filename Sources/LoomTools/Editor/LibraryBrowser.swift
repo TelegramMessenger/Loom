@@ -188,10 +188,28 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
         }
     }
 
-    func update(source: String, data: LoomCompletionData) {
+    func update(source: String, data: LoomCompletionData, deferred: Bool = false) {
         self.source = source
         self.data = data
-        reload()
+        cancelSourceReload()
+        if deferred {
+            let work = DispatchWorkItem { [weak self] in self?.reload() }
+            pendingSourceReload = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        } else {
+            reload()
+        }
+    }
+
+    private var pendingSourceReload: DispatchWorkItem?
+
+    func cancelSourceReload() {
+        pendingSourceReload?.cancel()
+        pendingSourceReload = nil
+    }
+
+    private func refreshPendingSource() {
+        if pendingSourceReload != nil { reload() }
     }
 
     func setQuery(_ value: String) {
@@ -210,6 +228,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     @discardableResult
     func selectEntry(named name: String, kind: LoomDocEntry.Kind? = nil) -> Bool {
+        refreshPendingSource()
         if let row = findRow(named: name, kind: kind) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             table.scrollRowToVisible(row)
@@ -240,13 +259,19 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 
     var visibleEntryNames: [String] {
-        rows.compactMap { row in
+        refreshPendingSource()
+        return rows.compactMap { row in
             if case let .entry(entry, _, _) = row { return entry.qualifiedName }
             return nil
         }
     }
 
     var selectedEntry: LoomDocEntry? {
+        refreshPendingSource()
+        return activeEntry
+    }
+
+    private var activeEntry: LoomDocEntry? {
         let r = table.selectedRow
         guard r >= 0 && r < rows.count, case let .entry(entry, _, _) = rows[r] else { return nil }
         return entry
@@ -254,15 +279,19 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     @discardableResult
     func insertSelected() -> Bool {
+        guard let requested = activeEntry else { return false }
+        refreshPendingSource()
         let r = table.selectedRow
-        guard r >= 0 && r < rows.count, case let .entry(entry, libName, imported) = rows[r] else { return false }
+        guard r >= 0 && r < rows.count, case let .entry(entry, libName, imported) = rows[r],
+              requested.qualifiedName == entry.qualifiedName, requested.kind == entry.kind else { return false }
         let missingImport = imported ? nil : libName
         onInsert?(entry, missingImport)
         return true
     }
 
     private func reload() {
-        let previousEntry = selectedEntry
+        cancelSourceReload()
+        let previousEntry = activeEntry
         let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: filter)
         var built: [Row] = []
         var total = 0

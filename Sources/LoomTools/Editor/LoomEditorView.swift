@@ -1784,7 +1784,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             applyPlainStatus(text)
             return
         }
-        if libraryBrowserVisible { libraryBrowser.update(source: text, data: config.completion) }
+        if libraryBrowserVisible { libraryBrowser.update(source: text, data: config.completion, deferred: !immediately) }
         let prelude = config.prelude
         let libraries = context.libraries
         let trust = config.trust
@@ -2452,6 +2452,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             layoutSubtreeIfNeeded()
             applyMainSplitPositions()
         } else {
+            libraryBrowser.cancelSourceReload()
             split.removeArrangedSubview(libraryBrowser)
             libraryBrowser.removeFromSuperview()
             split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
