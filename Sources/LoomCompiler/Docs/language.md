@@ -133,7 +133,7 @@ VStack { Text(format.bytes(cacheSize)); Button("Clear") { emit("clear") } }
 
 ## Expressions
 
-- **Literals:** `true`, `false`, `nil`, numbers, `"strings \(interpolated)"`, raw multi-line strings `"""…"""` (no escapes or interpolation; for inline SVG and shader source), lists `[a, b]` and records `["key": value]`. Quoted strings can span lines. The editor’s Format command preserves line breaks and indentation inside string literals.
+- **Literals:** `true`, `false`, `nil`, numbers, `"strings \(interpolated)"`, raw multi-line strings `"""…"""` (no escapes or interpolation; for inline SVG and shader source), lists `[a, b]` and records `["key": value]`. Quoted strings can span lines. Inside `\(…)`, parentheses in nested strings or comments are part of those strings or comments. The editor’s Format command preserves line breaks and indentation inside string literals.
 - **Operators:** `+ - * / %`, comparisons, `&& || !`, `a ?? b`, `c ? a : b`, field access `item.title`, `item?.title` (nil when `item` is nil) and indexing `list[i]`.
 - **Numbers** need no casts: there is no `Double(x)` or `Int(x)`. `7 / 2` is `3.5`; whole results print without a fraction (`40.0` prints as `40`). Use `floor`, `round` or `fixed(n, 0)` for whole numbers and `parseInt` or `parseDouble` for strings.
 - **Records** with the same keys compare and hash by value; keys, `count`, iteration and the text form are in key order. Keep the rows of one list on one key set.
