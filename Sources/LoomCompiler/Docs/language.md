@@ -117,6 +117,8 @@ VStack {
 - Records spread: `[...item, "done": true]` or `{ ...item, done: true }`; `mergeRecord(a, b)` merges left to right.
 - Values from an untyped host can be used at typed boundaries. `jsonDecode(text, Type)` checks a type at run time (the `stdlib` topic).
 
+`mergeRecord` reuses the base record shape when every patch field already exists in it. A patch that adds keys builds the merged shape.
+
 ## Libraries
 
 `import name`, then `name.function(…)` or `name.group.function(…)`
