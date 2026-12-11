@@ -755,7 +755,7 @@ public enum ChartMath {
     }
 
     public static func formatXLabel(_ xValue: Double, format: ChartXFormat) -> String {
-        if format == .timeOfDay || (0...24).contains(xValue) {
+        if format == .timeOfDay || (format == .auto && (0...24).contains(xValue)) {
             guard let hour = Int(exactly: xValue.rounded(.towardZero)), (0...24).contains(hour) else {
                 return formatScaleNumber(xValue)
             }
