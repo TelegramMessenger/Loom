@@ -23,7 +23,7 @@ Functions can also use method syntax, for example `names.unique().join(", ")`.
 | Use | Functions and examples |
 | --- | --- |
 | Transform collections | `map(items, x => x.title)`, `filter(items, x => x.active)`, `sort(items)`, `sortBy(items, x => x.title)`, `reduce(items, 0, (sum, x) => sum + x.count)` |
-| Group and combine | `groupBy(items, x => x.section)` returns a record of lists keyed by the scalar key's string value. `unique([3, 1, 3])` keeps the first occurrence of each value. `zip([1, 2], ["a"])` returns `[[1, "a"]]`. `chunk([1, 2, 3], 2)` returns `[[1, 2], [3]]`. |
+| Group and combine | `groupBy(items, x => x.section)` returns a record of lists keyed by the scalar key's string value. `unique([3, 1, 3.0])` keeps the first occurrence of each value. Integers and doubles match when the double represents the same integer exactly. `zip([1, 2], ["a"])` returns `[[1, "a"]]`. `chunk([1, 2, 3], 2)` returns `[[1, 2], [3]]`. |
 | Read collections | `first(items)`, `last(items)`, `contains(items, value)`, `slice(items, start, end)` with an exclusive end index. `first` and `last` of an empty list return `nil`. |
 | Work with strings | `split("a,b", ",")`, `join(items, ", ")`, `trim(text)`, `replace(text, "old", "new")`, `padStart(text, 4, "0")`, `padEnd(text, 4)`, `upper(text)`, `lower(text)`, `contains(text, part)`, `startsWith(text, prefix)`, `endsWith(text, suffix)` |
 | Format a template | `format("{0} of {1}", current, total)` substitutes zero-based placeholders. It also accepts `%@`, `%d`, positional `%1$@`, and `%%`. |

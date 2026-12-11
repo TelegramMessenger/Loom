@@ -40,7 +40,12 @@ extension VM {
         case .unique:
             guard let items = first.asList, LoomRuntimeLimits.admits(first) else { return .null }
             var seen = Set<Value>()
-            return .list(items.filter { seen.insert($0).inserted })
+            return .list(items.filter { item in
+                if case let .double(number) = item, let integer = Int(exactly: number) {
+                    return seen.insert(.int(integer)).inserted
+                }
+                return seen.insert(item).inserted
+            })
         case .zip:
             guard let left = first.asList, let right = second.asList,
                   left.count <= collectionLimit, right.count <= collectionLimit else { return .null }
