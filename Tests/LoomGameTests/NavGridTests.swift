@@ -118,6 +118,22 @@ final class NavGridTests: XCTestCase {
         XCTAssertTrue(g.reachable(from: [-6, -6], to: [8, 8], radius: 0.3))
     }
 
+    func testNearestFreeAcrossClippedSearchRings() throws {
+        for (columns, rows) in [(1, 257), (9, 127), (127, 9), (33, 33)] {
+            let g = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: Float(columns), sizeZ: Float(rows), cell: 1))
+            let center = SIMD2<Float>(Float(columns), Float(rows)) / 2
+            let wall = box(center.x, center.y, Float(columns + 2), Float(rows + 2))
+            g.update(blocked: [wall], open: [])
+            XCTAssertNil(g.nearestFree(center, radius: 0.25))
+            g.update(blocked: [wall], open: [circle(0.5, 0.5, 0.75), circle(Float(columns) - 0.5, Float(rows) - 0.5, 0.75)])
+            let first = SIMD2<Float>(0.5, 0.5)
+            let last = SIMD2<Float>(Float(columns) - 0.5, Float(rows) - 0.5)
+            XCTAssertEqual(g.nearestFree(center, radius: 0.25), first)
+            XCTAssertEqual(g.nearestFree(center + SIMD2(0, 1), radius: 0.25), last)
+            XCTAssertEqual(g.nearestFree(first, radius: 0.25), first)
+        }
+    }
+
     func testBlockedTargetAndBlockedStart() throws {
         let rock = [circle(3, 0, 1.5)]
         let g = grid(blocked: rock)

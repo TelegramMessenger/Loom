@@ -447,18 +447,23 @@ public final class LoomNavGrid {
                 bestDistance = d
             }
         }
-        let rings = max(columns, rows)
+        let rings = max(ci, columns - 1 - ci, cj, rows - 1 - cj)
         var ring = 1
         while ring <= rings {
             if best >= 0, (Float(ring) - 0.5) * cell > bestDistance.squareRoot() { break }
             let j0 = cj - ring, j1 = cj + ring, i0 = ci - ring, i1 = ci + ring
-            for j in max(j0, 0)...min(j1, rows - 1) {
-                if j == j0 || j == j1 {
-                    for i in max(i0, 0)...min(i1, columns - 1) { consider(j * columns + i) }
-                } else {
+            let span = max(i0, 0)...min(i1, columns - 1)
+            if j0 >= 0 {
+                for i in span { consider(j0 * columns + i) }
+            }
+            if i0 >= 0 || i1 < columns {
+                for j in max(0, j0 + 1)..<min(rows, j1) {
                     if i0 >= 0 { consider(j * columns + i0) }
                     if i1 < columns { consider(j * columns + i1) }
                 }
+            }
+            if j1 < rows {
+                for i in span { consider(j1 * columns + i) }
             }
             ring += 1
         }
