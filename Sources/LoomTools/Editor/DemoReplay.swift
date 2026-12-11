@@ -161,8 +161,8 @@ final class DemoReplay {
         }
         let initialScroll = scrollStarts.keys.sorted().compactMap { id -> String? in
             guard let offset = scrollStarts[id] else { return nil }
-            let delta = offset.x == 0 ? offset.y : offset.x
-            return delta == 0 ? nil : Step.scroll(id, delta).code
+            let position = offset.x == 0 ? offset.y : offset.x
+            return "scroll(to: \(position), id: \(Value.string(id).literal))"
         }
         return "test \"Recorded Demo interactions\" {\n" + (setup + initialScroll + steps.map(\.code) + checks).map { "    " + $0 }.joined(separator: "\n") + "\n}\n"
     }

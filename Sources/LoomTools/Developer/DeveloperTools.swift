@@ -436,14 +436,22 @@ final class LoomDeveloperSession {
             let key = try args.string(0)
             guard view.automationKey(key) else { throw LoomToolError("unsupported key \(key)") }
         case "scroll":
-            let distance = try args.number(0)
-            try args.validate(1, ["id"])
+            let absolute = args.named["to"]
+            try args.validate(absolute == nil ? 1 : 0, ["id", "to"])
             let target = args.named["id"]
             let scroll = target == nil ? view.elements(where: { $0.kind.isScroll }, limit: 1).first : target?.asString.flatMap(element)
             guard let scroll, scroll.kind.isScroll else {
                 throw LoomToolError("no matching scroll element")
             }
-            if scroll.kind == .hscroll { view.scroll(scroll, byX: distance) } else { view.scroll(scroll, by: distance) }
+            let horizontal = scroll.kind == .hscroll
+            let distance: Double
+            if let absolute {
+                guard let offset = absolute.asDouble, offset.isFinite else { throw LoomToolError("scroll to must be a finite number") }
+                distance = offset - Double(horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y)
+            } else {
+                distance = try args.number(0)
+            }
+            if horizontal { view.scroll(scroll, byX: distance) } else { view.scroll(scroll, by: distance) }
         case "swipe":
             try args.validate(2)
             let id = try args.string(0)

@@ -25,7 +25,7 @@ final class DemoReplayScrollTests: XCTestCase {
 
             let exported = try XCTUnwrap(replay.test)
             let steps = exported.split(separator: "\n").filter { $0.contains("scroll(") }
-            XCTAssertEqual(steps, [#"    scroll(-60.0, id: "scroller")"#, #"    scroll(75.0, id: "scroller")"#])
+            XCTAssertEqual(steps, [#"    scroll(to: 0.0, id: "scroller")"#, #"    scroll(-60.0, id: "scroller")"#, #"    scroll(75.0, id: "scroller")"#])
             try checkExport(exported, screen: source)
         }
     }
@@ -45,6 +45,44 @@ final class DemoReplayScrollTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, end - 75)
         try replay.play(view)
         XCTAssertEqual(scroll.scrollOffset.y, end - 75)
+    }
+
+    func testExportRestoresAbsoluteOffsetsForScreensThatOpenScrolled() throws {
+        for horizontal in [false, true] {
+            let source: String
+            if horizontal {
+                source = #"""
+                ScrollView(.horizontal, reveal: "item7") {
+                    for i in range(12) {
+                        Rect().frame(width: 90, height: 50).id("item\(i)")
+                    }
+                }.frame(width: 400, height: 50).id("scroller")
+                """#
+            } else {
+                source = """
+                ScrollView(anchor: .bottom) {
+                    Rect().frame(height: 1500)
+                }.frame(height: 220).id("scroller")
+                """
+            }
+            let view = try makeView(source)
+            let scroll = try XCTUnwrap(view.element(id: "scroller"))
+            XCTAssertGreaterThan(offset(scroll, horizontal: horizontal), 70)
+            let start: CGFloat = horizontal ? 120 : 0
+            let resetBy = start - offset(scroll, horizontal: horizontal)
+            if horizontal { view.scroll(scroll, byX: resetBy) } else { view.scroll(scroll, by: resetBy) }
+            XCTAssertEqual(offset(scroll, horizontal: horizontal), start)
+
+            let replay = record([70], in: view, scroll: scroll, horizontal: horizontal)
+            let expected = Int(start + 70)
+            XCTAssertEqual(offset(scroll, horizontal: horizontal), CGFloat(expected))
+            try replay.play(view)
+            XCTAssertEqual(offset(scroll, horizontal: horizontal), CGFloat(expected))
+
+            let exported = try XCTUnwrap(replay.test)
+            try checkExport(exported, screen: source, expectedOffset: expected)
+            XCTAssertTrue(exported.contains("scroll(to: \(start), id: \"scroller\")"))
+        }
     }
 
     private func makeView(_ source: String) throws -> LoomView {
@@ -68,14 +106,14 @@ final class DemoReplayScrollTests: XCTestCase {
         horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y
     }
 
-    private func checkExport(_ body: String, screen: String) throws {
+    private func checkExport(_ body: String, screen: String, expectedOffset: Int = 75) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-scroll-replay-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try screen.write(to: folder.appendingPathComponent("scroll.loom"), atomically: true, encoding: .utf8)
         let test = folder.appendingPathComponent("scroll.test.loom")
         let end = try XCTUnwrap(body.lastIndex(of: "}"))
-        let check = #"    expect(element("scroller").scrollOffset == 75)"#
+        let check = #"    expect(element("scroller").scrollOffset == \#(expectedOffset))"#
         try (body[..<end] + check + "\n}\n").write(to: test, atomically: true, encoding: .utf8)
         let report = try LoomDeveloperTools().test(test)
         XCTAssertEqual(report.passed, 1, report.tests.compactMap(\.error).joined(separator: "\n"))
