@@ -62,9 +62,11 @@ package enum LoomRegex {
         case save(Int, Int)
     }
 
+    private typealias CaptureSlots = SIMD4<Int16>
+
     private struct Thread {
         var pc: Int
-        var slots: [Int]
+        var slots: CaptureSlots = .init(repeating: -1)
     }
 
     private struct SearchScratch {
@@ -73,11 +75,11 @@ package enum LoomRegex {
         var stack: [Thread] = []
         var visited: [Int]
         var generation = 0
-        let emptySlots: [Int]
+        let groupStartSlot: Int
 
-        init(programCount: Int, slotCount: Int) {
+        init(programCount: Int, group: Int) {
             visited = [Int](repeating: -1, count: programCount)
-            emptySlots = [Int](repeating: -1, count: slotCount)
+            groupStartSlot = group * 2
             let capacity = min(programCount, 32)
             current.reserveCapacity(capacity)
             next.reserveCapacity(capacity)
@@ -176,15 +178,16 @@ package enum LoomRegex {
         var results: [String] = []
         var workRemaining = workLimit
         var searchFrom = 0
-        var scratch = SearchScratch(programCount: program.count, slotCount: compiled.slotCount)
+        let resultSlot = group == 0 ? 0 : 2
+        var scratch = SearchScratch(programCount: program.count, group: group)
         while searchFrom <= scalars.count && results.count < cap && workRemaining > 0 {
             guard let matched = searchNext(scalars: scalars, from: searchFrom, program: program, start: compiled.start, scratch: &scratch, workRemaining: &workRemaining) else {
                 break
             }
-            let fullStart = matched[0]
-            let fullEnd = matched[1]
-            let gStart = matched[group * 2]
-            let gEnd = matched[group * 2 + 1]
+            let fullStart = Int(matched[0])
+            let fullEnd = Int(matched[1])
+            let gStart = Int(matched[resultSlot])
+            let gEnd = Int(matched[resultSlot + 1])
             if gStart >= 0, gEnd >= gStart, gEnd <= scalars.count {
                 results.append(String(String.UnicodeScalarView(scalars[gStart..<gEnd])))
             } else if group == 0, fullStart >= 0, fullEnd >= fullStart, fullEnd <= scalars.count {
@@ -246,6 +249,7 @@ package enum LoomRegex {
         position: Int,
         scalarCount: Int,
         program: [Instruction],
+        groupStartSlot: Int,
         into list: inout [Thread],
         stack: inout [Thread],
         visited: inout [Int],
@@ -274,7 +278,13 @@ package enum LoomRegex {
                     stack.append(t)
                 }
             case let .save(slot, continuation):
-                if slot < t.slots.count { t.slots[slot] = position }
+                if slot < 2 {
+                    t.slots[slot] = Int16(position)
+                } else if slot == groupStartSlot {
+                    t.slots[2] = Int16(position)
+                } else if slot == groupStartSlot + 1 {
+                    t.slots[3] = Int16(position)
+                }
                 t.pc = continuation
                 stack.append(t)
             case .accept, .character:
@@ -290,9 +300,9 @@ package enum LoomRegex {
         start: Int,
         scratch: inout SearchScratch,
         workRemaining: inout Int
-    ) -> [Int]? {
+    ) -> CaptureSlots? {
         scratch.current.removeAll(keepingCapacity: true)
-        var best: [Int]?
+        var best: CaptureSlots?
         let scalarCount = scalars.count
 
         for position in origin...scalarCount {
@@ -302,10 +312,11 @@ package enum LoomRegex {
             for thread in scratch.current { scratch.visited[thread.pc] = startGen }
             if best == nil {
                 addThread(
-                    Thread(pc: start, slots: scratch.emptySlots),
+                    Thread(pc: start),
                     position: position,
                     scalarCount: scalarCount,
                     program: program,
+                    groupStartSlot: scratch.groupStartSlot,
                     into: &scratch.current,
                     stack: &scratch.stack,
                     visited: &scratch.visited,
@@ -331,6 +342,7 @@ package enum LoomRegex {
                             position: position + 1,
                             scalarCount: scalarCount,
                             program: program,
+                            groupStartSlot: scratch.groupStartSlot,
                             into: &scratch.next,
                             stack: &scratch.stack,
                             visited: &scratch.visited,
