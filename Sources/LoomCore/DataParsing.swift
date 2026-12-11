@@ -7,14 +7,14 @@ public enum LoomJSON {
 
     package static func parse(_ text: String) -> Value? {
         guard text.utf8.count <= byteLimit else { return nil }
-        var reader = LoomJSONReader(text, nodes: nodeLimit)
+        var reader = LoomJSONReader(Array(text.utf8), nodes: nodeLimit)
         return reader.read(depth: depthLimit)
     }
 
     public static func decodeUTF8(_ bytes: Data, maxBytes: Int, maxNodes: Int, maxDepth: Int = 24, uniqueKeys: Bool = false) -> Value? {
         guard bytes.count <= maxBytes, (1...2_000_000).contains(maxNodes), (1...48).contains(maxDepth),
               let string = String(data: bytes, encoding: .utf8) else { return nil }
-        var reader = LoomJSONReader(string, nodes: maxNodes, uniqueKeys: uniqueKeys)
+        var reader = LoomJSONReader(string.utf8, nodes: maxNodes, uniqueKeys: uniqueKeys)
         return reader.read(depth: maxDepth)
     }
 

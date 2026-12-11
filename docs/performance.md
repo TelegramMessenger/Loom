@@ -32,6 +32,8 @@ A compiled document is small (a typical settings screen is about 2 KB) and decod
 
 When at least eight property lists repeat in a document of 256 nodes or more, the decoder starts reusing recently validated property lists up to 128 bytes long. A hit compares the whole encoded list and charges its constant values to the document budget.
 
+Document JSON parsing scans a contiguous byte array within its 64 KiB input limit. Host UTF-8 decoding keeps the string view and accepts its existing caller-defined limit.
+
 JSON decoding converts plain integers from their scanned digits. Decimal and exponent tokens use the existing exact-integer and floating-point conversion, including numbers outside the native integer range.
 
 Type checking a fully populated record literal validates each supplied field once. For a partial literal it finds the first absent required field in lexical order.
