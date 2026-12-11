@@ -108,7 +108,8 @@ public struct LoomSpriteAnimator: Equatable {
         guard c.fps.isFinite, c.fps > 0, !c.frames.isEmpty else { return }
         let seconds = max(0, seconds)
         let rate = Double(c.fps)
-        let raw = (seconds * rate).rounded(.down)
+        let framePosition = seconds * rate
+        let raw = framePosition.rounded(.down)
         let last = c.frames.count - 1
         if c.loop {
             if let total = Int(exactly: raw) {
@@ -121,8 +122,12 @@ public struct LoomSpriteAnimator: Equatable {
         } else {
             index = Int(min(Double(last), raw))
         }
-        time = seconds.truncatingRemainder(dividingBy: 1 / rate)
-        finished = !c.loop && raw >= Double(last)
+        if Int(exactly: raw) != nil {
+            time = (framePosition - raw) / rate
+        } else {
+            time = seconds.truncatingRemainder(dividingBy: 1 / rate)
+        }
+        finished = !c.loop && raw >= Double(c.frames.count)
     }
 
     @discardableResult
