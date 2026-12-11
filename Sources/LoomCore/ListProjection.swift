@@ -108,7 +108,7 @@ struct ListProjection {
                 guard let (key, cost) = evaluate(item), let storedCost = UInt8(exactly: cost) else { return nil }
                 costs.insert(storedCost, at: position)
                 totalCost += cost
-                shift(at: position, by: 1)
+                if position < sourceCount { shift(at: position, by: 1) }
                 if operation == .sortBy {
                     guard accepts(key) else { return nil }
                     sortKeys.insert(key, at: position)
@@ -119,7 +119,7 @@ struct ListProjection {
                 _ = take(position, from: &items)
                 if operation == .sortBy { sortKeys.remove(at: position) }
                 totalCost -= Int(costs.remove(at: position))
-                shift(at: position + 1, by: -1)
+                if position + 1 < sourceCount { shift(at: position + 1, by: -1) }
                 sourceCount -= 1
             case let .move(from, to, _):
                 let item = take(from, from: &items)
