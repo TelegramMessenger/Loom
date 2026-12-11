@@ -58,6 +58,53 @@ final class InteractionTests: XCTestCase {
     VStack { Slider(value: $volume, min: 0, max: 100, step: 5).frame(width: 200).disabled(locked).id("volume") }
     """
 
+    func testTabRevealsTheFocusedButtonThroughNestedScrollViews() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Button("First") {}.frame(height: 32).id("first")
+                Rect().frame(height: 420)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Rect().frame(height: 160)
+                        Button("Nested") {}.frame(height: 32).id("nested")
+                        Rect().frame(height: 160)
+                    }.fillWidth()
+                }.frame(height: 96).id("inner")
+                Rect().frame(height: 400)
+            }.fillWidth()
+        }.id("outer")
+        """, window: window)
+        let first = try XCTUnwrap(view.element(id: "first"))
+        let nested = try XCTUnwrap(view.element(id: "nested"))
+        let inner = try XCTUnwrap(view.element(id: "inner"))
+        let outer = try XCTUnwrap(view.element(id: "outer"))
+        XCTAssertEqual(inner.scrollOffset.y, 0)
+        XCTAssertEqual(outer.scrollOffset.y, 0)
+        XCTAssertGreaterThan(view.absoluteFrame(nested).minY, view.absoluteFrame(outer).maxY)
+
+        let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: 48))
+        view.focus(first)
+        view.keyDown(with: tab)
+        XCTAssertTrue(view.focused === nested)
+        XCTAssertEqual(inner.scrollOffset.y, 104)
+        XCTAssertEqual(outer.scrollOffset.y, 148)
+        let visible = view.absoluteFrame(nested)
+        XCTAssertTrue(view.absoluteFrame(inner).contains(visible))
+        XCTAssertTrue(view.absoluteFrame(outer).contains(visible))
+
+        let previous = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: 48))
+        view.keyDown(with: previous)
+        XCTAssertTrue(view.focused === first)
+        XCTAssertEqual(outer.scrollOffset.y, 0)
+    }
+
     func testFocusedSliderStopsChangingWhenDisabled() throws {
         let window = window()
         defer { window.close() }

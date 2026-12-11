@@ -61,19 +61,20 @@ extension LoomView {
 
     func revealFocused() {
         guard let e = focused else { return }
-        var p = e.layoutParent
-        while let x = p, x.kind != .scroll {
-            if x.kind == .hscroll {
-                let f = absoluteFrame(e)
-                let s = absoluteFrame(x)
-                if f.minX < s.minX { self.scroll(x, byX: f.minX - s.minX - 8) } else if f.maxX > s.maxX { self.scroll(x, byX: f.maxX - s.maxX + 8) }
+        var parent = e.layoutParent
+        while let ancestor = parent {
+            if ancestor.kind.isScroll {
+                let frame = absoluteFrame(e)
+                let viewport = absoluteFrame(ancestor)
+                if ancestor.kind == .hscroll {
+                    if frame.minX < viewport.minX { scroll(ancestor, byX: frame.minX - viewport.minX - 8) }
+                    else if frame.maxX > viewport.maxX { scroll(ancestor, byX: frame.maxX - viewport.maxX + 8) }
+                } else {
+                    if frame.minY < viewport.minY { scroll(ancestor, by: frame.minY - viewport.minY - 8) }
+                    else if frame.maxY > viewport.maxY { scroll(ancestor, by: frame.maxY - viewport.maxY + 8) }
+                }
             }
-            p = x.layoutParent
-        }
-        if let scroll = p {
-            let f = absoluteFrame(e)
-            let s = absoluteFrame(scroll)
-            if f.minY < s.minY { self.scroll(scroll, by: f.minY - s.minY - 8) } else if f.maxY > s.maxY { self.scroll(scroll, by: f.maxY - s.maxY + 8) }
+            parent = ancestor.layoutParent
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
