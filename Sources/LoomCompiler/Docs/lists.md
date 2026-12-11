@@ -76,7 +76,7 @@ Also written `Scroll`.
 
 A scroll container, vertical by default. A fling's momentum runs on the render server, so busy document code doesn't stutter it; the offset, `.loadMore` and lazy rows still follow every frame.
 - `ScrollView(anchor: .bottom)` is a chat-like scroll view: it opens at the bottom, puts short content at the bottom, and stays pinned to the bottom while the user is there, also when rows are appended or grow. A user scroll that leaves the bottom unpins it.
-- `ScrollView(.horizontal)` lays its children out left to right; `reveal: "id"` keeps that child visible (the `metrics` topic, Horizontal scroll views).
+- `ScrollView(.horizontal)` lays its children out left to right; `reveal: "id"` keeps that child visible (the `metrics` topic, Horizontal scroll views). When the content overflows, the accessibility scroll area can page left or right.
 - `.elastic("top")` picks the edges that rubber-band: `"both"` (default), `"top"`, `"bottom"`, `"none"`. A stretched edge is a real offset (negative above the top), so a pull-to-refresh can read it.
 - `.scrollIndicators(false)` hides the vertical indicator: no knob is drawn and the 12 pt scroller strip at the trailing edge takes no hover, click or drag. `.scrollIndicators()` is the default; a bool state toggles it. Scrolling, `.elastic` and `.loadMore` are unaffected.
 - `.bendsBottom()` curves the rows away as they scroll over the bottom edge, like paper over a rounded ledge. It only changes the drawing of the last 21 pt; layout, hit testing and scrolling are unaffected. Only a vertical ScrollView takes it, and where the system can't draw it the edge stays flat.
