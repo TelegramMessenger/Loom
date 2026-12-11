@@ -281,10 +281,15 @@ public final class LoomGridPathfinder {
             var anchor = path[0]
             var index = 1
             let last = path.count - 1
+            var straight = true
             while index < last {
-                if !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1]) {
+                if straight {
+                    straight = path[index + 1] &- path[index] == path[index] &- path[index - 1]
+                }
+                if !straight && !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1]) {
                     path[write] = path[index]
                     anchor = path[index]
+                    straight = true
                     write += 1
                 }
                 index += 1
