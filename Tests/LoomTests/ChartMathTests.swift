@@ -206,6 +206,21 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(usdTicks.map(\.label), ["~$0.000", "~$10.4", "~$20.8"])
     }
 
+    func testExplicitDateFormatsKeepSmallEpochValuesInSeconds() {
+        let times = [0.0, 12, 24]
+        let ticks = ChartMath.horizontalTicks(x: times, plotWidth: 480, sideInset: 16, xFormat: .day, stepInterval: 12, range: 0...1)
+        XCTAssertFalse(ticks.isEmpty)
+        let day = ChartMath.formatXLabel(30, format: .day)
+        for tick in ticks { XCTAssertEqual(tick.label, day) }
+        for time in times {
+            let expected = ChartMath.formatDetailDate(time, zoomed: true)
+            XCTAssertEqual(ChartMath.formatXLabel(time, format: .hour), expected)
+            XCTAssertEqual(ChartMath.formatXLabel(time, format: .minutes5), expected)
+        }
+        XCTAssertEqual(ChartMath.formatXLabel(12, format: .timeOfDay), "12:00")
+        XCTAssertEqual(ChartMath.formatXLabel(12, format: .auto), "12:00")
+    }
+
     func testHorizontalTicksAnchorAndFormats() {
         let dayStart = 1_704_067_200.0
         let xs = (0..<60).map { dayStart + Double($0) * 86_400 }
