@@ -155,6 +155,39 @@ final class SearchTests: XCTestCase {
         w.close()
     }
 
+    func testClickingTheMagnifierRefocusesANonemptyField() throws {
+        let (window, search) = make()
+        defer { window.close() }
+        let input = try XCTUnwrap(search.input)
+        let point = search.convert(NSPoint(x: search.holder.frame.midX, y: search.holder.frame.midY), to: nil)
+
+        func click(_ point: NSPoint) throws {
+            let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+            search.mouseDown(with: down)
+            search.mouseUp(with: up)
+        }
+
+        try click(point)
+        XCTAssertTrue(window.firstResponder === input)
+        search.setString("bridge")
+        let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        window.contentView?.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        XCTAssertEqual(search.state, .focus)
+        XCTAssertFalse(search.isResponder)
+
+        let magnifier = search.convert(NSPoint(x: search.holder.frame.minX + 8, y: search.holder.frame.midY), to: nil)
+        try click(magnifier)
+        XCTAssertTrue(window.firstResponder === input)
+        XCTAssertTrue(search.isResponder)
+        XCTAssertEqual(search.query, "bridge")
+
+        let clear = search.convert(NSPoint(x: search.clear.frame.midX, y: search.clear.frame.midY), to: nil)
+        try click(clear)
+        XCTAssertEqual(search.query, "")
+    }
+
     func testScrollWheelGoesToTheHostWhenSet() {
         let (w, v) = make()
         var scrolled = 0

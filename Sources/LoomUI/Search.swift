@@ -517,8 +517,10 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
             cancelSearch()
         } else if pressedClear, clear.frame.insetBy(dx: -4, dy: -4).contains(p) {
             cancelSearch()
-        } else {
+        } else if state != .focus {
             change(state: .focus, animated: true)
+        } else if !isResponder {
+            window?.makeFirstResponder(makeInput())
         }
         pressedClear = false
     }
