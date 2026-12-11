@@ -217,6 +217,7 @@ final class Scope {
 
 struct Codegen {
     let file: FileAST
+    private let pureDeclarationIndices: [String: Int]
     var nodes: [Node] = []
     var exprs: [Expr] = []
     var exprIndex: [Expr: Int32] = [:]
@@ -323,7 +324,15 @@ struct Codegen {
 
     init(file: FileAST, includesSourceMap: Bool) {
         self.file = file
+        self.pureDeclarationIndices = Dictionary(
+            file.functions.enumerated().lazy.map { ($0.element.name, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
         self.sourceMap = includesSourceMap ? [:] : nil
+    }
+
+    func pureDeclaration(_ name: String) -> PureFunction? {
+        pureDeclarationIndices[name].map { file.functions[$0] }
     }
 
     static let literalChunk = 64
@@ -2245,7 +2254,7 @@ struct Codegen {
         if let f = userFunctions[resolvedName] {
             guard args.count == f.arity else { throw error("\(name) takes \(f.arity) argument\(f.arity == 1 ? "" : "s")", l) }
             if let types = file.functionTypes[resolvedName],
-               let function = file.functions.first(where: { $0.name == resolvedName }) {
+               let function = pureDeclaration(resolvedName) {
                 let bindings = types.generics.isEmpty ? [:] : try genericBindings(types, parameters: function.params, arguments: args, scope: scope, loc: l)
                 for (parameter, value) in zip(function.params, args) {
                     if let type = types.parameters[parameter] { try requireType(value, substitute(type, generics: types.generics, bindings: bindings), scope: scope, loc: l) }

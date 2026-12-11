@@ -319,6 +319,8 @@ struct PureBinding {
     var loc: Location
 }
 
+typealias PureFunction = (name: String, params: [String], body: ExprAST, loc: Location)
+
 struct FileAST {
     var spans: [Int: Int] = [:]
     var imports: Set<String> = []
@@ -335,7 +337,7 @@ struct FileAST {
     var title = ""
     var state: [(String, ExprAST, Location)] = []
     var components: [String: ComponentAST] = [:]
-    var functions: [(name: String, params: [String], body: ExprAST, loc: Location)] = []
+    var functions: [PureFunction] = []
     var actionFunctions: [String: ActionFuncAST] = [:]
     var voxels: [(name: String, args: [(String?, ExprAST)], loc: Location)] = []
     var gameAssets: [(keyword: String, name: String, args: [(String?, ExprAST)], loc: Location)] = []
