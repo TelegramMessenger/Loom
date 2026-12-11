@@ -799,9 +799,10 @@ public enum ChartMath {
         case .step: offset = 3600
         default: offset = 1
         }
-        let from = Date(timeIntervalSince1970: start + range.lowerBound * span + offset)
-        let to = Date(timeIntervalSince1970: start + range.upperBound * span)
-        return ChartFormatters.formatRange(from: from, to: to)
+        let lower = start + range.lowerBound * span
+        let upper = start + range.upperBound * span
+        let from = lower + offset <= upper ? lower + offset : lower
+        return ChartFormatters.formatRange(from: Date(timeIntervalSince1970: from), to: Date(timeIntervalSince1970: upper))
     }
 
     public static func hitTestCartesian(
@@ -947,7 +948,7 @@ private enum ChartFormatters {
     private static let dateCalendar: Calendar = {
         var calendar = Calendar.current
         calendar.locale = Locale(identifier: "en_US_POSIX")
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        calendar.timeZone = .current
         return calendar
     }()
 

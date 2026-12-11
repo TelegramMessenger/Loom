@@ -499,6 +499,19 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.verticalTicks(scale: fractional, displayedRange: fractional.range).map(\.label), ["0", "2\(sep)5"])
     }
 
+    func testShortChartRangesKeepTheirVisibleDatesAtMidnight() {
+        let midnight = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_704_196_800)).timeIntervalSince1970
+        let first = midnight - 1_800
+        let last = midnight - 300
+        let title = ChartMath.formatRangeTitle(x: [first, last], range: 0...1, xFormat: .minutes5, stepInterval: 300)
+        XCTAssertEqual(title, ChartMath.formatDayTitle(first))
+        let end = midnight + 300
+        let crossing = ChartMath.formatRangeTitle(x: [first, end], range: 0...1, xFormat: .minutes5, stepInterval: 300)
+        XCTAssertEqual(crossing, ChartMath.formatDetailDate(first) + " - " + ChartMath.formatDetailDate(end))
+        let single = ChartMath.formatRangeTitle(x: [last], range: 0...1, xFormat: .hour, stepInterval: 3_600)
+        XCTAssertEqual(single, ChartMath.formatDayTitle(last))
+    }
+
     func testChartDataStepIntervalFallbackAndDateRangeTitles() {
         let s = ChartSeries(id: "y0", name: "A", color: nil, darkColor: nil, values: [1, 2, 3])
         XCTAssertEqual(ChartData(x: [10, 10, 20], series: [s]).stepInterval, 5)
