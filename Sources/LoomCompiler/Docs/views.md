@@ -47,7 +47,7 @@ A styled run inside one `Text` paragraph; not a view of its own (the `text` topi
     Image("chevron.right").color(.secondary).frame(width: 12, height: 12)
 
 A theme image, else an SF Symbol tinted with the foreground colour; without a frame it takes the image's own size, and `Image("")` shows nothing. A name the host's image source owns (an avatar, a photo) loads asynchronously; give it a `frame`.
-- `contentMode("fit" / "fill" / "center" / "stretch")` places it in its frame; `fill` and `center` clip to the frame. `contentMode("slice T L B R")` stretches a theme image as a nine-slice.
+- `contentMode("fit" / "fill" / "center" / "stretch")` places theme images and host photos in their frames. `fill` and `center` clip to the frame. Changing the mode of a photo delivered as an original bitmap updates its placement in the same frame without loading it again. `contentMode("slice T L B R")` stretches a theme image as a nine-slice.
 - `crossfade()` (or `crossfade(seconds)`) cross-fades a changed name.
 - `checkmark("selectedName").selected(on)` overlays a selection checkmark that pops in and out.
 

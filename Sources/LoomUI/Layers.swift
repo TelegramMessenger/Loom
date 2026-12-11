@@ -1432,7 +1432,6 @@ final class ImageLayer: LoomLayer {
     private var request: LoomImageRequest?
     private var generation = 0
     private var deliveredNow = false
-    private var sourceResizes: Bool?
     private(set) var released = false
     private var releasedThumbnail: CGImage?
     private var fadesFromThumbnail = false
@@ -1528,6 +1527,10 @@ final class ImageLayer: LoomLayer {
 
     static func gravity(_ mode: String) -> CALayerContentsGravity {
         if mode.hasPrefix("slice") || mode.hasPrefix("nine") || mode.hasPrefix("viewport") { return .resize }
+        return ordinaryGravity(mode)
+    }
+
+    private static func ordinaryGravity(_ mode: String) -> CALayerContentsGravity {
         switch mode {
         case "center": return .center
         case "fill", "aspectFill": return .resizeAspectFill
@@ -1558,6 +1561,10 @@ final class ImageLayer: LoomLayer {
         let size = bounds.size
         let scale = contentsScale
         let transforms = source.appliesTransforms(name)
+        let mode = e.style.contentMode
+        let gravity: CALayerContentsGravity = transforms ? .resize : ImageLayer.ordinaryGravity(mode)
+        if appliedGravity != gravity { contentsGravity = gravity }
+        if !transforms, ImageLayer.clips(mode), !masksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
         bakesTransforms = transforms
         if transforms {
@@ -1571,11 +1578,6 @@ final class ImageLayer: LoomLayer {
         let sameContent = contents != nil && sourceKey.map { source.contentIdentity($0.name) == source.contentIdentity(name) } == true
         reset(keepContents: true)
         sourceKey = k
-        if sourceResizes != transforms {
-            sourceResizes = transforms
-            let gravity: CALayerContentsGravity = transforms ? .resize : .resizeAspect
-            if appliedGravity != gravity { contentsGravity = gravity }
-        }
         guard size.width > 0, size.height > 0 else {
             contents = nil
             return
@@ -1649,7 +1651,6 @@ final class ImageLayer: LoomLayer {
         if request != nil { reset() }
         let mode = e.style.contentMode
         let gravity = ImageLayer.gravity(mode)
-        sourceResizes = nil
         if appliedGravity != gravity { contentsGravity = gravity }
         if ImageLayer.clips(mode), !masksToBounds { masksToBounds = true }
         let name = stateImage ?? e.style.image
