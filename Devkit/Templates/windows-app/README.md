@@ -4,7 +4,7 @@ A SwiftPM executable that shows one Loom document in a window: a field, a button
 
 ## Build
 
-You need Swift, Visual Studio with the C++ x64 tools, the Windows SDK, and `LoomWindows` and `LoomWinRT` checked out beside Loom, with `LoomWindows\build.cmd` run once.
+You need Swift, Visual Studio with the C++ x64 tools, the Windows SDK, and `LoomWindows` checked out beside Loom, with `LoomWindows\build.cmd` run once.
 
 ```powershell
 pwsh build.ps1 -Run
