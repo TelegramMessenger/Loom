@@ -30,11 +30,21 @@ extension LoomView {
         for target in loadMoreTargets {
             guard let e = target.element, let scroll = target.scroll else { continue }
             if let scrolled, scroll !== scrolled { continue }
-            guard let pager = LoomLoadMore(e.style.loadMore, fallbackId: "list") else { continue }
+            guard var pager = LoomLoadMore(e.style.loadMore, fallbackId: "list") else { continue }
+            if pager.hasMore, hiddenLoadMoreTarget(e) { pager.hasMore = false }
             var gate = loadMoreGates[pager.id] ?? LoomLoadMoreGate()
             let fire = gate.fire(pager, remaining: scroll.contentSize.height - scroll.contentInsetBottom - scroll.scrollOffset.y - scroll.frame.height)
             loadMoreGates[pager.id] = gate
             if fire { _ = runtime.handle("loadMore", [.string(pager.id)]) }
         }
+    }
+
+    private func hiddenLoadMoreTarget(_ e: Element) -> Bool {
+        var current: Element? = e
+        while let element = current {
+            if element.style.hidden { return true }
+            current = element.parent
+        }
+        return false
     }
 }
