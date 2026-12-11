@@ -85,6 +85,15 @@ final class FormatterTests: XCTestCase {
         XCTAssertTrue(LoomFormatter.format(crlfSource).utf8.elementsEqual(crlfExpected.utf8))
     }
 
+    func testIndentationAfterLexerRecoveryIgnoresQuotedAndCommentedBrackets() {
+        let lines = ["VStack {", "Text(\"Café 👋\") `", "HStack {", "Text(\"]}\") // {", "}", ".padding(4)", "}"]
+        let expected = ["VStack {", "  Text(\"Café 👋\") `", "  HStack {", "    Text(\"]}\") // {", "  }", "    .padding(4)", "}"]
+        for ending in ["\n", "\r\n"] {
+            let formatted = LoomFormatter.format(lines.joined(separator: ending), indent: "  ")
+            XCTAssertTrue(formatted.utf8.elementsEqual(expected.joined(separator: ending).utf8))
+        }
+    }
+
     func testFormattingKeepsCRLFAndCollapsesExtraBlankLines() throws {
         for ending in ["\r\n", "\n"] {
             let source = ["VStack {", " Text(\"one\")   ", " ", "\t", " Text(\"two\")  ", "}", "", ""].joined(separator: ending)
