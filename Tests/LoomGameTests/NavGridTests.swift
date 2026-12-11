@@ -196,6 +196,19 @@ final class NavGridTests: XCTestCase {
         XCTAssertEqual(g.path(from: [-29, -29], to: [29, 29], radius: 0.3), before)
     }
 
+    func testMovedAndRepeatedShapesMatchFreshGrids() {
+        let a = box(-5, 0, 2, 2), b = circle(0, 0, 1), c = box(5, 0, 2, 2, 45)
+        let g = grid(blocked: [a, b, b, c], open: [a])
+        for shapes in [[c, b, b, a], [c, a, b], [c, a, b, b, a], [c, a], [], [b]] {
+            let cuts = Array(shapes.prefix(1))
+            g.update(blocked: shapes, open: cuts)
+            let fresh = grid(blocked: shapes, open: cuts)
+            XCTAssertEqual(g.clearance, fresh.clearance)
+            XCTAssertEqual(g.blocked, shapes)
+            XCTAssertEqual(g.open, cuts)
+        }
+    }
+
     func testCapsBoundTheWork() throws {
         var maze: [LoomNavShape] = []
         for k in 0..<9 {
