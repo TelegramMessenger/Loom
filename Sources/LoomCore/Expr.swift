@@ -966,19 +966,34 @@ public enum VM {
     }
 
     static func compare(_ a: Value, _ b: Value) -> Int? {
-        if case let (.string(x), .string(y)) = (a, b) {
+        switch (a, b) {
+        case let (.string(x), .string(y)): return x < y ? -1 : (x > y ? 1 : 0)
+        case let (.int(x), .int(y)): return x < y ? -1 : (x > y ? 1 : 0)
+        case let (.int(x), .double(y)): return integerDoubleOrder(x, y)
+        case let (.double(x), .int(y)): return -integerDoubleOrder(y, x)
+        default:
+            guard let x = a.asDouble, let y = b.asDouble else { return nil }
             return x < y ? -1 : (x > y ? 1 : 0)
         }
-        if let x = a.asDouble, let y = b.asDouble {
-            return x < y ? -1 : (x > y ? 1 : 0)
+    }
+
+    @inline(__always)
+    static func integerDoubleOrder(_ integer: Int, _ number: Double) -> Int {
+        let rounded = Double(integer)
+        if rounded < number { return -1 }
+        if rounded > number { return 1 }
+        if rounded == number {
+            guard let exact = Int(exactly: number) else { return -1 }
+            return integer < exact ? -1 : (integer > exact ? 1 : 0)
         }
-        return nil
+        return 0
     }
 
     static func equal(_ a: Value, _ b: Value) -> Bool {
         if a == b { return true }
         switch (a, b) {
-        case (.int, .double), (.double, .int): return a.asDouble == b.asDouble
+        case let (.int(integer), .double(number)), let (.double(number), .int(integer)):
+            return Int(exactly: number) == integer
         default: return false
         }
     }
@@ -988,11 +1003,26 @@ public enum VM {
         switch (a, b) {
         case let (.int(x), .int(y)): if let r = integers(op, x, y) { return r }
         case let (.double(x), .double(y)): if let r = doubles(op, x, y) { return r }
-        case let (.int(x), .double(y)): if let r = doubles(op, Double(x), y) { return r }
-        case let (.double(x), .int(y)): if let r = doubles(op, x, Double(y)) { return r }
+        case let (.int(x), .double(y)):
+            if let r = mixedComparison(op, x, y, integerFirst: true) ?? doubles(op, Double(x), y) { return r }
+        case let (.double(x), .int(y)):
+            if let r = mixedComparison(op, y, x, integerFirst: false) ?? doubles(op, x, Double(y)) { return r }
         default: break
         }
         return mixed(op, a, b)
+    }
+
+    @inline(__always)
+    private static func mixedComparison(_ op: BinaryOp, _ integer: Int, _ number: Double, integerFirst: Bool) -> Value? {
+        switch (op, integerFirst) {
+        case (.eq, _): return .bool(Int(exactly: number) == integer)
+        case (.ne, _): return .bool(Int(exactly: number) != integer)
+        case (.lt, true), (.gt, false): return .bool(integerDoubleOrder(integer, number) < 0)
+        case (.le, true), (.ge, false): return .bool(integerDoubleOrder(integer, number) <= 0)
+        case (.gt, true), (.lt, false): return .bool(integerDoubleOrder(integer, number) > 0)
+        case (.ge, true), (.le, false): return .bool(integerDoubleOrder(integer, number) >= 0)
+        default: return nil
+        }
     }
 
     @inline(__always)
@@ -1027,10 +1057,10 @@ public enum VM {
             return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
         case .eq: return .bool(x == y)
         case .ne: return .bool(x != y)
-        case .lt: return .bool(Double(x) < Double(y))
-        case .le: return .bool(Double(x) <= Double(y))
-        case .gt: return .bool(Double(x) > Double(y))
-        case .ge: return .bool(Double(x) >= Double(y))
+        case .lt: return .bool(x < y)
+        case .le: return .bool(x <= y)
+        case .gt: return .bool(x > y)
+        case .ge: return .bool(x >= y)
         case .and: return .int(x != 0 ? y : x)
         case .or: return .int(x != 0 ? x : y)
         case .coalesce: return .int(x)
