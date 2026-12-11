@@ -1004,11 +1004,15 @@ public final class LoomRuntime {
                 return true
             },
             send: { [weak self] name, values in
-                DispatchQueue.main.async { self?.handle(name, values) }
+                DispatchQueue.main.async {
+                    guard token.live else { return }
+                    self?.handle(name, values)
+                }
             }
         )
         let cancel = subscribe(args, call) { [weak self] value in
             if Thread.isMainThread {
+                guard token.live else { return }
                 self?.deliver(slot, value)
             } else {
                 self?.publishOffMain(slot: slot, value, notifyChange: true, token: token)
@@ -1020,6 +1024,7 @@ public final class LoomRuntime {
                 cancel()
             }
         } else {
+            token.live = false
             cancel()
         }
     }
