@@ -86,6 +86,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var pendingImageRelease: [(layer: ImageLayer, image: CGImage)] = []
     public var passesThroughUnpainted = false
     private var hitTestDepthContainerID: String?
+    private var hitDepthOrder: (depths: [Double], indices: [Int])?
     private var textInteractionOccluderID: String?
     public var aboveNativesInScrolls = false {
         didSet {
@@ -1035,6 +1036,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if let document { LoomVectorRender.carryPreparation(from: retired.document.vectors, to: document.vectors) }
         runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: state, lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler)
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
+        hitDepthOrder = nil
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         retired.replacement = runtime
         forgetWarmRanges()
@@ -2627,13 +2629,26 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     @inline(__always) func hitChildren(_ e: Element) -> [Element] {
         let children = renderer.pagers && e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
-        guard ordersHitsByDepth(e),
-              !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else { return children }
-        return children.enumerated().sorted { lhs, rhs in
-            let left = lhs.element.style.zIndex
-            let right = rhs.element.style.zIndex
-            return left == right ? lhs.offset < rhs.offset : left < right
-        }.map(\.element)
+        return ordersHitsByDepth(e) ? hitChildrenInDepthOrder(children) : children
+    }
+
+    private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] {
+        if let order = hitDepthOrder, order.depths.count == children.count,
+           zip(children, order.depths).allSatisfy({ $0.style.zIndex == $1 }) {
+            return order.indices.map { children[$0] }
+        }
+        guard !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else {
+            hitDepthOrder = nil
+            return children
+        }
+        let depths = children.map { $0.style.zIndex }
+        let indices = depths.indices.sorted { lhs, rhs in
+            let left = depths[lhs]
+            let right = depths[rhs]
+            return left == right ? lhs < rhs : left < right
+        }
+        hitDepthOrder = (depths, indices)
+        return indices.map { children[$0] }
     }
 
     private func walkHit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
