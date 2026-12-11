@@ -36,10 +36,10 @@ public enum ChartLegendLayout {
         frames.reserveCapacity(titles.count)
         var x = sidePadding
         var y: CGFloat = 0
-        let maxX = width - 2 * sidePadding
+        let maxX = width - sidePadding
         for title in titles {
             let itemW = ceil(measureTextWidth(title) + itemTextPadding)
-            if x > sidePadding && x + itemW >= maxX {
+            if x > sidePadding && x + itemW > maxX {
                 x = sidePadding
                 y += itemHeight + itemSpacing
             }

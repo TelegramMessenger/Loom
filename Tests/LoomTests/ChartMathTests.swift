@@ -272,6 +272,17 @@ final class ChartMathTests: XCTestCase {
         XCTAssertNil(ChartMath.hitTestPie(point: CGPoint(x: 200, y: 200), center: center, radius: 80, slices: slices))
     }
 
+    func testLegendUsesBothSideInsetsExactlyOnce() {
+        func layout(_ width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
+            ChartLegendLayout.frames(width: width, titles: ["A", "B"]) { _ in 40 }
+        }
+        let exact = layout(200)
+        XCTAssertEqual(exact.frames[1].maxX, 184)
+        XCTAssertEqual(exact.height, 30)
+        XCTAssertEqual(layout(208).height, 30)
+        XCTAssertEqual(layout(199).height, 68)
+    }
+
     func testLegendLayoutAndSkeletonHeight() {
         let single = ChartLegendLayout.frames(width: 360, titles: ["Only"])
         XCTAssertEqual(single.height, 0)
