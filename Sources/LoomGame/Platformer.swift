@@ -123,7 +123,8 @@ public enum LoomPlatformer {
         s.jumped = false
         s.wall = 0
         let move = input.move.isFinite ? max(-1, min(1, input.move)) : 0
-        if input.jump && !s.jumpHeld { s.buffer = t.jumpBuffer } else { s.buffer = max(0, s.buffer - dt) }
+        let pressed = input.jump && !s.jumpHeld
+        if pressed { s.buffer = t.jumpBuffer } else { s.buffer = max(0, s.buffer - dt) }
         s.jumpHeld = input.jump
         if s.grounded {
             s.coyote = t.coyoteTime
@@ -145,14 +146,14 @@ public enum LoomPlatformer {
         if abs(move) > 0.01 { s.facing = move < 0 ? -1 : 1 }
 
         var vy = s.velocity.y
-        if s.buffer > 0 {
+        if pressed || s.buffer > 0 {
             if s.grounded && input.down && s.groundOneWay {
                 s.drop = t.dropTime
                 s.buffer = 0
                 s.coyote = 0
                 s.grounded = false
-            } else if s.coyote > 0 || (s.airJumps > 0 && !s.grounded) {
-                if s.coyote <= 0 { s.airJumps -= 1 }
+            } else if s.grounded || s.coyote > 0 || s.airJumps > 0 {
+                if !s.grounded && s.coyote <= 0 { s.airJumps -= 1 }
                 vy = -t.jumpSpeed
                 s.grounded = false
                 s.coyote = 0
