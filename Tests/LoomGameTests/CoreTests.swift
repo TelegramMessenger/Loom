@@ -259,6 +259,25 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testGroundJumpDoesNotRequireGracePeriods() {
+        let w = level()
+        for (coyote, buffer): (Float, Float) in [(0, 0), (0, 0.1), (0.1, 0)] {
+            var tuning = LoomPlatformerTuning()
+            tuning.coyoteTime = coyote
+            tuning.jumpBuffer = buffer
+            tuning.airJumps = 1
+            var state = LoomPlatformerState(position: SIMD2(0, 5))
+            simulate(w, &state, { _ in LoomPlatformerInput() }, steps: 120, tuning: tuning)
+            XCTAssertTrue(state.grounded)
+            simulate(w, &state, { _ in LoomPlatformerInput(jump: true) }, steps: 1, tuning: tuning)
+            XCTAssertTrue(state.jumped)
+            XCTAssertLessThan(state.velocity.y, 0)
+            XCTAssertEqual(state.airJumps, 1)
+            simulate(w, &state, { _ in LoomPlatformerInput(jump: true) }, steps: 1, tuning: tuning)
+            XCTAssertFalse(state.jumped)
+        }
+    }
+
     func testPlatformerLandsRunsAndStopsAtWalls() {
         let w = level()
         var s = LoomPlatformerState(position: SIMD2(0, 5))
