@@ -1,6 +1,11 @@
 import AppKit
 import LoomCore
 
+struct LoomAccessibilityGroupContext: Equatable {
+    let voiceOver: Bool
+    let segmentParent: ObjectIdentifier?
+}
+
 struct LoomAccessibilityInfo {
     var role: NSAccessibility.Role
     var label: String
@@ -118,7 +123,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         if view.accessibilityRole(for: element) == .tabGroup { return view.tabGroupChildren(of: element, parent: self) }
         if LoomView.hasAccessibilityChildren(role: element.style.accessibilityRole) {
             if isDetachedVisibleRowProxy { return groupChildren }
-            _ = view.accessibilityChildren()
+            view.refreshAccessibilityGroupsIfNeeded()
             return view.accessibilityElements[ObjectIdentifier(element)] === self ? groupChildren : []
         }
         return view.linkChildren(of: element, parent: self)
@@ -671,8 +676,19 @@ extension LoomView {
         accessibilityChildren(registeringNative: nil)
     }
 
+    private var currentAccessibilityGroupContext: LoomAccessibilityGroupContext {
+        LoomAccessibilityGroupContext(voiceOver: NSWorkspace.shared.isVoiceOverEnabled, segmentParent: segmentAccessibilityParent.map(ObjectIdentifier.init))
+    }
+
+    func refreshAccessibilityGroupsIfNeeded() {
+        if accessibilityRowProxyPolicy != nil || accessibilityGroupContext != currentAccessibilityGroupContext {
+            _ = accessibilityChildren()
+        }
+    }
+
     private func accessibilityChildren(registeringNative registerNative: ((NSView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
+        let groupContext = currentAccessibilityGroupContext
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
         let pagers = runtime.hasPagers
         let proxyPolicy = trust == .app ? accessibilityRowProxyPolicy?() : nil
@@ -688,7 +704,7 @@ extension LoomView {
                 }
                 let proxy = proxyPolicy.flatMap { $0.id == e.style.id && wantsAccessibilityRowProxy(e) ? $0 : nil }
                 if let proxy, !proxy.includes || proxy.model == nil { return }
-                if e.style.accessibilityRole == "sensitive" && !NSWorkspace.shared.isVoiceOverEnabled { return }
+                if e.style.accessibilityRole == "sensitive" && !groupContext.voiceOver { return }
                 if let native = nativeView(for: e) {
                     registerNative?(native, e)
                     out.append(native)
@@ -777,6 +793,7 @@ extension LoomView {
         }
         let out = collect([runtime.root], parent: nil)
         accessibilityElements = live
+        accessibilityGroupContext = groupContext
         return out
     }
 

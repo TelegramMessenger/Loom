@@ -324,6 +324,7 @@ extension LoomView {
     }
 
     func invalidateRenderedText() {
+        accessibilityGroupContext = nil
         guard let state = renderedTextState else { return }
         state.invalidate()
         guard !state.notificationPending, onRenderedTextInvalidated != nil else { return }

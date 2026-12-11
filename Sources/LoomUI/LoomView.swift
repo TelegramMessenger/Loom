@@ -34,6 +34,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             heldScrolls.removeAll()
             loadMoreGeneration = -1
             loadMoreTargets.removeAll()
+            accessibilityGroupContext = nil
             refreshTooltipDocument()
             LoomView.runtimeLock.lock()
             publishedRuntime = runtime
@@ -801,11 +802,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         set {
             var value = newValue
             swap(&value, &storedAccessibilityRowProxyPolicy)
+            accessibilityGroupContext = nil
         }
     }
     weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?
     weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:]
+    var accessibilityGroupContext: LoomAccessibilityGroupContext?
     var dragGesture: LoomDragGesture?
     var reorder: LoomReorder?
     var revealSession: LoomSwipeSession? {
@@ -1573,6 +1576,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             return
         }
         listScrollWindow = nil
+        accessibilityGroupContext = nil
         scheduled = false
         let first = !committed
         let wasUpdating = updating
@@ -1812,6 +1816,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     private func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
+        defer { accessibilityGroupContext = nil }
         var walked = Set<ObjectIdentifier>()
         swap(&walked, &spareWalkedControls)
         swap(&walked, &renderer.walkedControls)
@@ -2157,6 +2162,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             self.nativeChanged(e, value)
         }) else { return nil }
         retire(natives.updateValue(n, forKey: id))
+        accessibilityGroupContext = nil
         if let playback = n as? LoomNativePlaybackControl, renderer.nativePlayback[ObjectIdentifier(playback)] == nil {
             renderer.nativePlayback[ObjectIdentifier(playback)] = NativePlayback(playback)
             renderer.inlineMediaAdded()
@@ -5594,6 +5600,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        accessibilityGroupContext = nil
         noteImageVisibility()
         if window == nil {
             runtime.cancelScheduledActions()
