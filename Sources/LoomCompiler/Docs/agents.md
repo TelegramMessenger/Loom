@@ -24,7 +24,7 @@ You can read, write, test and show Loom screens and components with the Loom too
 | `loom_revert_components {}` | Goes to version 0 of `components`: the library is removed and every screen uses the host prelude again. The history is kept, so `loom_redo {id: "components"}` brings it back. |
 | `loom_demo {source or id, title?}` | Opens the editor with a live preview, so the user can see and try the result. |
 
-`loom_docs` takes a topic (`start`, `state`, `lists`, `testing`, …), a topic and a heading (`"lists sticky"`), a view, modifier or function name (`"Toggle"`, `"reveal"`), or `"search <text>"`.
+`loom_docs` takes a topic (`start`, `state`, `lists`, `testing`, …), a topic and a heading (`"lists sticky"`), a view, modifier or function name (`"Toggle"`, `"reveal"`), or `"search <text>"`. Ranked search builds full matched-term details for the selected results.
 Three topics are generated: `reference` (every view, property, function and component the running engine knows, plus the host's colour tokens, fonts and images), `libraries` (every library function with its kind and access) and `prelude` (the host's components; empty without a host).
 
 ## Workflow
