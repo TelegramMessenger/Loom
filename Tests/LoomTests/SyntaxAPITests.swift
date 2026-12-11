@@ -159,4 +159,18 @@ final class SyntaxAPITests: XCTestCase {
         XCTAssertEqual(LoomSyntax.range(source, line: 2, column: 13), NSRange(location: 22, length: 8))
         XCTAssertEqual(LoomSyntax.range(source, line: 2, column: 99), NSRange(location: 31, length: 1))
     }
+
+    func testDiagnosticsSelectCompleteIdentifiersAndUnexpectedGraphemes() throws {
+        let values = ["missing_total", "_total", "@total", "cafe\u{301}_3", "🤔", "👩🏽‍💻", "value123"]
+        for value in values {
+            let source = "VStack {\r\n  Text(\"é👩🏽‍💻\"); Text(\(value))\r\n}"
+            let diagnostic = try XCTUnwrap(LoomSyntax.diagnose(source, prelude: nil))
+            XCTAssertEqual(diagnostic.line, 2)
+            let expected = (source as NSString).range(of: value, options: .backwards)
+            XCTAssertEqual(diagnostic.range, expected, value)
+            XCTAssertEqual(LoomSyntax.diagnosticRanges(source, locations: [(1, 1), (diagnostic.line, diagnostic.column)]), [
+                NSRange(location: 0, length: 6), expected,
+            ], value)
+        }
+    }
 }

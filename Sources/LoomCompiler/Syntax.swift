@@ -103,7 +103,7 @@ struct Lexer {
         }
     }
 
-    private static func isIdentifierPart(_ character: Character) -> Bool {
+    static func isIdentifierPart(_ character: Character) -> Bool {
         guard let byte = character.asciiValue else { return character.isLetter || character.isNumber }
         switch byte {
         case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "@")...UInt8(ascii: "Z"), UInt8(ascii: "_"), UInt8(ascii: "a")...UInt8(ascii: "z"): return true

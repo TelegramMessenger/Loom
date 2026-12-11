@@ -141,7 +141,7 @@ These calls drive the editor the same way the tests and the shot tool do; automa
 
 ## Rules and pitfalls
 
-- Compiler diagnostic lines and columns identify the same token in LF and CRLF documents. The editor converts them to UTF-16 ranges for AppKit.
+- Compiler diagnostic lines and columns identify the same token in LF and CRLF documents. The editor converts them to UTF-16 ranges for AppKit, underlining the full identifier or grapheme at the diagnostic location.
 
 - The preview compiles at the configuration's `trust` (`.user` by default). Preview a plugin at `.user` and a widget at `.untrusted`, or calls that the host will reject work in the editor.
 - The installed in-process compiler can reuse parsed syntax for an app-trusted file import when the source bytes match. Each compilation still resolves and validates imports, checks the module limits and links a fresh graph. The cache is bounded by entry count and retained source bytes.
