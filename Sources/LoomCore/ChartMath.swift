@@ -582,14 +582,12 @@ public enum ChartMath {
             ticks.reserveCapacity(scale.count)
             for index in 0..<scale.count {
                 let value = scale.start + Double(index) * scale.step
-                let (scaledValue, suffix) = verticalTickComponents(value, currency: currency)
-                let amount = formatter.string(from: NSNumber(value: scaledValue)) ?? ""
                 let label: String
                 if let rate {
-                    let converted = (formatter.number(from: amount + suffix)?.doubleValue ?? 0) * rate
-                    label = formatUsdAmount(converted)
+                    label = formatUsdAmount((isTON ? value / 1_000_000_000 : value) * rate)
                 } else {
-                    label = amount + suffix
+                    let (scaledValue, suffix) = verticalTickComponents(value, currency: currency)
+                    label = (formatter.string(from: NSNumber(value: scaledValue)) ?? "") + suffix
                 }
                 ticks.append(ChartYTick(value: value, normalizedY: (value - displayedRange.lowerBound) / visibleSpan, label: label))
             }
