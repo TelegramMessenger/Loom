@@ -153,4 +153,10 @@ final class LoomCompositionClock {
         try! properties.stopAnimation("t")
         try! properties.insertScalar("t", Float(media - origin))
     }
+
+    func letGo() {
+        guard held != nil else { return }
+        held = nil
+        anchor()
+    }
 }

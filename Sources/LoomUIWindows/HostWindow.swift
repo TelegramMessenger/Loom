@@ -68,6 +68,7 @@ open class LoomHostWindow: LoomWindow {
 
     private func begin() throws {
         try native.content.children.insertAtTop(host.visual)
+        withoutActions { root.contentsScale = backingScaleFactor }
         isVisible = false
         textInput = input
         makePopup = { [weak self] in
@@ -259,6 +260,7 @@ open class LoomHostWindow: LoomWindow {
         case .resized: resized()
         case .scaled:
             backingScaleFactor = CGFloat(native.scale)
+            withoutActions { root.contentsScale = backingScaleFactor }
             moved()
             LoomTransaction.flush()
         case .moved: moved()

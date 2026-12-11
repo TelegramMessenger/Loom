@@ -108,6 +108,7 @@ final class LoomVisualAnimations {
         var shadowOffset: [LoomAnimatedChannel]
         var shadowModel: LoomColorValue?
         var shadowColor: [LoomAnimatedChannel]?
+        var blur: LoomAnimatedChannel
         var shape: ShapeChannels?
         var gradient: GradientChannels?
 
@@ -128,6 +129,7 @@ final class LoomVisualAnimations {
             shadowRadius.settle(scratch)
             for index in shadowOffset.indices { shadowOffset[index].settle(scratch) }
             if shadowColor != nil { for index in shadowColor!.indices { shadowColor![index].settle(scratch) } }
+            blur.settle(scratch)
             shape?.settle(scratch)
             gradient?.settle(scratch)
         }
@@ -174,6 +176,7 @@ final class LoomVisualAnimations {
             shadowOffset: [layer.shadowOffset.width, layer.shadowOffset.height].map { LoomAnimatedChannel(Double($0)) },
             shadowModel: layer.shadowColor.flatMap(LoomPresented.color),
             shadowColor: layer.shadowColor.flatMap(LoomPresented.color).map { [$0.red, $0.green, $0.blue, $0.alpha].map(LoomAnimatedChannel.init) },
+            blur: LoomAnimatedChannel(Double(layer.blurRadius ?? 0)),
             shape: (layer as? LoomCoreShapeLayer).map(ShapeChannels.init),
             gradient: GradientChannels(layer, backing.gradeModel)
         )
@@ -303,6 +306,17 @@ final class LoomVisualAnimations {
                 let m = shade.margins
                 let (dx, dy) = (LoomClockTime.number(Double(m.left + m.right)), LoomClockTime.number(Double(m.top + m.bottom)))
                 wanted.append(("s.SourceSize", shade.surface, "SourceSize", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }))
+            }
+        }
+        if let veil = backing.veil {
+            if channels.blur.animated, veil.kind.blurs, let brush = veil.brush {
+                let (k, limit) = (LoomClockTime.number(Double(veil.scale)), LoomClockTime.number(Double(LoomVeil.blurLimit)))
+                wanted.append(("v.Blur", brush, "Blur.BlurAmount", scratch.fit([(channels.blur.text, .scalar)]) { "(Clamp(\($0[0]), 0, \(limit)) * \(k))" }))
+            }
+            if resized, let surface = veil.surface {
+                let m = veil.spill
+                let (dx, dy) = (LoomClockTime.number(Double(m.left + m.right)), LoomClockTime.number(Double(m.top + m.bottom)))
+                wanted.append(("v.SourceSize", surface, "SourceSize", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }))
             }
         }
         if let shape = channels.shape, let drawn = backing.drawn {
@@ -493,6 +507,8 @@ final class LoomVisualAnimations {
             for index in 0..<4 { channels.shadowColor![index].apply(driver, leaf, index, values) }
         case "cornerRadius":
             scalar(property, time, &channels.radius, component: false)
+        case LoomCoreLayer.blurPath:
+            scalar(property, time, &channels.blur, component: false)
         case "borderWidth":
             scalar(property, time, &channels.border, component: false)
         case "borderColor":

@@ -26,6 +26,7 @@ public final class LoomCompositionThread {
         frames = LoomFrameClock(clock: clock)
         links = LoomWindowFrames(clock: clock)
         LoomCoreImage.encodePNG = { [weak self] image in self.flatMap { try? $0.png(of: image) } }
+        LoomTransaction.didCommit = { LoomVisualBacking.settle() }
         if Thread.isMainThread { LoomTransaction.schedule = { DispatchQueue.main.async(execute: $0) } }
     }
 
@@ -59,5 +60,6 @@ public final class LoomCompositionThread {
         for host in hosts {
             if let root = host.root { LoomVisualBacking.redraw(root) }
         }
+        LoomVisualBacking.settle()
     }
 }

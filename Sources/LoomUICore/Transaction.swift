@@ -47,6 +47,7 @@ public final class LoomTransaction {
 
     package static var schedule: (@escaping () -> Void) -> Void = { _ in }
     package static var willCommit: (() -> Void)?
+    package static var didCommit: (() -> Void)?
     package static var commits: Int { main.commits }
     package static var now: () -> Double = { LoomCACurrentMediaTime() }
 
@@ -193,6 +194,7 @@ public final class LoomTransaction {
         for participant in participants {
             participant.transactionDidCommit(at: time)
         }
+        if stack === main { didCommit?() }
     }
 
     private static func scheduleImplicitCommit(_ stack: Stack) {

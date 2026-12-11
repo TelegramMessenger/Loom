@@ -42,9 +42,6 @@ enum LoomBlur {
 
     static func install(_ l: LoomLayer, radius: CGFloat) {
         l.filters = [filter(radius)]
-        #if os(Windows)
-        l.setValue(NSNumber(value: Double(radius)), forKeyPath: keyPath)
-        #endif
         l.hasFilters = true
     }
 

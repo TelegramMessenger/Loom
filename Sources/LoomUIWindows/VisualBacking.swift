@@ -48,8 +48,15 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var outlineObjects = 0
     private var body: SpriteVisual?
     private(set) var shade: LoomShade?
-    private weak var shadedLayer: LoomCoreLayer?
+    private var stage: SpriteVisual?
+    private(set) var veil: LoomVeil?
+    private var mask: LoomVisualBacking?
+    private weak var masked: LoomVisualBacking?
+    private weak var layer: LoomCoreLayer?
+    private var unsettled = false
     private static var shadedCount = 0
+    private static var veiled: [Weak] = []
+    private static var settling: [LoomVisualBacking] = []
     private var shown: LoomLayerGeometry?
     private(set) var background: CompositionColorBrush?
     private var animations: LoomVisualAnimations?
@@ -83,7 +90,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .gradient, .backdrop, .animations]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .gradient, .backdrop, .mask, .filters, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -92,11 +99,14 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     deinit {
         for backing in placed { try? container?.children.remove(backing.visual) }
+        veil?.hold(nil)
+        if shade != nil { Self.shadedCount -= 1 }
     }
 
     static func bind(_ layer: LoomCoreLayer, on thread: LoomCompositionThread) -> LoomVisualBacking {
         if let backing = layer.backing as? LoomVisualBacking { return backing }
         let backing = LoomVisualBacking(thread: thread)
+        backing.layer = layer
         layer.bind(backing)
         backing.apply(layer, everything)
         return backing
@@ -108,6 +118,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         backing.wheelStops = []
         backing.apply(layer, [.contents, .gradient])
         for sublayer in layer.sublayers ?? [] { redraw(sublayer) }
+        if let mask = layer.mask { redraw(mask) }
     }
 
     func layerDidCommit(_ layer: LoomCoreLayer, changes: LoomLayerChanges) {
@@ -127,17 +138,23 @@ final class LoomVisualBacking: LoomLayerBacking {
         let frosted = changes.contains(.backdrop) && frost(layer.backdropFilter)
         if frosted || changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer, force: frosted) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
-        if Self.shadedCount > 0, changes.contains(.geometry) || changes.contains(.sublayers) || changes.contains(.masksToBounds) {
+        if veil != nil || changes.contains(.mask) && layer.mask != nil || changes.contains(.filters) && layer.filters != nil { unsettle() }
+        let spills = !changes.isDisjoint(with: [.geometry, .sublayers, .masksToBounds])
+        if !Self.veiled.isEmpty || spills && Self.shadedCount > 0 {
             var backing: LoomVisualBacking? = self
             while let current = backing {
-                if let shaded = current.shadedLayer { current.shade?.measure(shaded) }
-                backing = current.owner
+                if current.veil != nil || current.mask != nil || current.shade != nil { current.unsettle() }
+                backing = current.owner ?? current.masked
             }
+        }
+        if layer.isHostRoot, changes.contains(.look) {
+            for entry in Self.veiled { entry.backing?.unsettle() }
         }
         animate(layer, changes)
         if changes.contains(.timing) || changes.contains(.animations) && !layer.committedAnimations.isEmpty { thread.frames.needsAdvance() }
         if changes.contains(.timing) {
             for sublayer in layer.sublayers ?? [] { (sublayer.backing as? LoomVisualBacking)?.retime(sublayer) }
+            if let mask = layer.mask { (mask.backing as? LoomVisualBacking)?.retime(mask) }
         }
     }
 
@@ -153,6 +170,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func retime(_ layer: LoomCoreLayer) {
         animate(layer, .timing)
         for sublayer in layer.sublayers ?? [] { (sublayer.backing as? LoomVisualBacking)?.retime(sublayer) }
+        if let mask = layer.mask { (mask.backing as? LoomVisualBacking)?.retime(mask) }
     }
 
     private func place(_ layer: LoomCoreLayer) {
@@ -183,7 +201,9 @@ final class LoomVisualBacking: LoomLayerBacking {
         }
     }
 
-    private var content: SpriteVisual { body ?? visual }
+    private var base: SpriteVisual { stage ?? visual }
+
+    private var content: SpriteVisual { body ?? base }
 
     private func paint(_ color: LoomCGColor?) {
         let host = tint ?? fill ?? content
@@ -212,7 +232,7 @@ final class LoomVisualBacking: LoomLayerBacking {
                 backdrop = brush
                 outlineObjects += 1
             }
-            try! backdrop!.properties.insertScalar("Blur.BlurAmount", Float(min(max(filter.radius, 0), Self.blurLimit)))
+            try! backdrop!.properties.insertScalar("Blur.BlurAmount", Float(min(max(filter.radius, 0), LoomVeil.blurLimit)))
         } else {
             backdrop = nil
         }
@@ -220,13 +240,12 @@ final class LoomVisualBacking: LoomLayerBacking {
         return true
     }
 
-    private static let blurLimit: CGFloat = 250
-
     var maskedCorners: LoomCACornerMask { outlined?.corners ?? [] }
 
     func reshape(_ layer: LoomCoreLayer) {
         outline(layer, force: true)
         shadow(layer)
+        veil?.refresh(layer)
         if let shape = layer as? LoomCoreShapeLayer { draw(shape) }
         if let gradient = layer as? LoomCoreGradientLayer { grade(gradient) }
     }
@@ -314,21 +333,13 @@ final class LoomVisualBacking: LoomLayerBacking {
         let compositor = thread.compositor
         let created = try! compositor.createSpriteVisual()!
         created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
-        created.brush = visual.brush
-        created.clip = visual.clip
-        visual.brush = nil
-        visual.clip = nil
-        for child in [fill, grade, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
-            try! visual.children.remove(child)
-            try! created.children.insertAtTop(child)
-        }
+        Self.move(parts, from: base, to: created)
         let made = LoomShade(compositor, content: created)
         _ = made.trace(layer.shadowPath, thread)
-        try! visual.children.insertAtTop(made.sprite)
-        try! visual.children.insertAtTop(created)
+        try! base.children.insertAtTop(made.sprite)
+        try! base.children.insertAtTop(created)
         body = created
         shade = made
-        shadedLayer = layer
         Self.shadedCount += 1
         outlineObjects += 1
         made.measure(layer)
@@ -336,21 +347,123 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     private func unshade() {
         guard let body, let shade else { return }
-        try! visual.children.remove(shade.sprite)
-        try! visual.children.remove(body)
-        visual.brush = body.brush
-        visual.clip = body.clip
-        body.brush = nil
-        body.clip = nil
-        for child in [fill, grade, picture, drawn?.visual, container, edge].compactMap({ $0 as Visual? }) {
-            try! body.children.remove(child)
-            try! visual.children.insertAtTop(child)
-        }
+        try! base.children.remove(shade.sprite)
+        try! base.children.remove(body)
+        Self.move(parts, from: body, to: base)
         self.body = nil
         self.shade = nil
-        shadedLayer = nil
         Self.shadedCount -= 1
         outlineObjects += 1
+    }
+
+    private var parts: [Visual] { [fill, grade, picture, drawn?.visual, container, edge].compactMap { $0 } }
+
+    private static func move(_ children: [Visual], from old: SpriteVisual, to new: SpriteVisual) {
+        new.brush = old.brush
+        new.clip = old.clip
+        old.brush = nil
+        old.clip = nil
+        for child in children {
+            try! old.children.remove(child)
+            try! new.children.insertAtTop(child)
+        }
+    }
+
+    private struct Weak {
+        weak var backing: LoomVisualBacking?
+    }
+
+    private func unsettle() {
+        guard !unsettled else { return }
+        unsettled = true
+        Self.settling.append(self)
+    }
+
+    static func settle() {
+        while !settling.isEmpty {
+            let backings = settling
+            settling = []
+            for backing in backings {
+                backing.unsettled = false
+                guard let layer = backing.layer else { continue }
+                backing.cover(layer)
+                backing.shade?.measure(layer)
+            }
+        }
+    }
+
+    private func cover(_ layer: LoomCoreLayer) {
+        let masking = layer.mask
+        wear(masking)
+        guard masking != nil || layer.blurRadius != nil else {
+            uncover()
+            if animations != nil { animate(layer, .animations) }
+            return
+        }
+        let shape = masking.flatMap(LoomVeil.clipping)
+        let kind = LoomVeil.Kind(blurs: layer.blurRadius != nil, masks: masking != nil && shape == nil)
+        if veil?.kind != kind { uncover(for: kind) }
+        let veil = veil!
+        veil.hold(mask?.visual)
+        let changed = veil.measure(layer, scale: Self.scale(of: layer))
+        veil.shape(shape, under: layer)
+        if changed, animations != nil {
+            outlineObjects += 1
+            animate(layer, .animations)
+        }
+    }
+
+    private func wear(_ layer: LoomCoreLayer?) {
+        let next = layer.map { Self.bind($0, on: thread) }
+        guard next !== mask else { return }
+        veil?.hold(nil)
+        mask?.masked = nil
+        mask = next
+        guard let next else { return }
+        next.owner?.release(next)
+        next.masked?.takeOff()
+        next.masked = self
+    }
+
+    private func takeOff() {
+        veil?.hold(nil)
+        mask?.masked = nil
+        mask = nil
+    }
+
+    private func uncover(for kind: LoomVeil.Kind? = nil) {
+        let standing = stage
+        if let veil, let standing {
+            veil.hold(nil)
+            try! veil.wrapper.children.remove(standing)
+            try! visual.children.remove(veil.wrapper)
+        }
+        let children: [Visual] = shade.map { [$0.sprite, body!] } ?? parts
+        if let kind {
+            if standing == nil {
+                let created = try! thread.compositor.createSpriteVisual()!
+                Self.move(children, from: visual, to: created)
+                stage = created
+                Self.veiled.removeAll { $0.backing == nil }
+                Self.veiled.append(Weak(backing: self))
+            }
+            let made = LoomVeil(thread, kind, stage: stage!)
+            try! visual.children.insertAtTop(made.wrapper)
+            veil = made
+        } else {
+            guard let standing else { return }
+            Self.move(children, from: standing, to: visual)
+            stage = nil
+            veil = nil
+            Self.veiled.removeAll { $0.backing == nil || $0.backing === self }
+        }
+        outlineObjects += 1
+    }
+
+    private static func scale(of layer: LoomCoreLayer) -> CGFloat {
+        var top = layer
+        while let next = top.superlayer ?? (top.backing as? LoomVisualBacking)?.masked?.layer { top = next }
+        return top.isHostRoot && top.contentsScale > 0 ? top.contentsScale : 1
     }
 
     private func show(_ layer: LoomCoreLayer) {
@@ -898,6 +1011,7 @@ final class LoomVisualBacking: LoomLayerBacking {
             if let previous = backing.owner {
                 previous.release(backing)
             }
+            backing.masked?.takeOff()
             if index == 0 {
                 try! children.insertAtBottom(backing.visual)
             } else {
@@ -1022,7 +1136,7 @@ final class LoomShade {
     let sprite: SpriteVisual
     let shadow: DropShadow
     let surface: CompositionVisualSurface
-    private(set) var margins = (left: CGFloat(0), top: CGFloat(0), right: CGFloat(0), bottom: CGFloat(0))
+    private(set) var margins = LoomSpill()
     private let content: Visual
     private var path: LoomPath?
     private var outline: (holder: ContainerVisual, visual: ShapeVisual, shape: CompositionSpriteShape)?
@@ -1074,35 +1188,13 @@ final class LoomShade {
     func measure(_ layer: LoomCoreLayer) {
         let geometry = layer.layerGeometry
         let origin = geometry.bounds.origin
-        var minX = origin.x, minY = origin.y, maxX = geometry.bounds.maxX, maxY = geometry.bounds.maxY
+        var extent = LoomSpill.Edges(geometry.bounds)
         if let path, !path.isEmpty {
             let box = path.boundingBoxOfPath
-            minX = min(minX, box.minX)
-            minY = min(minY, box.minY)
-            maxX = max(maxX, box.maxX)
-            maxY = max(maxY, box.maxY)
+            extent.add(CGPoint(x: box.minX, y: box.minY))
+            extent.add(CGPoint(x: box.maxX, y: box.maxY))
         }
-        func reach(_ layer: LoomCoreLayer, _ m: LoomTransform3D) {
-            guard !layer.masksToBounds else { return }
-            for sublayer in layer.sublayers ?? [] {
-                let inner = sublayer.layerGeometry.matrix(under: layer.layerGeometry).concatenating(m)
-                let b = sublayer.layerGeometry.bounds
-                for corner in [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)] {
-                    let p = LoomLayerGeometry.convert(corner, by: inner)
-                    guard p.x.isFinite, p.y.isFinite else { continue }
-                    minX = min(minX, p.x)
-                    minY = min(minY, p.y)
-                    maxX = max(maxX, p.x)
-                    maxY = max(maxY, p.y)
-                }
-                reach(sublayer, inner)
-            }
-        }
-        if path == nil { reach(layer, .identity) }
-        let next = (
-            left: (origin.x - minX).rounded(.up), top: (origin.y - minY).rounded(.up),
-            right: (maxX - geometry.bounds.maxX).rounded(.up), bottom: (maxY - geometry.bounds.maxY).rounded(.up)
-        )
+        let next = LoomSpill(path == nil ? LoomSpill.extent(of: layer, drawn: false) : extent.rect, around: geometry.bounds)
         let size = geometry.bounds.size
         if next != margins {
             margins = next

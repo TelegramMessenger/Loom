@@ -24,6 +24,7 @@ class PixelTestCase: XCTestCase {
 
     override func tearDown() {
         drain()
+        Self.thread.clock.letGo()
         LoomTransaction.schedule = savedSchedule!
         super.tearDown()
     }

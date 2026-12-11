@@ -10,6 +10,7 @@ public final class LoomVisualHost {
         root.isGeometryFlipped = true
         root.isHostRoot = true
         visual = LoomVisualBacking.bind(root, on: thread).visual
+        LoomVisualBacking.settle()
         thread.hosts(root)
     }
 }

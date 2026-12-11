@@ -402,7 +402,20 @@ open class LoomCoreLayer {
     }
 
     open var needsDisplayOnBoundsChange = false
-    open var filters: [Any]?
+    open var filters: [Any]? {
+        didSet {
+            values[Self.blurPath] = filters?.first as? NSNumber
+            record(.filters)
+        }
+    }
+
+    package static let blurPath = "filters.gaussianBlur.inputRadius"
+
+    package var blurRadius: CGFloat? {
+        guard filters?.isEmpty == false, let radius = values[Self.blurPath] as? NSNumber else { return nil }
+        return CGFloat(radius.doubleValue)
+    }
+
     open var backgroundFilters: [Any]? {
         get { storedBackgroundFilters }
         set {
@@ -1039,7 +1052,9 @@ open class LoomCoreLayer {
         case "sublayerTransform": if let matrix = LoomPresented.matrix(value) { sublayerTransform = matrix }
         case "backgroundColor": backgroundColor = value as? LoomCGColor
         case "borderColor": borderColor = value as? LoomCGColor
-        default: values[keyPath] = value
+        default:
+            values[keyPath] = value
+            if keyPath == Self.blurPath { record(.filters) }
         }
     }
 
