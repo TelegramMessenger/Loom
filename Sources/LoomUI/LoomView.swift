@@ -744,8 +744,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     private func makeControl(_ e: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl? {
-        #if !os(Windows)
         if e.kind == .searchField { return makeNative?(e, changed) ?? LoomSearchFieldControl(e, theme: appliedTheme, changed: changed) }
+        #if !os(Windows)
         if e.kind == .tokenField { return makeNative?(e, changed) ?? LoomTokenFieldControl(e, theme: appliedTheme, changed: changed) }
         if e.kind == .colorPicker { return LoomColorPickerControl(e, changed: changed) }
         #endif
@@ -2038,14 +2038,12 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
             }
             attachSecretField(e, n)
         }
-        #if !os(Windows)
         if let search = n as? LoomSearchFieldControl {
             search.onFocus = { [weak self, weak e] focused, responder, animated in
                 guard let self = self, let e = e, let a = e.style.onFocus else { return }
                 self.flushingNow { self.runtime.perform(action: a, on: e, arguments: [.bool(focused), .bool(responder), .bool(animated)]) }
             }
         }
-        #endif
         let parent = container ?? self
         if n.view.superview !== parent {
             if let document = parent as? LoomMediaScrollContainer.Document {

@@ -49,15 +49,6 @@ protocol LoomKeyFieldView: LoomPlatformView {
 }
 
 extension LoomKeyFieldView {
-    var page: LoomView? {
-        var view = superview
-        while let current = view {
-            if let page = current as? LoomView { return page }
-            view = current.superview
-        }
-        return nil
-    }
-
     var isActive: Bool { window?.firstResponder === self && window?.isKeyWindow == true }
 
     var groupNodes: [any LoomAccessible] { window == nil ? [] : [accessibleGroup] }
@@ -90,8 +81,8 @@ extension LoomKeyFieldView {
     }
 
     func revealOnPage() -> Bool {
-        guard let page, let element = page.element(of: self) else { return false }
-        page.reveal(element, allScrollAncestors: true)
+        guard let hostPage, let element = hostPage.element(of: self) else { return false }
+        hostPage.reveal(element, allScrollAncestors: true)
         return true
     }
 
@@ -152,20 +143,20 @@ extension LoomCodeFieldView: LoomKeyFieldView {
     func startEditing() {
         isFocused = true
         if focusedCell == nil { focusedCell = firstEmpty ?? max(0, digits.count - 1) }
-        page?.keyFieldFocusChanged(self, editing: true)
+        hostPage?.keyFieldFocusChanged(self, editing: true)
         restyle()
     }
 
     func stopEditing() {
         isFocused = false
         focusedCell = nil
-        page?.keyFieldFocusChanged(self, editing: false)
+        hostPage?.keyFieldFocusChanged(self, editing: false)
         restyle()
     }
 
     func take(_ event: LoomInputEvent) -> Bool {
         if event.keyCode == Key.escape {
-            window?.makeFirstResponder(page)
+            window?.makeFirstResponder(hostPage)
             return false
         }
         guard !locked else { return event.activates }
@@ -266,7 +257,7 @@ extension LoomTimePickerView: LoomKeyFieldView {
         isFocused = true
         if focusedField == nil { focusedField = 0 }
         first = true
-        page?.keyFieldFocusChanged(self, editing: true)
+        hostPage?.keyFieldFocusChanged(self, editing: true)
         redraw()
     }
 
@@ -274,13 +265,13 @@ extension LoomTimePickerView: LoomKeyFieldView {
         isFocused = false
         focusedField = nil
         first = false
-        page?.keyFieldFocusChanged(self, editing: false)
+        hostPage?.keyFieldFocusChanged(self, editing: false)
         redraw()
     }
 
     func take(_ event: LoomInputEvent) -> Bool {
         if event.keyCode == Key.escape {
-            window?.makeFirstResponder(page)
+            window?.makeFirstResponder(hostPage)
             return false
         }
         guard event.isPlain else { return false }

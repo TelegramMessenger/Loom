@@ -196,7 +196,7 @@ final class TextInputTests: PixelTestCase {
 
 private extension LoomFieldView {
     func snapshot() throws -> [CGPoint]? {
-        guard let view = owner, let image = view.snapshotImage(scale: 1, drawsNativeControls: true), let drawing = image.drawing else { return nil }
+        guard let view = hostPage, let image = view.snapshotImage(scale: 1, drawsNativeControls: true), let drawing = image.drawing else { return nil }
         let bytes = try LoomDrawingReplay.pixels(drawing, PixelTestCase.thread)
         let origin = convert(CGPoint.zero, to: view)
         return stride(from: 0, to: bytes.count, by: 4).compactMap { at in

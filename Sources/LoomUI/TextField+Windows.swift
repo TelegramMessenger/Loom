@@ -5,6 +5,26 @@ import LoomCore
 import LoomGeometry
 import LoomUICore
 
+protocol LoomFieldOwner: AnyObject {
+    func fieldFocusChanged(_ field: LoomFieldView)
+    func fieldChanged(_ field: LoomFieldView)
+    func fieldSubmitted(_ field: LoomFieldView, _ event: LoomInputEvent)
+    func field(_ field: LoomFieldView, takes name: String, _ event: LoomInputEvent) -> Bool
+    func fieldPastes(_ text: String) -> Bool
+    func accessibilityTextChanged(_ field: LoomFieldView, _ change: LoomAccessibleTextChange)
+}
+
+extension LoomPlatformView {
+    var hostPage: LoomView? {
+        var view = superview
+        while let current = view {
+            if let page = current as? LoomView { return page }
+            view = current.superview
+        }
+        return nil
+    }
+}
+
 final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private enum Key {
         static let left: UInt16 = 0x7B
@@ -30,7 +50,8 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     private static let caretWidth: CGFloat = 1
     private static let blinkingTime: TimeInterval = 5
 
-    weak var owner: LoomView?
+    weak var owner: (any LoomFieldOwner)?
+    var refusesBlankStart = false
     var slot = CGRect.null
     private(set) var editor = LoomTextEditor()
     private(set) var isEditing = false
@@ -74,6 +95,11 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
             textChanged()
             announceText()
         }
+    }
+
+    var string: String {
+        get { stringValue }
+        set { stringValue = newValue }
     }
 
     var placeholderAttributedString: NSAttributedString? { didSet { needsDisplay = true } }
@@ -602,6 +628,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
     }
 
     func insert(_ text: String) {
+        if refusesBlankStart, editor.text.isEmpty, text.allSatisfy(\.isWhitespace) { return }
         if editor.insert(text) { edited() }
     }
 
@@ -631,19 +658,27 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 
     private func paste() {
         let text = LoomClipboard.text
-        guard !text.isEmpty, owner?.paste(text) != true else { return }
+        guard !text.isEmpty, owner?.fieldPastes(text) != true else { return }
         insert(text)
     }
 }
 
-extension LoomView {
+extension LoomView: LoomFieldOwner {
     func element(of field: LoomFieldView) -> Element? {
-        fields.first { $0.value === field }.flatMap { renderer.controls[$0.key] }
+        let id = fields.first { $0.value === field }?.key ?? natives.first { field.isDescendant(of: $0.value.view) }?.key
+        return id.flatMap { renderer.controls[$0] }
+    }
+
+    func editor(for e: Element) -> LoomFieldView? {
+        textField(for: e) ?? (nativeControl(for: e) as? LoomSearchFieldControl)?.search.input
     }
 
     func textField(at p: CGPoint) -> LoomFieldView? {
-        fields.values.first { field in field.superview.map { field.hitTest(convert(p, to: $0)) != nil } == true }
+        func hits(_ field: LoomFieldView) -> Bool { field.superview.map { field.hitTest(convert(p, to: $0)) != nil } == true }
+        return fields.values.first(where: hits) ?? natives.values.lazy.compactMap { ($0 as? LoomSearchFieldControl)?.search.input }.first(where: hits)
     }
+
+    func fieldPastes(_ text: String) -> Bool { paste(text) }
 
     func fieldFocusChanged(_ field: LoomFieldView) {
         guard let e = element(of: field) else { return }

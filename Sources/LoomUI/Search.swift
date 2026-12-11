@@ -1,4 +1,4 @@
-#if !os(Windows)
+import Foundation
 import LoomPlatform
 import LoomGeometry
 
@@ -63,8 +63,7 @@ extension LoomSearchView {
         clear.contentsScale = scale
         let imageScale = max(1, style.imageScale)
         clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
-        input?.textColor = style.textColor
-        input?.insertionPointColor = style.textColor
+        styleInput()
         spinnerKey = nil
         updateLoading()
         layoutParts(animated: false)
@@ -86,7 +85,7 @@ extension LoomSearchView {
             spinnerKey = nil
             return
         }
-        let color = style.textColor.usingColorSpace(.sRGB)?.cgColor ?? style.textColor.cgColor
+        let color = spinnerColor
         let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: spinnerSize.width, height: spinnerSize.height, scale: scale)
         if key == spinnerKey, spinner.animation(forKey: "spin") != nil { return }
         spinnerKey = key
@@ -114,13 +113,17 @@ extension LoomSearchView {
         onSnapshot?(next)
     }
 
-    static func placeholderImage(_ string: String, font: LoomFont, color: LoomColor, scale: CGFloat) -> (image: LoomCGImage?, size: CGSize) {
-        let attr = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
-        let line = CTLineCreateWithAttributedString(attr)
+    static func baseline(_ font: LoomFont) -> CGFloat {
         let lineHeight = LoomTextFont(font).lineHeight
         let spacing = floor(lineHeight * 0.12)
-        let originY = floor(lineHeight - spacing * 2)
-        let width = ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
+        return floor(lineHeight - spacing * 2)
+    }
+
+    static func placeholderImage(_ string: String, font: LoomFont, color: LoomColor, scale: CGFloat) -> (image: LoomCGImage?, size: CGSize) {
+        let line = LoomTextLine(string, style: LoomTextStyle(font: font, ink: .color(color.cgColor)))
+        let lineHeight = LoomTextFont(font).lineHeight
+        let originY = baseline(font)
+        let width = ceil(line.trimmedWidth)
         let text = CGSize(width: width, height: ceil(lineHeight))
         let size = CGSize(width: text.width + 4, height: text.height)
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
@@ -137,7 +140,7 @@ extension LoomSearchView {
         let x = ((size.width - text.width) / 2).rounded()
         let y = ((size.height - text.height) / 2).rounded()
         ctx.textPosition = CGPoint(x: x, y: y + originY)
-        CTLineDraw(line, ctx)
+        line.draw(in: ctx)
         return (ctx.makeImage(), size)
     }
 
@@ -235,7 +238,35 @@ extension LoomSearchView {
     public func setString(_ string: String) {
         if string.isEmpty, input == nil { return }
         makeInput().string = string
-        textDidChange(Notification(name: NSText.didChangeNotification))
+        queryChanged()
+    }
+
+    func queryChanged() {
+        guard let input else { return }
+        let trimmed = input.string.trimmingCharacters(in: CharacterSet(charactersIn: "\n\r"))
+        if trimmed != input.string {
+            setString(trimmed)
+            return
+        }
+        onText?(trimmed.trimmingCharacters(in: .whitespacesAndNewlines))
+        report()
+        let hidden = !input.string.isEmpty
+        if placeholder.isHidden != hidden { placeholder.isHidden = hidden }
+        if state == .none {
+            showUnfocusedText()
+        } else {
+            layoutInput()
+        }
+    }
+
+    var showsText: Bool { state == .focus || !isEmpty }
+
+    private func showUnfocusedText() {
+        let shown = !isEmpty
+        if scroll?.isHidden != !shown { scroll?.isHidden = !shown }
+        clear.opacity = shown ? 1 : 0
+        updateLoading()
+        layoutParts(animated: false)
     }
 
     public func cancel(_ animated: Bool) {
@@ -254,4 +285,3 @@ extension LoomSearchView {
         if state == .focus { cancelSearch() } else { change(state: .focus, animated: animated) }
     }
 }
-#endif

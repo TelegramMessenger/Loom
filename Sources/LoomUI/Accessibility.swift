@@ -486,6 +486,13 @@ extension LoomView {
         }
     }
 
+    private func accessibilityView(for e: Element) -> LoomPlatformView? {
+        #if os(Windows)
+        if nativeControl(for: e) is LoomSearchFieldControl { return nil }
+        #endif
+        return nativeView(for: e)
+    }
+
     func accessibilityChildren(registeringNative registerNative: ((LoomPlatformView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
@@ -504,7 +511,7 @@ extension LoomView {
                 let proxy = proxyPolicy.flatMap { $0.id == e.style.id && wantsAccessibilityRowProxy(e) ? $0 : nil }
                 if let proxy, !proxy.includes || proxy.model == nil { return }
                 if e.style.accessibilityRole == "sensitive" && !PlatformAccessibilitySettings.isScreenReaderRunning { return }
-                if let native = nativeView(for: e) {
+                if let native = accessibilityView(for: e) {
                     registerNative?(native, e)
                     out.append(native)
                     return

@@ -93,6 +93,13 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         layoutParts(animated: false)
     }
 
+    var spinnerColor: CGColor { style.textColor.usingColorSpace(.sRGB)?.cgColor ?? style.textColor.cgColor }
+
+    func styleInput() {
+        input?.textColor = style.textColor
+        input?.insertionPointColor = style.textColor
+    }
+
     func layoutInput() {
         if let scroll, let input {
             let frame = inputFrame
@@ -200,31 +207,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
     }
 
     public func textDidChange(_ notification: Notification) {
-        guard let input else { return }
-        let trimmed = input.string.trimmingCharacters(in: CharacterSet(charactersIn: "\n\r"))
-        if trimmed != input.string {
-            setString(trimmed)
-            return
-        }
-        onText?(trimmed.trimmingCharacters(in: .whitespacesAndNewlines))
-        report()
-        let hidden = !input.string.isEmpty
-        if placeholder.isHidden != hidden { placeholder.isHidden = hidden }
-        if state == .none {
-            showUnfocusedText()
-        } else {
-            layoutInput()
-        }
-    }
-
-    var showsText: Bool { state == .focus || !isEmpty }
-
-    private func showUnfocusedText() {
-        let shown = !isEmpty
-        if scroll?.isHidden != !shown { scroll?.isHidden = !shown }
-        clear.opacity = shown ? 1 : 0
-        updateLoading()
-        layoutParts(animated: false)
+        queryChanged()
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

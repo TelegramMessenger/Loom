@@ -1,4 +1,4 @@
-#if !os(Windows)
+import Foundation
 import LoomPlatform
 import LoomCore
 
@@ -126,4 +126,3 @@ final class LoomSearchFieldControl: LoomNativeTextInput {
         return rendered
     }
 }
-#endif

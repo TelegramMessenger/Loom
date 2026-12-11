@@ -85,7 +85,7 @@ extension LoomAccessibilityElement: LoomAccessible {
             state.traits.formUnion(isOn ? [.selects, .selected] : .selects)
             if (accessibilityParent() as? LoomAccessibilityElement)?.info?.role == .tabGroup { state.role = .tab }
         case .textField:
-            let field = view.textField(for: element)
+            let field = view.editor(for: element)
             let secure = element.style.secure || !element.style.secretField.isEmpty
             state.traits.insert(.hasText)
             if isField(element), !element.style.disabled { state.traits.insert(.edits) }
@@ -185,7 +185,7 @@ extension LoomAccessibilityElement: LoomAccessible {
     }
 
     func accessibleText(_ query: LoomAccessibleTextQuery) -> LoomAccessibleTextPart? {
-        guard isMounted, link == nil, let view, let element, isField(element), let field = view.textField(for: element), !field.isSecure else { return nil }
+        guard isMounted, link == nil, let view, let element, isField(element), let field = view.editor(for: element), !field.isSecure else { return nil }
         if case .reveal = query { view.reveal(element, allScrollAncestors: true) }
         return field.accessibleText(query)
     }
@@ -224,7 +224,7 @@ extension LoomAccessibilityElement: LoomAccessible {
 
     private func set(_ text: String, _ view: LoomView, _ element: Element) -> Bool {
         guard isField(element), !element.style.disabled else { return false }
-        if let field = view.textField(for: element) {
+        if let field = view.editor(for: element) {
             field.replaceInput(NSRange(location: 0, length: field.inputText.utf16.count), with: text, selecting: NSRange(location: text.utf16.count, length: 0))
             return true
         }
