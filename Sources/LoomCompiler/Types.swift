@@ -323,7 +323,7 @@ extension Codegen {
             case "mergeRecord":
                 return arguments.first.map(infer) ?? .named("record")
             case "jsonDecode":
-                if arguments.count == 2, case let .ident(type, _) = arguments[1] { return .optional(.named(type)) }
+                if arguments.count == 2, let name = jsonDecodeTypeName(arguments[1], scope: scope) { return .optional(.named(name)) }
                 return .unknown
             case "dateParse": return .optional(.named("date"))
             case "dateFormat", "jsonEncode", "regexExtract": return .optional(.named("string"))
@@ -379,6 +379,16 @@ extension Codegen {
         case let .dictionary(key, member): return .dictionary(substitute(key, generics: generics, bindings: bindings), substitute(member, generics: generics, bindings: bindings))
         default: return type
         }
+    }
+
+    func jsonDecodeTypeName(_ expression: ExprAST, scope: Scope) -> String? {
+        let name: String
+        switch expression {
+        case let .ident(type, _): name = type
+        case let .field(.ident(alias, _), type, _): name = alias + "." + type
+        default: return nil
+        }
+        return modules?.typeSymbol(name, module: scope.module) ?? name
     }
 
     func enumReference(_ expression: ExprAST, _ scope: Scope) -> String? {

@@ -77,9 +77,11 @@ Locale-dependent calls use the rendering environment and run when evaluated.
 `jsonParse(text)` returns Loom data, or `nil` for invalid or oversized JSON.
 `jsonEncode(value)` returns JSON text with sorted object keys, or `nil` for values
 that exceed the parser's limits. `jsonDecode(text, Ticket)` checks named types at
-run time, including nested lists and records. Required fields must be present,
-optional fields may be absent or null, and extra fields fail the check. The
-result has type `Ticket?`. Use `value?.field` and `??` to supply fallbacks.
+run time, including nested lists and records. Type names resolve in the current
+module, and imported types can be qualified as `schema.Ticket`. Required fields
+must be present, optional fields may be absent or null, and extra fields fail
+the check. The result has type `Ticket?`. Use `value?.field` and `??` to supply
+fallbacks.
 Field chaining returns `nil` when its receiver is `nil`.
 
 `jsonEncode` can write flat arrays of integers, booleans and null directly. The output limit is 65,536 UTF-8 bytes and the value budget is 8,192 values, including the list.
