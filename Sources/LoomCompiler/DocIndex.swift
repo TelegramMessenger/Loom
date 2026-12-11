@@ -364,28 +364,26 @@ public final class LoomDocIndex {
     public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
         let terms = LoomDocText.queryTerms(query)
         let wanted = Set(LoomDocText.symbols(query))
+        let expandedTerms = terms.map { expansions($0.text) }
+        let emptyRow = [Double](repeating: 0, count: terms.count)
         var parts: [Int: [Double]] = [:]
-        var matched: [Int: Set<String>] = [:]
         for (termIndex, term) in terms.enumerated() {
-            for (word, closeness) in expansions(term.text) {
+            for (word, closeness) in expandedTerms[termIndex] {
                 guard let list = postings[word] else { continue }
                 let factor = closeness * term.weight * (inverse[word] ?? 1)
                 for posting in list {
                     let index = Int(posting.section)
                     if let kinds, !kinds.contains(sections[index].kind) { continue }
                     let value = factor * Double(posting.weight)
-                    var row = parts[index] ?? [Double](repeating: 0, count: terms.count)
-                    if value > row[termIndex] {
-                        row[termIndex] = value
-                        parts[index] = row
+                    if value > parts[index, default: emptyRow][termIndex] {
+                        parts[index, default: emptyRow][termIndex] = value
                     }
-                    matched[index, default: []].insert(word)
                 }
             }
         }
         let phraseCount = max(1, terms.filter(\.phrase).count)
-        var hits: [Hit] = []
-        hits.reserveCapacity(parts.count)
+        var scores: [(index: Int, score: Double)] = []
+        scores.reserveCapacity(parts.count)
         for (index, row) in parts {
             let sum = row.reduce(0, +)
             guard sum > 0 else { continue }
@@ -394,10 +392,42 @@ public final class LoomDocIndex {
             var score = sum * (0.35 + 0.65 * Double(covered) / Double(phraseCount))
             score += phraseBonus(index, terms, row)
             if !wanted.isDisjoint(with: symbols[index]) { score = score * 1.6 + 4 }
-            hits.append(Hit(section: sections[index], score: score * sections[index].prior, parts: row, matched: matched[index] ?? []))
+            scores.append((index, score * sections[index].prior))
         }
-        hits.sort { $0.score == $1.score ? $0.section.id < $1.section.id : $0.score > $1.score }
-        return Array(hits.prefix(limit))
+        scores.sort { $0.score == $1.score ? sections[$0.index].id < sections[$1.index].id : $0.score > $1.score }
+        let selected = scores.prefix(limit)
+        guard !selected.isEmpty else { return [] }
+        let selectedIndices = Set(selected.map { Int32($0.index) })
+        let termsWithPostings = Set(expandedTerms.flatMap { $0.map(\.0) })
+        var matched: [Int32: Set<String>] = [:]
+        for word in termsWithPostings {
+            guard let list = postings[word] else { continue }
+            if selectedIndices.count < list.count / 8 {
+                for index in selectedIndices where Self.containsPosting(list, section: index) {
+                    matched[index, default: []].insert(word)
+                }
+            } else {
+                for posting in list where selectedIndices.contains(posting.section) {
+                    matched[posting.section, default: []].insert(word)
+                }
+            }
+        }
+        return selected.compactMap { candidate in
+            guard let row = parts[candidate.index] else { return nil }
+            return Hit(section: sections[candidate.index], score: candidate.score, parts: row, matched: matched[Int32(candidate.index)] ?? [])
+        }
+    }
+
+    private static func containsPosting(_ list: [Posting], section: Int32) -> Bool {
+        var low = 0
+        var high = list.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let candidate = list[mid].section
+            if candidate == section { return true }
+            if candidate < section { low = mid + 1 } else { high = mid }
+        }
+        return false
     }
 
     func phraseBonus(_ index: Int, _ terms: [LoomDocText.QueryTerm], _ row: [Double]) -> Double {

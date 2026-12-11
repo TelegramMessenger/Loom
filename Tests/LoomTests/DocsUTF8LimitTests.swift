@@ -2,6 +2,29 @@ import XCTest
 @testable import LoomCompiler
 
 final class DocsUTF8LimitTests: XCTestCase {
+
+    func testTopRankedDocsKeepScoresAndMatchesFromLongResults() {
+        let sections = (0..<800).map { index in
+            LoomDocSection(id: "reference/\(index)", title: "Preview motion timing",
+                           kind: index.isMultiple(of: 3) ? "property" : "function", names: "motion.preview",
+                           keywords: index.isMultiple(of: 17) ? "velocity" : "interpolation",
+                           text: "Preview motion between points using timing and interpolation.",
+                           prior: index.isMultiple(of: 7) ? 1.2 : 1)
+        }
+        let index = LoomDocIndex(sections)
+        let kindsToTest: [Set<String>?] = [nil, ["property"]]
+        for kinds in kindsToTest {
+            let expected = Array(index.rank("preview motion velocity", kinds: kinds, limit: 900).prefix(10))
+            let selected = index.rank("preview motion velocity", kinds: kinds, limit: 10)
+            XCTAssertEqual(selected.count, 10)
+            XCTAssertEqual(selected.map(\.section.id), expected.map(\.section.id))
+            XCTAssertEqual(selected.map(\.score), expected.map(\.score))
+            XCTAssertEqual(selected.map(\.parts), expected.map(\.parts))
+            XCTAssertEqual(selected.map(\.matched), expected.map(\.matched))
+            XCTAssertTrue(selected.allSatisfy { $0.matched.contains("preview") && $0.matched.contains("motion") })
+        }
+    }
+
     func testEmbeddedGrepResultsFitTheAdvertisedByteLimit() throws {
         let output = try XCTUnwrap(LoomDocs.lookup("grep to"))
         XCTAssertLessThanOrEqual(output.utf8.count, 4000)
