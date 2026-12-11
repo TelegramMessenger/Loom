@@ -100,6 +100,8 @@ A drag past an edge marks the scroll as overscrolled, so the stretched offset su
 - Finding an unrealised row by key evaluates the `for`'s key expression once per item, starting from the last index found.
 - When the held row cannot reach its place because the content above or below is too short, the hold is rebased to where the row ended up, checked once the update has settled.
 
+If a host list briefly contains duplicate keys, lookups fall back to a scan. Once the duplicates are gone, the next key lookup repairs the index and subsequent lookups reuse it.
+
 ## Morphing every row in one update
 
 A host that changes the height of every row at once (a compact/expanded switch) keeps one row at a chosen place and animates the rest:
