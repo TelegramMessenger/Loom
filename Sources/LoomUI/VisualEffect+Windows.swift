@@ -3,6 +3,7 @@ import Foundation
 import LoomPlatform
 import LoomCore
 import LoomGeometry
+import LoomUICore
 
 struct LoomMaterialStyle {
     let rawValue: Int
@@ -27,6 +28,12 @@ extension LoomMaterialTemplates {
         default: return nil
         }
     }
+
+    static func acrylicFilter(dark: Bool) -> LoomBackdropFilter {
+        LoomBackdropFilter(radius: 30, saturation: dark ? 2.4 : 2.2, behindWindow: true)
+    }
+
+    static func acrylicTint(dark: Bool) -> LoomCGColor { LoomTheme.rgb(dark ? 0x2C2C2C : 0xF9F9F9, 0.8) }
 
     static func data(_ key: LoomMaterialKey) -> Data? { nil }
 

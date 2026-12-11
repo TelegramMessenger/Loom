@@ -50,7 +50,7 @@ public final class LoomMenuPanel: LoomPlatformView {
     private let rim = LoomCALayer()
     private let hairline = LoomCALayer()
 
-    public init(content: LoomPlatformView, backdrop: Backdrop, dark: Bool, fill color: LoomCGColor) {
+    public init(content: LoomPlatformView, backdrop: Backdrop, dark: Bool, fill color: LoomCGColor, seesBehind: Bool = false) {
         self.content = content
         super.init(frame: .zero)
         autoresizesSubviews = false
@@ -63,7 +63,10 @@ public final class LoomMenuPanel: LoomPlatformView {
         layer?.shadowOffset = .zero
         clip.layer?.cornerRadius = Self.cornerRadius
         clip.layer?.masksToBounds = true
-        if backdrop != .veil { clip.layer?.backgroundColor = LoomCGColor(gray: dark ? 0.17 : 0.976, alpha: 1) }
+        if backdrop != .veil {
+            clip.layer?.backgroundColor = seesBehind ? LoomMaterialTemplates.acrylicTint(dark: dark) : LoomCGColor(gray: dark ? 0.17 : 0.976, alpha: 1)
+            if seesBehind { clip.layer?.backgroundFilters = [LoomMaterialTemplates.acrylicFilter(dark: dark)] }
+        }
         fill.backgroundColor = color
         clip.layer?.addSublayer(fill)
         clip.addSubview(content)
@@ -341,7 +344,8 @@ public final class LoomMenuPresenter {
         let content = makeContent(.list(entries.map { $0.data }))
         content.backgroundToken = "clear"
         let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: visible(inside: false).height)
-        let panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill)
+        let seesBehind = style.backdrop != .veil && popup.popupWindow.seeBehind?() == true
+        let panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill, seesBehind: seesBehind)
         panel.frame = CGRect(origin: .zero, size: size)
         let root = LoomPlatformView(frame: .zero)
         root.autoresizesSubviews = false

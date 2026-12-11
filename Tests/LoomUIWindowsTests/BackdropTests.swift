@@ -192,4 +192,23 @@ final class BackdropTests: PixelTestCase {
             XCTAssertTrue(seen, look)
         }
     }
+
+    func testABackdropCanLookBehindTheWindowAndBack() throws {
+        func glass(_ root: LoomCoreLayer, _ filter: LoomBackdropFilter) -> LoomCoreLayer {
+            root.addSublayer(layer(CGRect(x: 0, y: 0, width: 100, height: 200), red))
+            let glass = layer(CGRect(x: 40, y: 40, width: 120, height: 120))
+            glass.cornerRadius = 20
+            glass.masksToBounds = true
+            glass.backgroundFilters = [filter]
+            root.addSublayer(glass)
+            return glass
+        }
+        let inside = LoomBackdropFilter(radius: 10)
+        let behind = LoomBackdropFilter(radius: 10, behindWindow: true)
+        XCTAssertNotEqual(inside, behind)
+        let plain = try render { _ = glass($0, inside) }
+        var shown: LoomCoreLayer!
+        let image = try render { shown = glass($0, behind) } then: { _ in shown.backgroundFilters = [inside] }
+        XCTAssertEqual(image.pixels, plain.pixels)
+    }
 }

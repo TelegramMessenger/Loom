@@ -157,6 +157,30 @@ final class MenuTests: PixelTestCase {
         XCTAssertEqual(red(panel.minX - 10, panel.midY), 0)
     }
 
+    func testGlassAndBlurShowWhatIsBehindTheMenu() throws {
+        for backdrop in [LoomMenuPanel.Backdrop.glass, .blur, .veil] {
+            let level = try open(try menu(backdrop: backdrop))
+            let layer = try XCTUnwrap(level.panel.subviews.first?.layer)
+            let sees = try native(level).native.useHostBackdrop()
+            XCTAssertEqual(layer.backdropFilter?.behindWindow, backdrop != .veil && sees ? true : nil)
+            XCTAssertEqual(layer.backgroundColor?.alpha ?? 0, backdrop == .veil ? 0 : sees ? 0.8 : 1, accuracy: 0.01)
+            try pump()
+        }
+    }
+
+    func testAMenuIsOpaqueWhereItCannotSeeBehind() throws {
+        let make = window.makePopup
+        window.makePopup = {
+            let popup = make?()
+            popup?.popupWindow.seeBehind = { false }
+            return popup
+        }
+        let level = try open(try menu(backdrop: .glass))
+        let layer = try XCTUnwrap(level.panel.subviews.first?.layer)
+        XCTAssertNil(layer.backdropFilter)
+        XCTAssertEqual(layer.backgroundColor?.alpha, 1)
+    }
+
     func testAClickPicksARowAndClosesTheMenu() throws {
         let menu = try menu()
         var picks: [[Int]] = [], closes = 0

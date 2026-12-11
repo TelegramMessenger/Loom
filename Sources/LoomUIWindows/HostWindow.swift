@@ -82,6 +82,7 @@ open class LoomHostWindow: LoomWindow {
             guard let area = try? native.workArea(Float(point.x), Float(point.y)) else { return .infinite }
             return CGRect(x: CGFloat(area.x), y: CGFloat(area.y), width: CGFloat(area.width), height: CGFloat(area.height))
         }
+        seeBehind = { [native] in (try? native.useHostBackdrop()) ?? false }
         showToolTip = { [native] text in native.tooltip = text }
         changeToolTip = { [native] text in try? native.changeTooltip(text) }
         holdPointer = { [native] hold in

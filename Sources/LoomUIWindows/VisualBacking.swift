@@ -226,9 +226,9 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func frost(_ filter: LoomBackdropFilter?) -> Bool {
         guard filter != backdropFilter else { return false }
         if let filter {
-            if backdrop == nil || filter.saturation != backdropFilter?.saturation || filter.brightness != backdropFilter?.brightness {
+            if backdrop == nil || filter.saturation != backdropFilter?.saturation || filter.brightness != backdropFilter?.brightness || filter.behindWindow != backdropFilter?.behindWindow {
                 let brush = try! thread.graphics.createBackdropBrush(Float(filter.saturation), Float(filter.brightness))!
-                try! brush.setSourceParameter("backdrop", thread.compositor.createBackdropBrush())
+                try! brush.setSourceParameter("backdrop", filter.behindWindow ? thread.compositor.createHostBackdropBrush() : thread.compositor.createBackdropBrush())
                 backdrop = brush
                 outlineObjects += 1
             }

@@ -97,6 +97,7 @@ open class LoomCoreWindow: LoomResponder {
     package var registerDrops: (() -> Void)?
     package var textInput: (any LoomTextInputLink)?
     package var accessibility: (any LoomAccessibilityLink)?
+    package var seeBehind: (() -> Bool)?
     package var showToolTip: ((String) -> Void)?
     package var changeToolTip: ((String) -> Void)?
     private weak var toolTipView: LoomCoreView?
