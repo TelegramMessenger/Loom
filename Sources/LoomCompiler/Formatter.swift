@@ -11,19 +11,24 @@ public enum LoomFormatter {
         var tokenIndex = 0
         var depth = 0
 
-        var out: [String] = []
+        var out: [(text: String, ending: String)] = []
         var location = 0
         let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var blank = 0
-        for raw in lines {
-            let length = (raw as NSString).length
+        for (index, line) in lines.enumerated() {
+            let hasEnding = index < lines.count - 1
+            let hasCRLF = hasEnding && line.hasSuffix("\r")
+            let ending = hasEnding ? (hasCRLF ? "\r\n" : "\n") : ""
+            let raw = hasCRLF ? String(line.dropLast()) : line
+            let length = raw.utf16.count
+            let nextLocation = location + length + ending.utf16.count
             while verbatimIndex < verbatim.count, NSMaxRange(verbatim[verbatimIndex]) <= location {
                 verbatimIndex += 1
             }
             if verbatimIndex < verbatim.count, location > verbatim[verbatimIndex].location {
                 blank = 0
-                out.append(raw)
-                location += length + 1
+                out.append((raw, ending))
+                location = nextLocation
                 continue
             }
             let lineEnd = location + length
@@ -49,14 +54,16 @@ public enum LoomFormatter {
             if trimmed.hasPrefix(".") { level += 1 }
             if trimmed.isEmpty {
                 blank += 1
-                if blank <= 1 { out.append("") }
+                if blank <= 1 { out.append(("", ending)) }
             } else {
                 blank = 0
-                out.append(String(repeating: indent, count: level) + trimmed)
+                out.append((String(repeating: indent, count: level) + trimmed, ending))
             }
-            location += length + 1
+            location = nextLocation
         }
-        while out.last == "" && out.count > 1 { out.removeLast() }
-        return out.joined(separator: "\n") + (source.hasSuffix("\n") ? "\n" : "")
+        while out.last?.text == "" && out.count > 1 { out.removeLast() }
+        guard let last = out.last else { return "" }
+        let finalEnding = source.utf8.last == 10 ? last.ending : ""
+        return out.dropLast().map { $0.text + $0.ending }.joined() + last.text + finalEnding
     }
 }

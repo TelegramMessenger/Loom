@@ -84,4 +84,15 @@ final class FormatterTests: XCTestCase {
             .replacingOccurrences(of: "\n", with: "\r\n")
         XCTAssertTrue(LoomFormatter.format(crlfSource).utf8.elementsEqual(crlfExpected.utf8))
     }
+
+    func testFormattingKeepsCRLFAndCollapsesExtraBlankLines() throws {
+        for ending in ["\r\n", "\n"] {
+            let source = ["VStack {", " Text(\"one\")   ", " ", "\t", " Text(\"two\")  ", "}", "", ""].joined(separator: ending)
+            let expected = ["VStack {", "    Text(\"one\")", "", "    Text(\"two\")", "}", ""].joined(separator: ending)
+            let formatted = LoomFormatter.format(source)
+            XCTAssertEqual(Array(formatted.utf8), Array(expected.utf8), ending.debugDescription)
+            XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+            XCTAssertEqual(try LoomCompiler.compile(formatted).encoded(), try LoomCompiler.compile(source).encoded())
+        }
+    }
 }
