@@ -283,8 +283,13 @@ public final class LoomNavGrid {
 
     static func changed(_ old: [LoomNavShape], _ new: [LoomNavShape]) -> [LoomNavShape] {
         var counts: [LoomNavShape: Int] = [:]
-        for s in old { counts[s, default: 0] += 1 }
-        for s in new { counts[s, default: 0] -= 1 }
+        let common = min(old.count, new.count)
+        for i in 0..<common where old[i] != new[i] {
+            counts[old[i], default: 0] += 1
+            counts[new[i], default: 0] -= 1
+        }
+        for s in old.dropFirst(common) { counts[s, default: 0] += 1 }
+        for s in new.dropFirst(common) { counts[s, default: 0] -= 1 }
         return counts.compactMap { $0.value == 0 ? nil : $0.key }
     }
 
