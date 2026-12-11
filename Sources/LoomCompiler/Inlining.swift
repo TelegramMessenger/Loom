@@ -1,9 +1,16 @@
 import LoomCore
 
-struct InlineBody {
+final class InlineBody {
     let params: [String]
     let body: ExprAST
     let module: Int
+    var expansionCounts: [Int: Int] = [:]
+
+    init(params: [String], body: ExprAST, module: Int) {
+        self.params = params
+        self.body = body
+        self.module = module
+    }
 }
 
 struct ParamUses {
@@ -111,6 +118,20 @@ extension Codegen {
         }
     }
 
+    private static func addNodeCounts(_ a: Int, _ b: Int) -> Int {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? .max : sum
+    }
+
+    private func expansionCount(_ symbol: String, depth: Int) -> Int {
+        guard let entry = inlineBodies[symbol] else { return 0 }
+        if depth >= 16 { return 1 }
+        if let count = entry.expansionCounts[depth] { return count }
+        let count = nodeCount(entry.body, nil, depth: depth)
+        entry.expansionCounts[depth] = count
+        return count
+    }
+
     func nodeCount(_ e: ExprAST, _ scope: Scope?, depth: Int = 0) -> Int {
         guard depth < 16 else { return 1 }
         switch e {
@@ -120,19 +141,21 @@ extension Codegen {
         case .literal, .enumCase, .binding, .lambda, .awaitCall:
             return 1
         case let .list(items), let .interpolation(items):
-            return items.reduce(1) { $0 + nodeCount($1, scope, depth: depth) }
+            return items.reduce(1) { Self.addNodeCounts($0, nodeCount($1, scope, depth: depth)) }
         case let .record(fields):
-            return fields.reduce(1) { $0 + nodeCount($1.1, scope, depth: depth) }
+            return fields.reduce(1) { Self.addNodeCounts($0, nodeCount($1.1, scope, depth: depth)) }
         case let .unary(_, x), let .field(x, _, _):
-            return 1 + nodeCount(x, scope, depth: depth)
+            return Self.addNodeCounts(1, nodeCount(x, scope, depth: depth))
         case let .binary(_, a, b), let .index(a, b):
-            return 1 + nodeCount(a, scope, depth: depth) + nodeCount(b, scope, depth: depth)
+            let operands = Self.addNodeCounts(nodeCount(a, scope, depth: depth), nodeCount(b, scope, depth: depth))
+            return Self.addNodeCounts(1, operands)
         case let .ternary(c, a, b):
-            return 1 + nodeCount(c, scope, depth: depth) + nodeCount(a, scope, depth: depth) + nodeCount(b, scope, depth: depth)
+            let branches = Self.addNodeCounts(nodeCount(a, scope, depth: depth), nodeCount(b, scope, depth: depth))
+            return Self.addNodeCounts(Self.addNodeCounts(1, nodeCount(c, scope, depth: depth)), branches)
         case let .call(name, args, _):
             let symbol = scope.flatMap { modules?.symbol(name, module: $0.module) } ?? name
-            let expanded = inlineBodies[symbol].map { nodeCount($0.body, nil, depth: depth + 1) } ?? 0
-            return args.reduce(1 + expanded) { $0 + nodeCount($1, scope, depth: depth) }
+            let expanded = expansionCount(symbol, depth: depth + 1)
+            return args.reduce(Self.addNodeCounts(1, expanded)) { Self.addNodeCounts($0, nodeCount($1, scope, depth: depth)) }
         }
     }
 
@@ -191,7 +214,12 @@ extension Codegen {
 
     mutating func emitInlined(_ symbol: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr]) throws -> Bool {
         guard let (body, s, folded) = inlinedBody(symbol, args, scope) else { return false }
-        if !folded, nodeCount(body, s) > args.reduce(1, { $0 + nodeCount($1, scope) }) + Self.inlineGrowthLimit { return false }
+        if !folded {
+            let bodyNodes = nodeCount(body, s)
+            guard bodyNodes != .max else { return false }
+            let callNodes = args.reduce(1 + Self.inlineGrowthLimit) { Self.addNodeCounts($0, nodeCount($1, scope)) }
+            if bodyNodes > callNodes { return false }
+        }
         inlining.insert(symbol)
         inlineDepth += 1
         defer {
