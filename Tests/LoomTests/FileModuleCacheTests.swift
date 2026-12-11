@@ -4,6 +4,45 @@ import XCTest
 import LoomCore
 
 final class FileModuleCacheTests: XCTestCase {
+
+    func testFolderBuildKeepsSharedInputRecordsAndRebuildsAfterAChange() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("loom-folder-\(UUID().uuidString)")
+        let source = root.appendingPathComponent("Loom")
+        let imports = source.appendingPathComponent("Shared")
+        let output = root.appendingPathComponent("Output")
+        let cache = root.appendingPathComponent("Cache")
+        try manager.createDirectory(at: imports, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let module = imports.appendingPathComponent("title.loom")
+        func setModule(_ title: String) throws {
+            try "component Title { Text(\"\(title)\") }".write(to: module, atomically: true, encoding: .utf8)
+        }
+        try setModule("First")
+        for name in ["left", "right"] {
+            let screen = source.appendingPathComponent(name + ".loom")
+            try "import \(name) from \"./Shared/title.loom\"\n\(name).Title()".write(to: screen, atomically: true, encoding: .utf8)
+        }
+        let prelude = try LoomCompiler.PreparedPrelude("")
+        var diagnostics: [String] = []
+        func build() -> LoomScreenBuild.FolderResult {
+            LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: { prelude }, libraries: { .standard }, log: { diagnostics.append($0) })
+        }
+        func titles() throws -> [String] {
+            try ["left", "right"].map { name in
+                let data = try Data(contentsOf: output.appendingPathComponent(name + ".loomb"))
+                return LoomRuntime(document: try Document(data: data)).root.style.text
+            }
+        }
+        XCTAssertEqual(build().compiled, ["left.loom", "right.loom"])
+        XCTAssertEqual(try titles(), ["First", "First"])
+        XCTAssertEqual(build().compiled, [])
+        try setModule("Second")
+        XCTAssertEqual(build().compiled, ["left.loom", "right.loom"])
+        XCTAssertEqual(try titles(), ["Second", "Second"])
+        XCTAssertEqual(diagnostics, [])
+    }
+
     func testCacheUsesExactUTF8Bytes() throws {
         let cache = ModuleParseCache()
         let nfcThenNfd = #"func caption() = "Café/Café""#
