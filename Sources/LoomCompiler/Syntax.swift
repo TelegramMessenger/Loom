@@ -111,6 +111,68 @@ struct Lexer {
         }
     }
 
+    private enum InterpolationRegion {
+        case expression(Int)
+        case quotedString
+        case rawString
+        case lineComment
+        case blockComment
+    }
+
+    private var atRawQuote: Bool {
+        i + 2 < chars.count && chars[i] == "\"" && chars[i + 1] == "\"" && chars[i + 2] == "\""
+    }
+
+    private mutating func scanInterpolation() -> Bool {
+        var regions: [InterpolationRegion] = [.expression(1)]
+        while i < chars.count, let region = regions.last {
+            let character = chars[i]
+            let next = i + 1 < chars.count ? chars[i + 1] : nil
+            switch region {
+            case let .expression(depth):
+                switch character {
+                case "(": regions[regions.count - 1] = .expression(depth + 1)
+                case ")" where depth > 1: regions[regions.count - 1] = .expression(depth - 1)
+                case ")":
+                    regions.removeLast()
+                    if regions.isEmpty { return true }
+                case "\"" where atRawQuote:
+                    regions.append(.rawString)
+                    advance(); advance()
+                case "\"": regions.append(.quotedString)
+                case "/" where next == "/":
+                    regions.append(.lineComment)
+                    advance()
+                case "/" where next == "*":
+                    regions.append(.blockComment)
+                    advance()
+                default: break
+                }
+            case .quotedString:
+                if character == "\\", let next {
+                    if next == "(" { regions.append(.expression(1)) }
+                    advance()
+                } else if character == "\"" {
+                    regions.removeLast()
+                }
+            case .rawString:
+                if atRawQuote {
+                    regions.removeLast()
+                    advance(); advance()
+                }
+            case .lineComment:
+                if character == "\n" || character == "\r\n" { regions.removeLast() }
+            case .blockComment:
+                if character == "*", next == "/" {
+                    regions.removeLast()
+                    advance()
+                }
+            }
+            advance()
+        }
+        return false
+    }
+
     mutating func tokens() throws -> [Token] {
         produced = []
         produced.reserveCapacity(chars.count / 3 + 1)
@@ -141,14 +203,14 @@ struct Lexer {
                     continue
                 }
                 produced.append(Token(kind: .number(v, isInt: isInt), loc: loc, end: u16))
-            } else if c == "\"", i + 2 < chars.count, chars[i + 1] == "\"", chars[i + 2] == "\"" {
+            } else if atRawQuote {
                 advance(); advance(); advance()
                 if i < chars.count, chars[i] == "\n" || chars[i] == "\r\n" { advance() }
                 let contentLine = line
                 var s = ""
                 while true {
                     guard i < chars.count else { throw CompileError(message: "unterminated \"\"\" string", line: loc.line, column: loc.column) }
-                    if chars[i] == "\"", i + 2 < chars.count, chars[i + 1] == "\"", chars[i + 2] == "\"" {
+                    if atRawQuote {
                         advance(); advance(); advance()
                         break
                     }
@@ -159,32 +221,28 @@ struct Lexer {
             } else if c == "\"" {
                 advance()
                 var s = ""
-                var depth = 0
                 var interpolations: [Location] = []
                 while true {
                     guard i < chars.count else { throw CompileError(message: "unterminated string", line: loc.line, column: loc.column) }
                     let ch = chars[i]
-                    if ch == "\"" && depth == 0 { advance(); break }
-                    if ch == "\\" && i + 1 < chars.count && depth == 0 {
+                    if ch == "\"" { advance(); break }
+                    if ch == "\\" && i + 1 < chars.count {
                         let n = chars[i + 1]
                         advance(); advance()
                         switch n {
                         case "n": s.append("\n")
                         case "t": s.append("\t")
                         case "(":
-                            s.append("\u{1}")
-                            depth = 1
                             interpolations.append(Location(line: line, column: col, offset: u16))
+                            let start = i
+                            guard scanInterpolation() else { throw CompileError(message: "unterminated string", line: loc.line, column: loc.column) }
+                            s.append("\u{1}")
+                            s.append(contentsOf: chars[start..<i])
+                            s.append("\u{2}")
+                            advance()
                         default: s.append(n)
                         }
                         continue
-                    }
-                    if depth > 0 {
-                        if ch == "(" { depth += 1 }
-                        if ch == ")" {
-                            depth -= 1
-                            if depth == 0 { s.append("\u{2}"); advance(); continue }
-                        }
                     }
                     s.append(ch)
                     advance()

@@ -359,4 +359,24 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(found.last?.message, "Button(\"title\") draws its title in .red on a .red fill, so the title is invisible.")
         XCTAssertFalse(found.contains(where: \.strict))
     }
+
+    func testInterpolationParsesParenthesesInStringsAndComments() throws {
+        let control = #"Text("Control \(1 + (2 * 3))")"#
+        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile(control)).root.style.text, "Control 7")
+        let cases = [
+            (#"Text("Status: \(str(")")) / \(str("("))")"#, "Status: ) / ("),
+            (#"Text("Status: \(str("say \"(ready\""))")"#, "Status: say \"(ready\""),
+            (#"Text("Count: \(1 /* ) */ + 2)")"#, "Count: 3"),
+            (#"Text("Outer \("inner \(str(")"))")")"#, "Outer inner )"),
+            ("Text(\"Count: \\(1 // )\r\n + 2)\")", "Count: 3"),
+        ]
+        for (source, expected) in cases {
+            do {
+                let document = try LoomCompiler.compile(source)
+                XCTAssertEqual(LoomRuntime(document: document).root.style.text, expected, source)
+            } catch {
+                XCTFail("\(source) failed with \(error)")
+            }
+        }
+    }
 }
