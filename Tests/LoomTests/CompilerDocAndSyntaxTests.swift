@@ -203,4 +203,29 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("unknown tilemap argument bogus"), "\(error)")
         }
     }
+
+    func testBuiltInModuleMembersInEditorToolsWithoutFileResolver() throws {
+        let source = #"""
+        import vectors from "loom:vec2"
+        Text(vectors.dot([1, 2], [3, 4]))
+        """#
+        let document = try LoomCompiler.compile(source)
+        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "11")
+        let text = source as NSString
+        let member = text.range(of: "dot")
+        let data = LoomCompletionData()
+        let list = LoomCompletion.complete(source, cursor: member.location + 2, data: data)
+        XCTAssertTrue(list.items.contains { $0.label == "dot" && $0.doc?.qualifiedName == "vectors.dot" })
+        let argument = text.range(of: "[3, 4]").location
+        XCTAssertEqual(LoomCompletion.signatureHelp(source, cursor: argument, data: data)?.signature, "vectors.dot(a, b)")
+        XCTAssertEqual(LoomCompletion.documentation(source, at: member.location + 1, data: data)?.doc.qualifiedName, "vectors.dot")
+        let browser = LoomCompletion.browserSections(source: source, data: data)
+        XCTAssertTrue(browser.first { $0.title == "Imported Modules" }?.items.contains { $0.qualifiedName == "vectors.dot" } == true)
+        let unaliased = #"import "loom:vec2"; Text(madd([1, 2], [3, 4], 2))"#
+        let unaliasedCursor = (unaliased as NSString).range(of: "madd").location + 3
+        XCTAssertTrue(LoomCompletion.complete(unaliased, cursor: unaliasedCursor, data: data).items.contains { $0.doc?.signature == "madd(a, b, k)" })
+        let unknown = #"import vectors from "loom:unknown"; Text(vectors.dot([1, 2], [3, 4]))"#
+        let unknownCursor = (unknown as NSString).range(of: "dot").location + 2
+        XCTAssertFalse(LoomCompletion.complete(unknown, cursor: unknownCursor, data: data).items.contains { $0.doc?.qualifiedName == "vectors.dot" })
+    }
 }

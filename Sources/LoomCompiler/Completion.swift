@@ -917,7 +917,7 @@ extension LoomCompletion {
                                  parameters: params, summary: LoomDocCatalog.physicsKind("fields", label: nil, name: ctx.callee)?.summary ?? "")
         } else if ctx.isModifier, let mod = index.modifierDocs[ctx.callee] {
             entry = mod
-        } else if let libraryName = ctx.callee.split(separator: ".").first,
+        } else if let libraryName = ctx.callee.split(separator: ".").first, symbols.moduleAliases[String(libraryName)] == nil,
                   let library = index.librariesByName[String(libraryName)], ctx.callee.contains(".") {
             entry = libraryEntry(library, name: ctx.callee, afterAwait: symbols.isAfterAwait(at: ctx.calleeStart, dotted: false), data: data)
         } else if let found = index.doc(named: ctx.callee) {
@@ -1005,7 +1005,7 @@ extension LoomCompletion {
             if !prefixChain.isEmpty {
                 let fullChain = prefixChain + [word]
                 let fullName = fullChain.joined(separator: ".")
-                if let lib = index.librariesByName[prefixChain[0]] {
+                if symbols.moduleAliases[prefixChain[0]] == nil, let lib = index.librariesByName[prefixChain[0]] {
                     let startLoc = max(0, wordEnd - (fullName as NSString).length)
                     if let entry = libraryEntry(lib, name: fullName, afterAwait: symbols.isAfterAwait(at: startLoc, dotted: false), data: data) {
                         return (NSRange(location: startLoc, length: wordEnd - startLoc), entry)
