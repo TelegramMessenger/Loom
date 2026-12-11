@@ -61,7 +61,7 @@ extension LoomDocs {
         }
         if first == "grep", words.count > 1 {
             let text = words.dropFirst().joined(separator: " ")
-            return search(text, limit: limit) ?? noMatches(text)
+            return grep(text, limit: limit, maxHits: 40, explainMiss: true)
         }
         let part = words.count == 2 ? Int(words[1]) : nil
         if words.count == 1 || part != nil {
@@ -199,6 +199,10 @@ extension LoomDocs {
     }
 
     public static func search(_ text: String, limit: Int = 4000, maxHits: Int = 40) -> String? {
+        grep(text, limit: limit, maxHits: maxHits, explainMiss: false)
+    }
+
+    private static func grep(_ text: String, limit: Int, maxHits: Int, explainMiss: Bool) -> String? {
         let words = terms(text)
         guard let needle = words.first else { return nil }
         var hits: [String] = []
@@ -228,17 +232,25 @@ extension LoomDocs {
                 }
             }
         }
-        guard total > 0 else { return nil }
+        guard total > 0 else { return explainMiss ? noMatches(words, in: topics) : nil }
         if total > hits.count { hits.append("… \(total - hits.count) more; add a word or read a topic") }
         return clip(hits.joined(separator: "\n"), limit)
     }
 
     public static func noMatches(_ text: String) -> String {
-        let words = terms(text)
+        noMatches(terms(text), in: searchTopics)
+    }
+
+    private static func noMatches(_ words: [String], in sources: @autoclosure () -> [(topic: String, text: String)]) -> String {
         var lines = ["No line or section of the docs mentions \(words.count == 1 ? "" : "all of ")\(words.joined(separator: ", "))."]
         if words.count > 1 {
-            for word in words {
-                let count = searchTopics.reduce(0) { $0 + $1.text.lowercased().components(separatedBy: "\n").filter { $0.contains(word) }.count }
+            var counts = Array(repeating: 0, count: words.count)
+            for (_, body) in sources() {
+                for line in body.lowercased().components(separatedBy: "\n") {
+                    for i in words.indices where line.contains(words[i]) { counts[i] += 1 }
+                }
+            }
+            for (word, count) in zip(words, counts) {
                 lines.append("- \(word): \(count == 0 ? "no lines" : "\(count) lines; `loomc docs search \(word)`")")
             }
         }
