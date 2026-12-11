@@ -523,6 +523,7 @@ final class LoomShaderState {
     private(set) var lastCapture: CGImage?
     private(set) var captures = 0
     private(set) var draws = 0
+    private var framesInFlight = 0
 
     func prepareCapture() {
         guard needsCapture, let owner = owner else { return }
@@ -602,29 +603,35 @@ final class LoomShaderState {
         if metal.contentsScale != scale { metal.contentsScale = scale }
         let drawable = CGSize(width: pw, height: ph)
         if metal.drawableSize != drawable { metal.drawableSize = drawable }
-        guard let next = metal.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = next.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-        var uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: Float(time.truncatingRemainder(dividingBy: 3600)), args: args)
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentBytes(&uniforms, length: uniforms.count * MemoryLayout<Float>.size, index: 0)
-        encoder.setFragmentTexture(fill ? s.placeholder : (texture ?? s.placeholder), index: 0)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-        encoder.endEncoding()
-        if #available(macOS 10.15, *) {
-            buffer.addCompletedHandler { [weak self] b in
-                let t = b.gpuEndTime - b.gpuStartTime
-                guard t > 0 else { return }
-                DispatchQueue.main.async { self?.recordGPUTime(t) }
-            }
+        let continuous = animated
+        if metal.presentsWithTransaction == continuous {
+            metal.presentsWithTransaction = !continuous
+            if #available(macOS 10.13.2, *) { metal.maximumDrawableCount = continuous ? 3 : 2 }
         }
-        buffer.commit()
-        buffer.waitUntilScheduled()
-        next.present()
+        let fragmentTexture = fill ? s.placeholder : (texture ?? s.placeholder)
+        let uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: Float(time.truncatingRemainder(dividingBy: 3600)), args: args)
+        if continuous {
+            if framesInFlight > 0 {
+                needsDraw = true
+                return
+            }
+            framesInFlight += 1
+            let layer = metal
+            LoomShaderState.renderQueue.async { [weak self] in
+                if let next = layer.nextDrawable(), let buffer = LoomShaderState.encode(queue: queue, pipeline: pipeline, target: next.texture, uniforms: uniforms, texture: fragmentTexture) {
+                    self?.observeGPUTime(buffer)
+                    buffer.present(next)
+                    buffer.commit()
+                }
+                DispatchQueue.main.async { self?.framesInFlight -= 1 }
+            }
+        } else {
+            guard let next = metal.nextDrawable(), let buffer = LoomShaderState.encode(queue: queue, pipeline: pipeline, target: next.texture, uniforms: uniforms, texture: fragmentTexture) else { return }
+            observeGPUTime(buffer)
+            buffer.commit()
+            buffer.waitUntilScheduled()
+            next.present()
+        }
         drawnSize = size
         needsDraw = false
         draws += 1
@@ -634,6 +641,35 @@ final class LoomShaderState {
             renderer = nil
         }
         if metal.isHidden { metal.isHidden = false }
+    }
+
+    static let renderQueue = DispatchQueue(label: "loom.shader.render", qos: .userInteractive)
+
+    static func encode(queue: MTLCommandQueue, pipeline: MTLRenderPipelineState, target: MTLTexture, uniforms: [Float], texture: MTLTexture?) -> MTLCommandBuffer? {
+        guard let buffer = queue.makeCommandBuffer() else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var values = uniforms
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentBytes(&values, length: values.count * MemoryLayout<Float>.size, index: 0)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        encoder.endEncoding()
+        return buffer
+    }
+
+    func observeGPUTime(_ buffer: MTLCommandBuffer) {
+        if #available(macOS 10.15, *) {
+            buffer.addCompletedHandler { [weak self] b in
+                let t = b.gpuEndTime - b.gpuStartTime
+                guard t > 0 else { return }
+                DispatchQueue.main.async { self?.recordGPUTime(t) }
+            }
+        }
     }
 
     func tick() {
