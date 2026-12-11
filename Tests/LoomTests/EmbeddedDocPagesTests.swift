@@ -171,6 +171,37 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertNotNil(LoomDocs.lookup("search formatCurrency"))
     }
 
+    func testMissingGrepTermsUseOneHostPageSnapshot() throws {
+        let previous = LoomHostProfile.current
+        defer { LoomHostProfile.current = previous }
+        var reads = 0
+        var page = "## Sample\nZzfixture zzfixture\nZZFIXTURE"
+        LoomHostProfile.current = LoomHostProfile(name: "Sample", prelude: { nil }, docs: [
+            "example": {
+                reads += 1
+                return page
+            }
+        ], libraries: { LoomLibraries.standard })
+
+        let result = try XCTUnwrap(LoomDocs.lookup("grep ZZfixture zzmissing zzfixture"))
+        XCTAssertEqual(reads, 1)
+        let counts = result.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        XCTAssertEqual(counts, [
+            "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+            "- zzmissing: no lines",
+            "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+        ])
+
+        page = "## Sample\nzzfixture zzmissing"
+        XCTAssertTrue(try XCTUnwrap(LoomDocs.lookup("grep zzfixture zzmissing")).contains("example › Sample: zzfixture zzmissing"))
+        XCTAssertEqual(reads, 2)
+
+        _ = LoomDocs.noMatches("zzabsent")
+        XCTAssertEqual(reads, 2)
+        XCTAssertNil(LoomDocs.search("zzfixture zzabsent"))
+        XCTAssertEqual(reads, 3)
+    }
+
     func testDocumentationPaginationPreservesCRLFLines() {
         let lines = ["## Widget sizing", "", "```loom", "## Inside code", "Text(\"café\")", "```"] +
             (1...80).map { "Documentation line \($0)" } + ["", "### Last heading", ""]
