@@ -59,6 +59,8 @@ A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the view
 - When rows above the viewport get their real height, the scroll offset moves by the same amount in the same pass, so visible rows never jump. [list-stability.md](list-stability.md) has the full stability rules.
 - A scroll event costs what enters or leaves the viewport: stale rows are found from the realised index span, only rows whose subtree changed are measured and placed, and the containers above the scroll view are not repainted.
 
+Keyed snapshots that insert or remove rows without changing the order of survivors can identify the retained rows in one linear pass. A snapshot that moves an existing row still computes the longest increasing subsequence.
+
 ### Prefetch and release
 
 Rows and their layers are built between frames, when the run loop is idle, so a scroll event usually only moves a layer.

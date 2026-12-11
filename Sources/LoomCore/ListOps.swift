@@ -611,6 +611,7 @@ public enum LoomListMerge {
     static func longestIncreasingSubsequence(_ values: [Int]) -> [Int] {
         let n = values.count
         guard n > 0 else { return [] }
+        if zip(values, values.dropFirst()).allSatisfy({ $0.0 < $0.1 }) { return values }
         var tails: [Int] = []
         var tailIndices: [Int] = []
         var prev = [Int](repeating: -1, count: n)
