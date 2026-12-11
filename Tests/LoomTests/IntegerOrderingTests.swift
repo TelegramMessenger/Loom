@@ -56,4 +56,24 @@ final class IntegerOrderingTests: XCTestCase {
             XCTAssertEqual(kernel.run(runtime.slots, ValueBuffer(args), nil, doc.exprs, &steps), response)
         }
     }
+
+    func testWarmedRuntimeKeepsItsIntegerComparisonsExact() throws {
+        let doc = try LoomCompiler.compile("""
+        state output = nil
+        on run(low, high) {
+            output = low < high && high > low && !(low >= high) && !(high <= low)
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        for i in 0..<320 {
+            XCTAssertTrue(runtime.handle("run", [.int(i), .int(i + 1)]))
+        }
+        XCTAssertEqual(runtime.value(of: "output"), .bool(true))
+        let values = [Int.min, -(1 << 53) - 1, 1 << 53, Int.max - 1]
+        for low in values {
+            XCTAssertTrue(runtime.handle("run", [.int(low), .int(low + 1)]))
+            XCTAssertEqual(runtime.value(of: "output"), .bool(true), "pair starting at \(low)")
+        }
+    }
 }
