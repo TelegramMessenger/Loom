@@ -111,6 +111,17 @@ enum LoomSurfaceValues {
     static func blendFilter(_ name: String) -> Any? { nil }
     #endif
 
+    static func backdropFilters(blur: CGFloat, saturation: CGFloat = 1, brightness: CGFloat = 0) -> [Any] {
+        var filters: [Any] = []
+        #if canImport(CoreImage)
+        if blur > 0, let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]) { filters.append(f) }
+        if saturation != 1 || brightness != 0, let f = CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness]) { filters.append(f) }
+        #else
+        if blur > 0 || saturation != 1 || brightness != 0 { filters.append(LoomBackdropFilter(radius: blur, saturation: saturation, brightness: brightness)) }
+        #endif
+        return filters
+    }
+
     static func lineCap(_ s: String) -> LoomCAShapeLayerLineCap {
         switch s {
         case "round": return .round
@@ -169,15 +180,10 @@ extension Renderer {
             if l.backgroundFilters?.isEmpty == false { l.backgroundFilters = nil }
             return
         }
-        var filters: [Any] = []
         let blur = min(limits.blur, LoomSurfaceValues.number(s.backdrop, "blur", "value", default: s.backdrop.asDouble.map { CGFloat($0) } ?? 20))
-        #if canImport(CoreImage)
-        if blur > 0, let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]) { filters.append(f) }
         let saturation = LoomSurfaceValues.number(s.backdrop, "saturation", default: 1)
         let brightness = LoomSurfaceValues.number(s.backdrop, "brightness", default: 0)
-        if saturation != 1 || brightness != 0, let f = CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness]) { filters.append(f) }
-        #endif
-        l.backgroundFilters = filters
+        l.backgroundFilters = LoomSurfaceValues.backdropFilters(blur: blur, saturation: saturation, brightness: brightness)
         l.masksToBounds = true
     }
 

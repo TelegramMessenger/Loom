@@ -32,6 +32,17 @@ extension LoomMaterialTemplates {
 
     static func cloneExact(_ key: LoomMaterialKey) -> LoomCALayer? {
         let layer = LoomMaterialLayer()
+        guard key.reduced || key.inactive else {
+            layer.backgroundFilters = LoomSurfaceValues.backdropFilters(blur: 30, saturation: key.dark ? 2.4 : 2.2)
+            switch key.material {
+            case lightRaw: layer.backgroundColor = LoomTheme.rgb(0xF9F9F9, 0.6)
+            case darkRaw: layer.backgroundColor = LoomTheme.rgb(0x2C2C2C, 0.6)
+            case ultraDarkRaw: layer.backgroundColor = LoomTheme.rgb(0x202020, 0.75)
+            case menuRaw: layer.backgroundColor = LoomTheme.rgb(key.dark ? 0x2C2C2C : 0xF9F9F9, 0.8)
+            default: break
+            }
+            return layer
+        }
         switch key.material {
         case lightRaw: layer.backgroundColor = LoomTheme.rgb(0xF9F9F9)
         case darkRaw: layer.backgroundColor = LoomTheme.rgb(0x2C2C2C)

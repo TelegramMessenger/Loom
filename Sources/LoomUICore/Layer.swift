@@ -403,7 +403,19 @@ open class LoomCoreLayer {
 
     open var needsDisplayOnBoundsChange = false
     open var filters: [Any]?
-    open var backgroundFilters: [Any]?
+    open var backgroundFilters: [Any]? {
+        get { storedBackgroundFilters }
+        set {
+            let action = actionForChange("backgroundFilters", .backdrop, backdropFilter != (newValue as? [LoomBackdropFilter])?.first)
+            storedBackgroundFilters = newValue
+            run(action, "backgroundFilters")
+        }
+    }
+
+    private var storedBackgroundFilters: [Any]?
+
+    package var backdropFilter: LoomBackdropFilter? { (storedBackgroundFilters as? [LoomBackdropFilter])?.first }
+
     open var compositingFilter: Any?
 
     open var contents: Any? {

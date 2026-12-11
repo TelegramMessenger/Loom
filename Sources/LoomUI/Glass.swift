@@ -73,9 +73,7 @@ final class LoomGlass {
             root.backgroundColor = tint
             root.borderColor = border
             root.borderWidth = 0.5
-            #if canImport(CoreImage)
-            if let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 20]) { root.backgroundFilters = [f] }
-            #endif
+            root.backgroundFilters = LoomSurfaceValues.backdropFilters(blur: 20)
             root.masksToBounds = true
         }
     }

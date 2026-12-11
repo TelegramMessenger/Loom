@@ -613,6 +613,12 @@ final class TextLayer: LoomLayer {
         }
     }
 
+    private var hasMaterial = false
+
+    private var drawsUnderGlyphs: Bool {
+        hasMaterial || hasEffectSublayers && sublayers?.contains { $0 is LoomGradientLayer || $0 is LoomPathLayer } == true
+    }
+
     private func liftGlyphs(_ lift: Bool) {
         guard lift != (glyphs != nil) else { return }
         if lift {
@@ -851,7 +857,8 @@ final class TextLayer: LoomLayer {
         inset = style.padding
         align = style.textAlign
         if style.roll != .null || roll != nil { updateRoll(TextRollSpec(style.roll)) }
-        liftGlyphs(roll != nil || hasEffectSublayers && sublayers?.contains { $0 is LoomGradientLayer || $0 is LoomPathLayer } == true)
+        hasMaterial = style.backdrop != .null && LoomSurfaceValues.field(style.backdrop, "material") != nil
+        liftGlyphs(roll != nil || drawsUnderGlyphs)
         glyphs?.opacity = roll == nil ? 1 : 0
         refresh()
     }
@@ -914,7 +921,7 @@ final class TextLayer: LoomLayer {
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
         glyphs?.opacity = 1
-        liftGlyphs(hasEffectSublayers && sublayers?.contains { $0 is LoomGradientLayer || $0 is LoomPathLayer } == true)
+        liftGlyphs(drawsUnderGlyphs)
         LoomCATransaction.commit()
         refresh()
     }

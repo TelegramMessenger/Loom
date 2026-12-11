@@ -18,6 +18,7 @@ package struct LoomLayerChanges: OptionSet, Hashable, Sendable {
     package static let animations = LoomLayerChanges(rawValue: 1 << 10)
     package static let shape = LoomLayerChanges(rawValue: 1 << 11)
     package static let gradient = LoomLayerChanges(rawValue: 1 << 12)
+    package static let backdrop = LoomLayerChanges(rawValue: 1 << 13)
 }
 
 package protocol LoomLayerBacking: AnyObject {

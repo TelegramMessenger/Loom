@@ -13,6 +13,9 @@ final class LoomVisualBacking: LoomLayerBacking {
     private(set) var placed: [LoomVisualBacking] = []
     private var depth: CGFloat = 0
     private var fill: SpriteVisual?
+    private var tint: SpriteVisual?
+    private var backdrop: CompositionEffectBrush?
+    private var backdropFilter: LoomBackdropFilter?
     private(set) var fillClip: LoomRoundedClip?
     private(set) var maskClip: LoomRoundedClip?
     private var edge: ShapeVisual?
@@ -80,7 +83,7 @@ final class LoomVisualBacking: LoomLayerBacking {
 
     static let allCorners: LoomCACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .gradient, .animations]
+    private static let everything: LoomLayerChanges = [.geometry, .opacity, .hidden, .masksToBounds, .doubleSided, .look, .sublayers, .contents, .shape, .gradient, .backdrop, .animations]
 
     private init(thread: LoomCompositionThread) {
         self.thread = thread
@@ -121,7 +124,8 @@ final class LoomVisualBacking: LoomLayerBacking {
         if let shape = layer as? LoomCoreShapeLayer, changes.contains(.shape) || drawn != nil && changes.contains(.geometry) { draw(shape) }
         if changes.contains(.contents) || changes.contains(.look) { show(layer) } else if picture != nil, changes.contains(.geometry) { lay(layer) }
         if changes.contains(.look) || changes.contains(.animations) { shadow(layer) }
-        if changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer) }
+        let frosted = changes.contains(.backdrop) && frost(layer.backdropFilter)
+        if frosted || changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer, force: frosted) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
         if Self.shadedCount > 0, changes.contains(.geometry) || changes.contains(.sublayers) || changes.contains(.masksToBounds) {
             var backing: LoomVisualBacking? = self
@@ -182,7 +186,7 @@ final class LoomVisualBacking: LoomLayerBacking {
     private var content: SpriteVisual { body ?? visual }
 
     private func paint(_ color: LoomCGColor?) {
-        let host = fill ?? content
+        let host = tint ?? fill ?? content
         guard let value = color.flatMap(Self.color) else {
             if background != nil {
                 host.brush = nil
@@ -198,6 +202,25 @@ final class LoomVisualBacking: LoomLayerBacking {
             background = brush
         }
     }
+
+    private func frost(_ filter: LoomBackdropFilter?) -> Bool {
+        guard filter != backdropFilter else { return false }
+        if let filter {
+            if backdrop == nil || filter.saturation != backdropFilter?.saturation || filter.brightness != backdropFilter?.brightness {
+                let brush = try! thread.graphics.createBackdropBrush(Float(filter.saturation), Float(filter.brightness))!
+                try! brush.setSourceParameter("backdrop", thread.compositor.createBackdropBrush())
+                backdrop = brush
+                outlineObjects += 1
+            }
+            try! backdrop!.properties.insertScalar("Blur.BlurAmount", Float(min(max(filter.radius, 0), Self.blurLimit)))
+        } else {
+            backdrop = nil
+        }
+        backdropFilter = filter
+        return true
+    }
+
+    private static let blurLimit: CGFloat = 250
 
     var maskedCorners: LoomCACornerMask { outlined?.corners ?? [] }
 
@@ -230,9 +253,14 @@ final class LoomVisualBacking: LoomLayerBacking {
         guard force || shape != outlined else { return }
         let old = outlined
         outlined = shape
-        if shape.rounded != (old?.rounded ?? false) { refill(shape.rounded) }
+        refill(shape.rounded || backdrop != nil)
         let whole = shape.corners.isSuperset(of: Self.allCorners)
-        if let fill, fillClip?.whole != whole {
+        if let fill, !shape.rounded, fillClip != nil {
+            fill.clip = nil
+            fillClip = nil
+            outlineObjects += 1
+        }
+        if let fill, shape.rounded, fillClip?.whole != whole {
             let clip = LoomRoundedClip(thread.compositor, whole: whole)
             fill.clip = clip.clip
             fillClip = clip
@@ -733,22 +761,46 @@ final class LoomVisualBacking: LoomLayerBacking {
         pictured = nil
     }
 
-    private func refill(_ rounded: Bool) {
-        outlineObjects += 1
-        if rounded {
+    private func refill(_ apart: Bool) {
+        if apart, fill == nil {
             let created = try! thread.compositor.createSpriteVisual()!
             created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
             try! content.children.insertAtBottom(created)
             fill = created
-            if let background {
-                content.brush = nil
-                created.brush = background
-            }
-        } else if let created = fill {
+            content.brush = nil
+            created.brush = background
+            outlineObjects += 1
+        } else if !apart, let created = fill {
             try! content.children.remove(created)
+            created.brush = nil
+            if let tint {
+                tint.brush = nil
+                self.tint = nil
+            }
             fill = nil
             fillClip = nil
-            if let background { content.brush = background }
+            content.brush = background
+            outlineObjects += 1
+            return
+        }
+        guard let fill else { return }
+        if let backdrop {
+            if tint == nil {
+                let created = try! thread.compositor.createSpriteVisual()!
+                created.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+                try! fill.children.insertAtTop(created)
+                fill.brush = nil
+                created.brush = background
+                tint = created
+                outlineObjects += 1
+            }
+            if fill.brush !== backdrop { fill.brush = backdrop }
+        } else if let tint {
+            try! fill.children.remove(tint)
+            tint.brush = nil
+            self.tint = nil
+            fill.brush = background
+            outlineObjects += 1
         }
     }
 
