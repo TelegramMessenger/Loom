@@ -39,7 +39,11 @@ public final class LoomSectionView: NSView {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
-        if newWindow == nil { paging.reset() }
+        if newWindow !== window {
+            let interrupted = paging.isPaging
+            paging.reset()
+            if interrupted { settle(to: selectedIndex, animated: false) }
+        }
     }
 
     public override func viewDidMoveToWindow() {

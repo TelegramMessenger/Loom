@@ -140,6 +140,51 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(pages[2].superview === sections)
     }
 
+    func testMovingTheSectionsToAnotherWindowCancelsAnUnfinishedSwipe() throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let first = SwipeWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        let second = SwipeWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        first.isReleasedWhenClosed = false
+        second.isReleasedWhenClosed = false
+        defer { first.close(); second.close() }
+
+        let pages = [page(), page()]
+        let sections = LoomSectionView(frame: frame, pages: pages)
+        var positions: [CGFloat] = []
+        var selections: [Int] = []
+        sections.onPosition = { position, _ in positions.append(position) }
+        sections.onSelect = { selections.append($0) }
+        first.contentView = sections
+
+        func swipe(_ phase: Int64, _ finger: Int32) throws -> Bool {
+            let dx = LoomNavigationView.isScrollInverted ? finger : -finger
+            let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            return sections.handleScrollEvent(try XCTUnwrap(NSEvent(cgEvent: event)))
+        }
+
+        XCTAssertTrue(try swipe(1, -30))
+        XCTAssertTrue(try swipe(2, -60))
+        XCTAssertEqual(pages[0].frame.minX, -90)
+        XCTAssertTrue(pages[1].superview === sections)
+        XCTAssertEqual(positions.last, 0.225)
+
+        first.contentView = nil
+        second.contentView = sections
+        XCTAssertEqual(sections.selectedIndex, 0)
+        XCTAssertEqual(pages[0].frame, sections.bounds)
+        XCTAssertNil(pages[1].superview)
+        XCTAssertEqual(positions.last, 0)
+        XCTAssertTrue(selections.isEmpty)
+        XCTAssertFalse(try swipe(4, 0))
+
+        sections.select(1, animated: false)
+        XCTAssertEqual(sections.selectedIndex, 1)
+        XCTAssertEqual(pages[1].frame, sections.bounds)
+        XCTAssertEqual(selections, [1])
+    }
+
     func pageFrame(_ view: NSView) -> NSRect { view.superview?.superview?.frame ?? .zero }
 
     func testHeadersStackCallHeaderAdditionalAboveThePagesAndPushTheTopPageDown() {
