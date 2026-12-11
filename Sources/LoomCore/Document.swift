@@ -206,6 +206,13 @@ public enum PropKey: UInt8, CaseIterable {
 
     public static func named(_ name: String) -> PropKey? { byName[name] }
 
+    /// Raw values `ios-port` has claimed for six property keys past this one-byte range (its documents spell a key from 255 on with an
+    /// escape byte and 16 bits). Nothing may take them here: a port that later adopts the wider key assigns exactly these.
+    public static let reservedRawValues: [(rawValue: Int, name: String)] = [
+        (257, "accessibilityIncludesPrevious"), (258, "allowsHitTesting"), (259, "accessibilityFrame"),
+        (260, "accessibilityOutsets"), (261, "inputTraits"), (262, "searchBar"),
+    ]
+
     public static var aliases: [String: PropKey] { byName.filter { $0.key != String(describing: $0.value) } }
 
     public var isInternal: Bool { self == .binding || self == .condition || self == .items || self == .key || isSlotTarget || self == .menuPoint || self == .tapPoint }
