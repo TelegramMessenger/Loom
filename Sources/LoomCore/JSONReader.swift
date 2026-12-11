@@ -1,16 +1,16 @@
 import Foundation
 
-struct LoomJSONReader {
+struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
     private enum Failure: Error { case invalid }
 
-    private let bytes: String.UTF8View
-    private var cursor: String.UTF8View.Index
+    private let bytes: Bytes
+    private var cursor: Bytes.Index
     private var nodes: Int
     private let uniqueKeys: Bool
 
-    init(_ text: String, nodes: Int, uniqueKeys: Bool = false) {
-        bytes = text.utf8
-        cursor = text.unicodeScalars.first == "\u{feff}" ? bytes.index(bytes.startIndex, offsetBy: 3) : bytes.startIndex
+    init(_ bytes: Bytes, nodes: Int, uniqueKeys: Bool = false) {
+        self.bytes = bytes
+        cursor = bytes.starts(with: [0xef, 0xbb, 0xbf]) ? bytes.index(bytes.startIndex, offsetBy: 3) : bytes.startIndex
         self.nodes = nodes
         self.uniqueKeys = uniqueKeys
     }
@@ -228,7 +228,7 @@ struct LoomJSONReader {
         return .double(scalar)
     }
 
-    private func exactInteger(_ significand: String.UTF8View.SubSequence, negative: Bool, digits: Int, shift: Int) -> Int? {
+    private func exactInteger(_ significand: Bytes.SubSequence, negative: Bool, digits: Int, shift: Int) -> Int? {
         guard (-digits...19).contains(shift) else { return nil }
         let kept = digits + min(shift, 0)
         var count = 0
