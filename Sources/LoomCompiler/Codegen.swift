@@ -2273,7 +2273,7 @@ struct Codegen {
         }
         guard let fn = Builtin.named(name) else { throw error("unknown function \(name)" + Codegen.conversionHint(name), l) }
         if fn == .jsonDecode {
-            guard args.count == 2, case let .ident(type, _) = args[1] else { throw error("use jsonDecode(text, Type)", l) }
+            guard args.count == 2, let type = jsonDecodeTypeName(args[1], scope: scope) else { throw error("use jsonDecode(text, Type)", l) }
             var budget = 1024
             let schema = try jsonSchema(.named(type), depth: 0, budget: &budget, loc: l)
             try emit(args[0], scope, &code)
