@@ -138,7 +138,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         let frosted = changes.contains(.backdrop) && frost(layer.backdropFilter)
         if frosted || changes.contains(.look) || changes.contains(.geometry) || changes.contains(.masksToBounds) || changes.contains(.animations) { outline(layer, force: frosted) }
         if changes.contains(.sublayers) || changes.contains(.geometry) && !placed.isEmpty && layer.layerGeometry.sublayerMatrix != nil { arrange(layer) }
-        if veil != nil || changes.contains(.mask) && layer.mask != nil || changes.contains(.filters) && layer.filters != nil { unsettle() }
+        if veil != nil || changes.contains(.mask) && layer.mask != nil || changes.contains(.filters) && (layer.filters != nil || layer.compositingFilter != nil) { unsettle() }
         let spills = !changes.isDisjoint(with: [.geometry, .sublayers, .masksToBounds])
         if !Self.veiled.isEmpty || spills && Self.shadedCount > 0 {
             var backing: LoomVisualBacking? = self
@@ -395,13 +395,14 @@ final class LoomVisualBacking: LoomLayerBacking {
     private func cover(_ layer: LoomCoreLayer) {
         let masking = layer.mask
         wear(masking)
-        guard masking != nil || layer.blurRadius != nil else {
+        let blend = LoomBlend(layer.compositingFilter)
+        guard masking != nil || layer.blurRadius != nil || blend != nil else {
             uncover()
             if animations != nil { animate(layer, .animations) }
             return
         }
         let shape = masking.flatMap(LoomVeil.clipping)
-        let kind = LoomVeil.Kind(blurs: layer.blurRadius != nil, masks: masking != nil && shape == nil)
+        let kind = LoomVeil.Kind(blurs: layer.blurRadius != nil, masks: masking != nil && shape == nil, blend: blend)
         if veil?.kind != kind { uncover(for: kind) }
         let veil = veil!
         veil.hold(mask?.visual)
@@ -436,7 +437,7 @@ final class LoomVisualBacking: LoomLayerBacking {
         if let veil, let standing {
             veil.hold(nil)
             try! veil.wrapper.children.remove(standing)
-            try! visual.children.remove(veil.wrapper)
+            try! visual.children.remove(veil.top)
         }
         let children: [Visual] = shade.map { [$0.sprite, body!] } ?? parts
         if let kind {
@@ -448,7 +449,7 @@ final class LoomVisualBacking: LoomLayerBacking {
                 Self.veiled.append(Weak(backing: self))
             }
             let made = LoomVeil(thread, kind, stage: stage!)
-            try! visual.children.insertAtTop(made.wrapper)
+            try! visual.children.insertAtTop(made.top)
             veil = made
         } else {
             guard let standing else { return }

@@ -254,6 +254,7 @@ final class MaskAndBlurTests: PixelTestCase {
         assertSpan(swapped.row(20, "R"), 0...99)
         assertSpan(swapped.row(20, "G"), 100...149)
         let placed = try render(build) { _ in
+            LoomTransaction.setDisableActions(true)
             mask.backgroundColor = self.blue
             second.addSublayer(mask)
         }

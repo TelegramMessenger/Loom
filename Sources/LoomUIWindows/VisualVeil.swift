@@ -98,16 +98,43 @@ struct LoomSpill: Equatable {
     }
 }
 
+struct LoomBlend: Equatable {
+    var mode: Int32
+    var composites = false
+
+    init?(_ filter: Any?) {
+        guard let name = filter as? String, let blend = Self.named[name] else { return nil }
+        self = blend
+    }
+
+    private init(_ mode: Int32, composites: Bool = false) {
+        self.mode = mode
+        self.composites = composites
+    }
+
+    private static let named: [String: LoomBlend] = [
+        "multiplyBlendMode": LoomBlend(0), "screenBlendMode": LoomBlend(1), "darkenBlendMode": LoomBlend(2), "lightenBlendMode": LoomBlend(3),
+        "colorBurnBlendMode": LoomBlend(5), "linearBurnBlendMode": LoomBlend(6), "colorDodgeBlendMode": LoomBlend(9), "linearDodgeBlendMode": LoomBlend(10),
+        "overlayBlendMode": LoomBlend(11), "softLightBlendMode": LoomBlend(12), "hardLightBlendMode": LoomBlend(13), "differenceBlendMode": LoomBlend(18),
+        "exclusionBlendMode": LoomBlend(19), "hueBlendMode": LoomBlend(20), "saturationBlendMode": LoomBlend(21), "colorBlendMode": LoomBlend(22),
+        "luminosityBlendMode": LoomBlend(23), "subtractBlendMode": LoomBlend(24), "divideBlendMode": LoomBlend(25),
+        "sourceInCompositing": LoomBlend(2, composites: true), "sourceOutCompositing": LoomBlend(4, composites: true), "sourceAtopCompositing": LoomBlend(6, composites: true),
+    ]
+}
+
 final class LoomVeil {
     struct Kind: Equatable {
         var blurs: Bool
         var masks: Bool
+        var blend: LoomBlend?
     }
 
     let kind: Kind
     let wrapper: ContainerVisual
     let brush: CompositionEffectBrush?
-    let surface: CompositionVisualSurface?
+    let top: ContainerVisual
+    let holder: ContainerVisual?
+    let surfaces: [CompositionVisualSurface]
     private(set) var spill = LoomSpill()
     private(set) var scale: CGFloat = 1
     private let thread: LoomCompositionThread
@@ -127,23 +154,26 @@ final class LoomVeil {
         self.kind = kind
         self.stage = stage
         let compositor = thread.compositor
+        var surfaces: [CompositionVisualSurface] = []
+        func feed(_ visual: Visual, _ brush: CompositionEffectBrush, _ name: String) {
+            let surface = try! compositor.createVisualSurface()!
+            surface.sourceVisual = visual
+            let source = try! compositor.createSurfaceBrush(surface)!
+            source.stretch = .fill
+            try! brush.setSourceParameter(name, source)
+            surfaces.append(surface)
+        }
         if kind.blurs || kind.masks {
             let layer = try! compositor.createLayerVisual()!
             let brush = try! thread.graphics.createLayerBrush(kind.blurs, kind.masks)!
             if kind.masks {
-                let holder = try! compositor.createContainerVisual()!
+                let outer = try! compositor.createContainerVisual()!
                 let host = try! compositor.createContainerVisual()!
-                try! holder.children.insertAtTop(host)
-                let surface = try! compositor.createVisualSurface()!
-                surface.sourceVisual = holder
-                let mask = try! compositor.createSurfaceBrush(surface)!
-                mask.stretch = .fill
-                try! brush.setSourceParameter("mask", mask)
+                try! outer.children.insertAtTop(host)
+                feed(outer, brush, "mask")
                 self.host = host
-                self.surface = surface
             } else {
                 host = nil
-                surface = nil
             }
             layer.effect = brush
             wrapper = layer
@@ -152,8 +182,23 @@ final class LoomVeil {
             wrapper = try! compositor.createContainerVisual()!
             brush = nil
             host = nil
-            surface = nil
         }
+        if let blend = kind.blend {
+            let sprite = try! compositor.createSpriteVisual()!
+            let holder = try! compositor.createContainerVisual()!
+            let brush = try! thread.graphics.createBlendBrush(blend.mode, blend.composites)!
+            try! brush.setSourceParameter("backdrop", compositor.createBackdropBrush())
+            try! holder.children.insertAtTop(wrapper)
+            feed(holder, brush, "source")
+            sprite.brush = brush
+            sprite.relativeSizeAdjustment = Vector2(x: 1, y: 1)
+            self.holder = holder
+            top = sprite
+        } else {
+            holder = nil
+            top = wrapper
+        }
+        self.surfaces = surfaces
         wrapper.relativeSizeAdjustment = Vector2(x: 1, y: 1)
         stage.relativeSizeAdjustment = Vector2(x: 1, y: 1)
         try! wrapper.children.insertAtTop(stage)
@@ -201,7 +246,7 @@ final class LoomVeil {
         self.scale = scale
         let bounds = layer.layerGeometry.bounds
         var next = LoomSpill()
-        if brush != nil {
+        if brush != nil || kind.blend != nil {
             next = LoomSpill(LoomSpill.extent(of: layer, drawn: true), around: bounds).map { $0 + (kind.blurs ? Self.blurReach(layer) : 0) }
             if kind.masks, !kind.blurs, let mask = layer.mask, !Self.moves(mask) {
                 next = next.within(LoomSpill(Self.reach(of: mask, under: layer), around: bounds))
@@ -211,19 +256,24 @@ final class LoomVeil {
         if next != spill {
             changed = true
             spill = next
-            wrapper.offset = Vector3(x: Float(-next.left), y: Float(-next.top), z: 0)
-            wrapper.size = Vector2(x: Float(next.left + next.right), y: Float(next.top + next.bottom))
+            for visual in holder == nil ? [wrapper] : [wrapper, top] {
+                visual.offset = Vector3(x: Float(-next.left), y: Float(-next.top), z: 0)
+                visual.size = Vector2(x: Float(next.left + next.right), y: Float(next.top + next.bottom))
+            }
             stage.offset = Vector3(x: Float(next.left), y: Float(next.top), z: 0)
             stage.size = Vector2(x: Float(-next.left - next.right), y: Float(-next.top - next.bottom))
         }
-        if let surface, let host {
-            host.offset = Vector3(x: Float(-bounds.origin.x), y: Float(-bounds.origin.y), z: 0)
+        host?.offset = Vector3(x: Float(-bounds.origin.x), y: Float(-bounds.origin.y), z: 0)
+        if !surfaces.isEmpty {
             let wanted = CGRect(x: -next.left, y: -next.top, width: bounds.size.width + next.left + next.right, height: bounds.size.height + next.top + next.bottom)
             if source != wanted {
                 changed = true
                 source = wanted
-                surface.sourceOffset = Vector2(x: Float(wanted.origin.x), y: Float(wanted.origin.y))
-                surface.sourceSize = Vector2(x: Float(wanted.size.width), y: Float(wanted.size.height))
+                holder?.size = Vector2(x: Float(bounds.size.width), y: Float(bounds.size.height))
+                for surface in surfaces {
+                    surface.sourceOffset = Vector2(x: Float(wanted.origin.x), y: Float(wanted.origin.y))
+                    surface.sourceSize = Vector2(x: Float(wanted.size.width), y: Float(wanted.size.height))
+                }
             }
         }
         if kind.blurs, let brush {

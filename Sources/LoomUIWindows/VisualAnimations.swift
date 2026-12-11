@@ -313,10 +313,12 @@ final class LoomVisualAnimations {
                 let (k, limit) = (LoomClockTime.number(Double(veil.scale)), LoomClockTime.number(Double(LoomVeil.blurLimit)))
                 wanted.append(("v.Blur", brush, "Blur.BlurAmount", scratch.fit([(channels.blur.text, .scalar)]) { "(Clamp(\($0[0]), 0, \(limit)) * \(k))" }))
             }
-            if resized, let surface = veil.surface {
+            if resized, !veil.surfaces.isEmpty {
                 let m = veil.spill
                 let (dx, dy) = (LoomClockTime.number(Double(m.left + m.right)), LoomClockTime.number(Double(m.top + m.bottom)))
-                wanted.append(("v.SourceSize", surface, "SourceSize", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }))
+                let source = scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]) + \(dx), \($0[1]) + \(dy))" }
+                for (index, surface) in veil.surfaces.enumerated() { wanted.append(("v.SourceSize\(index)", surface, "SourceSize", source)) }
+                if let holder = veil.holder { wanted.append(("v.Size", holder, "Size", scratch.fit([(box[2].text, .scalar), (box[3].text, .scalar)]) { "Vector2(\($0[0]), \($0[1]))" })) }
             }
         }
         if let shape = channels.shape, let drawn = backing.drawn {

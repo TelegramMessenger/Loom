@@ -157,6 +157,7 @@ final class LoomCompositionClock {
     func letGo() {
         guard held != nil else { return }
         held = nil
+        start()
         anchor()
     }
 }

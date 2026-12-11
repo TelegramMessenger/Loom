@@ -429,7 +429,12 @@ open class LoomCoreLayer {
 
     package var backdropFilter: LoomBackdropFilter? { (storedBackgroundFilters as? [LoomBackdropFilter])?.first }
 
-    open var compositingFilter: Any?
+    open var compositingFilter: Any? {
+        didSet {
+            if let old = oldValue as? String, old == compositingFilter as? String { return }
+            record(.filters)
+        }
+    }
 
     open var contents: Any? {
         get { look.contents }

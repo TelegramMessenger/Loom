@@ -108,7 +108,10 @@ enum LoomSurfaceValues {
         return CIFilter(name: "CI\(base)BlendMode")
     }
     #else
-    static func blendFilter(_ name: String) -> Any? { nil }
+    static func blendFilter(_ name: String) -> Any? {
+        guard blendModes.contains(name) else { return nil }
+        return name + (name.hasPrefix("source") ? "Compositing" : "BlendMode")
+    }
     #endif
 
     static func backdropFilters(blur: CGFloat, saturation: CGFloat = 1, brightness: CGFloat = 0) -> [Any] {
