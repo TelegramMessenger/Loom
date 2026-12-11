@@ -1,7 +1,7 @@
 #if os(Windows)
 import Foundation
 import LoomGeometry
-import LoomGraphics
+import LoomWindows
 
 public enum LoomTextInk: Equatable {
     case none

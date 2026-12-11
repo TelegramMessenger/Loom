@@ -4,14 +4,14 @@ A SwiftPM executable that shows one Loom document in a window: a field, a button
 
 ## Build
 
-You need Swift, Visual Studio with the C++ x64 tools, the Windows SDK, and `LoomGraphics` and `LoomWinRT` checked out beside Loom, with `LoomGraphics\build.cmd` run once.
+You need Swift, Visual Studio with the C++ x64 tools, the Windows SDK, and `LoomWindows` and `LoomWinRT` checked out beside Loom, with `LoomWindows\build.cmd` run once.
 
 ```powershell
 pwsh build.ps1 -Run
 pwsh build.ps1 -Msix -Certificate <thumbprint>
 ```
 
-The first leaves a folder in `.build\App-release` that runs on any PC with Windows 10 2004 or later: the app, `LoomGraphics.dll`, the document, and only the parts of the Swift and Visual C++ runtimes they use. The second also packs that folder into `.build\App.msix`; the certificate's subject must be the manifest's `Publisher`.
+The first leaves a folder in `.build\App-release` that runs on any PC with Windows 10 2004 or later: the app, `LoomWindows.dll`, the document, and only the parts of the Swift and Visual C++ runtimes they use. The second also packs that folder into `.build\App.msix`; the certificate's subject must be the manifest's `Publisher`.
 
 Use `build.ps1` rather than `swift run`: an app that `swift build` linked by itself has no manifest, and Windows can't find Loom's classes without one.
 

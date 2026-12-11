@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 import LoomCompiler
 import LoomGeometry
-import LoomGraphics
+import LoomWindows
 @testable import LoomUI
 @testable import LoomUICore
 @testable import LoomUIWindows

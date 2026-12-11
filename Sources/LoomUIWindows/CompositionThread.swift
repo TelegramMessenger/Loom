@@ -1,7 +1,7 @@
 import Dispatch
 import Foundation
-import LoomGraphics
 import LoomUICore
+import LoomWindows
 import UWP
 import WinSDK
 

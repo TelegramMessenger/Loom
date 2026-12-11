@@ -3,8 +3,8 @@ import XCTest
 import LoomCompiler
 import LoomCore
 import LoomGeometry
-import LoomGraphics
 import LoomPlatform
+import LoomWindows
 @_spi(LoomTools) @testable import LoomUI
 @testable import LoomUICore
 @testable import LoomUIWindows

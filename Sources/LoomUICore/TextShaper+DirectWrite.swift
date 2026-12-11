@@ -1,7 +1,7 @@
 #if os(Windows)
 import Foundation
 import LoomGeometry
-import LoomGraphics
+import LoomWindows
 
 public struct LoomTextShaper {
     let layout: TextLayout

@@ -1,5 +1,5 @@
-import LoomGraphics
 import LoomUICore
+import LoomWindows
 
 final class LoomFrameClock {
     private let clock: LoomCompositionClock

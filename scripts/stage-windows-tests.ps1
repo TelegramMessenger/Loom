@@ -1,21 +1,21 @@
 param(
     [string]$ScratchPath = (Join-Path $PSScriptRoot '..\.build'),
     [string]$Configuration = 'debug',
-    [string]$LoomGraphics = (Join-Path $PSScriptRoot '..\..\LoomGraphics')
+    [string]$LoomWindows = (Join-Path $PSScriptRoot '..\..\LoomWindows')
 )
 $ErrorActionPreference = 'Stop'
 $products = Join-Path $ScratchPath $Configuration
-$dll = Join-Path $LoomGraphics 'out\LoomGraphics.dll'
+$dll = Join-Path $LoomWindows 'out\LoomWindows.dll'
 foreach ($required in @($products, $dll)) {
     if (-not (Test-Path $required)) { throw "$required was not found" }
 }
 Copy-Item $dll $products -Force
-$classes = & (Join-Path $PSScriptRoot 'loom-graphics-classes.ps1') -LoomGraphics $LoomGraphics
+$classes = & (Join-Path $PSScriptRoot 'loom-windows-classes.ps1') -LoomWindows $LoomWindows
 $entries = $classes | ForEach-Object { "    <activatableClass name=""$_"" threadingModel=""both"" xmlns=""urn:schemas-microsoft-com:winrt.v1"" />" }
 $manifest = @(
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     '<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">'
-    '  <file name="LoomGraphics.dll">'
+    '  <file name="LoomWindows.dll">'
     $entries
     '  </file>'
     '</assembly>'

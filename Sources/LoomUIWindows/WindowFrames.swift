@@ -1,6 +1,6 @@
-import LoomGraphics
 import LoomPlatform
 import LoomUICore
+import LoomWindows
 
 final class LoomWindowFrames {
     final class Link: LoomFrameLink {

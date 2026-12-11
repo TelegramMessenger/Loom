@@ -1,7 +1,7 @@
 import Foundation
 import LoomGeometry
-import LoomGraphics
 import LoomPlatform
+import LoomWindows
 
 final class LoomWindowAccessibility: LoomAccessibilityLink {
     private struct Node {

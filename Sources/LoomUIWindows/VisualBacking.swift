@@ -1,7 +1,7 @@
 import Foundation
 import LoomGeometry
-import LoomGraphics
 import LoomUICore
+import LoomWindows
 import UWP
 import WindowsFoundation
 

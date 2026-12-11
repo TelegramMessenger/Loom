@@ -23,7 +23,7 @@
   <Extensions>
     <Extension Category="windows.activatableClass.inProcessServer">
       <InProcessServer>
-        <Path>LoomGraphics.dll</Path>
+        <Path>LoomWindows.dll</Path>
 {{classes}}
       </InProcessServer>
     </Extension>

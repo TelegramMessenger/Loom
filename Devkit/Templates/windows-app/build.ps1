@@ -1,7 +1,7 @@
 param(
     [ValidateSet('debug', 'release')][string]$Configuration = 'release',
     [string]$Loom = (Join-Path $PSScriptRoot '..\..\..'),
-    [string]$LoomGraphics = (Join-Path $Loom '..\LoomGraphics'),
+    [string]$LoomWindows = (Join-Path $Loom '..\LoomWindows'),
     [string]$ScratchPath = (Join-Path $PSScriptRoot '.build'),
     [int]$Jobs = [Environment]::ProcessorCount,
     [string]$Certificate,
@@ -33,9 +33,9 @@ $crt = Find-Latest "$studio\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" 'The Visual 
 $swiftCore = Get-Command swiftCore.dll -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $swiftCore) { throw 'The Swift runtime was not found' }
 $swift = Split-Path $swiftCore.Source
-$dll = Join-Path $LoomGraphics 'out\LoomGraphics.dll'
-if (-not (Test-Path $dll)) { throw "$dll was not found: run build.cmd in LoomGraphics first" }
-$classes = & (Join-Path $Loom 'scripts\loom-graphics-classes.ps1') -LoomGraphics $LoomGraphics
+$dll = Join-Path $LoomWindows 'out\LoomWindows.dll'
+if (-not (Test-Path $dll)) { throw "$dll was not found: run build.cmd in LoomWindows first" }
+$classes = & (Join-Path $Loom 'scripts\loom-windows-classes.ps1') -LoomWindows $LoomWindows
 
 function Write-Manifest([string]$From, [string]$To, [string]$Format) {
     $entries = ($classes | ForEach-Object { $Format -f $_ }) -join "`r`n"

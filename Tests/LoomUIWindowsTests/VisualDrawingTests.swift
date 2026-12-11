@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import LoomGeometry
-import LoomGraphics
+import LoomWindows
 @testable import LoomUICore
 @testable import LoomUIWindows
 

@@ -1,6 +1,6 @@
 #if os(Windows)
 import Foundation
-import LoomGraphics
+import LoomWindows
 import WinSDK
 
 extension LoomCoreImage {
