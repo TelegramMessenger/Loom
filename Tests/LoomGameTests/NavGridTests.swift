@@ -249,6 +249,27 @@ final class NavGridTests: XCTestCase {
         }
     }
 
+    func testAlternatingAgentSizesAcrossDoorChanges() {
+        let g = grid(blocked: [box(0, -5.5, 2, 9), box(0, 5.5, 2, 9)])
+        func crosses(_ radius: Float) -> Bool {
+            g.reachable(from: [-5, 0], to: [5, 0], radius: radius)
+        }
+        XCTAssertTrue(crosses(0.25))
+        XCTAssertFalse(crosses(1.25))
+        let work = g.work
+        XCTAssertTrue(crosses(0.25))
+        XCTAssertFalse(crosses(1.25))
+        XCTAssertLessThan(g.work - work, g.cellCount)
+        g.update(blocked: [], open: [])
+        XCTAssertTrue(crosses(1.25))
+        XCTAssertTrue(crosses(0.25))
+        XCTAssertTrue(crosses(0.75))
+        g.update(blocked: [box(0, 0, 2, 20)], open: [])
+        XCTAssertFalse(crosses(0.25))
+        XCTAssertFalse(crosses(0.75))
+        XCTAssertFalse(crosses(1.25))
+    }
+
     func testFarmTimings() {
         var random = Random(state: 11)
         var shapes: [LoomNavShape] = []
