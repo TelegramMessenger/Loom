@@ -2273,12 +2273,7 @@ struct Codegen {
         }
         guard let fn = Builtin.named(name) else { throw error("unknown function \(name)" + Codegen.conversionHint(name), l) }
         if fn == .jsonDecode {
-            guard args.count == 2, let type = jsonDecodeTypeName(args[1], scope: scope) else { throw error("use jsonDecode(text, Type)", l) }
-            var budget = 1024
-            let schema = try jsonSchema(.named(type), depth: 0, budget: &budget, loc: l)
-            try emit(args[0], scope, &code)
-            code.append(.push(schema))
-            code.append(.call(fn, 2))
+            try emitJSONDecode(args, scope, &code, loc: l)
             return
         }
         if [.jsonParse, .jsonEncode, .dateParse, .parseInt, .parseDouble].contains(fn), args.count != 1 { throw error("\(name) takes one argument", l) }
@@ -2323,6 +2318,15 @@ struct Codegen {
         code.append(.each(.map, Int32(exprs.count - 1), UInt8(scope.localCount)))
         code.append(.push(.int(0)))
         code.append(.index)
+    }
+
+    private mutating func emitJSONDecode(_ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
+        guard args.count == 2, let type = jsonDecodeTypeName(args[1], scope: scope) else { throw error("use jsonDecode(text, Type)", l) }
+        var budget = 1024
+        let schema = try jsonSchema(.named(type), depth: 0, budget: &budget, loc: l)
+        try emit(args[0], scope, &code)
+        code.append(.push(schema))
+        code.append(.call(.jsonDecode, 2))
     }
 
     func jsonSchema(_ type: LoomType, depth: Int, budget: inout Int, loc: Location) throws -> Value {
