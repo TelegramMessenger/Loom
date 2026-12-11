@@ -159,6 +159,13 @@ public final class Node3D {
         return (part.lo, part.hi)
     }
 
+    var pickBounds: (F3, F3)? {
+        guard partName.isEmpty, let asset = modelAsset, asset.skeleton != nil, !asset.clips.isEmpty else { return modelBounds }
+        guard let player = animPlayer else { return hiddenSubmeshes.isEmpty ? (asset.bindLo, asset.bindHi) : visibleBounds }
+        player.ensureEvaluated()
+        return asset.posedBounds(player.skinMatrices, hidden: hiddenSubmeshes) ?? modelBounds
+    }
+
     func applyMaterialColors() {
         materialTints.removeAll(keepingCapacity: true)
         guard let colors = materialColors, let asset = modelAsset else { return }
@@ -1475,7 +1482,7 @@ public final class Scene3DModel {
             let localHi: F3
             if let m = n.deformedMesh ?? n.mesh {
                 localLo = m.lo; localHi = m.hi
-            } else if let bounds = n.modelBounds {
+            } else if let bounds = n.pickBounds {
                 localLo = bounds.0; localHi = bounds.1
             } else {
                 continue

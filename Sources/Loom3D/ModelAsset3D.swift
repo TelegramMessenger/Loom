@@ -451,6 +451,26 @@ public final class Model3DAsset {
         return part
     }
 
+    func posedBounds(_ skin: [M4], hidden: Set<ObjectIdentifier>) -> (F3, F3)? {
+        guard skin.count == jointRank.count else { return nil }
+        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
+        for sub in submeshes where !hidden.contains(ObjectIdentifier(sub)) {
+            guard sub.isSkinned, sub.rankBounds.count == skin.count * 2, sub.rankOffsets.count == skin.count + 1 else {
+                lo = simd_min(lo, sub.lo)
+                hi = simd_max(hi, sub.hi)
+                continue
+            }
+            for joint in 0 ..< skin.count {
+                let rank = Int(jointRank[joint])
+                guard rank >= 0, rank < skin.count, sub.rankOffsets[rank + 1] > sub.rankOffsets[rank] else { continue }
+                let box = M3D.transformBounds(skin[joint], sub.rankBounds[rank * 2], sub.rankBounds[rank * 2 + 1])
+                lo = simd_min(lo, box.0)
+                hi = simd_max(hi, box.1)
+            }
+        }
+        return lo.x <= hi.x ? (lo, hi) : nil
+    }
+
     public convenience init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
         try payload.validate(limits: limits)
         try self.init(id: id, validatedPayload: payload)

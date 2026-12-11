@@ -160,6 +160,28 @@ final class ModelPartTests: XCTestCase {
         XCTAssertNil(p.scene.pick(origin: F3(2, 5, 0), direction: F3(0, -1, 0)))
     }
 
+    func testAnimatedModelsPickTheirCurrentPoseNotTheirPaddedBounds() throws {
+        var payload = Self.payload()
+        payload.animations = [.init(name: "lift", duration: 1, tracks: [
+            .init(jointIndex: 2, times: [0, 1], translations: [0, 0, 0, 0, 3, 0]),
+            .init(jointIndex: 1, times: [0, 1], scales: [1, 1, 1, 0, 0, 0]),
+        ])]
+        ModelLibrary.register(name: "lifted.glb", payload: payload)
+        let (_, p) = try view("""
+            Model("lifted.glb").play("lift", loop: false, time: 1).speed(0).id("m")
+        """)
+        p.render(dt: 0)
+        let asset = try XCTUnwrap(p.scene.node("m")?.modelAsset)
+        XCTAssertGreaterThan(asset.hi.z, 2, "culling bounds stay padded for every pose")
+        XCTAssertNil(p.scene.pick(origin: F3(0, 10, 2), direction: F3(0, -1, 0)), "the padding around the model isn't pickable")
+        let lifted = try XCTUnwrap(p.scene.pick(origin: F3(0, 10, 0), direction: F3(0, -1, 0)))
+        XCTAssertEqual(lifted.id, "m")
+        XCTAssertEqual(lifted.point.y, 4, accuracy: 0.01, "the hit is on the lifted box, where it's drawn")
+        XCTAssertNil(p.scene.pick(origin: F3(-2, 10, 0), direction: F3(0, -1, 0)), "a part scaled to zero isn't pickable")
+        XCTAssertGreaterThan(asset.hi.x, 3)
+        XCTAssertNil(p.scene.pick(origin: F3(3, 10, 0), direction: F3(0, -1, 0)))
+    }
+
     func testAnUnknownPartDrawsNothingAndIsReported() throws {
         let (_, p) = try view("""
             Model("parts.glb").part("entry.missing").id("m")
