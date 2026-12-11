@@ -89,7 +89,7 @@ VStack {
 ```
 
 - `import "./components.loom"` brings the names into scope directly; `import name from "…"` puts them under `name.`.
-- A module may declare `type`, `enum`, `component`, pure `func` and constant `let` (optionally `export`). Duplicate names and import cycles are compile errors.
+- A module may declare `type`, `enum`, `component`, pure `func` and constant `let` (optionally `export`). Duplicate names and import cycles are compile errors. A function’s type parameters shadow module types of the same name within that function.
 - Paths are relative to the importing file and stay inside the nearest enclosing `Loom` folder (or the input folder). A module has no views, so compiling it alone fails with `no views`; `loomc compile --skip-modules` reports it as a module.
 - Imports resolve when compiling; a compiled screen loads without the module files. The compiler reuses the parsed definitions of embedded `loom:` modules across recompiles. File imports are read and parsed for each compilation.
 - A host prelude may declare top-level constant `let`s next to its components, for shared design values such as `let pageInset = 20`. Every document and module compiled with that prelude sees them without an import, and they fold into the bytecode like literals. A document's own state, locals, parameters and module names with the same name win.

@@ -658,4 +658,25 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(prelude["ColorStrip"], "transition `softGrow|softShrink` and trailing text")
     }
 
+
+    func testImportedGenericParameterCanShadowModuleType() throws {
+        let module = """
+        type Item { label: string }
+        func identity<Item>(value: Item) -> Item {
+            let copy: Item = value
+            return copy
+        }
+        func first<Item>(values: [Item]) -> Item = values[0]
+        func label(item: Item) -> string = item.label
+        """
+        let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
+        let control = try LoomCompiler.compile(#"import tools from "./tools.loom"; Text(tools.label(["label": "Record"]))"#, modules: resolver)
+        XCTAssertEqual(LoomRuntime(document: control).root.style.text, "Record")
+        let source = #"""
+        import tools from "./tools.loom"
+        VStack { Text(tools.identity("Generic")); Text(tools.first(["List"])); Text(tools.label(["label": "Record"])) }
+        """#
+        let document = try LoomCompiler.compile(source, modules: resolver)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
+    }
 }

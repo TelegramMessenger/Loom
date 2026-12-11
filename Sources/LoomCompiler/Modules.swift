@@ -222,16 +222,23 @@ struct ModuleGraph {
             for function in file.functions {
                 guard let key = own[function.name] else { continue }
                 entry.functions.append((key, function.params, function.body, function.loc))
-                if let types = file.functionTypes[function.name] {
+                let types = file.functionTypes[function.name]
+                let typeTable: [String: String]
+                if let generics = types?.generics, !generics.isEmpty {
+                    typeTable = visibleTypes.filter { !generics.contains($0.key) }
+                } else {
+                    typeTable = visibleTypes
+                }
+                if let types {
                     entry.functionTypes[key] = FunctionTypes(
-                        parameters: types.parameters.mapValues { remap($0, table: visibleTypes) },
-                        result: types.result.map { remap($0, table: visibleTypes) },
+                        parameters: types.parameters.mapValues { remap($0, table: typeTable) },
+                        result: types.result.map { remap($0, table: typeTable) },
                         generics: types.generics
                     )
                 }
                 if let bindings = file.funcBindings[function.name] {
                     entry.funcBindings[key] = bindings.map {
-                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: visibleTypes) }, value: $0.value, loc: $0.loc)
+                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: typeTable) }, value: $0.value, loc: $0.loc)
                     }
                 }
             }

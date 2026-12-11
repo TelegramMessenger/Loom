@@ -475,27 +475,26 @@ struct Codegen {
     mutating func functionCode(_ f: (name: String, params: [String], body: ExprAST, loc: Location)) throws -> [Instr] {
         let scope = Scope(parent: nil, module: modules?.origins[f.name] ?? 0)
         for p in f.params { scope.bindLocal(p) }
-        if let types = file.functionTypes[f.name] {
-            scope.localTypes = types.parameters
-        }
+        let types = file.functionTypes[f.name]
+        if let types { scope.localTypes = types.parameters }
         let bindings = file.funcBindings[f.name] ?? []
         var code: [Instr] = []
         if bindings.isEmpty {
-            if let result = file.functionTypes[f.name]?.result { try requireType(f.body, result, scope: scope, loc: f.loc) }
+            if let result = types?.result { try requireType(f.body, result, scope: scope, loc: f.loc) }
             try emit(f.body, scope, &code)
         } else {
             guard f.params.count + bindings.count <= 64 else { throw error("func \(f.name) has too many local bindings (max 64)", f.loc) }
             code = [.frame(UInt8(f.params.count + bindings.count))]
-            try emitPureBindings(bindings[...], body: f.body, resultType: file.functionTypes[f.name]?.result, scope: scope, loc: f.loc, code: &code)
+            try emitPureBindings(bindings[...], body: f.body, resultType: types?.result, generics: types?.generics ?? [], scope: scope, loc: f.loc, code: &code)
         }
         return code
     }
 
-    mutating func emitPureBindings(_ bindings: ArraySlice<PureBinding>, body: ExprAST, resultType: LoomType?, scope: Scope, loc: Location, code: inout [Instr]) throws {
+    mutating func emitPureBindings(_ bindings: ArraySlice<PureBinding>, body: ExprAST, resultType: LoomType?, generics: Set<String>, scope: Scope, loc: Location, code: inout [Instr]) throws {
         var current = scope
         for binding in bindings {
             if let declared = binding.type {
-                try validateType(declared, binding.loc)
+                try validateType(declared, binding.loc, generics: generics)
                 try requireType(binding.value, declared, scope: current, loc: binding.loc)
             }
             try emit(binding.value, current, &code)
