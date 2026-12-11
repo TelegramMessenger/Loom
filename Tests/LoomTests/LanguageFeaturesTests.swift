@@ -364,6 +364,28 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "total"), .int(7))
     }
 
+    func testSumKeepsAdditionOrderAndResumesAtTheFirstNonNumber() {
+        let cases: [[Value]] = [
+            [.double(1e16), .int(1), .double(-1e16), .double(0.25)],
+            [.int(Int.max), .int(1), .int(-Int.max), .double(0.5)],
+            [.int(Int.min), .int(-1), .double(0.125)],
+            [.int(3), .double(0.5), .int(4), .string(" kg"), .int(2)],
+            [.double(0.5), .double(0.25), .bool(true), .double(0.5)],
+            [.double(0.5), .int(1), .null, .int(2)],
+            [.double(-0.0), .double(-0.0)],
+        ]
+        for values in cases {
+            let expected = values.reduce(Value.int(0)) { VM.binary(.add, $0, $1) }
+            let actual = VM.call(.sum, [.list(values)], nil)
+            if case let .double(number) = expected {
+                guard case let .double(sum) = actual else { return XCTFail("Expected a double") }
+                XCTAssertEqual(sum.bitPattern, number.bitPattern)
+            } else {
+                XCTAssertEqual(actual, expected)
+            }
+        }
+    }
+
     func testSlotArityMissingFallbackAndUnknownSlots() throws {
         let declaration = "component Panel { VStack { slot detail(42) } }\n"
         for (source, diagnostic) in [

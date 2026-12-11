@@ -1293,8 +1293,20 @@ public enum VM {
                         continue
                     }
                 }
-                var result: Value = .int(total)
-                for value in list[index...] { result = binary(.add, result, value) }
+                var result = binary(.add, .int(total), list[index])
+                var next = index + 1
+                if case var .double(sum) = result {
+                    numbers: while next < list.count {
+                        switch list[next] {
+                        case let .double(number): sum += number
+                        case let .int(integer): sum += Double(integer)
+                        default: break numbers
+                        }
+                        next += 1
+                    }
+                    result = .double(sum)
+                }
+                for value in list[next...] { result = binary(.add, result, value) }
                 return result
             }
             return .int(total)
