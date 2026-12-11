@@ -204,6 +204,26 @@ final class CoreTests: XCTestCase {
         ])
     }
 
+    func testSpriteSeekKeepsTheCurrentFrameForItsFullDuration() {
+        let s = sheet()
+        var run = LoomSpriteAnimator(clip: 1)
+        run.seek(0.3, sheet: s)
+        XCTAssertEqual(run.frame(in: s), 7)
+        run.advance(0.05, sheet: s, event: { _, _ in }, ended: { _ in })
+        XCTAssertEqual(run.frame(in: s), 7)
+        var land = LoomSpriteAnimator(clip: 2)
+        land.seek(0.15, sheet: s)
+        XCTAssertFalse(land.finished)
+        var ended: [Int] = []
+        land.advance(0.06, sheet: s, event: { _, _ in }, ended: { ended.append($0) })
+        XCTAssertEqual(ended, [2])
+        XCTAssertEqual(land.clip, 0)
+        var die = LoomSpriteAnimator(clip: 3)
+        die.seek(0.2, sheet: s)
+        XCTAssertTrue(die.finished)
+        XCTAssertEqual(die.frame(in: s), 11)
+    }
+
     func testSpriteClipsEventsAndStateSwitching() {
         let s = sheet()
         XCTAssertEqual(s.sourceRect(frame: 5).x, 1 + 18)
