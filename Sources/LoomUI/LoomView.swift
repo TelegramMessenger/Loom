@@ -2351,7 +2351,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     @discardableResult
     public func focusField(id: String) -> Bool {
         if scheduled { update(force: false) }
-        guard let e = textInputElement(id: id) else { return false }
+        guard let e = textInputElement(id: id), !e.style.disabled else { return false }
         if let input = materializedInput(e), let responder = input.responder {
             return window?.makeFirstResponder(responder) ?? false
         }
@@ -2426,7 +2426,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         var found: NSResponder?
         func visit(_ e: Element) {
             if found != nil { return }
-            if e.kind == .textField || e.kind.isFieldInput {
+            if !e.style.disabled, e.kind == .textField || e.kind.isFieldInput {
                 found = materializedInput(e)?.responder ?? textField(for: e)
                 if found != nil { return }
             }

@@ -52,6 +52,52 @@ final class TextInputResponderTests: XCTestCase {
         XCTAssertEqual(field?.placeholderAttributedString?.string, "first")
     }
 
+    func testAutofocusAndTabSkipDisabledTextInputs() throws {
+        let doc = try LoomCompiler.compile("""
+        state locked = true
+        state name = ""
+        state email = ""
+        VStack {
+            Button("Before") {}.id("before")
+            TextField("Name", text: $name).disabled(locked).id("name")
+            TextField("Email", text: $email).id("email")
+            Button("After") {}.id("after")
+        }
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let before = try XCTUnwrap(view.element(id: "before"))
+        let after = try XCTUnwrap(view.element(id: "after"))
+        let name = try XCTUnwrap(view.element(id: "name"))
+        let email = try XCTUnwrap(view.element(id: "email"))
+        let emailField = try XCTUnwrap(view.textField(for: email))
+        XCTAssertTrue(view.firstTextInputResponder() === emailField)
+        view.focus(before)
+        view.moveFocus(forward: true)
+        XCTAssertTrue(view.focused === email)
+        XCTAssertNotNil(emailField.currentEditor())
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        let nameField = try XCTUnwrap(view.textField(for: name))
+        XCTAssertTrue(view.firstTextInputResponder() === nameField)
+        view.focus(email)
+        view.moveFocus(forward: false)
+        XCTAssertTrue(view.focused === name)
+        XCTAssertNotNil(nameField.currentEditor())
+
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.focus(after)
+        view.moveFocus(forward: false)
+        XCTAssertTrue(view.focused === email)
+    }
+
     func testScreensWithoutFieldsHaveNoTextInputResponder() throws {
         let doc = try LoomCompiler.compile("""
         state on = false
