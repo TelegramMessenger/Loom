@@ -199,8 +199,11 @@ struct ModuleGraph {
                             entry.types[exposed] = decl
                         }
                     }
+                } catch let error as CompileError where error.file != nil {
+                    throw error
                 } catch {
-                    throw CompileError(message: "\(dependency.path): \(error)", line: dependency.loc.line, column: dependency.loc.column)
+                    throw CompileError(message: "\(dependency.path): \(error)", line: dependency.loc.line,
+                                       column: dependency.loc.column, file: id == 0 ? nil : sourceID)
                 }
             }
             graph.visible[id] = visible
@@ -279,12 +282,17 @@ struct ModuleGraph {
             stack.append(input.id)
             defer { stack.removeLast() }
             let file: FileAST
-            if builtinPath {
-                file = try LoomBuiltinModules.parsed(input)
-            } else if let parseModule {
-                file = try parseModule(input)
-            } else {
-                file = try FileAST.parseModule(input.text)
+            do {
+                if builtinPath {
+                    file = try LoomBuiltinModules.parsed(input)
+                } else if let parseModule {
+                    file = try parseModule(input)
+                } else {
+                    file = try FileAST.parseModule(input.text)
+                }
+            } catch var error as CompileError {
+                error.file = input.id
+                throw error
             }
             try connect(file, id: id, sourceID: input.id)
             return loaded[id] ?? ([:], [:])
