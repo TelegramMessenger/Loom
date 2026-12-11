@@ -72,6 +72,10 @@ argument. The host can supply language-specific plural rules through its
 localization formatter. A plain lookup host falls back to `_one` and `_other`.
 Locale-dependent calls use the rendering environment and run when evaluated.
 
+`join`, `plural` and formatted `l10n` accept output up to 1 MiB in UTF-8.
+The output count includes inserted separators and rendered text. The localization
+template is also limited to 1 MiB before interpolation.
+
 ## Typed JSON and dates
 
 `jsonParse(text)` returns Loom data, or `nil` for invalid or oversized JSON.

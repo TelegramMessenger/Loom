@@ -1182,10 +1182,12 @@ public enum VM {
             }
         case .join:
             let separator = args.count > 1 ? a1.text : ", "
+            let separatorBytes = separator.utf8.count
             var out = ""
             for (i, v) in (a0.asList ?? []).enumerated() {
                 let t = v.text
-                guard out.utf8.count + separator.utf8.count + t.utf8.count <= stringLimit else { return .null }
+                let addedBytes = t.utf8.count + (i > 0 ? separatorBytes : 0)
+                guard out.utf8.count + addedBytes <= stringLimit else { return .null }
                 if i > 0 { out += separator }
                 out += t
             }
@@ -1195,7 +1197,6 @@ public enum VM {
             let format = env?.localized(a0.text) ?? a0.text
             if args.count == 1 { return string(format) }
             let values = args.dropFirst().map { $0.text }
-            guard values.reduce(format.utf8.count, { $0 + $1.utf8.count }) <= stringLimit else { return .null }
             return fill(format, values).map(Value.string) ?? .null
         case .plural:
             let n = a0.asInt ?? 0
@@ -1209,9 +1210,13 @@ public enum VM {
                 idx = n == 1 ? 0 : forms.count - 1
             }
             let form = forms[idx].text
+            let formBytes = form.utf8.count
+            guard formBytes <= stringLimit else { return .null }
+            let number = String(n)
             let marks = form.utf8.reduce(0) { $1 == 35 ? $0 + 1 : $0 }
-            guard form.utf8.count + marks * 20 <= stringLimit else { return .null }
-            return .string(form.replacingOccurrences(of: "#", with: String(n)))
+            let extraBytes = marks * (number.utf8.count - 1)
+            guard extraBytes <= stringLimit - formBytes else { return .null }
+            return .string(form.replacingOccurrences(of: "#", with: number))
         case .range:
             let lo = args.count > 1 ? (a0.asInt ?? 0) : 0
             let hi = args.count > 1 ? (a1.asInt ?? 0) : (a0.asInt ?? 0)
