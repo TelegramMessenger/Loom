@@ -163,6 +163,8 @@ public final class LoomNavGrid {
     private var components: [Int32] = []
     private var componentVersion = -1
     private var componentRadius: Float = -1
+    private var previousRadius: Float = -1
+    private var previousComponents: [Int32] = []
 
     public var cellCount: Int { columns * rows }
 
@@ -651,7 +653,14 @@ public final class LoomNavGrid {
     }
 
     private func ensureComponents(_ r: Float) {
-        guard componentVersion != version || componentRadius != r else { return }
+        if componentVersion == version {
+            if componentRadius == r { return }
+            swap(&components, &previousComponents)
+            swap(&componentRadius, &previousRadius)
+            if componentRadius == r { return }
+        } else {
+            previousRadius = -1
+        }
         componentVersion = version
         componentRadius = r
         if components.count != cellCount { components = [Int32](repeating: -1, count: cellCount) }
