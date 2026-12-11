@@ -3,6 +3,42 @@ import LoomCore
 @testable import LoomCompiler
 
 final class CompilerSymbolScanTests: XCTestCase {
+
+    func testLocalVisibilityAcrossCompletedNestedSiblingAndOpenScopes() throws {
+        let source = """
+        state entries: [string] = ["A"]
+        async func refresh(seed: int) {
+            for entry, position in entries {
+                let label = str(position)
+                emit inside(label)
+            }
+            emit outside(seed)
+        }
+        VStack {
+            let outer = "A"
+            HStack {
+                let inner = outer
+                Text(insideView)
+            }
+            Text(afterSibling)
+        }
+        VStack {
+            let unfinished = "B"
+            Text(atEnd)
+        """
+        let symbols = DocumentSymbols.scan(source)
+        let text = source as NSString
+        func visible(_ marker: String) -> Set<String> {
+            Set(symbols.localsInScope(at: text.range(of: marker).location).map(\.name))
+        }
+        XCTAssertEqual(visible("inside(label)"), ["seed", "entry", "position", "label"])
+        XCTAssertEqual(visible("outside(seed)"), ["seed"])
+        XCTAssertEqual(visible("insideView"), ["outer", "inner"])
+        XCTAssertEqual(visible("afterSibling"), ["outer"])
+        XCTAssertEqual(visible("atEnd"), ["unfinished"])
+        XCTAssertEqual(try XCTUnwrap(symbols.locals.first { $0.name == "unfinished" }).scopeEnd, text.length)
+    }
+
     func testPreludeEntriesScanTypedAndNestedDefaultParameters() {
         let source = """
         component Empty {

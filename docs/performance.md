@@ -44,6 +44,8 @@ Building the documentation search index reuses the stem of recurring ASCII words
 
 A document finds its tooltip nodes (`.tooltip` and `.help`) the first time a `LoomView` shows it and keeps them with the document, so a screen created again from the same document does not walk its nodes; changing `nodes` or `root`, or loading a new document, finds them again. `loombench create <sections> <views>` measures `LoomView` creation.
 
+The editor resolves local declarations against their closing brace in one pass after scanning symbols. Closed sibling blocks contribute no local names at the caret, and an unfinished block remains open through the end of the source.
+
 The editor reuses its local-time formatter when appending timestamped events to the Events tab.
 
 Rendered text search reuses the clipped glyph rectangles for each match when checking its visibility and building its highlight path.

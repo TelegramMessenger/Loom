@@ -93,7 +93,7 @@ struct DocumentSymbols {
         let typeName: String?
         let range: NSRange
         let scopeStart: Int
-        let scopeEnd: Int
+        var scopeEnd: Int
     }
 
     struct BraceFrame {
@@ -304,9 +304,6 @@ struct DocumentSymbols {
                 if var frame = openFrames.popLast() {
                     frame.endOffset = tok.end
                     completedFrames.append(frame)
-                    for idx in locals.indices where locals[idx].scopeStart == frame.startOffset && locals[idx].scopeEnd == ns.length {
-                        locals[idx] = LocalInfo(name: locals[idx].name, typeName: locals[idx].typeName, range: locals[idx].range, scopeStart: locals[idx].scopeStart, scopeEnd: tok.end)
-                    }
                 }
                 i += 1
                 continue
@@ -529,6 +526,14 @@ struct DocumentSymbols {
             i += 1
         }
 
+        if !locals.isEmpty {
+            var endByStart: [Int: Int] = [:]
+            endByStart.reserveCapacity(completedFrames.count)
+            for frame in completedFrames { endByStart[frame.startOffset] = frame.endOffset }
+            for index in locals.indices {
+                if let end = endByStart[locals[index].scopeStart] { locals[index].scopeEnd = end }
+            }
+        }
         let allFrames = completedFrames + openFrames
         return DocumentSymbols(
             source: source,
