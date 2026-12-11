@@ -33,6 +33,29 @@ final class SVGTests: XCTestCase {
         XCTAssertTrue(runtime.root.style.vector === decoded.vectors[0])
     }
 
+    func testMultipleSVGShapesAndClipPathsKeepIndependentCoordinateRanges() throws {
+        let source = #"""
+        <svg viewBox="0 0 32 32">
+          <defs><clipPath id="crop"><path d="M0 0h8v8z"/><circle cx="6" cy="6" r="2"/></clipPath></defs>
+          <g clip-path="url(#crop)">
+            <path d="M2 3h4"/>
+            <line x1="8" y1="9" x2="10" y2="11"/>
+            <polygon points="12,13 14,15 16,17"/>
+            <path d="M20 21L22 23X"/>
+          </g>
+        </svg>
+        """#
+        let (content, warnings) = try vector(source)
+        let shapes = content.nodes.filter { !$0.group }
+        XCTAssertEqual(content.clipNodes.count, 2)
+        XCTAssertEqual(shapes.map { verbs(content, $0) }, [
+            [.move, .line], [.move, .line], [.move, .line, .line, .close], [.move, .line],
+        ])
+        XCTAssertEqual(Array(content.points.suffix(18)), [2, 3, 6, 3, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23])
+        XCTAssertEqual(shapes.map(\.pointStart), [shapes[0].pointStart, shapes[0].pointStart + 4, shapes[0].pointStart + 8, shapes[0].pointStart + 14])
+        XCTAssertEqual(warnings, ["path data has an error; drawn up to it"])
+    }
+
     func testVectorFloatArraysPreserveBitPatterns() throws {
         let negativeZero = Float(bitPattern: 0x8000_0000)
         let coordinates: [Float] = [negativeZero, 0.125, -2.75, .leastNonzeroMagnitude]

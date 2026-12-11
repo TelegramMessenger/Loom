@@ -1024,11 +1024,17 @@ struct SVGBuilder {
 
     mutating func shape(_ e: XMLElement, _ p: [String: String]) {
         func len(_ k: String, _ axis: Int) -> Double? { p[k].flatMap { length($0, axis: axis) } }
-        var path = PathSink(points: c.points, verbs: c.verbs)
+        var path = PathSink(points: [], verbs: [])
+        swap(&path.points, &c.points)
+        swap(&path.verbs, &c.verbs)
+        defer {
+            swap(&path.points, &c.points)
+            swap(&path.verbs, &c.verbs)
+        }
         switch e.name {
         case "path":
             if let d = p["d"] {
-                if !path.parse(d, maxPoints: limits.maxPoints * 2 - c.points.count) { warn("path data has an error; drawn up to it") }
+                if !path.parse(d, maxPoints: limits.maxPoints * 2 - path.points.count) { warn("path data has an error; drawn up to it") }
             }
         case "rect":
             let x = len("x", 0) ?? 0, y = len("y", 1) ?? 0
@@ -1063,8 +1069,6 @@ struct SVGBuilder {
         default:
             break
         }
-        c.points = path.points
-        c.verbs = path.verbs
     }
 }
 
