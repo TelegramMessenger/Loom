@@ -307,6 +307,7 @@ public final class LoomMenuPresenter {
     }
 
     public func show(event: LoomInputEvent, from view: LoomPlatformView) {
+        LoomView.releaseActivePointerLock()
         guard !isClosed, levels.isEmpty, !entries.isEmpty, let window = event.window ?? view.window else { return }
         parentWindow = window
         parentView = view

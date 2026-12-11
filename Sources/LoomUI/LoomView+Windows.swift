@@ -29,10 +29,6 @@ extension LoomView {
         return field
     }
 
-    func releasePointerLock() {}
-
-    func hideInputCaptureHint() {}
-
     func backingPropertiesChanged() {
         let s = window?.backingScaleFactor ?? 1
         guard s != renderer.scale else { return }
@@ -160,6 +156,7 @@ extension LoomView {
             return
         }
         plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
+        releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()
         refreshFireTimers()

@@ -70,6 +70,7 @@ open class LoomCoreWindow: LoomResponder {
     public static let didResignKeyNotification = Notification.Name("LoomWindowDidResignKey")
     public static let didChangeOcclusionStateNotification = Notification.Name("LoomWindowDidChangeOcclusionState")
     public static let didMoveNotification = Notification.Name("LoomWindowDidMove")
+    package static let didLosePointerNotification = Notification.Name("LoomWindowDidLosePointer")
     package static let didPressFrameNotification = Notification.Name("LoomWindowDidPressFrame")
     public static let willCloseNotification = Notification.Name("LoomWindowWillClose")
 
@@ -88,7 +89,8 @@ open class LoomCoreWindow: LoomResponder {
     open var maximumFramesPerSecond = 60
     open var pressedMouseButtons = 0
     open var cursor: LoomCursor = .arrow
-    package var capturesPointer = false
+    package private(set) var isPointerLocked = false
+    package var holdPointer: ((Bool) -> Bool)?
     package var showEditMenu: ((LoomEditCommands, CGPoint) -> LoomEditCommands)?
     package var makePopup: (() -> (any LoomPopup)?)?
     package var workArea: ((CGPoint) -> CGRect)?
@@ -176,6 +178,19 @@ open class LoomCoreWindow: LoomResponder {
         guard target.acceptsFirstResponder, target.becomeFirstResponder() else { return false }
         storedFirstResponder = target
         return true
+    }
+
+    package func lockPointer() -> Bool {
+        guard !isPointerLocked, holdPointer?(true) == true else { return false }
+        isPointerLocked = true
+        dropToolTip()
+        return true
+    }
+
+    package func unlockPointer() {
+        guard isPointerLocked else { return }
+        isPointerLocked = false
+        _ = holdPointer?(false)
     }
 
     package func moveToolTip(to point: CGPoint, over view: LoomCoreView?) {

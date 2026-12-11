@@ -325,13 +325,9 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     private var minimalRevealAlignment: LoomMinimalRevealAlignment?
     weak var swipeTarget: Element?
     var radialTicker: RadialTicker?
-    #if !os(Windows)
     var pointerLockState: LoomPointerLock?
-    #endif
     public var inputCaptureHint: String?
-    #if !os(Windows)
     var captureHintPill: LoomCaptureHintPill?
-    #endif
     var gestures = LoomGestureState()
     var magnifyTarget: Element? { get { gestures.magnifyTarget } set { gestures.magnifyTarget = newValue } }
     var magnifyResolved: Bool { get { gestures.magnifyResolved } set { gestures.magnifyResolved = newValue } }
@@ -2913,7 +2909,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         }
         dropToggle()
         firedOnPress = false
-        #if canImport(AppKit)
+        #if canImport(AppKit) || os(Windows)
         if pointerLockState == nil, runtime.lookHandlers, let native = event.nativeEvent {
             pointerLockMouseDown(native, at: p)
             if pointerLockState != nil { return }
@@ -5273,6 +5269,11 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
         if changed { frameSizeChanged(to: newSize) }
     }
 
+    public override func viewWillMove(toWindow newWindow: LoomWindow?) {
+        if newWindow !== window { releasePointerLock() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         windowChanged()
@@ -5299,6 +5300,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public override func mouseDragged(with event: LoomInputEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
         pointerDragged(LoomPointerEvent(event, in: self))
     }
@@ -5309,6 +5311,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public override func rightMouseDown(with event: LoomInputEvent) {
+        releasePointerLock()
         if !openContextMenu(event, at: convert(event.locationInWindow, from: nil)) { super.rightMouseDown(with: event) }
     }
 
@@ -5319,6 +5322,7 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     #endif
 
     public override func mouseMoved(with event: LoomInputEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         pointerMoved(to: convert(event.locationInWindow, from: nil))
     }
 
@@ -5327,14 +5331,17 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
     }
 
     public override func scrollWheel(with event: LoomInputEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         scrollWheel(with: event, at: convert(event.locationInWindow, from: nil))
     }
 
     public override func magnify(with event: LoomInputEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !gestureMagnify(at: convert(event.locationInWindow, from: nil), phase: LoomInputPhase(event.phase), magnification: event.magnification) { super.magnify(with: event) }
     }
 
     public override func rotate(with event: LoomInputEvent) {
+        if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !gestureRotate(at: convert(event.locationInWindow, from: nil), phase: LoomInputPhase(event.phase), degrees: CGFloat(event.rotation)) { super.rotate(with: event) }
     }
 

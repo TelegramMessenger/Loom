@@ -83,6 +83,11 @@ open class LoomHostWindow: LoomWindow {
         }
         showToolTip = { [native] text in native.tooltip = text }
         changeToolTip = { [native] text in try? native.changeTooltip(text) }
+        holdPointer = { [native] hold in
+            if hold { return (try? native.lockPointer()) ?? false }
+            try? native.unlockPointer()
+            return true
+        }
         registerDrops = { [weak self] in self?.acceptDrops() }
         let reader = LoomWindowAccessibility(window: self, native: native)
         accessibility = reader
@@ -272,6 +277,7 @@ open class LoomHostWindow: LoomWindow {
         case .closed:
             if finish() { closed() }
         case .themeChanged: themeChanged()
+        case .pointerUnlocked: post(Self.didLosePointerNotification)
         case .framePressed: post(Self.didPressFrameNotification)
         default: break
         }
@@ -310,7 +316,7 @@ open class LoomHostWindow: LoomWindow {
         )
     }
 
-    private func pointer(_ input: PointerInput) {
+    func pointer(_ input: PointerInput) {
         pressedMouseButtons = Int(input.buttons)
         switch input.action {
         case .pressed:
@@ -326,6 +332,13 @@ open class LoomHostWindow: LoomWindow {
             guard input.buttons == 0 || input.buttons & 1 != 0 else { return }
             let event = event(input.buttons == 0 ? .mouseMoved : .leftMouseDragged, input.x, input.y, input.modifiers, age: input.age)
             event.clickCount = Int(input.clickCount)
+            sendEvent(event)
+        case .movedLocked:
+            guard isPointerLocked else { return }
+            let point = native.pointer
+            let event = event(input.buttons & 1 != 0 ? .leftMouseDragged : .mouseMoved, point.x, point.y, input.modifiers, age: input.age)
+            event.deltaX = CGFloat(input.x)
+            event.deltaY = CGFloat(input.y)
             sendEvent(event)
         case .left:
             sendEvent(event(.mouseExited, input.x, input.y, input.modifiers))
@@ -424,6 +437,7 @@ open class LoomHostWindow: LoomWindow {
         guard let event = LoomInputEvent.filter(event) else { return }
         currentEvent = event
         let point = event.locationInWindow
+        if isPointerLocked, sendLocked(event) { return }
         switch event.type {
         case .leftMouseDown:
             guard let view = contentView?.hitTest(point) else { return }
@@ -458,11 +472,25 @@ open class LoomHostWindow: LoomWindow {
         }
     }
 
+    private func sendLocked(_ event: LoomInputEvent) -> Bool {
+        guard let view = firstResponder as? LoomCoreView else { return false }
+        switch event.type {
+        case .mouseMoved, .leftMouseDragged: view.mouseMoved(with: event)
+        case .mouseExited: break
+        case .scrollWheel: view.scrollWheel(with: event)
+        case .magnify: view.magnify(with: event)
+        case .rotate: view.rotate(with: event)
+        default: return false
+        }
+        return true
+    }
+
     private var keyTarget: LoomResponder? {
         firstResponder === self ? contentView : firstResponder
     }
 
     private func hover(at point: CGPoint?, with event: LoomInputEvent) {
+        guard !isPointerLocked else { return }
         var under: [LoomCoreView] = []
         let hit = point.flatMap { contentView?.hitTest($0) }
         var view = hit

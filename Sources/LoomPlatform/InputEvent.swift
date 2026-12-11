@@ -76,6 +76,8 @@ public final class LoomInputEvent {
     public var magnification: CGFloat
     public var rotation: Float
     public var eventNumber: Int
+    public var deltaX: CGFloat = 0
+    public var deltaY: CGFloat = 0
 
     public init(type: EventType, locationInWindow: CGPoint, timestamp: TimeInterval, window: LoomWindow?, clickCount: Int = 1, modifierFlags: ModifierFlags = [], keyCode: UInt16 = 0, characters: String? = nil, charactersIgnoringModifiers: String? = nil, isARepeat: Bool = false, phase: Phase = [], momentumPhase: Phase = [], scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0, hasPreciseScrollingDeltas: Bool = true, magnification: CGFloat = 0, rotation: Float = 0, eventNumber: Int = 0) {
         self.type = type
