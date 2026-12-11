@@ -143,7 +143,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var journalRefreshPending = false
     private weak var formattedJournal: LoomJournal?
     private var firstJournalSequence = 0
-    private var journalLines: [String] = []
+    private var journalLineSpans: [Int] = []
+    private var journalPrintText = ""
     let tree = EditorTree()
     private let inspectorTabs = NSTabView()
     private let bottomPanel = NSView()
@@ -2144,24 +2145,46 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func renderJournal() {
         let snapshot = journal.tail(500)
-        if formattedJournal === journal {
-            journalLines.removeFirst(min(snapshot.firstSequence - firstJournalSequence, journalLines.count))
-        } else {
-            formattedJournal = journal
-            journalLines.removeAll(keepingCapacity: true)
-        }
+        let previousCount = journalLineSpans.count
+        let discarded = formattedJournal === journal
+            ? min(snapshot.firstSequence - firstJournalSequence, previousCount)
+            : previousCount
+        let discardedLength = journalLineSpans.prefix(discarded).reduce(0, +)
+        if discarded > 0 { journalLineSpans.removeFirst(discarded) }
+        let retained = journalLineSpans.count
+        let retainedLength = max(0, journalLineSpans.reduce(0, +) - 1)
+        formattedJournal = journal
         firstJournalSequence = snapshot.firstSequence
-        for entry in snapshot.entries.dropFirst(journalLines.count) {
+
+        var appended: [String] = []
+        for entry in snapshot.entries.dropFirst(retained) {
             let args = entry.arguments.map { "(" + $0.map(\.literal).joined(separator: ", ") + ")" } ?? ""
             let value = entry.value.map { " → " + $0.literal } ?? ""
             let duration = entry.durationMs.map { String(format: " (%.3f ms)", $0) } ?? ""
-            journalLines.append("\(entry.kind)  \(entry.name)\(args)\(value)\(duration)")
+            let line = "\(entry.kind)  \(entry.name)\(args)\(value)\(duration)"
+            appended.append(line)
+            journalLineSpans.append(line.utf16.count + 1)
         }
-        let messages = config.documentScope?.journalEntries.map { "print  " + $0 } ?? []
-        let combined = (journalLines + messages).joined(separator: "\n")
-        journalView.string = combined
-        journalEmpty.isHidden = !combined.isEmpty
-        if !combined.isEmpty { journalView.scrollToEndOfDocument(nil) }
+        let prints = config.documentScope?.journalEntries.map { "print  " + $0 }.joined(separator: "\n") ?? ""
+        if let storage = journalView.textStorage, discarded > 0 || !appended.isEmpty || !prints.utf8.elementsEqual(journalPrintText.utf8) {
+            if !prints.isEmpty { appended.append(prints) }
+            let tail = appended.joined(separator: "\n")
+            let suffix = retained > 0 && !tail.isEmpty ? "\n" + tail : tail
+            if retained == 0 {
+                journalView.string = suffix
+            } else {
+                storage.beginEditing()
+                if discardedLength > 0 {
+                    storage.deleteCharacters(in: NSRange(location: 0, length: discardedLength))
+                }
+                storage.replaceCharacters(in: NSRange(location: retainedLength, length: storage.length - retainedLength), with: suffix)
+                storage.endEditing()
+            }
+            journalPrintText = prints
+        }
+        let empty = (journalView.textStorage?.length ?? 0) == 0
+        journalEmpty.isHidden = !empty
+        if !empty { journalView.scrollToEndOfDocument(nil) }
     }
 
     @objc private func profileAction() {
