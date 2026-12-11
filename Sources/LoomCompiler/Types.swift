@@ -314,7 +314,7 @@ extension Codegen {
             let symbol = modules?.symbol(name, module: scope.module) ?? name
             if let types = file.functionTypes[symbol], let type = types.result {
                 if types.generics.isEmpty { return type }
-                if let function = file.functions.first(where: { $0.name == symbol }) {
+                if let function = pureDeclaration(symbol) {
                     let bindings = (try? genericBindings(types, parameters: function.params, arguments: arguments, scope: scope, loc: nil, depth: depth + 1)) ?? [:]
                     return substitute(type, generics: types.generics, bindings: bindings)
                 }
@@ -331,8 +331,8 @@ extension Codegen {
             case "parseInt": return .optional(.named("int"))
             case "parseDouble": return .optional(.named("double"))
             case "dateDayRange": return .optional(.list(.named("date")))
-            case "indexOf" where !file.functions.contains(where: { $0.name == symbol }): return .named("int")
-            case "removeAt" where !file.functions.contains(where: { $0.name == symbol }):
+            case "indexOf" where pureDeclaration(symbol) == nil: return .named("int")
+            case "removeAt" where pureDeclaration(symbol) == nil:
                 return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
                 return arguments.first.map(infer) ?? .unknown

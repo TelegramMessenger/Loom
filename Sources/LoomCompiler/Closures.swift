@@ -11,7 +11,7 @@ extension Codegen {
 
     mutating func emitHigherOrder(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc: Location) throws {
         let symbol = modules?.symbol(name, module: scope.module) ?? name
-        guard let function = file.functions.first(where: { $0.name == symbol }), let types = file.functionTypes[symbol],
+        guard let function = pureDeclaration(symbol), let types = file.functionTypes[symbol],
               function.params.count == args.count else { throw error("wrong number of arguments for \(name)", loc) }
         let generics = try genericBindings(types, parameters: function.params, arguments: args, scope: scope, loc: loc)
         var boundClosures: [String: (ExprAST, Scope)] = [:]
