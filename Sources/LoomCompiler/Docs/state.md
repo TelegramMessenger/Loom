@@ -194,6 +194,8 @@ ZStack(alignment: .bottom) {
 
 `state x = initial from library.source(args)`
 
+If a host suspends sources during a start or cancel callback, that ends the current activation or refresh pass. A later activation starts subscriptions using the current arguments.
+
     import time
     state now = 0 from time.now(1000)
     Text(formatDate(now / 1000, "time"))
