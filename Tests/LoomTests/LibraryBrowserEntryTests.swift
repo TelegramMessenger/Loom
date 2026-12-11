@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCompiler
 
 final class LibraryBrowserEntryTests: XCTestCase {
-    func testModuleEntriesPreserveFirstFileImportAndSearchOrder() {
+    func testModuleEntriesPreserveFirstImportAndSearchOrder() {
         let source = """
         import z from "loom:vec3"
         import z from "./z.loom"
@@ -21,8 +21,12 @@ final class LibraryBrowserEntryTests: XCTestCase {
             return LoomModuleSource(id: path, text: "func entry() = 0")
         }
         let modules = LoomCompletion.browserSections(source: source, data: data).first { $0.title == "Imported Modules" }
-        XCTAssertEqual(requests, ["./direct.loom", "./a.loom", "./z.loom"])
-        XCTAssertEqual(modules?.items.map(\.qualifiedName), ["entry", "a.entry", "z.entry"])
+        let names = modules?.items.map(\.qualifiedName) ?? []
+        XCTAssertEqual(requests, ["./direct.loom", "./a.loom"])
+        XCTAssertEqual(Array(names.prefix(2)), ["entry", "a.entry"])
+        XCTAssertTrue(names.dropFirst(2).allSatisfy { $0.hasPrefix("z.") })
+        XCTAssertTrue(names.contains("z.lerp"))
+        XCTAssertFalse(names.contains("z.entry"))
     }
 
     func testModuleEntriesUseCurrentFilesAndSkipImportsInOtherTabs() {
