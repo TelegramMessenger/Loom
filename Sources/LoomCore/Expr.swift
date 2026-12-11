@@ -1166,6 +1166,26 @@ public enum VM {
         }
     }
 
+    private static func precedesASCII(_ lhs: String, _ rhs: String, upper: Bool) -> Bool {
+        func converted(_ byte: UInt8) -> UInt8 {
+            if upper { return byte >= 97 && byte <= 122 ? byte - 32 : byte }
+            return byte >= 65 && byte <= 90 ? byte + 32 : byte
+        }
+
+        let prefixLimit = 32
+        var left = lhs.utf8.makeIterator()
+        var right = rhs.utf8.makeIterator()
+        for _ in 0..<prefixLimit {
+            guard let a = left.next(), let b = right.next() else { return lhs.utf8.count < rhs.utf8.count }
+            if a == b { continue }
+            let x = converted(a)
+            let y = converted(b)
+            if x != y { return x < y }
+        }
+        if upper { return lhs.uppercased() < rhs.uppercased() }
+        return lhs.lowercased() < rhs.lowercased()
+    }
+
     static func call(_ fn: Builtin, _ args: [Value], _ env: LoomEnvironment?) -> Value {
         call(fn, ValueBuffer(args), env)
     }
@@ -1283,6 +1303,16 @@ public enum VM {
             guard args.count > 1 else { return .list(l.sorted { (compare($0, $1) ?? 0) < 0 }) }
             let site = LoomFieldSite.make(a1.text)
             if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
+                if l.allSatisfy({ value in
+                    guard case let .string(text) = value, text.utf8.count <= stringLimit else { return false }
+                    return text.utf8.count == text.utf16.count
+                }) {
+                    let upper = site.name == "upper"
+                    return .list(l.sorted { a, b in
+                        guard case let .string(lhs) = a, case let .string(rhs) = b else { return false }
+                        return precedesASCII(lhs, rhs, upper: upper)
+                    })
+                }
                 return .list(l.sorted { (compare(field($0, site), field($1, site)) ?? 0) < 0 })
             }
             let keys = l.map { field($0, site) }

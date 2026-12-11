@@ -120,6 +120,27 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testCaseSortKeepsOriginalStringsAndStableTies() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        state result = []
+        on sortRows(rows, key) { result = sort(rows, key) }
+        Text("")
+        """))
+        let ascii = ["beta", "BETA", "a", "A", "A!", "a!", "a_b", "[", "Z", "z", "", "a\r\n", "a\n", "@"]
+        let prefix = String(repeating: "Ab", count: 16)
+        let long = [prefix + "x", prefix, prefix + "X", prefix + "[", prefix + "a"]
+        let mixed = ascii + ["ß", "SS", "İ", "i", "Σ", "café", "cafe\u{301}"]
+        for names in [ascii, long, mixed] {
+            for field in ["lower", "upper"] {
+                let key: (String) -> String = { field == "upper" ? $0.uppercased() : $0.lowercased() }
+                let expected = names.sorted { key($0) < key($1) }
+                XCTAssertTrue(runtime.handle("sortRows", [.list(names.map(Value.string)), .string(field)]))
+                let result = try XCTUnwrap(runtime.value(of: "result")?.asList)
+                XCTAssertEqual(result.map { Array($0.text.utf8) }, expected.map { Array($0.utf8) })
+            }
+        }
+    }
+
     func testTypedRecordsAndEnumCases() throws {
         let document = try compile("""
         type Message { id: string, text: string, date: int? }
