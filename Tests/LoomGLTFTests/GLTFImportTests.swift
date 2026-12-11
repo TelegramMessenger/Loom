@@ -204,6 +204,33 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(simd_length(q), 1, accuracy: 1e-4)
     }
 
+    func testSharedAnimationSamplesKeepJointPathsAndKeyLimits() throws {
+        var w = triangleWriter()
+        w.nodes = Array(repeating: ["mesh": 0], count: 3)
+        w.sceneNodes = [0, 1, 2]
+        let input = w.floats([0, 1], type: "SCALAR")
+        let output = w.floats([1, 1, 1, 2, 2, 2], type: "VEC3")
+        w.animations = [[
+            "samplers": [["input": input, "output": output]],
+            "channels": [
+                ["sampler": 0, "target": ["node": 0, "path": "translation"]],
+                ["sampler": 0, "target": ["node": 1, "path": "scale"]],
+                ["sampler": 0, "target": ["node": 2, "path": "translation"]],
+            ],
+        ]]
+        let tracks = try XCTUnwrap(GLTFImporter.payload(from: w.glb()).animations.first?.tracks)
+        XCTAssertEqual(tracks.map(\.jointIndex), [0, 1, 2])
+        XCTAssertEqual(tracks.filter { !$0.translations.isEmpty }.count, 2)
+        XCTAssertEqual(tracks.filter { !$0.scales.isEmpty }.count, 1)
+        for track in tracks {
+            XCTAssertEqual(track.times, [0, 1])
+            XCTAssertEqual(track.translations + track.scales, [1, 1, 1, 2, 2, 2])
+        }
+        var options = GLTFImportOptions.standard
+        options.limits.maxTotalKeyframes = 5
+        XCTAssertThrowsError(try GLTFImporter.payload(from: w.glb(), options: options))
+    }
+
     func testCappedAnimationSamplingSkipsSourceKeys() throws {
         var w = triangleWriter()
         let input = w.floats((0 ... 12).map(Float.init), type: "SCALAR")
