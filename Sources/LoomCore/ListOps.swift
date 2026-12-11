@@ -74,7 +74,7 @@ enum ListKeyExtractor: Hashable {
     case identity
     case field(LoomFieldSite)
     case fieldPath([LoomFieldSite])
-    case expr(Int32, Int)
+    case expr(Int32, Int, itemOnly: Bool = true)
     case constant(Value)
 
     @inline(__always)
@@ -100,7 +100,7 @@ enum ListKeyExtractor: Hashable {
             return Self.readField(item, site: site)
         case let .fieldPath(sites):
             return Self.readFieldPath(item, sites: sites)
-        case let .expr(x, base):
+        case let .expr(x, base, _):
             var locals = [Value](repeating: .null, count: base + 2)
             locals[base] = item
             locals[base + 1] = .int(index)
@@ -118,7 +118,7 @@ enum ListKeyExtractor: Hashable {
             return Self.readField(item, site: site)
         case let .fieldPath(sites):
             return Self.readFieldPath(item, sites: sites)
-        case let .expr(x, base):
+        case let .expr(x, base, _):
             if locals.count <= base { locals = [Value](repeating: .null, count: base + 1) }
             locals[base] = item
             var work = 0
@@ -169,7 +169,7 @@ enum ListKeyExtractor: Hashable {
                 if let sites = fieldPathSites(in: ex, base: base) {
                     return .fieldPath(sites)
                 }
-                return .expr(x, base)
+                return .expr(x, base, itemOnly: usesOnlyItem(ex, base: base))
             }
         default:
             return .identity
@@ -188,26 +188,29 @@ enum ListKeyExtractor: Hashable {
         default:
             break
         }
-        guard ex.deps.isEmpty, !ex.calls, !ex.code.isEmpty else { return nil }
         if let sites = fieldPathSites(in: ex, base: base) {
             return .fieldPath(sites)
         }
+        return usesOnlyItem(ex, base: base) ? .expr(x, base) : nil
+    }
+
+    private static func usesOnlyItem(_ ex: Expr, base: Int) -> Bool {
+        guard ex.deps.isEmpty, !ex.calls, !ex.code.isEmpty else { return false }
         var usesItem = false
         for instr in ex.code {
             switch instr {
             case let .local(l):
-                if Int(l) != base { return nil }
+                if Int(l) != base { return false }
                 usesItem = true
             case .slot, .host, .apply, .each:
-                return nil
+                return false
             case let .call(fn, _):
-                if fn == .l10n || fn == .plural || fn == .random { return nil }
+                if fn.requiresEnvironment || fn == .plural || fn == .random { return false }
             default:
                 break
             }
         }
-        guard usesItem else { return nil }
-        return .expr(x, base)
+        return usesItem
     }
 }
 
