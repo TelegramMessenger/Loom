@@ -175,7 +175,7 @@ There is no `Picker` or `Menu` view: a short choice is `Segments`, a longer one 
 
     TimePicker(time: ["hours": 9, "minutes": 30]).onChange { alarm = newValue }.accessibilityLabel("Alarm").id("time")
 
-Hours, minutes and, when `time.seconds` is set, seconds fields, 120x30 unless framed. Typing digits replaces a field; Tab, Left and Right move between fields. Every edit runs `onChange` with the new `["hours", "minutes", "seconds"]` record.
+Hours, minutes and, when `time.seconds` is set, seconds fields, 120x30 unless framed. Typing digits replaces a field; Tab, Left and Right move between fields. Every edit runs `onChange` with the new `["hours", "minutes", "seconds"]` record. A disabled picker ends editing and blocks pointer, keyboard, and accessibility adjustments.
 
 ### ColorPicker
 
