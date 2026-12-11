@@ -101,15 +101,38 @@ public enum ChartMath {
             let lo = Swift.max(0, window.lowerBound)
             let hi = Swift.min(data.count, window.upperBound)
             if !activeIndices.isEmpty {
+                let size = ChartSeries.blockSize
+                let useBounds = hi - lo >= size * 4 && activeIndices.allSatisfy {
+                    series[$0].blockMaxs.count > (hi - 1) / size
+                }
                 var i = lo
                 while i < hi {
-                    var sum = 0.0
-                    for si in activeIndices {
-                        let v = series[si].values[i]
-                        if v > 0 { sum += v * w[si] }
+                    let end: Int
+                    if useBounds {
+                        let block = i / size
+                        end = Swift.min(hi, (block + 1) * size)
+                        var bound = 0.0
+                        for si in activeIndices {
+                            let peak = series[si].blockMaxs[block]
+                            if peak > 0 { bound += peak * w[si] }
+                            if bound > maxSum { break }
+                        }
+                        if bound <= maxSum {
+                            i = end
+                            continue
+                        }
+                    } else {
+                        end = hi
                     }
-                    if sum > maxSum { maxSum = sum }
-                    i += 1
+                    while i < end {
+                        var sum = 0.0
+                        for si in activeIndices {
+                            let v = series[si].values[i]
+                            if v > 0 { sum += v * w[si] }
+                        }
+                        if sum > maxSum { maxSum = sum }
+                        i += 1
+                    }
                 }
             }
             return (0...Swift.max(maxSum, 1e-9), nil)
