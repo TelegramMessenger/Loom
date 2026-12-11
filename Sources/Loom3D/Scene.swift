@@ -214,6 +214,8 @@ public final class Node3D {
     var panelWidth: Float = 0
     var panelMode: UInt8 = 0
     var panelDepth: UInt8 = 0
+    var panelBevel: Float = 0
+    var panelShade: Float = 1
     var bodySpec: Value = .null
     var jointSpec: Value = .null
     var body: Int32 = -1
@@ -646,6 +648,8 @@ public final class Scene3DModel {
             if case let .record(pr) = e.style.panel3d {
                 n.panelMode = pr["mode"]?.asString == "texture" ? 1 : 0
                 n.panelWidth = max(0, min(1000, Scene3DModel.float(pr["width"], 0)))
+                n.panelBevel = max(0, min(1000, Scene3DModel.float(pr["bevel"], 0)))
+                n.panelShade = max(0, min(1, Scene3DModel.float(pr["shade"], 1)))
                 switch pr["depth"]?.asString {
                 case "front": n.panelDepth = 1
                 case "back": n.panelDepth = 2

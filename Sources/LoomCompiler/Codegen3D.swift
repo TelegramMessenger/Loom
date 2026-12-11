@@ -416,8 +416,12 @@ extension Codegen {
                 } else if a.label == "depth" {
                     guard case let .enumCase(d) = e, Codegen.panelDepths.contains(d) else { throw error("Panel3D depth: is .auto, .front or .back", loc) }
                     panel.append(("depth", .literal(.string(d))))
+                } else if a.label == "bevel" {
+                    panel.append(("bevel", e))
+                } else if a.label == "shade" {
+                    panel.append(("shade", e))
                 } else {
-                    throw error("Panel3D takes a mode (.layers or .texture), then width: and depth:", loc)
+                    throw error("Panel3D takes a mode (.layers or .texture), then width:, depth:, bevel: and shade:", loc)
                 }
             }
             guard let children else { throw error("Panel3D { … } needs its views", loc) }

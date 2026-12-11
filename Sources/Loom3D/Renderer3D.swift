@@ -68,6 +68,8 @@ struct Instance3D {
 struct PanelDraw {
     var instance: Instance3D
     var texture: MTLTexture
+    var bevel: Float = 0
+    var shade: Float = 1
 }
 
 struct Uniforms3D {
@@ -458,6 +460,7 @@ final class Metal3D {
         return t
     }()
     lazy var card: MeshEntry = MeshEntry(Primitives.card())
+    lazy var bevelCard: MeshEntry = MeshEntry(Primitives.cardGrid(40))
     static let sampleCount = 4
 
     static var sharedState: Metal3D?
@@ -1461,36 +1464,92 @@ final class Metal3D {
     }
     #endif
 
-    struct PO { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float2 uv; };
+    struct PO { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float2 uv; float3 axisX [[flat]]; float3 axisY [[flat]]; float3 axisZ [[flat]]; float3 centre [[flat]]; float4 bevel [[flat]]; float shade [[flat]]; };
 
-    vertex PO loom3dPanelVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]]) {
+    vertex PO loom3dPanelVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], constant float4 &shape [[buffer(3)]]) {
         V v = verts[vid];
-        VO b = loom3dMake(v, inst[iid], u);
+        Inst i = inst[iid];
+        VO b = loom3dMake(v, i, u);
         PO o;
         o.position = b.position; o.world = b.world; o.normal = b.normal; o.color = b.color; o.lightPos = b.lightPos; o.params = b.params;
         o.uv = float2(float(v.p[0]) + 0.5, 0.5 - float(v.p[1]));
+        o.axisX = float3(0.0); o.axisY = float3(0.0); o.axisZ = float3(0.0); o.centre = float3(0.0); o.bevel = float4(0.0); o.shade = shape.y;
+        if (shape.x > 0.0) {
+            float3 c0 = i.m[0].xyz, c1 = i.m[1].xyz, c2 = i.m[2].xyz;
+            float w = max(length(c0), 1e-6), h = max(length(c1), 1e-6), d = max(length(c2), 1e-6);
+            float depth = w * 0.5;
+            float r = min(shape.x * w, min(w, h) * 0.5);
+            float2 inner = float2(w * 0.5 - r, h * 0.5 - r);
+            float2 flatShare = inner / (inner + r * 1.5707963);
+            float2 a = float2(float(v.p[0]), float(v.p[1])) * 2.0;
+            float2 m = min(abs(a), float2(1.0));
+            float2 side = float2(a.x < 0.0 ? -1.0 : 1.0, a.y < 0.0 ? -1.0 : 1.0);
+            float2 bend = float2(m.x <= flatShare.x ? 0.0 : (m.x - flatShare.x) / max(1.0 - flatShare.x, 1e-6), m.y <= flatShare.y ? 0.0 : (m.y - flatShare.y) / max(1.0 - flatShare.y, 1e-6)) * 1.5707963;
+            float2 run = float2(m.x <= flatShare.x ? m.x / max(flatShare.x, 1e-6) * inner.x : inner.x, m.y <= flatShare.y ? m.y / max(flatShare.y, 1e-6) * inner.y : inner.y);
+            float2 out = r * sin(bend);
+            float reach = length(out);
+            if (reach > r) { out *= r / reach; reach = r; }
+            float lift = sqrt(max(r * r - reach * reach, 0.0));
+            float3 q = float3(side * (run + out), depth - r + lift);
+            float3 n = float3(side * out, lift) / max(r, 1e-6);
+            float4 world = i.m * float4(q.x / w, q.y / h, (q.z - depth) / d, 1.0);
+            o.position = u.viewProj * world;
+            o.world = world.xyz;
+            o.normal = c0 / w * n.x + c1 / h * n.y + c2 / d * n.z;
+            o.lightPos = u.lightViewProj * world;
+            o.uv = float2(q.x / w + 0.5, 0.5 - q.y / h);
+            o.axisX = c0 / w; o.axisY = c1 / h; o.axisZ = c2 / d;
+            o.centre = i.m[3].xyz - o.axisZ * depth;
+            o.bevel = float4(inner, depth - r, r);
+        }
         return o;
+    }
+
+    static bool loom3dPanelBevel(thread PO &in, constant U &u) {
+        if (in.bevel.w <= 0.0) { return true; }
+        float3 rel = in.world - in.centre;
+        float3 local = float3(dot(rel, in.axisX), dot(rel, in.axisY), dot(rel, in.axisZ));
+        float3 core = clamp(local, -in.bevel.xyz, in.bevel.xyz);
+        float3 ln = local - core;
+        float len = length(ln);
+        float3 n = len > 1e-6 ? ln / len : float3(0.0, 0.0, 1.0);
+        float3 normal = in.axisX * n.x + in.axisY * n.y + in.axisZ * n.z;
+        in.normal = normal;
+        float3 view = normalize(u.camPos.xyz - in.world);
+        float own = n.z + dot(in.axisZ, view);
+        float3 others[4] = { in.axisX, -in.axisX, in.axisY, -in.axisY };
+        float reachOf[4] = { n.x, -n.x, n.y, -n.y };
+        for (int k = 0; k < 4; k++) {
+            if (reachOf[k] > 0.0005 && reachOf[k] + dot(others[k], view) > own + 0.008) { return false; }
+        }
+        return true;
     }
 
     static float4 loom3dPanelColor(PO in, bool front, constant U &u, depth2d<float> shadowMap, sampler ss, float4 t) {
         VO v;
         v.position = in.position; v.world = in.world; v.normal = front ? in.normal : -in.normal; v.color = in.color; v.lightPos = in.lightPos; v.params = in.params;
-        float3 col = loom3dShade(v, t.rgb / t.a * in.color.rgb, 1.0, u, shadowMap, ss);
+        float3 albedo = t.rgb / t.a * in.color.rgb;
+        float3 col = loom3dShade(v, albedo, 1.0, u, shadowMap, ss);
+        col = mix(albedo, col, saturate(in.shade));
         return float4(col * t.a, t.a);
     }
 
     fragment float4 loom3dPanelFragment(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> panel [[texture(1)]], sampler ls [[sampler(1)]]) {
-        float4 t = panel.sample(ls, in.uv);
+        PO p = in;
+        if (!loom3dPanelBevel(p, u)) { discard_fragment(); }
+        float4 t = panel.sample(ls, p.uv);
         if (t.a < 0.004) { discard_fragment(); }
-        return loom3dPanelColor(in, front, u, shadowMap, ss, t);
+        return loom3dPanelColor(p, front, u, shadowMap, ss, t);
     }
 
     fragment GOut loom3dPanelFragmentG(PO in [[stage_in]], bool front [[front_facing]], constant U &u [[buffer(0)]], depth2d<float> shadowMap [[texture(0)]], sampler ss [[sampler(0)]], texture2d<float> panel [[texture(1)]], sampler ls [[sampler(1)]]) {
-        float4 t = panel.sample(ls, in.uv);
+        PO p = in;
+        if (!loom3dPanelBevel(p, u)) { discard_fragment(); }
+        float4 t = panel.sample(ls, p.uv);
         if (t.a < 0.004) { discard_fragment(); }
         GOut o;
-        o.color = loom3dPanelColor(in, front, u, shadowMap, ss, t);
-        o.g = loom3dGBuffer(in.world, in.normal, in.params, u);
+        o.color = loom3dPanelColor(p, front, u, shadowMap, ss, t);
+        o.g = loom3dGBuffer(p.world, p.normal, p.params, u);
         return o;
     }
 
@@ -1525,6 +1584,7 @@ final class Metal3D {
         o.lightPos = u.lightViewProj * w;
         o.params = i.params;
         o.uv = float2(v.posU.w, 1.0 - v.normV.w);
+        o.axisX = float3(0.0); o.axisY = float3(0.0); o.axisZ = float3(0.0); o.centre = float3(0.0); o.bevel = float4(0.0); o.shade = 1.0;
         if ((i.params & 64u) != 0u) { o.position = float4(0.0, 0.0, -2.0, 1.0); }
         return o;
     }
@@ -2162,6 +2222,7 @@ final class SceneRenderer {
 
         for (i, p) in panels.enumerated() { out[panelStart + i] = p.instance }
         let card = panels.isEmpty ? nil : metal.gpu(metal.card)
+        let bevelCard = panels.contains(where: { $0.bevel > 0 }) ? metal.gpu(metal.bevelCard) : nil
         guard let commands = metal.queue.makeCommandBuffer() else { inFlight.signal(); return false }
         var calls = 0
         var shadowRect: TerrainShadowRect?
@@ -2415,9 +2476,13 @@ final class SceneRenderer {
                 enc.setFragmentSamplerState(metal.linearSampler, index: 1)
                 enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                 for (i, p) in panels.enumerated() {
+                    let mesh = p.bevel > 0 ? (bevelCard ?? g) : g
+                    var shape = F4(mesh === g ? 0 : p.bevel, p.shade, 0, 0)
+                    enc.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+                    enc.setVertexBytes(&shape, length: MemoryLayout<F4>.stride, index: 3)
                     enc.setVertexBuffer(buffer, offset: SceneRenderer.uniformBytes + (panelStart + i) * SceneRenderer.instanceStride, index: 1)
                     enc.setFragmentTexture(p.texture, index: 1)
-                    enc.drawIndexedPrimitives(type: .triangle, indexCount: g.indexCount, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: 0, instanceCount: 1)
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: 1)
                     calls += 1
                 }
             }

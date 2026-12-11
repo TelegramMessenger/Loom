@@ -83,6 +83,21 @@ public enum Primitives {
         return m
     }
 
+    public static func cardGrid(_ cells: Int) -> MeshData {
+        var m = MeshData()
+        let n = max(1, min(cells, 128))
+        let step = 1 / Float(n)
+        for j in 0 ..< n {
+            for i in 0 ..< n {
+                let x0 = -0.5 + Float(i) * step, x1 = x0 + step
+                let y0 = -0.5 + Float(j) * step, y1 = y0 + step
+                m.quad(F3(x0, y0, 0), F3(x1, y0, 0), F3(x1, y1, 0), F3(x0, y1, 0), F3(0, 0, 1), (white, white, white, white))
+            }
+        }
+        m.computeBounds()
+        return m
+    }
+
     public static func plane() -> MeshData {
         var m = MeshData()
         let h: Float = 0.5
