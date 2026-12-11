@@ -131,6 +131,22 @@ final class ChartMathTests: XCTestCase {
         }
     }
 
+    func testDenseBarPeaksKeepFirstTiesAndDefaultWeights() {
+        let x = (0..<5003).map { Double($0) }
+        var a = [Double](repeating: -3, count: x.count)
+        var b = [Double](repeating: 0, count: x.count)
+        a[259] = 16
+        b[260] = 8
+        b[1166] = 7
+        a[4998] = 10
+        let series = [a, b, b].map { ChartSeries(id: "", name: "", color: nil, darkColor: nil, values: $0) }
+        let bars = ChartMath.decimateBars(x: x, series: series, weights: [0.5, 0], window: 3..<5003, maxBuckets: 8, stepInterval: 1)
+        XCTAssertEqual(bars.map(\.index), [259, 1166, 1253, 1878, 2503, 3128, 3753, 4998])
+        XCTAssertEqual(bars.first?.values, [8, 0, 0])
+        XCTAssertEqual(bars.last?.values, [5, 0, 0])
+        XCTAssertEqual(bars.last?.width, 625)
+    }
+
     func testBarAndStackedDecimationHandleLongSeries() {
         let count = 10_000
         let xs = (0..<count).map { 1_700_000_000 + Double($0) * 86_400 }

@@ -420,6 +420,7 @@ public enum ChartMath {
         var out: [ChartBarBucket] = []
         out.reserveCapacity(buckets)
         let stride = Double(count) / Double(buckets)
+        var sums = [Double](repeating: 0, count: Swift.min(256, Int(stride.rounded(.up)) + 1))
         for b in 0..<buckets {
             let bLo = lo + Int(Double(b) * stride)
             let bHi = Swift.min(hi, lo + Int(Double(b + 1) * stride))
@@ -428,16 +429,23 @@ public enum ChartMath {
             var bestSum = -1.0
             var i = bLo
             while i < bHi {
-                var sum = 0.0
+                let length = Swift.min(bHi - i, sums.count)
                 for s in 0..<sCount {
-                    let w = s < weights.count ? weights[s] : 1
-                    if w > 0.001 { sum += Swift.max(0, series[s].values[i]) * w }
+                    let weight = s < weights.count ? weights[s] : 1
+                    guard weight > 0.001 else { continue }
+                    let values = series[s].values
+                    for offset in 0..<length {
+                        sums[offset] += Swift.max(0, values[i + offset]) * weight
+                    }
                 }
-                if sum > bestSum {
-                    bestSum = sum
-                    bestIdx = i
+                for offset in 0..<length {
+                    if sums[offset] > bestSum {
+                        bestSum = sums[offset]
+                        bestIdx = i + offset
+                    }
+                    sums[offset] = 0
                 }
-                i += 1
+                i += length
             }
             var vals = [Double](repeating: 0, count: sCount)
             for s in 0..<sCount {
