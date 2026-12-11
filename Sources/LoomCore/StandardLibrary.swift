@@ -193,6 +193,19 @@ extension VM {
                     values[index] = patch.values[0]
                     return admitted(.record(LoomRecord(shape: base.shape, values: values)))
                 }
+                if patch.count <= base.count {
+                    var indices: [Int] = []
+                    indices.reserveCapacity(patch.count)
+                    for key in patch.shape.keys {
+                        guard let index = base.shape.index(of: key) else { break }
+                        indices.append(index)
+                    }
+                    if indices.count == patch.count {
+                        var values = base.values
+                        for (index, replacement) in zip(indices, patch.values) { values[index] = replacement }
+                        return admitted(.record(LoomRecord(shape: base.shape, values: values)))
+                    }
+                }
             }
             var merged: [String: Value] = [:]
             for arg in args {
