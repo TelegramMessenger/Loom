@@ -309,6 +309,30 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(p.game.sprites[0].shown, 1)
     }
 
+    func testSpriteReturnsAfterAMissingFrame() throws {
+        let (v, p) = try view(GameCoreTests.art + """
+        import p2d
+        Physics(bounds: false) {
+            Sprite("hero", clip: "run").id("s")
+        }.frame(width: 100, height: 100)
+        """)
+        defer { withExtendedLifetime(v) {} }
+        let sprite = try XCTUnwrap(p.game.sprites.first)
+        let atlas = try XCTUnwrap(p.game.atlases[sprite.atlas])
+        let first = try XCTUnwrap(atlas.cropping(to: CGRect(x: 0, y: 0, width: 8, height: 8)))
+        p.atlasLoaded(sprite.atlas, first)
+        XCTAssertNotNil(sprite.layer.contents)
+        p.stepSprites(0.11)
+        p.drawSprite(0)
+        XCTAssertNil(sprite.layer.contents)
+        p.stepSprites(0.11)
+        p.drawSprite(0)
+        XCTAssertNotNil(sprite.layer.contents)
+        XCTAssertEqual(sprite.layer.contentsRect.width, 1)
+        p.atlasLoaded(sprite.atlas, atlas)
+        XCTAssertEqual(sprite.layer.contentsRect.width, 0.5)
+    }
+
     func testExplicitClipAndSpriteEnd() throws {
         let source = GameCoreTests.art + """
         import p2d

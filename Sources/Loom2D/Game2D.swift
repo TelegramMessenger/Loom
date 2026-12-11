@@ -509,6 +509,7 @@ extension LoomPhysicsPlugin {
               rect.width <= atlas.width, rect.height <= atlas.height,
               rect.x <= atlas.width - rect.width, rect.y <= atlas.height - rect.height else {
             s.layer.contents = nil
+            game.sprites[i].shownAtlas = false
             return
         }
         let w = CGFloat(atlas.width), h = CGFloat(atlas.height)
