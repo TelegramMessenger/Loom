@@ -250,8 +250,13 @@ final class LoomMockSession {
 
     private struct Delivery {
         let due: Double
+        let order: UInt64
         let run: () -> Void
-        var timer: TimerHandle? = nil
+        let timer: TimerHandle?
+
+        func precedes(_ other: Delivery) -> Bool {
+            due < other.due || (due == other.due && order < other.order)
+        }
     }
 
     private final class TimerHandle {
@@ -266,6 +271,7 @@ final class LoomMockSession {
     private(set) var errors: [String] = []
     private var cursors: [String: Int] = [:]
     private var pending: [Delivery] = []
+    private var nextOrder: UInt64 = 0
     private var time: Double = 0
     private var automatic = false
     private let recordCalls: Bool
@@ -276,7 +282,7 @@ final class LoomMockSession {
 
     func startLiveDelivery() {
         automatic = true
-        let deliveries = pending
+        let deliveries = pending.sorted { $0.order < $1.order }
         pending.removeAll()
         for delivery in deliveries { schedule(max(0, delivery.due - time), delivery.run) }
     }
@@ -391,7 +397,7 @@ final class LoomMockSession {
         if automatic {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000, execute: work)
         } else {
-            pending.append(Delivery(due: time + delay, run: work))
+            enqueue(delay, run: work)
         }
     }
 
@@ -401,7 +407,9 @@ final class LoomMockSession {
         armTimer(handle, interval: seconds * 1000, repeats: kind == .every, fire: fire)
         return { [weak self] in
             handle.cancelled = true
-            self?.pending.removeAll { $0.timer === handle }
+            if let self, let index = self.pending.firstIndex(where: { $0.timer === handle }) {
+                _ = self.removeDelivery(at: index)
+            }
         }
     }
 
@@ -414,18 +422,54 @@ final class LoomMockSession {
         if automatic {
             DispatchQueue.main.asyncAfter(deadline: .now() + interval / 1000, execute: run)
         } else {
-            pending.append(Delivery(due: time + interval, run: run, timer: handle))
+            enqueue(interval, timer: handle, run: run)
         }
+    }
+
+    private func enqueue(_ delay: Double, timer: TimerHandle? = nil, run: @escaping () -> Void) {
+        pending.append(Delivery(due: time + delay, order: nextOrder, run: run, timer: timer))
+        nextOrder += 1
+        siftUp(from: pending.count - 1)
+    }
+
+    private func siftUp(from index: Int) {
+        var index = index
+        while index > 0 {
+            let parent = (index - 1) / 2
+            guard pending[index].precedes(pending[parent]) else { return }
+            pending.swapAt(index, parent)
+            index = parent
+        }
+    }
+
+    private func removeDelivery(at index: Int) -> Delivery {
+        pending.swapAt(index, pending.count - 1)
+        let removed = pending.removeLast()
+        guard index < pending.count else { return removed }
+        if index > 0, pending[index].precedes(pending[(index - 1) / 2]) {
+            siftUp(from: index)
+            return removed
+        }
+        var parent = index
+        while parent < pending.count / 2 {
+            let left = parent * 2 + 1
+            let right = left + 1
+            let child = right < pending.count && pending[right].precedes(pending[left]) ? right : left
+            guard pending[child].precedes(pending[parent]) else { break }
+            pending.swapAt(parent, child)
+            parent = child
+        }
+        return removed
     }
 
     func advance(_ milliseconds: Double, settle: () -> Void) throws {
         guard (0...3_600_000).contains(milliseconds) else { throw LoomToolError("advance requires milliseconds between 0 and 3600000") }
         let end = time + milliseconds
         var remaining = 10_000
-        while let next = pending.indices.min(by: { pending[$0].due < pending[$1].due }), pending[next].due <= end {
+        while let next = pending.first, next.due <= end {
             guard remaining > 0 else { throw LoomToolError("mock delivery limit exceeded: more than 10000 replies and timer firings in one advance; advance in smaller steps or slow the every(…) timer") }
             remaining -= 1
-            let delivery = pending.remove(at: next)
+            let delivery = removeDelivery(at: 0)
             time = delivery.due
             delivery.run()
             settle()

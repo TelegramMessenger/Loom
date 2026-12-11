@@ -99,6 +99,32 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertEqual(errors["missing"]?.hasPrefix("no element has id zzz, so element(\"zzz\").frame has no value"), true)
     }
 
+    func testVirtualDeliveriesKeepDeadlineAndInsertionOrderWhenTimersRepeatOrCancel() throws {
+        let session = LoomMockSession()
+        var delivered: [String] = []
+        _ = session.scheduleTimer(.after, seconds: 0.020) {
+            delivered.append("first")
+            _ = session.scheduleTimer(.after, seconds: 0) { delivered.append("nested") }
+        }
+        let cancelRepeating = try XCTUnwrap(session.scheduleTimer(.every, seconds: 0.010) {
+            delivered.append("repeat")
+        })
+        _ = session.scheduleTimer(.after, seconds: 0.020) { delivered.append("second") }
+        let cancelPending = try XCTUnwrap(session.scheduleTimer(.after, seconds: 0.015) {
+            delivered.append("cancelled")
+        })
+        _ = session.scheduleTimer(.after, seconds: 0.005) { delivered.append("early") }
+        cancelPending()
+
+        try session.advance(19, settle: {})
+        XCTAssertEqual(delivered, ["early", "repeat"])
+        try session.advance(1, settle: {})
+        XCTAssertEqual(delivered, ["early", "repeat", "first", "second", "repeat", "nested"])
+        cancelRepeating()
+        try session.advance(100, settle: {})
+        XCTAssertEqual(delivered, ["early", "repeat", "first", "second", "repeat", "nested"])
+    }
+
     func testPinnedStickyHeadersAreWhereTheyAreDrawn() throws {
         let folder = try workspace()
         _ = try write("pinned.loom", """
