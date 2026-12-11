@@ -10,6 +10,15 @@ package enum LoomSubviewPosition {
 
 public typealias LoomPlatformView = LoomCoreView
 
+package protocol LoomToolTipOwner: AnyObject {
+    func view(_ view: LoomCoreView, stringForToolTip tag: LoomCoreView.ToolTipTag, point: CGPoint) -> String
+}
+
+package struct LoomToolTip: Equatable {
+    var tag: LoomCoreView.ToolTipTag?
+    var text: String
+}
+
 open class LoomCoreView: LoomResponder {
     public struct AutoresizingMask: OptionSet, Hashable {
         public let rawValue: UInt
@@ -45,10 +54,15 @@ open class LoomCoreView: LoomResponder {
     open var autoresizingMask: AutoresizingMask = []
     open var autoresizesSubviews = true
     open var wantsLayer = true
-    open var toolTip: String?
+    open var toolTip: String? {
+        didSet {
+            guard toolTip != oldValue else { return }
+            if let toolTip, !toolTip.isEmpty { renewToolTip(nil, toolTip) } else { storedWindow?.dropToolTip(of: self, tag: nil) }
+        }
+    }
     open var layerContentsRedrawPolicy: LayerContentsRedrawPolicy = .onSetNeedsDisplay
     package var attachments: [String: Any] = [:]
-    private var toolTipRects: [ToolTipTag: CGRect] = [:]
+    private var toolTipRegions: [ToolTipRegion] = []
     private var lastToolTip: ToolTipTag = 0
 
     public init(frame frameRect: CGRect) {
@@ -303,7 +317,10 @@ open class LoomCoreView: LoomResponder {
     private func move(to window: LoomCoreWindow?) {
         let left = storedWindow
         storedWindow = window
-        if let left, left !== window, left.firstResponder === self { left.resign(self) }
+        if let left, left !== window {
+            if left.firstResponder === self { left.resign(self) }
+            left.dropToolTip(of: self)
+        }
         if let window { viewScaleChanged(window.backingScaleFactor) }
         viewDidMoveToWindow()
         for view in storedSubviews { view.move(to: window) }
@@ -357,18 +374,40 @@ open class LoomCoreView: LoomResponder {
         backing.layoutIfNeeded()
     }
 
-    package func addToolTip(_ rect: CGRect, owner: Any, userData: Any?) -> ToolTipTag {
+    private struct ToolTipRegion {
+        var tag: ToolTipTag
+        var rect: CGRect
+        weak var owner: (any LoomToolTipOwner)?
+    }
+
+    @discardableResult
+    package func addToolTip(_ rect: CGRect, owner: any LoomToolTipOwner, userData: Any?) -> ToolTipTag {
         lastToolTip += 1
-        toolTipRects[lastToolTip] = rect
+        toolTipRegions.append(ToolTipRegion(tag: lastToolTip, rect: rect, owner: owner))
         return lastToolTip
     }
 
     package func removeToolTip(_ tag: ToolTipTag) {
-        toolTipRects[tag] = nil
+        toolTipRegions.removeAll { $0.tag == tag }
+        storedWindow?.dropToolTip(of: self, tag: tag)
     }
 
-    package func toolTipTag(at point: CGPoint) -> ToolTipTag? {
-        toolTipRects.filter { $0.value.contains(point) }.keys.max()
+    package func renewToolTip(_ tag: ToolTipTag?, _ text: String) {
+        storedWindow?.renewToolTip(of: self, LoomToolTip(tag: tag, text: text))
+    }
+
+    package func removeAllToolTips() {
+        for region in toolTipRegions { storedWindow?.dropToolTip(of: self, tag: region.tag) }
+        toolTipRegions.removeAll()
+    }
+
+    package func toolTip(at point: CGPoint) -> LoomToolTip? {
+        if let region = toolTipRegions.last(where: { $0.rect.contains(point) }),
+           let text = region.owner?.view(self, stringForToolTip: region.tag, point: point), !text.isEmpty {
+            return LoomToolTip(tag: region.tag, text: text)
+        }
+        guard let toolTip, !toolTip.isEmpty else { return nil }
+        return LoomToolTip(tag: nil, text: toolTip)
     }
 
     open var fittingSize: CGSize { storedFrame.size }

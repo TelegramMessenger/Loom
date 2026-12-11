@@ -58,15 +58,8 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
         input.onResign = { [weak self] in self?.resigned() }
     }
 
-    func updateToolTips() {
-        removeAllToolTips()
-        for t in tokenLayers where !t.removing && t.toolTip != nil {
-            addToolTip(t.frame, owner: self, userData: nil)
-        }
-    }
-
     public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: CGPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        tokenLayers.first { !$0.removing && $0.frame.contains(point) }?.toolTip ?? ""
+        toolTip(forTokenAt: point)
     }
 
     public override func setFrameSize(_ newSize: CGSize) {

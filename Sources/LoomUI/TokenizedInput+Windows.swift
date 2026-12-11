@@ -39,8 +39,6 @@ extension LoomTokenizedView: LoomFieldOwner {
         return CGRect(x: slot.minX + 6, y: baseline - ceil(font.ascent) - (height - line) / 2, width: max(0, slot.width - 6), height: height)
     }
 
-    func updateToolTips() {}
-
     func tokensChanged() {
         window?.accessibility?.structureChanged()
     }
@@ -94,6 +92,12 @@ extension LoomTokenizedView: LoomFieldOwner {
     func accessibilityTextChanged(_ field: LoomFieldView, _ change: LoomAccessibleTextChange) {
         guard let link = window?.accessibility, link.isListening else { return }
         link.textChanged(accessibleInput, change)
+    }
+}
+
+extension LoomTokenizedView: LoomToolTipOwner {
+    package func view(_ view: LoomPlatformView, stringForToolTip tag: LoomPlatformView.ToolTipTag, point: CGPoint) -> String {
+        toolTip(forTokenAt: point)
     }
 }
 

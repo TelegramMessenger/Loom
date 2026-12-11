@@ -84,6 +84,9 @@ extension LoomView {
     private func setTooltips(_ found: [(CGRect, String)]) {
         var prefix = 0
         while prefix < found.count, prefix < tooltipRects.count, found[prefix].0 == tooltipRects[prefix] {
+            #if os(Windows)
+            renewToolTip(tooltipTags[prefix], found[prefix].1)
+            #endif
             tooltipTexts[tooltipTags[prefix]] = found[prefix].1
             prefix += 1
         }

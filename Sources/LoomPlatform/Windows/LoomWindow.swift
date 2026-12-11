@@ -95,6 +95,10 @@ open class LoomCoreWindow: LoomResponder {
     package var registerDrops: (() -> Void)?
     package var textInput: (any LoomTextInputLink)?
     package var accessibility: (any LoomAccessibilityLink)?
+    package var showToolTip: ((String) -> Void)?
+    package var changeToolTip: ((String) -> Void)?
+    private weak var toolTipView: LoomCoreView?
+    private var toolTip = LoomToolTip(tag: nil, text: "")
     package var frameLink: ((@escaping (_ timestamp: Double, _ target: Double) -> Void) -> LoomFrameLink)?
 
     public init(backingScaleFactor: CGFloat = 1) {
@@ -172,6 +176,48 @@ open class LoomCoreWindow: LoomResponder {
         guard target.acceptsFirstResponder, target.becomeFirstResponder() else { return false }
         storedFirstResponder = target
         return true
+    }
+
+    package func moveToolTip(to point: CGPoint, over view: LoomCoreView?) {
+        var view = view
+        while let current = view {
+            if let tip = current.toolTip(at: current.convert(point, from: nil)) {
+                if current === toolTipView, tip.tag == toolTip.tag {
+                    renewToolTip(tip)
+                    return
+                }
+                toolTipView = current
+                toolTip = tip
+                showToolTip?(tip.text)
+                return
+            }
+            view = current.superview
+        }
+        dropToolTip()
+    }
+
+    package func dropToolTip() {
+        guard toolTipView != nil else { return }
+        toolTipView = nil
+        showToolTip?("")
+    }
+
+    private func renewToolTip(_ tip: LoomToolTip) {
+        guard tip != toolTip else { return }
+        toolTip = tip
+        changeToolTip?(tip.text)
+    }
+
+    func renewToolTip(of view: LoomCoreView, _ tip: LoomToolTip) {
+        if view === toolTipView, tip.tag == toolTip.tag { renewToolTip(tip) }
+    }
+
+    func dropToolTip(of view: LoomCoreView) {
+        if view === toolTipView { dropToolTip() }
+    }
+
+    func dropToolTip(of view: LoomCoreView, tag: LoomCoreView.ToolTipTag?) {
+        if view === toolTipView, tag == toolTip.tag { dropToolTip() }
     }
 
     func resign(_ responder: LoomResponder) {

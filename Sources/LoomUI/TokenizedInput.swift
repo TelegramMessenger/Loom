@@ -419,6 +419,17 @@ public final class LoomTokenizedView: LoomPlatformView {
         updateToolTips()
     }
 
+    private func updateToolTips() {
+        removeAllToolTips()
+        for t in tokenLayers where !t.removing && t.toolTip != nil {
+            addToolTip(t.frame, owner: self, userData: nil)
+        }
+    }
+
+    func toolTip(forTokenAt point: CGPoint) -> String {
+        tokenLayers.first { !$0.removing && $0.frame.contains(point) }?.toolTip ?? ""
+    }
+
     public func rect(forToken id: Int64) -> CGRect? {
         tokenLayers.first { $0.token.id == id && !$0.removing }?.frame
     }

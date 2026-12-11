@@ -81,6 +81,8 @@ open class LoomHostWindow: LoomWindow {
             guard let area = try? native.workArea(Float(point.x), Float(point.y)) else { return .infinite }
             return CGRect(x: CGFloat(area.x), y: CGFloat(area.y), width: CGFloat(area.width), height: CGFloat(area.height))
         }
+        showToolTip = { [native] text in native.tooltip = text }
+        changeToolTip = { [native] text in try? native.changeTooltip(text) }
         registerDrops = { [weak self] in self?.acceptDrops() }
         let reader = LoomWindowAccessibility(window: self, native: native)
         accessibility = reader
@@ -258,7 +260,9 @@ open class LoomHostWindow: LoomWindow {
         case .activated:
             isKeyWindow = true
             reader?.focusChanged()
-        case .deactivated: isKeyWindow = false
+        case .deactivated:
+            isKeyWindow = false
+            dropToolTip()
         case .shown, .hidden:
             isMiniaturized = native.isMinimized
             isVisible = native.isVisible
@@ -447,6 +451,7 @@ open class LoomHostWindow: LoomWindow {
         case .rotate:
             (gestureTarget ?? contentView?.hitTest(point))?.rotate(with: event)
         case .keyDown:
+            dropToolTip()
             keyTarget?.keyDown(with: event)
         case .keyUp:
             keyTarget?.keyUp(with: event)
@@ -459,7 +464,8 @@ open class LoomHostWindow: LoomWindow {
 
     private func hover(at point: CGPoint?, with event: LoomInputEvent) {
         var under: [LoomCoreView] = []
-        var view = point.flatMap { contentView?.hitTest($0) }
+        let hit = point.flatMap { contentView?.hitTest($0) }
+        var view = hit
         while let current = view {
             if current.tracksPointer { under.append(current) }
             view = current.superview
@@ -468,6 +474,11 @@ open class LoomHostWindow: LoomWindow {
         hovered = under
         for view in left { view.mouseExited(with: event) }
         for view in under { view.mouseMoved(with: event) }
+        if let point, hit?.window === self {
+            moveToolTip(to: point, over: hit)
+        } else {
+            dropToolTip()
+        }
     }
 }
 
