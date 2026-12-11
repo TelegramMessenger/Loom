@@ -66,6 +66,7 @@ test "send disables when empty" {
 | `focus("id")` | Moves keyboard focus to the element |
 | `key("down")` | Sends a key: `"return"`, `"escape"`, `"space"`, `"delete"`, `"tab"`, arrows, `"pageUp"`, `"pageDown"`, `"home"`, `"end"`, with `shift+`, `cmd+`, `option+`, `ctrl+`. The focused control gets it first; with no text field focused it also reaches `on key(name, modifiers)` |
 | `scroll(180, id: "list")` | Scrolls by points (negative scrolls up). Without `id`, the first scroll view. `ScrollView(offset: $y)` and `.geometry($g)` slots follow |
+| `scroll(to: 180, id: "list")` | Sets an absolute scroll offset along the view's axis, clamped to its scrollable range. Without `id`, the first scroll view |
 | `swipe("row-id", "option-id")` | Runs the row's `.reveal` action for that option, as a finished swipe does |
 | `move("row-id", to: 2)` | Moves the row of a loop with `.onMove` to index `to` of the list the loop shows, as a finished drag does: the rows reorder and `.onMove` runs with `from` and `to` |
 | `handle("name", args: […])` | Runs the document's `on name(…)` handler |
