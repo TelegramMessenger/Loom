@@ -123,6 +123,12 @@ package enum LoomRegex {
     static func matches(_ input: String, program: Program) -> Bool {
         let start = program.start
         let instructions = program.instructions
+        let anchored: Bool
+        if case .start = instructions[start] {
+            anchored = true
+        } else {
+            anchored = false
+        }
         var visited = [Int](repeating: -1, count: instructions.count)
         var pending: [Int] = []
         var next: [Int] = []
@@ -132,10 +138,10 @@ package enum LoomRegex {
         var index = view.startIndex
         let endIndex = view.endIndex
         var position = 0
+        pending.append(start)
         while true {
             let atEnd = index == endIndex
             let scalarValue: UInt32 = atEnd ? 0 : view[index].value
-            pending.append(start)
             while let pc = pending.popLast() {
                 guard visited[pc] != position else { continue }
                 visited[pc] = position
@@ -156,6 +162,11 @@ package enum LoomRegex {
                 }
             }
             if atEnd { break }
+            if anchored {
+                if next.isEmpty { return false }
+            } else {
+                next.append(start)
+            }
             swap(&pending, &next)
             view.formIndex(after: &index)
             position += 1
