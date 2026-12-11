@@ -9,6 +9,22 @@ final class TiledWireTests: XCTestCase {
         """
     }
 
+    func testClassFallbackForEmptyTileAndObjectTypes() throws {
+        let source = """
+        {"width":2,"height":1,"tilewidth":16,"tileheight":16,
+         "tilesets":[{"firstgid":1,"image":"tiles.png","imagewidth":32,"imageheight":16,"tilecount":2,"columns":2,
+           "tiles":[{"id":0,"type":"","class":"solid"},{"id":1,"type":"oneWay","class":"solid"}]}],
+         "layers":[{"type":"tilelayer","data":[1,2]},
+                   {"type":"objectgroup","objects":[{"id":1,"type":"","class":"spawn"},
+                      {"id":2,"type":"exit","class":"spawn"},{"id":3,"class":"coin"},{"id":4}]}]}
+        """
+        let map = try LoomTiled.parse(source)
+        let tiles = try XCTUnwrap(map.tilesets.first?.tiles)
+        XCTAssertEqual(tiles[0]?.collision, .solid)
+        XCTAssertEqual(tiles[1]?.collision, .oneWay)
+        XCTAssertEqual(map.objects.map { $0.type }, ["spawn", "exit", "coin", ""])
+    }
+
     func testNumericLayerPreservesGidBitsAndRejectsInvalidCells() throws {
         func parse(_ cells: String) throws -> [UInt32]? {
             let map = """
