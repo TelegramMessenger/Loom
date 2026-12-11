@@ -10,7 +10,7 @@ Pointer actions and the values they receive, pointer feedback, keys and the orde
 2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off.
 3. Keys go to the focused control first (Space and Return activate it, arrows move a slider), then to a focused text field, then to the document's `on key(name, modifiers)`.
 4. `on key` gets a key only while no text field has the keyboard; use `on fieldKey` for keys typed into a field (the app's screens and add-ons).
-5. Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and text fields in document order; Escape clears focus.
+5. Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and text fields in document order; Escape clears focus. A focused button inside nested scroll views is revealed through each scroll view.
 6. A text field writes its binding on every edit and runs `.onChange`; Return runs its `.onTap`.
 7. Updates during a drag render without animation, so a view follows the pointer; the release update animates with the view's curve.
 8. Tests drive taps, menus, keys, focus, typing, scrolling and swipes; they cannot drag, hover or drop. Put the work in a `func` or an `on` handler that a test can call with `handle`.
