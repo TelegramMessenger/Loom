@@ -75,8 +75,11 @@ public struct LoomCameraRig: Equatable {
         anchor.replace(with: target - simd_sign(delta) * half, where: simd_abs(delta) .> half)
         let want = goal
         if smoothing > 0 {
-            position += (want - position) * (1 - exp(-dt / smoothing))
-            if simd_length_squared(want - position) < 1e-8 { position = want }
+            let weight = 1 - exp(-dt / smoothing)
+            position += (want - position) * weight
+            if (weight > 0 && position == previous) || simd_length_squared(want - position) < 1e-8 {
+                position = want
+            }
         } else {
             position = want
         }

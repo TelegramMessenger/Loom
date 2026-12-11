@@ -137,6 +137,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(clock.time, 1 / 60, accuracy: 1e-12)
     }
 
+    func testCameraSettlesAtDistantWorldCoordinates() {
+        var rig = LoomCameraRig()
+        rig.reset(to: SIMD3(9800, 0, 0))
+        let target = SIMD3<Float>(10000, 0, 0)
+        rig.step(target: target, velocity: .zero, dt: 1 / 120)
+        XCTAssertLessThan(rig.position.x, target.x)
+        XCTAssertFalse(rig.settled)
+        for _ in 0..<600 { rig.step(target: target, velocity: .zero, dt: 1 / 120) }
+        XCTAssertEqual(rig.position, target)
+        XCTAssertTrue(rig.settled)
+    }
+
     func testCameraDeadZoneBoundsLookAheadAndShake() {
         var cam = LoomCameraRig()
         cam.smoothing = 0
