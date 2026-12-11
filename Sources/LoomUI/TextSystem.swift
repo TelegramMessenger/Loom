@@ -217,7 +217,7 @@ public final class TextSystem: TextMeasurer {
                 return CGSize(width: segments.overlappingFrames.last?.maxX ?? 0, height: height)
             }
         }
-        #if canImport(AppKit)
+        #if canImport(AppKit) || os(Windows)
         if element.kind == .tokenField { return LoomTokenFieldControl.measure(element, maxWidth: maxWidth, theme: theme) }
         #endif
         if element.kind == .chartLegend { return ChartLegendLayer.measure(element, maxWidth: maxWidth) }

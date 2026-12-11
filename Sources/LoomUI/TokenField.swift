@@ -1,4 +1,4 @@
-#if !os(Windows)
+import Foundation
 import LoomPlatform
 import LoomCore
 
@@ -74,6 +74,9 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
             self.failed = failed
             if failed.isEmpty { field.removeAllFailed(animated: animated) } else { field.markAsFailed(failed, animated: animated) }
         }
+        #if os(Windows)
+        field.label = element.style.accessibilityLabel
+        #endif
         let text = element.style.text
         if text != reported {
             reported = text
@@ -145,4 +148,3 @@ final class LoomTokenFieldControl: LoomNativeTextInput {
         return rendered
     }
 }
-#endif

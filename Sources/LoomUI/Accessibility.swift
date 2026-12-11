@@ -186,14 +186,7 @@ extension LoomView {
         case .textField, .searchField:
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: e.style.secure ? nil : e.style.text, help: explicitHelp, enabled: enabled)
         case .tokenField:
-            #if os(Windows)
-            let tokens = (e.style.steps.asList ?? []).map { value -> String in
-                guard case let .record(r) = value else { return value.text }
-                return r["title"]?.text ?? r["name"]?.text ?? ""
-            }
-            #else
             let tokens = LoomTokenFieldControl.tokens(e.style.steps).map(\.title)
-            #endif
             let titles = tokens + (e.style.text.isEmpty ? [] : [e.style.text])
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: titles.joined(separator: ", "), help: explicitHelp, enabled: enabled)
         case .segments:

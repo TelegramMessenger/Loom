@@ -69,10 +69,6 @@ extension LoomKeyFieldView {
         window?.accessibility?.focusChanged()
     }
 
-    func screenFrame(_ frame: CGRect) -> CGRect {
-        window?.convertToScreen(convert(frame, to: nil)) ?? .zero
-    }
-
     func partState(_ index: Int, role: LoomAccessibilityRole, label: String, enabled: Bool) -> LoomAccessibleState {
         var state = LoomAccessibleState(role: role, traits: .reveals, label: label, frame: screenFrame(partFrame(index)))
         if enabled { state.traits.formUnion([.enabled, .focusable]) }
@@ -117,10 +113,6 @@ final class LoomFieldGroupElement: LoomPlatformAccessibilityElement, LoomAccessi
 }
 
 extension LoomView {
-    func element(of control: any LoomKeyFieldView) -> Element? {
-        natives.first { $0.value.view === control }.flatMap { renderer.controls[$0.key] }
-    }
-
     func keyFieldFocusChanged(_ control: any LoomKeyFieldView, editing: Bool) {
         guard let element = element(of: control) else { return }
         if editing {

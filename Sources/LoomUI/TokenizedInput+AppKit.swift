@@ -11,6 +11,25 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
         applyStyle()
     }
 
+    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    static func makeInput() -> LoomSearchInput {
+        if #available(macOS 13.0, *) { return LoomSearchInput(usingTextLayoutManager: false) }
+        return LoomSearchInput(frame: .zero)
+    }
+
+    static func lightened(_ color: NSColor) -> CGColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (color.usingColorSpace(.sRGB) ?? color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return NSColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
+    }
+
+    func inputFrame(in slot: CGRect) -> CGRect { slot }
+
+    func tokensChanged() {}
+
+    func selectionMoved() {}
+
     func configureInput() {
         input.focusRingType = .none
         input.backgroundColor = .clear
@@ -39,12 +58,6 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
         input.onResign = { [weak self] in self?.resigned() }
     }
 
-    func setFocused(_ focused: Bool) {
-        guard focused != isFocused else { return }
-        isFocused = focused
-        onFocus?(focused)
-    }
-
     func updateToolTips() {
         removeAllToolTips()
         for t in tokenLayers where !t.removing && t.toolTip != nil {
@@ -59,23 +72,7 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
     public override func setFrameSize(_ newSize: CGSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        if widthChanged {
-            let previous = titleCache
-            titleCache.removeAll()
-            let width = maxTokenWidth
-            let scale = self.scale
-            for layer in tokenLayers {
-                let title = layer.token.title
-                if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,
-                   minimum <= width, previous[index].value.scale == scale, layer.title.contentsScale == scale,
-                   previous[index].key.utf8.elementsEqual(title.utf8) {
-                    titleCache[title] = previous[index].value
-                } else {
-                    renderToken(layer)
-                }
-            }
-            layoutContainer(animated: false)
-        }
+        if widthChanged { fitTitles() }
     }
 
     public override func scrollWheel(with event: NSEvent) {
@@ -99,40 +96,16 @@ extension LoomTokenizedView: NSTextViewDelegate, NSViewToolTipOwner {
     public func perform(command: Selector) -> Bool {
         if command == #selector(NSResponder.insertNewline(_:)) { return true }
         guard input.selectedRange().location == 0 else { return false }
-        if command == #selector(NSResponder.moveLeft(_:)) {
-            if let index = selectedIndex {
-                selectedIndex = max(index - 1, 0)
-            } else if !tokens.isEmpty {
-                selectedIndex = tokens.count - 1
-            }
-            return true
+        switch command {
+        case #selector(NSResponder.moveLeft(_:)): return take(.left)
+        case #selector(NSResponder.moveRight(_:)): return take(.right)
+        case #selector(NSResponder.deleteBackward(_:)): return take(.delete)
+        default: return false
         }
-        if command == #selector(NSResponder.moveRight(_:)), let index = selectedIndex {
-            if index + 1 == tokens.count {
-                selectedIndex = nil
-                input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
-            } else {
-                selectedIndex = index + 1
-            }
-            return true
-        }
-        if command == #selector(NSResponder.deleteBackward(_:)) {
-            if let index = selectedIndex {
-                removeTokens([tokens[index].id], animated: true)
-                if index != tokens.count {
-                    selectedIndex = min(index, tokens.count - 1)
-                } else {
-                    selectedIndex = nil
-                    input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
-                }
-                return true
-            }
-            if !tokens.isEmpty {
-                selectedIndex = tokens.count - 1
-                return true
-            }
-        }
-        return false
+    }
+
+    func moveCaretToEnd() {
+        input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
     }
 
     public func focus() {

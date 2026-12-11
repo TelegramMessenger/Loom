@@ -745,8 +745,8 @@ public final class LoomView: LoomPlatformView, LoomRuntimeDelegate {
 
     private func makeControl(_ e: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl? {
         if e.kind == .searchField { return makeNative?(e, changed) ?? LoomSearchFieldControl(e, theme: appliedTheme, changed: changed) }
-        #if !os(Windows)
         if e.kind == .tokenField { return makeNative?(e, changed) ?? LoomTokenFieldControl(e, theme: appliedTheme, changed: changed) }
+        #if !os(Windows)
         if e.kind == .colorPicker { return LoomColorPickerControl(e, changed: changed) }
         #endif
         if e.kind == .timePicker { return LoomTimePickerControl(e, theme: appliedTheme, names: timePickerNames, changed: changed) }

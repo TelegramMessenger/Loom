@@ -10,8 +10,13 @@ protocol LoomFieldOwner: AnyObject {
     func fieldChanged(_ field: LoomFieldView)
     func fieldSubmitted(_ field: LoomFieldView, _ event: LoomInputEvent)
     func field(_ field: LoomFieldView, takes name: String, _ event: LoomInputEvent) -> Bool
+    func field(_ field: LoomFieldView, handles event: LoomInputEvent) -> Bool
     func fieldPastes(_ text: String) -> Bool
     func accessibilityTextChanged(_ field: LoomFieldView, _ change: LoomAccessibleTextChange)
+}
+
+extension LoomFieldOwner {
+    func field(_ field: LoomFieldView, handles event: LoomInputEvent) -> Bool { false }
 }
 
 extension LoomPlatformView {
@@ -22,6 +27,10 @@ extension LoomPlatformView {
             view = current.superview
         }
         return nil
+    }
+
+    func screenFrame(_ frame: CGRect) -> CGRect {
+        window?.convertToScreen(convert(frame, to: nil)) ?? .zero
     }
 }
 
@@ -434,6 +443,7 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 
     override func keyDown(with event: LoomInputEvent) {
         if composition != nil { input?.endComposition() }
+        if isEnabled, owner?.field(self, handles: event) == true { return }
         if !isEnabled || !take(event) { super.keyDown(with: event) }
     }
 
@@ -664,18 +674,22 @@ final class LoomFieldView: LoomPlatformView, LoomTextInputClient {
 }
 
 extension LoomView: LoomFieldOwner {
-    func element(of field: LoomFieldView) -> Element? {
-        let id = fields.first { $0.value === field }?.key ?? natives.first { field.isDescendant(of: $0.value.view) }?.key
+    func element(of view: LoomPlatformView) -> Element? {
+        let id = fields.first { $0.value === view }?.key ?? natives.first { view.isDescendant(of: $0.value.view) }?.key
         return id.flatMap { renderer.controls[$0] }
     }
 
+    private static func editor(in control: any LoomNativeControl) -> LoomFieldView? {
+        (control as? LoomSearchFieldControl)?.search.input ?? (control as? LoomTokenFieldControl)?.field.input
+    }
+
     func editor(for e: Element) -> LoomFieldView? {
-        textField(for: e) ?? (nativeControl(for: e) as? LoomSearchFieldControl)?.search.input
+        textField(for: e) ?? nativeControl(for: e).flatMap(Self.editor)
     }
 
     func textField(at p: CGPoint) -> LoomFieldView? {
         func hits(_ field: LoomFieldView) -> Bool { field.superview.map { field.hitTest(convert(p, to: $0)) != nil } == true }
-        return fields.values.first(where: hits) ?? natives.values.lazy.compactMap { ($0 as? LoomSearchFieldControl)?.search.input }.first(where: hits)
+        return fields.values.first(where: hits) ?? natives.values.lazy.compactMap(Self.editor).first(where: hits)
     }
 
     func fieldPastes(_ text: String) -> Bool { paste(text) }

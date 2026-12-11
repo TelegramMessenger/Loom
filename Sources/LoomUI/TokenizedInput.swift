@@ -1,4 +1,4 @@
-#if !os(Windows)
+import Foundation
 import LoomPlatform
 import LoomGeometry
 
@@ -54,6 +54,9 @@ public final class LoomTokenizedView: LoomPlatformView {
         var isSelected = false
         var isFailed = false
         var toolTip: String?
+        #if os(Windows)
+        var accessible: LoomTokenElement?
+        #endif
 
         init(_ token: LoomInputToken) {
             self.token = token
@@ -87,7 +90,9 @@ public final class LoomTokenizedView: LoomPlatformView {
         didSet { applyStyle() }
     }
 
-    public internal(set) var tokens: [LoomInputToken] = []
+    public internal(set) var tokens: [LoomInputToken] = [] {
+        didSet { if tokens != oldValue { tokensChanged() } }
+    }
     public internal(set) var isFocused = false
     public var onTokens: (([LoomInputToken]) -> Void)?
     public var onText: ((String) -> Void)?
@@ -125,16 +130,16 @@ public final class LoomTokenizedView: LoomPlatformView {
 
     var titleCache: [String: TitleRaster] = [:]
     var selectedIndex: Int? {
-        didSet { if selectedIndex != oldValue { paintTokens() } }
+        didSet {
+            guard selectedIndex != oldValue else { return }
+            paintTokens()
+            selectionMoved()
+        }
     }
 
     public init(frame: CGRect, style: Style) {
         self.style = style
-        if #available(macOS 13.0, *) {
-            input = LoomSearchInput(usingTextLayoutManager: false)
-        } else {
-            input = LoomSearchInput(frame: .zero)
-        }
+        input = LoomTokenizedView.makeInput()
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -164,8 +169,6 @@ public final class LoomTokenizedView: LoomPlatformView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-
     func applyStyle() {
         LoomCATransaction.begin()
         LoomCATransaction.setDisableActions(true)
@@ -193,18 +196,14 @@ public final class LoomTokenizedView: LoomPlatformView {
         CGRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
     }
 
-    static func line(_ string: String, font: LoomFont, color: LoomColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
-        var attributes: [NSAttributedString.Key: Any] = [.font: font]
-        if let color { attributes[.foregroundColor] = color }
-        var line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
-        let fullWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+    static func line(_ string: String, font: LoomFont, color: LoomColor?, maxWidth: CGFloat) -> (line: LoomTextLine, width: CGFloat, fullWidth: CGFloat) {
+        let style = LoomTextStyle(font: font, ink: color.map { .color($0.cgColor) } ?? .none)
+        var line = LoomTextLine(string, style: style)
+        let fullWidth = line.trimmedWidth
         var width = fullWidth
-        if width > maxWidth {
-            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
-            if let cut = CTLineCreateTruncatedLine(line, Double(maxWidth), .end, token) {
-                line = cut
-                width = min(maxWidth, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
-            }
+        if width > maxWidth, let cut = line.truncated(to: maxWidth, .end, token: LoomTextLine("\u{2026}", style: style)) {
+            line = cut
+            width = min(maxWidth, cut.trimmedWidth)
         }
         return (line, ceil(width), fullWidth)
     }
@@ -234,7 +233,7 @@ public final class LoomTokenizedView: LoomPlatformView {
         ctx.setShouldSmoothFonts(scale == 1)
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: pad.left, y: pad.bottom + size.height - baseline)
-        CTLineDraw(line, ctx)
+        line.draw(in: ctx)
         let image = ctx.makeImage()
         let fittingWidth = image != nil && fullWidth <= maxWidth ? fullWidth : nil
         return TitleRaster(image: image, size: size, fittingWidth: fittingWidth, scale: scale)
@@ -266,12 +265,7 @@ public final class LoomTokenizedView: LoomPlatformView {
 
     private func tokenColor(_ t: TokenLayer) -> LoomCGColor {
         if t.isSelected {
-            if t.isFailed {
-                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                (style.redColor.usingColorSpace(.sRGB) ?? style.redColor).getRed(&r, green: &g, blue: &b, alpha: &a)
-                return LoomColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
-            }
-            return style.accentSelectColor.cgColor
+            return t.isFailed ? LoomTokenizedView.lightened(style.redColor) : style.accentSelectColor.cgColor
         }
         return t.isFailed ? style.redColor.cgColor : style.accentColor.cgColor
     }
@@ -480,7 +474,7 @@ public final class LoomTokenizedView: LoomPlatformView {
             t.fresh = false
         }
         let point = laid.end
-        let inputFrame = CGRect(x: point.x, y: point.y + 3, width: mainw - point.x - LoomTokenizedView.between.x, height: 16)
+        let inputFrame = inputFrame(in: CGRect(x: point.x, y: point.y + 3, width: mainw - point.x - LoomTokenizedView.between.x, height: 16))
         if input.frame != inputFrame { input.frame = inputFrame }
         move(placeholder, to: CGPoint(x: point.x + 6, y: point.y + 3), animated: animated)
         fade(placeholder, to: tokens.isEmpty ? 1 : 0, animated: animated)
@@ -590,6 +584,71 @@ public final class LoomTokenizedView: LoomPlatformView {
         setFocused(false)
     }
 
+    func setFocused(_ focused: Bool) {
+        guard focused != isFocused else { return }
+        isFocused = focused
+        onFocus?(focused)
+    }
+
+    enum TokenKey {
+        case left
+        case right
+        case delete
+    }
+
+    func take(_ key: TokenKey) -> Bool {
+        switch key {
+        case .left:
+            if let index = selectedIndex {
+                selectedIndex = max(index - 1, 0)
+            } else if !tokens.isEmpty {
+                selectedIndex = tokens.count - 1
+            }
+            return true
+        case .right:
+            guard let index = selectedIndex else { return false }
+            if index + 1 == tokens.count {
+                selectedIndex = nil
+                moveCaretToEnd()
+            } else {
+                selectedIndex = index + 1
+            }
+            return true
+        case .delete:
+            if let index = selectedIndex {
+                removeTokens([tokens[index].id], animated: true)
+                if index != tokens.count {
+                    selectedIndex = min(index, tokens.count - 1)
+                } else {
+                    selectedIndex = nil
+                    moveCaretToEnd()
+                }
+                return true
+            }
+            guard !tokens.isEmpty else { return false }
+            selectedIndex = tokens.count - 1
+            return true
+        }
+    }
+
+    func fitTitles() {
+        let previous = titleCache
+        titleCache.removeAll()
+        let width = maxTokenWidth
+        let scale = self.scale
+        for layer in tokenLayers {
+            let title = layer.token.title
+            if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,
+               minimum <= width, previous[index].value.scale == scale, layer.title.contentsScale == scale,
+               previous[index].key.utf8.elementsEqual(title.utf8) {
+                titleCache[title] = previous[index].value
+            } else {
+                renderToken(layer)
+            }
+        }
+        layoutContainer(animated: false)
+    }
+
     public func setString(_ string: String) {
         input.string = string
         textChanged()
@@ -605,5 +664,48 @@ public final class LoomTokenizedView: LoomPlatformView {
         }
         return nil
     }
+
+    #if os(Windows)
+    var label = ""
+    lazy var accessibleInput = LoomTokenInputElement(self)
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        titleCache.removeAll()
+        applyStyle()
+    }
+
+    public override func setFrameSize(_ newSize: CGSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged { fitTitles() }
+    }
+
+    public override func mouseDownCanMoveWindow(at point: CGPoint) -> Bool { false }
+
+    public override func mouseDown(with event: LoomInputEvent) {
+        pressed = hit(event)
+        if pressed == nil { focus() }
+    }
+
+    public override func mouseDragged(with event: LoomInputEvent) {}
+
+    public override func mouseUp(with event: LoomInputEvent) {
+        defer { pressed = nil }
+        guard let pressed, let now = hit(event), now.token === pressed.token else { return }
+        if pressed.onClear, now.onClear {
+            removeTokens([pressed.token.token.id], animated: true)
+        } else {
+            select(pressed.token.token)
+        }
+    }
+
+    public override func scrollWheel(with event: LoomInputEvent) {
+        guard contentHeight > bounds.height else {
+            super.scrollWheel(with: event)
+            return
+        }
+        scroll(to: bounds.minY - (event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10), animated: false)
+    }
+    #endif
 }
-#endif
