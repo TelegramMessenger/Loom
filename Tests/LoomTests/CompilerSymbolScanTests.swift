@@ -293,4 +293,35 @@ final class CompilerSymbolScanTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(rt.value(of: "item"), Value.record(["label": .string("FromModule")]))
     }
+
+    func testSyntaxTokensPreserveValidMultilinePrefixWhenALaterLineHasAnError() {
+        let source = #"""
+        VStack {
+          Text("""
+            Café 👩🏽‍💻
+                 preserved indent
+          """)
+          Text(¿)
+          // End-of-line comment
+          Text("Later")
+        }
+        """#
+        let literal = #"""
+        """
+            Café 👩🏽‍💻
+                 preserved indent
+          """
+        """#
+        for input in [source, source.replacingOccurrences(of: "¿", with: #""OK""#)] {
+            for ending in ["\n", "\r\n"] {
+                let text = input.replacingOccurrences(of: "\n", with: ending)
+                let ns = text as NSString
+                let tokens = LoomSyntax.tokens(text)
+                let expectedLiteral = ns.range(of: literal.replacingOccurrences(of: "\n", with: ending))
+                XCTAssertTrue(tokens.contains { $0.kind == .string && $0.range == expectedLiteral })
+                XCTAssertTrue(tokens.contains { $0.kind == .comment && $0.range == ns.range(of: "// End-of-line comment") })
+                XCTAssertTrue(tokens.contains { $0.kind == .string && $0.range == ns.range(of: #""Later""#) })
+            }
+        }
+    }
 }

@@ -28,10 +28,14 @@ public enum LoomSyntax {
         var lexer = Lexer(source)
         var out: [LoomToken] = []
         var raw: [Token] = []
+        var recoveredComments: [(Int, Int)] = []
         do {
             raw = try lexer.tokens()
         } catch {
-            raw = lexerPartial(source)
+            raw = lexer.produced
+            let offset = max(raw.last?.end ?? 0, lexer.comments.last?.1 ?? 0)
+            let start = String.Index(utf16Offset: offset, in: source)
+            raw += lexerPartial(source[start...], offset: offset) { recoveredComments += $0 }
         }
         var previousDot = false
         var previousDollar = false
@@ -59,25 +63,25 @@ public enum LoomSyntax {
                 previousDollar = false
             }
         }
-        for (a, b) in lexer.comments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
+        for (a, b) in lexer.comments + recoveredComments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
         return out.sorted { $0.range.location < $1.range.location }
     }
 
-    static func lexerPartial(_ source: String) -> [Token] {
+    static func lexerPartial(_ source: some StringProtocol, offset: Int = 0, comments: (([(Int, Int)]) -> Void)? = nil) -> [Token] {
         var result: [Token] = []
-        let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var consumed = 0
-        for line in lines {
-            var lexer = Lexer(line)
+        var lineStart = source.startIndex
+        var consumed = offset
+        while lineStart < source.endIndex {
+            let ending = source[lineStart...].firstIndex { $0 == "\n" || $0 == "\r\n" }
+            let lineEnd = ending ?? source.endIndex
+            let nextStart = ending.map { source.index(after: $0) } ?? source.endIndex
+            var lexer = Lexer(source[lineStart..<lineEnd], offsetBase: consumed)
             let tokens = (try? lexer.tokens()) ?? lexer.produced
-            do {
-                for var t in tokens where t.kind != .eof {
-                    t.loc.offset += consumed
-                    t.end += consumed
-                    result.append(t)
-                }
-            }
-            consumed += (line as NSString).length + 1
+            let count = tokens.last?.kind == .eof ? tokens.count - 1 : tokens.count
+            result.append(contentsOf: tokens.prefix(count))
+            comments?(lexer.comments)
+            consumed += source[lineStart..<nextStart].utf16.count
+            lineStart = nextStart
         }
         return result
     }
