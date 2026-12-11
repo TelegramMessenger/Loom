@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import XCTest
 import LoomCore
 @testable import LoomCompiler
@@ -270,3 +271,4 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertFalse(reveal?.detail.isEmpty ?? true)
     }
 }
+#endif

@@ -1,7 +1,7 @@
 import AppKit
 import LoomCore
 import LoomDeformables
-import simd
+import LoomSIMD
 import LoomUI
 
 public enum Loom2D {

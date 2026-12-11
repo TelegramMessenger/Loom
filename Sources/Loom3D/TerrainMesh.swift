@@ -1,4 +1,4 @@
-import simd
+import LoomSIMD
 
 struct TerrainTile {
     let grid: TerrainGrid

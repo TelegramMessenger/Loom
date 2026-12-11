@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomTools
 import XCTest
@@ -68,3 +69,4 @@ final class LoomAsyncMockSequenceTests: XCTestCase {
         XCTAssertEqual(result.payload["passed"] as? Int, 3, result.message)
     }
 }
+#endif

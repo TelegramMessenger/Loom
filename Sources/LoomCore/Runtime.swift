@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import Foundation
 
 public struct Dirty: OptionSet {
@@ -880,18 +880,18 @@ public final class LoomRuntime {
     private var meter = LoomMeter()
 
     private func meterEnter() {
-        let now = meter.idle ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0
+        let now = meter.idle ? LoomTraceClock.uptimeNanoseconds() : 0
         meter.enter(at: now)
     }
 
     private func meterLeave() {
-        let now = meter.closing ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0
+        let now = meter.closing ? LoomTraceClock.uptimeNanoseconds() : 0
         meter.leave(at: now)
     }
 
     private var meterExpired: Bool {
         guard meter.running else { return false }
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let now = LoomTraceClock.uptimeNanoseconds()
         return meter.expired(at: now)
     }
     private var work = 0

@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomTools
 import XCTest
@@ -55,3 +56,4 @@ final class ScenarioExpectationTests: XCTestCase {
         return folder
     }
 }
+#endif

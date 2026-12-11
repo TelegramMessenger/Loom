@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 
 public struct VectorLimits: Hashable {
     public var maxNodes: Int

@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 
 public enum ColorRef: Hashable {
     case token(String)

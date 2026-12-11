@@ -91,6 +91,7 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertEqual(try eval("formatDate(253402300800, \"short\")", env: enUTC), .null)
         XCTAssertEqual(try eval("formatDate(-253402300800, \"short\")", env: enUTC), .null)
 
+        #if canImport(Darwin)
         if #available(macOS 10.15, *) {
             let rel = RelativeDateTimeFormatter()
             rel.locale = enUTC.loomLocale
@@ -102,6 +103,7 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(try eval("relativeDate(1700000000, 1700003600)", env: enUTC), .string(past))
             XCTAssertEqual(try eval("relativeDate(1700086400, 1700000000)", env: enUTC), .string(future))
         }
+        #endif
         XCTAssertEqual(try eval("relativeDate(1700000000)", env: enUTC), .null)
         XCTAssertEqual(try eval("relativeDate(253402300800, 0)", env: enUTC), .null)
         XCTAssertEqual(try eval("relativeDate(0, 253402300800)", env: enUTC), .null)
@@ -111,6 +113,7 @@ final class StandardLibraryTests: XCTestCase {
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
         let de = FixedEnvironment(locale: "de_DE", timeZoneSeconds: 0)
 
+        #if canImport(Darwin)
         if #available(macOS 10.15, *) {
             func expectedSize(_ value: Double, env: FixedEnvironment) -> String {
                 let units: [UnitInformationStorage] = [.bytes, .kilobytes, .megabytes, .gigabytes, .terabytes, .petabytes]
@@ -126,8 +129,10 @@ final class StandardLibraryTests: XCTestCase {
                 XCTAssertEqual(try eval("formatFileSize(\(size))", env: de), .string(expectedSize(size, env: de)))
             }
         }
+        #endif
         XCTAssertEqual(try eval("formatFileSize(-1)", env: en), .null)
 
+        #if canImport(Darwin)
         func expectedDuration(_ seconds: Double, env: FixedEnvironment) -> String {
             let f = DateComponentsFormatter()
             var cal = Calendar(identifier: .gregorian)
@@ -142,6 +147,11 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(try eval("formatDuration(\(secs))", env: en), .string(expectedDuration(secs, env: en)))
             XCTAssertEqual(try eval("formatDuration(\(secs))", env: de), .string(expectedDuration(secs, env: de)))
         }
+        #else
+        for (secs, text) in [(0.0, "0s"), (45.0, "45s"), (90.0, "1m 30s"), (3661.0, "1h 1m"), (90_061.0, "1d 1h")] {
+            XCTAssertEqual(try eval("formatDuration(\(secs))", env: en), .string(text))
+        }
+        #endif
         XCTAssertEqual(try eval("formatDuration(-1)", env: en), .null)
         XCTAssertEqual(try eval("formatDuration(253402300800)", env: en), .null)
     }
@@ -193,27 +203,21 @@ final class StandardLibraryTests: XCTestCase {
             _ = rt.handle("run")
             return rt.value(of: "out") ?? .null
         }
-        let group = DispatchGroup()
         let lock = NSLock()
         var mismatches = 0
-        for worker in 0 ..< 6 {
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { group.leave() }
-                for iteration in 0 ..< 40 {
-                    let index = (worker + iteration) % envs.count
-                    let rt = LoomRuntime(document: doc, environment: envs[index])
-                    _ = rt.handle("run")
-                    let actual = rt.value(of: "out") ?? .null
-                    if actual != expected[index] {
-                        lock.lock()
-                        mismatches += 1
-                        lock.unlock()
-                    }
+        DispatchQueue.concurrentPerform(iterations: 6) { worker in
+            for iteration in 0 ..< 40 {
+                let index = (worker + iteration) % envs.count
+                let rt = LoomRuntime(document: doc, environment: envs[index])
+                _ = rt.handle("run")
+                let actual = rt.value(of: "out") ?? .null
+                if actual != expected[index] {
+                    lock.lock()
+                    mismatches += 1
+                    lock.unlock()
                 }
             }
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
         XCTAssertEqual(mismatches, 0)
     }
 }

@@ -162,12 +162,14 @@ final class LoomCompletionIndex {
     private static let cacheLock = NSLock()
     private static var cache: (key: CacheKey, index: LoomCompletionIndex)?
     private static var sessionCount = 0
+    #if canImport(Darwin)
     private static let pressure: DispatchSourceMemoryPressure = {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
         source.setEventHandler { purge() }
         source.resume()
         return source
     }()
+    #endif
 
     let views: [IndexedItem]
     let views3D: [IndexedItem]
@@ -203,7 +205,9 @@ final class LoomCompletionIndex {
     }
 
     static func beginSession() {
+        #if canImport(Darwin)
         _ = pressure
+        #endif
         cacheLock.lock()
         sessionCount += 1
         cacheLock.unlock()

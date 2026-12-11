@@ -1,7 +1,7 @@
 import AppKit
 import Metal
 import CoreImage
-import simd
+import LoomSIMD
 import LoomCore
 import LoomUI
 import Loom3DPhysics

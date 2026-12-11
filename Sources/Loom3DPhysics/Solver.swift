@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 typealias FW = SIMD4<Float>
 typealias IW = SIMD4<Int32>

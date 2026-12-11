@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 import LoomModelPayload
 import LoomGLTF
 import Loom3D

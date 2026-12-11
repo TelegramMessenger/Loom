@@ -1,5 +1,5 @@
 import Foundation
-import simd
+import LoomSIMD
 
 public typealias P2BubbleVector = SIMD2<Float>
 

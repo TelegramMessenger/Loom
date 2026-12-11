@@ -65,7 +65,7 @@ public enum LoomSyntax {
 
     static func lexerPartial(_ source: String) -> [Token] {
         var result: [Token] = []
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var consumed = 0
         for line in lines {
             var lexer = Lexer(line)

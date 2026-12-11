@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import Foundation
 
 public enum ChartMath {
@@ -762,12 +762,14 @@ public enum ChartMath {
             return "\(hour):00"
         }
         guard xValue.isFinite else { return formatScaleNumber(xValue) }
-        return ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: format == .hour || format == .minutes5 ? .time : .monthDay)
+        let text = ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: format == .hour || format == .minutes5 ? .time : .monthDay)
+        return text.isEmpty ? formatScaleNumber(xValue) : text
     }
 
     public static func formatDetailDate(_ xValue: Double, zoomed: Bool = false) -> String {
         guard xValue.isFinite else { return formatScaleNumber(xValue) }
-        return ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: zoomed ? .time : .mediumDate)
+        let text = ChartFormatters.formatDate(Date(timeIntervalSince1970: xValue), kind: zoomed ? .time : .mediumDate)
+        return text.isEmpty ? formatScaleNumber(xValue) : text
     }
 
     public static func formatDayTitle(_ xValue: Double) -> String {

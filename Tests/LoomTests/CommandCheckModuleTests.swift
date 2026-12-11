@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import Foundation
 import LoomTools
 import XCTest
@@ -39,3 +40,4 @@ final class CommandCheckModuleTests: XCTestCase {
         XCTAssertTrue(broken.message.contains("Missing.loom"), broken.message)
     }
 }
+#endif

@@ -1,4 +1,4 @@
-import CoreGraphics
+import LoomGeometry
 import LoomCompiler
 import LoomCore
 import XCTest

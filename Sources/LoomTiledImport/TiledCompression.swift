@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(zlib)
 import zlib
+#endif
 
 enum TiledCompression {
+    #if canImport(zlib)
     static func inflate(_ input: Data, into output: inout Data) -> Int? {
         guard let inputCount = UInt32(exactly: input.count),
               let outputCount = UInt32(exactly: output.count), inputCount > 0, outputCount > 0 else { return nil }
@@ -22,4 +25,9 @@ enum TiledCompression {
         guard status == Z_STREAM_END, stream.total_in == inputCount else { return nil }
         return Int(stream.total_out)
     }
+    #else
+    static func inflate(_ input: Data, into output: inout Data) -> Int? {
+        nil
+    }
+    #endif
 }
