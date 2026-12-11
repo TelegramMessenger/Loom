@@ -735,6 +735,13 @@ extension LoomView {
             }
             elements.forEach(visit)
             guard leaves.count > 1 else { return out }
+            var candidates: [(leaf: Int, heading: Element)] = []
+            for (i, (_, index)) in leaves.enumerated() where index > 0 {
+                guard let header = out[index - 1] as? LoomAccessibilityElement, let heading = header.element,
+                      heading.kind == .text else { continue }
+                candidates.append((i, heading))
+            }
+            guard !candidates.isEmpty else { return out }
             var labels: [String] = []
             var counts: [String: Int] = [:]
             for (ax, _) in leaves {
@@ -742,11 +749,11 @@ extension LoomView {
                 labels.append(l)
                 if !l.isEmpty { counts[l, default: 0] += 1 }
             }
-            for (i, (ax, index)) in leaves.enumerated() where index > 0 && counts[labels[i], default: 0] > 1 {
-                guard let header = out[index - 1] as? LoomAccessibilityElement, let he = header.element, he.kind == .text, accessibilityRole(for: he) == .staticText else { continue }
-                let title = text(of: he)
+            for (i, heading) in candidates where counts[labels[i], default: 0] > 1 {
+                guard accessibilityRole(for: heading) == .staticText else { continue }
+                let title = text(of: heading)
                 guard !title.isEmpty else { continue }
-                ax.prefix = title == title.uppercased() ? title.localizedCapitalized : title
+                leaves[i].0.prefix = title == title.uppercased() ? title.localizedCapitalized : title
             }
             return out
         }
