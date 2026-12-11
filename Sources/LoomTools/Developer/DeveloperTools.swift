@@ -544,9 +544,20 @@ final class LoomDeveloperSession {
     }
 
     private func element(_ id: String) -> Element? {
-        let found = matches(id)
-        guard found.count > 1 else { return found.first }
-        return found.first { !frame(of: $0).isEmpty } ?? found.first
+        guard let root = view.runtime.root else { return nil }
+        var first: Element?
+        func visit(_ element: Element) -> Element? {
+            if element.style.id == id, (element === root || !element.isInactiveAlternative) {
+                if first == nil { first = element }
+                if !frame(of: element).isEmpty { return element }
+            }
+            for child in element.children {
+                if let found = visit(child) { return found }
+            }
+            return nil
+        }
+        let sized = visit(root)
+        return sized ?? first
     }
 
     private func duplicates(_ id: String) -> String {
