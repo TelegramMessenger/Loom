@@ -908,9 +908,10 @@ public final class LoomRuntime {
     private var actionTimers: LoomActionTimers?
     private var retiredForTimers = false
     private var hostSources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?] = []
-    private var subscriptions: [(cancel: (() -> Void)?, args: [Value])] = []
+    private var subscriptions: [SourceSubscription] = []
     private var sourceDeps = SlotSet()
     private var sourcesStarted = false
+    private var sourceGeneration: UInt64 = 0
 
     deinit {
         stopSources()
@@ -940,8 +941,10 @@ public final class LoomRuntime {
 
     public func stopSources() {
         guard !isPreparingLazyRowResource else { return }
+        sourceGeneration &+= 1
         let cancels = subscriptions
         subscriptions = []
+        cancels.forEach { $0.token?.live = false }
         cancels.forEach { $0.cancel?() }
     }
 
@@ -953,7 +956,7 @@ public final class LoomRuntime {
             let function = Int(source.function), slot = Int(source.slot)
             guard document.functions.indices.contains(function), document.state.indices.contains(slot) else { return nil }
             let name = document.state[slot].name
-            let entry: (cancel: (() -> Void)?, args: [Value]) = subscriptions.indices.contains(index) ? subscriptions[index] : (nil, [])
+            let entry = subscriptions.indices.contains(index) ? subscriptions[index] : SourceSubscription()
             return (document.functions[function], name, entry.args.map(redactor.value), redactor.slot(name, slots[slot]), entry.cancel != nil)
         }
     }
@@ -972,24 +975,31 @@ public final class LoomRuntime {
     }
 
     private func startSources() {
+        let generation = sourceGeneration &+ 1
         stopSources()
+        guard generation == sourceGeneration else { return }
         sourceDeps = SlotSet()
         guard sourcesStarted else { return }
-        subscriptions = document.sources.map { _ in (nil, []) }
+        subscriptions = document.sources.map { _ in SourceSubscription() }
         let limit = trust == .app ? document.sources.count : LoomRuntimeLimits.sourceSubscriptions
         for (i, source) in document.sources.prefix(limit).enumerated() {
+            guard generation == sourceGeneration else { return }
             for a in source.args where Int(a) < exprs.count { sourceDeps.formUnion(exprs[Int(a)].deps) }
-            subscribe(i, args: source.args.map { eval($0, []) }, previous: suspendedSourceArguments.indices.contains(i) ? suspendedSourceArguments[i] : nil)
+            let args = source.args.map { eval($0, []) }
+            let previous = suspendedSourceArguments.indices.contains(i) ? suspendedSourceArguments[i] : nil
+            subscribe(i, args: args, previous: previous, generation: generation)
         }
-        suspendedSourceArguments.removeAll()
+        if generation == sourceGeneration { suspendedSourceArguments.removeAll() }
     }
 
-    private func subscribe(_ i: Int, args: [Value], previous: [Value]?) {
+    private func subscribe(_ i: Int, args: [Value], previous: [Value]?, generation: UInt64) {
+        guard generation == sourceGeneration, subscriptions.indices.contains(i) else { return }
         let source = document.sources[i]
         subscriptions[i].args = args
         guard Int(source.function) < hostSources.count, let subscribe = hostSources[Int(source.function)] else { return }
         let slot = Int(source.slot)
         let token = SourceToken()
+        subscriptions[i].token = token
         let call = LoomCall(
             origin: delegate,
             current: slot < slots.count ? slots[slot] : .null,
@@ -1018,7 +1028,7 @@ public final class LoomRuntime {
                 self?.publishOffMain(slot: slot, value, notifyChange: true, token: token)
             }
         }
-        if i < subscriptions.count {
+        if generation == sourceGeneration {
             subscriptions[i].cancel = {
                 token.live = false
                 cancel()
@@ -1037,14 +1047,18 @@ public final class LoomRuntime {
     }
 
     private func refreshSources(_ changed: SlotSet) {
+        let generation = sourceGeneration
         for (i, source) in document.sources.enumerated() where i < subscriptions.count {
             guard source.args.contains(where: { Int($0) < exprs.count && exprs[Int($0)].deps.intersects(changed) }) else { continue }
             let args = source.args.map { eval($0, []) }
+            guard generation == sourceGeneration else { return }
             let old = subscriptions[i]
             guard args != old.args else { continue }
             subscriptions[i].cancel = nil
+            old.token?.live = false
             old.cancel?()
-            subscribe(i, args: args, previous: old.args)
+            guard generation == sourceGeneration else { return }
+            subscribe(i, args: args, previous: old.args, generation: generation)
         }
     }
 
@@ -1251,6 +1265,12 @@ public final class LoomRuntime {
 
     private final class SourceToken {
         var live = true
+    }
+
+    private struct SourceSubscription {
+        var cancel: (() -> Void)?
+        var args: [Value] = []
+        var token: SourceToken?
     }
 
     private final class OffMainMainState {
