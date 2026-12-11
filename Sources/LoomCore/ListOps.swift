@@ -225,7 +225,9 @@ final class ChunkedKeyIndex {
     private var blocks: [Block] = []
     private var keyToBlock: [Value: Int] = [:]
     private var nextBlockId = 1
-    private(set) var hasDuplicates = false
+    private var duplicateCounts: [Value: Int] = [:]
+    private var needsIndexRepair = false
+    var hasDuplicates: Bool { !duplicateCounts.isEmpty }
 
     init(_ keys: [Value]) {
         keyToBlock.reserveCapacity(keys.count)
@@ -243,7 +245,7 @@ final class ChunkedKeyIndex {
             while j < end {
                 let k = keys[j]
                 slice.append(k)
-                if keyToBlock.updateValue(id, forKey: k) != nil { hasDuplicates = true }
+                register(k, in: id)
                 j += 1
             }
             blocks.append(Block(id: id, keys: slice))
@@ -252,7 +254,15 @@ final class ChunkedKeyIndex {
     }
 
     func index(of key: Value) -> Int? {
-        guard !hasDuplicates, let bid = keyToBlock[key] else { return nil }
+        guard !hasDuplicates else { return nil }
+        if needsIndexRepair {
+            keyToBlock.removeAll(keepingCapacity: true)
+            for block in blocks {
+                for key in block.keys { keyToBlock[key] = block.id }
+            }
+            needsIndexRepair = false
+        }
+        guard let bid = keyToBlock[key] else { return nil }
         var offset = 0
         var i = 0
         while i < blocks.count {
@@ -271,13 +281,31 @@ final class ChunkedKeyIndex {
         return nil
     }
 
+    private func register(_ key: Value, in block: Int) {
+        if keyToBlock.updateValue(block, forKey: key) != nil {
+            duplicateCounts[key, default: 1] += 1
+        }
+    }
+
+    private func unregister(_ key: Value) {
+        guard let count = duplicateCounts[key] else {
+            keyToBlock.removeValue(forKey: key)
+            return
+        }
+        if count == 2 {
+            duplicateCounts.removeValue(forKey: key)
+            needsIndexRepair = true
+        } else {
+            duplicateCounts[key] = count - 1
+        }
+    }
+
     func insert(_ key: Value, at index: Int) {
-        if keyToBlock[key] != nil { hasDuplicates = true }
         if blocks.isEmpty {
             let id = nextBlockId
             nextBlockId += 1
             blocks.append(Block(id: id, keys: [key]))
-            keyToBlock[key] = id
+            register(key, in: id)
             return
         }
         var remaining = index
@@ -289,7 +317,7 @@ final class ChunkedKeyIndex {
         let pos = Swift.max(0, Swift.min(blocks[bi].keys.count, remaining))
         let bid = blocks[bi].id
         blocks[bi].keys.insert(key, at: pos)
-        keyToBlock[key] = bid
+        register(key, in: bid)
         if blocks[bi].keys.count >= Self.blockSize * 2 {
             split(blockAt: bi)
         }
@@ -312,7 +340,7 @@ final class ChunkedKeyIndex {
     private func removeKey(at index: Int) -> Value? {
         guard let location = locate(index) else { return nil }
         let removed = blocks[location.block].keys.remove(at: location.offset)
-        if !hasDuplicates { keyToBlock.removeValue(forKey: removed) }
+        unregister(removed)
         if blocks[location.block].keys.isEmpty && blocks.count > 1 {
             blocks.remove(at: location.block)
         }
@@ -333,8 +361,8 @@ final class ChunkedKeyIndex {
         let oldKey = blocks[location.block].keys[location.offset]
         if oldKey == newKey { return }
         blocks[location.block].keys[location.offset] = newKey
-        if !hasDuplicates { keyToBlock.removeValue(forKey: oldKey) }
-        if keyToBlock.updateValue(blocks[location.block].id, forKey: newKey) != nil { hasDuplicates = true }
+        unregister(oldKey)
+        register(newKey, in: blocks[location.block].id)
     }
 
     private func split(blockAt bi: Int) {
