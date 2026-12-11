@@ -70,6 +70,10 @@ public enum LoomScreenBuild {
     }
 
     public static func compile(file: URL, prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries) throws -> Compiled {
+        try compile(file: file, prelude: prelude, libraries: libraries, moduleParseCache: nil)
+    }
+
+    private static func compile(file: URL, prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries, moduleParseCache: ModuleParseCache?) throws -> Compiled {
         let source: String
         do {
             source = try String(contentsOf: file, encoding: .utf8)
@@ -98,7 +102,7 @@ public enum LoomScreenBuild {
         }
         var document: Document
         do {
-            document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: input.path)
+            document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache)
         } catch let error as CompileError where error.message == "no views" && LoomCompiler.isModuleSource(source) {
             return Compiled(binary: nil, inputs: inputs)
         } catch let error as CompileError {
@@ -174,6 +178,7 @@ public enum LoomScreenBuild {
             return result
         }
         var prepared: (prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries)?
+        let moduleParseCache = ModuleParseCache()
         for name in names where isCompiled(name) {
             result.sources += 1
             let id = String(name.dropLast(".loom".count))
@@ -193,7 +198,7 @@ public enum LoomScreenBuild {
             do {
                 if prepared == nil { prepared = (try prelude(), libraries()) }
                 guard let prepared else { continue }
-                let compiled = try compile(file: source.appendingPathComponent(name), prelude: prepared.prelude, libraries: prepared.libraries)
+                let compiled = try compile(file: source.appendingPathComponent(name), prelude: prepared.prelude, libraries: prepared.libraries, moduleParseCache: moduleParseCache)
                 result.compiled.append(name)
                 if let binary = compiled.binary {
                     try binary.write(to: binaryURL)
