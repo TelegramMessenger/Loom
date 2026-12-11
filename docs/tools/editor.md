@@ -123,6 +123,8 @@ The [Demo tools guide](demo.md) covers the developer toolbar, panes and fixtures
 
 Gallery documents compile with app trust and the host's libraries. In a host they get the host's media and image sources, so Lottie, stickers and custom emoji are real; headless runs draw stubs. `EditorTests.testEveryGalleryPageCompilesAndRendersWithAppTrust` compiles and renders every page.
 
+The Journal updates the text that enters and leaves its 500-entry trace window. Appending a record leaves existing text in place, including the current selection.
+
 ## Tree
 
 The **Tree** tab (next to State and Events) shows the element tree of the preview: kind and `#id`, the frame in the preview, the number of Core Animation layers in the element's subtree, and flags (`hidden`, `culled` for an element that has no rendered layer now, `lazy n` for a lazy list). Selecting a node outlines it in purple in the preview and moves the caret to its code (the nearest element with source); picking an element in the preview (Inspect or ⌥-click) selects its node. It refreshes after each compile and, while the tab is shown, a quarter second after preview updates. The element tree opens its first levels for a new preview and preserves collapsed branches when the same preview refreshes. When scrolling a large tree, the outline reuses offscreen labels for newly visible rows.
