@@ -179,6 +179,13 @@ package enum LoomDate {
         return TimeZone(identifier: name)
     }
 
+    private static let commonYearMonthOffsets = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365]
+
+    private static func leapYears(before year: Int) -> Int {
+        let last = year - 1
+        return last / 4 - last / 100 + last / 400
+    }
+
     package static func parse(_ text: String) -> Value {
         guard (20...29).contains(text.utf8.count) else { return .null }
         let bytes = Array(text.utf8)
@@ -213,9 +220,23 @@ package enum LoomDate {
                   let hours = number(zoneStart + 1, 2), hours < 24, let minutes = number(zoneStart + 4, 2), minutes < 60 else { return .null }
             offset = (hours * 3600 + minutes * 60) * (bytes[zoneStart] == 45 ? -1 : 1)
         }
-        let calendar = parsingCalendar
-        let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
-        guard let date = calendar.date(from: parts), calendar.component(.day, from: date) == day else { return .null }
+        let date: Date
+        if year > 1582 {
+            let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+            let monthStart = commonYearMonthOffsets[month - 1]
+            let monthLength = commonYearMonthOffsets[month] - monthStart + (leap && month == 2 ? 1 : 0)
+            guard day <= monthLength else { return .null }
+            let daysBeforeYear = (year - 1970) * 365 + leapYears(before: year) - leapYears(before: 1970)
+            let days = daysBeforeYear + monthStart + (leap && month > 2 ? 1 : 0) + day - 1
+            let seconds = Double(days) * 86400 + Double(hour * 3600 + minute * 60 + second)
+            date = Date(timeIntervalSince1970: seconds)
+        } else {
+            let calendar = parsingCalendar
+            let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+            guard let parsed = calendar.date(from: parts) else { return .null }
+            if (year == 1582 || day > 28) && calendar.component(.day, from: parsed) != day { return .null }
+            date = parsed
+        }
         return value(date.addingTimeInterval(fraction - Double(offset)))
     }
 
