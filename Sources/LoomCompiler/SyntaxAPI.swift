@@ -24,9 +24,8 @@ public struct LoomComponentInfo: Equatable {
 public enum LoomSyntax {
     public static let keywords: Set<String> = ["import", "state", "let", "var", "func", "return", "component", "shader", "if", "else", "for", "in", "key", "id", "title", "content", "true", "false", "nil", "emit", "withAnimation", "animate", "voxels", "pixels", "tilemap", "spritesheet", "type", "enum", "slot", "from", "after", "every", "debounce", "throttle", "async", "await", "try", "catch", "exclusive", "meta"]
 
-    public static func tokens(_ source: String) -> [LoomToken] {
+    static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
         var lexer = Lexer(source)
-        var out: [LoomToken] = []
         var raw: [Token] = []
         var recoveredComments: [(Int, Int)] = []
         do {
@@ -37,6 +36,12 @@ public enum LoomSyntax {
             let start = String.Index(utf16Offset: offset, in: source)
             raw += lexerPartial(source[start...], offset: offset) { recoveredComments += $0 }
         }
+        return (raw, lexer.comments + recoveredComments)
+    }
+
+    public static func tokens(_ source: String) -> [LoomToken] {
+        let (raw, comments) = lexed(source)
+        var out: [LoomToken] = []
         var previousDot = false
         var previousDollar = false
         for t in raw {
@@ -63,7 +68,7 @@ public enum LoomSyntax {
                 previousDollar = false
             }
         }
-        for (a, b) in lexer.comments + recoveredComments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
+        for (a, b) in comments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
         return out.sorted { $0.range.location < $1.range.location }
     }
 

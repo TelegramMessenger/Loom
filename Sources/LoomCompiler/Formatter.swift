@@ -2,13 +2,22 @@ import Foundation
 
 public enum LoomFormatter {
     public static func format(_ source: String, indent: String = "    ") -> String {
-        let ns = source as NSString
-        let all = LoomSyntax.tokens(source)
-        let verbatim = all.compactMap { token -> NSRange? in
-            token.kind == .string || token.kind == .interpolation ? token.range : nil
+        var verbatim: [Range<Int>] = []
+        var changes: [(offset: Int, delta: Int)] = []
+        for token in LoomSyntax.lexed(source).tokens {
+            switch token.kind {
+            case .string:
+                verbatim.append(token.loc.offset..<token.end)
+            case .symbol("{"), .symbol("("), .symbol("["):
+                changes.append((token.loc.offset, 1))
+            case .symbol("}"), .symbol(")"), .symbol("]"):
+                changes.append((token.loc.offset, -1))
+            default:
+                break
+            }
         }
         var verbatimIndex = 0
-        var tokenIndex = 0
+        var changeIndex = 0
         var depth = 0
 
         var out: [(text: String, ending: String)] = []
@@ -22,32 +31,26 @@ public enum LoomFormatter {
             let raw = hasCRLF ? String(line.dropLast()) : line
             let length = raw.utf16.count
             let nextLocation = location + length + ending.utf16.count
-            while verbatimIndex < verbatim.count, NSMaxRange(verbatim[verbatimIndex]) <= location {
+            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].upperBound <= location {
                 verbatimIndex += 1
             }
-            if verbatimIndex < verbatim.count, location > verbatim[verbatimIndex].location {
+            if verbatimIndex < verbatim.count, location > verbatim[verbatimIndex].lowerBound {
                 blank = 0
                 out.append((raw, ending))
                 location = nextLocation
                 continue
             }
             let lineEnd = location + length
-            while verbatimIndex < verbatim.count, NSMaxRange(verbatim[verbatimIndex]) <= lineEnd {
+            while verbatimIndex < verbatim.count, verbatim[verbatimIndex].upperBound <= lineEnd {
                 verbatimIndex += 1
             }
-            let opensMultilineString = verbatimIndex < verbatim.count && verbatim[verbatimIndex].location < lineEnd
+            let opensMultilineString = verbatimIndex < verbatim.count && verbatim[verbatimIndex].lowerBound < lineEnd
             let trimmed = opensMultilineString ? String(raw.drop(while: \.isWhitespace)) : raw.trimmingCharacters(in: .whitespaces)
             let leading = length - raw.drop { $0 == " " || $0 == "\t" }.utf16.count
-            let firstChar = min(ns.length, location + leading)
-            while tokenIndex < all.count, all[tokenIndex].range.location < firstChar {
-                let token = all[tokenIndex]
-                tokenIndex += 1
-                guard token.kind == .symbol else { continue }
-                switch ns.substring(with: token.range) {
-                case "{", "(", "[": depth += 1
-                case "}", ")", "]": depth = max(0, depth - 1)
-                default: break
-                }
+            let firstChar = location + leading
+            while changeIndex < changes.count, changes[changeIndex].offset < firstChar {
+                depth = max(0, depth + changes[changeIndex].delta)
+                changeIndex += 1
             }
             var level = depth
             if let c = trimmed.first, c == "}" || c == ")" || c == "]" { level = max(0, level - 1) }
