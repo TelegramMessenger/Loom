@@ -171,7 +171,7 @@ struct LoomTiledParser {
             collision = .solid
         } else if try boolValue(properties["oneWay"] ?? properties["oneway"], "oneWay") == true {
             collision = .oneWay
-        } else if let kind = try string(tile, "type") ?? string(tile, "class"), let parsed = collisionNamed(kind) {
+        } else if let kind = try typeName(tile), let parsed = collisionNamed(kind) {
             collision = parsed
         }
         var trigger: String?
@@ -268,10 +268,15 @@ struct LoomTiledParser {
         }
     }
 
+    static func typeName(_ object: Object) throws -> String? {
+        if let type = try string(object, "type"), !type.isEmpty { return type }
+        return try string(object, "class")
+    }
+
     static func mapObject(_ object: Object) throws -> LoomMapObject {
         let id = try int(object, "id", 0...Int(Int32.max)) ?? 0
         let name = try string(object, "name") ?? ""
-        let type = try string(object, "type") ?? string(object, "class") ?? ""
+        let type = try typeName(object) ?? ""
         let x = try float(object, "x") ?? 0
         var y = try float(object, "y") ?? 0
         let width = max(0, try float(object, "width") ?? 0)
