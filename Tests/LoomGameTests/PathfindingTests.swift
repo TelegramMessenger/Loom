@@ -55,6 +55,32 @@ final class PathfindingTests: XCTestCase {
         }
     }
 
+    func testStraightRunsAndTurnsMatchStepwiseSmoothing() {
+        let finder = LoomGridPathfinder()
+        let width = 64
+        var cells = [UInt8](repeating: 0, count: width * width)
+        for y in 0..<48 { cells[y * width + 32] = 255 }
+        for y in 22..<64 { cells[y * width + 50] = 255 }
+        let targets: [SIMD2<Int32>] = [[0, 63], [31, 31], [63, 63], [63, 0]]
+        for target in targets {
+            for diagonal in [false, true] {
+                var raw: [SIMD2<Int32>] = []
+                XCTAssertTrue(finder.findPath(width: width, height: width, blocked: cells, from: .zero, to: target, diagonal: diagonal, into: &raw))
+                let expanded = finder.lastExpanded
+                var expected: [SIMD2<Int32>] = [.zero]
+                for i in 2..<raw.count {
+                    if !LoomGridPathfinder.lineIsClear(width: width, height: width, blocked: cells, from: expected.last!, to: raw[i]) {
+                        expected.append(raw[i - 1])
+                    }
+                }
+                expected.append(target)
+                XCTAssertTrue(finder.findPath(width: width, height: width, blocked: cells, from: .zero, to: target, diagonal: diagonal, smooth: true, into: &raw))
+                XCTAssertEqual(raw, expected)
+                XCTAssertEqual(finder.lastExpanded, expanded)
+            }
+        }
+    }
+
     func testGridStraightLine() {
         let finder = LoomGridPathfinder()
         var path: [SIMD2<Int32>] = []
