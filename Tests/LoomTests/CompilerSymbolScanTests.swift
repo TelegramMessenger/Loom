@@ -348,6 +348,48 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertNil(LoomCompletion.typedMembers(start + "l)", replacing: range, data: data))
     }
 
+    func testModuleSuggestionsRespectTheFirstImportAndStopAtLexicalErrors() {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        var name = "First"
+        data.moduleResolver = { path, _ in
+            let component = path == "./one.loom" ? name : "Second"
+            return LoomModuleSource(id: path, text: "component \(component) { Text(1) }")
+        }
+        let line = "import parts from \"./one.loom\"\r\n"
+        let next = "import parts from \"./two.loom\"\r\n"
+        func labels(_ imports: String) -> [String] {
+            let text = imports + "parts."
+            return LoomCompletion.complete(text, cursor: text.utf16.count, data: data).items.map(\.label)
+        }
+        XCTAssertEqual(labels(line + next), ["First"])
+        name = "Revised"
+        XCTAssertEqual(labels(line + next), ["Revised"])
+        XCTAssertEqual(labels(line + "¿\r\n" + next), ["Revised"])
+        XCTAssertFalse(labels("¿\r\n" + next).contains("Second"))
+        XCTAssertEqual(labels(next), ["Second"])
+    }
+
+    func testModuleHelpUsesTheEditedPathAndOnlyCompleteImports() throws {
+        let prefix = String(repeating: " ", count: 300) + "\n"
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        data.moduleResolver = { path, _ in
+            let field = path == "./one.loom" ? "first" : "second"
+            return LoomModuleSource(id: path, text: "func captionFor(\(field): string) -> string = \(field)")
+        }
+        for (path, field) in [("one", "first"), ("two", "second")] {
+            let code = prefix + "import \"./\(path).loom\"\nText(captionFor("
+            let cursor = code.utf16.count
+            let help = try XCTUnwrap(LoomCompletion.signatureHelp(code, cursor: cursor, data: data))
+            XCTAssertEqual(help.parameters.first?.name, field)
+            XCTAssertEqual(LoomCompletion.documentation(code, at: cursor - 2, data: data)?.doc, help.doc)
+        }
+        let broken = prefix + "¿\nimport \"./two.loom\"\nText(captionFor("
+        XCTAssertNil(LoomCompletion.signatureHelp(broken, cursor: broken.utf16.count, data: data))
+        XCTAssertNil(LoomCompletion.documentation(broken, at: broken.utf16.count - 2, data: data))
+    }
+
     func testTypeValidationAndModuleRemappingPinRecordEnumAndImportSemantics() throws {
         let validSource = """
         type Card {

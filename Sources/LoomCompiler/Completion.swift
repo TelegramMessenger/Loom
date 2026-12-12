@@ -291,7 +291,7 @@ public enum LoomCompletion {
             }
         }
 
-        return (range, bareCompletions(source: source, start: start, partial: partial, scope: scope, symbols: symbols, index: index, data: data))
+        return (range, bareCompletions(start: start, partial: partial, scope: scope, symbols: symbols, index: index, data: data))
     }
 
     private static func stringCompletions(call: CallContext?, partial: String, data: LoomCompletionData) -> [LoomCompletionItem] {
@@ -339,7 +339,7 @@ public enum LoomCompletion {
                     return libraryDotCompletions(lib: lib, chain: chain, partial: partial, scope: scope, afterAwait: afterAwait, data: data)
                 }
             }
-            if chain.count == 1, let moduleItems = moduleMembers(source, alias: root, data: data) {
+            if chain.count == 1, let moduleItems = moduleMembers(symbols, alias: root, data: data) {
                 return rankLegacy(moduleItems, partial)
             }
             if chain.count == 1, let enumCases = symbols.enums[root]?.cases, !symbols.hasLocalOrState(named: root, at: dotPos) {
@@ -598,7 +598,7 @@ public enum LoomCompletion {
         return LoomCompletionIndex.rank(pool, partial: partial)
     }
 
-    private static func bareCompletions(source: String, start: Int, partial: String, scope: DocumentSymbols.CursorScope, symbols: DocumentSymbols, index: LoomCompletionIndex, data: LoomCompletionData) -> [LoomCompletionItem] {
+    private static func bareCompletions(start: Int, partial: String, scope: DocumentSymbols.CursorScope, symbols: DocumentSymbols, index: LoomCompletionIndex, data: LoomCompletionData) -> [LoomCompletionItem] {
         var pool: [LoomCompletionIndex.IndexedItem] = []
 
         for local in symbols.localsInScope(at: start) {
@@ -635,7 +635,7 @@ public enum LoomCompletion {
                 let insert = comp.params.isEmpty ? "\(comp.name)()" : "\(comp.name)(\(args))"
                 pool.append(.init(LoomCompletionItem(label: comp.name, insert: insert, detail: entry.summary, kind: .component, signature: entry.signature, summary: entry.summary, doc: entry)))
             }
-            for item in unaliasedModuleItems(source, data: data) {
+            for item in unaliasedModuleItems(symbols, data: data) {
                 pool.append(.init(item))
             }
             pool.append(contentsOf: index.preludeComponents)
@@ -969,12 +969,12 @@ extension LoomCompletion {
             entry = mod
         } else if ctx.callee.contains(".") {
             let parts = ctx.callee.split(separator: ".").map(String.init)
-            if parts.count == 2, let members = moduleMembers(source, alias: parts[0], data: data),
+            if parts.count == 2, let members = moduleMembers(symbols, alias: parts[0], data: data),
                let found = members.first(where: { $0.label == parts[1] }) {
                 entry = found.doc
             }
         } else {
-            entry = unaliasedModuleItems(source, data: data).first { $0.label == ctx.callee }?.doc
+            entry = unaliasedModuleItems(symbols, data: data).first { $0.label == ctx.callee }?.doc
         }
 
         guard let doc = entry else { return nil }
@@ -1055,7 +1055,7 @@ extension LoomCompletion {
                         return (NSRange(location: max(0, startLoc), length: wordEnd - max(0, startLoc)), group.entry)
                     }
                 }
-                if prefixChain.count == 1, let members = moduleMembers(source, alias: prefixChain[0], data: data),
+                if prefixChain.count == 1, let members = moduleMembers(symbols, alias: prefixChain[0], data: data),
                    let member = members.first(where: { $0.label == word }), let doc = member.doc {
                     return (wordRange, doc)
                 }
@@ -1114,7 +1114,7 @@ extension LoomCompletion {
         if let lib = index.librariesByName[word], data.trust.allows(lib.minAccess) {
             return (wordRange, lib.entry)
         }
-        if let doc = unaliasedModuleItems(source, data: data).first(where: { $0.label == word })?.doc {
+        if let doc = unaliasedModuleItems(symbols, data: data).first(where: { $0.label == word })?.doc {
             return (wordRange, doc)
         }
         if let doc = index.doc(named: word) {
