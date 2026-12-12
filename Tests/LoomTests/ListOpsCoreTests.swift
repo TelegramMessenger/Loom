@@ -238,6 +238,36 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertEqual(result.removed, left.indices.filter { ![0, 63, 64, 65, 127, 260].contains($0) })
     }
 
+    func testKeyedMergeMatchesBothEndsAcrossMovesAndInsertions() {
+        let left = [7, 10, 20, 30, 40, 50, 60, 8][1..<7]
+        let right = [9, 8, 10, 30, 20, 99, 40, 50, 60][2...]
+        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: ==, allUpdated: true)
+        XCTAssertEqual(result.removed, [2])
+        XCTAssertEqual(result.inserted.map(\.oldIndex), [2, nil])
+        XCTAssertEqual(result.inserted.map(\.newIndex), [1, 3])
+        XCTAssertEqual(result.updated.map(\.oldIndex), [0, 1, 3, 4, 5])
+        XCTAssertEqual(result.updated.map(\.newIndex), [0, 2, 4, 5, 6])
+
+        let reverse = LoomListMerge.mergeKeyed(left: right, right: left, id: { $0 }, isEqual: ==)
+        XCTAssertEqual(reverse.removed, [2, 3])
+        XCTAssertEqual(reverse.inserted.map(\.oldIndex), [2])
+        XCTAssertEqual(reverse.inserted.map(\.newIndex), [1])
+        XCTAssertTrue(reverse.updated.isEmpty)
+    }
+
+    func testKeyedMergePreservesDuplicateMatchesAtTheEdges() {
+        let keys = [1, 2, 3, 4]
+        let repeated = [1, 2, 1, 3, 4]
+        let oldDuplicate = LoomListMerge.mergeKeyed(left: repeated, right: keys, id: { $0 }, isEqual: ==)
+        XCTAssertEqual(oldDuplicate.removed, [0, 2])
+        XCTAssertEqual(oldDuplicate.inserted.map(\.oldIndex), [2])
+        let newDuplicate = LoomListMerge.mergeKeyed(left: keys, right: repeated, id: { $0 }, isEqual: ==, allUpdated: true)
+        XCTAssertTrue(newDuplicate.removed.isEmpty)
+        XCTAssertTrue(newDuplicate.inserted.isEmpty)
+        XCTAssertEqual(newDuplicate.updated.map(\.oldIndex), [0, 1, 0, 2, 3])
+        XCTAssertEqual(LoomListMerge.longestIncreasingSubsequence([4, 0, 1, 1, 3, 2, 5, 6]), [0, 1, 2, 5, 6])
+    }
+
     func testSortedChatBumpsResolvePreviousIndicesWithinTheirSection() throws {
         struct Row: Equatable {
             let id: Int

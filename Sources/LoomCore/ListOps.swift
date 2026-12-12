@@ -626,7 +626,21 @@ public enum LoomListMerge {
                 var keptOldIndices: [Int] = []
                 keptOldIndices.reserveCapacity(Swift.min(nl, nr))
                 var j = 0
-                while j < nr {
+                var end = nr
+                var oldEnd = nl
+                if oldIndexById.count == nl {
+                    while j < nl, j < nr, id(lp[j]) == id(rp[j]) {
+                        matchedOld[j] = j
+                        keptOldIndices.append(j)
+                        j += 1
+                    }
+                    while end > j, oldEnd > j, id(lp[oldEnd - 1]) == id(rp[end - 1]) {
+                        oldEnd -= 1
+                        end -= 1
+                        matchedOld[end] = oldEnd
+                    }
+                }
+                while j < end {
                     if let oldIdx = oldIndexById[id(rp[j])] {
                         matchedOld[j] = oldIdx
                         keptOldIndices.append(oldIdx)
@@ -634,20 +648,17 @@ public enum LoomListMerge {
                     j += 1
                 }
 
+                if end < nr { keptOldIndices.append(contentsOf: oldEnd..<nl) }
                 let lis = longestIncreasingSubsequence(keptOldIndices)
                 var stayOld = [Bool](repeating: false, count: nl)
                 for oldIdx in lis { stayOld[oldIdx] = true }
 
                 var removed: [Int] = []
-                i = 0
-                while i < nl {
-                    if !stayOld[i] { removed.append(i) }
-                    i += 1
-                }
+                removed.reserveCapacity(nl - lis.count)
+                for idx in 0..<nl where !stayOld[idx] { removed.append(idx) }
                 var inserted: [(Int, T, Int?)] = []
                 var updated: [(Int, T, Int)] = []
-                j = 0
-                while j < nr {
+                for j in 0..<nr {
                     let oldIdx = matchedOld[j]
                     if oldIdx >= 0 && stayOld[oldIdx] {
                         if allUpdated || !isEqual(lp[oldIdx], rp[j]) {
@@ -656,7 +667,6 @@ public enum LoomListMerge {
                     } else {
                         inserted.append((j, rp[j], oldIdx >= 0 ? oldIdx : nil))
                     }
-                    j += 1
                 }
                 return Result(removed: removed, inserted: inserted, updated: updated)
             }
@@ -675,8 +685,8 @@ public enum LoomListMerge {
         tailIndices.reserveCapacity(n)
         for i in 0..<n {
             let v = values[i]
-            var lo = 0
             var hi = tails.count
+            var lo = hi > 0 && tails[hi - 1] < v ? hi : 0
             while lo < hi {
                 let mid = (lo + hi) >> 1
                 if tails[mid] < v { lo = mid + 1 } else { hi = mid }
