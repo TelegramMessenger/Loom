@@ -496,6 +496,41 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertEqual(try filenames("libraries"), [["HelpersLoomLibrary.swift"], [], ["Definitions.swift"]])
     }
 
+    func testFindMatchesSharedImportsAndExactQuotedNamesAcrossManyScreens() throws {
+        let root = try workspace().resolvingSymlinksInPath()
+        let previous = LoomHostProfile.current
+        defer { LoomHostProfile.current = previous }
+        LoomHostProfile.current = previous.with(tooling: LoomHostTooling(stringsPath: "en.strings", hostSourceDirectories: ["Host"]))
+        _ = try write("en.strings", #""Demo.Save" = "Save";"#, to: root)
+        let package = root.appendingPathComponent("packages/A/Sources/A")
+        let folder = package.appendingPathComponent("Loom")
+        let host = root.appendingPathComponent("Host")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: host, withIntermediateDirectories: true)
+        for (id, module) in [("card", "icons"), ("card.detail", "icons"), ("item-2", "item"), ("panel", "icon"), ("sheet", "badge")] {
+            _ = try write(id + ".loom", "import \(module)\nText(l10n(\"Demo.Save\"))", to: folder)
+        }
+        _ = try write("Routes.swift", #"["card.detail", "card.detail", "item-20", "icons.other"]"#, to: package)
+        _ = try write("UILoomLibrary.swift", #"["icons.first", "icons.second", "iconic.title"]"#, to: package)
+        _ = try write("Buttons.swift", #"registry.implement("item.action"); show("card")"#, to: host)
+        _ = try write("Escapes.swift", #""unused"panel" \"card.detail""#, to: host)
+        _ = try write("Labels.swift", #"["café", "item-2", "panel"]"#, to: host)
+        _ = try write("PartialLoomLibrary.swift", #""badge."#, to: host)
+
+        let result = LoomDeveloperCommand().run(["find", "Save", "--repo", root.path, "--json"])
+        XCTAssertTrue(result.ok, result.message)
+        let matches = try XCTUnwrap(result.payload["matches"] as? [[String: Any]])
+        let screens = try XCTUnwrap(matches.first?["screens"] as? [[String: Any]])
+        XCTAssertEqual(screens.compactMap { $0["id"] as? String }, ["card", "card.detail", "item-2", "panel", "sheet"])
+        func filenames(_ field: String) throws -> [[String]] {
+            try screens.map { screen in
+                try XCTUnwrap(screen[field] as? [String]).map { ($0 as NSString).lastPathComponent }
+            }
+        }
+        XCTAssertEqual(try filenames("hosts"), [["Buttons.swift"], ["Routes.swift", "Escapes.swift"], ["Labels.swift"], ["Escapes.swift", "Labels.swift"], []])
+        XCTAssertEqual(try filenames("libraries"), [["UILoomLibrary.swift"], ["UILoomLibrary.swift"], ["Buttons.swift"], [], ["PartialLoomLibrary.swift"]])
+    }
+
     func testCommandCheckShotAllFindPayloadsAndThemeExportRoundTrip() throws {
         let folder = try workspace()
         let cli = LoomDeveloperCommand(currentDirectory: folder)
