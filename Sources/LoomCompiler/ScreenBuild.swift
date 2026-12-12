@@ -139,8 +139,24 @@ public enum LoomScreenBuild {
         let module: Bool
     }
 
-    private static func current(_ input: Input) -> Input {
-        Input(path: input.path, text: try? String(contentsOf: URL(fileURLWithPath: input.path), encoding: .utf8))
+    private struct InputValidator {
+        private var verifiedBytes: [String: Data] = [:]
+
+        mutating func matches(_ record: Record) -> Bool {
+            for (index, input) in record.inputs.enumerated() {
+                let text = try? String(contentsOf: URL(fileURLWithPath: input.path), encoding: .utf8)
+                guard let text else {
+                    if Input(path: input.path, text: nil) != input { return false }
+                    continue
+                }
+                guard text.utf8.count == input.size else { return false }
+                let shareable = index > 0 && (4 * 1024...128 * 1024).contains(input.size)
+                if shareable, let previous = verifiedBytes[input.hash], previous == Data(text.utf8) { continue }
+                guard digest(text) == input.hash else { return false }
+                if shareable && verifiedBytes.count < 4 { verifiedBytes[input.hash] = Data(text.utf8) }
+            }
+            return true
+        }
     }
 
     public struct FolderResult {
@@ -179,6 +195,7 @@ public enum LoomScreenBuild {
         }
         var prepared: (prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries)?
         let moduleParseCache = ModuleParseCache()
+        var validator = InputValidator()
         for name in names where isCompiled(name) {
             result.sources += 1
             let id = String(name.dropLast(".loom".count))
@@ -186,7 +203,7 @@ public enum LoomScreenBuild {
             let binaryURL = cache.appendingPathComponent(id + ".loomb")
             if let data = try? Data(contentsOf: recordURL), let record = try? JSONDecoder().decode(Record.self, from: data),
                record.inputs.first?.path == source.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath().path,
-               record.inputs.allSatisfy({ current($0) == $0 }) {
+               validator.matches(record) {
                 if record.module { continue }
                 if let binary = try? Data(contentsOf: binaryURL) {
                     do {
