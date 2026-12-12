@@ -208,7 +208,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var caretElements: (flush: Int, matches: [Element])?
     var hoverNode: Element?
     var lastError: NSRange?
-    private var lastSlotValues: [Value] = []
+    private var lastSlotValues: [Value]?
+    private var canReuseStateCells = false
     private var dirty = false
     var mainSplit: NSSplitView?
     private var workspaceSplit: NSSplitView?
@@ -2416,13 +2417,40 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         if tool == .properties { refreshDemoTool() }
     }
 
+    private static func canReuseStateLiteral(_ lhs: Value, _ rhs: Value) -> Bool {
+        switch (lhs, rhs) {
+        case let (.double(a), .double(b)): return a.bitPattern == b.bitPattern
+        case let (.string(a), .string(b)): return a.utf8.elementsEqual(b.utf8)
+        case let (.list(a), .list(b)): return a.count == b.count && a.elementsEqual(b, by: canReuseStateLiteral)
+        case let (.record(a), .record(b)): return a.sameStorage(as: b)
+        case let (.spans(a), .spans(b)): return a === b
+        default: return lhs == rhs
+        }
+    }
+
     private func reloadStateIfChanged(force: Bool) {
         guard let preview = preview else { return }
         let values = slots.map { preview.runtime.value(of: $0.name) ?? .null }
         guard force || values != lastSlotValues else { return }
+        let previous = lastSlotValues
         lastSlotValues = values
         stateEmpty.isHidden = !slots.isEmpty
-        if window?.firstResponder is NSText, (window?.firstResponder as? NSView)?.isDescendant(of: stateTable) == true { return }
+        if let editor = window?.firstResponder as? NSText, editor.isDescendant(of: stateTable) {
+            lastSlotValues = nil
+            return
+        }
+        let column = stateTable.column(withIdentifier: .init("value"))
+        if !force, canReuseStateCells, column >= 0, let previous, previous.count == values.count, values.count > 1 {
+            let visible = stateTable.rows(in: stateTable.visibleRect)
+            let changed = IndexSet(values.indices.filter {
+                !visible.contains($0) || !Self.canReuseStateLiteral(previous[$0], values[$0])
+            })
+            if changed.count < values.count, preview.runtime.secretSlotNames.isEmpty {
+                stateTable.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: column))
+                return
+            }
+        }
+        canReuseStateCells = true
         stateTable.reloadData()
     }
 
@@ -2580,6 +2608,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return name
         }
         if let preview = preview, preview.runtime.secretSlotNames.contains(slot.name) {
+            canReuseStateCells = false
             let masked = NSTextField(labelWithString: preview.runtime.redactor().slot(slot.name, value).literal)
             masked.font = NSFont.loomMonospaced(ofSize: 11.5, weight: .regular)
             masked.textColor = .secondaryLabelColor
@@ -2612,6 +2641,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     @objc private func editState(_ sender: NSTextField) {
+        canReuseStateCells = false
         let text = sender.stringValue
         guard slots.indices.contains(sender.tag), let preview, text.utf8.count <= 64 * 1024 else {
             NSSound.beep()
