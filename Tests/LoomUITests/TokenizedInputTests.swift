@@ -180,4 +180,50 @@ final class TokenizedInputTests: XCTestCase {
         XCTAssertTrue(children[2] as AnyObject === v.input)
         XCTAssertEqual(v.input.accessibilityPlaceholderValue(), "Search")
     }
+
+    func testBatchRemovalPreservesSelectionAndOrder() {
+        let (window, v) = make()
+        defer { window.close() }
+        v.addTokens(tokens(["A", "B", "C", "D", "E"]), animated: false)
+        let before = visible(v)
+        XCTAssertTrue(v.perform(command: #selector(NSResponder.moveLeft(_:))))
+        v.addTooltip(for: 3, text: "Kept")
+        var changes: [[Int64]] = []
+        v.onTokens = { changes.append($0.map(\.id)) }
+        v.removeTokens([4, 2, 4, 99], animated: false)
+        v.removeTokens([2, 4], animated: false)
+        let kept = visible(v)
+        XCTAssertEqual(kept, [before[0], before[2], before[4]])
+        XCTAssertEqual(kept.map(\.isSelected), [false, false, true])
+        XCTAssertEqual(before[2].toolTip, "Kept")
+        XCTAssertNil(before[1].superlayer)
+        XCTAssertNil(before[3].superlayer)
+        XCTAssertEqual(changes, [[1, 3, 5]])
+    }
+
+    func testBatchRemovalDoesNotDetachReaddedTokens() throws {
+        let (window, v) = make()
+        defer { window.close() }
+        v.addTokens(tokens(["A", "B", "C", "D", "E"]), animated: false)
+        let original = visible(v)
+        var changes: [[Int64]] = []
+        v.onTokens = { changes.append($0.map(\.id)) }
+        v.removeTokens([1, 3], animated: true)
+        v.addTokens(tokens(["New"], from: 1), animated: false)
+        let replacement = try XCTUnwrap(visible(v).last)
+        v.removeTokens([2, 4], animated: true)
+        v.removeTokens([3, 5], animated: false)
+        XCTAssertEqual(visible(v), [replacement])
+        XCTAssertEqual(v.rect(forToken: 1), replacement.frame)
+        XCTAssertEqual(v.accessibilityChildren()?.count, 2)
+
+        CATransaction.flush()
+        let deadline = Date().addingTimeInterval(2)
+        while original.contains(where: { $0.superlayer != nil }) && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(original.allSatisfy { $0.superlayer == nil })
+        XCTAssertEqual(visible(v), [replacement])
+        XCTAssertEqual(changes, [[2, 4, 5], [2, 4, 5, 1], [5, 1], [1]])
+    }
 }

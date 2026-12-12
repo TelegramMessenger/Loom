@@ -358,9 +358,22 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         let set = Set(ids)
         guard tokens.contains(where: { set.contains($0.id) }) else { return }
         tokens.removeAll { set.contains($0.id) }
-        for t in tokenLayers where set.contains(t.token.id) && !t.removing {
-            t.removing = true
-            fadeOut(t, animated: animated)
+        if set.count == 1, let id = set.first {
+            for t in tokenLayers where t.token.id == id && !t.removing {
+                fadeOut(t, animated: animated)
+            }
+        } else {
+            let removed = tokenLayers.filter { set.contains($0.token.id) && !$0.removing }
+            var remaining = removed.count
+            let finishBatch: () -> Void = { [weak self] in
+                remaining -= 1
+                if remaining == 0 {
+                    self?.tokenLayers.removeAll { $0.removing && $0.superlayer == nil }
+                }
+            }
+            for t in removed {
+                fadeOut(t, animated: animated, finishBatch: finishBatch)
+            }
         }
         selectedIndex = selected.flatMap { tokens.firstIndex(of: $0) }
         layoutContainer(animated: animated)
@@ -377,11 +390,15 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         if !added.isEmpty { addTokens(added, animated: animated, scrollLimit: previousScrollLimit) }
     }
 
-    private func fadeOut(_ t: TokenLayer, animated: Bool) {
+    private func fadeOut(_ t: TokenLayer, animated: Bool, finishBatch: (() -> Void)? = nil) {
+        t.removing = true
         let finish: () -> Void = { [weak self, weak t] in
-            guard let t else { return }
-            t.removeFromSuperlayer()
-            self?.tokenLayers.removeAll { $0 === t }
+            t?.removeFromSuperlayer()
+            if let finishBatch {
+                finishBatch()
+            } else if let t {
+                self?.tokenLayers.removeAll { $0 === t }
+            }
         }
         guard animated else {
             finish()
