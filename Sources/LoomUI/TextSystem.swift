@@ -730,7 +730,35 @@ final class TextBox {
         spoilerRects().contains { $0.contains(p) }
     }
 
+    private func backgroundLineEnds() -> [Int]? {
+        guard lines.count > 1, backgrounds.count > 1 else { return nil }
+        var ends: [Int] = []
+        ends.reserveCapacity(lines.count)
+        for line in lines {
+            let range = CTLineGetStringRange(line)
+            guard range.location >= (ends.last ?? 0), range.length >= 0, range.length <= Int.max - range.location else { return nil }
+            ends.append(range.location + range.length)
+        }
+        return ends
+    }
+
+    private func backgroundLines(for range: NSRange, ends: [Int]?) -> Range<Int> {
+        guard let ends else { return lines.indices }
+        var low = 0, high = ends.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if ends[mid] <= range.location { low = mid + 1 } else { high = mid }
+        }
+        var upper = low
+        while upper < ends.count {
+            upper += 1
+            if ends[upper - 1] >= NSMaxRange(range) { break }
+        }
+        return low..<upper
+    }
+
     func drawBackgrounds(in ctx: CGContext) {
+        let ends = backgroundLineEnds()
         var blocks: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat)] = []
         for bg in backgrounds {
             if bg.block {
@@ -744,7 +772,8 @@ final class TextBox {
                 continue
             }
             ctx.setFillColor(bg.color)
-            for (i, line) in lines.enumerated() {
+            for i in backgroundLines(for: bg.range, ends: ends) {
+                let line = lines[i]
                 let r = CTLineGetStringRange(line)
                 let lo = max(bg.range.location, r.location), hi = min(bg.range.location + bg.range.length, r.location + r.length)
                 guard lo < hi else { continue }
@@ -769,7 +798,7 @@ final class TextBox {
             }
         }
         for block in blocks {
-            let rects = blockRects(block.range, ascent: block.ascent, descent: block.descent)
+            let rects = blockRects(block.range, ascent: block.ascent, descent: block.descent, ends: ends)
             TextBox.fillBlock(rects, color: block.color, in: ctx)
         }
     }
@@ -778,11 +807,12 @@ final class TextBox {
     static let blockMerge: CGFloat = 40
     static let blockInnerRadius: CGFloat = 5
 
-    func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat) -> [CGRect] {
+    private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
         let height = floor(ascent + descent)
         let top = floor(ascent) - 2
         var rects: [CGRect] = []
-        for (i, line) in lines.enumerated() {
+        for i in backgroundLines(for: range, ends: ends) {
+            let line = lines[i]
             let r = CTLineGetStringRange(line)
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
