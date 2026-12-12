@@ -770,10 +770,16 @@ extension LoomCompletion {
         return complete(prefix + closers.reversed().joined())
     }
 
-    static func moduleMembers(_ source: String, alias: String, data: LoomCompletionData) -> [LoomCompletionItem]? {
-        guard !alias.isEmpty, source.contains("import") else { return nil }
-        var lexer = Lexer(source)
-        let tokens = (try? lexer.tokens()) ?? lexer.produced
+    private static func importTokens(_ symbols: DocumentSymbols) -> [Token] {
+        guard symbols.source.contains("import") else { return [] }
+        if symbols.tokens.last?.kind == .eof { return symbols.tokens }
+        var lexer = Lexer(symbols.source)
+        return (try? lexer.tokens()) ?? lexer.produced
+    }
+
+    static func moduleMembers(_ symbols: DocumentSymbols, alias: String, data: LoomCompletionData) -> [LoomCompletionItem]? {
+        guard !alias.isEmpty else { return nil }
+        let tokens = importTokens(symbols)
         for i in tokens.indices.dropLast(3) where tokens[i].kind == .ident("import") {
             guard tokens[i + 1].kind == .ident(alias), tokens[i + 2].kind == .ident("from"),
                   let path = moduleImportPath(tokens[i + 3]) else { continue }
@@ -782,10 +788,8 @@ extension LoomCompletion {
         return nil
     }
 
-    static func unaliasedModuleItems(_ source: String, data: LoomCompletionData) -> [LoomCompletionItem] {
-        guard source.contains("import") else { return [] }
-        var lexer = Lexer(source)
-        let tokens = (try? lexer.tokens()) ?? lexer.produced
+    static func unaliasedModuleItems(_ symbols: DocumentSymbols, data: LoomCompletionData) -> [LoomCompletionItem] {
+        let tokens = importTokens(symbols)
         var out: [LoomCompletionItem] = []
         for i in tokens.indices.dropLast() where tokens[i].kind == .ident("import") {
             guard let path = moduleImportPath(tokens[i + 1]) else { continue }
@@ -795,14 +799,7 @@ extension LoomCompletion {
     }
 
     static func browserModuleEntries(_ symbols: DocumentSymbols, data: LoomCompletionData) -> [LoomDocEntry] {
-        guard symbols.source.contains("import") else { return [] }
-        let tokens: [Token]
-        if symbols.tokens.last?.kind == .eof {
-            tokens = symbols.tokens
-        } else {
-            var lexer = Lexer(symbols.source)
-            tokens = (try? lexer.tokens()) ?? lexer.produced
-        }
+        let tokens = importTokens(symbols)
         var unaliasedPaths: [String] = []
         var pathsByAlias: [String: String] = [:]
         for i in tokens.indices.dropLast() where tokens[i].kind == .ident("import") {
