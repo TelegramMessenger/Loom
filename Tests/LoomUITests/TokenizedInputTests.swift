@@ -45,6 +45,34 @@ final class TokenizedInputTests: XCTestCase {
         XCTAssertEqual(v.placeholder.opacity, 0)
     }
 
+    func testHeightIncludesTheInputAtBothWrapBoundaries() {
+        let font = NSFont.systemFont(ofSize: 14)
+        for title in ["A", "A sufficiently long recipient name"] {
+            let token = LoomTokenizedView.line(title, font: font, color: nil, maxWidth: 1000).width + LoomTokenizedView.tokenChrome
+            let occupied = token + 4 * LoomTokenizedView.between.x
+            let width = min(occupied * 3 / 2, occupied + LoomTokenizedView.minInputWidth)
+            XCTAssertEqual(LoomTokenizedView.height(titles: [title], width: width, font: font), 30)
+            XCTAssertEqual(LoomTokenizedView.height(titles: [title], width: width - 1, font: font), 56)
+        }
+    }
+
+    func testHeightFollowsAllTokensAcrossCappedAndSingleRowLayouts() throws {
+        let titles = ["Group 1", "東京", "فريق", "🌿", "Cafe\u{301}", "Group 2", "Group 3", "Group 4"]
+        let (window, field) = make(width: 120)
+        defer { window.close() }
+        field.setTokens(tokens(titles), animated: false)
+        for width: CGFloat in [120, 1200, 120] {
+            field.setFrameSize(NSSize(width: width, height: field.frame.height))
+            let height = LoomTokenizedView.height(titles: titles, width: width)
+            XCTAssertEqual(height, width == 120 ? 108 : 30)
+            XCTAssertEqual(field.frame.height, height)
+            XCTAssertEqual(visible(field).count, titles.count)
+            let last = try XCTUnwrap(field.rect(forToken: Int64(titles.count)))
+            if width == 120 { XCTAssertGreaterThan(last.maxY, height) }
+            else { XCTAssertLessThanOrEqual(last.maxY, height) }
+        }
+    }
+
     func testHeightStopsAt108AndScrollsToTheInput() {
         let (_, v) = make()
         v.addTokens(tokens((0..<16).map { "Participant \($0)" }), animated: false)

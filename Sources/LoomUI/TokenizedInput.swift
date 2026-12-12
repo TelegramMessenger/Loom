@@ -481,25 +481,33 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     }
 
     public static func layout(widths: [CGFloat], width mainw: CGFloat) -> (origins: [NSPoint], end: NSPoint, contentHeight: CGFloat) {
-        let between = LoomTokenizedView.between
+        layout(widths: widths, width: mainw, heightOnly: false)
+    }
+
+    private static func layout<Widths: Collection>(widths: Widths, width mainw: CGFloat, heightOnly: Bool)
+        -> (origins: [NSPoint], end: NSPoint, contentHeight: CGFloat) where Widths.Element == CGFloat {
         var point = between
         var origins: [NSPoint] = []
-        origins.reserveCapacity(widths.count)
-        for (index, w) in widths.enumerated() {
-            origins.append(point)
+        if !heightOnly { origins.reserveCapacity(widths.count) }
+        var iterator = widths.makeIterator()
+        var next = iterator.next()
+        while let w = next {
+            if !heightOnly { origins.append(point) }
             point.x += w + between.x
-            let nextWidth = index == widths.count - 1 ? min(LoomTokenizedView.minInputWidth, mainw / 3) : widths[index + 1]
+            next = iterator.next()
+            let nextWidth = next ?? min(minInputWidth, mainw / 3)
             if mainw - (point.x + nextWidth + between.x) < between.x {
                 point.x = between.x
-                point.y += LoomTokenizedView.tokenHeight + between.y
+                point.y += tokenHeight + between.y
+                if heightOnly && point.y + tokenHeight + between.y >= maxHeight { break }
             }
         }
-        return (origins, point, max(point.y + LoomTokenizedView.tokenHeight + between.y, 30))
+        return (origins, point, max(point.y + tokenHeight + between.y, 30))
     }
 
     public static func height(titles: [String], width: CGFloat, font: NSFont = .systemFont(ofSize: 14)) -> CGFloat {
-        let widths = titles.map { line($0, font: font, color: nil, maxWidth: width - 40).width + tokenChrome }
-        return min(layout(widths: widths, width: width).contentHeight, maxHeight)
+        let widths = titles.lazy.map { line($0, font: font, color: nil, maxWidth: width - 40).width + tokenChrome }
+        return min(layout(widths: widths, width: width, heightOnly: true).contentHeight, maxHeight)
     }
 
     private var appliedHeight: CGFloat?
