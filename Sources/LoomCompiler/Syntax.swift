@@ -52,10 +52,13 @@ struct Lexer {
         lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
 
-    private static let symbolsByFirstCharacter: [Character: [(text: String, characters: [Character])]] = {
+    private static let symbolsByFirstCharacter: [[(text: String, characters: [Character])]] = {
         let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->", "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
-        let candidates = symbols.map { (text: $0, characters: Array($0)) }
-        return Dictionary(grouping: candidates, by: { $0.characters[0] })
+        var groups = [[(text: String, characters: [Character])]](repeating: [], count: 128)
+        for symbol in symbols {
+            if let first = symbol.utf8.first { groups[Int(first)].append((symbol, Array(symbol))) }
+        }
+        return groups
     }()
 
     func isPercentEnd(_ from: Int) -> Bool {
@@ -93,6 +96,16 @@ struct Lexer {
             col += 1
         }
         i += 1
+    }
+
+    private static func isSeparator(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isWhitespace }
+        return byte == 32 || (9...13).contains(byte) || byte == UInt8(ascii: ";")
+    }
+
+    private static func isNumber(_ character: Character) -> Bool {
+        guard let byte = character.asciiValue else { return character.isNumber }
+        return (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
     }
 
     private static func isIdentifierStart(_ character: Character) -> Bool {
@@ -188,10 +201,10 @@ struct Lexer {
                 var s = ""
                 while i < chars.count, Lexer.isIdentifierPart(chars[i]) { s.append(chars[i]); advance() }
                 produced.append(Token(kind: .ident(s), loc: loc, end: u16))
-            } else if c.isNumber {
+            } else if Lexer.isNumber(c) {
                 var s = ""
                 var isInt = true
-                while i < chars.count, chars[i].isNumber || chars[i] == "_" || (chars[i] == "." && isInt && i + 1 < chars.count && chars[i + 1].isNumber) {
+                while i < chars.count, Lexer.isNumber(chars[i]) || chars[i] == "_" || (chars[i] == "." && isInt && i + 1 < chars.count && Lexer.isNumber(chars[i + 1])) {
                     if chars[i] == "." { isInt = false }
                     if chars[i] != "_" { s.append(chars[i]) }
                     advance()
@@ -249,12 +262,13 @@ struct Lexer {
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
-                let match = Lexer.symbolsByFirstCharacter[c]?.first { symbol in
-                    let end = i + symbol.characters.count
-                    return end <= chars.count && chars[i..<end].elementsEqual(symbol.characters)
-                }
-                guard let match else { throw CompileError(message: "unexpected character '\(c)'", line: loc.line, column: loc.column) }
-                for _ in match.characters { advance() }
+                guard let byte = c.asciiValue, let match = Lexer.symbolsByFirstCharacter[Int(byte)].first(where: { symbol in
+                    let length = symbol.characters.count
+                    return length == 1 || (i + length <= chars.count && chars[i..<(i + length)].elementsEqual(symbol.characters))
+                }) else { throw CompileError(message: "unexpected character '\(c)'", line: loc.line, column: loc.column) }
+                i += match.characters.count
+                col += match.characters.count
+                u16 += match.characters.count
                 produced.append(Token(kind: .symbol(match.text), loc: loc, end: u16))
             }
         }
@@ -262,7 +276,7 @@ struct Lexer {
 
     mutating func skipTrivia() {
         while i < chars.count {
-            if chars[i].isWhitespace || chars[i] == ";" {
+            if Lexer.isSeparator(chars[i]) {
                 advance(allowRestart: true)
                 continue
             }

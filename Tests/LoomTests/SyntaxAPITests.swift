@@ -2,6 +2,47 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testLexerWhitespaceAndNumbersKeepUnicodeSemantics() throws {
+        for value in 0 ... 127 {
+            let character = Character(Unicode.Scalar(value)!)
+            var lexer = Lexer("a\(character)b")
+            let tokens = try? lexer.tokens()
+            if character.isWhitespace || character == ";" {
+                XCTAssertEqual(tokens?.map(\.kind), [.ident("a"), .ident("b"), .eof])
+                XCTAssertEqual(tokens?[1].loc.offset, 2)
+            } else {
+                XCTAssertNotEqual(tokens?.map(\.kind), [.ident("a"), .ident("b"), .eof])
+            }
+        }
+        var lexer = Lexer("a\u{A0}1_024.5\u{2003}70%\r\n\tb")
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), [.ident("a"), .number(1024.5, isInt: false), .string("70%"), .ident("b"), .eof])
+        XCTAssertEqual(tokens[3].loc.column, 2)
+        XCTAssertEqual(tokens[3].loc.line, 2)
+        var number = Lexer("2٣")
+        XCTAssertThrowsError(try number.tokens()) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "bad number 2٣")
+        }
+    }
+
+    func testLexerPrefersLongerOperatorsAndKeepsSymbolLocations() throws {
+        let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->",
+                       "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
+        let source = symbols.joined(separator: " ")
+        var lexer = Lexer(source, offsetBase: 123)
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), symbols.map(TokenKind.symbol) + [.eof])
+        var start = 0
+        for (symbol, token) in zip(symbols, tokens) {
+            XCTAssertEqual(token.loc.column, start + 1)
+            XCTAssertEqual(token.loc.offset, 123 + start)
+            XCTAssertEqual(token.end, 123 + start + symbol.utf16.count)
+            start += symbol.utf16.count + 1
+        }
+        var adjacent = Lexer("....?....!====")
+        XCTAssertEqual(try adjacent.tokens().map(\.kind), ["...", ".", "?.", "...", "!=", "==", "="].map(TokenKind.symbol) + [.eof])
+    }
+
     func testLexerRecognizesASCIIAndUnicodeIdentifiers() throws {
         let names = ["@Mixed9", "_first", "Ångstrom₂", "cafe\u{301}_2", "京３", "allCAPS"]
         var lexer = Lexer(names.joined(separator: " "))
