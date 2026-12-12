@@ -54,6 +54,101 @@ final class ImageIdentityHandoffTests: XCTestCase {
         return view
     }
 
+    func testFlattenedRowDropsTheOldImageWhenItsNameClearsOrItsContainerHides() throws {
+        let images = FakeImageSource()
+        let doc = try LoomCompiler.compile("""
+        state name = "peer:1"
+        state hide = false
+        ScrollView {
+            List {
+                for i in [1] key i {
+                    HStack {
+                        VStack {
+                            Image(name).frame(width: 36, height: 36).id("avatar")
+                        }.hidden(hide)
+                        Image("peer:2").frame(width: 36, height: 36).id("other")
+                    }.frame(height: 44).fillWidth()
+                }
+            }
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 180, height: 100), images: images)
+        view.updateNow()
+        let avatar = try XCTUnwrap(view.element(id: "avatar"))
+        let layer = try XCTUnwrap(avatar.renderObject as? ImageLayer)
+        let row = try XCTUnwrap(layer.superlayer as? FlatLayer)
+        let other = try XCTUnwrap(view.element(id: "other")?.renderObject as? ImageLayer)
+        let first = try XCTUnwrap(images.loads.first { $0.name == "peer:1" })
+        XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("peer:1"))
+        view.runtime.set("name", .string(""))
+        view.updateNow()
+        XCTAssertNil(layer.superlayer)
+        XCTAssertNil(avatar.renderObject)
+        XCTAssertEqual(images.live, 1)
+        XCTAssertEqual(images.cancelled, ["peer:1"])
+        view.runtime.set("name", .string("peer:3"))
+        view.updateNow()
+        let replacement = try XCTUnwrap(avatar.renderObject as? ImageLayer)
+        first.update(FakeImageSource.image("peer:1"), true)
+        XCTAssertTrue(replacement.contents as AnyObject? === FakeImageSource.image("peer:3"))
+        view.runtime.set("hide", .bool(true))
+        view.updateNow()
+        XCTAssertNil(replacement.superlayer)
+        XCTAssertNil(avatar.renderObject)
+        XCTAssertEqual(images.live, 1)
+        XCTAssertTrue(other.superlayer === row)
+        XCTAssertTrue(other.contents as AnyObject? === FakeImageSource.image("peer:2"))
+        view.runtime.set("hide", .bool(false))
+        view.updateNow()
+        XCTAssertTrue((avatar.renderObject as? ImageLayer)?.contents as AnyObject? === FakeImageSource.image("peer:3"))
+        XCTAssertEqual(images.loads.filter { $0.name == "peer:2" }.count, 1)
+    }
+
+    func testNewlyLoadedImageStaysBehindTheExistingForegroundInAFlattenedRow() throws {
+        let images = FakeImageSource()
+        let doc = try LoomCompiler.compile("""
+        state background = ""
+        ScrollView {
+            List {
+                for i in [1] key i {
+                    ZStack {
+                        Image(background).frame(width: 40, height: 40).id("back")
+                        Image("peer:2").frame(width: 16, height: 16).id("front")
+                    }.frame(width: 40, height: 40)
+                }
+            }
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 180, height: 100), images: images)
+        view.updateNow()
+        let front = try XCTUnwrap(view.element(id: "front")?.renderObject as? ImageLayer)
+        let row = try XCTUnwrap(front.superlayer as? FlatLayer)
+        view.runtime.set("background", .string("peer:1"))
+        view.updateNow()
+        let back = try XCTUnwrap(view.element(id: "back")?.renderObject as? ImageLayer)
+        XCTAssertEqual(row.sublayers, [back, front])
+        XCTAssertEqual(images.loads.map(\.name), ["peer:2", "peer:1"])
+    }
+
+    func testAListRowThatIsAnImageStaysAttachedAcrossAnUpdate() throws {
+        let images = FakeImageSource()
+        let doc = try LoomCompiler.compile("""
+        state name = "peer:1"
+        ScrollView {
+            List { for i in [1] key i { Image(name).frame(width: 36, height: 36).id("avatar") } }
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 180, height: 100), images: images)
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
+        XCTAssertNotNil(layer.superlayer?.superlayer)
+        view.runtime.set("name", .string("peer:2"))
+        view.updateNow()
+        XCTAssertTrue(view.element(id: "avatar")?.renderObject === layer)
+        XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("peer:2"))
+        XCTAssertNotNil(layer.superlayer?.superlayer)
+    }
+
     func testARecreatedImageKeepsTheSameContentUntilItsNewNameLoads() throws {
         let images = Source()
         images.synchronous = ["item:1@a"]

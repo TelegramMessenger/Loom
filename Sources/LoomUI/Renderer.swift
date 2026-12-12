@@ -2173,7 +2173,7 @@ final class Renderer {
         if candidate, animation > 0, let v = visible, let l = e.renderObject as? CALayer, l.superlayer === host {
             still = !Renderer.moving(l) && !l.frame.offsetBy(dx: 0, dy: shift).union(frame).intersects(v.offsetBy(dx: offset.x, dy: offset.y))
         }
-        if !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && Flattener.isFlattenable(e) {
+        if !preservesFractionalFrame && flattenRows && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && !isSourceImage(e) && Flattener.isFlattenable(e) {
             renderFlat(e, host: host, frame: frame, still: still, shift: shift)
             return
         }
@@ -2695,7 +2695,8 @@ final class Renderer {
             }
         }
         if images != nil {
-            placeSourceImages(e, in: l, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), appears: !reattaching && !Renderer.realizedRow(e))
+            var index: UInt32 = 0
+            placeSourceImages(e, in: l, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), appears: !reattaching && !Renderer.realizedRow(e), index: &index)
             if !l.overlays.isEmpty { l.orderOverlays(above: liftedLayers(e)) }
         }
         if created && !replaced && !initial && !reattaching && animation > 0 && !Renderer.realizedRow(e) { appear(e, l) }
@@ -2827,20 +2828,22 @@ final class Renderer {
         return out
     }
 
-    private func placeSourceImages(_ e: Element, in flat: FlatLayer, origin: CGPoint, appears: Bool) {
+    private func placeSourceImages(_ e: Element, in flat: FlatLayer, origin: CGPoint, appears: Bool, index: inout UInt32) {
         if e.style.hidden {
-            if e.renderObject != nil { detach(e) }
+            if e.renderObject != nil || !e.children.isEmpty { detach(e) }
             return
         }
-        if e.kind.isTransparent {
-            for c in e.children { placeSourceImages(c, in: flat, origin: origin, appears: appears) }
+        guard e.kind == .image else {
+            if e.children.isEmpty { return }
+            let childOrigin = e.kind.isTransparent ? origin : e.frame.offsetBy(dx: origin.x, dy: origin.y).origin
+            for c in e.children { placeSourceImages(c, in: flat, origin: childOrigin, appears: appears, index: &index) }
+            return
+        }
+        guard images?.handles(e.style.image) == true else {
+            if e.renderObject is ImageLayer { detach(e) }
             return
         }
         let r = e.frame.offsetBy(dx: origin.x, dy: origin.y)
-        guard isSourceImage(e) else {
-            for c in e.children { placeSourceImages(c, in: flat, origin: r.origin, appears: appears) }
-            return
-        }
         var layer = e.renderObject as? ImageLayer
         let created = layer == nil
         if layer == nil {
@@ -2852,7 +2855,8 @@ final class Renderer {
             layer = l
         }
         let l = layer!
-        if l.superlayer !== flat { flat.addSublayer(l) }
+        if l.superlayer !== flat { flat.insertSublayer(l, at: index) }
+        index += 1
         let box = snap(r.inset(by: e.style.padding))
         if l.bounds.size != box.size { l.bounds = CGRect(origin: .zero, size: box.size) }
         let center = CGPoint(x: box.midX, y: box.midY)
