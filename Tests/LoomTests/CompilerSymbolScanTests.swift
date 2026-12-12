@@ -259,6 +259,95 @@ final class CompilerSymbolScanTests: XCTestCase {
         }
     }
 
+    func testTypedMemberResultsStayInSyncWithTheSourceAndPrefix() {
+        var cached = LoomCompletionData()
+        cached.enableDocumentSymbolCaching()
+        let fresh = LoomCompletionData()
+        let base = """
+        type Address { postalCode: string, phone: string, region: string }
+        type Customer { address: Address }
+        state customer: Customer = ["address": ["postalCode": "A", "phone": "B", "region": "C"]]
+        Text(customer.address.
+        """
+        for (start, end) in [(base, ")"), (base, ""), (base.replacingOccurrences(of: "postalCode", with: "postcode"), ")"),
+                             (base.replacingOccurrences(of: "customer.address", with: "customer[\"address\"]"), ")")] {
+            for prefix in ["", "p", "po", "pos", "p", "r"] {
+                let source = start + prefix + end
+                let cursor = (start + prefix).utf16.count
+                let reference = LoomCompletion.complete(source, cursor: cursor, data: fresh)
+                let actual = LoomCompletion.complete(source, cursor: cursor, data: cached)
+                XCTAssertEqual(actual.range, reference.range)
+                XCTAssertEqual(actual.items, reference.items)
+                XCTAssertEqual(actual.items.first?.kind, .field)
+            }
+        }
+    }
+
+    func testMemberProbeRequiresTheSameBytesOffsetAndCompilerInputs() {
+        var cached = LoomCompletionData()
+        cached.enableDocumentSymbolCaching()
+        var calls = 0
+        func lookup(_ data: LoomCompletionData, _ probe: String = "Café", _ offset: Int = 0) {
+            _ = data.typedMembers(for: probe, at: offset) { _ in
+                calls += 1
+                return TypeCompletion(fields: [("value", "string")], isEnum: false)
+            }
+        }
+        lookup(cached)
+        lookup(cached)
+        XCTAssertEqual(calls, 1)
+        lookup(cached, "Cafe\u{301}")
+        lookup(cached, "Cafe\u{301}", 1)
+        lookup(cached)
+        XCTAssertEqual(calls, 4)
+        var copy = cached
+        copy.prelude = "let rate = 3"
+        lookup(copy)
+        copy.sourceID = "main.loom"
+        lookup(copy)
+        copy.libraries = []
+        lookup(copy)
+        copy.trust = .user
+        lookup(copy)
+        lookup(copy)
+        lookup(cached)
+        XCTAssertEqual(calls, 8)
+    }
+
+    func testMemberProbeRetriesFailedAndResourceDependentLookups() {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        var calls = 0
+        for expected in [nil, "first", "second"] {
+            let result = data.typedMembers(for: "probe", at: 0) { resources in
+                calls += 1
+                guard let expected else { return nil }
+                XCTAssertNil(resources?("icon.svg"))
+                return TypeCompletion(fields: [(expected, "string")], isEnum: false)
+            }
+            XCTAssertEqual(result?.fields.first?.0, expected)
+        }
+        XCTAssertEqual(calls, 3)
+    }
+
+    func testTypedMemberCompletionResolvesAnImportAgainForEachRequest() {
+        let start = """
+        import parts from "./parts.loom"
+        type Item { label: string }
+        type Wrapper { item: Item }
+        state box: Wrapper = ["item": ["label": "Value"]]
+        Text(box.item.
+        """
+        let range = NSRange(location: start.utf16.count, length: 1)
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        var module = "component Tile { Text(1) }"
+        data.moduleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
+        XCTAssertEqual(LoomCompletion.typedMembers(start + "l)", replacing: range, data: data)?.map(\.label), ["label"])
+        module = "component Tile {"
+        XCTAssertNil(LoomCompletion.typedMembers(start + "l)", replacing: range, data: data))
+    }
+
     func testTypeValidationAndModuleRemappingPinRecordEnumAndImportSemantics() throws {
         let validSource = """
         type Card {

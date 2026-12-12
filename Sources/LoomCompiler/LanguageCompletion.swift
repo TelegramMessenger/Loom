@@ -730,23 +730,31 @@ extension LoomCompletion {
         guard source.contains("type") || source.contains("enum") else { return nil }
         let ns = source as NSString
         let probe = ns.replacingCharacters(in: range, with: TypeCompletion.marker)
+        let resolved = data.typedMembers(for: probe, at: range.location) { resources in
+            resolveTypedMembers(probe, source: ns, offset: range.location, data: data, resources: resources)
+        }
+        guard let result = resolved else { return nil }
+        return result.fields.map { name, detail in
+            let kind: LoomCompletionItem.Kind = result.isEnum ? .enumCase : .field
+            let entry = LoomDocEntry(name: name, qualifiedName: name, category: result.isEnum ? "Enum" : "Record Field", kind: result.isEnum ? .enumCase : .field, signature: result.isEnum ? ".\(name)" : "\(name): \(detail)", returnType: result.isEnum ? nil : detail, summary: result.isEnum ? "Case \(name) of \(detail)." : "Field \(name): \(detail).")
+            return LoomCompletionItem(label: name, insert: name, detail: detail, kind: kind, signature: entry.signature, summary: entry.summary, doc: entry)
+        }
+    }
+
+    private static func resolveTypedMembers(_ probe: String, source: NSString, offset: Int, data: LoomCompletionData, resources: ((String) -> String?)?) -> TypeCompletion? {
         let libraries = LoomLibraries(data.libraries)
-        func complete(_ text: String) -> [LoomCompletionItem]? {
+        func complete(_ text: String) -> TypeCompletion? {
             do {
-                _ = try LoomCompiler.compile(text, prelude: data.prelude, libraries: libraries, trust: data.trust, modules: data.moduleResolver, sourceID: data.sourceID)
+                _ = try LoomCompiler.compile(text, prelude: data.prelude, libraries: libraries, trust: data.trust, resources: resources, modules: data.moduleResolver, sourceID: data.sourceID)
                 return nil
             } catch let result as TypeCompletion {
-                return result.fields.map { name, detail in
-                    let kind: LoomCompletionItem.Kind = result.isEnum ? .enumCase : .field
-                    let entry = LoomDocEntry(name: name, qualifiedName: name, category: result.isEnum ? "Enum" : "Record Field", kind: result.isEnum ? .enumCase : .field, signature: result.isEnum ? ".\(name)" : "\(name): \(detail)", returnType: result.isEnum ? nil : detail, summary: result.isEnum ? "Case \(name) of \(detail)." : "Field \(name): \(detail).")
-                    return LoomCompletionItem(label: name, insert: name, detail: detail, kind: kind, signature: entry.signature, summary: entry.summary, doc: entry)
-                }
+                return result
             } catch {
                 return nil
             }
         }
         if let exact = complete(probe) { return exact }
-        let prefix = ns.substring(to: range.location) + TypeCompletion.marker
+        let prefix = source.substring(to: offset) + TypeCompletion.marker
         var lexer = Lexer(prefix)
         guard let tokens = try? lexer.tokens() else { return nil }
         var closers: [String] = []
