@@ -5971,6 +5971,7 @@ public final class LoomRuntime {
     }
 
     private var stickyTemplates: [Int32: StickyTemplate] = [:]
+    private var headerBindings: [Int32: [Int]] = [:]
 
     private func stickyTemplate(_ id: Int32, _ node: Node) -> StickyTemplate {
         if let template = stickyTemplates[id] { return template }
@@ -5979,15 +5980,28 @@ public final class LoomRuntime {
             guard case let .expr(x)? = prop else { return }
             template.deps.formUnion(exprs[Int(x)].deps)
             template.expressions.append(x)
-            template.readsIndex = template.readsIndex || expressionReadsRowIndex(x, index: Int32(node.locals) + 1)
+            template.readsIndex = template.readsIndex || expressionReadsLocal(x, index: Int32(node.locals) + 1)
         }
         func visit(_ id: Int32) -> Bool {
             let child = nodes[Int(id)]
-            if child.kind == .conditional || child.kind == .group {
+            if child.kind == .conditional || child.kind == .group || child.kind == .bind {
+                let first = template.expressions.count
                 var hasHeaders = false
                 for branch in child.children where visit(branch) { hasHeaders = true }
-                if hasHeaders && child.kind == .conditional { note(child.prop(.condition)) }
-                return hasHeaders
+                guard hasHeaders else { return false }
+                if child.kind == .conditional { note(child.prop(.condition)) }
+                if child.kind == .bind {
+                    var required: [Int] = []
+                    for index in child.props.indices.reversed() {
+                        let local = Int32(child.locals) + Int32(index)
+                        if template.expressions[first...].contains(where: { expressionReadsLocal($0, index: local) }) {
+                            required.append(index)
+                            note(child.props[index].value)
+                        }
+                    }
+                    headerBindings[id] = required.reversed()
+                }
+                return true
             }
             let sticky = child.prop(.sticky)
             let section = child.prop(.section)
@@ -6122,6 +6136,23 @@ public final class LoomRuntime {
             let branch = value(nd.prop(.condition)).isTruthy ? nd.children.first : (nd.children.count > 1 ? nd.children[1] : nil)
             guard let b = branch else { return nil }
             return stickyValue(b, locals, key)
+        case .bind:
+            guard let required = headerBindings[i] else { return nil }
+            guard let last = required.last else { fallthrough }
+            let base = Int(nd.locals)
+            var bound: [Value] = []
+            bound.reserveCapacity(base + last + 1)
+            bound.append(contentsOf: locals.prefix(base))
+            for index in required {
+                while bound.count < base + index { bound.append(.null) }
+                switch nd.props[index].value {
+                case let .expr(x): bound.append(eval(x, bound))
+                case let .constant(v): bound.append(v)
+                default: bound.append(.null)
+                }
+            }
+            for child in nd.children { if let v = stickyValue(child, bound, key) { return v } }
+            return nil
         case .group:
             for c in nd.children { if let v = stickyValue(c, locals, key) { return v } }
             return nil
@@ -6537,7 +6568,7 @@ public final class LoomRuntime {
         return r
     }
 
-    private func expressionReadsRowIndex(_ x: Int32, index: Int32, depth: Int = 0) -> Bool {
+    private func expressionReadsLocal(_ x: Int32, index: Int32, depth: Int = 0) -> Bool {
         let ex = exprs[Int(x)]
         guard ex.usesLocals else { return false }
         guard depth < 16 else { return true }
@@ -6545,7 +6576,7 @@ public final class LoomRuntime {
             switch instruction {
             case let .local(local) where local == index: return true
             case let .each(_, body, base) where body >= 0 && Int(body) < exprs.count && index < Int32(base):
-                if expressionReadsRowIndex(body, index: index, depth: depth + 1) { return true }
+                if expressionReadsLocal(body, index: index, depth: depth + 1) { return true }
             default: break
             }
         }
@@ -6557,7 +6588,7 @@ public final class LoomRuntime {
         let index = Int32(node.locals) + 1
         func visit(_ i: Int32) -> Bool {
             let nd = nodes[Int(i)]
-            for p in nd.props { if case let .expr(x) = p.value, expressionReadsRowIndex(x, index: index) { return true } }
+            for p in nd.props { if case let .expr(x) = p.value, expressionReadsLocal(x, index: index) { return true } }
             return nd.children.contains { visit($0) }
         }
         let r = node.children.contains { visit($0) }

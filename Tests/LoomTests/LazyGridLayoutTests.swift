@@ -39,6 +39,103 @@ final class LazyGridLayoutTests: XCTestCase {
         .record(["id": .int(id), "h": .double(h), "head": .bool(head)])
     }
 
+    func testSectionBehindRowBindingsSpansGridAndTracksEdits() throws {
+        let source = """
+        state items = []
+        state enabled = true
+        ScrollView {
+            LazyGrid(columns: 4, spacing: 8, rowSpacing: 12) {
+                for item in items key item.id {
+                    let isHeader = enabled && item.head
+                    let height = isHeader ? 24 : item.h
+                    Rect().frame(height: height).section(isHeader)
+                }
+            }
+        }
+        """
+        let items = [cell(0), cell(1, head: true), cell(2), cell(3)]
+        let (rt, engine) = try runtime(source, items: items)
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.sectionRows, [1])
+        XCTAssertEqual(rows.gridCellRect(1), CGRect(x: 0, y: 62, width: 320, height: 24))
+        XCTAssertEqual(rows.rowOffsets, [0, 62, 98, 98])
+        rt.set("enabled", false)
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.sectionRows, [])
+        XCTAssertEqual(rows.rowOffsets, [0, 0, 0, 0])
+        rt.set("enabled", true)
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.sectionRows, [1])
+        rt.applyListOps("items", [.patch(key: 2, fields: ["head": true])])
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.sectionRows, [1, 2])
+        XCTAssertEqual(rows.rowOffsets, [0, 62, 98, 134])
+    }
+
+    func testStickyBindingFollowsIndexThroughConditionalAndInsert() throws {
+        let source = """
+        state items = []
+        state show = true
+        ScrollView {
+            List {
+                for item, i in items key item.id {
+                    let even = i % 2 == 0
+                    let visible = even && show
+                    if visible {
+                        let mode = item.head ? "fixed" : true
+                        Rect().frame(height: 24).sticky(mode)
+                    } else {
+                        Rect().frame(height: 40)
+                    }
+                }
+            }
+        }
+        """
+        let (rt, engine) = try runtime(source, items: [cell(0, head: true), cell(1), cell(2), cell(3)])
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.stickyRows, [0, 2])
+        XCTAssertTrue(rows.stickyFixed)
+        XCTAssertEqual(rows.stickyHeader(top: 70)?.row, 2)
+        XCTAssertTrue(rt.applyListOps("items", [.insert(at: 0, record: cell(4))]))
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.stickyRows, [0, 2, 4])
+        XCTAssertFalse(rows.stickyFixed)
+        rt.set("show", false)
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.stickyRows, [])
+    }
+
+    func testHeaderScanSkipsUnrelatedBindingsUntilRowIsRealized() throws {
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Row content", functions: [
+            LoomFunction("title", ["index"], kind: .pure, access: .public, summary: "Row title")
+        ])])
+        var reads = 0
+        libraries.implement("probe.title") { args in
+            reads += 1
+            return .string(args[0].text)
+        }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state items = range(1000)
+        ScrollView {
+            List {
+                for item in items key item {
+                    let title = probe.title(item)
+                    let group = item % 100
+                    let header = group == 0
+                    Text(title).sticky(header)
+                }
+            }
+        }
+        """, libraries: libraries)
+        let rt = LoomRuntime(document: document, libraries: libraries)
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.stickyRows, Array(stride(from: 0, to: 1000, by: 100)))
+        XCTAssertEqual(reads, 0)
+        rt.realize(rows, row: 5)
+        XCTAssertEqual(reads, 1)
+    }
+
     func testGeometryForFixedAndAdaptiveColumns() throws {
         let (rt, _) = try runtime(source, items: (0..<5).map { cell($0) })
         let g = try XCTUnwrap(try forEach(rt).gridGeometry)
