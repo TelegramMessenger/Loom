@@ -39,6 +39,63 @@ final class LazyGridLayoutTests: XCTestCase {
         .record(["id": .int(id), "h": .double(h), "head": .bool(head)])
     }
 
+    func testSingleHeaderKindEvaluatesTheConditionOncePerItem() throws {
+        for modifier in ["sticky", "section"] {
+            let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Header scan", functions: [
+                LoomFunction("header", ["index"], kind: .pure, access: .public, summary: "Section start")
+            ])])
+            var reads = 0
+            libraries.implement("probe.header") { args in
+                reads += 1
+                return .bool((args[0].asInt ?? -1) % 4 == 0)
+            }
+            let document = try LoomCompiler.compile("""
+            import probe
+            state items = range(12)
+            ScrollView {
+                LazyGrid(columns: 3) {
+                    for item in items key item {
+                        if probe.header(item) { Rect().\(modifier)() }
+                        else { Rect() }
+                    }
+                }
+            }
+            """, libraries: libraries)
+            let rt = LoomRuntime(document: document, libraries: libraries)
+            let rows = try forEach(rt)
+            XCTAssertEqual(rows.sectionRows, [0, 4, 8])
+            XCTAssertEqual(rows.stickyRows, modifier == "sticky" ? [0, 4, 8] : nil)
+            XCTAssertEqual(reads, 12)
+            let engine = LayoutEngine(measurer: FixedMeasurer())
+            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            reads = 0
+            XCTAssertTrue(rt.applyListOps("items", [.insert(at: 5, record: 16)]))
+            _ = rt.flush()
+            XCTAssertEqual(rows.sectionRows, [0, 4, 5, 9])
+            XCTAssertEqual(reads, 1)
+        }
+    }
+
+    func testMixedSectionAndStickyRowsKeepBothHeaderKinds() throws {
+        let (rt, engine) = try runtime("""
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 2) {
+                for item in items key item.id {
+                    Rect().frame(height: 24).sticky(item.head).section(item.id == 1)
+                }
+            }
+        }
+        """, items: [cell(0, head: true), cell(1), cell(2)])
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.stickyRows, [0])
+        XCTAssertEqual(rows.sectionRows, [0, 1])
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 2, fields: ["head": true])]))
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.stickyRows, [0, 2])
+        XCTAssertEqual(rows.sectionRows, [0, 1, 2])
+    }
+
     func testSectionBehindRowBindingsSpansGridAndTracksEdits() throws {
         let source = """
         state items = []

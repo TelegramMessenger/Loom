@@ -5964,7 +5964,9 @@ public final class LoomRuntime {
     }
 
     private struct StickyTemplate {
-        var hasHeaders = false
+        var hasSticky = false
+        var hasSection = false
+        var hasHeaders: Bool { hasSticky || hasSection }
         var deps = SlotSet()
         var expressions: [Int32] = []
         var readsIndex = false
@@ -6005,11 +6007,13 @@ public final class LoomRuntime {
             }
             let sticky = child.prop(.sticky)
             let section = child.prop(.section)
+            if sticky != nil { template.hasSticky = true }
+            if section != nil { template.hasSection = true }
             note(sticky)
             note(section)
             return sticky != nil || section != nil
         }
-        for child in node.children where visit(child) { template.hasHeaders = true }
+        for child in node.children { _ = visit(child) }
         stickyTemplates[id] = template
         return template
     }
@@ -6191,17 +6195,20 @@ public final class LoomRuntime {
         }
     }
 
-    private func noteStickyRow(_ node: Node, index: Int, locals: [Value], rows: inout StickyRows) {
-        for child in node.children {
-            guard let value = stickyValue(child, locals) else { continue }
-            if value.isTruthy {
-                rows.sticky.append(index)
-                rows.sections.append(index)
-                if value == .string("fixed") { rows.fixed.append(index) }
-                return
+    private func noteStickyRow(_ node: Node, template: StickyTemplate, index: Int, locals: [Value], rows: inout StickyRows) {
+        if template.hasSticky {
+            for child in node.children {
+                guard let value = stickyValue(child, locals) else { continue }
+                if value.isTruthy {
+                    rows.sticky.append(index)
+                    rows.sections.append(index)
+                    if value == .string("fixed") { rows.fixed.append(index) }
+                    return
+                }
+                break
             }
-            break
         }
+        guard template.hasSection else { return }
         for child in node.children {
             guard let value = stickyValue(child, locals, .section) else { continue }
             if value.isTruthy { rows.sections.append(index) }
@@ -6210,13 +6217,14 @@ public final class LoomRuntime {
     }
 
     private func stickyRows(_ e: Element, node: Node, items: [Value], range: Range<Int>) -> StickyRows {
+        let template = stickyTemplate(e.node, node)
         var rows = StickyRows()
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         for index in range {
             locals[itemSlot] = items[index]
             locals[itemSlot + 1] = .int(index)
-            noteStickyRow(node, index: index, locals: locals, rows: &rows)
+            noteStickyRow(node, template: template, index: index, locals: locals, rows: &rows)
         }
         return rows
     }
@@ -6249,7 +6257,8 @@ public final class LoomRuntime {
 
     private func applyStickyOps(_ e: Element, node: Node, items: [Value], batch: PendingListOpBatch, changed: SlotSet) {
         guard let sections = e.sectionRows else { return }
-        if stickyInputsChanged(e, node: node, changed: changed) || (batch.structural && stickyTemplate(e.node, node).readsIndex) {
+        let template = stickyTemplate(e.node, node)
+        if stickyInputsChanged(e, node: node, changed: changed) || (batch.structural && template.readsIndex) {
             if batch.structural {
                 refreshSticky(e, node: node, items: items)
             } else {
@@ -6265,7 +6274,7 @@ public final class LoomRuntime {
         func appendHeader(at index: Int, item: Value, to group: inout StickyRows, position: Int) {
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(index)
-            noteStickyRow(node, index: position, locals: locals, rows: &group)
+            noteStickyRow(node, template: template, index: position, locals: locals, rows: &group)
         }
         var nextOp = 0
         while nextOp < batch.ops.count {
@@ -6335,6 +6344,7 @@ public final class LoomRuntime {
 
     private func patchSticky(_ e: Element, node: Node, items: [Value], previous: [Value], start p: Int, oldEnd: Int, newEnd: Int, aligned: (Value, Value) -> Bool) {
         guard let sections = e.sectionRows else { return }
+        let template = stickyTemplate(e.node, node)
         var rows = StickyRows(sticky: e.stickyRows ?? [], sections: sections, fixed: e.fixedStickyRows)
         rows.replace(p..<oldEnd, with: stickyRows(e, node: node, items: items, range: p..<newEnd), newEnd: newEnd)
         let delta = newEnd - oldEnd
@@ -6344,7 +6354,7 @@ public final class LoomRuntime {
             locals[itemSlot] = items[j]
             locals[itemSlot + 1] = .int(j)
             var header = StickyRows()
-            noteStickyRow(node, index: j, locals: locals, rows: &header)
+            noteStickyRow(node, template: template, index: j, locals: locals, rows: &header)
             rows.replace(j..<(j + 1), with: header, newEnd: j + 1)
         }
         for i in 0..<p where !aligned(previous[i], items[i]) { repatch(i) }
