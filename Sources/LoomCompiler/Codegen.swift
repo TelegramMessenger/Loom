@@ -1056,13 +1056,27 @@ struct Codegen {
     }
 
     func dedupe(_ props: [Prop]) -> [Prop] {
-        var seen = Set<PropKey>()
-        var out: [Prop] = []
-        for p in props.reversed() where !seen.contains(p.key) {
-            seen.insert(p.key)
-            out.append(p)
+        guard props.count > 1 else { return props }
+        var seen = SIMD4<UInt64>.zero
+        func insert(_ key: PropKey) -> Bool {
+            let index = Int(key.rawValue)
+            let word = index / 64
+            let bit = UInt64(1) << (index % 64)
+            if seen[word] & bit != 0 { return false }
+            seen[word] |= bit
+            return true
         }
-        return out.reversed()
+        for i in props.indices.reversed() where !insert(props[i].key) {
+            var result: [Prop] = []
+            result.reserveCapacity(props.count - 1)
+            result.append(contentsOf: props[(i + 1)...].reversed())
+            for prop in props[..<i].reversed() where insert(prop.key) {
+                result.append(prop)
+            }
+            result.reverse()
+            return result
+        }
+        return props
     }
 
     mutating func expand(_ comp: ComponentAST, args: [Arg], children: [ViewAST]?, modifiers: [Modifier], scope: Scope, loc: Location, module: Int) throws -> [Int32] {
