@@ -910,8 +910,38 @@ public struct LoomMarkdown {
         text.contains("[") || (bold && text.contains("**"))
     }
 
+    private static func parseBold(_ text: String) -> LoomMarkdown {
+        let source = text as NSString
+        var output = ""
+        var bold: [NSRange] = []
+        var cursor = 0
+        var offset = 0
+        var inside = false
+        while cursor < source.length {
+            let marker = source.range(of: "**", range: NSRange(location: cursor, length: source.length - cursor))
+            guard marker.location != NSNotFound else { break }
+            let length = marker.location - cursor
+            if length > 0 {
+                output.append(source.substring(with: NSRange(location: cursor, length: length)))
+                if inside {
+                    if let last = bold.last, last.upperBound == offset {
+                        bold[bold.count - 1].length += length
+                    } else {
+                        bold.append(NSRange(location: offset, length: length))
+                    }
+                }
+                offset += length
+            }
+            cursor = marker.upperBound
+            inside.toggle()
+        }
+        if cursor < source.length { output.append(source.substring(from: cursor)) }
+        return LoomMarkdown(string: output, bold: bold, links: [])
+    }
+
     public static func parse(_ text: String, bold detectBold: Bool = true) -> LoomMarkdown {
         guard needsParsing(text, bold: detectBold) else { return LoomMarkdown(string: text, bold: [], links: []) }
+        if !text.utf8.contains(UInt8(ascii: "[")) { return parseBold(text) }
         let ns = text as NSString
         let out = NSMutableAttributedString()
         let open = UInt16(("[" as UnicodeScalar).value)

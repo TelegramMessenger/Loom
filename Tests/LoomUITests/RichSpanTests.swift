@@ -157,6 +157,38 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual((t[1].textLayout as? TextBox)?.key.spans, .null)
         _ = window
     }
+
+    func testBoldRangesCountUTF16AndMergeAdjacentRuns() {
+        let result = LoomMarkdown.parse("📌 **Cafe\u{301}****🇫🇷** then **完了**.")
+        XCTAssertEqual(Array(result.string.utf8), Array("📌 Cafe\u{301}🇫🇷 then 完了.".utf8))
+        XCTAssertEqual(result.bold, [NSRange(location: 3, length: 9), NSRange(location: 18, length: 2)])
+        XCTAssertTrue(result.links.isEmpty)
+    }
+
+    func testBoldMarkersKeepUnpairedTextAndSkipEmptyRuns() {
+        let result = LoomMarkdown.parse("****one **two** and **three")
+        XCTAssertEqual(result.string, "one two and three")
+        XCTAssertEqual(result.bold, [NSRange(location: 4, length: 3)])
+        XCTAssertEqual(LoomMarkdown.parse("******").string, "")
+        XCTAssertEqual(LoomMarkdown.parse("**x**", bold: false).string, "**x**")
+    }
+
+    func testBoldAndLinkStartingWithACombiningMark() {
+        let result = LoomMarkdown.parse("[\u{301}](guide) **go**")
+        XCTAssertEqual(Array(result.string.utf8), Array("\u{301} go".utf8))
+        XCTAssertEqual(result.bold, [NSRange(location: 2, length: 2)])
+        XCTAssertEqual(result.links.map(\.range), [NSRange(location: 0, length: 1)])
+        XCTAssertEqual(result.links.map(\.target), ["guide"])
+    }
+
+    func testBoldAcrossLinkLabelsKeepsTheLinkRange() {
+        let result = LoomMarkdown.parse("**See [this](guide)** now")
+        XCTAssertEqual(result.string, "See this now")
+        XCTAssertEqual(result.bold, [NSRange(location: 0, length: 8)])
+        XCTAssertEqual(result.links.map(\.range), [NSRange(location: 4, length: 4)])
+        XCTAssertEqual(result.links.map(\.target), ["guide"])
+    }
+
     func testMarkdownAppliesInsideSpans() throws {
         let plain = TextSystem.spanText(.list([.record(["text": "Title\n", "size": 18]), .record(["text": "a **b** [c](u) d", "size": 13])]), markdown: "medium", boldInk: nil)
         XCTAssertEqual(plain.string, "Title\na b c d")
