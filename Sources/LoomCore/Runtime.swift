@@ -5891,11 +5891,13 @@ public final class LoomRuntime {
 
     private func reconcileLazy(_ e: Element, node: Node, items: [Value], changed: SlotSet) {
         var old: [Value: LazyRowQueue<CGFloat>] = [:]
+        var reusableCount = 0
         var oldFirst = Int.max, oldLast = -1
         let oldCount = e.rowCount
         for (i, r) in (e.lazyRows ?? []).enumerated() {
             if let row = r {
                 old[row.key, default: LazyRowQueue()].append(row, e.rowHeights[i])
+                reusableCount += 1
                 oldFirst = min(oldFirst, i)
                 oldLast = i
             }
@@ -5927,6 +5929,11 @@ public final class LoomRuntime {
                 children.append(row)
                 firstMatched = min(firstMatched, i)
                 lastMatched = i
+                if children.count == reusableCount, i + 1 < items.count,
+                   node.prop(.key) == nil || ListKeyExtractor.pure(node: node, exprs: exprs) != nil {
+                    inserted = true
+                    break
+                }
             }
             if inserted {
                 let lower = oldFirst == 0 ? 0 : firstMatched

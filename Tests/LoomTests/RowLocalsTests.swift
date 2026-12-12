@@ -36,6 +36,61 @@ final class RowLocalsTests: XCTestCase {
         }
     }
 
+    func testLazyMoveStopsAfterTheLastReusableRowIncludingDuplicateKeys() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        ScrollView { List { for item in items key item.id { Text(item.name) } } }
+        """)
+        func move(tailCount: Int) throws -> Int {
+            let items = [record(7, "A"), record(5, "B"), record(5, "C"), record(9, "D")]
+                + Array(repeating: record(5, "E"), count: tailCount)
+            let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+            let list = try XCTUnwrap(rt.lazyForEaches.first)
+            let rows = try (0..<4).map { try XCTUnwrap(rt.realize(list, row: $0)) }
+            _ = rt.flush()
+            rt.endInsertions()
+            rt.rowHeightHint = { _, _ in 44 }
+            let before = rt.stats.evaluations
+            XCTAssertTrue(rt.moveRow(list, from: 0, to: 2))
+            let evaluations = rt.stats.evaluations - before
+
+            XCTAssertEqual(list.insertedSpan, 0...3)
+            XCTAssertEqual(list.children.count, 4)
+            let updated = try XCTUnwrap(list.lazyRows)
+            for (index, previous) in [1, 2, 0, 3].enumerated() {
+                XCTAssertTrue(updated[index] === rows[previous])
+                XCTAssertEqual(updated[index]?.locals.last, .int(index))
+            }
+            XCTAssertNil(updated[4])
+            XCTAssertEqual(list.rowHeightList.last, 44)
+            XCTAssertEqual(rt.realize(list, row: 4)?.locals.dropLast().last, items[4])
+            return evaluations
+        }
+        let short = try move(tailCount: 1)
+        XCTAssertEqual(try move(tailCount: 1000), short)
+    }
+
+    func testLazyMoveStillEvaluatesKeysThatReadTheEnvironment() throws {
+        final class Environment: LoomEnvironment {
+            var calls: [String] = []
+            func localized(_ key: String) -> String {
+                calls.append(key)
+                return key
+            }
+        }
+        let doc = try LoomCompiler.compile("""
+        state items = ["a", "b", "c", "d"]
+        ScrollView { List { for item in items key l10n(item) { Text(item) } } }
+        """)
+        let environment = Environment()
+        let rt = LoomRuntime(document: doc, environment: environment)
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        _ = try XCTUnwrap(rt.realize(list, row: 0))
+        environment.calls.removeAll()
+        XCTAssertTrue(rt.moveRow(list, from: 0, to: 1))
+        XCTAssertEqual(environment.calls, ["b", "a", "c", "d"])
+    }
+
     func testLazyRowsKeepDuplicateOrderAcrossFullAndPartialChanges() throws {
         let doc = try LoomCompiler.compile("""
         state items = []
