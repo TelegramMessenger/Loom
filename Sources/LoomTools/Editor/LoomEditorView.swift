@@ -68,7 +68,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     public static var openAssistant: ((LoomEditorView) -> Void)?
     public static var openAssistantWithContext: ((LoomEditorView, AssistantDropTarget) -> Void)?
     public static var decodeExternalImage: ((URL, @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest)?
-    public private(set) var preview: LoomView?
+    public private(set) var preview: LoomView? {
+        didSet { caretElements = nil }
+    }
     public var source: String { codeView.string }
     public var title: String { config.title }
     public var onEvent: ((String, [Value]) -> Void)?
@@ -202,6 +204,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var stateEdits: [String: (UUID, DispatchWorkItem)] = [:]
     var sourceMap: [Int32: Range<Int>] = [:]
     var caretNodes: Set<Int32> = []
+    private weak var cacheableOutlineRuntime: LoomRuntime?
+    private var caretElements: (flush: Int, matches: [Element])?
     var hoverNode: Element?
     var lastError: NSRange?
     private var lastSlotValues: [Value] = []
@@ -1591,8 +1595,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let caret = codeView.selectedRange().location
         let (ln, col) = codeView.lineIndex.lineAndColumn(forOffset: caret)
         statusBarHost.set("cursorPos", .string("Ln \(ln), Col \(col)"))
-        caretNodes = nodes(at: caret)
-        refreshOutlines()
+        let selection = nodes(at: caret)
+        let sameNodes = selection == caretNodes
+        caretNodes = selection
+        refreshOutlines(reusingCaretElements: sameNodes)
         if codeView.popup.isVisible {
             let r = codeView.popup.range
             if caret < r.location || caret > NSMaxRange(r) + 1 { codeView.popup.hide() }
@@ -1855,6 +1861,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             compilation = compiled
             slots = doc.state
             sourceMap = compiled.sourceMap
+            let dynamicLayout = doc.nodes.contains { $0.kind == .fits || $0.kind == .list || $0.kind == .hlist }
+            cacheableOutlineRuntime = dynamicLayout ? nil : preview?.runtime
+            caretElements = nil
             renderMs = (CACurrentMediaTime() - r0) * 1000
             lastError = nil
             lastCompileFailed = false
@@ -2300,12 +2309,26 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         return Set(sourceMap.filter { $0.value == b }.map { $0.key })
     }
 
-    func refreshOutlines() {
+    private func elementsAtCaret(in preview: LoomView) -> [Element] {
+        let runtime = preview.runtime
+        let reusable = runtime === cacheableOutlineRuntime && !runtime.hasPendingChanges
+        let flush = runtime.stats.flushes
+        if reusable, let cached = caretElements, cached.flush == flush {
+            return cached.matches
+        }
+        let matches = preview.elements { self.caretNodes.contains($0.node) }
+        caretElements = reusable ? (flush, matches) : nil
+        return matches
+    }
+
+    func refreshOutlines(reusingCaretElements: Bool = false) {
+        if !reusingCaretElements { caretElements = nil }
         guard let preview = preview else { return }
         let accent = EditorDesign.accent(dark: isDark)
         var groups: [(elements: [Element], border: CGColor, fill: CGColor?)] = []
         if !caretNodes.isEmpty && (inspecting || hoverNode != nil || codeView.selectedRange().location > 0) {
-            groups.append((preview.elements { self.caretNodes.contains($0.node) }, accent.withAlphaComponent(0.9).cgColor, accent.withAlphaComponent(0.08).cgColor))
+            let elements = elementsAtCaret(in: preview)
+            groups.append((elements, accent.withAlphaComponent(0.9).cgColor, accent.withAlphaComponent(0.08).cgColor))
         }
         if boundsOverlay {
             let visible = preview.elements(where: { $0.rendered && !$0.kind.isTransparent }, limit: 1500)
