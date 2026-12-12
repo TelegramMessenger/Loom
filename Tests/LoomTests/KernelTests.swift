@@ -92,6 +92,53 @@ final class KernelTests: XCTestCase {
         try compare(speculate: false)
     }
 
+    func testRepeatedContainsPreservesEqualityAndWorkLimit() throws {
+        let predicate = Expr(code: [.slot(1), .local(0), .call(.contains, 2)])
+        let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])
+        let program = [predicate, filter]
+        let kernel = try XCTUnwrap(Kernel.build(1, program, speculate: false))
+        let samples: [Value] = [.int(3), .double(3), .double(-0.0), .string("3"), .bool(true), .string("e\u{301}"),
+                                .double(0.5), .double(Double(Int.max)), .int(Int.max), .list([.int(3)])]
+        let rows = Array(repeating: samples, count: 5).flatMap { $0 }
+        let padding = [Value](repeating: .int(42), count: 32)
+        for keys in [padding + [.double(3), .int(0), .string("é"), .int(Int.max)],
+                     padding + [.int(3), .double(0.5), .string("3")],
+                     padding + [.list([.int(3)]), .bool(true)]] {
+            let slots: [Value] = [.list(rows), .list(keys)]
+            let expected = Value.list(rows.filter { row in keys.contains { VM.equal($0, row) } })
+            var work = 0
+            XCTAssertEqual(VM.eval(filter, slots: slots, locals: [], env: nil, program: program, work: &work), expected)
+            var steps = 0
+            XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
+        }
+
+        let large: [Value] = [.list([Value](repeating: .int(42), count: 4_000)),
+                              .list([Value](repeating: .int(42), count: 512))]
+        var work = 0
+        XCTAssertEqual(VM.eval(filter, slots: large, locals: [], env: nil, program: program, work: &work), .null)
+        XCTAssertGreaterThan(work, VM.stepLimit)
+        var steps = 0
+        XCTAssertNil(kernel.run(large, .empty, nil, program, &steps))
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testContainsHandlesChangingKeysWithinFilter() throws {
+        let predicate = Expr(code: [.local(0), .push(.int(7)), .call(.contains, 2)])
+        let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])
+        let program = [predicate, filter]
+        let kernel = try XCTUnwrap(Kernel.build(1, program, speculate: false))
+        let keys = [Value](repeating: .int(4), count: 31)
+        let hit = Value.list(keys + [.double(7)])
+        let miss = Value.list(keys + [.int(8)])
+        let rows = [Value](repeating: hit, count: 32) + [miss, hit, miss]
+        let slots: [Value] = [.list(rows)]
+        let expected = Value.list([Value](repeating: hit, count: 33))
+        var work = 0
+        XCTAssertEqual(VM.eval(filter, slots: slots, locals: [], env: nil, program: program, work: &work), expected)
+        var steps = 0
+        XCTAssertEqual(kernel.run(slots, .empty, nil, program, &steps), expected)
+    }
+
     func testKernelStepLimitFallsBack() throws {
         let doc = try LoomCompiler.compile("""
         state out = 0

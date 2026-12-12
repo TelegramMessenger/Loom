@@ -172,6 +172,7 @@ struct KRegs {
 }
 
 struct KFrame {
+    var membership = ListMembership.first
     var args: ContiguousArray<Value>
     var slots: [Value]
     var target: [Value]
@@ -980,7 +981,11 @@ final class Kernel {
             let args = ValueBuffer(f.args)
             st += VM.cost(fn, args)
             if st > VM.stepLimit { return false }
-            v[d] = VM.call(fn, args, f.env)
+            if fn == .contains, let result = f.membership.lookup(args, site: start) {
+                v[d] = result
+            } else {
+                v[d] = VM.call(fn, args, f.env)
+            }
         case .hostV:
             let n = Int(i.b)
             let start = Int(i.a)
