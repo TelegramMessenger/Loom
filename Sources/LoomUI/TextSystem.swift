@@ -1168,6 +1168,7 @@ public final class TextSystem: TextMeasurer {
     private let lock = NSLock()
     private var warmedCount = 0
     private var fonts: [FontSpec: (NSFont, [NSAttributedString.Key: Any], CGFloat, CGFloat)] = [:]
+    private var plainEllipsis: (font: NSFont, line: CTLine)?
     private var cacheCount = 0
     var cacheLimit = 4000
     private var cacheUnits = 0
@@ -1260,25 +1261,37 @@ public final class TextSystem: TextMeasurer {
         CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
     }
 
+    private func truncationToken(font: NSFont, attributes: [NSAttributedString.Key: Any]) -> CTLine {
+        let plain = attributes.count == 2 && attributes[NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)] != nil
+        if plain {
+            lock.lock()
+            let cached = plainEllipsis
+            lock.unlock()
+            if let cached, cached.font === font { return cached.line }
+        }
+        var token = attributes
+        token[TextBox.truncationTokenKey] = true
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: token))
+        if plain {
+            lock.lock()
+            plainEllipsis = (font, line)
+            lock.unlock()
+        }
+        return line
+    }
+
     private static func lastAttributedLine(_ text: NSAttributedString, typesetter: CTTypesetter,
                                            font: NSFont, start: Int, maxWidth: CGFloat,
-                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool, source: CTLine?) {
+                                           truncation: CTLineTruncationType, contextToken: @autoclosure () -> CTLine? = nil) -> (line: CTLine, truncated: Bool, source: CTLine?) {
         let remaining = CFRange(location: start, length: text.length - start)
         let original = CTTypesetterCreateLineWithOffset(typesetter, remaining, 0)
         guard attributedLineWidth(original) >= maxWidth else { return (original, false, nil) }
 
-        let colorIndex = min(text.length - 1, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(maxWidth))) - 1)
-        var attributes: [NSAttributedString.Key: Any] = [.font: font]
-        let contextColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
-        if let color = text.attribute(.foregroundColor, at: colorIndex, effectiveRange: nil) {
-            attributes[.foregroundColor] = color
-        } else if useContextColor {
-            attributes[contextColor] = true
-        } else {
-            attributes[.foregroundColor] = NSColor.black
-        }
-        attributes[TextBox.truncationTokenKey] = true
-        let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        let token = contextToken() ?? {
+            let colorIndex = min(text.length - 1, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(maxWidth))) - 1)
+            let color = text.attribute(.foregroundColor, at: colorIndex, effectiveRange: nil) ?? NSColor.black
+            return CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [.font: font, .foregroundColor: color, TextBox.truncationTokenKey: true]))
+        }()
         return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true, original)
     }
 
@@ -1391,6 +1404,7 @@ public final class TextSystem: TextMeasurer {
         lock.lock()
         defer { lock.unlock() }
         fonts.removeAll()
+        plainEllipsis = nil
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
         cacheCount = 0
@@ -2077,7 +2091,7 @@ public final class TextSystem: TextMeasurer {
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
             let truncation: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
             let (line, truncated, truncationSource) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
-                                                                truncation: truncation, useContextColor: true)
+                                                                truncation: truncation, contextToken: truncationToken(font: base.0, attributes: attrs))
             let size = CGSize(width: ceil(TextSystem.attributedLineWidth(line)), height: base.2 + base.3)
             let x = TextSystem.attributedLineContainsRightToLeftRuns(line) ? CGFloat(CTLineGetPenOffsetForFlush(line, 1, Double(size.width))) : 0
             let baseline = CGPoint(x: x, y: base.2 - base.3 * 2)
@@ -2261,9 +2275,8 @@ public final class TextSystem: TextMeasurer {
                         tokenAttributes[.foregroundColor] = NSColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         tokenAttributes[TextBox.inkKey] = ink
                     }
-                    tokenAttributes[TextBox.truncationTokenKey] = true
                     truncationSource = rest
-                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
+                    let token = truncationToken(font: base.0, attributes: tokenAttributes)
                     line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? CTTypesetterCreateLine(typesetter, range)
                     truncated = true
                 } else {

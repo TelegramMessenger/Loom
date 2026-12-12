@@ -57,6 +57,35 @@ final class SharedTextBoxTests: XCTestCase {
         }
     }
 
+    func testTruncationTokenFollowsFontAndDecorationAcrossRepeatedLayouts() throws {
+        var theme = LoomTheme.light
+        theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 17)
+        let system = TextSystem(theme: theme)
+        system.sharedBoxes = nil
+        let regular = FontSpec(size: 13)
+        let bold = FontSpec(size: 21, weight: "bold")
+        let native = FontSpec(style: "nativeCaption")
+        for (font, limit, strike, underline) in [(regular, 2, false, false), (regular, 1, false, true), (bold, 1, false, false), (bold, 2, true, false), (native, 1, false, false), (regular, 1, false, false)] {
+            for truncation: UInt8 in [0, 1, 2] {
+                let key = TextKey(text: "This preview must be truncated even across two lines of type", font: font, lineLimit: limit, align: .start, strike: strike, underline: underline, truncation: truncation)
+                let box = try XCTUnwrap(system.layout(key, width: 122, generation: nil))
+                XCTAssertTrue(box.truncated)
+                let line = try XCTUnwrap(box.lines.last)
+                let runs = try XCTUnwrap(CTLineGetGlyphRuns(line) as? [CTRun])
+                let token = try XCTUnwrap(runs.first {
+                    (CTRunGetAttributes($0) as NSDictionary)[TextBox.truncationTokenKey.rawValue] != nil
+                })
+                let attrs = CTRunGetAttributes(token) as NSDictionary
+                let tokenFont = try XCTUnwrap(attrs[kCTFontAttributeName as String] as? NSFont)
+                XCTAssertEqual(tokenFont.fontName, theme.font(font).fontName)
+                XCTAssertEqual(tokenFont.pointSize, theme.font(font).pointSize)
+                XCTAssertEqual(attrs[TextBox.underlineKey.rawValue] != nil, underline)
+                XCTAssertEqual(attrs[NSAttributedString.Key.strikethroughStyle.rawValue] != nil, strike)
+                XCTAssertEqual(attrs[kCTForegroundColorFromContextAttributeName as String] as? Bool, true)
+            }
+        }
+    }
+
     func testASecondViewReusesTheShapedBoxesWithoutShaping() throws {
         let first = try view()
         let second = try view()
