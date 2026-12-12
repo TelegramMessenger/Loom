@@ -43,7 +43,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         while let byte, byte == 32 || byte == 10 || byte == 13 || byte == 9 { next() }
     }
 
-    private mutating func value(depth: Int) throws -> Value {
+    private mutating func value(depth: Int, preceding: [Value] = []) throws -> Value {
         guard nodes > 0 else { throw Failure.invalid }
         nodes -= 1
         skipWhitespace()
@@ -52,7 +52,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         case 34: return .string(try string())
         case 45, 48...57: return try number()
         case 91: return .list(try array(depth: depth))
-        case 123: return .record(try record(depth: depth))
+        case 123: return .record(try record(depth: depth, shape: Self.repeatedShape(in: preceding)))
         case 110: try literal("null"); return .null
         case 116: try literal("true"); return .bool(true)
         case 102: try literal("false"); return .bool(false)
@@ -70,7 +70,8 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         skipWhitespace()
         var values: [Value] = []
         while !take(93) {
-            values.append(try value(depth: depth - 1))
+            let element = try value(depth: depth - 1, preceding: values)
+            values.append(element)
             skipWhitespace()
             if take(93) { break }
             try expect(44)
@@ -79,21 +80,56 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         return values
     }
 
-    private mutating func record(depth: Int) throws -> LoomRecord {
+    private static func repeatedShape(in values: [Value]) -> LoomShape? {
+        guard values.count >= 2,
+              case let .record(last) = values[values.count - 1],
+              case let .record(previous) = values[values.count - 2],
+              last.shape === previous.shape, last.shape.count <= UInt64.bitWidth else { return nil }
+        return last.shape
+    }
+
+    private mutating func record(depth: Int, shape: LoomShape?) throws -> LoomRecord {
         guard depth > 0 else { throw Failure.invalid }
         next()
         skipWhitespace()
         var fields: [String: Value] = [:]
+        var ordered: [Value] = []
+        var seen: UInt64 = 0
+        func copyFields(from shape: LoomShape) {
+            fields.reserveCapacity(seen.nonzeroBitCount)
+            for i in shape.keys.indices where seen & (UInt64(1) << i) != 0 {
+                fields[shape.keys[i]] = ordered[i]
+            }
+        }
         while !take(125) {
             let key = try string()
             skipWhitespace()
             try expect(58)
             let value = try value(depth: depth - 1)
-            if fields[key] == nil { fields[key] = value } else if uniqueKeys { throw Failure.invalid }
+            if fields.isEmpty, let shape, let index = shape.index(of: key),
+               shape.keys[index].utf8.elementsEqual(key.utf8) {
+                let bit = UInt64(1) << index
+                if seen & bit == 0 {
+                    if ordered.isEmpty { ordered = Array(repeating: .null, count: shape.count) }
+                    ordered[index] = value
+                    seen |= bit
+                } else if uniqueKeys {
+                    throw Failure.invalid
+                }
+            } else {
+                if fields.isEmpty, let shape, seen != 0 { copyFields(from: shape) }
+                if fields[key] == nil { fields[key] = value } else if uniqueKeys { throw Failure.invalid }
+            }
             skipWhitespace()
             if take(125) { break }
             try expect(44)
             skipWhitespace()
+        }
+        if fields.isEmpty, let shape, seen != 0 {
+            if seen.nonzeroBitCount == shape.count {
+                return LoomRecord(shape: LoomShape.of(sorted: shape.keys), values: ordered)
+            }
+            copyFields(from: shape)
         }
         return LoomRecord(fields)
     }
