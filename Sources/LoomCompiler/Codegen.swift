@@ -222,6 +222,7 @@ final class Scope {
 struct Codegen {
     let file: FileAST
     private let pureDeclarationIndices: [String: Int]
+    var analyzedShaders: [Int: LoomShaderInfo] = [:]
     var nodes: [Node] = []
     var exprs: [Expr] = []
     var exprIndex: [Expr: Int32] = [:]

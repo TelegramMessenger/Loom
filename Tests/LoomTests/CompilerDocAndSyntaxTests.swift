@@ -108,6 +108,49 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         }
     }
 
+    func testRepeatedShaderCallsKeepTheirOwnDiagnosticsAndTrustChecks() throws {
+        let block = """
+        shader wash \"\"\"
+        LOOM_COLOR_EFFECT(wash) { return color * half(loom_arg(u, 0, 0.5)); }
+        \"\"\"
+        VStack {
+            Text("First").colorEffect("wash", 0.4)
+        """
+        for (call, expected) in [
+            (#"Text("Second").colorEffect("wash", "blue")"#, "got a colour"),
+            (#"Text("Second").colorEffect("wash", 0.3, 0.1)"#, "reads 1 argument but gets 2"),
+            (#"Text("Second").layerEffect("wash")"#, "needs a layer shader"),
+        ] {
+            XCTAssertThrowsError(try LoomCompiler.compile(block + "\n    " + call + "\n}")) { error in
+                XCTAssertEqual((error as? CompileError)?.line, 6)
+                XCTAssertTrue("\(error)".contains(expected), "\(error)")
+            }
+        }
+        let source = block + "\n    Text(\"Second\").colorEffect(\"wash\", 0.6)\n}"
+        let doc = try LoomCompiler.compile(source)
+        let shaders = LoomShaderCode.shaders(in: doc.meta)
+        XCTAssertEqual(shaders.map(\.line), [2])
+        XCTAssertEqual(shaders.map(\.argCount), [1])
+        for trust in [LoomTrust.user, .untrusted] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source, trust: trust)) { error in
+                XCTAssertTrue("\(error)".contains("custom Metal needs app trust"), "\(error)")
+            }
+        }
+    }
+
+    func testShaderDeclarationStillRequiresItsExactMetalSpellingAfterACall() {
+        let source = """
+        shader \u{212A} \"\"\"
+        LOOM_COLOR_EFFECT(K) { return color; }
+        \"\"\"
+        Text("Label").colorEffect("K")
+        """
+        XCTAssertThrowsError(try LoomCompiler.compile(source)) { error in
+            XCTAssertEqual((error as? CompileError)?.line, 2)
+            XCTAssertTrue("\(error)".contains("must define LOOM_COLOR_EFFECT"), "\(error)")
+        }
+    }
+
     func testGameCodegenAtlasSpanAndUnknownArgumentDiagnostics() throws {
         let validSource = """
         pixels heroArt(
