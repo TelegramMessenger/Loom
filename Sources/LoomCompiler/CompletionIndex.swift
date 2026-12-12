@@ -44,6 +44,27 @@ final class LoomCompletionIndex {
 
         private static func initials(of text: String) -> String {
             var out = ""
+            var afterLowercase = false
+            var atWordStart = true
+            for byte in text.utf8 {
+                guard (32...126).contains(byte) else { return characterInitials(of: text) }
+                if byte == UInt8(ascii: "_") || byte == UInt8(ascii: ".") || byte == UInt8(ascii: "-") {
+                    atWordStart = true
+                    afterLowercase = false
+                    continue
+                }
+                let uppercase = (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+                if atWordStart || (afterLowercase && uppercase) {
+                    out.unicodeScalars.append(Unicode.Scalar(uppercase ? byte + 32 : byte))
+                }
+                afterLowercase = (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+                atWordStart = false
+            }
+            return out
+        }
+
+        private static func characterInitials(of text: String) -> String {
+            var out = ""
             var prevLower = false
             var prevSep = true
             for ch in text {
