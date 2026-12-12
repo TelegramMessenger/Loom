@@ -159,6 +159,26 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertGreaterThan(report.phases[2].renderCauses["scroll viewport"] ?? 0, 0)
     }
 
+    func testProfileSkipsProtectedBindingsAndRespectsExplicitUpdates() throws {
+        let folder = try workspace()
+        let screen = try write("fields.loom", """
+        state rows = []
+        state codeText = ""
+        state page = 0
+        state enabled = true
+        VStack {
+            TextField("Code", text: $codeText).secure()
+            Text(str(page))
+        }
+        """, to: folder)
+        _ = try write("fields.mock.json", """
+        {"scenarios":{"manual":{"update":{"enabled":false}}}}
+        """, to: folder)
+        let tools = LoomDeveloperTools()
+        XCTAssertEqual(try tools.profile(screen).updateSlots, ["page"])
+        XCTAssertEqual(try tools.profile(screen, scenario: "manual").updateSlots, ["enabled"])
+    }
+
     func testHorizontalScrollWorksInFixturesAndProfiles() throws {
         let folder = try workspace()
         let screen = try write("strip.loom", """

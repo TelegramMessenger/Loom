@@ -80,8 +80,9 @@ extension LoomDeveloperTools {
         }
 
         var update = scenario.update
-        if update.isEmpty {
-            for slot in document.state where !document.secretSlots.contains(document.slot(named: slot.name) ?? -1) {
+        if update.isEmpty && !document.state.isEmpty {
+            let protectedSlots = document.secretSlots
+            for slot in document.state where !protectedSlots.contains(document.slot(named: slot.name) ?? -1) {
                 let value = scenario.state[slot.name] ?? slot.initial
                 switch value {
                 case let .bool(value): update[slot.name] = .bool(!value)
