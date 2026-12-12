@@ -88,4 +88,48 @@ final class CaptionGeometryTests: XCTestCase {
         XCTAssertFalse(box.isOutsideText(leading, line: 0, nativeParagraph: true))
         XCTAssertNotEqual(box.selectedRange(start: start, current: end, byWord: false), existingDrag)
     }
+
+    func testMultilineDragUsesHostOffsetsAndPreservesTraversalInEitherDirection() throws {
+        let text = NSAttributedString(string: "Alpha\nBravo\nGamma", attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(text, maxWidth: 200, alignment: .leading))
+        guard layout.lines.count == 3 else { return XCTFail("Expected three lines") }
+        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 3, align: .start, strike: false, underline: false)
+        let box = TextBox(key: key, width: layout.size.width, lines: layout.lines, origins: layout.origins, size: layout.size)
+        box.string = text.string as NSString
+        box.lineHeight = layout.lineHeight
+        let offsets: [CGFloat] = [16, 8, 24]
+        var visited: [Int] = []
+        let geometry = LoomHostTextDecoration.SelectionGeometry(paintX: { _, point in point.x }, dragX: { i in
+            visited.append(i)
+            return offsets[i]
+        }, constrainsLeadingEdge: { _ in false })
+        box.hostDecoration = LoomHostTextDecoration(bounds: CGRect(origin: .zero, size: layout.size), selectionGeometry: geometry) { _, _, glyphs in glyphs() }
+        func point(_ line: Int, _ index: Int) -> CGPoint {
+            let x = CTLineGetOffsetForStringIndex(layout.lines[line], index, nil)
+            return CGPoint(x: x + offsets[line], y: layout.origins[line].y - 5)
+        }
+        let start = point(0, 2)
+        let end = point(2, 15)
+        let expected = box.string.range(of: "pha\nBravo\nGam")
+        XCTAssertEqual(box.selectedRange(start: start, current: end, byWord: false), expected)
+        XCTAssertEqual(visited, [0, 1, 2])
+        visited.removeAll()
+        XCTAssertEqual(box.selectedRange(start: end, current: start, byWord: false), expected)
+        XCTAssertEqual(visited, [2, 1, 0])
+    }
+
+    func testOverlappingLinesPreferTheFirstHitBeforeTheClosestBaseline() throws {
+        let text = NSAttributedString(string: "A\nLong second line\nLast", attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(text, maxWidth: 200, alignment: .leading))
+        guard layout.lines.count == 3 else { return XCTFail("Expected three lines") }
+        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 3, align: .start, strike: false, underline: false)
+        let origins = [CGPoint(x: 0, y: 20), CGPoint(x: 0, y: 24), CGPoint(x: 0, y: 60)]
+        let box = TextBox(key: key, width: layout.size.width, lines: layout.lines, origins: origins, size: layout.size)
+        box.lineHeight = 16
+        XCTAssertEqual(box.findIndex(CGPoint(x: 2, y: 18)), 0)
+        XCTAssertEqual(box.findIndex(CGPoint(x: 24, y: 18)), 1)
+        XCTAssertEqual(box.findIndex(CGPoint(x: 2, y: 23)), 1)
+        XCTAssertEqual(box.findIndex(CGPoint(x: 240, y: 17)), 0)
+        XCTAssertEqual(box.findIndex(CGPoint(x: 240, y: 18)), 1)
+    }
 }
