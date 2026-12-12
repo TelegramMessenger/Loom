@@ -110,6 +110,22 @@ final class LoomRegexTests: XCTestCase {
         XCTAssertNil(LoomRegex.matches("x" + String(repeating: "a", count: 4096), pattern: "^ok"))
     }
 
+    func testLiteralSearchKeepsScalarBoundariesAndLaterCandidates() {
+        let prefix = String(repeating: "商品 📦 ", count: 40)
+        XCTAssertEqual(LoomRegex.matches(prefix, pattern: "#[0-9]+"), false)
+        XCTAssertEqual(LoomRegex.matches(prefix + "#tag #42", pattern: "#[0-9]+$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "aaab", pattern: "aab$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "e\u{301}", pattern: "e\u{301}$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "\r\n", pattern: "\\n$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "\u{0}", pattern: "\u{0}$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "a", pattern: "a^"), false)
+        XCTAssertEqual(LoomRegex.matches(prefix + "b", pattern: "a?b$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "b", pattern: "a|b$"), true)
+        XCTAssertEqual(LoomRegex.matches(prefix + "📦", pattern: "📦$"), true)
+        XCTAssertEqual(LoomRegex.matches("", pattern: "a"), false)
+        XCTAssertNil(LoomRegex.matches(String(repeating: "x", count: 4097), pattern: "#"))
+    }
+
     func testFilterMatchesWholeInputOnly() throws {
         let digits = try XCTUnwrap(LoomRegex.filter("[0-9]"))
         XCTAssertTrue(LoomRegex.matches("", program: digits))

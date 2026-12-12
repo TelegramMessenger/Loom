@@ -123,6 +123,12 @@ package enum LoomRegex {
     static func matches(_ input: String, program: Program) -> Bool {
         let start = program.start
         let instructions = program.instructions
+        let view = input.unicodeScalars
+        var index = view.startIndex
+        if case let .character(.scalar(value), _) = instructions[start], value < 128 {
+            guard let first = input.utf8.firstIndex(of: UInt8(value)) else { return false }
+            index = first
+        }
         let anchored: Bool
         if case .start = instructions[start] {
             anchored = true
@@ -134,17 +140,15 @@ package enum LoomRegex {
         var next: [Int] = []
         pending.reserveCapacity(min(instructions.count, 32))
         next.reserveCapacity(min(instructions.count, 32))
-        let view = input.unicodeScalars
-        var index = view.startIndex
         let endIndex = view.endIndex
-        var position = 0
+        var generation = 0
         pending.append(start)
         while true {
             let atEnd = index == endIndex
             let scalarValue: UInt32 = atEnd ? 0 : view[index].value
             while let pc = pending.popLast() {
-                guard visited[pc] != position else { continue }
-                visited[pc] = position
+                guard visited[pc] != generation else { continue }
+                visited[pc] = generation
                 switch instructions[pc] {
                 case .accept:
                     return true
@@ -152,7 +156,7 @@ package enum LoomRegex {
                     pending.append(first)
                     pending.append(second)
                 case let .start(continuation):
-                    if position == 0 { pending.append(continuation) }
+                    if index == view.startIndex { pending.append(continuation) }
                 case let .end(continuation):
                     if atEnd { pending.append(continuation) }
                 case let .save(_, continuation):
@@ -169,7 +173,7 @@ package enum LoomRegex {
             }
             swap(&pending, &next)
             view.formIndex(after: &index)
-            position += 1
+            generation += 1
         }
         return false
     }
