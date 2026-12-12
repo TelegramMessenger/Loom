@@ -3,12 +3,17 @@ import XCTest
 @testable import LoomCompiler
 
 final class BaselineMeasurer: TextMeasurer {
+    var baselineReads: [String: Int] = [:]
+
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
         let size = CGFloat(element.effectiveFont.size ?? 10)
         return CGSize(width: CGFloat(element.style.text.count) * size / 2, height: size * 1.25)
     }
     func imageSize(_ element: Element) -> CGSize { CGSize(width: 20, height: 20) }
-    func firstBaseline(_ element: Element) -> CGFloat? { CGFloat(element.effectiveFont.size ?? 10) }
+    func firstBaseline(_ element: Element) -> CGFloat? {
+        baselineReads[element.style.id, default: 0] += 1
+        return CGFloat(element.effectiveFont.size ?? 10)
+    }
 }
 
 final class BoxModelTests: XCTestCase {
@@ -130,6 +135,46 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(big.frame.minY + 24, small.frame.minY + 12)
         XCTAssertEqual(box.frame.maxY, big.frame.minY + 24)
         XCTAssertEqual(find(root, "row").layoutChildren.map { $0.frame.minY }.min(), 0)
+    }
+
+    func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
+        for unitSize in [12, 26] {
+            let measurer = BaselineMeasurer()
+            let root = try layout("""
+            HStack(spacing: 4, alignment: .firstBaseline) {
+                HStack(spacing: 2, alignment: .firstBaseline) {
+                    Text("USD").font(size: \(unitSize)).id("unit")
+                    Text("42").font(size: 24).id("price")
+                }.padding(top: 3).id("amount")
+                Text("per seat").font(size: 14).id("period")
+            }
+            """, CGSize(width: 320, height: 100), measurer: measurer)
+            let amount = find(root, "amount")
+            let baseline = find(root, "period").frame.minY + 14
+            XCTAssertEqual(amount.frame.minY + find(root, "unit").frame.minY + CGFloat(unitSize), baseline)
+            XCTAssertEqual(amount.frame.minY + find(root, "price").frame.minY + 24, baseline)
+            XCTAssertGreaterThan(measurer.baselineReads["price", default: 0], 0)
+            XCTAssertEqual(measurer.baselineReads["unit"], measurer.baselineReads["price"])
+        }
+    }
+
+    func testNestedBaselineKeepsTheHeightFallbackForMissingBaselines() throws {
+        let root = try layout("""
+        HStack(alignment: .firstBaseline) {
+            HStack(alignment: .firstBaseline) {
+                Rect().frame(width: 8, height: 8)
+                Text("42").font(size: 24)
+            }.id("amount")
+            HStack(alignment: .firstBaseline) {
+                Text("USD").font(size: 12)
+                Rect().frame(width: 8, height: 32).id("marker")
+            }.id("status")
+            Text("per seat").font(size: 14).id("period")
+        }
+        """, CGSize(width: 320, height: 100), measurer: BaselineMeasurer())
+        let baseline = find(root, "period").frame.minY + 14
+        XCTAssertEqual(find(root, "amount").frame.maxY, baseline)
+        XCTAssertEqual(find(root, "status").frame.minY + find(root, "marker").frame.maxY, baseline)
     }
 
     func testBaselineThroughAVStack() throws {
