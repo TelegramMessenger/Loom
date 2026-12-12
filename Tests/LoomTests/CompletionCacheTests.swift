@@ -1,7 +1,35 @@
 import XCTest
-import LoomCompiler
+@testable import LoomCompiler
 
 final class CompletionCacheTests: XCTestCase {
+    func testCompletionInitialsKeepWordBreaksAndWholeCharacters() {
+        let cases = [
+            ("", ""),
+            ("__Chat..Preview--Title_", "cpt"),
+            ("URLRequest.image2D_Light-mode", "uilm"),
+            ("userID9Next.File_name", "uifn"),
+            ("9Patch.+Badge", "9+"),
+            ("HTTPServer.fooBARBaz", "hfb"),
+            ("plain.E\u{301}cran-Язык", "pe\u{301}я"),
+            ("Chat.👩🏽‍💻-Title", "c👩🏽‍💻t"),
+            ("Row.\r\nNext", "r\r\n")
+        ]
+        for (name, expected) in cases {
+            let label = LoomCompletionIndex.SearchLabel(name)
+            XCTAssertEqual(Array(label.initials.utf8), Array(expected.utf8), name)
+        }
+    }
+
+    func testLocalizationInitialsKeepRankAndInsertionOrder() {
+        let names = ["a_scpt_tail", "Settings.ChatPreview.Title", "SCPTBranch", "SCPT", "Settings_chat-Preview.Title", "scpt_extra"]
+        let data = LoomCompletionData(localizationKeys: names)
+        let source = "l10n(\"scpt"
+        let completion = LoomCompletion.complete(source, cursor: source.utf16.count, data: data)
+        XCTAssertEqual(completion.range, NSRange(location: 6, length: 4))
+        XCTAssertEqual(completion.items.map(\.label), [names[3], names[5], names[2], names[1], names[4], names[0]])
+        XCTAssertTrue(completion.items.allSatisfy { $0.insert == $0.label && $0.doc?.name == $0.label })
+    }
+
     func testCompletionSymbolCacheUsesExactSourcePositionsAndRefreshesAfterEdits() throws {
         let session = LoomCompletionSession()
         let uncached = LoomCompletionData()
