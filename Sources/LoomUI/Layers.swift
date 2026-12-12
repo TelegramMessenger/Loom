@@ -871,10 +871,8 @@ final class TextLayer: LoomLayer {
         glyphs = nil
         if revealed { (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1 }
         revealed = false
-        removeDust()
+        clearSpoilerLayers()
         removeEmoji()
-        revealing?.removeFromSuperlayer()
-        revealing = nil
         displayedBox = nil
         (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         box = nil
@@ -891,7 +889,10 @@ final class TextLayer: LoomLayer {
         let newBox = e.textLayout as? TextBox
         let c = stateColor ?? theme.color(e.effectiveForeground, default: "text")
         if selection != nil, newBox?.string != box?.string { selection = nil }
-        if revealed, newBox?.string != box?.string || newBox?.spoilers != box?.spoilers { revealed = false }
+        if revealed, newBox?.string != box?.string || newBox?.spoilers != box?.spoilers {
+            revealed = false
+            clearSpoilerLayers()
+        }
         let style = e.style
         let transition = style.contentTransition
         if !transition.isEmpty, configured, newBox?.string != box?.string {
@@ -1218,6 +1219,7 @@ final class TextLayer: LoomLayer {
     }
 
     private func updateDust(_ box: TextBox) {
+        guard revealing == nil else { return }
         guard !revealed, !box.spoilers.isEmpty else {
             if !dust.isEmpty { removeDust() }
             return
@@ -1384,6 +1386,12 @@ final class TextLayer: LoomLayer {
         dust = []
     }
 
+    private func clearSpoilerLayers() {
+        revealing?.removeFromSuperlayer()
+        revealing = nil
+        removeDust()
+    }
+
     func revealForTextProjection() {
         guard let box, !box.spoilers.isEmpty else { return }
         revealed = true
@@ -1396,8 +1404,6 @@ final class TextLayer: LoomLayer {
         revealed = true
         (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1
         (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        let fading = dust
-        dust = []
         let overlay = CALayer()
         overlay.anchorPoint = .zero
         overlay.contentsGravity = .center
@@ -1407,14 +1413,12 @@ final class TextLayer: LoomLayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self, weak overlay] in
-            for d in fading { d.removeFromSuperlayer() }
             guard let self = self, let overlay = overlay, self.revealing === overlay else { return }
-            overlay.removeFromSuperlayer()
-            self.revealing = nil
+            self.clearSpoilerLayers()
             self.renderedKey = nil
             self.refresh()
         }
-        for d in fading {
+        for d in dust {
             let from = d.presentation()?.opacity ?? d.opacity
             d.opacity = 0
             SpoilerDust.fade(d, from: from, to: 0, duration: SpoilerDust.hideDuration, curve: .easeOut)

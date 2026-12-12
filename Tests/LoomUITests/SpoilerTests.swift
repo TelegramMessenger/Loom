@@ -69,6 +69,50 @@ final class SpoilerTests: XCTestCase {
         _ = window
     }
 
+    func testReplacingTextDuringRevealRetiresOnlyTheOldSpoiler() throws {
+        let doc = try LoomCompiler.compile("""
+        state message = "Code ||123456||"
+        VStack { Text(message).markdown(.rich).id("message") }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "message")?.renderObject as? TextLayer)
+        let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        layer.reveal()
+        let overlay = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil && $0.animation(forKey: "opacity") != nil })
+        layer.layoutContent()
+        XCTAssertTrue(overlay.superlayer === layer)
+        XCTAssertTrue(dust.superlayer === layer)
+        view.runtime.set("message", .string("Code ||654321||"))
+        view.updateNow()
+        XCTAssertTrue(view.element(id: "message")?.renderObject === layer)
+        XCTAssertFalse(layer.revealed)
+        XCTAssertNil(overlay.superlayer)
+        XCTAssertNil(dust.superlayer)
+        XCTAssertEqual(layer.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
+        layer.reveal()
+        XCTAssertTrue(layer.revealed)
+        XCTAssertEqual(layer.sublayers?.filter { $0.contents != nil && $0.animation(forKey: "opacity") != nil }.count, 1)
+    }
+
+    func testRecyclingDuringRevealDetachesTheFadingDustImmediately() throws {
+        let doc = try LoomCompiler.compile("""
+        state show = true
+        VStack { if show { Text("Code ||123456||").markdown(.rich).id("message") } }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "message")?.renderObject as? TextLayer)
+        let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        layer.reveal()
+        XCTAssertNotNil(dust.animation(forKey: "opacity"))
+        view.runtime.set("show", .bool(false))
+        view.updateNow()
+        XCTAssertNil(layer.superlayer)
+        XCTAssertNil(dust.superlayer)
+        XCTAssertTrue(layer.sublayers?.isEmpty ?? true)
+    }
+
     func testDisabledSpoilerTextPassesClicksToItsRow() throws {
         let (view, window) = try render("state taps = 0\nVStack { HStack { Text(\"Your code is ||123456||, keep it\").markdown(.rich).disabled(true) }.padding(10).onTap { taps = taps + 1 } }")
         let e = try XCTUnwrap(text(view))
