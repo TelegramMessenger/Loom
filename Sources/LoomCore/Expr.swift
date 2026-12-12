@@ -361,6 +361,7 @@ public struct Expr: Hashable {
         let callers = exprs.indices.filter { exprs[$0].calls }
         guard !callers.isEmpty else { return }
         let edges = callers.map { exprs[$0].callees().filter { $0.index < exprs.count } }
+        var readsLaterCaller = false
         var low = [Int: Int]()
         func lowest(_ i: Int) -> Int { low[i] ?? exprs[i].lowestLocal }
         for _ in 0...VM.callDepthLimit {
@@ -372,6 +373,7 @@ public struct Expr: Hashable {
                 var l = lowest(i)
                 var refinable = exprs[i].refinable
                 for (f, base) in edges[n] {
+                    if f > i && exprs[f].calls { readsLaterCaller = true }
                     deps.formUnion(exprs[f].deps)
                     whole.formUnion(exprs[f].wholeDeps)
                     for field in exprs[f].fieldDeps where !fields.contains(field) { fields.append(field) }
@@ -386,7 +388,7 @@ public struct Expr: Hashable {
                     changed = true
                 }
             }
-            if !changed { break }
+            if !changed || !readsLaterCaller { break }
         }
         for i in callers where lowest(i) != Int.max { exprs[i].usesLocals = true }
     }
