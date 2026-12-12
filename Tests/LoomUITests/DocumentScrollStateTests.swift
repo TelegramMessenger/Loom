@@ -113,6 +113,35 @@ final class DocumentScrollStateTests: XCTestCase {
         XCTAssertFalse(view.runtime.hasPendingChanges)
     }
 
+    func testGeometryRecordsKeepFrameFieldsAndChangeArguments() throws {
+        let view = try make("""
+        state size = nil
+        state seen = []
+        VStack(alignment: .leading) {
+            Rect().frame(width: 83, height: 27).geometry($size).onChange { seen.append(newValue) }
+        }.padding(leading: 13, top: 19).fillWidth().fillHeight()
+        """, width: 96, height: 46)
+        let expected = Value.record(["height": 27, "rootX": 13, "rootY": 19, "width": 83])
+        XCTAssertEqual(slot(view, "size"), expected)
+        view.updateNow()
+        XCTAssertEqual(slot(view, "seen"), .list([expected]))
+    }
+
+    func testHorizontalGeometryIncludesFractionalOffsetAndTrailingDistance() throws {
+        let view = try make("""
+        state strip = nil
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) { for i in range(5) { Rect().frame(width: 75, height: 36) } }
+        }.frame(width: 180, height: 36).geometry($strip).id("strip")
+        """, width: 180, height: 36)
+        let strip = try XCTUnwrap(view.element(id: "strip"))
+        view.scroll(strip, byX: 24.5)
+        XCTAssertEqual(slot(view, "strip"), .record([
+            "contentHeight": 36, "contentWidth": 375, "fromBottom": 0, "fromTrailing": .double(170.5),
+            "height": 36, "rootX": 0, "rootY": 0, "width": 180, "x": .double(24.5), "y": 0
+        ]))
+    }
+
     func testScrollGeometryReportsDistanceFromBottom() throws {
         let view = try make("""
         state g = ["fromBottom": 0]

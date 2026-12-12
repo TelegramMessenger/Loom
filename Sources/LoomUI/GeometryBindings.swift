@@ -9,6 +9,11 @@ extension LoomView {
         return v == v.rounded() && abs(v) < 1e15 ? .int(Int(v)) : .double(Double(v))
     }
 
+    private static let geometryKeys = ["height", "rootX", "rootY", "width"]
+    private static let scrollGeometryKeys = [
+        "contentHeight", "contentWidth", "fromBottom", "fromTrailing", "height", "rootX", "rootY", "width", "x", "y"
+    ]
+
     static func geometryValue(_ e: Element) -> Value {
         var origin = e.frame.origin
         var parent = e.layoutParent
@@ -17,17 +22,19 @@ extension LoomView {
             origin.y += x.frame.minY
             parent = x.layoutParent
         }
-        var r: [String: Value] = ["width": LoomView.number(e.frame.width), "height": LoomView.number(e.frame.height),
-                                  "rootX": LoomView.number(origin.x), "rootY": LoomView.number(origin.y)]
-        if e.kind.isScroll {
-            r["x"] = LoomView.number(e.scrollOffset.x)
-            r["y"] = LoomView.number(e.scrollOffset.y)
-            r["contentWidth"] = LoomView.number(e.contentSize.width)
-            r["contentHeight"] = LoomView.number(e.contentSize.height)
-            r["fromBottom"] = LoomView.number(max(0, e.maxScrollOffset - e.scrollOffset.y))
-            r["fromTrailing"] = LoomView.number(max(0, e.contentSize.width - e.frame.width - e.scrollOffset.x))
+        let height = number(e.frame.height)
+        let rootX = number(origin.x)
+        let rootY = number(origin.y)
+        let width = number(e.frame.width)
+        guard e.kind.isScroll else {
+            return .record(LoomRecord(shape: LoomShape.of(sorted: geometryKeys), values: [height, rootX, rootY, width]))
         }
-        return .record(LoomRecord(r))
+        return .record(LoomRecord(shape: LoomShape.of(sorted: scrollGeometryKeys), values: [
+            number(e.contentSize.height), number(e.contentSize.width),
+            number(max(0, e.maxScrollOffset - e.scrollOffset.y)),
+            number(max(0, e.contentSize.width - e.frame.width - e.scrollOffset.x)),
+            height, rootX, rootY, width, number(e.scrollOffset.x), number(e.scrollOffset.y)
+        ]))
     }
 
     static func offsetValue(_ e: Element) -> Value {
