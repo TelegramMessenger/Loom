@@ -228,4 +228,60 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertEqual(element(rt, "title")?.style.text, "z")
         XCTAssertEqual(element(rt, "both")?.style.text, "z/")
     }
+
+    func testTogglingRepeatedDetailsAddsAndDropsTheirDependencies() throws {
+        let doc = try LoomCompiler.compile("""
+        state expanded = false
+        state unit = "kg"
+        VStack {
+            for i in range(80) {
+                if expanded { Text(str(i) + unit) }
+            }
+        }
+        """)
+        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        _ = rt.flush()
+        let list = try XCTUnwrap(rt.root.children.first)
+        XCTAssertEqual(list.children.count, 80)
+        let collapsed = list.subtreeDeps
+        XCTAssertEqual(list.subtreeUsesLocals, list.usesLocals)
+        rt.set("expanded", .bool(true))
+        _ = rt.flush()
+        XCTAssertNotEqual(list.subtreeDeps, collapsed)
+        XCTAssertTrue(list.subtreeUsesLocals)
+        rt.set("unit", .string("g"))
+        _ = rt.flush()
+        let labels = list.children.compactMap { $0.children.first?.children.first?.style.text }
+        XCTAssertEqual(labels, (0..<80).map { "\($0)g" })
+        rt.set("expanded", .bool(false))
+        _ = rt.flush()
+        XCTAssertEqual(list.subtreeDeps, collapsed)
+        XCTAssertEqual(list.subtreeUsesLocals, list.usesLocals)
+    }
+
+    func testSwitchingRowTemplatesKeepsAStateReadUniqueToOneRow() throws {
+        let doc = try LoomCompiler.compile("""
+        state expanded = false
+        state unit = "kg"
+        state alternate = "lb"
+        VStack {
+            for i in range(80) {
+                if expanded { Text(unit) }
+            }
+            for i in range(80) {
+                if expanded {
+                    if i == 37 { Text(alternate).id("middle") } else { Text(unit) }
+                }
+            }
+        }
+        """)
+        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        _ = rt.flush()
+        rt.set("expanded", .bool(true))
+        _ = rt.flush()
+        XCTAssertEqual(element(rt, "middle")?.style.text, "lb")
+        rt.set("alternate", .string("oz"))
+        _ = rt.flush()
+        XCTAssertEqual(element(rt, "middle")?.style.text, "oz")
+    }
 }
