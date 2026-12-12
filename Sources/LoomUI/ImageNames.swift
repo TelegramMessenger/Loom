@@ -75,9 +75,10 @@ public enum LoomImageNames {
 
 extension ImageLayer {
     static func forget(_ names: Set<String>) {
-        cache.remove { key in
-            guard let bar = key.firstIndex(of: "|") else { return names.contains(key) }
-            return names.contains(String(key[..<bar]))
+        if names.count == 1, let name = names.first {
+            cache.remove { $0.name == name }
+        } else {
+            cache.remove { names.contains($0.name) }
         }
         for name in names { themedNames[name] = nil }
     }

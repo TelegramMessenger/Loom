@@ -666,8 +666,8 @@ final class Renderer {
         if let f = l as? FlatLayer { f.clearOverlays() }
         if let i = l as? ImageLayer {
             i.sublayers?.first(where: { $0.name == ImageLayer.placeholderName })?.removeFromSuperlayer()
-            if i.isSourceBacked, let c = i.contents {
-                ImageLayer.handoff[i.key] = c
+            if i.isSourceBacked, let c = i.contents, let key = i.sourceHandoffKey {
+                ImageLayer.handoff[key] = c
                 if let identity = i.identityHandoffKey { ImageLayer.handoff[identity] = c }
             }
             i.reset()

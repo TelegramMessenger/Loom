@@ -23,6 +23,23 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(cache.bytes, 0)
     }
 
+    func testSelectiveRemovalKeepsInsertionOrderAfterEvictionAndReinsertion() {
+        let cache = LoomImageCache<Int>(byteLimit: 1 << 20, countLimit: 4)
+        let tile = image(8, 8)
+        for i in 0...5 { cache.set(i, tile) }
+        cache.remove { $0 == 3 || $0 == 5 }
+        XCTAssertEqual(cache.bytes, tile.bytesPerRow * tile.height * 2)
+        cache.set(3, tile)
+        cache.set(6, tile)
+        cache.set(7, tile)
+        XCTAssertEqual(cache.keys.sorted(), [3, 4, 6, 7])
+        cache.remove { _ in true }
+        XCTAssertEqual(cache.bytes, 0)
+        XCTAssertEqual(cache.count, 0)
+        cache.set(3, tile)
+        XCTAssertTrue(cache.get(3) != nil)
+    }
+
     func testOwnerMustMatch() {
         let cache = LoomImageCache<String>(byteLimit: 1 << 20, countLimit: 10)
         let a = NSObject(), b = NSObject()
@@ -72,7 +89,7 @@ final class CacheTests: XCTestCase {
     }
 
     func testPurgeEmptiesSharedCaches() {
-        ImageLayer.cache.set("x", image(8, 8))
+        ImageLayer.cache.set(.init(name: "x", variant: ""), image(8, 8))
         LoomCaches.purge()
         XCTAssertEqual(LoomCaches.imageBytes, 0)
         XCTAssertEqual(LoomCaches.textBytes, 0)

@@ -90,14 +90,48 @@ final class ImageNamesTests: XCTestCase {
         XCTAssertFalse((a.contents as AnyObject?) === arrived)
     }
 
+    func testInvalidatingNamesWithSeparatorsRefreshesOnlyThoseImagesAtEverySize() throws {
+        let prefix = "photo.\(UUID().uuidString)"
+        let name = prefix + "|large"
+        let other = prefix + "|thumb"
+        let first = image(0.2)
+        let replacement = image(0.6)
+        for key in [prefix, name, other] {
+            watch(key)
+            published[key] = first
+        }
+        let view = try makeView("""
+        VStack {
+            Image("\(prefix)").frame(width: 40, height: 40).id("prefix")
+            Image("\(name)").frame(width: 40, height: 40).id("a")
+            Image("\(name)").frame(width: 20, height: 20).id("b")
+            Image("\(other)").frame(width: 40, height: 40).id("other")
+        }
+        """)
+        let a = try imageLayer(view, "a")
+        let b = try imageLayer(view, "b")
+        let sibling = try imageLayer(view, "other")
+        XCTAssertTrue(a.contents as AnyObject? === first)
+        XCTAssertTrue(b.contents as AnyObject? === first)
+        published[name] = replacement
+        published[other] = replacement
+        LoomImageNames.invalidate([name])
+        XCTAssertTrue(a.contents as AnyObject? === replacement)
+        XCTAssertTrue(b.contents as AnyObject? === replacement)
+        XCTAssertTrue(sibling.contents as AnyObject? === first)
+        LoomImageNames.invalidate([name, other])
+        XCTAssertTrue(sibling.contents as AnyObject? === replacement)
+        XCTAssertTrue(try imageLayer(view, "prefix").contents as AnyObject? === first)
+    }
+
     func testForgetDropsTheRegistryCacheForTheName() throws {
         let name = "dyn.\(UUID().uuidString).cached"
         watch(name)
         published[name] = image(0.4)
         _ = try makeView("VStack { Image(\"\(name)\").frame(width: 40, height: 40) }")
-        XCTAssertTrue(ImageLayer.cache.keys.contains { $0.hasPrefix(name + "|") })
+        XCTAssertTrue(ImageLayer.cache.keys.contains { $0.name == name })
         LoomImageNames.forget([name])
-        XCTAssertFalse(ImageLayer.cache.keys.contains { $0.hasPrefix(name + "|") })
+        XCTAssertFalse(ImageLayer.cache.keys.contains { $0.name == name })
     }
 
     func testWatchCountsAndUnwatchDropsTheLayers() throws {

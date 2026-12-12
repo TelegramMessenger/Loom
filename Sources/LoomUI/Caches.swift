@@ -73,16 +73,17 @@ final class LoomImageCache<Key: Hashable> {
     }
 
     func remove(where match: (Key) -> Bool) {
-        var removed = false
-        for key in entries.keys where match(key) {
-            if let e = entries.removeValue(forKey: key) {
-                bytes -= e.bytes
-                removed = true
+        var destination = head
+        for i in head..<order.count {
+            let key = order[i]
+            if match(key) {
+                if let entry = entries.removeValue(forKey: key) { bytes -= entry.bytes }
+            } else {
+                if i != destination { order[destination] = key }
+                destination += 1
             }
         }
-        guard removed else { return }
-        order = order[head...].filter { entries[$0] != nil }
-        head = 0
+        if destination < order.count { order.removeLast(order.count - destination) }
     }
 
     func removeAll() {
