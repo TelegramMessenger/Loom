@@ -38,6 +38,13 @@ public enum LoomJSON {
             case let .int(number): size += decimalSize(number)
             case let .bool(flag): size += flag ? 4 : 5
             case .null: size += 4
+            case let .string(text):
+                let bytes = text.utf8
+                guard bytes.count <= byteLimit - size - 2 else { return byteLimit + 1 }
+                guard bytes.allSatisfy({ byte in
+                    (32...126).contains(byte) && byte != UInt8(ascii: "\"") && byte != UInt8(ascii: "/") && byte != UInt8(ascii: "\\")
+                }) else { return nil }
+                size += bytes.count + 2
             default: return nil
             }
         }
@@ -66,6 +73,10 @@ public enum LoomJSON {
             case let .int(number): result.append(String(number))
             case let .bool(flag): result.append(flag ? "true" : "false")
             case .null: result.append("null")
+            case let .string(text):
+                result.append("\"")
+                result.append(text)
+                result.append("\"")
             default: return nil
             }
         }
@@ -87,6 +98,17 @@ public enum LoomJSON {
             return remaining >= 0 ? value : nil
         case let .list(items):
             guard items.count <= nodes else { return nil }
+            if depth == depthLimit, items.count >= 32, items.allSatisfy({ $0.asString != nil }) {
+                var strings: [String] = []
+                strings.reserveCapacity(items.count)
+                for case let .string(text) in items {
+                    remaining -= text.utf8.count + 1
+                    guard remaining >= 0 else { return nil }
+                    strings.append(text)
+                }
+                nodes -= items.count
+                return strings
+            }
             var result: [Any] = []
             for item in items {
                 guard let entry = object(item, depth: depth - 1, nodes: &nodes, remaining: &remaining) else { return nil }

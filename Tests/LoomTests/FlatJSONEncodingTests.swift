@@ -47,6 +47,40 @@ final class FlatJSONEncodingTests: XCTestCase {
         XCTAssertEqual(try export(maximumBytes), .null)
     }
 
+    func testPlainStringsAndEscapedFallbackMatchFoundation() throws {
+        let printable = String((UInt8(32)...126).filter { ![34, 47, 92].contains($0) }.map { Character(UnicodeScalar($0)) })
+        let labels = Array(repeating: "row-42", count: 28) + [printable, ""]
+        let prefix = labels.map(Value.string) + [.int(-1), .bool(true), .null]
+        let reference = labels.map { $0 as Any } + [-1, true, NSNull()]
+        let controls = String((UInt8(0)...31).map { Character(UnicodeScalar($0)) })
+        for suffix in ["plain", controls, "\\", "/", "\"", "é", "e\u{301}", "👩🏽‍💻"] {
+            let items = prefix + [.string(suffix)]
+            let bytes = Data(try XCTUnwrap(try export(items)?.asString).utf8)
+            XCTAssertEqual(bytes, try foundationBytes(reference + [suffix]))
+            XCTAssertEqual(LoomJSON.decodeUTF8(bytes, maxBytes: 65_536, maxNodes: 8_192), .list(items))
+        }
+    }
+
+    func testFlatStringsCountQuotesAndSeparatorsAtTheByteLimit() throws {
+        let empty = Array(repeating: Value.string(""), count: 31)
+        let text = String(repeating: "x", count: 65_536 - 97)
+        XCTAssertEqual(try export(empty + [.string(text)])?.asString?.utf8.count, 65_536)
+        XCTAssertEqual(try export(empty + [.string(text + "x")]), .null)
+        XCTAssertEqual(try export(empty + [.string(String(text.dropLast()) + "/")]), .null)
+    }
+
+    func testStringColumnsKeepAllEntriesAndCountTheRootNode() throws {
+        let paths = Array(repeating: "a/b", count: 8_191)
+        let items = paths.map(Value.string)
+        let bytes = Data(try XCTUnwrap(try export(items)?.asString).utf8)
+        XCTAssertEqual(bytes, try foundationBytes(paths))
+        XCTAssertEqual(try export(items + [.string("")]), .null)
+        let prefix = Array(paths.prefix(32))
+        let mixed = prefix.map(Value.string) + [.int(3), .list([.bool(false)])]
+        let actual = Data(try XCTUnwrap(try export(mixed)?.asString).utf8)
+        XCTAssertEqual(actual, try foundationBytes(prefix.map { $0 as Any } + [3, [false]]))
+    }
+
     func testMixedArraysKeepFloatingPointRecordAndUnicodeEncoding() throws {
         let prefix: [Value] = (0..<64).map(Value.int)
         let mixed = prefix + [.double(1.25), .record(["z": "é", "a": "e\u{301}"]), .list([.bool(false)])]
