@@ -102,6 +102,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var fogColor: UInt32? = nil
         var shadows = true
         var paused = false
+        var idleFps: Double = 0
         var gravity = F3(0, -9.81, 0)
         var fields: [LoomPhysicsField] = []
         var fieldSpec = Value.null
@@ -589,6 +590,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if let seed = r["seed"]?.asDouble, seed.isFinite { c.seed = UInt64(max(1, min(abs(seed), 9_007_199_254_740_991))) }
             c.shadows = r["shadows"]?.isTruthy ?? true
             c.paused = r["paused"]?.isTruthy ?? false
+            if let fps = r["idleFps"]?.asDouble, fps.isFinite, fps > 0 { c.idleFps = min(fps, LoomScenePlugin.ambientFps).rounded() } else { c.idleFps = 0 }
             c.ascii = Ascii3DConfig(r["ascii"])
             c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
             c.tiltShift = TiltShift3D(r["tiltShift"])
@@ -675,9 +677,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
     private var lastTickAt: CFTimeInterval = 0
 
     var wantsFullRate: Bool {
-        CACurrentMediaTime() - lastInteraction < Self.ambientAfter || pressing || !keysDown.isEmpty || !followSettled
-            || physicsAwake || game.fixedTicking || ticking || panelAnimating || scene.hasTerrainWork || renderer?.resourcesPending == true
-            || !(physics?.navAgents.isEmpty ?? true) || (view?.pointerGestureActive ?? false)
+        let input = CACurrentMediaTime() - lastInteraction < Self.ambientAfter || pressing || !keysDown.isEmpty || (view?.pointerGestureActive ?? false)
+            || scene.hasTerrainWork || renderer?.resourcesPending == true
+        if config.idleFps > 0 { return input }
+        return input || !followSettled || physicsAwake || game.fixedTicking || ticking || panelAnimating || !(physics?.navAgents.isEmpty ?? true)
+    }
+
+    var targetFps: Double {
+        wantsFullRate ? 0 : (config.idleFps > 0 ? config.idleFps : Self.ambientFps)
     }
 
     func noteInteraction() {
@@ -687,7 +694,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     func resubscribe() {
         guard let view, let previous = stopFrames else { return }
-        clockFps = wantsFullRate ? 0 : Self.ambientFps
+        clockFps = targetFps
         stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
         previous()
     }
@@ -713,7 +720,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         if wantsClock {
             if stopFrames == nil {
                 stats.running = true
-                clockFps = wantsFullRate ? 0 : Self.ambientFps
+                clockFps = targetFps
                 stopFrames = view.loomFrames(maxFps: clockFps) { [weak self] dt in self?.tick(dt) }
             }
         } else {
@@ -778,7 +785,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         onFrame?(stats)
         if !wantsClock {
             stop()
-        } else if (wantsFullRate ? 0 : Self.ambientFps) != clockFps {
+        } else if targetFps != clockFps {
             resubscribe()
         }
     }

@@ -74,6 +74,7 @@ extension LoomDocCatalog {
         "Scene3D": [
             "timeScale": ("number", "Game time multiplier 0…8 for physics and on fixedTick."),
             "tickHz": ("number", "Rate of on fixedTick(dt) on game time. Default 60."),
+            "idleFps": ("number", "Frame rate 1…60 of a quiet scene: while it is set, on tick, on fixedTick, physics, panels and the camera no longer hold the display's full rate, and only input brings it back for 1.5 s. 0 or nil keeps the default cadence. Set it while the document knows nothing is happening."),
             "layers": ("[string]", "Collision layer names in bit order for .body3d(layer:, collidesWith:)."),
         ],
         "body": [

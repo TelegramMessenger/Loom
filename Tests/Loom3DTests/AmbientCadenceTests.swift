@@ -44,4 +44,32 @@ final class AmbientCadenceTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(plugin.wantsFullRate, "a camera the document moves renders at the full rate")
     }
+
+    func testIdleFpsLetsATickingSceneSlowDownUntilInput() throws {
+        let doc = try LoomCompiler.compile("""
+        state quiet = true
+        state t = 0.0
+        on tick(dt) { t += dt }
+        Scene3D(camera: .perspective(fov: 40, position: [0, 4, 8], target: [0, 0, 0]), background: "#000", idleFps: quiet ? 30 : 0) {
+            Light(.directional, intensity: 1, direction: [0, -1, -0.5])
+            Mesh(.box).position([0, t * 0, 0])
+        }.frame(width: 200, height: 150)
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 150), trust: .app)
+        view.startSources()
+        view.updateNow()
+        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        plugin.lastInteraction = 0
+        XCTAssertEqual(plugin.config.idleFps, 30)
+        XCTAssertFalse(plugin.wantsFullRate, "a quiet ticking scene leaves the full rate")
+        XCTAssertEqual(plugin.targetFps, 30)
+        plugin.noteInteraction()
+        XCTAssertTrue(plugin.wantsFullRate, "input brings back the full rate")
+        XCTAssertEqual(plugin.targetFps, 0)
+        plugin.lastInteraction = 0
+        view.runtime.set("quiet", .bool(false))
+        view.updateNow()
+        XCTAssertEqual(plugin.config.idleFps, 0)
+        XCTAssertEqual(plugin.targetFps, 0, "without idleFps on tick keeps the full rate")
+    }
 }
