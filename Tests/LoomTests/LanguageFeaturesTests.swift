@@ -739,4 +739,29 @@ final class LanguageFeaturesTests: XCTestCase {
         let document = try LoomCompiler.compile(source, modules: resolver)
         XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
     }
+
+    func testImportedFunctionKeepsGenericKeysAndValuesDistinctFromQualifiedTypes() throws {
+        let helpers = """
+        import schema from "./schema.loom"
+        type Key { id: int }
+        type Item { label: string }
+        func pick<Key, Item>(key: Key, fallback: Item, groups: [Key: [Item]?], row: schema.Item) -> Item {
+            let entries: [Key: [Item]?] = groups
+            return row.active ? entries[key][0] : fallback
+        }
+        """
+        let resolver: LoomModuleResolver = { path, _ in
+            LoomModuleSource(id: path, text: path == "./helpers.loom" ? helpers : "type Item { active: bool }")
+        }
+        let source = #"""
+        import helpers from "./helpers.loom"
+        Text(helpers.pick("active", "Empty", ["active": ["Shown"]], ["active": true]))
+        """#
+        let document = try LoomCompiler.compile(source, modules: resolver)
+        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Shown")
+        let invalid = source.replacingOccurrences(of: #"["active": true]"#, with: #"["label": "Wrong"]"#)
+        XCTAssertThrowsError(try LoomCompiler.compile(invalid, modules: resolver)) { error in
+            XCTAssertTrue(String(describing: error).contains("unknown field label"))
+        }
+    }
 }
