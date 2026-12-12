@@ -7,6 +7,7 @@ import XCTest
 final class ImageIdentityHandoffTests: XCTestCase {
     private final class Source: LoomImageSource {
         var synchronous: Set<String> = []
+        var cancellable = true
         var held: [String: (CGImage?, Bool) -> Void] = [:]
 
         func handles(_ name: String) -> Bool { name.hasPrefix("item:") }
@@ -19,7 +20,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
                 return nil
             }
             held[name] = update
-            return LoomImageRequest {}
+            return cancellable ? LoomImageRequest {} : nil
         }
     }
 
@@ -84,5 +85,68 @@ final class ImageIdentityHandoffTests: XCTestCase {
         XCTAssertNil(after.contents)
         try XCTUnwrap(images.held["item:2@a"])(FakeImageSource.image("item:2@a"), false)
         XCTAssertTrue(after.contents as! CGImage === FakeImageSource.image("item:2@a"))
+    }
+
+    func testAnAvatarFadeStopsWhenTheLayerChangesPeer() throws {
+        let images = Source()
+        let view = try view(images)
+        let layer = try XCTUnwrap(imageLayer(view))
+        let deliver = try XCTUnwrap(images.held["item:1@a"])
+        deliver(FakeImageSource.image("preview"), false)
+        deliver(FakeImageSource.image("item:1@a"), true)
+        XCTAssertNotNil(layer.animation(forKey: "contents"))
+        view.runtime.set("name", .string("item:1@b"))
+        view.updateNow()
+        XCTAssertNotNil(layer.animation(forKey: "contents"))
+        view.runtime.set("name", .string("item:2@a"))
+        view.updateNow()
+        XCTAssertTrue(imageLayer(view) === layer)
+        XCTAssertNil(layer.contents)
+        XCTAssertNil(layer.animation(forKey: "contents"))
+        try XCTUnwrap(images.held["item:2@a"])(FakeImageSource.image("item:2@a"), false)
+        XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("item:2@a"))
+    }
+
+    func testClearingAnAvatarStopsItsFadeAndAllowsTheSameNameToReload() throws {
+        let images = Source()
+        let view = try view(images)
+        let layer = try XCTUnwrap(imageLayer(view))
+        let deliver = try XCTUnwrap(images.held.removeValue(forKey: "item:1@a"))
+        deliver(FakeImageSource.image("item:1@a"), true)
+        XCTAssertNotNil(layer.animation(forKey: "contents"))
+        view.runtime.set("name", .string(""))
+        view.updateNow()
+        XCTAssertNil(layer.contents)
+        XCTAssertNil(layer.animation(forKey: "contents"))
+        view.runtime.set("name", .string("item:1@a"))
+        view.updateNow()
+        deliver(FakeImageSource.image("preview"), false)
+        XCTAssertNil(layer.contents)
+        try XCTUnwrap(images.held["item:1@a"])(FakeImageSource.image("item:1@a"), false)
+        XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("item:1@a"))
+    }
+
+    func testQueuedAvatarCannotReappearAfterSwitchingToAnEmptyImage() throws {
+        let images = Source()
+        images.cancellable = false
+        let view = try view(images)
+        let layer = try XCTUnwrap(imageLayer(view))
+        let deliver = try XCTUnwrap(images.held["item:1@a"])
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        deliver(FakeImageSource.image("item:1@a"), true)
+        XCTAssertTrue(LoomFrameCommit.hasPending)
+        view.runtime.set("name", .string(""))
+        view.updateNow()
+        XCTAssertTrue(imageLayer(view) === layer)
+        XCTAssertNil(layer.contents)
+        LoomFrameCommit.frame {
+            XCTAssertNil(layer.contents)
+            XCTAssertNil(layer.animation(forKey: "contents"))
+        }
+        deliver(FakeImageSource.image("item:1@a"), false)
+        LoomFrameCommit.frame {
+            XCTAssertNil(layer.contents)
+        }
     }
 }

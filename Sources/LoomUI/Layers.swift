@@ -1576,6 +1576,7 @@ final class ImageLayer: LoomLayer {
         let k = SourceKey(name: name, width: size.width, height: size.height, scale: scale, options: transforms ? options : nil, space: space)
         guard k != sourceKey else { return }
         let sameContent = contents != nil && sourceKey.map { source.contentIdentity($0.name) == source.contentIdentity(name) } == true
+        if isSourceBacked, !sameContent { removeAnimation(forKey: "contents") }
         reset(keepContents: true)
         sourceKey = k
         guard size.width > 0, size.height > 0 else {
@@ -1648,7 +1649,10 @@ final class ImageLayer: LoomLayer {
             return
         }
         bakesTransforms = false
-        if request != nil { reset() }
+        if isSourceBacked || request != nil {
+            removeAnimation(forKey: "contents")
+            reset()
+        }
         let mode = e.style.contentMode
         let gravity = ImageLayer.gravity(mode)
         if appliedGravity != gravity { contentsGravity = gravity }
