@@ -89,6 +89,24 @@ final class FirstRenderTests: XCTestCase {
         XCTAssertNotNil(title)
     }
 
+    func testFirstAttachmentOnTheMainScreenKeepsTheImageRequest() throws {
+        guard let screen = NSScreen.main else { throw XCTSkip("First attachment requires a main screen") }
+        let target = window(.sRGB)
+        target.setFrameOrigin(screen.visibleFrame.origin)
+        let images = FakeImageSource()
+        let doc = try LoomCompiler.compile(#"Image("peer:42").frame(width: 36, height: 36).id("avatar")"#)
+        let view = LoomView(document: doc, frame: try XCTUnwrap(target.contentView).bounds, images: images)
+        let layer = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
+        let first = try XCTUnwrap(layer.contents)
+        XCTAssertEqual(images.loads.map(\.scale), [target.backingScaleFactor])
+        target.contentView = view
+        view.updateNow()
+        XCTAssertEqual(images.loads.count, 1)
+        XCTAssertTrue(images.cancelled.isEmpty)
+        XCTAssertTrue(view.element(id: "avatar")?.renderObject === layer)
+        XCTAssertTrue(layer.contents as AnyObject? === first as AnyObject)
+    }
+
     func testAdoptingTheHostWindowsBackingAvoidsARerasterOnAttach() throws {
         let target = window(.displayP3)
         let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
