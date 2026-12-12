@@ -59,6 +59,37 @@ struct LoomFindGlyph {
     let line: Int
 }
 
+struct LoomFindGlyphGroup {
+    private var glyphs: [LoomFindGlyph] = []
+    private var inSourceOrder = true
+
+    mutating func append(_ glyph: LoomFindGlyph) {
+        if let last = glyphs.last, last.range.location > glyph.range.location || NSMaxRange(last.range) > NSMaxRange(glyph.range) {
+            inSourceOrder = false
+        }
+        glyphs.append(glyph)
+    }
+
+    func visibleGlyphs(in range: NSRange) -> [LoomFindGlyph] {
+        guard range.length > 0 else { return [] }
+        guard inSourceOrder else {
+            return glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }
+        }
+        var lower = 0
+        var upper = glyphs.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if NSMaxRange(glyphs[middle].range) <= range.location {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        let end = NSMaxRange(range)
+        return glyphs[lower...].prefix { $0.range.location < end }.filter { $0.rect.width > 0 }
+    }
+}
+
 extension TextBox {
     static let truncationTokenKey = NSAttributedString.Key("LoomTruncationToken")
 
@@ -137,7 +168,7 @@ final class LoomRenderedTextState {
         weak var layer: CALayer?
         weak var box: TextBox?
         let sourceRange: NSRange
-        let glyphs: [LoomFindGlyph]
+        let glyphs: LoomFindGlyphGroup
         let flatGeneration: Int?
         let revealed: Bool
     }
@@ -205,7 +236,7 @@ extension LoomView {
                         var available = IndexSet()
                         for glyph in glyphs { available.insert(integersIn: glyph.range.location..<NSMaxRange(glyph.range)) }
                         let ranges = Array(available.rangeView)
-                        var grouped = Array(repeating: [LoomFindGlyph](), count: ranges.count)
+                        var grouped = Array(repeating: LoomFindGlyphGroup(), count: ranges.count)
                         for glyph in glyphs {
                             var lower = 0, upper = ranges.count
                             while lower < upper {
@@ -359,7 +390,7 @@ extension LoomView {
 
     private func findRects(_ match: LoomRenderedTextMatch, entry: LoomRenderedTextState.Entry) -> [CGRect] {
         let range = NSRange(location: entry.sourceRange.location + match.range.location, length: match.range.length)
-        let glyphs = entry.glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }
+        let glyphs = entry.glyphs.visibleGlyphs(in: range)
             .sorted { $0.line == $1.line ? $0.rect.minX < $1.rect.minX : $0.line < $1.line }
         var result: [CGRect] = []
         var previousLine: Int?

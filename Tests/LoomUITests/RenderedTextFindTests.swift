@@ -192,6 +192,52 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertTrue(view.renderedTextSnapshot().matches("target").isEmpty)
     }
 
+    func testFindGlyphGroupsMatchIntersectionsAcrossClusterOrders() {
+        let ranges = [NSRange(location: 3, length: 3), NSRange(location: 3, length: 3),
+                      NSRange(location: 5, length: 2), NSRange(location: 7, length: 1),
+                      NSRange(location: 4, length: 1), NSRange(location: 4, length: 5)]
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [0, 2, 1, 3], [0, 4, 2, 3], [0, 2, 5]] {
+            let glyphs = order.enumerated().map { index, id in
+                LoomFindGlyph(range: ranges[id], rect: CGRect(x: index, y: 0, width: id == 1 ? 0 : 1, height: 1), line: 0)
+            }
+            var group = LoomFindGlyphGroup()
+            for glyph in glyphs { group.append(glyph) }
+            for start in 0...9 {
+                for length in 0...4 {
+                    let range = NSRange(location: start, length: length)
+                    let expected = glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }
+                    XCTAssertEqual(group.visibleGlyphs(in: range).map(\.rect), expected.map(\.rect))
+                }
+            }
+        }
+    }
+
+    func testFindHighlightsAfterRevealingALateMatchInOneTextLayer() throws {
+        let content = String(repeating: "row \u{1F600} note ", count: 160)
+        let view = try view("""
+        ScrollView {
+            Text("start\u{fffc}\(content)").font(size: 16).frame(width: 240).selectable()
+        }
+        """, height: 100)
+        let initial = view.renderedTextSnapshot().matches("note")
+        XCTAssertEqual(initial.count, 160)
+        let last = try XCTUnwrap(initial.last)
+        XCTAssertTrue(view.rects(for: last).isEmpty)
+        XCTAssertTrue(view.reveal(last))
+        let snapshot = view.renderedTextSnapshot()
+        let matches = snapshot.matches("note")
+        let selected = try XCTUnwrap(matches.last)
+        XCTAssertEqual(try XCTUnwrap(snapshot.segments.last).sourceRange.location, 6)
+        XCTAssertTrue(view.rects(for: try XCTUnwrap(matches.first)).isEmpty)
+        XCTAssertFalse(view.rects(for: selected).isEmpty)
+        let normal = view.theme.color(.token("accent"), default: "accent")
+        let active = try XCTUnwrap(normal.copy(alpha: 0.4))
+        XCTAssertTrue(view.setFindHighlights(matches, selected: selected, color: normal, selectedColor: active))
+        let overlays = try XCTUnwrap(view.renderedTextState?.overlays)
+        XCTAssertEqual(overlays.count, 2)
+        XCTAssertEqual(overlays.last?.fillColor, active)
+    }
+
     func testScrollRevealAndViewportGeometryDoNotChangeSelection() throws {
         let view = try view("""
         ScrollView {
