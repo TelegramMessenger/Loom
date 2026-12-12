@@ -141,6 +141,11 @@ public struct ChartData: Equatable {
     public static let empty = ChartData(x: [], series: [], isSyntheticX: true)
 
     public static func parse(x xValue: Value, series seriesValue: Value, includeValues: Bool = true) -> ChartData {
+        parse(x: xValue, series: seriesValue, includeValues: includeValues, reusing: nil)
+    }
+
+    fileprivate static func parse(x xValue: Value, series seriesValue: Value, includeValues: Bool,
+                                  reusing previous: (items: [Value], data: ChartData)?) -> ChartData {
         let items = (seriesValue.asList ?? []).prefix(seriesLimit)
         var xs: [Double] = []
         var order: [Int]?
@@ -169,6 +174,11 @@ public struct ChartData: Equatable {
         parsedSeries.reserveCapacity(items.count)
         for (idx, item) in items.enumerated() {
             guard case let .record(rec) = item else { continue }
+            if let previous, previous.data.count == xs.count, idx < previous.data.series.count,
+               idx < previous.items.count, case let .record(old) = previous.items[idx], rec.sameStorage(as: old) {
+                parsedSeries.append(previous.data.series[idx])
+                continue
+            }
             let id = rec["id"]?.asString ?? "y\(idx)"
             let name = rec["name"]?.asString ?? rec["title"]?.asString ?? id
             let color = rec["color"].flatMap(ColorRef.init)
@@ -217,6 +227,9 @@ public final class ChartDataCache {
         let data: ChartData
         if let source, let shared = source.cached, source.includeValues == includeValues, source.matches(x: x, series: series) {
             data = shared
+        } else if includeValues, let cached, Self.sameInput(sourceX, x), let items = sourceSeries.asList,
+                  cached.series.count == min(items.count, ChartData.seriesLimit) {
+            data = ChartData.parse(x: x, series: series, includeValues: true, reusing: (items, cached))
         } else {
             data = ChartData.parse(x: x, series: series, includeValues: includeValues)
         }

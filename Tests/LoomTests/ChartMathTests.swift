@@ -389,6 +389,51 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(cache.resolve(x: .null, series: .null), ChartData.parse(x: .null, series: .null))
     }
 
+    func testSeriesEditsPreserveAlignmentAndExtrema() {
+        let cache = ChartDataCache()
+        let x: Value = .list((0..<320).reversed().map(Value.int))
+        let fixed: Value = .record(["values": .list((0..<300).map(Value.int))])
+        var changing: Value = .record(["values": [3, 5]])
+        func check(_ axis: Value, _ items: [Value]) {
+            XCTAssertEqual(cache.resolve(x: axis, series: .list(items)), ChartData.parse(x: axis, series: .list(items)))
+        }
+        check(x, [fixed, changing])
+        changing = .record(["title": "Updated", "values": [7, 9]])
+        check(x, [fixed, changing])
+        check(.list((0..<320).map(Value.int)), [fixed, changing])
+        check(.null, [fixed, changing])
+        check(.null, [fixed, .record(["values": .list(Array(repeating: 1, count: 330))])])
+        check(.null, [fixed, changing])
+    }
+
+    func testSeriesEditsDoNotReuseCompactedOrMovedRows() {
+        let cache = ChartDataCache()
+        let x: Value = [0, 1, 2]
+        let a: Value = .record(["values": [1, 2]])
+        let b: Value = .record(["values": [3, 4]])
+        for items: [Value] in [[.null, a, b], [b, a], [a, b], [.null, b], [a, b], [a], [b, a]] {
+            let input = Value.list(items)
+            XCTAssertEqual(cache.resolve(x: x, series: input), ChartData.parse(x: x, series: input))
+        }
+    }
+
+    func testSeriesCacheRespectsLimitAcrossInsertions() {
+        let cache = ChartDataCache()
+        let x: Value = [0, 1]
+        var items: [Value] = (0..<258).map { .record(["values": .list([.int($0)])]) }
+        func check() {
+            let input = Value.list(items)
+            XCTAssertEqual(cache.resolve(x: x, series: input), ChartData.parse(x: x, series: input))
+        }
+        check()
+        items.insert(.null, at: 254)
+        check()
+        items.removeFirst()
+        check()
+        items.swapAt(255, 256)
+        check()
+    }
+
     func testDataCacheHitsOnSameStorageAndInvalidatesOnChange() {
         let cache = ChartDataCache()
         let xVal: Value = .list((0..<100).map { .double(Double($0)) })
