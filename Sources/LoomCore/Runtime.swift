@@ -6122,6 +6122,15 @@ public final class LoomRuntime {
             fixed = LoomRuntime.patched(fixed, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.fixed)
         }
 
+        mutating func reverse(in range: Range<Int>) {
+            func mirrored(_ indices: [Int]) -> [Int] {
+                indices.reversed().map { range.lowerBound + (range.upperBound - 1 - $0) }
+            }
+            sticky = mirrored(sticky)
+            sections = mirrored(sections)
+            fixed = mirrored(fixed)
+        }
+
         mutating func move(from: Int, to: Int) {
             let moved = StickyRows(sticky: sticky.contains(from) ? [to] : [],
                                    sections: sections.contains(from) ? [to] : [],
@@ -6202,26 +6211,48 @@ public final class LoomRuntime {
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         var first = Int.max
-        func header(at index: Int, item: Value) -> StickyRows {
+        func appendHeader(at index: Int, item: Value, to group: inout StickyRows, position: Int) {
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(index)
-            var result = StickyRows()
-            noteStickyRow(node, index: index, locals: locals, rows: &result)
-            return result
+            noteStickyRow(node, index: position, locals: locals, rows: &group)
         }
-        for op in batch.ops {
+        var nextOp = 0
+        while nextOp < batch.ops.count {
+            let op = batch.ops[nextOp]
+            nextOp += 1
             switch op {
             case let .insert(index, item):
-                rows.replace(index..<index, with: header(at: index, item: item), newEnd: index + 1)
+                var inserted = StickyRows()
+                appendHeader(at: index, item: item, to: &inserted, position: index)
+                var end = index + 1
+                var prepending = false
+                while nextOp < batch.ops.count, case let .insert(next, item) = batch.ops[nextOp] {
+                    if end == index + 1 { prepending = next == index }
+                    guard next == (prepending ? index : end) else { break }
+                    appendHeader(at: next, item: item, to: &inserted, position: end)
+                    end += 1
+                    nextOp += 1
+                }
+                if prepending { inserted.reverse(in: index..<end) }
+                rows.replace(index..<index, with: inserted, newEnd: end)
                 first = min(first, index)
             case let .remove(index):
-                rows.replace(index..<(index + 1), with: StickyRows(), newEnd: index)
-                first = min(first, index)
+                var lower = index, upper = index + 1
+                while nextOp < batch.ops.count, case let .remove(next) = batch.ops[nextOp] {
+                    if next == lower { upper += 1 }
+                    else if next == lower - 1 { lower -= 1 }
+                    else { break }
+                    nextOp += 1
+                }
+                rows.replace(lower..<upper, with: StickyRows(), newEnd: lower)
+                first = min(first, lower)
             case let .move(from, to, _):
                 rows.move(from: from, to: to)
                 first = min(first, from, to)
             case let .update(index, item, _):
-                rows.replace(index..<(index + 1), with: header(at: index, item: item), newEnd: index + 1)
+                var updated = StickyRows()
+                appendHeader(at: index, item: item, to: &updated, position: index)
+                rows.replace(index..<(index + 1), with: updated, newEnd: index + 1)
                 first = min(first, index)
             }
         }
