@@ -99,9 +99,78 @@ struct ListProjection {
         }
     }
 
+    private enum FilterPage {
+        case insert(at: Int, reversed: Bool)
+        case remove(Range<Int>)
+
+        init?(_ ops: [ResolvedListOp]) {
+            guard ops.count > 1 else { return nil }
+            switch (ops[0], ops[1]) {
+            case let (.insert(start, _), .insert(next, _)):
+                let reversed = next == start
+                for i in 1..<ops.count {
+                    guard case let .insert(at, _) = ops[i], at == (reversed ? start : start + i) else { return nil }
+                }
+                self = .insert(at: start, reversed: reversed)
+            case let (.remove(start), .remove(next)):
+                let descending = next != start
+                for i in 1..<ops.count {
+                    guard case let .remove(at) = ops[i], at == (descending ? start - i : start) else { return nil }
+                }
+                let lower = descending ? start - ops.count + 1 : start
+                self = .remove(lower..<(lower + ops.count))
+            default: return nil
+            }
+        }
+    }
+
+    private mutating func applyFilterPage(_ page: FilterPage, ops: [ResolvedListOp], items: inout [Value], evaluate: (Value) -> (Value, Int)?) -> Bool {
+        switch page {
+        case let .insert(start, reversed):
+            var addedCosts = [UInt8]()
+            var addedPositions = [UInt32]()
+            var addedItems = [Value]()
+            addedCosts.reserveCapacity(ops.count)
+            for (i, op) in ops.enumerated() {
+                guard case let .insert(_, item) = op, let (key, cost) = evaluate(item),
+                      let storedCost = UInt8(exactly: cost) else { return false }
+                addedCosts.append(storedCost)
+                totalCost += cost
+                if key.isTruthy {
+                    addedPositions.append(UInt32(start + (reversed ? ops.count - 1 - i : i)))
+                    addedItems.append(item)
+                }
+            }
+            if reversed {
+                addedCosts.reverse()
+                addedPositions.reverse()
+                addedItems.reverse()
+            }
+            let index = insertionIndex(start)
+            if start < sourceCount { shift(at: start, by: ops.count) }
+            costs.insert(contentsOf: addedCosts, at: start)
+            positions.insert(contentsOf: addedPositions, at: index)
+            items.insert(contentsOf: addedItems, at: index)
+            sourceCount += ops.count
+        case let .remove(range):
+            let visible = insertionIndex(range.lowerBound)..<insertionIndex(range.upperBound)
+            for cost in costs[range] { totalCost -= Int(cost) }
+            costs.removeSubrange(range)
+            positions.removeSubrange(visible)
+            items.removeSubrange(visible)
+            if range.upperBound < sourceCount { shift(at: range.upperBound, by: -range.count) }
+            sourceCount -= range.count
+        }
+        return totalCost <= VM.stepLimit
+    }
+
     mutating func apply(_ batch: PendingListOpBatch, to previous: [Value], evaluate: (Value) -> (Value, Int)?) -> [Value]? {
         guard batch.oldCount == sourceCount, previous.count == positions.count else { return nil }
         var items = previous
+        if operation == .filter, let page = FilterPage(batch.ops) {
+            guard applyFilterPage(page, ops: batch.ops, items: &items, evaluate: evaluate) else { return nil }
+            return items
+        }
         for op in batch.ops {
             switch op {
             case let .insert(position, item):
