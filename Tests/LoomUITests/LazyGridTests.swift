@@ -178,6 +178,111 @@ final class LazyGridTests: XCTestCase {
         for i in row..<(row + 12) { XCTAssertNotNil(view.element(id: "c\(i)")?.renderObject as? CALayer, "cell \(i)") }
     }
 
+    private func fixedSections(
+        columns: String = "minCellWidth: 120",
+        rowSpacing: CGFloat = 8,
+        cellHeight: CGFloat = 96,
+        header: String = #"Text("Album").frame(height: 32)"#
+    ) -> String {
+        """
+        state items = []
+        ScrollView {
+            LazyGrid(\(columns), spacing: 8, rowSpacing: \(rowSpacing), cellHeight: \(cellHeight)) {
+                for item in items key item.id {
+                    if item.id % 61 == 0 {
+                        \(header).fillWidth().sticky().id("c\\(item.id)")
+                    } else {
+                        Rect().fill("#3366cc").frame(height: 96).fillWidth().id("c\\(item.id)")
+                    }
+                }
+            }
+        }
+        """
+    }
+
+    func testWidthOnlyResizeReusesFixedSectionOffsetsUntilColumnsChange() throws {
+        let view = try make(fixedSections(), keys: Array(0..<300), width: 776, window: false)
+        let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, by: 100)
+        view.updateNow()
+        view.setFrameSize(CGSize(width: 800, height: 400))
+        view.updateNow()
+        let pin = try XCTUnwrap(grid.pinnedRow)
+        let offsets = grid.rowOffsets
+        let height = scroll.contentSize.height
+        let walks = view.layoutEngine.listWalks
+        XCTAssertEqual(grid.gridGeometry?.columns, 6)
+        XCTAssertEqual(offsets[7], 144)
+        view.setFrameSize(CGSize(width: 848, height: 400))
+        view.updateNow()
+        XCTAssertEqual(view.layoutEngine.listWalks, walks)
+        XCTAssertEqual(grid.rowOffsets, offsets)
+        XCTAssertEqual(scroll.contentSize.height, height)
+        XCTAssertTrue(grid.pinnedRow?.row === pin.row)
+        XCTAssertEqual(grid.pinnedRow?.dy, pin.dy)
+        XCTAssertEqual(frame(view, 0)?.width, 848)
+        XCTAssertEqual(frame(view, 7)?.width, grid.gridGeometry?.cellWidth)
+        view.setFrameSize(CGSize(width: 918, height: 400))
+        view.updateNow()
+        XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
+        XCTAssertEqual(grid.gridGeometry?.columns, 7)
+        XCTAssertEqual(grid.rowOffsets[7], 40)
+        XCTAssertLessThan(scroll.contentSize.height, height)
+    }
+
+    func testFixedGridReflowsWhenSectionTextWraps() throws {
+        let text = String(repeating: "Trip photos and illustrations ", count: 4)
+        let source = fixedSections(columns: "columns: 6", header: "Text(\"\(text)\").font(size: 16)")
+        let view = try make(source, keys: Array(0..<30), width: 1130, window: false)
+        let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let first = grid.rowOffsets[1]
+        view.setFrameSize(CGSize(width: 510, height: 400))
+        view.updateNow()
+        let header = try XCTUnwrap(frame(view, 0))
+        XCTAssertGreaterThan(grid.rowOffsets[1], first)
+        XCTAssertEqual(grid.rowOffsets[1], header.maxY + 8)
+        XCTAssertEqual(frame(view, 1)?.minY, grid.rowOffsets[1])
+    }
+
+    func testFixedGridChangesSectionsDuringResize() throws {
+        var keys = Array(0..<100)
+        let view = try make(fixedSections(), keys: keys, width: 776, window: false)
+        let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        keys.swapAt(4, 61)
+        view.runtime.set("items", items(keys))
+        view.setFrameSize(CGSize(width: 848, height: 400))
+        view.updateNow()
+        XCTAssertEqual(grid.sectionRows, [0, 4])
+        XCTAssertEqual(grid.rowOffsets[4], 144)
+        XCTAssertEqual(grid.rowOffsets[5], 184)
+        XCTAssertEqual(frame(view, 61)?.width, 848)
+        XCTAssertEqual(frame(view, 5)?.minY, 184)
+    }
+
+    func testFixedGridResizeAfterPartialReflowRestoresFractionalOffsets() throws {
+        let source = fixedSections(rowSpacing: 8.3, cellHeight: 96.1)
+        var keys = Array(0..<120)
+        let view = try make(source, keys: keys, width: 776, window: false)
+        let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let offsets = grid.rowOffsets
+        let beforeEdit = view.layoutEngine.listWalks
+        keys[100] = 1001
+        view.runtime.set("items", items(keys))
+        view.updateNow()
+        let walks = view.layoutEngine.listWalks
+        XCTAssertGreaterThan(walks, beforeEdit)
+        view.setFrameSize(CGSize(width: 848, height: 400))
+        view.updateNow()
+        XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
+        XCTAssertEqual(grid.rowOffsets, offsets)
+        let rebuilt = view.layoutEngine.listWalks
+        view.setFrameSize(CGSize(width: 776, height: 400))
+        view.updateNow()
+        XCTAssertEqual(view.layoutEngine.listWalks, rebuilt)
+        XCTAssertEqual(grid.rowOffsets, offsets)
+    }
+
     func testUniformCellHeightKnowsEveryOffsetWithoutRealising() throws {
         let view = try make("""
         state items = []
