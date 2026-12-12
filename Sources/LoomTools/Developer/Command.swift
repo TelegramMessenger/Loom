@@ -313,6 +313,44 @@ public struct LoomDeveloperCommand {
         }
     }
 
+    private struct FindReferences {
+        var ids: Set<Substring> = []
+        var modules: Set<Substring> = []
+
+        init() {}
+
+        init?<Screens: Sequence>(_ screens: Screens) where Screens.Element == FindScreenMatch {
+            for screen in screens {
+                guard LoomAgentTools.isValidScreenId(screen.id) else { return nil }
+                ids.insert(screen.id[...])
+                for name in screen.imports {
+                    guard LoomAgentTools.isValidScreenId(name), !name.contains(".") else { return nil }
+                    modules.insert(name[...])
+                }
+            }
+        }
+
+        func matches(in source: String, canImplementLibrary: Bool) -> FindReferences? {
+            let bytes = source.utf8
+            guard bytes.allSatisfy({ $0 < 128 }) else { return nil }
+            var found = FindReferences()
+            var quote = bytes.firstIndex(of: UInt8(ascii: "\""))
+            while let opening = quote {
+                let start = bytes.index(after: opening)
+                quote = bytes[start...].firstIndex(of: UInt8(ascii: "\""))
+                let end = quote ?? bytes.endIndex
+                if quote != nil, start != end, ids.contains(source[start..<end]) {
+                    found.ids.insert(source[start..<end])
+                }
+                if canImplementLibrary, let dot = bytes[start..<end].firstIndex(of: UInt8(ascii: ".")),
+                   modules.contains(source[start..<dot]) {
+                    found.modules.insert(source[start..<dot])
+                }
+            }
+            return found
+        }
+    }
+
     private struct FindScreenMatch {
         let id: String
         let file: String
@@ -320,9 +358,9 @@ public struct LoomDeveloperCommand {
         var libraries: [String] = []
         let imports: [String]
 
-        mutating func recordReferences(in source: String, canImplementLibrary: Bool, relativePath: @autoclosure () -> String) {
-            if source.contains("\"\(id)\"") { hosts.append(relativePath()) }
-            if canImplementLibrary, imports.contains(where: { source.contains("\"\($0).") }) {
+        mutating func recordReferences(in source: String, matches: FindReferences?, canImplementLibrary: Bool, relativePath: @autoclosure () -> String) {
+            if matches?.ids.contains(id[...]) ?? source.contains("\"\(id)\"") { hosts.append(relativePath()) }
+            if canImplementLibrary, imports.contains(where: { matches?.modules.contains($0[...]) ?? source.contains("\"\($0).") }) {
                 libraries.append(relativePath())
             }
         }
@@ -514,11 +552,13 @@ public struct LoomDeveloperCommand {
         }
         func scan<Indices: Collection>(_ files: [URL], for indices: Indices) where Indices.Element == Int {
             let hasImports = indices.contains { !matchedScreens[$0].screen.imports.isEmpty }
+            let requested = indices.count >= 4 ? FindReferences(indices.lazy.map { matchedScreens[$0].screen }) : nil
             for file in files {
                 guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
                 let canImplement = hasImports && (file.lastPathComponent.hasSuffix("LoomLibrary.swift") || source.contains(".implement"))
+                let matches = requested?.matches(in: source, canImplementLibrary: canImplement)
                 for i in indices {
-                    matchedScreens[i].screen.recordReferences(in: source, canImplementLibrary: canImplement, relativePath: relative(file))
+                    matchedScreens[i].screen.recordReferences(in: source, matches: matches, canImplementLibrary: canImplement, relativePath: relative(file))
                 }
             }
         }
