@@ -224,4 +224,44 @@ final class DataParsingTests: XCTestCase {
             }
         }
     }
+
+    func testJSONRecordValidationAcrossShapesAndDepths() {
+        let keys = ["id", "title"]
+        let shape = LoomShape.detached(sorted: keys)
+        let fields = LoomRecord(shape: shape, values: [.string("int"), .string("string")])
+        let schema = Value.list([.string("record"), .record(fields)])
+        let items: [Value] = [.int(3), .string("Item")]
+        let row = Value.record(LoomRecord(shape: shape, values: items))
+        XCTAssertTrue(LoomJSON.matches(row, schema: schema, depth: 1))
+        XCTAssertFalse(LoomJSON.matches(row, schema: schema, depth: 0))
+        XCTAssertFalse(LoomJSON.matches(.record(LoomRecord(shape: shape, values: [.int(3), .bool(true)])), schema: schema))
+
+        let sameKeys = LoomShape.detached(sorted: keys)
+        let otherKeys = LoomShape.detached(sorted: ["id", "label"])
+        XCTAssertTrue(LoomJSON.matches(.record(LoomRecord(shape: sameKeys, values: items)), schema: schema))
+        XCTAssertFalse(LoomJSON.matches(.record(LoomRecord(shape: otherKeys, values: items)), schema: schema))
+    }
+
+    func testJSONRecordDecodingChecksEveryRowAfterBinaryRoundTrip() throws {
+        let source = """
+        type Item { id: int, title: string, note: string? }
+        type Page { rows: [Item] }
+        state rows = []
+        on receive(payload) {
+            let page = jsonDecode(payload, Page)
+            rows = page?.rows ?? []
+        }
+        Text(count(rows))
+        """
+        let runtime = LoomRuntime(document: try Document(data: LoomCompiler.compile(source).encoded()))
+        let first = #"{"title":"A","note":null,"id":1}"#
+        func check(_ last: String, _ count: Int) {
+            XCTAssertTrue(runtime.handle("receive", [.string(#"{"rows":[\#(first),\#(last)]}"#)]))
+            XCTAssertEqual(runtime.value(of: "rows")?.asList?.count, count, last)
+        }
+        check(#"{"id":2,"title":"B","note":"ok"}"#, 2)
+        check(#"{"id":2,"title":false,"note":"ok"}"#, 0)
+        check(#"{"title":"B","id":2}"#, 2)
+        check(#"{"id":2,"title":"B","other":"ok"}"#, 0)
+    }
 }

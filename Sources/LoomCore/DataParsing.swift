@@ -155,8 +155,14 @@ public enum LoomJSON {
                   let type = definition["payloads"]?.jsonRecord?[tag] else { return false }
             return matches(payload, schema: type, depth: depth - 1)
         case "record":
-            guard let fields = member.jsonRecord, let values = value.jsonRecord,
-                  values.keys.allSatisfy({ fields[$0] != nil }) else { return false }
+            guard let fields = member.jsonRecord, let values = value.jsonRecord else { return false }
+            if values.shape === fields.shape {
+                for i in fields.values.indices {
+                    guard matches(values.values[i], schema: fields.values[i], depth: depth - 1) else { return false }
+                }
+                return true
+            }
+            guard values.keys.allSatisfy({ fields[$0] != nil }) else { return false }
             return fields.allSatisfy { key, type in
                 guard let value = values[key] else { return type.asList?.first?.asString == "optional" }
                 return matches(value, schema: type, depth: depth - 1)
