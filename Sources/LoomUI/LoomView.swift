@@ -514,7 +514,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         }
         return (live == nil ? "raster" : "live", identity?.id, identity?.generation, identity?.paletteIdentity,
                 box.lines, box.origins, box.size, box.string as String, submitted,
-                live.map { $0.contents != nil } ?? (layer.image != nil), layer.contentsScale)
+                live.map { $0.contents != nil } ?? (layer.image != nil || layer.hasTiles), layer.contentsScale)
     }
     #endif
     public var renderPasses: Int { renderer.renders }

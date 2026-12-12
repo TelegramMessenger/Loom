@@ -191,7 +191,7 @@ final class HostTextTests: XCTestCase {
     private func view(_ id: String?, text: String, width: Int = 300, trust: LoomTrust = .app,
                       pool: LoomSharedTextBoxes? = .shared, otherTexts: String = "", theme: LoomTheme = .light,
                       modifiers: String = "", rootModifiers: String = "", generation: UInt64? = nil,
-                      hostTextRegistry: LoomHostText? = nil) throws -> LoomView {
+                      hostTextRegistry: LoomHostText? = nil, rasterizesText: Bool = false) throws -> LoomView {
         let source = """
         state message = ["spans": [["text": ""]], "width": 300]
         state paintColor = "#112233"
@@ -205,6 +205,7 @@ final class HostTextTests: XCTestCase {
                             frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: trust, rendersInitially: false,
                             hostTextRegistry: hostTextRegistry)
         view.textSystem.sharedBoxes = pool
+        view.prefersSharedTextRasters = rasterizesText
         view.updateNow()
         return view
     }
@@ -220,6 +221,44 @@ final class HostTextTests: XCTestCase {
         let box = try XCTUnwrap(layer.box)
         XCTAssertTrue(box === element.textLayout as? TextBox)
         return box
+    }
+
+    func testTallHostTextPaintsAtRetinaScaleAndStillSelects() throws {
+        let text = (1...190).map { "\($0). Caption line." }.joined(separator: "\n")
+        let string = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black])
+        let layout = try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 300, centered: false))
+        let registry = LoomHostText()
+        let generation = registry.register("tall", layout.withFixedColors())
+        let loom = try view("tall", text: text, modifiers: ".contentTransition(\"textMorph\")", generation: generation, hostTextRegistry: registry, rasterizesText: true)
+        let element = try XCTUnwrap(loom.element(id: "t"))
+        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        XCTAssertEqual(layer.contentsScale, 2)
+        XCTAssertGreaterThan(layer.bounds.height * layer.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
+        XCTAssertEqual(layer.box?.string as String?, text)
+
+        func waitForRaster(_ ready: () -> Bool) {
+            let deadline = Date().addingTimeInterval(3)
+            while !ready(), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+
+        waitForRaster { layer.hasGlyphs }
+        XCTAssertTrue(layer.hasGlyphs)
+        let strips = try XCTUnwrap(layer.sublayers).sorted { $0.frame.minY < $1.frame.minY }
+        XCTAssertGreaterThan(strips.count, 1)
+        XCTAssertEqual(strips.first?.frame.minY, -TextLayer.outset.height)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(strips.last?.frame.maxY), layer.bounds.height)
+        for (first, next) in zip(strips, strips.dropFirst()) {
+            XCTAssertEqual(first.frame.maxY, next.frame.minY)
+        }
+
+        let firstStrip = try XCTUnwrap(strips.first)
+        layer.selection = (.init(location: 0, length: 12), NSColor.systemBlue.cgColor)
+        waitForRaster { firstStrip.superlayer == nil }
+        XCTAssertNil(firstStrip.superlayer)
+        XCTAssertTrue(layer.hasGlyphs)
+        XCTAssertEqual(layer.box?.string as String?, text)
     }
 
     func testAHostSpanTakesTheRegisteredLinesWithoutShaping() throws {

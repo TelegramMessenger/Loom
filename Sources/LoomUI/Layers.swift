@@ -247,6 +247,7 @@ final class FieldLayer: LoomLayer {
 final class TextRasterizer {
     static let shared = TextRasterizer()
     private let queue = DispatchQueue(label: "loom.text", qos: .userInitiated, attributes: .concurrent)
+    private let tileQueue = DispatchQueue(label: "loom.text.tiles", qos: .userInitiated)
     struct Key: Hashable {
         let box: UInt64
         let ink: Int
@@ -359,6 +360,44 @@ final class TextRasterizer {
         ctx.translateBy(x: o.width, y: o.height)
         TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: size), color: color, inset: inset, align: align, backingScale: scale, selection: selection, spoiler: spoiler)
         return bitmap.makeImage()
+    }
+
+    static func tallBitmap(size: CGSize, scale: CGFloat) -> (width: Int, height: Int)? {
+        let outset = TextLayer.outset
+        let height = (size.height * scale).rounded(.up) + (outset.height * 2 * scale).rounded(.down)
+        guard height > CGFloat(LoomRuntimeLimits.bitmapSide) else { return nil }
+        let width = (size.width * scale).rounded(.up) + (outset.width * 2 * scale).rounded(.down)
+        guard (1...CGFloat(LoomRuntimeLimits.bitmapSide)).contains(width),
+              height <= CGFloat(LoomRuntimeLimits.bitmapPixels / Int(width)) else { return nil }
+        return (Int(width), Int(height))
+    }
+
+    func drawTiles(_ box: TextBox, key: Key, pixels: (width: Int, height: Int),
+                   selection: (range: NSRange, color: CGColor)?, spoiler: TextBox.SpoilerMode,
+                   complete: @escaping ([(frame: CGRect, image: CGImage)]) -> Void) -> DispatchWorkItem {
+        let work = DispatchWorkItem {
+            let outset = TextLayer.outset
+            var tiles: [(frame: CGRect, image: CGImage)] = []
+            for top in stride(from: 0, to: pixels.height, by: LoomRuntimeLimits.bitmapSide / 2) {
+                let height = min(LoomRuntimeLimits.bitmapSide / 2, pixels.height - top)
+                guard let bitmap = LoomBitmap(width: pixels.width, height: height, space: key.space) else { break }
+                let ctx = bitmap.context
+                ctx.translateBy(x: 0, y: CGFloat(height + top))
+                ctx.scaleBy(x: key.scale, y: -key.scale)
+                ctx.translateBy(x: outset.width, y: outset.height)
+                TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: key.size), color: key.color,
+                                   inset: key.inset, align: key.align, backingScale: key.scale, selection: selection, spoiler: spoiler)
+                guard let image = bitmap.makeImage() else { break }
+                tiles.append((CGRect(x: -outset.width, y: CGFloat(top) / key.scale - outset.height,
+                                     width: CGFloat(pixels.width) / key.scale, height: CGFloat(height) / key.scale), image))
+            }
+            let result = tiles.reduce(0) { $0 + $1.image.height } == pixels.height ? tiles : []
+            DispatchQueue.main.async {
+                LoomFrameCommit.deliver(refreshingShaders: true) { complete(result) }
+            }
+        }
+        tileQueue.async(execute: work)
+        return work
     }
 
     static func crop(_ box: TextBox, size: CGSize, scale: CGFloat, inset: Insets, align: Align, pw: Int, ph: Int) -> (x: Int, y: Int)? {
@@ -561,7 +600,7 @@ final class TextLayer: LoomLayer {
     var generation = 0
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
-            if let selection, let oldValue, selection.range == oldValue.range, selection.color == oldValue.color, image != nil { return }
+            if let selection, let oldValue, selection.range == oldValue.range, selection.color == oldValue.color, image != nil || hasTiles { return }
             renderedKey = nil
             refresh()
         }
@@ -621,11 +660,13 @@ final class TextLayer: LoomLayer {
             g.contents = contents
             contents = nil
             addSublayer(g)
+            for tile in tiles { g.insertSublayer(tile, at: 0) }
             glyphs = g
         } else if let g = glyphs {
             glyphs = nil
             contentsGravity = g.contentsGravity
             contents = g.contents
+            for tile in tiles { insertSublayer(tile, at: 0) }
             g.removeFromSuperlayer()
         }
     }
@@ -652,6 +693,9 @@ final class TextLayer: LoomLayer {
 
     private var live: LiveTextLayer?
     private var spareLive: LiveTextLayer?
+    private var tileWork: DispatchWorkItem?
+    private var tiles: [CALayer] = []
+    var hasTiles: Bool { !tiles.isEmpty }
     private(set) var roll: TextRoll?
     private var rollPlayed: Double = 0
     private(set) var letters: LoomLetters?
@@ -664,7 +708,7 @@ final class TextLayer: LoomLayer {
     func beginLetters() -> LoomLetters? {
         if let l = letters { return l }
         endMorph()
-        guard let box, bounds.width > 0, bounds.height > 0, selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil else { return nil }
+        guard let box, bounds.width > 0, bounds.height > 0, !hasTiles, selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil else { return nil }
         guard let l = LoomLetters(box: box, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return nil }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -731,7 +775,7 @@ final class TextLayer: LoomLayer {
         return true
     }
 
-    var hasGlyphs: Bool { image != nil || live != nil }
+    var hasGlyphs: Bool { image != nil || live != nil || hasTiles }
 
     static func sameInk(_ a: CGColor, _ b: CGColor) -> Bool {
         let space = LoomRasterSpace.sRGB
@@ -815,6 +859,7 @@ final class TextLayer: LoomLayer {
         endLetters()
         dropMorph()
         dropLive()
+        dropTiles()
         roll?.remove()
         roll = nil
         rollPlayed = 0
@@ -930,7 +975,7 @@ final class TextLayer: LoomLayer {
 
     private func startMorph(from old: TextBox?, to new: TextBox?, color newColor: CGColor, inset newInset: Insets, align newAlign: Align) -> Bool {
         dropMorph()
-        guard let old, let new, let shown, !TextLayer.reducesMotion(), superlayer != nil, bounds.width > 0, bounds.height > 0,
+        guard let old, let new, let shown, !hasTiles, !TextLayer.reducesMotion(), superlayer != nil, bounds.width > 0, bounds.height > 0,
               selection == nil, emoji.isEmpty, dust.isEmpty, revealing == nil, roll == nil, shader == nil, letters == nil, glyphs == nil, !revealed else { return false }
         let moving = animation(forKey: "position") != nil
         let shift = moving ? CGPoint.zero : CGPoint(x: shown.origin.x - frame.minX, y: shown.origin.y - frame.minY)
@@ -1024,6 +1069,60 @@ final class TextLayer: LoomLayer {
     private var syncOnce = false
     private var configured = false
 
+    private func dropTiles() {
+        guard tileWork != nil || hasTiles else { return }
+        tileWork?.cancel()
+        tileWork = nil
+        if hasTiles {
+            displayedBox = nil
+            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
+        for tile in tiles { tile.removeFromSuperlayer() }
+        tiles.removeAll(keepingCapacity: true)
+    }
+
+    @inline(__always)
+    private func refreshTilesIfNeeded(_ box: TextBox, size: CGSize, scale: CGFloat) -> Bool {
+        guard (size.height + Self.outset.height * 2) * scale > CGFloat(LoomRuntimeLimits.bitmapSide - 1),
+              box.key.host != nil, let pixels = TextRasterizer.tallBitmap(size: size, scale: scale) else {
+            if tileWork != nil || hasTiles { dropTiles() }
+            return false
+        }
+        let key = TextRasterizer.key(box, color, size, scale, inset, align, rasterSpace)
+        if key != renderedKey { refreshTiles(box, key: key, pixels: pixels) }
+        return true
+    }
+
+    private func refreshTiles(_ box: TextBox, key: TextRasterizer.Key, pixels: (width: Int, height: Int)) {
+        renderedKey = key
+        generation += 1
+        let currentGeneration = generation
+        let spoiler: TextBox.SpoilerMode = revealed && revealing == nil ? .shown : .hidden
+        tileWork?.cancel()
+        tileWork = TextRasterizer.shared.drawTiles(box, key: key, pixels: pixels, selection: selection, spoiler: spoiler) { [weak self, weak box] images in
+            guard let self, let box, self.generation == currentGeneration, self.box === box else { return }
+            self.dropTiles()
+            self.dropLive()
+            self.image = nil
+            guard !images.isEmpty else {
+                self.renderedKey = nil
+                return
+            }
+            let host = self.glyphs ?? self
+            for (frame, image) in images {
+                let tile = CALayer()
+                tile.anchorPoint = .zero
+                tile.frame = frame
+                tile.contentsScale = key.scale
+                tile.contents = image
+                host.insertSublayer(tile, at: 0)
+                self.tiles.append(tile)
+            }
+            self.displayedBox = box
+            (self.renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
+    }
+
     func refresh() {
         if let l = letters {
             if let box, l.matches(box, color, bounds.size, contentsScale, inset, align) { return }
@@ -1037,25 +1136,31 @@ final class TextLayer: LoomLayer {
         }
         let sync = syncOnce
         syncOnce = false
-        shown = box != nil && bounds.width > 0 && bounds.height > 0 ? (bounds.size, frame.origin) : nil
-        guard let box = box, bounds.width > 0, bounds.height > 0 else {
+        let size = bounds.size
+        shown = box != nil && size.width > 0 && size.height > 0 ? (size, frame.origin) : nil
+        guard let box = box, size.width > 0, size.height > 0 else {
             dropLive()
+            dropTiles()
             image = nil
             renderedKey = nil
             return
         }
-        if let g = glyphs, g.contentsScale != contentsScale { g.contentsScale = contentsScale }
+        let scale = contentsScale
+        if let g = glyphs, g.contentsScale != scale { g.contentsScale = scale }
         if !box.emojis.isEmpty || !emoji.isEmpty { updateEmoji(box) }
         if selection != nil || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
             applyGravity(0)
-            generation += 1
-            renderedKey = nil
             if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, selection == nil, !revealed,
                revealing == nil, glyphs == nil, shader == nil, roll == nil, emoji.isEmpty {
+                generation += 1
+                renderedKey = nil
+                dropTiles()
                 showLive(box, below: dust.first)
-            } else {
+            } else if !refreshTilesIfNeeded(box, size: size, scale: scale) {
+                generation += 1
+                renderedKey = nil
                 dropLive()
-                image = TextRasterizer.draw(box, color: color, size: bounds.size, scale: contentsScale, inset: inset, align: align, space: rasterSpace, selection: selection, spoiler: revealed && revealing == nil ? .shown : .hidden)
+                image = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: rasterSpace, selection: selection, spoiler: revealed && revealing == nil ? .shown : .hidden)
             }
             updateDust(box)
             return
@@ -1063,17 +1168,19 @@ final class TextLayer: LoomLayer {
         if !dust.isEmpty { removeDust() }
         if glyphs == nil, shader == nil,
            TextLayer.drawsLive(box, color: color, space: rasterSpace) || (renderer?.prefersSharedTextRasters != true && storesLive(box)) {
+            if tileWork != nil || hasTiles { dropTiles() }
             generation += 1
             renderedKey = nil
             showLive(box)
             return
         }
+        if refreshTilesIfNeeded(box, size: size, scale: scale) { return }
         let leavesLive = live != nil
         if leavesLive {
             dropLive()
             renderedKey = nil
         }
-        let plan = TextRasterizer.plan(box, color: color, size: bounds.size, scale: contentsScale, inset: inset, align: align, space: rasterSpace, ink: { self.boxInk(box) })
+        let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: inset, align: align, space: rasterSpace, ink: { self.boxInk(box) })
         applyGravity(plan.mode)
         guard plan.key != renderedKey else { return }
         renderedKey = plan.key
@@ -1083,7 +1190,7 @@ final class TextLayer: LoomLayer {
             return
         }
         let g = generation
-        TextRasterizer.shared.miss(plan, box: box, color: color, scale: contentsScale, async: TextRasterizer.shared.asyncEnabled && !sync && !leavesLive) { image in
+        TextRasterizer.shared.miss(plan, box: box, color: color, scale: scale, async: TextRasterizer.shared.asyncEnabled && !sync && !leavesLive) { image in
             guard self.generation == g else { return }
             self.image = image
         }
@@ -1278,6 +1385,7 @@ final class TextLayer: LoomLayer {
     func revealForTextProjection() {
         guard let box, !box.spoilers.isEmpty else { return }
         revealed = true
+        renderedKey = nil
         refresh()
     }
 
@@ -1301,6 +1409,7 @@ final class TextLayer: LoomLayer {
             guard let self = self, let overlay = overlay, self.revealing === overlay else { return }
             overlay.removeFromSuperlayer()
             self.revealing = nil
+            self.renderedKey = nil
             self.refresh()
         }
         for d in fading {
