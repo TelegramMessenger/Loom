@@ -2058,16 +2058,34 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         refreshOutlines()
     }
 
-    private func show(_ doc: Document) throws {
+    private func resetDebugger(for handlers: [Handler]) {
         let selected = breakpointPopup.selectedItem?.representedObject as? String
         debugger.reset()
-        breakpointPopup.removeAllItems()
-        breakpointPopup.addItem(withTitle: "No breakpoint")
-        for handler in doc.handlers {
+        let itemCount = breakpointPopup.numberOfItems
+        var kept = 0
+        while kept < handlers.count, kept + 1 < itemCount,
+              let name = breakpointPopup.item(at: kept + 1)?.representedObject as? String,
+              name.utf8.elementsEqual(handlers[kept].name.utf8) {
+            kept += 1
+        }
+        let firstChangedItem = kept + 1
+        if itemCount == 0 || itemCount - firstChangedItem > 1 {
+            breakpointPopup.removeAllItems()
+            breakpointPopup.addItem(withTitle: "No breakpoint")
+            kept = 0
+        } else if firstChangedItem < itemCount {
+            if breakpointPopup.indexOfSelectedItem == firstChangedItem { breakpointPopup.selectItem(at: 0) }
+            breakpointPopup.removeItem(at: firstChangedItem)
+        }
+        for handler in handlers.dropFirst(kept) {
             breakpointPopup.addItem(withTitle: "Break on \(handler.name)")
             breakpointPopup.lastItem?.representedObject = handler.name
             if selected == handler.name { breakpointPopup.select(breakpointPopup.lastItem) }
         }
+    }
+
+    private func show(_ doc: Document) throws {
+        resetDebugger(for: doc.handlers)
         if let preview { config.documentScope?.detach(preview.runtime) }
         if let view = preview, editedScenario == nil, mockPreview == nil {
             journal.diagnostics.withRecording { view.update(context: context, document: doc) }
