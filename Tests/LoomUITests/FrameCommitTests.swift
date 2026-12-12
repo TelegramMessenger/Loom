@@ -79,6 +79,28 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.endFrames()
     }
 
+    func testImageDeliveryAfterFramesEndCannotBeOverwrittenByThePendingFrame() {
+        let layer = CALayer()
+        let preview = FakeImageSource.image("preview")
+        let full = FakeImageSource.image("full")
+        var order: [String] = []
+        LoomFrameCommit.beginFrames()
+        LoomFrameCommit.deliver {
+            order.append("preview")
+            layer.contents = preview
+        }
+        LoomFrameCommit.endFrames()
+        LoomFrameCommit.deliver {
+            order.append("full")
+            layer.contents = full
+        }
+        XCTAssertNil(layer.contents)
+        waitForDrain()
+        XCTAssertEqual(order, ["preview", "full"])
+        XCTAssertTrue(layer.contents as AnyObject? === full)
+        XCTAssertFalse(LoomFrameCommit.hasPending)
+    }
+
     func testPendingWorkDrainsAfterFramesEnd() {
         let layer = CALayer()
         LoomFrameCommit.beginFrames()
