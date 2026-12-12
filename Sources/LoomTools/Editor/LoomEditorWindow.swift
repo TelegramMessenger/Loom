@@ -119,6 +119,54 @@ final class WindowCloseObserver: NSObject {
 }
 
 extension Value {
+    func literalPrefix(_ limit: Int) -> String {
+        guard limit > 0 else { return "" }
+        switch self {
+        case .list, .record: break
+        default: return String(literal.prefix(limit))
+        }
+        var text = ""
+        var remaining = limit
+
+        func append(_ fragment: String) {
+            var end = fragment.startIndex
+            while remaining > 0, end != fragment.endIndex {
+                fragment.formIndex(after: &end)
+                remaining -= 1
+            }
+            text.append(contentsOf: fragment[..<end])
+        }
+
+        func visit(_ value: Value) {
+            switch value {
+            case let .list(items):
+                append("[")
+                for (index, item) in items.enumerated() {
+                    if index != 0 { append(", ") }
+                    guard remaining > 0 else { return }
+                    visit(item)
+                }
+                append("]")
+            case let .record(record) where !record.isEmpty:
+                append("[")
+                guard remaining > 0 else { return }
+                for (index, field) in record.sorted(by: { $0.key < $1.key }).enumerated() {
+                    if index != 0 { append(", ") }
+                    guard remaining > 0 else { return }
+                    append("\"\(field.key)\": ")
+                    guard remaining > 0 else { return }
+                    visit(field.value)
+                }
+                append("]")
+            default:
+                append(value.literal)
+            }
+        }
+
+        visit(self)
+        return text
+    }
+
     var literal: String {
         switch self {
         case .null: return "nil"
