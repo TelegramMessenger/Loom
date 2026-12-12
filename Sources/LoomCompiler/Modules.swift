@@ -117,16 +117,17 @@ struct ModuleGraph {
             return (entry, graph)
         }
 
-        private func remap(_ type: LoomType, table: [String: String]) -> LoomType {
+        private func remap(_ type: LoomType, table: [String: String], generics: Set<String> = []) -> LoomType {
             switch type {
             case let .named(name):
+                if !generics.isEmpty, generics.contains(name) { return type }
                 return .named(table[name] ?? name)
             case let .list(element):
-                return .list(remap(element, table: table))
+                return .list(remap(element, table: table, generics: generics))
             case let .dictionary(key, value):
-                return .dictionary(remap(key, table: table), remap(value, table: table))
+                return .dictionary(remap(key, table: table, generics: generics), remap(value, table: table, generics: generics))
             case let .optional(wrapped):
-                return .optional(remap(wrapped, table: table))
+                return .optional(remap(wrapped, table: table, generics: generics))
             case .null, .unknown:
                 return type
             }
@@ -226,22 +227,17 @@ struct ModuleGraph {
                 guard let key = own[function.name] else { continue }
                 entry.functions.append((key, function.params, function.body, function.loc))
                 let types = file.functionTypes[function.name]
-                let typeTable: [String: String]
-                if let generics = types?.generics, !generics.isEmpty {
-                    typeTable = visibleTypes.filter { !generics.contains($0.key) }
-                } else {
-                    typeTable = visibleTypes
-                }
+                let generics = types?.generics ?? []
                 if let types {
                     entry.functionTypes[key] = FunctionTypes(
-                        parameters: types.parameters.mapValues { remap($0, table: typeTable) },
-                        result: types.result.map { remap($0, table: typeTable) },
-                        generics: types.generics
+                        parameters: types.parameters.mapValues { remap($0, table: visibleTypes, generics: generics) },
+                        result: types.result.map { remap($0, table: visibleTypes, generics: generics) },
+                        generics: generics
                     )
                 }
                 if let bindings = file.funcBindings[function.name] {
                     entry.funcBindings[key] = bindings.map {
-                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: typeTable) }, value: $0.value, loc: $0.loc)
+                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: visibleTypes, generics: generics) }, value: $0.value, loc: $0.loc)
                     }
                 }
             }
