@@ -20,6 +20,15 @@ final class EditorChangedLinesTests: XCTestCase {
         XCTAssertEqual(editor.changedLines, [1])
     }
 
+    func testGutterKeepsLineFeedBoundariesAndUnicodeEquality() {
+        let saved = "Café\r\n\r\n👩🏽‍💻\n"
+        XCTAssertEqual(LoomCodeEditorView.changedLines(from: saved, to: "Cafe\u{301}\r\n\r\n👩🏽‍💻\n"), [])
+        XCTAssertEqual(LoomCodeEditorView.changedLines(from: saved, to: "Café\n\r\n👩🏽‍💻\n"), [1])
+        XCTAssertEqual(LoomCodeEditorView.changedLines(from: saved, to: "Café\r\nText()\r\n👩🏽‍💻\n"), [2])
+        XCTAssertEqual(LoomCodeEditorView.changedLines(from: saved, to: "Café\r\n\r\n👩🏽‍💻"), [3])
+        XCTAssertEqual(LoomCodeEditorView.changedLines(from: "", to: "\n\n"), [2, 3])
+    }
+
     func testGutterMarksAcrossDraftEdits() {
         XCTAssertEqual(LoomCodeEditorView.changedLines(from: "a\nb\nc", to: "a\nc"), [2])
         XCTAssertEqual(LoomCodeEditorView.changedLines(from: "a\nb", to: "a\nb\nc"), [3])

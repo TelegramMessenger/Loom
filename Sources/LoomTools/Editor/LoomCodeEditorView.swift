@@ -133,8 +133,35 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     public static func changedLines(from old: String, to new: String) -> Set<Int> {
-        let before = old.components(separatedBy: "\n")
-        let after = new.components(separatedBy: "\n")
+        struct Lines {
+            let text: String
+            let ends: [String.Index]
+
+            init(_ source: String) {
+                var text = source
+                text.makeContiguousUTF8()
+                let bytes = text.utf8
+                var ends: [String.Index] = []
+                var start = bytes.startIndex
+                while let newline = bytes[start...].firstIndex(of: 10) {
+                    ends.append(newline)
+                    start = bytes.index(after: newline)
+                }
+                ends.append(bytes.endIndex)
+                self.text = text
+                self.ends = ends
+            }
+
+            var count: Int { ends.count }
+
+            subscript(line: Int) -> Substring {
+                let start = line == 0 ? text.startIndex : text.utf8.index(after: ends[line - 1])
+                return text[start..<ends[line]]
+            }
+        }
+
+        let before = Lines(old)
+        let after = Lines(new)
         var prefix = 0
         while prefix < before.count, prefix < after.count, before[prefix] == after[prefix] { prefix += 1 }
         guard prefix < before.count || prefix < after.count else { return [] }
