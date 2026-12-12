@@ -175,7 +175,7 @@ extension LoomEditorView {
         case .store:
             if let store = config.demoTools?.store {
                 let entries = store.read()
-                content = entries.isEmpty ? "No stored keys" : entries.keys.sorted().prefix(200).map { "\($0)  =  \(String(entries[$0]!.literal.prefix(280)))" }.joined(separator: "\n")
+                content = entries.isEmpty ? "No stored keys" : entries.keys.sorted().prefix(200).map { "\($0)  =  \(entries[$0]!.literalPrefix(280))" }.joined(separator: "\n")
             } else {
                 content = "This host has no Demo store"
             }
@@ -185,8 +185,8 @@ extension LoomEditorView {
             content = sources.isEmpty ? "No source subscriptions in this document" : sources.map { source in
                 let signature = config.context.libraries.function(source.name)?.signature ?? source.name
                 let limit = sourceLimit(source.name, arguments: source.arguments)
-                let args = source.arguments.map { String($0.literal.prefix(90)) }.joined(separator: ", ")
-                let value = String(source.value.literal.prefix(400))
+                let args = source.arguments.map { $0.literalPrefix(90) }.joined(separator: ", ")
+                let value = source.value.literalPrefix(400)
                 return "\(signature) → \(source.slot)  [\(source.connected ? "connected" : "inactive")]\n  \(limit)\n  args (\(args)) · last \(value)"
             }.joined(separator: "\n\n")
         case .tasks:
