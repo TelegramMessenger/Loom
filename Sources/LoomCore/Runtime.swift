@@ -830,6 +830,7 @@ public final class LoomRuntime {
     public let hasBlocksPaging: Bool
     public let hasSwallowsScroll: Bool
     private var scrollTargetBranches = Set<Int32>()
+    package private(set) var hierarchyGeneration = 0
     var storedScrollTargetGeneration = 0
     var storedRealizedTooltipCount = 0
     package private(set) var scrollTargetGeneration: Int {
@@ -3857,7 +3858,10 @@ public final class LoomRuntime {
             pending.needsLayout = true
             if d.contains(.children), !sameRowOrder, e.isLazy { e.lazyState.invalidateCreatedRange() }
             if d.contains(.children) || hiddenChanged {
-                if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
+                if d.contains(.children) {
+                    hierarchyGeneration &+= 1
+                    if scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
+                }
                 e.cachedLayoutChildren = nil
                 var q = e.parent
                 while let x = q {

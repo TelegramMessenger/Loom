@@ -11,6 +11,7 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
     var onSelect: ((Element?) -> Void)?
     private(set) var selected: Element?
     private weak var initialExpansionRoot: Element?
+    private var loadedGeneration: Int?
     private var visible = false
     private var pending = false
     private var revealing = false
@@ -64,11 +65,20 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
     func reload() {
         guard visible else { return }
         let keep = selected
-        outline.reloadData()
-        if let root = preview?.runtime.root, root !== initialExpansionRoot {
-            initialExpansionRoot = root
-            outline.expandItem(root)
-            for c in root.children { outline.expandItem(c) }
+        let runtime = preview?.runtime
+        if let runtime, runtime.root === initialExpansionRoot, loadedGeneration == runtime.hierarchyGeneration,
+           outline.numberOfRows > outline.rows(in: outline.visibleRect).length {
+            let rows = IndexSet(integersIn: 0..<outline.numberOfRows)
+            let columns = IndexSet(integersIn: 0..<outline.numberOfColumns)
+            outline.reloadData(forRowIndexes: rows, columnIndexes: columns)
+        } else {
+            loadedGeneration = runtime?.hierarchyGeneration
+            outline.reloadData()
+            if let root = runtime?.root, root !== initialExpansionRoot {
+                initialExpansionRoot = root
+                outline.expandItem(root)
+                for c in root.children { outline.expandItem(c) }
+            }
         }
         if let keep = keep, keep.parent != nil || keep === preview?.runtime.root {
             reveal(keep)
