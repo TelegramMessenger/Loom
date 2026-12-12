@@ -463,11 +463,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     private func syncDiagnostics() {
-        let text = codeView.string
+        let located = diagnostics.filter { $0.line > 0 }
+        let ranges = LoomSyntax.diagnosticRanges(codeView.string, locations: located.map { ($0.line, max(1, $0.column)) })
         var marks: [CodeDiagnosticMark] = []
         var lines: [Int: Bool] = [:]
-        for diagnostic in diagnostics where diagnostic.line > 0 {
-            let range = LoomSyntax.range(text, line: diagnostic.line, column: max(1, diagnostic.column))
+        for (diagnostic, range) in zip(located, ranges) {
             marks.append(CodeDiagnosticMark(line: diagnostic.line, column: diagnostic.column, range: range, message: diagnostic.message, isError: diagnostic.isError, hasQuickFix: false))
             lines[diagnostic.line] = (lines[diagnostic.line] ?? false) || diagnostic.isError
         }
