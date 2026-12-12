@@ -36,6 +36,45 @@ final class RowLocalsTests: XCTestCase {
         }
     }
 
+    func testLazyRowsKeepDuplicateOrderAcrossFullAndPartialChanges() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        ScrollView { List { for item in items key item { Text(str(item)) } } }
+        """)
+        let old = [0, 1, 2, 5, 7, 5, 7, 5, 5, 9, 10, 11]
+        let new = [0, 1, 2, 7, 5, 7, 5, 7, 7, 9, 10, 11]
+        let expected: [Int?] = [0, 1, 2, 4, 3, 6, 5, nil, nil, 9, 10, 11]
+        for laidOut in [false, true] {
+            let rt = LoomRuntime(document: doc, initialState: ["items": .list(old.map(Value.int))])
+            let list = try XCTUnwrap(rt.lazyForEaches.first)
+            let rows = try old.indices.map { try XCTUnwrap(rt.realize(list, row: $0)) }
+            _ = rt.flush()
+            if laidOut {
+                LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+            }
+            XCTAssertEqual(list.offsetsValid, laidOut)
+            let heights = old.indices.map { CGFloat(20 + $0) }
+            list.rowHeights = heights
+            rt.set("items", .list(new.map(Value.int)))
+            _ = rt.flush()
+            XCTAssertEqual(list.offsetsValid, laidOut)
+            let updated = try XCTUnwrap(list.lazyRows)
+            XCTAssertEqual(updated.count, expected.count)
+            for (index, previous) in expected.enumerated() {
+                if let previous {
+                    XCTAssertTrue(updated[index] === rows[previous])
+                    XCTAssertEqual(list.rowHeightList[index], heights[previous])
+                    XCTAssertEqual(updated[index]?.locals.last, .int(index))
+                } else {
+                    XCTAssertNil(updated[index])
+                    XCTAssertEqual(rt.realize(list, row: index)?.key, .int(new[index]))
+                }
+            }
+            XCTAssertNil(rows[7].parent)
+            XCTAssertNil(rows[8].parent)
+        }
+    }
+
     func testAChangedRowItemReachesEveryDescendant() throws {
         let doc = try LoomCompiler.compile("""
         state items = []

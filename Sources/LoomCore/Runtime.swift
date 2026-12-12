@@ -5865,13 +5865,37 @@ public final class LoomRuntime {
         return true
     }
 
+    private struct LazyRowQueue<Metadata> {
+        private var first: (Element, Metadata)?
+        private var rest: ArraySlice<(Element, Metadata)> = []
+
+        mutating func append(_ row: Element, _ metadata: Metadata) {
+            if first == nil {
+                first = (row, metadata)
+            } else {
+                rest.append((row, metadata))
+            }
+        }
+
+        mutating func popFirst() -> (Element, Metadata)? {
+            guard let first else { return nil }
+            self.first = rest.popFirst()
+            return first
+        }
+
+        func forEachRemaining(_ visit: (Element) -> Void) {
+            if let first { visit(first.0) }
+            for (row, _) in rest { visit(row) }
+        }
+    }
+
     private func reconcileLazy(_ e: Element, node: Node, items: [Value], changed: SlotSet) {
-        var old: [Value: [(Element, CGFloat)]] = [:]
+        var old: [Value: LazyRowQueue<CGFloat>] = [:]
         var oldFirst = Int.max, oldLast = -1
         let oldCount = e.rowCount
         for (i, r) in (e.lazyRows ?? []).enumerated() {
             if let row = r {
-                old[row.key, default: []].append((row, e.rowHeights[i]))
+                old[row.key, default: LazyRowQueue()].append(row, e.rowHeights[i])
                 oldFirst = min(oldFirst, i)
                 oldLast = i
             }
@@ -5890,12 +5914,10 @@ public final class LoomRuntime {
                 locals[itemSlot] = item
                 locals[itemSlot + 1] = .int(i)
                 let key = rowKey(node, locals: locals, item: item)
-                guard var bucket = old[key], !bucket.isEmpty else {
+                guard let index = old.index(forKey: key), let (row, h) = old.values[index].popFirst() else {
                     inserted = true
                     continue
                 }
-                let (row, h) = bucket.removeFirst()
-                old[key] = bucket
                 let before = stats.evaluations
                 let rowChanged = updateMatchedRow(row, template: template, locals: locals, outer: &outer, changed: changed)
                 if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -5912,7 +5934,7 @@ public final class LoomRuntime {
                 e.insertedSpan = lower <= upper ? lower...upper : nil
             }
         }
-        for bucket in old.values { for (row, _) in bucket { remove(row) } }
+        for queue in old.values { queue.forEachRemaining(remove) }
         e.lazyRows = rows
         e.rowHeights = heights
         e.children = children
@@ -6262,7 +6284,7 @@ public final class LoomRuntime {
         let keyNeedsEval = rowKeyNeedsEval(node)
         var kept: [(row: Element, from: Int, to: Int)] = []
         kept.reserveCapacity(e.children.count)
-        var middle: [Value: [(row: Element, from: Int)]] = [:]
+        var middle: [Value: LazyRowQueue<Int>] = [:]
         var oldFirst = Int.max, oldLast = -1
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         for row in e.children {
@@ -6270,7 +6292,7 @@ public final class LoomRuntime {
             oldFirst = min(oldFirst, i)
             oldLast = max(oldLast, i)
             if i >= p && i < oldEnd {
-                middle[row.key, default: []].append((row, i))
+                middle[row.key, default: LazyRowQueue()].append(row, i)
                 continue
             }
             let j = i < p ? i : i + delta
@@ -6294,13 +6316,11 @@ public final class LoomRuntime {
                     locals[itemSlot] = items[j]
                     locals[indexSlot] = .int(j)
                     let key = rowKey(node, locals: locals, item: items[j])
-                    guard var bucket = middle[key], !bucket.isEmpty else {
+                    guard let index = middle.index(forKey: key), let (row, i) = middle.values[index].popFirst() else {
                         inserted = true
                         middleHeights[j - p] = hintedHeight(e, items[j])
                         continue
                     }
-                    let (row, i) = bucket.removeFirst()
-                    middle[key] = bucket
                     kept.append((row, i, j))
                     middleRows[j - p] = row
                     let hinted = rowHeightHint != nil && !LazyEdit.same(row.locals[itemSlot], items[j]) ? hintedHeight(e, items[j]) : 0
@@ -6308,7 +6328,7 @@ public final class LoomRuntime {
                 }
             }
         }
-        for bucket in middle.values { for (row, _) in bucket { remove(row) } }
+        for queue in middle.values { queue.forEachRemaining(remove) }
         var firstMatched = Int.max, lastMatched = -1
         var children: [Element] = []
         children.reserveCapacity(kept.count)
