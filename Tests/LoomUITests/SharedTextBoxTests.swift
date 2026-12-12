@@ -27,6 +27,36 @@ final class SharedTextBoxTests: XCTestCase {
         LoomSharedTextBoxes.shared.removeAll()
     }
 
+    func testWrappedAndTruncatedTextMatchesColdLayoutAfterMeasuringNaturalWidth() throws {
+        let warmed = TextSystem(theme: .light)
+        warmed.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        let cold = TextSystem(theme: .light)
+        cold.sharedBoxes = nil
+        for string in ["The quick brown fox jumps over the lazy dog 123", "مرحبا بالعالم 123 — café 👩🏽‍💻", "Short   ", "First line\nSecond line"] {
+            for (limit, truncation, indent) in [(0, 0, 0), (1, 0, 0), (1, 1, 0), (2, 2, 0), (2, 0, 20)] {
+                var key = TextKey(text: string, font: FontSpec(size: 13, weight: nil), lineLimit: limit, align: .start, strike: false, underline: false)
+                key.truncation = UInt8(truncation)
+                key.firstLineIndent = CGFloat(indent)
+                let natural = warmed.box(for: key)
+                for width: CGFloat in [4, 44, 85.5, 145, natural.size.width - 1, natural.size.width - 0.25, natural.size.width] {
+                    let actual = try XCTUnwrap(warmed.layout(key, width: width, generation: nil))
+                    let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
+                    XCTAssertEqual(actual.size, expected.size)
+                    XCTAssertEqual(actual.origins, expected.origins)
+                    XCTAssertEqual(actual.truncated, expected.truncated)
+                    XCTAssertEqual(actual.wrapped, expected.wrapped)
+                    XCTAssertEqual(actual.lines.count, expected.lines.count)
+                    XCTAssertEqual(actual.truncationSource != nil, expected.truncationSource != nil)
+                    for (a, b) in zip(actual.lines, expected.lines) {
+                        XCTAssertEqual(CTLineGetStringRange(a).location, CTLineGetStringRange(b).location)
+                        XCTAssertEqual(CTLineGetStringRange(a).length, CTLineGetStringRange(b).length)
+                        XCTAssertEqual(CTLineGetTypographicBounds(a, nil, nil, nil), CTLineGetTypographicBounds(b, nil, nil, nil))
+                    }
+                }
+            }
+        }
+    }
+
     func testASecondViewReusesTheShapedBoxesWithoutShaping() throws {
         let first = try view()
         let second = try view()

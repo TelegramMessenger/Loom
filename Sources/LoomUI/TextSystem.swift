@@ -2034,17 +2034,19 @@ public final class TextSystem: TextMeasurer {
         guard !k.secret, let pool = sharedBoxes else { return shape(k, width: width, generation: g) }
         let shared = LoomSharedTextBoxes.Key(palette: palette, text: k, width: width)
         if let b = pool.get(shared), !b.themed || b.paletteIdentity == identity { return b }
-        if width < .greatestFiniteMagnitude, let b = pool.get(LoomSharedTextBoxes.Key(palette: palette, text: k, width: .greatestFiniteMagnitude)), b.serves(width), !b.themed || b.paletteIdentity == identity {
-            return b
+        var exceedsWidth = false
+        if width < .greatestFiniteMagnitude, let ideal = pool.get(LoomSharedTextBoxes.Key(palette: palette, text: k, width: .greatestFiniteMagnitude)), !ideal.themed || ideal.paletteIdentity == identity {
+            if ideal.serves(width) { return ideal }
+            exceedsWidth = !ideal.wrapped && k.firstLineIndent == 0 && k.spans.isNull && k.markdown.isEmpty && ideal.size.width > ceil(width)
         }
-        guard let b = shape(k, width: width, generation: g) else { return nil }
+        guard let b = shape(k, width: width, generation: g, exceedsWidth: exceedsWidth) else { return nil }
         if b.images.isEmpty, !resizing || b.width == .greatestFiniteMagnitude {
             pool.set(b.width == .greatestFiniteMagnitude ? LoomSharedTextBoxes.Key(palette: palette, text: k, width: .greatestFiniteMagnitude) : shared, b)
         }
         return b
     }
 
-    private func shape(_ k: TextKey, width: CGFloat, generation g: Int?) -> TextBox? {
+    private func shape(_ k: TextKey, width: CGFloat, generation g: Int?, exceedsWidth: Bool = false) -> TextBox? {
         lock.lock()
         if let g = g, g != generation {
             lock.unlock()
@@ -2182,7 +2184,7 @@ public final class TextSystem: TextMeasurer {
             return floor(before + lineHeight - spacing * 2) + (k > 0 ? spacing : 0)
         }
         let firstLineIndent = min(k.firstLineIndent, max(0, width - 1))
-        if quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
+        if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
             let line = CTLineCreateWithAttributedString(string)
             let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
             let occupied = w + firstLineIndent
@@ -2240,7 +2242,8 @@ public final class TextSystem: TextMeasurer {
                 let lineWidth = breakWidth - indent
                 var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(lineWidth))
                 if count <= 0 { count = 1 }
-                var line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+                let range = CFRange(location: start, length: count)
+                let line: CTLine
                 let isLast = lines.count + 1 == limit && start + count < length
                 if isLast {
                     let rest = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: length - start))
@@ -2261,8 +2264,10 @@ public final class TextSystem: TextMeasurer {
                     tokenAttributes[TextBox.truncationTokenKey] = true
                     truncationSource = rest
                     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
-                    line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? line
+                    line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? CTTypesetterCreateLine(typesetter, range)
                     truncated = true
+                } else {
+                    line = CTTypesetterCreateLine(typesetter, range)
                 }
                 let w = min(width, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line)))
                 maxW = max(maxW, min(width, w + indent))
