@@ -105,6 +105,29 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(v.text, "say \"hi\" \\(x) \\n")
     }
 
+    func testNumberScannerPreservesDecimalBitsAndTokenBoundaries() {
+        for token in [
+            "0", "-0", "-0.0", "+.5", "-.00125", "12.", "+0007.10", ".999999999999999",
+            "999999999999999", "12345678901234.5", "0.123456789012345", "9007199254740993",
+            "1.0000000000000001", "3e-4", "-.5E+2", "5e-324", "1e309",
+        ] {
+            var scanner = NumberScanner(token + "-2.5L")
+            let expected = Double(token).flatMap { $0.isFinite ? $0 : nil }
+            XCTAssertEqual(scanner.number()?.bitPattern, expected?.bitPattern, token)
+            XCTAssertEqual(scanner.i, token.utf8.count, token)
+            XCTAssertEqual(scanner.number(), -2.5, token)
+            XCTAssertEqual(scanner.rest(), "L", token)
+        }
+
+        var adjacent = NumberScanner(" , .25.75e+L")
+        XCTAssertEqual(adjacent.number(), 0.25)
+        XCTAssertEqual(adjacent.number(), 0.75)
+        XCTAssertEqual(adjacent.rest(), "e+L")
+        var invalid = NumberScanner(" , -.Z")
+        XCTAssertNil(invalid.number())
+        XCTAssertEqual(invalid.rest(), "-.Z")
+    }
+
     func testShapesArcsAndPathGrammar() throws {
         let (c, w) = try vector("""
         <svg viewBox="0 0 100 100">
