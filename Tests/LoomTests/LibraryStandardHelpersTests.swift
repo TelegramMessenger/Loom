@@ -5,6 +5,17 @@ import XCTest
 final class LibraryStandardHelpersTests: XCTestCase {
     private let libs = LoomLibraries.standard
 
+    func testStandardLibraryDeclarationsMatchTheirLookups() {
+        for library in libs.libraries.values {
+            var names = Set<String>()
+            for function in library.functions {
+                let signature = "\(function.kind) \(function.name)"
+                XCTAssertTrue(names.insert(signature).inserted, signature)
+                XCTAssertEqual(libs.function(function.name, kind: function.kind), function, signature)
+            }
+        }
+    }
+
     func testFormatCurrencyCoversAllCurrenciesAndEdgeCases() {
         func fmt(_ amount: Int, _ code: String) -> Value {
             libs.callPure("format.currency", [.int(amount), .string(code)])
