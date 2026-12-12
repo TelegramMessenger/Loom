@@ -4855,10 +4855,53 @@ public final class LoomRuntime {
         while let x = p {
             let before = x.subtreeDeps
             let beforeLocals = x.subtreeUsesLocals
-            recomputeSubtree(x)
+            if x === e || x.kind != .forEach || !recomputeFromEdgeRows(x) {
+                recomputeSubtree(x)
+            }
             if x !== e && before == x.subtreeDeps && beforeLocals == x.subtreeUsesLocals { break }
             p = x.parent
         }
+    }
+
+    private var lastRowInputs: (node: Int32, deps: SlotSet, usesLocals: Bool)?
+
+    private func rowInputs(_ id: Int32) -> (deps: SlotSet, usesLocals: Bool)? {
+        if let last = lastRowInputs, last.node == id { return (last.deps, last.usesLocals) }
+        var deps = SlotSet()
+        var usesLocals = false
+        var remaining = 32
+        func collect(_ child: Int32) -> Bool {
+            let index = Int(child)
+            guard remaining > 0, nodes.indices.contains(index) else { return false }
+            remaining -= 1
+            let node = nodes[index]
+            guard node.kind != .forEach else { return false }
+            if !node.props.isEmpty {
+                guard propPlans.indices.contains(index), let plan = propPlans[index] else { return false }
+                deps.formUnion(plan.deps)
+                usesLocals = usesLocals || plan.usesLocals
+            }
+            return node.children.allSatisfy(collect)
+        }
+        guard nodes[Int(id)].children.allSatisfy(collect) else { return nil }
+        lastRowInputs = (id, deps, usesLocals)
+        return (deps, usesLocals)
+    }
+
+    private func recomputeFromEdgeRows(_ list: Element) -> Bool {
+        guard list.children.count >= 32, let first = list.children.first, let last = list.children.last,
+              let inputs = rowInputs(list.node) else { return false }
+        let usesLocals = list.usesLocals || first.subtreeUsesLocals || last.subtreeUsesLocals
+        guard usesLocals || !inputs.usesLocals else { return false }
+        var deps = list.deps
+        deps.formUnion(first.subtreeDeps)
+        deps.formUnion(last.subtreeDeps)
+        var possible = deps
+        possible.formUnion(inputs.deps)
+        guard possible == deps else { return false }
+        list.subtreeDeps = deps
+        list.subtreeUsesLocals = usesLocals
+        return true
     }
 
     private func addDepsUp(_ e: Element, from child: Element) {
