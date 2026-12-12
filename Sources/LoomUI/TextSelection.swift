@@ -22,10 +22,10 @@ extension TextBox {
         var closestDistance = CGFloat.greatestFiniteMagnitude
         let point = CGPoint(x: location.x, y: location.y + 5)
         for i in 0..<lines.count {
-            let rect = lineFrame(i)
-            let p = CGPoint(x: point.x, y: point.y + rect.height / 2)
-            if rect.contains(p) { return i }
-            let d = abs(p.y - rect.midY)
+            let band = CGRect(origin: origins[i], size: CGSize(width: 0, height: lineHeight))
+            let p = CGPoint(x: point.x, y: point.y + band.height / 2)
+            if p.y >= band.minY, p.y <= band.maxY, lineFrame(i).contains(p) { return i }
+            let d = abs(p.y - band.midY)
             if d < closestDistance {
                 closestDistance = d
                 closest = i
@@ -73,37 +73,28 @@ extension TextBox {
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
         var selected = NSRange(location: NSNotFound, length: 0)
         guard !lines.isEmpty else { return selected }
-        let startLine = findIndex(start)
-        let currentLine = findIndex(current)
-        let dif = abs(startLine - currentLine)
-        let reversed = currentLine < startLine
-        var i = startLine
-        while reversed ? i >= currentLine : i <= currentLine {
+        let anchor = (line: findIndex(start), point: start)
+        let cursor = (line: findIndex(current), point: current)
+        let reversed = cursor.line < anchor.line
+        let first = reversed ? cursor : anchor
+        let last = reversed ? anchor : cursor
+        for i in stride(from: anchor.line, through: cursor.line, by: reversed ? -1 : 1) {
             let line = lines[i]
             let r = lineRange(i)
             let dx = hostDecoration?.selectionGeometry?.dragX(i) ?? origins[i].x
-            var startIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: start.x - dx, y: start.y))
-            var endIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: current.x - dx, y: current.y))
-            if dif > 0 {
-                if i != currentLine { endIndex = r.location + r.length }
-                if i != startLine { startIndex = r.location }
-                if reversed {
-                    if i == startLine {
-                        endIndex = startIndex
-                        startIndex = r.location
-                    }
-                    if i == currentLine {
-                        startIndex = endIndex
-                        endIndex = r.location + r.length
-                    }
-                }
+            var startIndex = r.location
+            var endIndex = NSMaxRange(r)
+            if i == first.line {
+                startIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: first.point.x - dx, y: first.point.y))
+            }
+            if i == last.line {
+                endIndex = CTLineGetStringIndexForPosition(line, CGPoint(x: last.point.x - dx, y: last.point.y))
             }
             if startIndex > endIndex { swap(&startIndex, &endIndex) }
             if endIndex - startIndex > 0 && (selected.location == NSNotFound || selected.location > startIndex) {
                 selected.location = startIndex
             }
             selected.length += endIndex - startIndex
-            i += reversed ? -1 : 1
         }
         if selected.location != NSNotFound, selected.length > 0 {
             let lo = map(selected.location, byWord: byWord, forward: false)
