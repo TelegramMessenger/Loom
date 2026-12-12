@@ -215,6 +215,29 @@ final class ListOpsCoreTests: XCTestCase {
         ])
     }
 
+    func testSortedInsertHintsHandleEmptySectionsAndLateDisorder() throws {
+        let page = Array(0..<90)
+        let initial = try XCTUnwrap(LoomListMerge.mergeSorted(left: [], right: page, id: { $0 }, isEqual: ==, comesBefore: <))
+        XCTAssertEqual(initial.inserted.map(\.newIndex), page)
+        XCTAssertTrue(initial.inserted.allSatisfy { $0.oldIndex == nil })
+        let edited = page + [90, 91, 93, 92]
+        XCTAssertNil(LoomListMerge.mergeSorted(left: page, right: edited, id: { $0 }, isEqual: ==, comesBefore: <))
+        let tail = try XCTUnwrap(LoomListMerge.mergeSorted(left: page, right: page + [90], id: { $0 }, isEqual: ==, comesBefore: <))
+        XCTAssertEqual(tail.inserted.map(\.newIndex), [90])
+        XCTAssertNil(tail.inserted.first?.oldIndex)
+    }
+
+    func testKeyedMergeRetainsSparseRowsAndLastDuplicateMatches() {
+        let left = Array(0..<260) + [128]
+        let right = [257, 0, 63, 64, 65, 127, 128, 900]
+        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: ==, allUpdated: true)
+        XCTAssertEqual(result.updated.map(\.oldIndex), [0, 63, 64, 65, 127, 260])
+        XCTAssertEqual(result.updated.map(\.newIndex), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(result.inserted.map(\.oldIndex), [257, nil])
+        XCTAssertEqual(result.inserted.map(\.newIndex), [0, 7])
+        XCTAssertEqual(result.removed, left.indices.filter { ![0, 63, 64, 65, 127, 260].contains($0) })
+    }
+
     func testSortedChatBumpsResolvePreviousIndicesWithinTheirSection() throws {
         struct Row: Equatable {
             let id: Int

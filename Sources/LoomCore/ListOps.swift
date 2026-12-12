@@ -525,22 +525,8 @@ public enum LoomListMerge {
                 let nl = lp.count
                 let nr = rp.count
                 var removed: [Int] = []
-                var inserted: [(Int, T, Int?)] = []
+                var inserted: [(newIndex: Int, item: T, oldIndex: Int?)] = []
                 var updated: [(Int, T, Int)] = []
-                var previousIndices: [ID: Int] = [:]
-                var hasPrevious = false
-                func previousIndex(for stableId: ID) -> Int? {
-                    if !hasPrevious {
-                        previousIndices.reserveCapacity(nl)
-                        var idx = 0
-                        while idx < nl {
-                            previousIndices[id(lp[idx])] = idx
-                            idx += 1
-                        }
-                        hasPrevious = true
-                    }
-                    return previousIndices[stableId]
-                }
                 var i = 0
                 var j = 0
                 var checkedL = 0
@@ -555,9 +541,7 @@ public enum LoomListMerge {
                         checkedR = j
                     }
                     if i < nl && j < nr {
-                        let lid = id(lp[i])
-                        let rid = id(rp[j])
-                        if lid == rid {
+                        if id(lp[i]) == id(rp[j]) {
                             if allUpdated || !isEqual(lp[i], rp[j]) {
                                 updated.append((j, rp[j], i))
                             }
@@ -567,15 +551,28 @@ public enum LoomListMerge {
                             removed.append(i)
                             i += 1
                         } else {
-                            inserted.append((j, rp[j], previousIndex(for: rid)))
+                            inserted.append((j, rp[j], nil))
                             j += 1
                         }
                     } else if i < nl {
                         removed.append(i)
                         i += 1
                     } else {
-                        inserted.append((j, rp[j], previousIndex(for: id(rp[j]))))
+                        inserted.append((j, rp[j], nil))
                         j += 1
+                    }
+                }
+                if inserted.count == 1 {
+                    let target = id(inserted[0].item)
+                    inserted[0].oldIndex = (0..<nl).last { id(lp[$0]) == target }
+                } else if !inserted.isEmpty, nl > 0 {
+                    var previousIndices: [ID: Int] = [:]
+                    previousIndices.reserveCapacity(nl)
+                    for idx in 0..<nl {
+                        previousIndices[id(lp[idx])] = idx
+                    }
+                    for idx in inserted.indices {
+                        inserted[idx].oldIndex = previousIndices[id(inserted[idx].item)]
                     }
                 }
                 return Result(removed: removed, inserted: inserted, updated: updated)
@@ -638,13 +635,13 @@ public enum LoomListMerge {
                 }
 
                 let lis = longestIncreasingSubsequence(keptOldIndices)
-                var stayOld = Set<Int>(minimumCapacity: lis.count)
-                for oldIdx in lis { stayOld.insert(oldIdx) }
+                var stayOld = [Bool](repeating: false, count: nl)
+                for oldIdx in lis { stayOld[oldIdx] = true }
 
                 var removed: [Int] = []
                 i = 0
                 while i < nl {
-                    if !stayOld.contains(i) { removed.append(i) }
+                    if !stayOld[i] { removed.append(i) }
                     i += 1
                 }
                 var inserted: [(Int, T, Int?)] = []
@@ -652,7 +649,7 @@ public enum LoomListMerge {
                 j = 0
                 while j < nr {
                     let oldIdx = matchedOld[j]
-                    if oldIdx >= 0 && stayOld.contains(oldIdx) {
+                    if oldIdx >= 0 && stayOld[oldIdx] {
                         if allUpdated || !isEqual(lp[oldIdx], rp[j]) {
                             updated.append((j, rp[j], oldIdx))
                         }
