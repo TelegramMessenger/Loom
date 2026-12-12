@@ -138,13 +138,20 @@ extension TextBox {
                 CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
                 CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
                 let runRange = CTRunGetStringRange(run)
-                let boundaries = Array(Set(indices + [runRange.location + runRange.length])).sorted()
-                let ends = Dictionary(uniqueKeysWithValues: zip(boundaries, boundaries.dropFirst()))
+                let runEnd = runRange.location + runRange.length
+                let ordered = indices[0] >= runRange.location && indices[count - 1] < runEnd
+                    && (1..<count).allSatisfy { indices[$0 - 1] < indices[$0] }
+                var ends: [Int: Int] = [:]
+                if !ordered {
+                    let boundaries = Array(Set(indices + [runEnd])).sorted()
+                    ends = Dictionary(uniqueKeysWithValues: zip(boundaries, boundaries.dropFirst()))
+                }
                 var ascent: CGFloat = 0, descent: CGFloat = 0
                 CTRunGetTypographicBounds(run, CFRange(location: 0, length: count), &ascent, &descent, nil)
                 for i in indices.indices {
                     let start = indices[i]
-                    guard let end = truncatedClusterEnds[start] ?? ends[start], start >= 0, end > start, end <= string.length,
+                    let localEnd = ordered ? (i + 1 < count ? indices[i + 1] : runEnd) : ends[start]
+                    guard let end = truncatedClusterEnds[start] ?? localEnd, start >= 0, end > start, end <= string.length,
                           !excluded.intersects(integersIn: start..<end) else { continue }
                     let range = NSRange(location: start, length: end - start)
                     let isReplacement = range.length == 1
