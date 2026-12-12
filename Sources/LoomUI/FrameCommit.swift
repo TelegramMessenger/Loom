@@ -31,7 +31,7 @@ enum LoomFrameCommit {
     }
 
     static func deliver(refreshingShaders: Bool = false, _ action: @escaping () -> Void) {
-        if frames > 0 {
+        if frames > 0 || !deliveries.isEmpty {
             deliveries.append(action)
             if refreshingShaders { refreshesShaders = true }
             return

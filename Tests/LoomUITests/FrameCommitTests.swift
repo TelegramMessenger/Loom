@@ -94,6 +94,20 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertFalse(LoomFrameCommit.deferWork {})
     }
 
+    func testFinalImageDoesNotGetOverwrittenByTheLastScrollFrame() {
+        let layer = CALayer()
+        let thumbnail = FakeImageSource.image("thumb")
+        let final = FakeImageSource.image("full")
+        LoomFrameCommit.beginFrames()
+        LoomFrameCommit.deliver { layer.contents = thumbnail }
+        LoomFrameCommit.endFrames()
+        LoomFrameCommit.deliver { layer.contents = final }
+        XCTAssertNil(layer.contents)
+        waitForDrain()
+        XCTAssertTrue(layer.contents as AnyObject? === final)
+        XCTAssertFalse(LoomFrameCommit.hasPending)
+    }
+
     func testHostWorkRunsAtOnceWithoutFrames() {
         var ran = false
         LoomView.performOnScrollFrame { ran = true }
