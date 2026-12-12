@@ -93,6 +93,70 @@ final class RichSpanTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Text { Span(\"a\", \"b\") }"))
     }
 
+    func testBackgroundLineCullingMatchesIndividualFullScans() throws {
+        let (view, window) = try render(#"VStack { Text("alpha\nbeta\ngamma\ndelta").font(size: 14) }"#)
+        defer { window.contentView = nil }
+        let source = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+        XCTAssertEqual(source.lines.count, 4)
+        guard source.lines.count == 4 else { return }
+        let red = CGColor(red: 1, green: 0, blue: 0, alpha: 0.6)
+        let blue = CGColor(red: 0, green: 0, blue: 1, alpha: 0.4)
+        for order in [[0, 1, 2, 3], [0, 3], [3, 0, 1, 2], [0, 1, 1, 3]] {
+            let box = TextBox(key: source.key, width: source.width, lines: order.map { source.lines[$0] },
+                              origins: Array(source.origins.prefix(order.count)), size: source.size)
+            box.backgrounds = [
+                (NSRange(location: 6, length: 4), red, 10, 4, true, false, 0),
+                (NSRange(location: 0, length: 6), blue, 10, 4, false, false, 0),
+                (NSRange(location: 2, length: 12), red, 10, 4, false, false, 2),
+                (NSRange(location: 17, length: 5), blue, 10, 4, false, false, 0),
+                (NSRange(location: 22, length: 3), red, 10, 4, false, false, 0),
+                (NSRange(location: 6, length: 0), red, 10, 4, false, false, 0),
+                (NSRange(location: 6, length: 16), blue, 10, 4, false, true, 0)
+            ]
+            try assertBackgroundPixels(box, context: "\(order)")
+        }
+    }
+
+    func testBackgroundsAcrossMiddleTruncation() throws {
+        let (view, window) = try render("""
+        VStack(alignment: .leading) {
+            Text {
+                Span("Café 🌱 ").background(.accent)
+                Span("שלום ").badge(.accent)
+                Span("some longer text to span multiple lines and force truncation in the middle ").background(.accent)
+                Span("نهاية").code()
+            }.font(size: 14).lineLimit(2).lineBreak(.middle)
+        }
+        """, width: 172)
+        defer { window.contentView = nil }
+        let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+        XCTAssertEqual(box.lines.count, 2)
+        XCTAssertTrue(box.truncated)
+        XCTAssertGreaterThan(box.backgrounds.count, 1)
+        try assertBackgroundPixels(box, context: "middle truncation")
+    }
+
+    private func assertBackgroundPixels(_ box: TextBox, context: String) throws {
+        let backgrounds = box.backgrounds
+        defer { box.backgrounds = backgrounds }
+        func pixels(individual: Bool) throws -> Data {
+            let bitmap = try XCTUnwrap(LoomBitmap(width: 256, height: 128, space: LoomRasterSpace.sRGB))
+            if individual {
+                for background in backgrounds {
+                    box.backgrounds = [background]
+                    box.drawBackgrounds(in: bitmap.context)
+                }
+            } else {
+                box.drawBackgrounds(in: bitmap.context)
+            }
+            let image = try XCTUnwrap(bitmap.makeImage())
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        let actual = try pixels(individual: false)
+        XCTAssertTrue(actual.contains { $0 != 0 })
+        XCTAssertEqual(actual, try pixels(individual: true), context)
+    }
+
     func testSpansLayOutAsOneParagraphWithBackgroundsAndLinks() throws {
         let (view, window) = try render("""
         state n = 2
