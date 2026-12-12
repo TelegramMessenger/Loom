@@ -102,6 +102,31 @@ final class RenderedTextFindTests: XCTestCase {
         }
     }
 
+    func testFindKeepsSourceOffsetsForWrappedAndTruncatedClusters() throws {
+        let start = "L e\u{301} 👩🏽‍💻"
+        let end = "R office 🚲"
+        let padding = String(repeating: " wrap", count: 40)
+        let content = start + padding + " hidden " + padding + " " + end
+        for mode in ["wrap", "head", "middle", "tail"] {
+            let limit = mode == "wrap" ? "" : ".lineLimit(1).lineBreak(.\(mode))"
+            let view = try text("Text(\"\(content)\").font(size: 16)\(limit).frame(width: 260).selectable()")
+            let snapshot = view.renderedTextSnapshot()
+            XCTAssertTrue(snapshot.isComplete)
+            XCTAssertEqual(snapshot.matches("hidden").count, mode == "wrap" ? 1 : 0)
+            XCTAssertTrue(snapshot.matches("…").isEmpty)
+            for (query, visible) in [("e\u{301}", mode != "head"), ("👩🏽‍💻", mode != "head"), ("office", mode != "tail"), ("🚲", mode != "tail")] {
+                let hits = snapshot.matches(query)
+                XCTAssertEqual(hits.count, visible ? 1 : 0, "\(mode) \(query)")
+                if let hit = hits.first {
+                    let segment = try XCTUnwrap(snapshot.segments.first { $0.id == hit.segmentID })
+                    let range = NSRange(location: segment.sourceRange.location + hit.range.location, length: hit.range.length)
+                    XCTAssertEqual(range, (content as NSString).range(of: query))
+                    XCTAssertFalse(view.rects(for: hit).isEmpty)
+                }
+            }
+        }
+    }
+
     func testQuotedTruncationDoesNotExposeTail() throws {
         let view = try text("Text(spans: [[\"text\": \"visible long quoted secret suffix\", \"quote\": [\"id\": \"q\", \"color\": \"accent\"]]]).lineLimit(1).frame(width: 80).selectable()")
         let snapshot = view.renderedTextSnapshot()
