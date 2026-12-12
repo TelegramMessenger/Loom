@@ -4,6 +4,7 @@ import LoomCompiler
 final class CodeMinimapView: NSView {
     static let defaultWidth: CGFloat = 68
     private static let maximumLines = 2400
+    private static let maximumCopiedLineUnits = 4096
 
     weak var textView: LoomCodeTextView?
     weak var scrollView: NSScrollView?
@@ -68,7 +69,7 @@ final class CodeMinimapView: NSView {
         let text = tv.string
         let dark = isDark
         renderedDark = dark
-        let lines = text.split(maxSplits: Self.maximumLines, omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        let lines = text.utf16.split(separator: 10, maxSplits: Self.maximumLines, omittingEmptySubsequences: false)
         let maxLines = min(lines.count, Self.maximumLines)
         renderedLines = max(1, maxLines)
         let rowStep = 3
@@ -91,11 +92,16 @@ final class CodeMinimapView: NSView {
         let maxCols = CGFloat(width - 14)
 
         for i in 0..<maxLines {
-            let line = lines[i]
+            let units = lines[i]
+            let hasCRLF = units.endIndex != text.endIndex && units.last == 13
+            let end = hasCRLF ? units.index(before: units.endIndex) : units.endIndex
+            let line = units.count <= Self.maximumCopiedLineUnits
+                ? String(decoding: units[..<end], as: UTF16.self)[...]
+                : text[units.startIndex..<end]
             let y = CGFloat(6 + i * rowStep)
             let trimmed = line.drop { $0 == " " || $0 == "\t" }
             guard !trimmed.isEmpty else { continue }
-            let indent = min(maxCols - 4, CGFloat(line.count - trimmed.count) * 0.65)
+            let indent = min(maxCols - 4, CGFloat(line[..<trimmed.startIndex].utf8.count) * 0.65)
             let span = min(maxCols - indent, max(3, CGFloat(trimmed.count) * 0.65))
             if trimmed.hasPrefix("//") {
                 ctx.setFillColor(commentColor)

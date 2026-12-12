@@ -30,6 +30,32 @@ final class EditorMinimapTests: XCTestCase {
         XCTAssertEqual(marked, windowsLines)
     }
 
+    func testMixedEndingsKeepBlankRowsAndGraphemeWidths() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 68, height: 460)
+        let code = LoomCodeTextView(frame: frame)
+        let minimap = CodeMinimapView(frame: frame)
+        minimap.textView = code
+        let mixed = "\r\n\t Text(\"👩🏽‍💻e\u{301}画\")\r\n\n  state value = 2\n// end\r\n"
+        let plain = "\n  Text(\"abc\")\n\n  state value = 2\n// end\n"
+        let expected = try snapshot(plain, in: code, minimap: minimap)
+        XCTAssertEqual(try snapshot(mixed, in: code, minimap: minimap), expected)
+        XCTAssertNotEqual(try snapshot(plain + "Text(1)", in: code, minimap: minimap), expected)
+    }
+
+    func testLongLineKeepsQuoteBeyondTheVisibleWidth() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 68, height: 460)
+        let code = LoomCodeTextView(frame: frame)
+        let minimap = CodeMinimapView(frame: frame)
+        minimap.textView = code
+        let short = String(repeating: "a", count: 100)
+        let long = String(repeating: "a", count: 5000)
+        let expected = try snapshot(short + "\"x\"\n", in: code, minimap: minimap)
+        XCTAssertEqual(try snapshot(long + "\"x\"\r\n", in: code, minimap: minimap), expected)
+        XCTAssertNotEqual(try snapshot(long + "\r\n", in: code, minimap: minimap), expected)
+    }
+
     private func snapshot(_ source: String, in code: LoomCodeTextView, minimap: CodeMinimapView) throws -> Data {
         code.string = source
         minimap.scheduleRender(immediate: true)
