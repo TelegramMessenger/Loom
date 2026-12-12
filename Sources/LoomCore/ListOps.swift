@@ -1060,10 +1060,27 @@ extension Array {
     }
 }
 
+@usableFromInline
+struct ListSectionBuffer<Element> {
+    @usableFromInline let slice: ArraySlice<Element>
+
+    @inlinable
+    init(_ slice: ArraySlice<Element>) {
+        self.slice = slice
+    }
+
+    @inlinable var count: Int { slice.count }
+
+    @inlinable
+    subscript(_ index: Int) -> Element {
+        slice[slice.startIndex + index]
+    }
+}
+
 extension ArraySlice {
     @inlinable @inline(__always)
-    func withBuffer<R>(_ body: (SafeBuffer<Element>) throws -> R) rethrows -> R {
-        try body(SafeBuffer(self))
+    func withBuffer<R>(_ body: (ListSectionBuffer<Element>) throws -> R) rethrows -> R {
+        try body(ListSectionBuffer(self))
     }
 }
 

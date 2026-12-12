@@ -193,6 +193,59 @@ final class ListOpsCoreTests: XCTestCase {
         }
     }
 
+    func testSectionMergesAndOpsUseRelativePositionsForTrimmedSlices() throws {
+        let left = [88, 17, 24, 31, 45, 99][1..<5]
+        let right = [24, 42, 43, 144, 145, 17][1..<5]
+        let sorted = try XCTUnwrap(LoomListMerge.mergeSorted(
+            left: left, right: right, id: { $0 % 100 }, isEqual: ==, comesBefore: { $0 % 100 < $1 % 100 }
+        ))
+        XCTAssertEqual(sorted.removed, [0, 1, 2])
+        XCTAssertEqual(sorted.updated.map(\.oldIndex), [3])
+        XCTAssertEqual(sorted.updated.map(\.newIndex), [3])
+        let reordered = [70, 71, 145, 17, 31, 77, 24][2..<6]
+        let keyed = LoomListMerge.mergeKeyed(left: left, right: reordered, id: { $0 % 100 }, isEqual: ==)
+        XCTAssertEqual(keyed.removed, [1, 3])
+        XCTAssertEqual(keyed.inserted.map(\.oldIndex), [3, nil])
+        let ops = LoomListMerge.ops(
+            from: keyed, left: left, indexOffset: 12, key: { .int($0 % 100) }, record: { .int($0) }
+        )
+        XCTAssertEqual(ops, [
+            .remove(key: .int(24), at: 13), .move(key: .int(45), to: 12, from: 14),
+            .insert(at: 15, record: .int(77)), .update(key: .int(45), record: .int(145), at: 12)
+        ])
+    }
+
+    func testSortedChatBumpsResolvePreviousIndicesWithinTheirSection() throws {
+        struct Row: Equatable {
+            let id: Int
+            let rank: Int
+        }
+        let rows = (0..<512).map { Row(id: $0, rank: $0) }
+        let section = rows[10...]
+        let moved = [Row(id: 14, rank: 0)] + section.filter { $0.id != 14 }
+        let result = try XCTUnwrap(LoomListMerge.mergeSorted(
+            left: section, right: moved[...], id: \.id, isEqual: ==,
+            comesBefore: { $0.rank < $1.rank }, assumeLeftSorted: true
+        ))
+        XCTAssertEqual(result.removed, [4])
+        XCTAssertEqual(result.inserted.map(\.newIndex), [0])
+        XCTAssertEqual(result.inserted.map(\.oldIndex), [4])
+        XCTAssertTrue(result.updated.isEmpty)
+
+        let repeated = rows + [Row(id: 14, rank: 512)]
+        let single = try XCTUnwrap(LoomListMerge.mergeSorted(
+            left: repeated[10...], right: moved[...], id: \.id, isEqual: ==, comesBefore: { $0.rank < $1.rank }
+        ))
+        XCTAssertEqual(single.inserted.map(\.oldIndex), [502])
+        let incoming = [Row(id: 7, rank: -1)] + moved + [Row(id: 900, rank: 901)]
+        let batch = try XCTUnwrap(LoomListMerge.mergeSorted(
+            left: repeated[10...], right: incoming[...], id: \.id, isEqual: ==, comesBefore: { $0.rank < $1.rank }
+        ))
+        XCTAssertEqual(batch.inserted.map(\.oldIndex), [nil, 502, nil])
+        XCTAssertEqual(batch.inserted.map(\.newIndex), [0, 1, 503])
+        XCTAssertEqual(batch.removed, [4, 502])
+    }
+
     func testMergeSortedMergeKeyedOpsAndDiffUpdateOp() {
         struct Item: Equatable {
             let id: Int
