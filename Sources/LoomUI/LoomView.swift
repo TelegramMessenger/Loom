@@ -1130,8 +1130,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         textSystem.images = images
         self.layoutEngine = LayoutEngine(measurer: textSystem)
         self.renderer = Renderer(theme: theme, root: content)
-        renderer.scale = Self.initialBackingScale(for: theme)
-        layoutEngine.scale = renderer.scale
+        if native != nil || images != nil, theme.images == nil || theme.imageScale != nil {
+            renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+            layoutEngine.scale = renderer.scale
+        }
         textSystem.scale = renderer.scale
         renderer.textSystem = textSystem
         renderer.pagers = initialRuntime.hasPagers
@@ -1253,11 +1255,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func makeBackingLayer() -> CALayer { LoomRootLayer() }
 
-    private static func initialBackingScale(for theme: LoomTheme) -> CGFloat {
-        if theme.images != nil, theme.imageScale == nil { return 2 }
-        return NSScreen.main?.backingScaleFactor ?? 2
-    }
-
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? renderer.scale
@@ -1277,7 +1274,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     @_spi(LoomTools) public func setDeveloperRasterScale(_ factor: CGFloat?) {
-        let scale = factor ?? window?.backingScaleFactor ?? Self.initialBackingScale(for: appliedTheme)
+        let scale = factor ?? window?.backingScaleFactor ?? 2
         guard renderer.scale != scale else { return }
         renderer.scale = scale
         layoutEngine.scale = scale

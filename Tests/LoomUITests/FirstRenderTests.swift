@@ -89,6 +89,12 @@ final class FirstRenderTests: XCTestCase {
         XCTAssertNotNil(title)
     }
 
+    func testStandaloneDocumentKeepsHalfPointAlignmentBeforeAttachment() throws {
+        let doc = try LoomCompiler.compile(#"HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("child") }.pixelCenter()"#)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 37))
+        XCTAssertEqual(view.element(id: "child")?.frame.minY, 3.5)
+    }
+
     func testFirstAttachmentOnTheMainScreenKeepsTheImageRequest() throws {
         guard let screen = NSScreen.main else { throw XCTSkip("First attachment requires a main screen") }
         let target = window(.sRGB)
