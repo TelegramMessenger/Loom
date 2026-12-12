@@ -1486,6 +1486,7 @@ final class LiveTextLayer: CALayer {
 
 final class ImageLayer: LoomLayer {
     static let placeholderName = "loom.imagePlaceholder"
+    private static let fullCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     weak var imageRenderer: Renderer?
 
@@ -1569,6 +1570,7 @@ final class ImageLayer: LoomLayer {
 
     func reset(keepContents: Bool = false) {
         endRequest()
+        if plainKey != nil, contentsCenter != ImageLayer.fullCenter { contentsCenter = ImageLayer.fullCenter }
         fixed = nil
         plainKey = nil
         sourceKey = nil
@@ -1821,7 +1823,7 @@ final class ImageLayer: LoomLayer {
         if image != nil, tintKey == nil, LoomImageTransform.nine(mode) == nil, ImageLayer.themedNames[name] == true {
             fixed = Fixed(mode: mode, color: colorKey, scale: scale, imageScale: imageScale, space: space)
         }
-        let center = LoomImageTransform.slice(mode).flatMap { insets in image.map { LoomImageTransform.contentsCenter(insets, imageSize: CGSize(width: CGFloat($0.width) / imageScale, height: CGFloat($0.height) / imageScale)) } } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let center = LoomImageTransform.slice(mode).flatMap { insets in image.map { LoomImageTransform.contentsCenter(insets, imageSize: CGSize(width: CGFloat($0.width) / imageScale, height: CGFloat($0.height) / imageScale)) } } ?? ImageLayer.fullCenter
         if contentsCenter != center { contentsCenter = center }
     }
 

@@ -117,6 +117,43 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         return Data(bytes: try XCTUnwrap(context.data), count: context.bytesPerRow * context.height)
     }
 
+    func testSourceImageReusingASlicedLayerUsesTheWholeBitmap() throws {
+        let images = FakeImageSource()
+        var theme = LoomTheme.light
+        let bubble = try maskImage(scale: 2)
+        let name = "sliced." + UUID().uuidString
+        theme.images = { $0 == name ? bubble : nil }
+        let doc = try LoomCompiler.compile("""
+        state name = "\(name)"
+        state mode = "\(slice)"
+        VStack { Image(name).contentMode(mode).frame(width: 90, height: 45).id("image") }
+        """)
+        let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 160, height: 60), images: images)
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "image")?.renderObject as? ImageLayer)
+        XCTAssertEqual(layer.contentsCenter, center)
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        for synchronous in [true, false] {
+            images.synchronous = synchronous
+            view.runtime.set("name", .string("peer:1"))
+            view.runtime.set("mode", .string("stretch"))
+            view.updateNow()
+            XCTAssertTrue(view.element(id: "image")?.renderObject === layer)
+            if !synchronous {
+                XCTAssertNil(layer.contents)
+                try XCTUnwrap(images.loads.last).update(FakeImageSource.image("peer:1"), false)
+            }
+            XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("peer:1"))
+            XCTAssertEqual(layer.contentsCenter, unit)
+            view.runtime.set("name", .string(name))
+            view.runtime.set("mode", .string(slice))
+            view.updateNow()
+            XCTAssertEqual(layer.contentsCenter, center)
+        }
+        layer.reset()
+        XCTAssertEqual(layer.contentsCenter, unit)
+    }
+
     func testUnmaskedSnapshotRenderPreservesTheLiveSliceMask() throws {
         let (_, view, _, _) = try fixture(assetScale: 1, windowScale: 1, attachToWindow: false)
         let element = try XCTUnwrap(view.element(id: "bubble"))
