@@ -173,6 +173,7 @@ extension LayoutEngine {
         }
         if col > 0 { y += rowH + g.rowSpacing }
         c.totalHeight = max(0, y - g.rowSpacing)
+        s.hasFullGridOffsets = uniform && rowStart == 0 && !sections.isEmpty
     }
 
     func lazyGrid(_ e: Element, _ c: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {
@@ -184,7 +185,8 @@ extension LayoutEngine {
         let geometryChanged = prev != g
         if geometryChanged { s.grid = g }
         let uniform = g.cellHeight > 0
-        let axisUnchanged = prev.map { $0.columns == g.columns && $0.rowSpacing == g.rowSpacing && $0.cellHeight == g.cellHeight } == true && uniform && (s.sectionRows?.isEmpty ?? true)
+        let fixedAxis = uniform && prev.map { $0.columns == g.columns && $0.rowSpacing == g.rowSpacing && $0.cellHeight == g.cellHeight } == true
+        let axisUnchanged = fixedAxis && (s.sectionRows?.isEmpty ?? true)
         let refillAll = (!axisUnchanged && geometryChanged) || !c.offsetsValid || s.rowOffsets.count != count
         let cellProposal = CGSize(width: g.cellWidth, height: uniform ? g.cellHeight : .infinity)
         let headerProposal = CGSize(width: g.width, height: .infinity)
@@ -236,12 +238,16 @@ extension LayoutEngine {
             c.reflowFrom = Int.max
             c.reflowThrough = -1
         }
+        let reuseOffsets = refillAll && fixedAxis && s.hasFullGridOffsets && c.offsetsValid
+            && s.rowOffsets.count == count && changedFrom == Int.max
         if refillAll { changedFrom = 0 }
         if changedFrom != Int.max {
             s.invalidateCreatedRange()
-            fillGrid(c, from: changedFrom, g)
-            c.offsetsValid = true
-            listWalks += 1
+            if !reuseOffsets {
+                fillGrid(c, from: changedFrom, g)
+                c.offsetsValid = true
+                listWalks += 1
+            }
             s.placeFrom = min(s.placeFrom, c.gridRowStart(min(changedFrom, max(0, count - 1))))
             if !place && !e.needsLayout {
                 e.needsLayout = true

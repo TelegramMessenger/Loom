@@ -51,17 +51,24 @@ final class ScrollState {
     var realizedHi: Int = -1
     var realizedKnown = false
     var rowsPlaced = false
+    var hasFullGridOffsets = false
     var placedOrigin = CGPoint.zero
     var placedWidth: CGFloat = 0
     var placedProposal = CGSize.zero
     var placeFrom = Int.max
     var placeThrough = -1
-    var rowOffsets: [CGFloat] = []
-    var rowHeights: [CGFloat] = []
+    var rowOffsets: [CGFloat] = [] {
+        didSet { hasFullGridOffsets = false }
+    }
+    var rowHeights: [CGFloat] = [] {
+        didSet { hasFullGridOffsets = false }
+    }
     var estimatedRowHeight: CGFloat = 0
     var offsetsValid: Bool = false
     var offsetsPlaced: Bool = false
-    var totalHeight: CGFloat = 0
+    var totalHeight: CGFloat = 0 {
+        didSet { hasFullGridOffsets = false }
+    }
     var listBase: CGFloat = 0
     var listFollowed = false
     var choice: Int = 0
@@ -77,7 +84,9 @@ final class ScrollState {
     var reflowFrom: Int = Int.max
     var reflowThrough: Int = -1
     var stickyRows: [Int]? = nil
-    var sectionRows: [Int]? = nil
+    var sectionRows: [Int]? = nil {
+        didSet { hasFullGridOffsets = false }
+    }
     var grid: GridGeometry? = nil
     var fixedStickyRows: [Int] = []
     var pinnedRow: Element? = nil
