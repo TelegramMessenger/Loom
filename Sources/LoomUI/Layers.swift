@@ -613,7 +613,7 @@ final class TextLayer: LoomLayer {
     private var revealing: CALayer?
     var dustFrozen = false {
         didSet {
-            guard dustFrozen != oldValue else { return }
+            guard dustFrozen != oldValue, revealing == nil else { return }
             for d in dust { SpoilerDust.freeze(d, dustFrozen) }
         }
     }
