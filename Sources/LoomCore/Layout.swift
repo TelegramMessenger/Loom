@@ -327,8 +327,8 @@ public final class LayoutEngine {
             guard let c = e.kind == .fits ? (e.fitsChoice < children.count ? children[e.fitsChoice] : nil) : children.first, let b = firstBaseline(c, c.measured, depth: depth + 1) else { return nil }
             if e.kind == .vstack || e.kind == .list || e.kind == .fits { return top + b }
             if e.kind == .hstack || e.kind == .hlist || e.kind == .button, e.baselineAligned {
-                var ascent: CGFloat = 0
-                for x in children { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
+                var ascent = max(0, b)
+                for x in children.dropFirst() { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
                 return top + ascent
             }
             let inner = size.height - e.storedStyle.padding.vertical - (e.storedStyle.layoutBox?.margin?.vertical ?? 0)
