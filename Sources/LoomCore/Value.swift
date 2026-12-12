@@ -10,6 +10,7 @@ public enum Value: Hashable {
     case record(LoomRecord)
     case spans(LoomParsedSpans)
 
+    @_disfavoredOverload
     @inline(__always)
     public static func record(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
 

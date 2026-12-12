@@ -264,6 +264,28 @@ public struct LoomRecord: Hashable, Sequence {
     }
 
     public init(pairs: [(String, Value)]) {
+        guard !pairs.isEmpty else {
+            self.init()
+            return
+        }
+        if pairs.count <= LoomShape.linearLimit {
+            if let recent = LoomShape.recent(count: pairs.count), recent.count == pairs.count {
+                var values: [Value] = []
+                values.reserveCapacity(pairs.count)
+                for key in recent.keys {
+                    guard let pair = pairs.first(where: { $0.0 == key }) else { break }
+                    values.append(pair.1)
+                }
+                if values.count == pairs.count {
+                    self.init(shape: recent, values: values)
+                    return
+                }
+            }
+            let shape = LoomShape.of(pairs.map { $0.0 })
+            let values = shape.keys.map { key in pairs.last(where: { $0.0 == key })?.1 ?? .null }
+            self.init(shape: shape, values: values)
+            return
+        }
         self.init(Dictionary(pairs, uniquingKeysWith: { $1 }))
     }
 

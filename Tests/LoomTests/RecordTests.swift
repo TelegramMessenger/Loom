@@ -39,6 +39,29 @@ final class RecordTests: XCTestCase {
         XCTAssertEqual(plain.make([.int(1), .int(2), .int(3)], from: 0).values, [.int(1), .int(2), .int(3)])
     }
 
+    func testRecordLiteralsMatchDictionariesAcrossShapeChanges() {
+        let dictionary: [String: Value] = ["status": .null, "title": "Ada", "id": 7, "avatar": ["id": 8]]
+        let expected = LoomRecord(dictionary)
+        let first: Value = .record(["id": 7, "avatar": ["id": 8], "status": .null, "title": "Ada"])
+        let reordered: Value = .record(["avatar": ["id": 8], "title": "Ada", "status": .null, "id": 7])
+        XCTAssertEqual(first, .record(expected))
+        XCTAssertEqual(reordered, .record(dictionary))
+        let changed = LoomRecord(pairs: [("id", 8), ("title", "Bob"), ("avatar", .null), ("count", 2)])
+        XCTAssertEqual(changed.keys, ["avatar", "count", "id", "title"])
+        XCTAssertEqual(changed.values, [.null, 2, 8, "Bob"])
+        let repeated = LoomRecord(pairs: [("id", 1), ("count", 3), ("title", "C"), ("id", 2)])
+        XCTAssertEqual(repeated.keys, ["count", "id", "title"])
+        XCTAssertEqual(repeated.values, [3, 2, "C"])
+        XCTAssertEqual(Value.record([:]), .record(LoomRecord()))
+        for count in 1 ... LoomShape.linearLimit + 1 {
+            let pairs = (0 ..< count).map { ("key\($0)", Value.int($0)) }
+            let record = LoomRecord(pairs: pairs)
+            let reversed = LoomRecord(pairs: pairs.reversed())
+            XCTAssertTrue(record.shape === reversed.shape)
+            XCTAssertEqual(reversed.dictionary, Dictionary(uniqueKeysWithValues: pairs))
+        }
+    }
+
     func testMutationMovesBetweenShapes() {
         var r = LoomRecord(["b": 1])
         r["a"] = 0
