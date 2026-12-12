@@ -245,13 +245,16 @@ struct NumberScanner {
         let start = i
         var k = i
         if k < b.count, b[k] == UInt8(ascii: "+") || b[k] == UInt8(ascii: "-") { k += 1 }
+        let integerStart = k
         var digits = false
         while isDigit(k) { k += 1; digits = true }
+        let integerEnd = k
         if k < b.count, b[k] == UInt8(ascii: ".") {
             k += 1
             while isDigit(k) { k += 1; digits = true }
         }
         guard digits else { return nil }
+        let significandEnd = k
         if k < b.count, b[k] == UInt8(ascii: "e") || b[k] == UInt8(ascii: "E") {
             var e = k + 1
             if e < b.count, b[e] == UInt8(ascii: "+") || b[e] == UInt8(ascii: "-") { e += 1 }
@@ -261,6 +264,16 @@ struct NumberScanner {
             }
         }
         i = k
+        if k == significandEnd, k - integerStart <= 15 {
+            var significand: UInt64 = 0
+            var scale: UInt64 = 1
+            for index in integerStart..<k where index != integerEnd {
+                significand = significand * 10 + UInt64(b[index] - 0x30)
+                if index > integerEnd { scale *= 10 }
+            }
+            let magnitude = Double(significand) / Double(scale)
+            return b[start] == UInt8(ascii: "-") ? -magnitude : magnitude
+        }
         guard let v = Double(String(decoding: b[start..<k], as: UTF8.self)), v.isFinite else { return nil }
         return v
     }
