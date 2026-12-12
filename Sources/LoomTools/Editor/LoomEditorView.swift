@@ -232,8 +232,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     lazy var replay = DemoReplay()
     var tool: LoomDemoTool?
     var toolTimer: Timer?
-    var diagnostics: [LoomCompilation.Failure] = []
-    var diagnosticSource: String?
+    var diagnostics: [LoomCompilation.Failure] = [] {
+        didSet { diagnosticQuickFixes = nil }
+    }
+    var diagnosticSource: String? {
+        didSet { diagnosticQuickFixes = nil }
+    }
+    private var diagnosticQuickFixes: [Bool]?
     var boundsOverlay = false
     private var showingOutlines = false
     var performanceOverlay = false
@@ -1434,7 +1439,15 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         testsHost.flush()
     }
 
+    private var currentDiagnosticQuickFixes: [Bool]? {
+        guard let diagnosticQuickFixes, !diagnosticQuickFixes.isEmpty, let diagnosticSource,
+              diagnosticSource.utf8.elementsEqual(source.utf8) else { return nil }
+        return diagnosticQuickFixes
+    }
+
     func refreshDiagnosticsView(quickFixAvailability: [Bool]? = nil) {
+        if let quickFixAvailability { diagnosticQuickFixes = quickFixAvailability }
+        let fixes = quickFixAvailability ?? currentDiagnosticQuickFixes
         let isError = lastCompileFailed
         let rows: [Value] = diagnostics.enumerated().map { index, failure in
             let loc = failure.line > 0 ? "\(failure.line):\(failure.column)" : ""
@@ -1443,7 +1456,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                 "location": .string(loc),
                 "message": .string(failure.message),
                 "isError": .bool(isError),
-                "hasQuickFix": .bool(quickFixAvailability?[index] ?? (!failure.transient && quickFix(for: failure) != nil)),
+                "hasQuickFix": .bool(fixes?[index] ?? (!failure.transient && quickFix(for: failure) != nil)),
             ]))
         }
         diagnosticsHost.set("items", .list(rows))

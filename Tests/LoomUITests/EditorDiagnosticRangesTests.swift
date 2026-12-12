@@ -60,4 +60,55 @@ final class EditorDiagnosticRangesTests: XCTestCase {
         editor.codeView.string = "Text(\"changed\")"
         XCTAssertNil(editor.quickFix(for: warning))
     }
+
+    func testReopeningDiagnosticsUsesQuickFixesForTheCurrentSourceAndRows() throws {
+        _ = NSApplication.shared
+        let suite = "EditorDiagnosticRangesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = #"Text("Café").frame(width: 40).padding(2)"#
+        var config = LoomEditorConfiguration(title: "Diagnostics", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
+        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        let editor = LoomEditorView(config, frame: NSRect(x: 0, y: 0, width: 1240, height: 800), backgroundCompilation: true)
+        let padding = try XCTUnwrap(source.range(of: ".padding"))
+        let column = source.distance(from: source.startIndex, to: padding.lowerBound) + 1
+        let warning = LoomCompilation.Failure(message: "padding after a fixed .frame", line: 1, column: column)
+        let transient = LoomCompilation.Failure(message: warning.message, line: 1, column: column, transient: true)
+        let global = LoomCompilation.Failure(message: "global")
+
+        func inspector(in view: NSView) -> NSTabView? {
+            if let tabs = view as? NSTabView { return tabs }
+            return view.subviews.lazy.compactMap { inspector(in: $0) }.first
+        }
+        let tabs = try XCTUnwrap(inspector(in: editor))
+        func fixes() throws -> [Bool] {
+            editor.selectBottomTab("state")
+            editor.selectBottomTab("diagnostics")
+            let host = try XCTUnwrap(tabs.selectedTabViewItem?.view as? LoomChromeHostView)
+            let items = try XCTUnwrap(host.loomView.runtime.value(of: "items")?.asList)
+            XCTAssertEqual(items.count, editor.diagnostics.count)
+            return items.compactMap { item in
+                guard case let .record(row) = item, case let .bool(available)? = row["hasQuickFix"] else { return nil }
+                return available
+            }
+        }
+
+        editor.updateDiagnostics([global, warning, transient])
+        XCTAssertEqual(try fixes(), [false, true, false])
+        editor.codeView.string = source.replacingOccurrences(of: "padding", with: "margin")
+        XCTAssertEqual(try fixes(), [false, false, false])
+        editor.codeView.string = source
+        XCTAssertEqual(try fixes(), [false, true, false])
+        editor.updateDiagnostics([transient, global, warning])
+        XCTAssertEqual(try fixes(), [false, false, true])
+
+        editor.codeView.string = #"Téxt("Summary")"#
+        editor.updateDiagnostics([.init(message: "unknown view Téxt", line: 1, column: 1)], isError: true)
+        XCTAssertEqual(try fixes(), [true])
+        editor.codeView.string = "Te\u{301}xt(\"Summary\")"
+        XCTAssertEqual(editor.diagnosticSource, editor.source)
+        XCTAssertEqual(try fixes(), [false])
+        editor.updateDiagnostics([])
+        XCTAssertEqual(try fixes(), [])
+    }
 }
