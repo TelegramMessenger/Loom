@@ -3,11 +3,19 @@ import LoomCore
 extension Codegen {
     static let shaderModifiers: Set<String> = ["shader", "colorEffect", "distortionEffect", "layerEffect"]
 
-    func shaderTable() throws -> Value {
+    private mutating func shaderInfo(at index: Int, named name: String) -> LoomShaderInfo? {
+        if let info = analyzedShaders[index], info.name.utf8.elementsEqual(name.utf8) { return info }
+        let shader = file.shaders[index]
+        let info = LoomShaderCode.analyze(name: name, source: shader.source, line: shader.loc.line)
+        analyzedShaders[index] = info
+        return info
+    }
+
+    mutating func shaderTable() throws -> Value {
         var table: [String: Value] = [:]
-        for s in file.shaders {
+        for (index, s) in file.shaders.enumerated() {
             guard trust == .app else { throw error("shader \(s.name): custom Metal needs app trust; this document is \(trust.name), which may only use the built-in shaders", s.loc) }
-            guard let info = LoomShaderCode.analyze(name: s.name, source: s.source, line: s.loc.line) else {
+            guard let info = shaderInfo(at: index, named: s.name) else {
                 throw error("shader \(s.name) must define LOOM_COLOR_EFFECT(\(s.name)), LOOM_DISTORTION_EFFECT(\(s.name)), LOOM_LAYER_EFFECT(\(s.name)) or LOOM_FILL(\(s.name))", s.loc)
             }
             table[s.name] = info.value
@@ -15,15 +23,15 @@ extension Codegen {
         return .record(table)
     }
 
-    func checkShaderCall(_ name: ExprAST, _ positional: [ExprAST], via: String, fill: Bool, loc: Location) throws {
+    mutating func checkShaderCall(_ name: ExprAST, _ positional: [ExprAST], via: String, fill: Bool, loc: Location) throws {
         guard case let .literal(.string(n)) = name else { return }
-        guard let decl = file.shaders.first(where: { $0.name == n }) else {
+        guard let index = file.shaders.firstIndex(where: { $0.name == n }) else {
             if trust < .app && !LoomShaderCode.curated.contains(n) {
                 throw error("shader \(n) is not one of the built-in shaders (\(LoomShaderCode.curated.sorted().joined(separator: ", "))) that a \(trust.name) document may use", loc)
             }
             return
         }
-        guard let info = LoomShaderCode.analyze(name: n, source: decl.source, line: decl.loc.line) else { return }
+        guard let info = shaderInfo(at: index, named: n) else { return }
         if fill && info.kind != "fill" { throw error("MetalView needs a LOOM_FILL shader; \(n) is a \(info.kind) shader", loc) }
         if !fill && info.kind == "fill" { throw error("\(n) is a LOOM_FILL shader; use it with MetalView(\"\(n)\")", loc) }
         if let want = LoomShaderCode.modifierKinds[via], want != info.kind { throw error(".\(via) needs a \(want) shader; \(n) is a \(info.kind) shader", loc) }
