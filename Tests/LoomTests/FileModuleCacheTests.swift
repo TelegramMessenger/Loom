@@ -43,6 +43,73 @@ final class FileModuleCacheTests: XCTestCase {
         XCTAssertEqual(diagnostics, [])
     }
 
+    func testWarmFolderRechecksTheBytesBetweenScreens() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("loom-folder-\(UUID().uuidString)")
+        let source = root.appendingPathComponent("Loom")
+        let parts = source.appendingPathComponent("Parts")
+        let output = root.appendingPathComponent("Output")
+        let cache = root.appendingPathComponent("Cache")
+        try manager.createDirectory(at: parts, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let module = parts.appendingPathComponent("title.loom")
+        let middle = source.appendingPathComponent("b.loom")
+        let prelude = try LoomCompiler.PreparedPrelude("")
+        let first = "Café/Cafe\u{301}"
+        let second = "Cafe\u{301}/Café"
+        func library(_ title: String) -> String {
+            "component Title { Text(\"\(title)\") }\n" + String(repeating: " ", count: 4096)
+        }
+        let original = library(first)
+        let replacement = library(second)
+        XCTAssertEqual(original, replacement)
+        XCTAssertEqual(original.utf8.count, replacement.utf8.count)
+        XCTAssertNotEqual(Array(original.utf8), Array(replacement.utf8))
+        try original.write(to: module, atomically: true, encoding: .utf8)
+        for id in ["a", "c"] {
+            try "import cards from \"./Parts/title.loom\"\ncards.Title()".write(to: source.appendingPathComponent(id + ".loom"), atomically: true, encoding: .utf8)
+        }
+        try "Text(\"Before\")".write(to: middle, atomically: true, encoding: .utf8)
+        var diagnostics: [String] = []
+        func build(_ onMiss: () throws -> Void = {}) -> LoomScreenBuild.FolderResult {
+            LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: {
+                try onMiss()
+                return prelude
+            }, libraries: { .standard }, log: { diagnostics.append($0) })
+        }
+        func title(_ id: String) throws -> [UInt8] {
+            let bytes = try Data(contentsOf: output.appendingPathComponent(id + ".loomb"))
+            return Array(LoomRuntime(document: try Document(data: bytes)).root.style.text.utf8)
+        }
+        XCTAssertEqual(build().compiled, ["a.loom", "b.loom", "c.loom"])
+        XCTAssertEqual(build().compiled, [])
+        try "Text(\"After\")".write(to: middle, atomically: true, encoding: .utf8)
+        let result = build {
+            try replacement.write(to: module, atomically: true, encoding: .utf8)
+        }
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.compiled, ["b.loom", "c.loom"])
+        XCTAssertEqual(try title("a"), Array(first.utf8))
+        XCTAssertEqual(try title("c"), Array(second.utf8))
+        XCTAssertEqual(build().compiled, ["a.loom"])
+        XCTAssertEqual(build().compiled, [])
+        XCTAssertTrue(diagnostics.isEmpty)
+
+        try "Text(\"Retry\")".write(to: middle, atomically: true, encoding: .utf8)
+        let broken = replacement.replacingOccurrences(of: "Text(", with: "Text)")
+        let failed = build {
+            try broken.write(to: module, atomically: true, encoding: .utf8)
+        }
+        XCTAssertFalse(failed.ok)
+        XCTAssertEqual(failed.compiled, ["b.loom"])
+        XCTAssertEqual(diagnostics.count, 1)
+        XCTAssertTrue(diagnostics.first?.contains("title.loom:1:") == true)
+        XCTAssertFalse(manager.fileExists(atPath: output.appendingPathComponent("c.loomb").path))
+        XCTAssertFalse(manager.fileExists(atPath: cache.appendingPathComponent("c.inputs").path))
+        try replacement.write(to: module, atomically: true, encoding: .utf8)
+        XCTAssertEqual(build().compiled, ["c.loom"])
+    }
+
     func testCacheUsesExactUTF8Bytes() throws {
         let cache = ModuleParseCache()
         let nfcThenNfd = #"func caption() = "Café/Café""#
