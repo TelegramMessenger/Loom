@@ -150,6 +150,28 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(t.rasters, 2, "a change inside does")
     }
 
+    func testStillTexturePanelsStopRedrawingAfterTheirChangeAndRedrawWhenContentsArrive() throws {
+        let v = try view("state n = 0\nScene3D(camera: .perspective(fov: 45, position: [0, 2, 8], target: [0, 1, 0])) {\n    Panel3D(.texture, width: 3) { Text(\"count \\(n)\").padding(8) }.id(\"card\")\n}.frame(width: 400, height: 300)")
+        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        p.render(dt: 0)
+        guard p.renderer != nil else { return }
+        let card = try XCTUnwrap(v.element(withId: "card"))
+        let t = try XCTUnwrap(p.panelTextures[ObjectIdentifier(card)])
+        let first = t.rasters
+        v.runtime.set("n", .int(1))
+        v.updateNow()
+        p.render(dt: 0)
+        XCTAssertEqual(t.rasters, first + 1, "a change inside redraws the panel")
+        p.render(dt: 0)
+        p.render(dt: 0)
+        XCTAssertEqual(t.rasters, first + 1, "with nothing animating inside, the panel stops redrawing right after its change")
+        p.panelContentsChanged()
+        p.render(dt: 0)
+        XCTAssertEqual(t.rasters, first + 2, "an image or text that arrives later redraws it once")
+        p.render(dt: 0)
+        XCTAssertEqual(t.rasters, first + 2)
+    }
+
     func testScenesWithoutPanelsAndPhysicsWithoutBodiesKeepCulling() throws {
         let a = try view("Scene3D(camera: .ortho(size: 8)) { Mesh(.box) }.frame(height: 200)")
         XCTAssertNotNil(a.plugin(LoomScenePlugin.self))

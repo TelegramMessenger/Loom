@@ -202,6 +202,26 @@ extension LoomScenePlugin {
         }
     }
 
+    func panelContentsChanged() {
+        guard !panelTextures.isEmpty else { return }
+        for t in panelTextures.values { t.dirty = true }
+        needsDraw = true
+        schedule()
+    }
+
+    static func layerTreeAnimates(_ root: CALayer) -> Bool {
+        var stack = [root]
+        var visited = 0
+        while let layer = stack.popLast() {
+            if let keys = layer.animationKeys(), !keys.isEmpty { return true }
+            visited += 1
+            if visited > 4096 { return true }
+            if let mask = layer.mask { stack.append(mask) }
+            if let sublayers = layer.sublayers { stack.append(contentsOf: sublayers) }
+        }
+        return false
+    }
+
     var panelAnimating: Bool {
         guard !panelTextures.isEmpty else { return false }
         if panelRastersDeferred { return true }
@@ -245,8 +265,10 @@ extension LoomScenePlugin {
                 panelRastersDeferred = true
                 continue
             }
-            t.raster(item.layer, size: item.element.frame.size, presentation: !t.dirty || t.animateUntil > now)
+            let animating = t.animateUntil > now && LoomScenePlugin.layerTreeAnimates(item.layer)
+            t.raster(item.layer, size: item.element.frame.size, presentation: animating)
             t.dirty = false
+            if !animating { t.animateUntil = 0 }
             rastered += 1
         }
         for (n, e, _, t) in ready {

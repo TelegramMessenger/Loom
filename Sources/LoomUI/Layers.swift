@@ -1632,6 +1632,7 @@ final class ImageLayer: LoomLayer {
             contents = image
         }
         if LoomShaders.live > 0 { LoomShaders.contentsChanged() }
+        LoomPanelContents.contentsChanged()
     }
 
     static func image(for e: Element, size: CGSize, theme: LoomTheme, scale: CGFloat) -> CGImage? {

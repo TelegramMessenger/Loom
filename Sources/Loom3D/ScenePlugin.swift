@@ -206,6 +206,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
         scene.modelResolver = { [weak self] name, trust in
             self?.resolveModel(named: name, trust: trust)
         }
+        if usesPanels {
+            LoomPanelContents.watch()
+            panelContentsObserver = NotificationCenter.default.addObserver(forName: LoomPanelContents.changed, object: nil, queue: .main) { [weak self] _ in
+                self?.panelContentsChanged()
+            }
+        }
     }
 
     private func resolveModel(named name: String, trust: LoomTrust) -> Model3DAsset? {
@@ -346,6 +352,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.trimModelsAfter, execute: work)
     }
     private var visibilityObservers: [NSObjectProtocol] = []
+    private var panelContentsObserver: NSObjectProtocol?
     private weak var observedWindow: NSWindow?
     private var pendingRelease: DispatchWorkItem?
 
@@ -398,6 +405,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         leaveLive()
         stopFrames?()
         visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        if let panelContentsObserver {
+            NotificationCenter.default.removeObserver(panelContentsObserver)
+            LoomPanelContents.unwatch()
+        }
     }
 
     public func transform(for element: Element) -> CATransform3D? {

@@ -41,6 +41,7 @@ enum LoomFrameCommit {
         action()
         CATransaction.commit()
         if refreshingShaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
+        if refreshingShaders { LoomPanelContents.contentsChanged() }
     }
 
     static func perform(_ action: @escaping () -> Void) {
@@ -115,6 +116,7 @@ enum LoomFrameCommit {
         for a in taken { a() }
         CATransaction.commit()
         if shaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
+        if shaders { LoomPanelContents.contentsChanged() }
     }
 }
 
