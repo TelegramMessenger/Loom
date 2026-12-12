@@ -441,6 +441,56 @@ public final class DefaultEnvironment: LoomEnvironment {
     public func localized(_ key: String) -> String { strings[key] ?? key }
 }
 
+enum ListMembership {
+    case inactive
+    case first
+    #if compiler(>=6.4)
+    case seen([Value], Int)
+    case indexed([Value], Set<Value>)
+
+    private static func key(_ value: Value) -> Value? {
+        switch value {
+        case .int: return value
+        case let .double(number) where number.isFinite:
+            if let integer = Int(exactly: number) { return .int(integer) }
+            return value
+        case let .string(text) where text.utf8.count <= 128: return value
+        default: return nil
+        }
+    }
+
+    mutating func lookup(_ args: ValueBuffer, site: Int) -> Value? {
+        if case .inactive = self { return nil }
+        guard args.count == 2, case let .list(items) = args[0], (32...512).contains(items.count),
+              let target = Self.key(args[1]) else { return nil }
+        switch self {
+        case .inactive: return nil
+        case .first:
+            self = .seen(items, site)
+            return nil
+        case let .seen(original, firstSite):
+            guard firstSite == site, items.isTriviallyIdentical(to: original) else {
+                self = .inactive
+                return nil
+            }
+            var keys = Set<Value>()
+            keys.reserveCapacity(items.count)
+            for item in items {
+                guard let key = Self.key(item) else { self = .inactive; return nil }
+                keys.insert(key)
+            }
+            self = .indexed(items, keys)
+            return .bool(keys.contains(target))
+        case let .indexed(original, keys):
+            guard items.isTriviallyIdentical(to: original) else { self = .inactive; return nil }
+            return .bool(keys.contains(target))
+        }
+    }
+    #else
+    func lookup(_ args: ValueBuffer, site: Int) -> Value? { nil }
+    #endif
+}
+
 public enum VM {
     public static let stackLimit = 256
     public static let stepLimit = 100_000
@@ -709,7 +759,13 @@ public enum VM {
                 do {
                     let args = stack.top(n)
                     steps += cost(fn, args)
-                    r = steps > stepLimit ? .null : call(fn, args, env)
+                    if steps > stepLimit {
+                        r = .null
+                    } else if fn == .contains, let result = stack.membership.lookup(args, site: pc) {
+                        r = result
+                    } else {
+                        r = call(fn, args, env)
+                    }
                 }
                 stack.removeLast(n)
                 stack.append(r)
@@ -840,7 +896,12 @@ public enum VM {
         default: items = .list([])
         }
         let frame = stack.count
-        defer { stack.trim(to: frame) }
+        let outerMembership = stack.membership
+        stack.membership = items.count >= 32 ? .first : .inactive
+        defer {
+            stack.membership = outerMembership
+            stack.trim(to: frame)
+        }
         let kept = Swift.min(base, locals.count)
         var j = 0
         while j < kept {
