@@ -1500,7 +1500,16 @@ final class ImageLayer: LoomLayer {
 
     struct RenderKey: Hashable {
         let name: String
-        var variant: String
+        let width: CGFloat
+        let height: CGFloat
+        let color: UInt64
+        let scale: CGFloat
+        let weight: String?
+        var imageScale: CGFloat = 0
+        var symbolsOnly = false
+        var space: CGColorSpace?
+        var mode: String?
+        var tint: UInt64?
     }
 
     static let cache = LoomImageCache<RenderKey>(byteLimit: 16 << 20, countLimit: 512)
@@ -1649,13 +1658,9 @@ final class ImageLayer: LoomLayer {
         return LoomImageOptions(contentMode: s.contentMode.isEmpty ? "fill" : s.contentMode, topLeft: r.topLeading, topRight: r.topTrailing, bottomLeft: r.bottomLeading, bottomRight: r.bottomTrailing, blur: s.blur)
     }
 
-    static func renderKey(_ name: String, size: CGSize, color: UInt64, scale: CGFloat) -> RenderKey {
-        RenderKey(name: name, variant: "\(number(size.width))x\(number(size.height))|\(color)|\(number(scale))")
-    }
-
-    static func number(_ v: CGFloat) -> String {
-        guard v.isFinite, abs(v) < 1_000_000_000, v == v.rounded() else { return "\(v)" }
-        return String(Int(v))
+    static func renderKey(_ name: String, size: CGSize, color: UInt64, scale: CGFloat, element: Element) -> RenderKey {
+        let weight = isSymbolName(name) ? element.effectiveFont.weight : nil
+        return RenderKey(name: name, width: size.width, height: size.height, color: color, scale: scale, weight: weight == "regular" ? nil : weight)
     }
 
     private func load(_ e: Element, from source: LoomImageSource) {
@@ -1738,9 +1743,11 @@ final class ImageLayer: LoomLayer {
 
     static func image(for e: Element, size: CGSize, theme: LoomTheme, scale: CGFloat) -> CGImage? {
         let color = theme.color(e.effectiveForeground, default: "accent")
-        let k = RenderKey(name: e.style.image, variant: "\(size.width)x\(size.height)|\(colorKey(color))|\(scale)|i\(theme.resolvedImageScale(fallback: scale))" + (theme.symbolsOnly ? "|symbol" : ""))
+        var k = renderKey(e.style.image, size: size, color: colorKey(color), scale: scale, element: e)
+        k.imageScale = theme.resolvedImageScale(fallback: scale)
+        k.symbolsOnly = theme.symbolsOnly
         if let c = cache.get(k) { return c }
-        let img = theme.images?(e.style.image) ?? (!theme.symbolsOnly && LoomImageNames.isWatched(e.style.image) ? nil : render(e.style.image, size: size, color: color, scale: scale, weight: e.effectiveFont.weight, symbolsOnly: theme.symbolsOnly))
+        let img = theme.images?(e.style.image) ?? (!theme.symbolsOnly && LoomImageNames.isWatched(e.style.image) ? nil : render(e.style.image, size: size, color: color, scale: scale, weight: k.weight, symbolsOnly: theme.symbolsOnly))
         cache.set(k, img)
         return img
     }
@@ -1763,7 +1770,7 @@ final class ImageLayer: LoomLayer {
         if !theme.symbolsOnly, !LoomImageNames.watched.isEmpty, LoomImageNames.watched[name] != nil { LoomImageNames.note(self, name: name, theme: theme) }
         guard !name.isEmpty else {
             if plainKey != nil, contents != nil, e.style.crossfade > 0 { crossfade(e.style.crossfade) }
-            plainKey = RenderKey(name: "", variant: "")
+            plainKey = RenderKey(name: "", width: 0, height: 0, color: 0, scale: 0, weight: nil)
             fixed = nil
             contents = nil
             return
@@ -1777,10 +1784,13 @@ final class ImageLayer: LoomLayer {
         if tintKey == nil, let f = fixed, contents != nil, plainKey?.name == name, f.mode == mode, f.color == colorKey, f.scale == scale, f.imageScale == imageScale, f.space === space { return }
         fixed = nil
         let size = bounds.size == .zero ? CGSize(width: 20, height: 20) : bounds.size
-        var base = ImageLayer.renderKey(name, size: size, color: colorKey, scale: scale)
-        base.variant += "|i\(imageScale)" + (theme.symbolsOnly ? "|symbol" : "") + (space.map { "|\(UInt(bitPattern: ObjectIdentifier($0).hashValue))" } ?? "") + (mode.hasPrefix("slice") || mode.hasPrefix("nine") ? "|" + mode : "")
+        var base = ImageLayer.renderKey(name, size: size, color: colorKey, scale: scale, element: e)
+        base.imageScale = imageScale
+        base.symbolsOnly = theme.symbolsOnly
+        base.space = space
+        if mode.hasPrefix("slice") || mode.hasPrefix("nine") { base.mode = mode }
         var k = base
-        if let tintKey { k.variant += "|tint\(tintKey)" }
+        k.tint = tintKey
         guard k != plainKey else { return }
         let changed = plainKey != nil && (plainKey?.name != name || shownTint != tintKey)
         shownTint = tintKey
@@ -1796,7 +1806,7 @@ final class ImageLayer: LoomLayer {
             } else {
                 let themed = theme.images?(name)
                 ImageLayer.noteThemed(name, themed != nil)
-                plain = (themed ?? (!theme.symbolsOnly && LoomImageNames.isWatched(name) ? nil : ImageLayer.render(name, size: size, color: color, scale: scale, weight: e.effectiveFont.weight, symbolsOnly: theme.symbolsOnly))).map { image in space.map { LoomRasterSpace.drawn(image, space: $0) } ?? image }.map { image in LoomImageTransform.nine(mode).flatMap { ImageLayer.nine(image, insets: $0, size: size, scale: scale) } ?? image }
+                plain = (themed ?? (!theme.symbolsOnly && LoomImageNames.isWatched(name) ? nil : ImageLayer.render(name, size: size, color: color, scale: scale, weight: k.weight, symbolsOnly: theme.symbolsOnly))).map { image in space.map { LoomRasterSpace.drawn(image, space: $0) } ?? image }.map { image in LoomImageTransform.nine(mode).flatMap { ImageLayer.nine(image, insets: $0, size: size, scale: scale) } ?? image }
                 ImageLayer.cache.set(base, plain)
             }
             image = stateTint.flatMap { tint in plain.flatMap { ImageLayer.tinted($0, tint) } } ?? plain

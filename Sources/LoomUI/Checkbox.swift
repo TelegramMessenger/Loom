@@ -89,9 +89,9 @@ final class CheckboxLayer: LoomLayer {
         let scale = contentsScale
         let size = bounds.size == .zero ? CGSize(width: 20, height: 20) : bounds.size
         let color = theme.color(e.effectiveForeground, default: "accent")
-        let k = ImageLayer.renderKey(name, size: size, color: ImageLayer.colorKey(color), scale: scale)
+        let k = ImageLayer.renderKey(name, size: size, color: ImageLayer.colorKey(color), scale: scale, element: e)
         if let cached = ImageLayer.cache.get(k) { return (cached, scale) }
-        let img = ImageLayer.render(name, size: size, color: color, scale: scale, weight: e.effectiveFont.weight)
+        let img = ImageLayer.render(name, size: size, color: color, scale: scale, weight: k.weight)
         ImageLayer.cache.set(k, img)
         return (img, scale)
     }

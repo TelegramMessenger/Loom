@@ -89,7 +89,7 @@ final class CacheTests: XCTestCase {
     }
 
     func testPurgeEmptiesSharedCaches() {
-        ImageLayer.cache.set(.init(name: "x", variant: ""), image(8, 8))
+        ImageLayer.cache.set(.init(name: "x", width: 8, height: 8, color: 0, scale: 1, weight: nil), image(8, 8))
         LoomCaches.purge()
         XCTAssertEqual(LoomCaches.imageBytes, 0)
         XCTAssertEqual(LoomCaches.textBytes, 0)

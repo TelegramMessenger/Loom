@@ -39,6 +39,38 @@ final class ImageNamesTests: XCTestCase {
         try XCTUnwrap(view.element(id: id)?.renderObject as? ImageLayer)
     }
 
+    func testSymbolWeightRefreshesLayerFlatImageAndCheckboxPixels() throws {
+        guard #available(macOS 11.0, *) else { return }
+        let view = try makeView("""
+        state heavy = false
+        VStack { Image("star.fill").font(size: 18, weight: heavy ? "black" : "thin").frame(width: 28, height: 28).id("star") }
+        """)
+        let layer = try imageLayer(view, "star")
+        let checkbox = CheckboxLayer()
+        checkbox.bounds = layer.bounds
+        checkbox.contentsScale = layer.contentsScale
+        func images() throws -> [CGImage] {
+            let element = try XCTUnwrap(view.element(id: "star"))
+            checkbox.configure(element, theme: view.theme)
+            let flat = ImageLayer.image(for: element, size: layer.bounds.size, theme: view.theme, scale: layer.contentsScale)
+            return try [XCTUnwrap(layer.contents as! CGImage?), XCTUnwrap(flat), XCTUnwrap(checkbox.contents as! CGImage?)]
+        }
+        let light = try images()
+        view.runtime.set("heavy", .bool(true))
+        view.updateNow()
+        let heavy = try images()
+        XCTAssertTrue(try imageLayer(view, "star") === layer)
+        for (a, b) in zip(light, heavy) {
+            XCTAssertFalse(a === b)
+            let before = try XCTUnwrap(a.dataProvider?.data)
+            let after = try XCTUnwrap(b.dataProvider?.data)
+            XCTAssertFalse(CFEqual(before, after))
+        }
+        view.runtime.set("heavy", .bool(false))
+        view.updateNow()
+        for (a, b) in zip(light, try images()) { XCTAssertTrue(a === b) }
+    }
+
     func testArrivalRepaintsOnlyTheLayersShowingTheName() throws {
         let name = "dyn.\(UUID().uuidString).thumb"
         watch(name)
