@@ -211,30 +211,53 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     }
 
     private func applyFilter(_ raw: String) {
-        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty {
-            filtered = Array(allEntries.prefix(80))
-        } else {
-            let scored: [(Int, EditorPaletteEntry)] = allEntries.compactMap { entry in
-                let score = Self.matchScore(query: q, entry: entry)
-                return score > 0 ? (score, entry) : nil
-            }
-            filtered = scored.sorted { lhs, rhs in
-                if lhs.0 != rhs.0 { return lhs.0 > rhs.0 }
-                return lhs.1.title.localizedCaseInsensitiveCompare(rhs.1.title) == .orderedAscending
-            }.prefix(80).map(\.1)
-        }
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        filtered = bestMatches(for: query)
         selectedIndex = 0
         syncList()
     }
 
+    private func bestMatches(for query: String) -> [EditorPaletteEntry] {
+        let limit = 80
+        guard !query.isEmpty else { return Array(allEntries.prefix(limit)) }
+
+        typealias Match = (score: Int, index: Int)
+        func precedes(_ lhs: Match, _ rhs: Match) -> Bool {
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return allEntries[lhs.index].title.localizedCaseInsensitiveCompare(allEntries[rhs.index].title) == .orderedAscending
+        }
+
+        var best: [Match] = []
+        for (index, entry) in allEntries.enumerated() {
+            let score = Self.matchScore(query: query, entry: entry)
+            guard score > 0 else { continue }
+            let match: Match = (score, index)
+            if best.count < limit {
+                best.append(match)
+                if best.count == limit { best.sort(by: precedes) }
+                continue
+            }
+            guard precedes(match, best[limit - 1]) else { continue }
+            var lower = 0
+            var upper = precedes(match, best[0]) ? 0 : limit - 1
+            while lower < upper {
+                let mid = (lower + upper) / 2
+                if precedes(match, best[mid]) { upper = mid } else { lower = mid + 1 }
+            }
+            best.removeLast()
+            best.insert(match, at: lower)
+        }
+        if best.count < limit { best.sort(by: precedes) }
+        return best.map { allEntries[$0.index] }
+    }
+
     private static func matchScore(query: String, entry: EditorPaletteEntry) -> Int {
         let title = entry.title.lowercased()
-        let subtitle = entry.subtitle.lowercased()
-        let keywords = entry.keywords.lowercased()
         if title == query { return 1000 }
         if title.hasPrefix(query) { return 700 }
         if title.contains(query) { return 500 }
+        let subtitle = entry.subtitle.lowercased()
+        let keywords = entry.keywords.lowercased()
         if subtitle.contains(query) || keywords.contains(query) { return 300 }
         if fuzzyContains(haystack: title + " " + subtitle + " " + keywords, needle: query) { return 120 }
         return 0
