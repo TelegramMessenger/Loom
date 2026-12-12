@@ -8,11 +8,13 @@ private final class EmojiSource: LoomImageSource {
     var live = 0
     var names: [String] = []
     var sizes: [CGSize] = []
+    var latestUpdate: ((CGImage?, Bool) -> Void)?
     func handles(_ name: String) -> Bool { name.hasPrefix("emoji:") }
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         live += 1
         names.append(name)
         sizes.append(size)
+        latestUpdate = update
         let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
         update(ctx.makeImage(), false)
         return LoomImageRequest(cancel: { [weak self] in self?.live -= 1 })
@@ -113,6 +115,43 @@ final class InlineEmojiTests: XCTestCase {
         while Date() < end, weakView != nil || source.live > 0 { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         XCTAssertNil(weakView)
         XCTAssertEqual(source.live, 0, "every emoji request ends with its view")
+    }
+
+    func testCancelledImageCannotRepaintAReusedEmojiSlot() throws {
+        let source = EmojiSource()
+        let (view, window) = try render(#"""
+        state id = 1
+        VStack { Text { Span("Icon "); Span("!").emoji("\(id)") } }
+        """#, images: source)
+        defer { window.close() }
+        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let slot = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil })
+        let stale = try XCTUnwrap(source.latestUpdate)
+        let old = FakeImageSource.image("old")
+        view.runtime.set("id", .int(2))
+        view.updateNow()
+        let second = try XCTUnwrap(slot.contents)
+        stale(old, false)
+        XCTAssertTrue(slot.contents as AnyObject? === second as AnyObject)
+
+        let queued = try XCTUnwrap(source.latestUpdate)
+        LoomFrameCommit.beginFrames()
+        defer { LoomFrameCommit.endFrames() }
+        queued(old, false)
+        for id in [1, 2] {
+            view.runtime.set("id", .int(id))
+            view.updateNow()
+        }
+        let replacement = try XCTUnwrap(slot.contents)
+        LoomFrameCommit.frame {}
+        XCTAssertTrue(slot.contents as AnyObject? === replacement as AnyObject)
+        let current = FakeImageSource.image("current")
+        source.latestUpdate?(current, false)
+        LoomFrameCommit.frame {}
+        XCTAssertTrue(slot.contents as AnyObject? === current)
+        queued(old, false)
+        LoomFrameCommit.frame {}
+        XCTAssertTrue(slot.contents as AnyObject? === current)
     }
 
     func testImageSpanKernsThePlaceholderAndDrawsTheImageInTheTextBitmap() throws {

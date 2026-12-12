@@ -625,6 +625,7 @@ final class TextLayer: LoomLayer {
         var request: LoomImageRequest?
         var media: LoomInlineMedia?
         var playable = false
+        var generation: UInt32 = 0
     }
     private var emoji: [EmojiSlot] = []
 
@@ -1269,6 +1270,7 @@ final class TextLayer: LoomLayer {
             let key = "\(name)@\(frame.width)x\(frame.height)@\(contentsScale)"
             let mediaKey = emoji[i].media == nil ? key : key + TextLayer.tintKey(tint)
             guard emoji[i].key != mediaKey else { continue }
+            emoji[i].generation &+= 1
             emoji[i].request?.cancel()
             emoji[i].request = nil
             if let old = emoji[i].media {
@@ -1298,16 +1300,15 @@ final class TextLayer: LoomLayer {
             target.contents = nil
             var request: LoomImageRequest?
             if let source = renderer?.images, source.handles(name) {
+                let generation = emoji[i].generation
                 var loading = true
                 request = source.loadImage(name, size: frame.size, scale: contentsScale) { [weak self, weak target] image, _ in
-                    guard let target else { return }
                     guard !loading, LoomFrameCommit.queuesHostWork else {
-                        TextLayer.setEmojiImage(image, on: target)
+                        self?.setEmojiImage(image, on: target, at: i, generation: generation)
                         return
                     }
                     LoomFrameCommit.perform { [weak self, weak target] in
-                        guard let self, let target, self.emoji.contains(where: { $0.layer === target && $0.key == key }) else { return }
-                        TextLayer.setEmojiImage(image, on: target)
+                        self?.setEmojiImage(image, on: target, at: i, generation: generation)
                     }
                 }
                 loading = false
@@ -1323,7 +1324,8 @@ final class TextLayer: LoomLayer {
         }
     }
 
-    private static func setEmojiImage(_ image: CGImage?, on target: CALayer) {
+    private func setEmojiImage(_ image: CGImage?, on target: CALayer?, at index: Int, generation: UInt32) {
+        guard let target, emoji.indices.contains(index), emoji[index].layer === target, emoji[index].generation == generation else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         target.contents = image
