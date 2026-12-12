@@ -99,7 +99,7 @@ struct Lexer {
     }
 
     private static func isSeparator(_ character: Character) -> Bool {
-        guard let byte = character.asciiValue else { return character.isWhitespace }
+        guard let byte = character.asciiValue else { return character.isWhitespace || character == ";" }
         return byte == 32 || (9...13).contains(byte) || byte == UInt8(ascii: ";")
     }
 

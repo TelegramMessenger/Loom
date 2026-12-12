@@ -2,6 +2,13 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testCanonicalSemicolonSeparatesTokensAndPreservesOffsets() throws {
+        var lexer = Lexer("a\u{037E}b;c")
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), [.ident("a"), .ident("b"), .ident("c"), .eof])
+        XCTAssertEqual(tokens.map(\.loc.offset), [0, 2, 4, 5])
+    }
+
     func testLexerWhitespaceAndNumbersKeepUnicodeSemantics() throws {
         for value in 0 ... 127 {
             let character = Character(Unicode.Scalar(value)!)
