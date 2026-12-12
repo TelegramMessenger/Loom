@@ -1510,23 +1510,16 @@ final class ImageLayer: LoomLayer {
         for comp in c.components ?? [] { v = v &* 1_000_003 &+ UInt64(max(0, min(1, comp)) * 65535) }
         return v
     }
-    struct SourceKey: Equatable {
+    struct SourceKey: Hashable {
         let name: String
         let width: CGFloat
         let height: CGFloat
         let scale: CGFloat
         let options: LoomImageOptions?
         var space: CGColorSpace? = nil
-
-        var string: String {
-            let base = "@\(name)|\(ImageLayer.number(width))x\(ImageLayer.number(height))|\(ImageLayer.number(scale))"
-            let keyed = options.map { base + "|" + $0.key } ?? base
-            return space.map { keyed + ImageLayer.rasterTag($0) } ?? keyed
-        }
     }
     private var plainKey: RenderKey?
-    private var sourceKey: SourceKey?
-    var sourceHandoffKey: String? { sourceKey?.string }
+    private(set) var sourceKey: SourceKey?
 
     struct Fixed {
         let mode: String
@@ -1542,7 +1535,6 @@ final class ImageLayer: LoomLayer {
         if themedNames.count >= 1024 { themedNames.removeAll(keepingCapacity: true) }
         themedNames[name] = themed
     }
-    static var handoff: [String: Any] = [:]
     weak var source: LoomImageSource?
     private var request: LoomImageRequest?
     private var generation = 0
@@ -1553,15 +1545,6 @@ final class ImageLayer: LoomLayer {
 
     var isSourceBacked: Bool { sourceKey != nil }
 
-    static func identityHandoffKey(_ name: String, source: LoomImageSource) -> String? {
-        let identity = source.contentIdentity(name)
-        return identity == name ? nil : "=" + identity
-    }
-
-    var identityHandoffKey: String? {
-        guard let sourceKey, let source else { return nil }
-        return ImageLayer.identityHandoffKey(sourceKey.name, source: source)
-    }
     var stateImage: String?
     var stateTint: CGColor?
     private var shownTint: UInt64?
@@ -1702,8 +1685,7 @@ final class ImageLayer: LoomLayer {
             contents = nil
             return
         }
-        let handedOff = ImageLayer.handoff.isEmpty ? nil
-            : ImageLayer.handoff[k.string] ?? ImageLayer.identityHandoffKey(name, source: source).flatMap { ImageLayer.handoff[$0] }
+        let handedOff = imageRenderer?.handedOffImage(for: k, source: source)
         if let previous = handedOff { contents = previous }
         let g = generation
         deliveredNow = false

@@ -262,7 +262,30 @@ final class Renderer {
     private var cullBudget = 0
     var scrolls: [ObjectIdentifier: Element] = [:]
     var prefersSharedTextRasters = false
-    weak var images: LoomImageSource?
+    weak var images: LoomImageSource? {
+        didSet {
+            if images !== oldValue { clearImageHandoff() }
+        }
+    }
+
+    enum ImageHandoffKey: Hashable {
+        case request(ImageLayer.SourceKey)
+        case identity(String)
+    }
+
+    private(set) var imageHandoff: [ImageHandoffKey: Any] = [:]
+
+    func handedOffImage(for key: ImageLayer.SourceKey, source: LoomImageSource) -> Any? {
+        guard !imageHandoff.isEmpty, source === images else { return nil }
+        if let exact = imageHandoff[.request(key)] { return exact }
+        let identity = source.contentIdentity(key.name)
+        return identity == key.name ? nil : imageHandoff[.identity(identity)]
+    }
+
+    private func clearImageHandoff() {
+        if !imageHandoff.isEmpty { imageHandoff.removeAll() }
+    }
+
     var rigidListRows = false
     private var insideRow = false
     private var holdsRowContent: Bool { rigidListRows && insideRow }
@@ -666,9 +689,10 @@ final class Renderer {
         if let f = l as? FlatLayer { f.clearOverlays() }
         if let i = l as? ImageLayer {
             i.sublayers?.first(where: { $0.name == ImageLayer.placeholderName })?.removeFromSuperlayer()
-            if i.isSourceBacked, let c = i.contents, let key = i.sourceHandoffKey {
-                ImageLayer.handoff[key] = c
-                if let identity = i.identityHandoffKey { ImageLayer.handoff[identity] = c }
+            if let key = i.sourceKey, let contents = i.contents, let source = i.source, source === images {
+                imageHandoff[.request(key)] = contents
+                let identity = source.contentIdentity(key.name)
+                if identity != key.name { imageHandoff[.identity(identity)] = contents }
             }
             i.reset()
         }
@@ -1449,7 +1473,7 @@ final class Renderer {
         CATransaction.commit()
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
-        if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
+        clearImageHandoff()
     }
 
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat) -> Bool? {
@@ -1594,7 +1618,7 @@ final class Renderer {
         CATransaction.commit()
         matched.removeAll()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
-        if !ImageLayer.handoff.isEmpty { ImageLayer.handoff.removeAll() }
+        clearImageHandoff()
         initial = false
     }
 

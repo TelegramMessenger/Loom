@@ -8,6 +8,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
     private final class Source: LoomImageSource {
         var synchronous: Set<String> = []
         var cancellable = true
+        var duringLoad: (() -> Void)?
         var held: [String: (CGImage?, Bool) -> Void] = [:]
 
         func handles(_ name: String) -> Bool { name.hasPrefix("item:") }
@@ -15,6 +16,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         func contentIdentity(_ name: String) -> String { String(name.split(separator: "@").first ?? "") }
 
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+            duringLoad?()
             if synchronous.contains(name) {
                 update(FakeImageSource.image(name), false)
                 return nil
@@ -149,6 +151,56 @@ final class ImageIdentityHandoffTests: XCTestCase {
         XCTAssertNotNil(layer.superlayer?.superlayer)
     }
 
+    func testChangingProviderDoesNotOfferThePreviousProvidersAvatar() throws {
+        let first = FakeImageSource()
+        let second = FakeImageSource()
+        second.synchronous = false
+        second.keepsShown = true
+        let doc = try LoomCompiler.compile("""
+        VStack { Image("peer:1").frame(width: 36, height: 36).id("avatar") }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 180, height: 100), images: first)
+        view.updateNow()
+        let previous = try XCTUnwrap(first.loads.first)
+        XCTAssertTrue((view.element(id: "avatar")?.renderObject as? ImageLayer)?.contents as AnyObject? === FakeImageSource.image("peer:1"))
+        view.images = second
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
+        XCTAssertEqual(first.cancelled, ["peer:1"])
+        XCTAssertEqual(second.loads.count, 1)
+        XCTAssertNil(second.shown.first ?? nil)
+        XCTAssertNil(layer.contents)
+        previous.update(FakeImageSource.image("late"), true)
+        XCTAssertNil(layer.contents)
+        let image = FakeImageSource.image("replacement")
+        try XCTUnwrap(second.loads.first).update(image, false)
+        XCTAssertTrue(layer.contents as AnyObject? === image)
+    }
+
+    func testAViewCreatedDuringAnImageLoadCannotTakeTheOuterViewsHandoff() throws {
+        let outerSource = Source()
+        outerSource.synchronous = ["item:1@a"]
+        let outer = try view(outerSource)
+        let innerSource = Source()
+        let doc = try LoomCompiler.compile(document)
+        var inner: LoomView?
+        outerSource.duringLoad = {
+            let nested = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: innerSource)
+            nested.updateNow()
+            inner = nested
+        }
+        outer.runtime.set("still", .bool(true))
+        outer.runtime.set("name", .string("item:2@a"))
+        outer.updateNow()
+        let nested = try XCTUnwrap(inner)
+        let layer = try XCTUnwrap(imageLayer(nested))
+        XCTAssertNil(layer.contents)
+        let actual = FakeImageSource.image("nested")
+        try XCTUnwrap(innerSource.held["item:1@a"])(actual, false)
+        XCTAssertTrue(layer.contents as AnyObject? === actual)
+        XCTAssertNil(imageLayer(outer)?.contents)
+    }
+
     func testARecreatedImageKeepsTheSameContentUntilItsNewNameLoads() throws {
         let images = Source()
         images.synchronous = ["item:1@a"]
@@ -161,7 +213,7 @@ final class ImageIdentityHandoffTests: XCTestCase {
         view.updateNow()
         let after = try XCTUnwrap(imageLayer(view))
         XCTAssertTrue(after.contents as! CGImage === FakeImageSource.image("item:1@a"), "no blank frame while the same content reloads under its new name")
-        XCTAssertTrue(ImageLayer.handoff.isEmpty)
+        XCTAssertTrue(view.renderer.imageHandoff.isEmpty)
 
         try XCTUnwrap(images.held["item:1@b"])(FakeImageSource.image("item:1@b"), false)
         XCTAssertTrue(after.contents as! CGImage === FakeImageSource.image("item:1@b"))

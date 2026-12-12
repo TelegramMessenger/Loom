@@ -6,8 +6,4 @@ extension ImageLayer {
         guard rasterSpace !== LoomRasterSpace.sRGB, LoomRasterSpace.inRowGroup(e), source.drawsRowThumbInWindowSpace(e.style.image) else { return nil }
         return rasterSpace
     }
-
-    static func rasterTag(_ space: CGColorSpace) -> String {
-        "|space\(UInt(bitPattern: ObjectIdentifier(space).hashValue))"
-    }
 }
