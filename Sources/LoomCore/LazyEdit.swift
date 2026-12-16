@@ -21,6 +21,9 @@ struct LazyEdit: Equatable {
 
     @inline(__always)
     static func identical(_ a: Value, _ b: Value) -> Bool {
+        // Guard before the switch: dispatching on a corrupted tag byte jumps
+        // through the enum jump table to a wild address (see Value.hasValidTag).
+        if !a.hasValidTag || !b.hasValidTag { return false }
         switch (a, b) {
         case let (.record(x), .record(y)): return x.sameStorage(as: y)
         case let (.list(x), .list(y)): return sameListStorage(x, y)

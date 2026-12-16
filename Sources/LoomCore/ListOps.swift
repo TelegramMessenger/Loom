@@ -833,6 +833,8 @@ public enum LoomListMerge {
     }
 
     public static func diffUpdateOp(key: Value, old: Value, new: Value, at index: Int) -> LoomListOp? {
+        // Corrupted tag bytes must not reach any switch on old/new below.
+        if !old.hasValidTag || !new.hasValidTag { return .update(key: key, record: new, at: index) }
         if LazyEdit.same(old, new) { return nil }
         if case let .record(oldRec) = old, case let .record(newRec) = new {
             if oldRec.sameStorage(as: newRec) { return nil }
@@ -882,6 +884,7 @@ public enum LoomListMerge {
     }
 
     private static func sameElementShape(_ a: Value, _ b: Value) -> Bool {
+        if !a.hasValidTag || !b.hasValidTag { return false }
         switch (a, b) {
         case let (.record(ra), .record(rb)):
             return ra.shape === rb.shape
