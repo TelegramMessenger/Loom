@@ -450,6 +450,35 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertEqual(batch.removed, [4, 502])
     }
 
+    func testCorruptedValueTagComparesUnequalInsteadOfCrashing() {
+        // A Value whose storage tag byte is outside 0...7 (corrupted storage)
+        // reached the synthesized enum equality jump table on x86_64 and jumped
+        // to a wild address (Telegram 283823, SIGSEGV in diffUpdateOp). It must
+        // compare unequal, hash without crashing, and diff as an update.
+        func corrupted(_ value: Value, tag: UInt8 = 200) -> Value {
+            var bytes = ContiguousArray<UInt8>(repeating: 0, count: MemoryLayout<Value>.stride)
+            withUnsafeBytes(of: value) { src in
+                bytes.withUnsafeMutableBufferPointer { dst in
+                    dst.baseAddress!.update(from: src.bindMemory(to: UInt8.self).baseAddress!, count: MemoryLayout<Value>.size)
+                }
+            }
+            bytes[MemoryLayout<Value>.size - 1] = tag
+            return bytes.withUnsafeBufferPointer { buf in
+                buf.baseAddress!.withMemoryRebound(to: Value.self, capacity: 1) { $0.pointee }
+            }
+        }
+        let bad = corrupted(.int(42))
+        XCTAssertFalse(bad == Value.int(42))
+        XCTAssertFalse(bad == bad)
+        XCTAssertFalse(LazyEdit.same(bad, Value.int(42)))
+        var dict: [Value: Int] = [:]
+        dict[bad] = 1
+        XCTAssertNil(dict[Value.int(42)])
+        XCTAssertNotNil(LoomListMerge.diffUpdateOp(key: .int(1), old: bad, new: .int(43), at: 0))
+        XCTAssertTrue(Value.int(42) == Value.int(42))
+        XCTAssertFalse(Value.double(.nan) == Value.double(.nan))
+    }
+
     func testMergeSortedMergeKeyedOpsAndDiffUpdateOp() {
         struct Item: Equatable {
             let id: Int

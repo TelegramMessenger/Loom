@@ -14,6 +14,61 @@ public enum Value: Hashable {
     @inline(__always)
     public static func record(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
 
+    // The synthesized equality/hash switch on the enum tag through an unchecked
+    // jump table. A Value whose storage was corrupted (tag byte outside 0...7)
+    // therefore jumps to a wild address instead of comparing unequal — seen as
+    // SIGSEGV in LoomListMerge.diffUpdateOp on x86_64 (Telegram 283823). Read
+    // and range-check the tag byte (last byte of the 17-byte storage: 16-byte
+    // payload followed by the tag) before any switch on self.
+    @inline(__always)
+    var rawTag: UInt8 {
+        withUnsafeBytes(of: self) { $0[MemoryLayout<Value>.size - 1] }
+    }
+
+    @inline(__always)
+    var hasValidTag: Bool { rawTag <= 7 }
+
+    public static func == (a: Value, b: Value) -> Bool {
+        if !a.hasValidTag || !b.hasValidTag { return false }
+        switch (a, b) {
+        case (.null, .null):
+            return true
+        case let (.bool(x), .bool(y)):
+            return x == y
+        case let (.int(x), .int(y)):
+            return x == y
+        case let (.double(x), .double(y)):
+            return x == y
+        case let (.string(x), .string(y)):
+            return x == y
+        case let (.list(x), .list(y)):
+            return x == y
+        case let (.record(x), .record(y)):
+            return x == y
+        case let (.spans(x), .spans(y)):
+            return x == y
+        default:
+            return false
+        }
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        guard hasValidTag else {
+            hasher.combine(UInt8.max)
+            return
+        }
+        switch self {
+        case .null: hasher.combine(0)
+        case let .bool(v): hasher.combine(1); hasher.combine(v)
+        case let .int(v): hasher.combine(2); hasher.combine(v)
+        case let .double(v): hasher.combine(3); hasher.combine(v)
+        case let .string(v): hasher.combine(4); hasher.combine(v)
+        case let .list(v): hasher.combine(5); hasher.combine(v)
+        case let .record(v): hasher.combine(6); hasher.combine(v)
+        case let .spans(v): hasher.combine(7); hasher.combine(v)
+        }
+    }
+
     @inlinable
     public var isNull: Bool {
         if case .null = self { return true }
