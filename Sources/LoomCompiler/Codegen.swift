@@ -1489,7 +1489,7 @@ struct Codegen {
         }
     }
 
-    mutating func bindingSlot(_ e: ExprAST, _ loc: Location, _ scope: Scope? = nil, advice: String? = nil) throws -> PropValue {
+    func bindingSlot(_ e: ExprAST, _ loc: Location, _ scope: Scope? = nil, advice: String? = nil) throws -> PropValue {
         if case let .ident(name, _) = e, let (ast, s) = scope?.lookupParam(name) {
             return try bindingSlot(ast, loc, s, advice: advice)
         }
@@ -2687,7 +2687,7 @@ struct Codegen {
         return index
     }
 
-    mutating func slot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
+    func slot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
         let parameter = scope.lookupParam(name)
         if let (ast, origin) = parameter, Codegen.isBinding(ast, origin), case let .binding(bound) = try bindingSlot(ast, l, origin) {
             return bound
@@ -2699,10 +2699,50 @@ struct Codegen {
         return s
     }
 
+    func checkStateMutation(_ statement: StmtAST, scope: Scope) throws {
+        guard !file.stateTypes.isEmpty else { return }
+        func targetType(_ name: String, _ loc: Location) throws -> LoomType? {
+            if scope.lookupParam(name) == nil { return file.stateTypes[name] }
+            let index = try slot(name, loc, scope: scope)
+            return file.stateTypes[file.state[Int(index)].0]
+        }
+        switch statement {
+        case let .assign(name, value, loc):
+            if scope.lookupMutable(name) == nil, let type = try targetType(name, loc) { try requireType(value, type, scope: scope, loc: loc) }
+        case let .compound(name, op, value, loc):
+            if scope.lookupMutable(name) == nil, let type = try targetType(name, loc) { try requireType(.binary(op, .ident(name, loc), value), type, scope: scope, loc: loc) }
+        case let .toggle(name, loc):
+            if let type = try targetType(name, loc) { try requireType(.literal(.bool(false)), type, scope: scope, loc: loc) }
+        case let .append(name, value, loc):
+            if let element = try targetType(name, loc)?.element { try requireType(value, element, scope: scope, loc: loc) }
+        case let .setIndex(name, index, value, loc):
+            if let type = try targetType(name, loc) {
+                if let element = type.element {
+                    try requireType(value, element, scope: scope, loc: loc)
+                } else if case let .record(fields)? = declaration(type) {
+                    guard case let .literal(.string(field)) = index, let expected = fields[field] else {
+                        throw error("use a declared field to update \(type)", loc)
+                    }
+                    try requireType(value, expected, scope: scope, loc: loc)
+                }
+            }
+        case let .setField(name, _, field, value, loc):
+            if let type = try targetType(name, loc), case let .record(fields)? = declaration(type.element ?? type) {
+                guard let expected = fields[field] else {
+                    throw error("unknown field \(field) on \(type.element ?? type)", loc)
+                }
+                try requireType(value, expected, scope: scope, loc: loc)
+            }
+        default:
+            break
+        }
+    }
+
     mutating func actionOps(_ stmts: [StmtAST], _ scope: Scope) throws -> [ActionOp] {
         var ops: [ActionOp] = []
         var scope = scope
         for s in stmts {
+            try checkStateMutation(s, scope: scope)
             switch s {
             case let .local(name, e, mutable, l, declaredType):
                 if let declaredType {
@@ -2724,7 +2764,6 @@ struct Codegen {
                 else if checksTypes { inner.localTypes[name] = typeOf(e, scope) }
                 scope = inner
             case let .assign(name, e, l):
-                if scope.lookupLocal(name) == nil, let type = file.stateTypes[name] { try requireType(e, type, scope: scope, loc: l) }
                 if let local = scope.lookupMutable(name) {
                     ops.append(.setLocal(index: local, expr: try exprRef(e, scope)))
                 } else if scope.lookupLocal(name) != nil && slots[name] == nil {
@@ -2733,38 +2772,19 @@ struct Codegen {
                     ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(e, scope)))
                 }
             case let .compound(name, op, e, l):
-                if let type = file.stateTypes[name], scope.lookupLocal(name) == nil {
-                    try requireType(.binary(op, .ident(name, l), e), type, scope: scope, loc: l)
-                }
                 if let local = scope.lookupMutable(name) {
                     ops.append(.setLocal(index: local, expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
                 } else {
                     ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
                 }
             case let .toggle(name, l):
-                if let type = file.stateTypes[name] { try requireType(.literal(.bool(false)), type, scope: scope, loc: l) }
                 ops.append(.toggle(slot: try slot(name, l, scope: scope)))
             case let .append(name, e, l):
-                if let element = file.stateTypes[name]?.element { try requireType(e, element, scope: scope, loc: l) }
                 ops.append(.append(slot: try slot(name, l, scope: scope), expr: try exprRef(e, scope)))
             case let .remove(name, e, l): ops.append(.remove(slot: try slot(name, l, scope: scope), index: try exprRef(e, scope)))
             case let .setIndex(name, i, e, l):
-                if let type = file.stateTypes[name] {
-                    if let element = type.element {
-                        try requireType(e, element, scope: scope, loc: l)
-                    } else if case let .record(fields)? = declaration(type) {
-                        guard case let .literal(.string(field)) = i, let expected = fields[field] else {
-                            throw error("use a declared field to update \(type)", l)
-                        }
-                        try requireType(e, expected, scope: scope, loc: l)
-                    }
-                }
                 ops.append(.setIndex(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
             case let .setField(name, i, f, e, l):
-                if let type = file.stateTypes[name], case let .record(fields)? = declaration(type.element ?? type) {
-                    guard let expected = fields[f] else { throw error("unknown field \(f) on \(type.element ?? type)", l) }
-                    try requireType(e, expected, scope: scope, loc: l)
-                }
                 ops.append(.setField(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
             case let .emit(name, args): ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
             case let .timer(kind, key, delay, binding, body, loc):

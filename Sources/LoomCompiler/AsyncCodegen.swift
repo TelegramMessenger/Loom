@@ -9,6 +9,7 @@ extension Codegen {
         var returnTarget: Int32 = -1
         var returnLocal: Int32 = -1
         var helperDepth = 0
+        var mutationChecked = false
     }
 
     func needsCPS(_ stmts: [StmtAST]) -> Bool {
@@ -259,16 +260,18 @@ extension Codegen {
         return try enqueueAction(tail, scope, ctx)
     }
 
-    mutating func compileLowered(_ steps: [StmtAST], _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext) throws -> [ActionOp] {
+    mutating func compileLowered(_ steps: [StmtAST], _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, mutationChecked: Bool = false) throws -> [ActionOp] {
         var inner = ctx
+        inner.mutationChecked = mutationChecked
         inner.nextAction = try compileTail(tail, scope, ctx)
         return try compileCPSRaw(steps[...], Scope(parent: scope), inner)
     }
 
-    mutating func compileLoweredLocal(_ name: String, _ mutable: Bool, _ steps: [StmtAST], _ value: ExprAST, _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, _ loc: Location) throws -> [ActionOp] {
+    mutating func compileLoweredLocal(_ name: String, _ mutable: Bool, _ declaredType: LoomType?, _ steps: [StmtAST], _ value: ExprAST, _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, _ loc: Location) throws -> [ActionOp] {
         guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
         let after = Scope(parent: scope)
         after.bindLocal(name, mutable: mutable)
+        if let declaredType { after.localTypes[name] = declaredType }
         var inner = ctx
         inner.nextAction = try compileTail(tail, after, ctx)
         let working = Scope(parent: scope)
@@ -282,13 +285,14 @@ extension Codegen {
         var scope = scope
         var tail = stmts
         while let s = tail.popFirst() {
+            if !ctx.mutationChecked { try checkStateMutation(s, scope: scope) }
             switch s {
             case let .local(name, .awaitCall(fnName, args, timeout, callLoc), mutable, loc, declaredType):
                 if let declaredType { try validateType(declaredType, loc) }
                 if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
                     let (pre, loweredArgs, loweredTimeout) = try lowerAwaitArguments(args, timeout)
                     let call = ExprAST.awaitCall(name: fnName, args: loweredArgs, timeout: loweredTimeout, loc: callLoc)
-                    ops += try compileLoweredLocal(name, mutable, pre, call, scope, tail, ctx, loc)
+                    ops += try compileLoweredLocal(name, mutable, declaredType, pre, call, scope, tail, ctx, loc)
                     return ops
                 }
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
@@ -377,7 +381,7 @@ extension Codegen {
                 }
                 if containsAwait(e) {
                     let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLoweredLocal(name, mutable, pre, pe, scope, tail, ctx, loc)
+                    ops += try compileLoweredLocal(name, mutable, declaredType, pre, pe, scope, tail, ctx, loc)
                     return ops
                 }
                 guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
@@ -410,7 +414,7 @@ extension Codegen {
             case let .assign(name, e, loc):
                 if containsAwait(e) {
                     let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx)
+                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 if let local = scope.lookupMutable(name) {
@@ -424,7 +428,7 @@ extension Codegen {
             case let .compound(name, op, e, loc):
                 if containsAwait(e) {
                     let (pre, pe) = try lowerExpr(.binary(op, .ident(name, loc), e))
-                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx)
+                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 if let local = scope.lookupMutable(name) {
@@ -441,7 +445,7 @@ extension Codegen {
             case let .append(name, e, loc):
                 if containsAwait(e) {
                     let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.append(name, pe, loc)], scope, tail, ctx)
+                    ops += try compileLowered(pre + [.append(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 ops.append(.append(slot: try slot(name, loc, scope: scope), expr: try exprRef(e, scope)))
@@ -457,7 +461,7 @@ extension Codegen {
             case let .setIndex(name, i, e, loc):
                 if containsAwait(i) || containsAwait(e) {
                     let (pre, values) = try lowerOperands([i, e])
-                    ops += try compileLowered(pre + [.setIndex(name, values[0], values[1], loc)], scope, tail, ctx)
+                    ops += try compileLowered(pre + [.setIndex(name, values[0], values[1], loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 ops.append(.setIndex(slot: try slot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
@@ -465,7 +469,7 @@ extension Codegen {
             case let .setField(name, i, f, e, loc):
                 if containsAwait(i) || containsAwait(e) {
                     let (pre, values) = try lowerOperands([i, e])
-                    ops += try compileLowered(pre + [.setField(name, values[0], f, values[1], loc)], scope, tail, ctx)
+                    ops += try compileLowered(pre + [.setField(name, values[0], f, values[1], loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
                 ops.append(.setField(slot: try slot(name, loc, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
@@ -624,6 +628,7 @@ extension Codegen {
             calleeScope.bindLocal(param, mutable: false)
         }
         var calleeCtx = ctx
+        calleeCtx.mutationChecked = false
         calleeCtx.nextAction = afterIdx
         calleeCtx.returnTarget = afterIdx
         calleeCtx.returnLocal = resultSlot

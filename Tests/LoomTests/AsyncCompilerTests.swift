@@ -88,6 +88,53 @@ final class AsyncCompilerTests: XCTestCase {
         assertCompileFails(source("\"bad\""), containing: "expected int, got string")
     }
 
+    func testTypedStateChecksLocalAfterAwait() {
+        assertCompileFails("""
+        import api
+        state n: int = 0
+        Button("Go") {
+            let text: string = str(await api.fetch(1))
+            n = text
+        }
+        """, containing: "expected int, got string")
+    }
+
+    func testAwaitedMutationKeepsRecordContext() throws {
+        _ = try compile("""
+        type Item { count: int }
+        state items: [Item] = []
+        async func get() { return 2 }
+        Button("Go") { items = [["count": 1], ["count": await get()]] }
+        """)
+        assertCompileFails("""
+        type Item { count: int }
+        state item: Item? = nil
+        state n: int = 0
+        func make(v: int) -> Item = ["count": v]
+        async func fresh() { return 1 }
+        Button("Go") { n = (item ?? make(await fresh())).missing }
+        """, containing: "unknown field missing on Item")
+    }
+
+    func testAwaitedMutationUsesBoundStateType() throws {
+        func source(_ value: String) -> String {
+            """
+            import api
+            state value: int = 0
+            state text: string = ""
+            component Editor(value) {
+                Button("Go") {
+                    await api.fetch(1)
+                    value = \(value)
+                }
+            }
+            Editor(value: $text)
+            """
+        }
+        _ = try compile(source("\"good\""))
+        assertCompileFails(source("2"), containing: "expected string, got int")
+    }
+
     func testBasicAwaitAndTimeoutCodegenAndRoundTrip() throws {
         let doc = try compile("""
         import api
