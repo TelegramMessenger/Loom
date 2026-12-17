@@ -36,12 +36,14 @@ extension LoomLayerScrollMotion {
         guard glide.owned, trackpad != nil else { return true }
         trackpad?.observeMomentum(event.loomTrackpadSample)
         guard momentum.contains(.ended) || momentum.contains(.cancelled), let e = glide.element, let model = trackpad else { return true }
+        let now = glide.now?() ?? CACurrentMediaTime()
         var shown = e.scrollOffset.y
         if let layer = e.renderObject as? ScrollLayer, let track = layer.glideTrack {
-            shown = track.offset(at: layer.content.convertTime(glide.now?() ?? CACurrentMediaTime(), from: nil))
+            shown = track.offset(at: layer.content.convertTime(now, from: nil))
         }
         if model.systemMomentumEndFreezesGlide(atShownOrigin: Double(shown)) {
-            stopGlide(touching: true, reason: "system-momentum-end")
+            let sampleTime = glide.now == nil ? glide.plan?.momentumEndSampleTime(at: now) ?? now : now
+            stopGlide(touching: true, at: sampleTime, reason: "system-momentum-end")
         }
         return true
     }
