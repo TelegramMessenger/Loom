@@ -433,7 +433,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
     }
 
     var clearFrame: NSRect {
-        NSRect(x: bounds.width - inset - clearSize.width, y: ((bounds.height - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
+        NSRect(x: bounds.width - inset - clearSize.width, y: (bounds.height - clearSize.height) / 2, width: clearSize.width, height: clearSize.height)
     }
 
     var inputFrame: NSRect {
