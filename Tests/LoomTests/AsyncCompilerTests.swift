@@ -48,6 +48,46 @@ final class AsyncCompilerTests: XCTestCase {
         return out
     }
 
+    func testTypedStateMutationsAfterAwait() {
+        for (mutation, expected) in [
+            ("n = \"bad\"", "expected int, got string"),
+            ("n += \"bad\"", "expected int, got string"),
+            ("n.toggle()", "expected int, got bool"),
+            ("numbers.append(\"bad\")", "expected int, got string"),
+            ("numbers[0] = \"bad\"", "expected int, got string"),
+            ("item.count = \"bad\"", "expected int, got string"),
+            ("items[0].count = \"bad\"", "expected int, got string"),
+            ("items[0].missing = 1", "unknown field missing on Item")
+        ] {
+            assertCompileFails("""
+            import api
+            type Item { count: int }
+            state n: int = 0
+            state numbers: [int] = [1]
+            state item: Item = ["count": 1]
+            state items: [Item] = []
+            Button("Go") {
+                await api.fetch(1)
+                \(mutation)
+            }
+            """, containing: expected)
+        }
+    }
+
+    func testTypedStateAssignmentWithAwait() throws {
+        func source(_ fallback: String) -> String {
+            """
+            import api
+            state n: int = 0
+            Button("Go") {
+                n = n == 0 ? await api.fetch(1) : \(fallback)
+            }
+            """
+        }
+        _ = try compile(source("1"))
+        assertCompileFails(source("\"bad\""), containing: "expected int, got string")
+    }
+
     func testBasicAwaitAndTimeoutCodegenAndRoundTrip() throws {
         let doc = try compile("""
         import api
