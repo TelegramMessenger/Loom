@@ -208,6 +208,31 @@ final class LayerScrollPhysicsTests: XCTestCase {
         }
     }
 
+    func testMomentumEndKeepsTheFrameDueBeforeTheStopIsDisplayed() {
+        for rate in [60.0, 120.0] {
+            let frames = LoomGlideFrames(phase: 5.0031, period: 1 / rate)
+            for velocity: CGFloat in [-3000, 3000] {
+                let plan = LoomGlidePlan(at: 5, from: 5000, velocity: velocity, maxY: 10000, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2, frames: frames)
+                let track = plan.samples(from: 5)
+                let stop = frames.frame(4) + 0.0007
+                let next = frames.frame(5)
+                XCTAssertNotEqual(shown(track, at: stop), shown(track, at: next))
+                for time in [stop, next - 0.0007, next] {
+                    let sample = plan.momentumEndSampleTime(at: time)
+                    XCTAssertEqual(shown(track, at: sample), shown(track, at: next))
+                }
+            }
+        }
+    }
+
+    func testMomentumEndDoesNotAdvanceIntoABounce() throws {
+        let plan = LoomGlidePlan(at: 0, from: 1500, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+        let bounce = try XCTUnwrap(plan.bounceTime)
+        let before = bounce - 0.000001
+        XCTAssertEqual(plan.momentumEndSampleTime(at: before), before)
+        XCTAssertEqual(plan.momentumEndSampleTime(at: bounce), bounce)
+    }
+
     func testABounceIsSampledAtTheDisplayFramesToo() {
         let frames = LoomGlideFrames(phase: 0, period: 1.0 / 60)
         let plan = LoomGlidePlan(at: 0, from: 1500, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2, frames: frames)
