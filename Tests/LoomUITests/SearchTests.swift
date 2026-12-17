@@ -25,7 +25,7 @@ final class SearchTests: XCTestCase {
         let (w, v) = make()
         let idle = v.holder.frame
         XCTAssertEqual(idle.minX, ((300 - idle.width) / 2).rounded())
-        XCTAssertEqual(v.clear.frame, NSRect(x: 277, y: 9, width: 13, height: 13))
+        XCTAssertEqual(v.clear.frame, NSRect(x: 277, y: 8.5, width: 13, height: 13))
         XCTAssertTrue(v.clear.isHidden)
         var states: [LoomSearchView.State] = []
         v.onState = { state, _, _ in states.append(state) }
