@@ -140,6 +140,13 @@ struct LoomGlidePlan {
         return t >= bounceTime
     }
 
+    func momentumEndSampleTime(at time: CFTimeInterval) -> CFTimeInterval {
+        let index = frames.nearestIndex(to: time)
+        let nearest = frames.frame(index)
+        let target = nearest < time ? frames.frame(index + 1) : nearest
+        return isBouncing(at: target) ? time : target
+    }
+
     func speed(at t: CFTimeInterval) -> CGFloat {
         guard t < finish else { return 0 }
         return CGFloat(abs(momentum.speed(at: max(0, t - anchorTime))))
@@ -563,7 +570,7 @@ extension LoomLayerScrollMotion {
         return inner
     }
 
-    func stopGlide(touching: Bool, reason: @autoclosure () -> String = "") {
+    func stopGlide(touching: Bool, at sampleTime: CFTimeInterval? = nil, reason: @autoclosure () -> String = "") {
         guard glide.owned else { return }
         if LoomGlideTrace.enabled, let e = glide.element, let view {
             let o = view.glideShown(e)
@@ -574,7 +581,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         guard let e = element, e.rendered, let layer = e.renderObject as? ScrollLayer else { return }
         let s = state(e)
-        let now = glide.now?() ?? CACurrentMediaTime()
+        let now = sampleTime ?? glide.now?() ?? CACurrentMediaTime()
         let y = layer.glideTrack?.offset(at: layer.content.convertTime(now, from: nil)) ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
