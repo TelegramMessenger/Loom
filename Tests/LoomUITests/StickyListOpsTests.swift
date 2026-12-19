@@ -5,6 +5,98 @@ import LoomCore
 import LoomUI
 
 final class StickyListOpsTests: XCTestCase {
+    func testTransparentGroupUsesTheChildHeaderCondition() throws {
+        var doc = try LoomCompiler.compile("""
+        state rows = [["id": 0, "header": false, "h": 40], ["id": 1, "header": true, "h": 40]]
+        List {
+            for r in rows key r.id {
+                Text(str(r.id)).sticky(r.header)
+            }.rowHeight(r.h)
+        }
+        """, trust: .app)
+        let loop = try XCTUnwrap(doc.nodes.firstIndex { $0.kind == .forEach })
+        let height = try XCTUnwrap(doc.nodes[loop].prop(.rowHeight))
+        let group = Node(kind: .group, props: [Prop(.sticky, height)], children: doc.nodes[loop].children)
+        doc.nodes[loop].children = [Int32(doc.nodes.count)]
+        doc.nodes.append(group)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        XCTAssertEqual(list.stickyRows, [1])
+    }
+
+    func testReorderingWithHeightAndStickyFieldsKeepsTheRowAndOffscreenHeaders() throws {
+        let doc = try LoomCompiler.compile("""
+        state rows = []
+        ScrollView {
+            List(spacing: 0) {
+                for r, i in rows key r.id {
+                    Text(str(i)).fillWidth().frame(height: r.h).id(r.id).sticky(r.header)
+                }.rowHeight(r.h).onMove { emit("reorder", from, to) }
+            }
+        }.fillHeight()
+        """, trust: .app)
+        let rows: [Value] = (0..<4096).map { i in
+            .record(["id": .string("item\(i)"), "h": .int(40 + i % 3),
+                     "header": i == 3000 ? .string("fixed") : .bool(i == 0 || i == 4000)])
+        }
+        let view = LoomView(document: doc, initialState: ["rows": .list(rows)],
+                            frame: NSRect(x: 0, y: 0, width: 360, height: 360), trust: .app)
+        view.updateNow()
+        let runtime = view.runtime
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let row = try XCTUnwrap(list.lazyRows?[2])
+        let start = runtime.stats.evaluations
+        XCTAssertTrue(runtime.moveRow(list, from: 2, to: 5))
+        XCTAssertLessThan(runtime.stats.evaluations - start, rows.count)
+        view.updateNow()
+        XCTAssertTrue(list.lazyRows?[5] === row)
+        XCTAssertEqual(view.element(id: "item2")?.style.text, "5")
+        XCTAssertEqual(list.stickyRows, [0, 3000, 4000])
+        XCTAssertTrue(list.stickyFixed)
+        XCTAssertEqual(list.rowHeightList[3001], 41)
+        XCTAssertTrue(runtime.moveRow(list, from: 3000, to: 4001))
+        view.updateNow()
+        XCTAssertEqual(list.stickyRows, [0, 3999, 4001])
+        XCTAssertEqual(list.sectionRows, list.stickyRows)
+        XCTAssertEqual(list.rowHeightList[3000], 41)
+        XCTAssertEqual(list.rowHeightList[4001], 40)
+        XCTAssertTrue(list.stickyFixed)
+    }
+
+    func testHeaderAndHeightReadsStayMeteredForRestrictedAndProfiledDocuments() throws {
+        let doc = try LoomCompiler.compile("""
+        state rows = []
+        ScrollView {
+            LazyGrid(columns: 3) {
+                for r in rows key r.id {
+                    Text(str(r.id)).section(r.header)
+                }.rowHeight(r.h)
+            }
+        }
+        """)
+        let rows: [Value] = (0..<80).map { i in
+            .record(["id": .int(i), "h": .int(32), "header": .bool(i % 20 == 0)])
+        }
+        for trust in LoomTrust.allCases {
+            for profile in [false, true] {
+                let runtime = LoomRuntime(document: doc, initialState: ["rows": .list(rows)], trust: trust,
+                                          profiler: profile ? LoomProfiler() : nil)
+                let list = try XCTUnwrap(runtime.lazyForEaches.first)
+                let before = runtime.stats.evaluations
+                XCTAssertTrue(runtime.moveRow(list, from: 20, to: 23))
+                let count = runtime.stats.evaluations - before
+                if trust == .app && !profile {
+                    XCTAssertLessThan(count, rows.count)
+                } else {
+                    XCTAssertGreaterThanOrEqual(count, rows.count * 2)
+                }
+                XCTAssertEqual(list.sectionRows, [0, 23, 40, 60])
+                XCTAssertNil(list.stickyRows)
+                XCTAssertEqual(list.rowHeightList, Array(repeating: 32, count: rows.count))
+            }
+        }
+    }
+
     func testStickyBatchTracksIndicesFixedHeadersAndDependencies() throws {
         let doc = try LoomCompiler.compile("""
         state rows = []
