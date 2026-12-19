@@ -268,9 +268,13 @@ extension Codegen {
         case .literal, .enumCase, .binding, .lambda, .awaitCall:
             return 1
         case let .list(items), let .interpolation(items):
-            return items.reduce(1) { Self.addNodeCounts($0, nodeCount($1, scope, depth: depth)) }
+            var total = 1
+            for i in items.indices { total = Self.addNodeCounts(total, nodeCount(items[i], scope, depth: depth)) }
+            return total
         case let .record(fields):
-            return fields.reduce(1) { Self.addNodeCounts($0, nodeCount($1.1, scope, depth: depth)) }
+            var total = 1
+            for i in fields.indices { total = Self.addNodeCounts(total, nodeCount(fields[i].1, scope, depth: depth)) }
+            return total
         case let .unary(_, x), let .field(x, _, _):
             return Self.addNodeCounts(1, nodeCount(x, scope, depth: depth))
         case let .binary(_, a, b), let .index(a, b):
@@ -280,9 +284,15 @@ extension Codegen {
             let branches = Self.addNodeCounts(nodeCount(a, scope, depth: depth), nodeCount(b, scope, depth: depth))
             return Self.addNodeCounts(Self.addNodeCounts(1, nodeCount(c, scope, depth: depth)), branches)
         case let .call(name, args, _):
-            let symbol = scope.flatMap { modules?.symbol(name, module: $0.module) } ?? name
-            let expanded = expansionCount(symbol, depth: depth + 1)
-            return args.reduce(Self.addNodeCounts(1, expanded)) { Self.addNodeCounts($0, nodeCount($1, scope, depth: depth)) }
+            let symbol: String
+            if let scope {
+                symbol = modules?.symbol(name, module: scope.module) ?? name
+            } else {
+                symbol = name
+            }
+            var total = Self.addNodeCounts(1, expansionCount(symbol, depth: depth + 1))
+            for i in args.indices { total = Self.addNodeCounts(total, nodeCount(args[i], scope, depth: depth)) }
+            return total
         }
     }
 
