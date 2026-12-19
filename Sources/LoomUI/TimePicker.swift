@@ -159,7 +159,14 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     static let font = NSFont.systemFont(ofSize: 13)
 
     weak var view: LoomView?
-    let responder = LoomKeyFieldResponder()
+    private var input: LoomKeyFieldResponder?
+    var responder: LoomKeyFieldResponder {
+        if let input { return input }
+        let responder = LoomKeyFieldResponder()
+        responder.field = self
+        input = responder
+        return responder
+    }
     private(set) var palette = Style(.light)
     var names: Names { view?.timePickerNames ?? Names(time: "Time", units: ["Hours", "Minutes", "Seconds"]) }
     private(set) var label = ""
@@ -169,13 +176,18 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     private(set) var fieldLayers: [LoomTimeTextLayer] = []
     private(set) var separators = [LoomTimeTextLayer(), LoomTimeTextLayer()]
     private var fieldElements: [LoomTimeFieldElement] = []
-    private(set) lazy var accessibilityGroup = LoomTimePickerAccessibility(picker: self)
+    private var group: LoomTimePickerAccessibility?
+    var accessibilityGroup: LoomTimePickerAccessibility {
+        if let group { return group }
+        let group = LoomTimePickerAccessibility(picker: self)
+        self.group = group
+        return group
+    }
 
     private(set) var time = LoomTimeValue(hours: 0, minutes: 0)
 
     override init() {
         super.init()
-        responder.field = self
         for s in separators { addSublayer(s) }
         rebuildFields()
     }
@@ -192,6 +204,12 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         if isFocused { view?.window?.makeFirstResponder(nil) }
         focusedField = nil
         first = false
+        input?.field = nil
+        input = nil
+        group?.picker = nil
+        group = nil
+        for field in fieldElements { field.picker = nil }
+        fieldElements.removeAll()
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -231,13 +249,18 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
             addSublayer(l)
             fieldLayers.append(l)
         }
-        fieldElements = (0..<count).map { LoomTimeFieldElement(picker: self, index: $0) }
+        while fieldElements.count > count { fieldElements.removeLast().picker = nil }
         separators[1].isHidden = count < 3
     }
 
-    var fieldAccessibilityElements: [LoomTimeFieldElement] { fieldElements }
+    var fieldAccessibilityElements: [LoomTimeFieldElement] {
+        while fieldElements.count < fieldLayers.count {
+            fieldElements.append(LoomTimeFieldElement(picker: self, index: fieldElements.count))
+        }
+        return fieldElements
+    }
 
-    var isFocused: Bool { view?.window?.firstResponder === responder }
+    var isFocused: Bool { input != nil && view?.window?.firstResponder === input }
 
     private func redraw() {
         let scale = max(1, contentsScale)
@@ -299,7 +322,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
                 focusedField = index
                 first = true
                 redraw()
-                NSAccessibility.post(element: fieldElements[index], notification: .focusedUIElementChanged)
+                NSAccessibility.post(element: fieldAccessibilityElements[index], notification: .focusedUIElementChanged)
             }
         } else {
             focusedField = index
