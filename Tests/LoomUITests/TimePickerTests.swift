@@ -55,6 +55,35 @@ final class TimePickerTests: XCTestCase {
         .record(["hours": .int(h), "minutes": .int(m), "seconds": s.map { .int($0) } ?? .null])
     }
 
+    func testMidnightHasTheSameDigitsAndFieldFramesOnFirstAndLaterDrawsAt1x() throws {
+        final class Window: NSWindow {
+            override var backingScaleFactor: CGFloat { 1 }
+        }
+        let doc = try LoomCompiler.compile("""
+        state time = ["hours": 0, "minutes": 0, "seconds": nil]
+        TimePicker(time: time).frame(width: 120, height: 30).id("t")
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 120, height: 30)
+        let window = Window(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, theme: .light, frame: frame, trust: .app, rendersInitially: false)
+        window.contentView = view
+        view.adoptBacking(of: window)
+        view.updateNow()
+        let p = try picker(view)
+        p.layoutIfNeeded()
+        XCTAssertEqual(p.contentsScale, 1)
+        XCTAssertEqual(p.fieldLayers.map(\.string), ["00", "00"])
+        XCTAssertEqual(p.separators.first?.string, ":")
+        let first = p.fieldLayers.map(\.frame)
+        view.runtime.set("time", time(9, 5))
+        view.updateNow()
+        view.runtime.set("time", time(0, 0))
+        view.updateNow()
+        XCTAssertEqual(p.fieldLayers.map(\.frame), first)
+    }
+
     func testIsALayerFieldInputWithTwoFieldsAndTheLegacyLayout() throws {
         let (w, view) = try make()
         let p = try picker(view)
