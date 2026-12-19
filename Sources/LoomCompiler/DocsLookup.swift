@@ -23,7 +23,7 @@ extension LoomDocs {
         guard let source = markdown ?? page(topic) else { return [] }
         var out: [Section] = []
         var fence = false
-        for line in source.components(separatedBy: "\n") {
+        for line in LoomDocText.markdownLines(source) {
             if line.hasPrefix("```") { fence.toggle() }
             if !fence, let level = headingLevel(line), level >= 2 {
                 let heading = String(line.dropFirst(level + 1)).trimmingCharacters(in: .whitespaces)
@@ -211,7 +211,7 @@ extension LoomDocs {
         for (topic, body) in topics {
             var heading = ""
             var fence = false
-            for line in body.components(separatedBy: "\n") {
+            for line in LoomDocText.markdownLines(body) {
                 if line.hasPrefix("```") { fence.toggle() }
                 if !fence, let level = headingLevel(line) { heading = String(line.dropFirst(level + 1)) }
                 let lowered = line.lowercased()
@@ -246,7 +246,7 @@ extension LoomDocs {
         if words.count > 1 {
             var counts = Array(repeating: 0, count: words.count)
             for (_, body) in sources() {
-                for line in body.lowercased().components(separatedBy: "\n") {
+                for line in LoomDocText.markdownLines(body.lowercased()) {
                     for i in words.indices where line.contains(words[i]) { counts[i] += 1 }
                 }
             }
