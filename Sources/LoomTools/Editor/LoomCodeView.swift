@@ -39,6 +39,7 @@ struct CodeDiagnosticMark: Equatable {
 struct LineOffsetIndex {
     private(set) var starts: [Int] = [0]
     private(set) var totalLength = 0
+    private(set) var mayContainNonASCII = false
 
     var lineCount: Int { starts.count }
 
@@ -47,11 +48,14 @@ struct LineOffsetIndex {
         totalLength = utf16.count
         starts.removeAll(keepingCapacity: true)
         starts.append(0)
+        mayContainNonASCII = false
         var offset = 0
         for codeUnit in utf16 {
             offset += 1
             if codeUnit == 10 {
                 starts.append(offset)
+            } else if codeUnit > 127 {
+                mayContainNonASCII = true
             }
         }
     }
@@ -66,6 +70,7 @@ struct LineOffsetIndex {
         guard NSMaxRange(range) < nextStart else { return false }
         let delta = replacementLength - range.length
         totalLength = newLength
+        if !mayContainNonASCII { mayContainNonASCII = replacementUnits.contains { $0 > 127 } }
         if delta != 0 {
             for i in (lineIndex + 1)..<starts.count { starts[i] += delta }
         }
@@ -1142,6 +1147,28 @@ final class LoomCodeTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    override var string: String {
+        willSet { layoutManager?.allowsNonContiguousLayout = false }
+    }
+
+    override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings) else { return false }
+        let reuse = canReuseLayout(in: ranges, replacements: replacementStrings)
+        if layoutManager?.allowsNonContiguousLayout != reuse { layoutManager?.allowsNonContiguousLayout = reuse }
+        return true
+    }
+
+    private func canReuseLayout(in ranges: [NSValue], replacements: [String]?) -> Bool {
+        guard lineIndex.mayContainNonASCII, window != nil, !hasMarkedText(),
+              ranges.count == 1, let range = ranges.first?.rangeValue,
+              let replacement = replacements?.first, !replacement.contains(where: \.isNewline) else { return false }
+        let viewport = visibleRect
+        guard viewport.minY <= textContainerInset.height, viewport.maxY < bounds.maxY else { return false }
+        let text = string as NSString
+        guard range.location >= 0, range.length >= 0, range.location <= text.length - range.length else { return false }
+        return text.rangeOfCharacter(from: .newlines, options: [], range: range).location == NSNotFound
+    }
+
     override func resignFirstResponder() -> Bool {
         popup.hide()
         signaturePopover.hide()
@@ -1208,6 +1235,10 @@ final class LoomCodeTextView: NSTextView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width, let layout = layoutManager, layout.allowsNonContiguousLayout {
+            layout.allowsNonContiguousLayout = false
+            if let textContainer { layout.ensureLayout(for: textContainer) }
+        }
         super.setFrameSize(newSize)
         needsDisplay = true
     }

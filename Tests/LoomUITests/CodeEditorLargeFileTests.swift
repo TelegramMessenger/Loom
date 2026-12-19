@@ -20,6 +20,55 @@ final class CodeEditorLargeFileTests: XCTestCase {
         try XCTUnwrap(editor.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? LoomCodeTextView }.first)
     }
 
+    func testDistantLineRectsMatchFreshLayoutAfterEdits() throws {
+        let frame = NSRect(x: 0, y: 0, width: 340, height: 240)
+        let editor = LoomCodeEditorView(frame: frame)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = editor
+        defer { window.contentView = nil }
+        let rows = String(repeating: "Text(\"Café 👩‍💻\")\r\n", count: 160)
+        editor.setText("Text(\"Title\")\r\n" + rows + "Text(\"End\")\r\n", language: .loom)
+        let view = try textView(editor)
+        let layout = try XCTUnwrap(view.layoutManager)
+        XCTAssertFalse(layout.allowsNonContiguousLayout)
+        let initialEnd = try XCTUnwrap(view.lineRect(at: editor.text.utf16.count))
+        let wrapped = String(repeating: "Long label ", count: 12)
+        let split = "A\")\r\nText(\"B"
+        let edits = [("Title", wrapped, true), (wrapped, "Short", true), ("Short", split, false), (split, "Title", false)]
+        for (old, new, reuse) in edits {
+            let range = (editor.text as NSString).range(of: old)
+            guard range.location != NSNotFound else { return XCTFail("Missing edit target") }
+            view.insertText(new, replacementRange: range)
+            XCTAssertEqual(layout.allowsNonContiguousLayout, reuse)
+            let fresh = LoomCodeEditorView(frame: frame)
+            fresh.setText(editor.text, language: .loom)
+            let reference = try textView(fresh)
+            let end = (editor.text as NSString).range(of: "End").location
+            guard end != NSNotFound else { return XCTFail("Missing last line") }
+            for index in [end, editor.text.utf16.count, 0] {
+                XCTAssertEqual(try XCTUnwrap(view.lineRect(at: index)), try XCTUnwrap(reference.lineRect(at: index)))
+            }
+            if new == wrapped {
+                XCTAssertGreaterThan(try XCTUnwrap(view.lineRect(at: editor.text.utf16.count)).minY, initialEnd.minY)
+            }
+        }
+        view.scrollToEndOfDocument(nil)
+        let tail = (editor.text as NSString).range(of: "End")
+        view.insertText("Last", replacementRange: tail)
+        XCTAssertFalse(layout.allowsNonContiguousLayout)
+        view.scrollToBeginningOfDocument(nil)
+        view.insertText("A", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(layout.allowsNonContiguousLayout)
+        view.setFrameSize(NSSize(width: view.frame.width - 80, height: view.frame.height))
+        XCTAssertFalse(layout.allowsNonContiguousLayout)
+        view.insertText("B", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(layout.allowsNonContiguousLayout)
+        editor.setText(String(repeating: "Text(\"Next\")\n", count: 160), language: .loom)
+        XCTAssertFalse(layout.allowsNonContiguousLayout)
+        view.insertText("X", replacementRange: NSRange(location: 6, length: 0))
+        XCTAssertFalse(layout.allowsNonContiguousLayout)
+    }
+
     func testLoomEditsMatchFullHighlight() throws {
         let source = "state tick = 0\nfunc label(x) = \"v \\(x) \" + str(tick) // note\nVStack {\n    Text(label(tick)).font(.title)\n    Button(\"Go\") { tick += 1 }\n}\n"
         let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
