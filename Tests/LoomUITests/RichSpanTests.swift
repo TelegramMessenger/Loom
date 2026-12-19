@@ -20,6 +20,59 @@ final class RichSpanTests: XCTestCase {
         return out
     }
 
+    func testLinkRunBoundariesWithEscapesAndUnmatchedBrackets() {
+        let input = "📚[broken] [e\u{301}\\]🐾](m\\)p)\r\n[](empty)[\u{301}]()["
+        for keep in [true, false] {
+            var runs: [String] = []
+            var targets: [String?] = []
+            LoomMarkdown.forEachLinkRun(input, keepUnmatchedBrackets: keep) { text, target in
+                runs.append(text)
+                targets.append(target)
+            }
+            let labels = ["e\u{301}]🐾", "\r\n", "", "\u{301}"]
+            let expected = keep ? ["📚[broken] "] + labels + ["["] : ["📚", "broken] "] + labels
+            XCTAssertEqual(runs.map { Array($0.utf8) }, expected.map { Array($0.utf8) })
+            XCTAssertEqual(targets, keep ? [nil, "m)p", nil, "empty", "", nil] : [nil, nil, "m)p", nil, "empty", ""])
+        }
+    }
+
+    func testBridgedLinkRunsKeepScalarBoundariesAndLiteralText() {
+        let prefix = String(repeating: "旅📚\r\n", count: 128)
+        let input = NSMutableString(string: prefix)
+        var labels: [String] = []
+        var targets: [String?] = []
+        func collect(_ text: String, _ target: String?) {
+            labels.append(text)
+            targets.append(target)
+        }
+        LoomMarkdown.forEachLinkRun(input as String, collect)
+        input.append("[\u{301}x\\\\]y](地\\\\)図)")
+        LoomMarkdown.forEachLinkRun(input as String, collect)
+        XCTAssertEqual(labels, [prefix, prefix, "\u{301}x\\]y"])
+        XCTAssertEqual(targets, [nil, nil, "地\\)図"])
+    }
+
+    func testNoLinkSeparatorPreservesTheRequestedBracketPolicy() {
+        let input = "旅[unfinished] 🥾["
+        for keep in [true, false] {
+            var runs: [String] = []
+            LoomMarkdown.forEachLinkRun(input, keepUnmatchedBrackets: keep) { text, target in
+                XCTAssertNil(target)
+                runs.append(text)
+            }
+            XCTAssertEqual(runs, keep ? [input] : ["旅", "unfinished] 🥾"])
+            LoomMarkdown.forEachLinkRun("", keepUnmatchedBrackets: keep) { _, _ in XCTFail() }
+        }
+    }
+
+    func testRepeatedUnmatchedLinkStartsStillFindTheLastLabel() {
+        let prefix = String(repeating: "[x]", count: 10_000)
+        let result = LoomMarkdown.parse(prefix + "[🎨](paint)")
+        XCTAssertEqual(result.string, prefix + "🎨")
+        XCTAssertEqual(result.links.map(\.target), ["paint"])
+        XCTAssertEqual(result.links.map(\.range), [NSRange(location: prefix.utf16.count, length: 2)])
+    }
+
     func testUnterminatedLinkRunsRemainLiteral() {
         let text = String(repeating: "[", count: 50_000)
         let result = LoomRichMarkdown.parse(text)

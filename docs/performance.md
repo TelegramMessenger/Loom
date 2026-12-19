@@ -110,6 +110,7 @@ Every top-level `CATransaction` on the main thread is a separate commit to the r
 
 ## Text
 
+- Markdown links use a temporary UTF-8 byte array only when the text contains a possible link separator `](`. A host that drops unmatched opening brackets also needs the scan for a lone `[`. The two closing delimiter searches advance independently so a string of incomplete links takes linear work. Link ranges still use UTF-16 offsets.
 - `replace` can normalize a printable ASCII delimiter in long ASCII text with a checked byte pass. It checks the final UTF-8 length before allocating the output.
 - `split` scans CRLF separators through the input’s UTF-8 bytes and converts each resulting field once. Bare CR and LF characters stay inside the field.
 - CoreText layouts are cached per string, font and width (4,000 boxes, least recently used out). A single-line fast path skips the typesetter. A box laid out at width W serves every width from its used width up to W, since greedy line breaking is monotonic. Colour comes from the context, so a colour change does not relayout.
