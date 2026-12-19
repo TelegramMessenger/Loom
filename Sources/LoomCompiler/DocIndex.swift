@@ -502,26 +502,65 @@ public final class LoomDocIndex {
         return lines.joined(separator: "\n")
     }
 
+    private static func pagePrefix(_ line: Substring, bytes: Int) -> Substring {
+        var remaining = bytes
+        let prefix = line.prefix { character in
+            remaining -= character.utf8.count
+            return remaining >= 0
+        }
+        guard !prefix.isEmpty else { return line.prefix(1) }
+        let piece = prefix.lastIndex(where: \.isWhitespace).map { prefix[...$0] } ?? prefix
+        if line[piece.endIndex...].hasPrefix("```"), !piece.dropLast().isEmpty {
+            return piece.dropLast()
+        }
+        return piece
+    }
+
     public static func pages(_ text: String, limit: Int) -> [String] {
+        guard limit > 0 else { return [""] }
         var pages: [String] = []
         var current: [Substring] = []
         var used = 0
         var fence = false
-        var fenceOpener = ""
+        var opener: Substring?
+        let closingSize = "\n```".utf8.count
+        func finishPage() {
+            if opener != nil { current.append("```") }
+            pages.append(current.joined(separator: "\n"))
+            current = opener.map { [$0] } ?? []
+            used = opener.map { $0.utf8.count + 1 } ?? 0
+        }
         for line in Self.lines(of: text) {
-            let size = line.utf8.count + 1
-            if used + size > limit, !current.isEmpty {
-                if fence { current.append("```") }
-                pages.append(current.joined(separator: "\n"))
-                current = fence ? [Substring(fenceOpener)] : []
-                used = current.first.map { $0.utf8.count + 1 } ?? 0
+            let marker = line.hasPrefix("```")
+            let repeatOpener = marker && !fence && line.utf8.count <= limit / 2
+                && line.utf8.count + 1 + closingSize < limit
+            let needsClosing = marker ? repeatOpener : opener != nil
+            var closingBytes = needsClosing ? closingSize : 0
+            let hasContent = current.count > (opener == nil ? 0 : 1)
+            if hasContent, used + line.utf8.count + closingBytes > limit {
+                finishPage()
             }
-            if line.hasPrefix("```") {
+            var rest = line
+            while rest.utf8.count > limit - used - closingBytes {
+                let available = limit - used - closingBytes
+                let piece = pagePrefix(rest, bytes: available)
+                if piece.utf8.count > available, opener != nil {
+                    opener = nil
+                    closingBytes = 0
+                    finishPage()
+                    continue
+                }
+                guard piece.endIndex < rest.endIndex else { break }
+                current.append(piece)
+                finishPage()
+                rest = rest[piece.endIndex...]
+            }
+            current.append(rest)
+            used += rest.utf8.count + 1
+            if marker {
                 fence.toggle()
-                fenceOpener = String(line)
+                opener = repeatOpener ? line : nil
             }
-            current.append(line.utf8.count > limit ? Substring(String(line.prefix(limit / 2)) + "…") : line)
-            used += min(size, limit / 2)
         }
         if !current.isEmpty { pages.append(current.joined(separator: "\n")) }
         return pages.isEmpty ? [""] : pages
