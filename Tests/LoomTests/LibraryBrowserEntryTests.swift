@@ -51,6 +51,25 @@ final class LibraryBrowserEntryTests: XCTestCase {
         XCTAssertEqual(reads, 2)
     }
 
+    func testContainerSizeShowsTheWidthParameterAndOptionalResult() throws {
+        let data = LoomCompletionData()
+        let prefix = "import text\nText(str(text."
+        let typing = prefix + "containerS"
+        let call = prefix + #"containerSize("Sample", 13, "#
+        let help = try XCTUnwrap(LoomCompletion.signatureHelp(call, cursor: call.utf16.count, data: data))
+        XCTAssertEqual(help.parameters.map(\.name), ["text", "font", "maxWidth"])
+        XCTAssertEqual(help.parameters.map(\.optional), [false, true, true])
+        XCTAssertEqual(help.activeParameter, 2)
+        XCTAssertEqual(help.doc?.returnType, "[number]?")
+
+        let entries = LoomCompletion.browserSections(source: call, data: data, query: "containerSize", filter: .libraries).flatMap(\.items)
+        XCTAssertEqual(entries.filter { $0.qualifiedName == "text.containerSize" }.map(\.signature), [help.signature])
+        let suggestions = LoomCompletion.complete(typing, cursor: typing.utf16.count, data: data).items
+        XCTAssertEqual(suggestions.filter { $0.label == "containerSize" }.map(\.signature), [help.signature])
+        let hover = LoomCompletion.documentation(call + "100)))", at: prefix.utf16.count, data: data)
+        XCTAssertEqual(hover?.doc.signature, help.signature)
+    }
+
     func testLibraryEntriesFollowTrustAndCurrentLibraryMetadata() {
         let source = "import sample\nText(\"Example\")"
         let visible = LoomFunction("group.publicCall", ["label"], returnType: "string", summary: "Public entry")

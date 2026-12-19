@@ -5,7 +5,7 @@ Fonts, line height, truncation, alignment, selection, markdown, spans from code 
 [Rules](#rules) · [Font and lines](#font-and-lines) · [Markdown](#markdown) · [Spans](#spans) · [Measuring text](#measuring-text) · [Text along a path](#text-along-a-path) · [Counters and rolling digits](#counters-and-rolling-digits) · [Secret text](#secret-text) · [Text field properties](#text-field-properties)
 
 
-Use `text.containerSize(title, 13)` for the unconstrained [width, height] of a native text container including line padding. `text.drawingSize(title, 13)` includes trailing spaces without container padding. Both share the bounded measurement cache with `text.measure` and invalidate when host fonts change.
+Use `text.containerSize(title, 13)` for the unconstrained [width, height] of a native text container including line padding. `text.drawingSize(title, 13)` includes trailing spaces without container padding. Both measurements use bounded caches that reset when host fonts change.
 
 ## Rules
 
@@ -122,7 +122,9 @@ The capsule may leave the text box, so give the `Text` that much padding: `Text(
 
 ### text.frames and text.containerSize
 
-Use `text.frames(spans, 13, width, 2)` for line decorations. Each record contains the rounded `width`, the baseline `y` from the top of the paragraph, line `height` and the `rtl` flag used for natural alignment. The final width includes truncation. Use `text.containerSize(title, 13)` for the native text container's used size, including its line padding. Both return nil above 16,384 UTF-16 units. The engine caches measurements of short strings and span lists and invalidates them on host font changes.
+Use `text.frames(spans, 13, width, 2)` for line decorations. Each record contains the rounded `width`, the baseline `y` from the top of the paragraph, line `height` and the `rtl` flag used for natural alignment. The final width includes truncation.
+
+Use `text.containerSize(title, 13, maxWidth)` for the native text container's used size, including its line padding. Omit the width or pass a nonpositive value for unconstrained measurement. Both functions return nil above 16,384 UTF-16 units. The engine caches measurements of short strings and span lists and invalidates them on host font changes.
 
 ### text.measure
 
