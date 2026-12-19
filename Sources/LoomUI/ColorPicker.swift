@@ -242,6 +242,10 @@ final class ColorPickerLayer: LoomLayer {
         return emit(force: true)
     }
 
+    func cancelTracking() {
+        part = nil
+    }
+
     func drag(to location: CGPoint) -> String? {
         guard part != nil else { return nil }
         pick(location, clampX: true)
