@@ -57,8 +57,16 @@ struct Lexer {
                 endIndex = codes.count
             } else {
                 codes = []
-                characters = Array(source).flatMap { Self.delimiterPieces($0) ?? [$0] }
-                endIndex = characters.count
+                var expanded: [Character] = []
+                for character in source {
+                    if let pieces = Self.delimiterPieces(character) {
+                        expanded.append(contentsOf: pieces)
+                    } else {
+                        expanded.append(character)
+                    }
+                }
+                characters = expanded
+                endIndex = expanded.count
             }
         }
 
