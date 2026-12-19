@@ -36,6 +36,8 @@ Scaffolding a screen and looking up developer CLI documentation (including `docs
 
 When a generated component name matches a built-in view, `loomc new component` adds `Component` to the declaration and preview call. For example, `loomc new component text` puts `TextComponent` in `text.loom`.
 
+When a line is longer than a documentation page, follow the next part to read the rest. The pager prefers a space between words and keeps each character intact. A single character larger than the page budget gets a page of its own.
+
 `loomc docs grep` limits result text to 4,000 UTF-8 bytes, including any truncation notice. Truncation keeps characters intact.
 
 Lower-level commands:
