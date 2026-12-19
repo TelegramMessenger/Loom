@@ -353,6 +353,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         codeView.textContainer?.widthTracksTextView = true
         codeView.delegate = self
         codeView.themeProvider = { [weak self] in self?.context.theme ?? .light }
+        codeView.completionData = { [weak self] in self?.config.completion }
         codeView.completionProvider = { [weak self] text, cursor in
             guard let self, self.config.compilesSource else { return (NSRange(location: cursor, length: 0), []) }
             let r = LoomCompletion.complete(text, cursor: cursor, data: self.config.completion)
