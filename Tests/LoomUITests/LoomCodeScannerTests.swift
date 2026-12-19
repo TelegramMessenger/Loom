@@ -86,6 +86,74 @@ final class LoomCodeScannerTests: XCTestCase {
         )
     }
 
+    private func checkEdit(_ original: String, _ keys: String, _ expected: String, language: LoomCodeEditorView.Language = .loom, line: UInt = #line) throws {
+        let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 720, height: 480))
+        editor.setText(original.replacingOccurrences(of: "|", with: ""), language: language)
+        let scroll = try XCTUnwrap(editor.subviews.compactMap { $0 as? NSScrollView }.first)
+        let view = try XCTUnwrap(scroll.documentView as? LoomCodeTextView)
+        view.setSelectedRange(NSRange(location: (original as NSString).range(of: "|").location, length: 0))
+        for key in keys {
+            if key == "⌫" {
+                view.deleteBackward(nil)
+            } else if key == "\n" {
+                view.insertNewline(nil)
+            } else {
+                view.insertText(String(key), replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+        }
+        XCTAssertEqual(editor.text, expected.replacingOccurrences(of: "|", with: ""), line: line)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: (expected as NSString).range(of: "|").location, length: 0), line: line)
+    }
+
+    func testEscapedQuotesKeepTheClosingDelimiter() throws {
+        try checkEdit(#"Text("Say |")"#, "\\\"Hi\\\"", #"Text("Say \"Hi\"|")"#)
+        try checkEdit(#"Text("Say \\\|")"#, "\"", #"Text("Say \\\"|")"#)
+        try checkEdit(#"Text("Say \"|")"#, "⌫⌫", #"Text("Say |")"#)
+        try checkEdit(#"Text("Say \\|")"#, "\"", #"Text("Say \\"|)"#)
+        try checkEdit(#"Text("|")"#, "⌫", "Text(|)")
+        try checkEdit(#"{"title":"Say |"}"#, "\\\"", #"{"title":"Say \"|"}"#, language: .json)
+    }
+
+    func testBracketEditsInsideTextKeepAdjacentCharacters() throws {
+        try checkEdit(#"Text("Nice :|)")"#, ")", #"Text("Nice :)|)")"#)
+        try checkEdit(#"Text("Sizes (|)")"#, "⌫", #"Text("Sizes |)")"#)
+        try checkEdit("Text(\"\"\"\r\n    |\n\"\"\")", "}", "Text(\"\"\"\r\n    }|\n\"\"\")")
+        try checkEdit("Text(\"first\n| next\")", "[", "Text(\"first\n[| next\")")
+        try checkEdit(#"Text("Total \(trim("a [|]"))")"#, "⌫", #"Text("Total \(trim("a |]"))")"#)
+        try checkEdit(#"{"🌿{|}":"x"}"#, "⌫", #"{"🌿|}":"x"}"#, language: .json)
+        try checkEdit(#"{"key":"|]"}"#, "]", #"{"key":"]|]"}"#, language: .json)
+        try checkEdit("/* x (|) */", "⌫", "/* x |) */")
+        try checkEdit("// | x", "{", "// {| x")
+    }
+
+    func testPlainTextAndIncompleteJSONKeepTheirPairingRules() throws {
+        try checkEdit("https://example.test (|)", "⌫", "https://example.test |", language: .plain)
+        try checkEdit("https://example.test |", "(", "https://example.test (|)", language: .plain)
+        try checkEdit("{\"title\":\"draft\n,\"items\":[|]}", "]", "{\"title\":\"draft\n,\"items\":[]|}", language: .json)
+        try checkEdit("Text(\"|\"\"raw\"\"\")", "⌫", "Text(|\"\"raw\"\"\")")
+    }
+
+    func testRawQuotesOnlySkipTheClosingDelimiter() throws {
+        try checkEdit("Text(\"\"\"hello|\"\"\")", "\"\"\"", "Text(\"\"\"hello\"\"\"|)")
+        try checkEdit("Text(\"\"\"one\ntwo|\"\"\")", "\"\"\"", "Text(\"\"\"one\ntwo\"\"\"|)")
+        try checkEdit("Text(\"\"\"|\"left\"\"\")", "\"", "Text(\"\"\"\"|\"left\"\"\")")
+    }
+
+    func testReturnOnlyExpandsBracketsInCode() throws {
+        try checkEdit("Text(\"\"\"Some {|} text\"\"\")", "\n", "Text(\"\"\"Some {\n|} text\"\"\")")
+        try checkEdit("  /* (|) */", "\n", "  /* (\n  |) */")
+        try checkEdit("VStack {|}", "\n", "VStack {\n    |\n}")
+        try checkEdit("  [|]", "\n", "  [\n      |\n  ]", language: .json)
+    }
+
+    func testInterpolationAndCodeKeepStructuralPairs() throws {
+        try checkEdit(#"Text("Total: \(round(|))")"#, ")", #"Text("Total: \(round()|)")"#)
+        try checkEdit(#"Text("Total: \(round(|))")"#, "⌫", #"Text("Total: \(round|)")"#)
+        try checkEdit("/* \" */ Text(|)", "(", "/* \" */ Text((|))")
+        try checkEdit("Text(|)", "⌫", "Text|")
+        try checkEdit("[|]", "]", "[]|", language: .json)
+    }
+
     func testBracketMatchingSkipsLoomStringsAndCommentsAndTracksEdits() throws {
         let source = #"""
         VStack {

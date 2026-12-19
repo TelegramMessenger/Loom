@@ -99,6 +99,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     public func setText(_ text: String, language: Language) {
         guard text != codeView.string || language != self.language else { return }
         self.language = language
+        codeView.editingLanguage = language
         settingText = true
         codeView.hidePopovers()
         codeView.string = text
