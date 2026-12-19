@@ -70,6 +70,16 @@ public final class LoomSections {
         }
         view.hostHitTest = { [weak self] point, fallback in self?.hitTest(point, fallback) ?? fallback() }
         view.hostAccessibilityChildren = { [weak self] fallback in self?.accessibilityChildren() ?? fallback() }
+        if hostsContent {
+            view.hostAccessibilityHitTest = { [weak self] point, fallback in
+                guard let self, self.view.window != nil, self.attached.count > 1 else { return fallback() }
+                guard let selected = self.contents[self.selectedIndex], selected.superview === self.view,
+                      selected.accessibilityFrame().contains(point) else {
+                    return self.view.accessibilityHitFallback?(point) ?? self.view
+                }
+                return selected.accessibilityHitTest(point) ?? selected
+            }
+        }
         laidOutRightToLeft = rightToLeft
         attach(selectedIndex)
         LoomView.liveSections.add(self)
