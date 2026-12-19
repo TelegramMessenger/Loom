@@ -58,6 +58,7 @@ public final class LoomSections {
         view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in source.sections?.slot(element.style.image) }, trust: .app)
         source.sections = self
         view.wantsLayer = true
+        view.backgroundToken = "clear"
         view.layer?.masksToBounds = false
         view.autoresizesSubviews = false
         view.acceptsFocus = false
