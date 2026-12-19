@@ -148,6 +148,80 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
 
+    func testSelectingTallLiveTextKeepsGlyphsAndSearchResults() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state content = ""
+        ScrollView { Text(content).font(size: 16).frame(width: 280).selectable().id("body") }
+        """, window: window)
+        let content = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
+        view.runtime.set("content", .string(content))
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        layer.contentsScale = 2
+        layer.refresh()
+        XCTAssertGreaterThan(layer.bounds.height * layer.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
+        let live = try XCTUnwrap(layer.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+        let version = live.version
+        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, 245)
+
+        view.setTextSelection(element, NSRange(location: 0, length: 7))
+        XCTAssertEqual(view.selectedText, "Section")
+        XCTAssertTrue(live.superlayer === layer)
+        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, 245)
+        let fill = try XCTUnwrap(layer.sublayers?.first { $0 is CAShapeLayer } as? CAShapeLayer)
+        let first = try XCTUnwrap(fill.path).boundingBox
+        view.setTextSelection(element, NSRange(location: 0, length: 32))
+        XCTAssertGreaterThan(try XCTUnwrap(fill.path).boundingBox.height, first.height)
+        XCTAssertEqual(live.version, version)
+        layer.bounds.size.height = 4200
+        layer.refresh()
+        let visible = view.renderedTextSnapshot().matches("Section").count
+        XCTAssertGreaterThan(visible, 0)
+        XCTAssertLessThan(visible, 245)
+        view.setTextSelection(element, NSRange(location: 0, length: content.utf16.count))
+        XCTAssertEqual(view.selectedText, content)
+        XCTAssertLessThanOrEqual(fill.frame.maxY, layer.bounds.maxY)
+        XCTAssertGreaterThan(fill.frame.maxY, layer.bounds.maxY - 20)
+        view.setTextSelection(nil, NSRange(location: 0, length: 0))
+        XCTAssertNil(fill.superlayer)
+        XCTAssertTrue(live.superlayer === layer)
+        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, visible)
+    }
+
+    func testSelectionSwitchesAtThePaddedBitmapLimit() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("Text(\"Selection\").font(size: 16).selectable().id(\"body\")", window: window)
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        layer.contentsScale = 2
+        let limit = CGFloat(LoomRuntimeLimits.bitmapSide) / layer.contentsScale - 2 * TextLayer.outset.height
+        layer.bounds.size.height = limit
+        view.setTextSelection(element, NSRange(location: 0, length: 5))
+        XCTAssertNotNil(layer.image)
+        layer.bounds.size.height += 0.5
+        layer.refresh()
+        let live = try XCTUnwrap(layer.sublayers?.first { $0 is LiveTextLayer })
+        let fill = try XCTUnwrap(layer.sublayers?.first { $0 is CAShapeLayer } as? CAShapeLayer)
+        XCTAssertTrue(layer.sublayers?.first === fill)
+        layer.selection = (NSRange(location: 0, length: 5), NSColor.systemRed.cgColor)
+        XCTAssertEqual(fill.fillColor, NSColor.systemRed.cgColor)
+        layer.contentsScale = 1
+        layer.refresh()
+        XCTAssertNil(fill.superlayer)
+        XCTAssertNil(live.superlayer)
+        XCTAssertNotNil(layer.image)
+        layer.contentsScale = 2
+        layer.refresh()
+        XCTAssertTrue(layer.hasGlyphs)
+        let replacement = try XCTUnwrap(layer.sublayers?.first { $0 is CAShapeLayer })
+        layer.reset()
+        XCTAssertNil(replacement.superlayer)
+    }
+
     func testTextDragKeepsTheRasterWhileTheSelectedRangeStaysTheSame() throws {
         let window = window()
         defer { window.close() }
