@@ -144,7 +144,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func accessibilityChildren() -> [Any]? {
         if scrollArea { return groupChildren }
         guard !isVirtualRowProxy, mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
-        if view.accessibilityRole(for: element) == .tabGroup { return view.tabGroupChildren(of: element, parent: self) }
+        if LoomView.role(named: element.style.accessibilityRole) == .tabGroup { return view.tabGroupChildren(of: element, parent: self) }
         if LoomView.hasAccessibilityChildren(role: element.style.accessibilityRole) {
             if isDetachedVisibleRowProxy { return groupChildren }
             view.refreshAccessibilityGroupsIfNeeded()
@@ -359,6 +359,11 @@ extension LoomView {
     }
 
     func accessibilityRole(for e: Element) -> NSAccessibility.Role? {
+        var parsedText: NSString?
+        return accessibilityRole(for: e, parsedText: &parsedText)
+    }
+
+    private func accessibilityRole(for e: Element, parsedText: inout NSString?) -> NSAccessibility.Role? {
         let explicit = e.style.accessibilityRole
         if explicit == "none" { return nil }
         if let role = LoomView.role(named: explicit) { return role }
@@ -367,8 +372,10 @@ extension LoomView {
             if textBox(e)?.actions.isEmpty == false, textActionHandler(e) != nil { return .group }
             if e.layoutParent?.kind == .button || e.layoutParent?.style.onTap != nil { return nil }
             if accessibilityPressAction(for: e) != nil { return .button }
-            if singleLink(e) != nil { return .link }
-            return accessibilityTextLinks(e)?.links.isEmpty == false ? .group : .staticText
+            guard let text = accessibilityTextLinks(e) else { return .staticText }
+            parsedText = text.string
+            if text.links.isEmpty { return .staticText }
+            return singleLink(e, in: text) == nil ? .group : .link
         case .button: return .button
         case .toggle: return .checkBox
         case .slider, .stepSlider: return .slider
@@ -383,10 +390,12 @@ extension LoomView {
         }
     }
 
-    func text(of e: Element) -> String {
+    func text(of e: Element, parsed: NSString? = nil) -> String {
         let raw: String
         if !e.style.secretText.isEmpty {
             raw = NSWorkspace.shared.isVoiceOverEnabled ? textSystem.secretText(for: e.style.secretText, format: e.style.secretFormat) ?? "" : ""
+        } else if let parsed {
+            raw = parsed as String
         } else if let box = e.textLayout as? TextBox, box.key.host != nil {
             raw = box.string as String
         } else {
@@ -403,14 +412,15 @@ extension LoomView {
         let enabled = !e.style.disabled
         let explicitLabel = e.style.accessibilityLabel
         let explicitHelp = e.style.accessibilityHelp.isEmpty ? nil : e.style.accessibilityHelp
-        let role = accessibilityRole(for: e) ?? .group
+        var parsedText: NSString?
+        let role = accessibilityRole(for: e, parsedText: &parsedText) ?? .group
         switch e.kind {
         case .text:
             if e.style.accessibilityRole == "staticTextValue" {
-                let value = e.style.accessibilityValue.asString ?? text(of: e)
+                let value = e.style.accessibilityValue.asString ?? text(of: e, parsed: parsedText)
                 return LoomAccessibilityInfo(role: role, label: explicitLabel, value: value, help: explicitHelp, enabled: enabled)
             }
-            let t = explicitLabel.isEmpty ? text(of: e) : explicitLabel
+            let t = explicitLabel.isEmpty ? text(of: e, parsed: parsedText) : explicitLabel
             return LoomAccessibilityInfo(role: role, label: t, value: role == .staticText ? t : nil, help: explicitHelp, enabled: enabled)
         case .toggle:
             return LoomAccessibilityInfo(role: role, label: explicitLabel, value: NSNumber(value: e.style.value != 0 ? 1 : 0), help: explicitHelp, enabled: enabled)
@@ -512,7 +522,9 @@ extension LoomView {
         return LoomAccessibilityInfo(role: finalRole, label: label, value: value, help: explicitHelp ?? (help.isEmpty ? nil : help), enabled: enabled)
     }
 
-    private func accessibilityTextLinks(_ e: Element) -> (string: NSString, links: [(range: NSRange, target: String)])? {
+    private typealias AccessibilityText = (string: NSString, links: [(range: NSRange, target: String)])
+
+    private func accessibilityTextLinks(_ e: Element) -> AccessibilityText? {
         guard e.kind == .text else { return nil }
         if let box = e.textLayout as? TextBox, box.key.host != nil { return (box.string, box.links) }
         guard TextSystem.hasMarkup(e) else { return nil }
@@ -521,7 +533,11 @@ extension LoomView {
     }
 
     func singleLink(_ e: Element) -> String? {
-        guard e.style.onTap == nil, let text = accessibilityTextLinks(e), text.links.count == 1, let link = text.links.first else { return nil }
+        singleLink(e, in: accessibilityTextLinks(e))
+    }
+
+    private func singleLink(_ e: Element, in content: @autoclosure () -> AccessibilityText?) -> String? {
+        guard e.style.onTap == nil, let text = content(), text.links.count == 1, let link = text.links.first else { return nil }
         let whole = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let part = text.string.substring(with: link.range).trimmingCharacters(in: .whitespacesAndNewlines)
         return !whole.isEmpty && part == whole ? link.target : nil
@@ -529,7 +545,7 @@ extension LoomView {
 
     func linkChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any]? {
         let actions = textActionAccessibilityChildren(of: e, parent: parent)
-        guard let text = accessibilityTextLinks(e), !text.links.isEmpty, singleLink(e) == nil else { return actions.isEmpty ? nil : actions }
+        guard let text = accessibilityTextLinks(e), !text.links.isEmpty, singleLink(e, in: text) == nil else { return actions.isEmpty ? nil : actions }
         let host = (e.textLayout as? TextBox)?.key.host
         return actions + text.links.map { link in
             let ax = LoomAccessibilityElement()

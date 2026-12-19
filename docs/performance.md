@@ -116,6 +116,7 @@ Every top-level `CATransaction` on the main thread is a separate commit to the r
 - The text of upcoming list rows is evaluated and shaped on a background queue before the rows are realised, at infinite width and at the widths each text template wrapped at before, so scrolling a list of wrapped text shapes nothing on the main thread.
 - When a layout has many texts that need new layouts (opening a screen, a large state change), they are shaped concurrently before layout. The result equals a serial layout.
 - Text is rasterised in batches on a background queue, and equal strings share one bitmap.
+- Accessibility requests share the parsed text and links when inferring a role and reading the label of a Markdown or span-based Text. Each request reads the current content, including changes made before the next layout.
 
 ## Theme switches
 
