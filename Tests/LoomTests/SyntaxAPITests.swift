@@ -2,6 +2,26 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testStringStartingWithCombiningMarksKeepsItsDelimiterAndFollowingOffsets() throws {
+        for padding in ["", String(repeating: " ", count: 520), String(repeating: "📨", count: 80)] {
+            let prefix = "/*" + padding + "*/\r\n"
+            let value = "\u{301}\u{308}e\u{301}👩🏽‍💻"
+            let literal = "\"" + value + "\""
+            let source = prefix + literal + " next"
+            var lexer = Lexer(("skip" + source).dropFirst(4), line: 7, recordRestartPoints: true)
+            let tokens = try lexer.tokens()
+            XCTAssertEqual(tokens.map(\.kind), [.string(value), .ident("next"), .eof])
+            guard case let .string(actual)? = tokens.first?.kind else { return XCTFail("Missing string literal") }
+            XCTAssertEqual(Array(actual.utf8), Array(value.utf8))
+            let start = prefix.utf16.count
+            let end = start + literal.utf16.count
+            XCTAssertEqual(tokens.map(\.loc.offset), [start, end + 1, end + 5])
+            XCTAssertEqual(tokens.map(\.loc.line), [8, 8, 8])
+            XCTAssertEqual(tokens.map(\.loc.column), [1, value.count + 4, value.count + 8])
+            XCTAssertEqual(lexer.restartPoints?.map(\.offset), [start])
+        }
+    }
+
     func testSparseUnicodeAndDenseUnicodeKeepTheSameGraphemesAndLocations() throws {
         let prefix = String(repeating: " ", count: 540)
         let body = #"let naïve值 = "👩🏽‍💻 \(naïve值) | á""# + "\r\n" + #"Text("x•🤡")"# + "\u{037E}\n"
