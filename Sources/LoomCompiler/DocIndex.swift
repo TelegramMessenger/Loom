@@ -338,16 +338,20 @@ public final class LoomDocIndex {
         guard let first = term.first, let candidates = vocabulary[String(first)] else { return out }
         let bytes = Array(term.utf8)
         let typoLimit = bytes.count >= 8 ? 2 : 1
+        var typos: [String] = []
         for candidate in candidates where candidate != bytes {
             if bytes.count >= 4, candidate.count > bytes.count, candidate.starts(with: bytes) {
                 out.append((String(decoding: candidate, as: UTF8.self), candidate.count - bytes.count <= 3 ? 0.85 : 0.55))
             } else if candidate.count >= 4, bytes.count > candidate.count, bytes.count - candidate.count <= 3, bytes.starts(with: candidate) {
                 out.append((String(decoding: candidate, as: UTF8.self), 0.7))
-            } else if out.isEmpty || out.count < 3, bytes.count >= 5, abs(candidate.count - bytes.count) <= typoLimit,
+            } else if out.count < 3, bytes.count >= 5, abs(candidate.count - bytes.count) <= typoLimit,
                       LoomDocText.withinTypoLimit(bytes, candidate, limit: typoLimit) {
-                out.append((String(decoding: candidate, as: UTF8.self), 0.6))
+                typos.append(String(decoding: candidate, as: UTF8.self))
+                typos.sort()
+                if typos.count > 3 { typos.removeLast() }
             }
         }
+        for typo in typos where out.count < 3 { out.append((typo, 0.6)) }
         if postings[term] == nil, bytes.count >= 5, let forms = surface[String(first)] {
             var seen = Set(out.map(\.0))
             for (raw, stem) in forms where abs(raw.count - bytes.count) <= typoLimit && !seen.contains(stem) {
@@ -357,7 +361,10 @@ public final class LoomDocIndex {
                 }
             }
         }
-        if out.count > 24 { out = Array(out.sorted { $0.1 > $1.1 }.prefix(24)) }
+        if out.count > 24 {
+            out.sort { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
+            out.removeLast(out.count - 24)
+        }
         return out
     }
 
