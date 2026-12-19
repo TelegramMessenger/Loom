@@ -183,6 +183,15 @@ final class LoomRenderedTextState {
     var overlays: [CAShapeLayer] = []
     var notificationPending = false
 
+    func entry(for match: LoomRenderedTextMatch) -> Entry? {
+        let id = match.segmentID
+        let range = match.range
+        guard id.generation == generation, entries.indices.contains(id.index), range.location >= 0, range.length > 0 else { return nil }
+        let entry = entries[id.index]
+        guard range.location <= entry.sourceRange.length, range.length <= entry.sourceRange.length - range.location else { return nil }
+        return entry
+    }
+
     func clearHighlights() {
         for overlay in overlays { overlay.removeFromSuperlayer() }
         overlays.removeAll()
@@ -323,23 +332,29 @@ extension LoomView {
         precondition(Thread.isMainThread)
         guard let state = renderedTextState else { return matches.isEmpty && selected == nil }
         state.clearHighlights()
-        guard matches.allSatisfy({ findEntry($0) != nil }), selected.map({ matches.contains($0) }) ?? true else { return false }
+        guard matches.allSatisfy({ state.entry(for: $0) != nil }) else { return false }
+        if let selected, !matches.contains(selected) { return false }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         var paths: [ObjectIdentifier: (CALayer, CGMutablePath, CGMutablePath)] = [:]
-        for match in matches {
-            guard let entry = findEntry(match), let layer = entry.layer, let root = self.layer,
-                  let clip = findClip(in: layer, viewport: true) else { continue }
-            let rects = clippedFindRects(match, entry: entry, clip: clip)
+        var remaining = matches[...]
+        while let first = remaining.first {
+            guard let entry = findEntry(first), let layer = entry.layer, let root = self.layer else { return false }
+            let group = remaining.prefix { $0.segmentID == first.segmentID }
+            remaining = remaining.dropFirst(group.count)
+            guard let clip = findClip(in: layer, viewport: true) else { continue }
             let presented = layer.presentation() ?? layer
             let destination = root.presentation() ?? root
-            guard rects.contains(where: { !presented.convert($0, to: destination).intersection(bounds).isEmpty }) else { continue }
             let key = ObjectIdentifier(layer)
-            let pathsForLayer = paths[key] ?? (layer, CGMutablePath(), CGMutablePath())
-            let path = match == selected ? pathsForLayer.2 : pathsForLayer.1
-            for rect in rects { path.addRect(rect) }
-            paths[key] = pathsForLayer
+            for match in group {
+                let rects = clippedFindRects(match, entry: entry, clip: clip)
+                guard rects.contains(where: { !presented.convert($0, to: destination).intersection(bounds).isEmpty }) else { continue }
+                let pathsForLayer = paths[key] ?? (layer, CGMutablePath(), CGMutablePath())
+                let path = match == selected ? pathsForLayer.2 : pathsForLayer.1
+                for rect in rects { path.addRect(rect) }
+                paths[key] = pathsForLayer
+            }
         }
         for (_, (layer, normal, active)) in paths {
             for (path, fill) in [(normal, color), (active, selectedColor)] where !path.isEmpty {
@@ -373,10 +388,7 @@ extension LoomView {
     }
 
     private func findEntry(_ match: LoomRenderedTextMatch) -> LoomRenderedTextState.Entry? {
-        guard !hasPendingUpdate, !isHiddenOrHasHiddenAncestor, let state = renderedTextState, state.generation == match.segmentID.generation,
-              state.entries.indices.contains(match.segmentID.index), match.range.location >= 0, match.range.length > 0 else { return nil }
-        let entry = state.entries[match.segmentID.index]
-        guard match.range.location <= entry.sourceRange.length, match.range.length <= entry.sourceRange.length - match.range.location,
+        guard !hasPendingUpdate, !isHiddenOrHasHiddenAncestor, let entry = renderedTextState?.entry(for: match),
               let element = entry.element, let layer = entry.layer, let box = entry.box, element.textLayout as? TextBox === box else { return nil }
         if let text = layer as? TextLayer {
             guard text.owner === element, text.displayedBox === box, text.revealed == entry.revealed else { return nil }

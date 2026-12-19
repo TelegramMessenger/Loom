@@ -237,6 +237,64 @@ final class RenderedTextFindTests: XCTestCase {
         }
     }
 
+    func testHighlightBatchesValidateEveryRangeBeforeInstallingOverlays() throws {
+        let view = try view("""
+        VStack {
+            Text("cat cat").selectable()
+            Text("cat").selectable()
+        }
+        """)
+        let old = try XCTUnwrap(view.renderedTextSnapshot().matches("cat").last)
+        let matches = view.renderedTextSnapshot().matches("cat")
+        XCTAssertEqual(matches.count, 3)
+        let first = try XCTUnwrap(matches.first)
+        let last = try XCTUnwrap(matches.last)
+        XCTAssertNotEqual(first.segmentID, last.segmentID)
+        let normal = view.theme.color(.token("accent"), default: "accent")
+        let active = try XCTUnwrap(normal.copy(alpha: 0.4))
+        let state = try XCTUnwrap(view.renderedTextState)
+        let invalid = [
+            old,
+            LoomRenderedTextMatch(segmentID: last.segmentID, range: NSRange(location: 0, length: 0)),
+            LoomRenderedTextMatch(segmentID: last.segmentID, range: NSRange(location: 1, length: Int.max)),
+            LoomRenderedTextMatch(segmentID: last.segmentID, range: NSRange(location: NSNotFound, length: 1))
+        ]
+        for bad in invalid {
+            XCTAssertTrue(view.setFindHighlights([last, first, last], selected: last, color: normal, selectedColor: active))
+            XCTAssertEqual(state.overlays.count, 2)
+            XCTAssertFalse(view.setFindHighlights(matches + [bad], color: normal, selectedColor: active))
+            XCTAssertTrue(state.overlays.isEmpty)
+        }
+        XCTAssertFalse(view.setFindHighlights([first], selected: last, color: normal, selectedColor: active))
+        XCTAssertTrue(state.overlays.isEmpty)
+    }
+
+    func testInterleavedFindSegmentsShareOnePairOfHighlightPaths() throws {
+        let view = try text("Text(\"cat cat\u{fffc}cat cat\").selectable()")
+        let matches = view.renderedTextSnapshot().matches("cat")
+        XCTAssertEqual(matches.count, 4)
+        guard matches.count == 4 else { return }
+        XCTAssertNotEqual(matches[0].segmentID, matches[2].segmentID)
+        let normal = view.theme.color(.token("accent"), default: "accent")
+        let active = try XCTUnwrap(normal.copy(alpha: 0.4))
+        let order = [matches[2], matches[0], matches[1], matches[3]]
+        XCTAssertTrue(view.setFindHighlights(order, selected: matches[1], color: normal, selectedColor: active))
+        let overlays = try XCTUnwrap(view.renderedTextState?.overlays)
+        XCTAssertEqual(overlays.count, 2)
+        let regular = try XCTUnwrap(overlays.first)
+        let selected = try XCTUnwrap(overlays.last)
+        let layer = try XCTUnwrap(regular.superlayer)
+        XCTAssertTrue(layer === selected.superlayer)
+        XCTAssertEqual(regular.fillColor, normal)
+        XCTAssertEqual(selected.fillColor, active)
+        for match in matches {
+            let rect = try XCTUnwrap(view.rects(for: match).first)
+            let point = layer.convert(CGPoint(x: rect.midX, y: rect.midY), from: view.layer)
+            XCTAssertEqual(regular.path?.contains(point), match != matches[1])
+            XCTAssertEqual(selected.path?.contains(point), match == matches[1])
+        }
+    }
+
     func testFindHighlightsAfterRevealingALateMatchInOneTextLayer() throws {
         let content = String(repeating: "row \u{1F600} note ", count: 160)
         let view = try view("""
