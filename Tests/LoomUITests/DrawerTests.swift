@@ -92,6 +92,22 @@ import XCTest
         XCTAssertTrue(drawer.isClosing)
     }
 
+    func testDrawerLeavesTheScrimVisibleOutsideThePanel() throws {
+        LoomDrawer.reducesMotion = { true }
+        let parent = makeParent()
+        let drawer = LoomDrawer(content: try page())
+        drawer.scrimOpacity = 0.4
+        drawer.present(in: parent)
+        defer { drawer.removeImmediately() }
+        for theme in [LoomTheme.light, .dark] {
+            drawer.view.theme = theme
+            drawer.view.updateNow()
+            XCTAssertEqual(drawer.view.content.backgroundColor?.alpha ?? 0, 0)
+            XCTAssertEqual(drawer.view.layer?.backgroundColor?.alpha ?? 0, 0.4, accuracy: 0.001)
+            XCTAssertEqual(drawer.content.content.backgroundColor?.alpha, 1)
+        }
+    }
+
     func testReduceMotionPresentsAndRemovesAtOnce() throws {
         LoomDrawer.reducesMotion = { true }
         let parent = makeParent()

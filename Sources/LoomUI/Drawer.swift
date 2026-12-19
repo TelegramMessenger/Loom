@@ -80,6 +80,7 @@ public final class LoomDrawer {
         view = LoomView(document: LoomPlans.drawer, frame: .zero, media: { _, _ in source.drawer.map { LoomDrawerSlot($0.content) } }, trust: .app)
         source.drawer = self
         view.wantsLayer = true
+        view.backgroundToken = "clear"
         view.autoresizingMask = [.width, .height]
         view.acceptsFocus = false
         view.onHostLayout = { [weak self] in self?.layout() }

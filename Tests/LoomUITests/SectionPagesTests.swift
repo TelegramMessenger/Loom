@@ -11,6 +11,16 @@ final class SectionPagesTests: XCTestCase {
         return view
     }
 
+    func testTransparentPagesKeepTheBackdropAcrossSelectionAndThemeChanges() {
+        let sections = LoomSections(frame: frame, count: 2)
+        sections.setContent(content(), at: 0)
+        sections.setContent(content(), at: 1)
+        XCTAssertEqual(sections.view.content.backgroundColor?.alpha ?? 0, 0)
+        sections.view.theme = .dark
+        sections.select(1, animated: false)
+        XCTAssertEqual(sections.view.content.backgroundColor?.alpha ?? 0, 0)
+    }
+
     func testHostedPagesPlaceTheirContentAndOnlyTheSelectedOneTakesInput() throws {
         let sections = LoomSections(frame: frame, count: 3, selected: 1)
         let selected = content()
