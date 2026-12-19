@@ -44,7 +44,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         set { codeView.fallbackUndo = newValue }
     }
     private let textUndo = UndoManager()
-    public private(set) var language: Language = .loom
+    public private(set) var language: Language = .loom {
+        didSet { codeView.usesLoomCompletions = language == .loom }
+    }
     private var libraryNames: Set<String> = []
 
     private let scroll = NSScrollView()

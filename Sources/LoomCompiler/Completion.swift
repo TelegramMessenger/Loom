@@ -678,7 +678,7 @@ public enum LoomCompletion {
         LoomCompletionIndex.rank(items.map { .init($0) }, partial: partial)
     }
 
-    static func isIdentScalar(_ scalar: Unicode.Scalar) -> Bool {
+    package static func isIdentScalar(_ scalar: Unicode.Scalar) -> Bool {
         CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
     }
 

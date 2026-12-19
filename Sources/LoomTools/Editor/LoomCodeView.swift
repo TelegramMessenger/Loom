@@ -314,6 +314,7 @@ private enum LoomCodeLineScanner {
 }
 
 final class LoomCodeTextView: NSTextView {
+    var usesLoomCompletions = true
     var completionProvider: ((String, Int) -> (NSRange, [LoomCompletionItem]))?
     var signatureProvider: ((String, Int) -> LoomSignatureHelp?)?
     var docProvider: ((String, Int) -> (NSRange, LoomDocEntry)?)?
@@ -913,11 +914,23 @@ final class LoomCodeTextView: NSTextView {
         linkHighlightRange = nil
     }
 
+    private func canTriggerCompletion(at cursor: Int) -> Bool {
+        guard usesLoomCompletions else { return true }
+        let source = string as NSString
+        guard cursor > 0, cursor <= source.length, let scalar = Unicode.Scalar(source.character(at: cursor - 1)) else { return false }
+        return scalar == "." || scalar == "$" || scalar == "\"" || LoomCompletion.isIdentScalar(scalar)
+    }
+
     func refreshCompletion(force: Bool) {
         guard let provider = completionProvider, let window = window, !suppressCompletion else { return }
         let caret = selectedRange()
         guard caret.length == 0 else {
             popup.hide()
+            return
+        }
+        guard force || canTriggerCompletion(at: caret.location) else {
+            popup.hide()
+            refreshSignatureHelp(forceShow: false)
             return
         }
         let (range, items) = provider(string, caret.location)
