@@ -385,14 +385,16 @@ final class TextRasterizer {
         return (Int(width), Int(height))
     }
 
+    static let tileHeight = LoomRuntimeLimits.bitmapSide / 2
+
     func drawTiles(_ box: TextBox, key: Key, pixels: (width: Int, height: Int),
                    selection: (range: NSRange, color: CGColor)?, spoiler: TextBox.SpoilerMode,
                    complete: @escaping ([(frame: CGRect, image: CGImage)]) -> Void) -> DispatchWorkItem {
         let work = DispatchWorkItem {
             let outset = TextLayer.outset
             var tiles: [(frame: CGRect, image: CGImage)] = []
-            for top in stride(from: 0, to: pixels.height, by: LoomRuntimeLimits.bitmapSide / 2) {
-                let height = min(LoomRuntimeLimits.bitmapSide / 2, pixels.height - top)
+            for top in stride(from: 0, to: pixels.height, by: Self.tileHeight) {
+                let height = min(Self.tileHeight, pixels.height - top)
                 guard let bitmap = LoomBitmap(width: pixels.width, height: height, space: key.space) else { break }
                 let ctx = bitmap.context
                 ctx.translateBy(x: 0, y: CGFloat(height + top))
@@ -651,7 +653,8 @@ final class TextLayer: LoomLayer {
     var placedAlone = false
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
-            if box?.usesRectangularSelection == true {
+            if tileWork != nil, let box, box.key.host == nil, renderedKey?.box == box.serial { return }
+            if box?.usesRectangularSelection == true || selectsOverTiles {
                 updateRectangularSelection()
                 return
             }
@@ -745,8 +748,12 @@ final class TextLayer: LoomLayer {
         }
     }
 
+    private var selectsOverTiles: Bool {
+        hasTiles && box?.key.host == nil && displayedBox === box
+    }
+
     private func updateRectangularSelection() {
-        guard let box, box.usesRectangularSelection, let selection, selection.range.length > 0 else {
+        guard let box, box.usesRectangularSelection || selectsOverTiles, let selection, selection.range.length > 0 else {
             if let layer = rectangularSelectionLayer {
                 rectangularSelectionLayer = nil
                 layer.removeFromSuperlayer()
@@ -756,14 +763,29 @@ final class TextLayer: LoomLayer {
         }
         let origin = Self.origin(box, bounds: bounds, inset: inset, align: align)
         let path = CGMutablePath()
-        for rect in box.selectionRects(selection.range) {
-            path.addRect(rect.standardized.offsetBy(dx: origin.x, dy: origin.y))
+        if selectsOverTiles {
+            for rect in box.rects(for: [selection.range]) {
+                var line = rect.offsetBy(dx: origin.x, dy: origin.y)
+                line.size.width = max(2, line.width)
+                let clipped = line.intersection(bounds)
+                if !clipped.isEmpty { path.addRect(clipped) }
+            }
+        } else {
+            for rect in box.selectionRects(selection.range) {
+                path.addRect(rect.standardized.offsetBy(dx: origin.x, dy: origin.y))
+            }
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if contents != nil { liftGlyphs(true) }
         let layer = rectangularSelectionLayer ?? CAShapeLayer()
-        layer.frame = bounds
+        if selectsOverTiles {
+            let frame = path.isEmpty ? CGRect.zero : path.boundingBoxOfPath
+            layer.bounds = frame
+            layer.position = CGPoint(x: frame.midX, y: frame.midY)
+        } else {
+            layer.frame = bounds
+        }
         layer.path = path
         layer.fillColor = selection.color
         if rectangularSelectionLayer == nil {
@@ -1430,17 +1452,30 @@ final class TextLayer: LoomLayer {
         }
         for tile in tiles { tile.removeFromSuperlayer() }
         tiles.removeAll(keepingCapacity: true)
+        if rectangularSelectionLayer != nil, box?.usesRectangularSelection != true { updateRectangularSelection() }
+    }
+
+    private func canTileParagraph(_ box: TextBox, height: Int) -> Bool {
+        renderer?.trust == .app && height <= 8 * TextRasterizer.tileHeight &&
+            glyphs == nil && shader == nil && !textTrackOnSelf && !sampledContents &&
+            !box.key.secret && box.key.spans.isNull && box.key.markdown.isEmpty && !box.themed &&
+            box.piece == nil && !box.rastersOnMain && Self.storable(box)
     }
 
     @inline(__always)
     private func refreshTilesIfNeeded(_ box: TextBox, size: CGSize, scale: CGFloat) -> Bool {
         guard (size.height + Self.outset.height * 2) * scale > CGFloat(LoomRuntimeLimits.bitmapSide - 1),
-              box.key.host != nil, let pixels = TextRasterizer.tallBitmap(size: size, scale: scale) else {
-            if tileWork != nil || hasTiles { dropTiles() }
+              let pixels = TextRasterizer.tallBitmap(size: size, scale: scale),
+              box.key.host != nil || canTileParagraph(box, height: pixels.height) else {
+            if tileWork != nil || hasTiles {
+                generation += 1
+                renderedKey = nil
+                dropTiles()
+            }
             return false
         }
         let key = TextRasterizer.key(box, color, size, scale, inset, align, rasterSpace)
-        if key != renderedKey { refreshTiles(box, key: key, pixels: pixels) }
+        if key != renderedKey || (tileWork == nil && !hasTiles) { refreshTiles(box, key: key, pixels: pixels) }
         return true
     }
 
@@ -1450,8 +1485,14 @@ final class TextLayer: LoomLayer {
         let currentGeneration = generation
         let spoiler: TextBox.SpoilerMode = revealed && revealing == nil ? .shown : .hidden
         tileWork?.cancel()
-        tileWork = TextRasterizer.shared.drawTiles(box, key: key, pixels: pixels, selection: rasterSelection, spoiler: spoiler) { [weak self, weak box] images in
+        let paintSelection = box.key.host != nil ? rasterSelection : nil
+        tileWork = TextRasterizer.shared.drawTiles(box, key: key, pixels: pixels, selection: paintSelection, spoiler: spoiler) { [weak self, weak box] images in
             guard let self, let box, self.generation == currentGeneration, self.box === box else { return }
+            if box.key.host == nil, images.isEmpty || self.renderer?.trust != .app {
+                self.tileWork = nil
+                self.renderedKey = nil
+                return
+            }
             self.dropTiles()
             self.dropLive()
             self.image = nil
@@ -1470,6 +1511,7 @@ final class TextLayer: LoomLayer {
                 self.tiles.append(tile)
             }
             self.displayedBox = box
+            if box.key.host == nil { self.updateRectangularSelection() }
             (self.renderer?.hostView as? LoomView)?.invalidateRenderedText()
         }
     }
