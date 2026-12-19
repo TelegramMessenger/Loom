@@ -27,6 +27,74 @@ final class SharedTextBoxTests: XCTestCase {
         LoomSharedTextBoxes.shared.removeAll()
     }
 
+    private func comparison() throws -> (LoomView, TextLayer, TextLayer) {
+        let doc = try LoomCompiler.compile("""
+        state paragraph = ""
+        ScrollView {
+            HStack(spacing: 0, alignment: .top) {
+                Text(paragraph).font(size: 16).frame(width: 280).selectable().id("left")
+                Text(paragraph).font(size: 16).frame(width: 280).selectable().id("right")
+            }
+        }
+        """, trust: .app)
+        let paragraph = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
+        let view = LoomView(document: doc, initialState: ["paragraph": .string(paragraph)],
+                            frame: CGRect(x: 0, y: 0, width: 560, height: 320), trust: .app)
+        view.updateNow()
+        let left = try XCTUnwrap(view.element(id: "left")?.renderObject as? TextLayer)
+        let right = try XCTUnwrap(view.element(id: "right")?.renderObject as? TextLayer)
+        XCTAssertTrue(left.box === right.box)
+        XCTAssertGreaterThan(right.bounds.height * right.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
+        return (view, left, right)
+    }
+
+    private func waitForTiles(_ layer: TextLayer) {
+        let deadline = Date().addingTimeInterval(2)
+        while !layer.hasTiles && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(layer.hasTiles)
+    }
+
+    func testTallRepeatedParagraphsRemainVisibleInBothColumns() throws {
+        let (view, left, right) = try comparison()
+        let generation = right.generation
+        for length in 1...7 {
+            right.selection = (NSRange(location: 0, length: length), NSColor.systemBlue.cgColor)
+        }
+        XCTAssertEqual(right.generation, generation)
+        waitForTiles(right)
+        XCTAssertTrue(left.hasGlyphs)
+        XCTAssertTrue(right.sublayers?.first is CAShapeLayer)
+        right.selection = nil
+        XCTAssertEqual(right.generation, generation)
+        XCTAssertFalse(right.sublayers?.first is CAShapeLayer)
+        let snapshot = view.renderedTextSnapshot()
+        XCTAssertTrue(snapshot.isComplete)
+        XCTAssertEqual(snapshot.matches("Section").count, 490)
+    }
+
+    func testParagraphTilesAreDroppedWhenLeavingAppTrust() throws {
+        let (view, _, right) = try comparison()
+        waitForTiles(right)
+        view.trust = .user
+        XCTAssertFalse(right.hasTiles)
+        view.trust = .app
+        waitForTiles(right)
+    }
+
+    func testAnEditSupersedesPendingParagraphTiles() throws {
+        let (view, _, right) = try comparison()
+        let generation = right.generation
+        view.runtime.set("paragraph", .string("A short replacement"))
+        view.updateNow()
+        XCTAssertGreaterThan(right.generation, generation)
+        XCTAssertFalse(right.hasTiles)
+        let snapshot = view.renderedTextSnapshot()
+        XCTAssertTrue(snapshot.isComplete)
+        XCTAssertEqual(snapshot.matches("replacement").count, 2)
+    }
+
     func testNativeTruncationCanReuseTheLocalLineAfterSharedEviction() throws {
         var theme = LoomTheme.light
         theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 13)
