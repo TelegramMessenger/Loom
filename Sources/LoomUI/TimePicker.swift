@@ -177,7 +177,6 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         super.init()
         responder.field = self
         for s in separators { addSublayer(s) }
-        rebuildFields()
     }
 
     override init(layer: Any) { super.init(layer: layer) }
@@ -196,7 +195,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let palette = Style(theme)
-        var dirty = palette != self.palette
+        let paletteChanged = palette != self.palette
         self.palette = palette
         label = e.style.accessibilityLabel
         let enabled = !e.style.disabled
@@ -205,17 +204,16 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
             if !enabled, isFocused { view?.window?.makeFirstResponder(nil) }
         }
         let time = LoomTimeValue(e.style.markers)
-        if time != self.time {
+        if time != self.time || fieldLayers.isEmpty {
             set(time)
-            dirty = false
+        } else if paletteChanged {
+            redraw()
         }
-        if dirty { redraw() }
     }
 
     private func set(_ time: LoomTimeValue) {
-        let old = self.time
         self.time = time
-        if time.fields.count != old.fields.count { rebuildFields() }
+        if fieldLayers.count != time.fields.count { rebuildFields() }
         if let f = focusedField, f >= time.fields.count { focusedField = time.fields.count - 1 }
         redraw()
     }
