@@ -113,6 +113,8 @@ extension LoomDocs {
         let lowered = term.lowercased()
         let isWord = !lowered.isEmpty && lowered.allSatisfy { $0.isLetter || $0.isNumber }
         let forms: Set<String> = isWord ? [lowered, lowered.hasSuffix("s") ? String(lowered.dropLast()) : lowered + "s"] : []
+        let required = isWord && lowered.hasSuffix("s") ? String(lowered.dropLast()) : lowered
+        let filterASCII = required.utf8.count > 1 && term.utf8.allSatisfy { $0 < 128 }
         let code = ["`\(term)(", "`\(term)`", "`\(term) ", "`.\(term)(", "`.\(term)`"]
         func hasCode(_ text: Substring) -> Bool { code.contains { text.contains($0) } }
         var hits: [(score: Int, order: Int, text: String)] = []
@@ -131,12 +133,17 @@ extension LoomDocs {
                 for line in section.lines {
                     if line.hasPrefix("```") { fence.toggle() }
                     guard !fence else { continue }
-                    if !line.hasPrefix("|") { tableHeader = nil }
+                    if !line.hasPrefix("|") {
+                        tableHeader = nil
+                    } else if tableHeader == nil {
+                        tableHeader = line
+                        continue
+                    }
+                    if filterASCII, line.utf8.allSatisfy({ $0 < 128 }), !line.lowercased().contains(required) { continue }
                     var score = 0
                     var text = line
                     let lead = line.trimmingCharacters(in: .whitespaces).drop { $0 == "-" || $0 == " " }
-                    if line.hasPrefix("|") {
-                        guard let header = tableHeader else { tableHeader = line; continue }
+                    if let header = tableHeader {
                         guard line.hasPrefix("| ") else { continue }
                         let first = (line.split(separator: "|", omittingEmptySubsequences: true).first ?? "").drop { $0 == " " }
                         if code.contains(where: { first.hasPrefix($0) }) { score = 85 } else if hasCode(first) { score = 72 } else if !forms.isEmpty, words(String(first)).contains(where: forms.contains) { score = 70 }
