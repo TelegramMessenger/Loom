@@ -382,6 +382,35 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertTrue(found.message.contains("Host/hooks/LookupInstall.swift"))
     }
 
+    func testLibraryDocsFollowTheNextPartInTheDeveloperCommand() throws {
+        let folder = try workspace()
+        let previousRoot = LoomDocs.repositoryRoot
+        defer { LoomDocs.repositoryRoot = previousRoot }
+        let command = LoomDeveloperCommand(currentDirectory: folder)
+        let first = command.run(["docs", "libraries", "--json"])
+        XCTAssertTrue(first.ok)
+        XCTAssertTrue(first.message.contains("loom docs libraries 2"))
+        let second = command.run(["docs", "libraries", "2", "--json"])
+        XCTAssertTrue(second.ok)
+        let expected = LoomDocs.bounded("libraries", try XCTUnwrap(LoomDocs.text("libraries")), part: 2)
+        XCTAssertEqual(second.payload["text"] as? String, expected)
+        XCTAssertEqual(LoomDocs.lookup("libraries 2"), expected)
+    }
+
+    func testNumberedReferenceKeepsTheRequestingHostsComponents() throws {
+        let folder = try workspace()
+        let source = (0..<200).map { "component Card\($0) { Text(\"Card \($0)\") }" }.joined(separator: "\n")
+        let host = LoomDirectoryHost(bundled: { [:] }, overrides: folder, renderDirectory: folder, prelude: source,
+                                     context: { LoomUIContext(theme: .light, localize: { $0 }) })
+        let tools = LoomAgentTools(host: host)
+        let first = try XCTUnwrap(tools.call("loom_docs", ["topic": "reference"])["text"] as? String)
+        XCTAssertTrue(first.contains("loom docs reference 2"))
+        let second = try XCTUnwrap(tools.call("loom_docs", ["topic": "reference 2"])["text"] as? String)
+        let whole = try XCTUnwrap(LoomAgentTools.docsText("reference", host: host))
+        XCTAssertEqual(second, LoomDocs.bounded("reference", whole, part: 2))
+        XCTAssertTrue(second.contains("Card199"))
+    }
+
     func testDocsCliResolvesAppAndEngineRepoLayouts() throws {
         let appRepo = try workspace()
         let appDocs = appRepo.appendingPathComponent("docs/loom/tools")

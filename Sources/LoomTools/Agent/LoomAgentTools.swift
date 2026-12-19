@@ -129,7 +129,9 @@ public final class LoomAgentTools {
         switch name {
         case "loom_docs":
             guard let topic = args["topic"] as? String, !topic.isEmpty else { return ["topics": LoomDocs.topics] }
-            guard let text = Self.docsText(topic, host: host).map({ LoomDocs.bounded(topic, $0) }) ?? LoomDocs.lookup(topic) else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
+            let whole = Self.docsText(topic, host: host)
+            let result = whole.map { LoomDocs.bounded(topic, $0) } ?? LoomDocs.lookup(topic) { Self.topicText($0, host: host) }
+            guard let text = result else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
             return ["text": text]
         case "loom_strings":
             let query = try string(args, "query")
@@ -307,7 +309,12 @@ public final class LoomAgentTools {
     public static let noPreludeText = "No host profile is loaded, so there are no prelude components. The built-in views are listed in `loomc docs reference`. A host's prelude comes with its profile: pass `--profile <dir>`, a folder written by `loomc export-profile`, or use the host's own loomc.\n"
 
     public static func docsText(_ topic: String, host: LoomAgentHost) -> String? {
-        LoomDocs.text(topic, prelude: host.prelude, components: host.components(), host: host.vocabulary, libraries: host.libraries) ?? (topic == "prelude" ? noPreludeText : nil)
+        topicText(topic, host: host) ?? (topic == "prelude" ? noPreludeText : nil)
+    }
+
+    private static func topicText(_ topic: String, host: LoomAgentHost) -> String? {
+        LoomDocs.text(topic, prelude: host.prelude, components: topic == "reference" ? host.components() : nil,
+                      host: host.vocabulary, libraries: host.libraries)
     }
 
     public static func isValidScreenId(_ id: String) -> Bool {
