@@ -198,6 +198,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var focusedAppearance: Bool?
     private var highlightedSource = ""
     private var multilineHighlightRanges: [NSRange]?
+    private var canReuseMultilineStyle = false
     var browserActive = true
     private var pendingLive: DispatchWorkItem?
     var slots: [StateSlot] = []
@@ -1689,6 +1690,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func applyFullHighlight(_ text: String, tokens: [LoomToken]? = nil) {
         let source = text as NSString
         let tokens = config.highlightsSyntax ? (tokens ?? LoomSyntax.tokens(text)) : []
+        canReuseMultilineStyle = true
         multilineHighlightRanges = tokens.compactMap { token in
             guard token.kind == .comment || token.kind == .string || token.kind == .interpolation else { return nil }
             let firstLine = source.lineRange(for: NSRange(location: token.range.location, length: 0))
@@ -1742,14 +1744,31 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
         let touchesBlockDelimiter = before.contains("/*") || before.contains("*/") || before.contains("\"\"\"")
             || after.contains("/*") || after.contains("*/") || after.contains("\"\"\"")
-        if touchesBlockDelimiter || multilineHighlightRanges.contains(where: { NSIntersectionRange($0, oldLine).length > 0 }) {
+        if touchesBlockDelimiter {
             highlight()
             return
         }
 
         let delta = text.length - old.length
+        let block = multilineHighlightRanges.first { NSIntersectionRange($0, oldLine).length > 0 }
+        var uniformKind: LoomToken.Kind?
+        if let block {
+            guard canReuseMultilineStyle, oldLine.location > block.location, NSMaxRange(oldLine) < NSMaxRange(block),
+                  newLine.location == oldLine.location, newLine.length == oldLine.length + delta,
+                  completeLine(before), completeLine(after),
+                  let kind = interiorKind(of: block, in: old, after: after),
+                  matchesEdit(edit, replacement: replacement) else {
+                highlight()
+                return
+            }
+            uniformKind = kind
+        } else {
+            canReuseMultilineStyle = false
+        }
+
         if delta != 0, !multilineHighlightRanges.isEmpty {
             self.multilineHighlightRanges = multilineHighlightRanges.map { range in
+                if range == block { return NSRange(location: range.location, length: range.length + delta) }
                 guard range.location >= NSMaxRange(oldLine) else { return range }
                 return NSRange(location: range.location + delta, length: range.length)
             }
@@ -1758,14 +1777,42 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             codeView.rebuildLineIndex()
         }
         highlightedSource = codeView.string
-        applyHighlight(after, range: newLine)
+        applyHighlight(after, range: newLine, uniformKind: uniformKind)
     }
 
-    private func applyHighlight(_ text: String, range: NSRange, tokens: [LoomToken]? = nil) {
+    private func completeLine(_ line: String) -> Bool {
+        line.utf8.last == 10 && !line.utf8.dropLast().contains(10)
+    }
+
+    private func matchesEdit(_ edit: NSRange, replacement: String) -> Bool {
+        let original = highlightedSource.utf16
+        let current = codeView.string.utf16
+        let inserted = replacement.utf16
+        guard original.count - edit.length + inserted.count == current.count else { return false }
+        let tail = current.dropFirst(edit.location)
+        return original.prefix(edit.location).elementsEqual(current.prefix(edit.location))
+            && inserted.elementsEqual(tail.prefix(inserted.count))
+            && original.dropFirst(NSMaxRange(edit)).elementsEqual(tail.dropFirst(inserted.count))
+    }
+
+    private func interiorKind(of block: NSRange, in source: NSString, after: String) -> LoomToken.Kind? {
+        guard block.length >= 3, NSMaxRange(block) <= source.length else { return nil }
+        let opening = source.substring(with: NSRange(location: block.location, length: 3))
+        if opening == "\"\"\"", !after.utf8.contains(UInt8(ascii: "\"")) { return .string }
+        if opening.hasPrefix("/*"), !after.utf8.contains(UInt8(ascii: "/")) { return .comment }
+        return nil
+    }
+
+    private func applyHighlight(_ text: String, range: NSRange, tokens: [LoomToken]? = nil, uniformKind: LoomToken.Kind? = nil) {
         guard let storage = codeView.textStorage, range.length > 0, NSMaxRange(range) <= storage.length else { return }
         let palette = EditorPalette.current(dark: isDark)
         let font = LoomCodeTextView.codeFont()
         let para = LoomCodeTextView.codeParagraphStyle()
+        if let uniformKind {
+            storage.addAttributes([.foregroundColor: palette.color(uniformKind), .font: font, .paragraphStyle: para,
+                                   LoomCodeTextView.ignoredBracket: true], range: range)
+            return
+        }
         storage.beginEditing()
         storage.removeAttribute(LoomCodeTextView.ignoredBracket, range: range)
         storage.addAttributes([.foregroundColor: palette.text, .font: font, .paragraphStyle: para], range: range)
