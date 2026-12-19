@@ -362,11 +362,17 @@ final class TextRasterizer {
         return image
     }
 
-    static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
+    fileprivate static func bitmapSize(_ size: CGSize, scale: CGFloat) -> (Int, Int)? {
         let o = TextLayer.outset
         guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
         let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
         guard pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, pw * ph <= LoomRuntimeLimits.bitmapPixels else { return nil }
+        return (pw, ph)
+    }
+
+    static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
+        guard let (pw, ph) = bitmapSize(size, scale: scale) else { return nil }
+        let o = TextLayer.outset
         return LoomBitmap.draw(width: pw, height: ph, space: space) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph))
             ctx.scaleBy(x: scale, y: -scale)
@@ -906,6 +912,11 @@ final class TextLayer: LoomLayer {
         return (frame, offset, key)
     }
 
+    private func usesLiveBacking(_ box: TextBox) -> Bool {
+        guard glyphs == nil, shader == nil, !textTrackOnSelf, !sampledContents else { return false }
+        return box.piece != nil || TextLayer.drawsLive(box, color: color, space: rasterSpace) || (renderer?.prefersSharedTextRasters != true && storesLive(box))
+    }
+
     private func showLive(_ box: TextBox, below overlay: CALayer? = nil) {
         let l: LiveTextLayer
         if let current = live {
@@ -922,6 +933,7 @@ final class TextLayer: LoomLayer {
         }
         if contents != nil { contents = nil }
         if l.contentsScale != contentsScale { l.contentsScale = contentsScale }
+        l.updateSelection(rasterSelection, box: box, bounds: bounds, inset: inset, align: align)
         if l.box === box, l.boundsSize == bounds.size, l.inset == inset, l.align == align,
            let k = l.key, k.ink == box.inkVersion, k.scale == contentsScale,
            (k.color === color || k.color == color), (k.space === rasterSpace || k.space == rasterSpace) {
@@ -1502,7 +1514,9 @@ final class TextLayer: LoomLayer {
         let scale = contentsScale
         if let g = glyphs, g.contentsScale != scale { g.contentsScale = scale }
         if !box.emojis.isEmpty || !emoji.isEmpty { updateEmoji(box) }
-        if rasterSelection != nil || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
+        let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
+            && TextRasterizer.bitmapSize(size, scale: scale) == nil && usesLiveBacking(box)
+        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
             applyGravity(0)
             if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, rasterSelection == nil, !revealed,
                revealing == nil, glyphs == nil, shader == nil, roll == nil, emoji.isEmpty {
@@ -1520,8 +1534,7 @@ final class TextLayer: LoomLayer {
             return
         }
         if !dust.isEmpty { removeDust() }
-        if glyphs == nil, shader == nil, !textTrackOnSelf, !sampledContents,
-           box.piece != nil || TextLayer.drawsLive(box, color: color, space: rasterSpace) || (renderer?.prefersSharedTextRasters != true && storesLive(box)) {
+        if liveSelection || usesLiveBacking(box) {
             if tileWork != nil || hasTiles { dropTiles() }
             generation += 1
             renderedKey = nil
@@ -1852,6 +1865,7 @@ final class LiveTextLayer: CALayer {
     }
 
     var key: Key?
+    private var selectionLayer: CAShapeLayer?
     var boundsSize: CGSize = .zero
     var inset = Insets()
     var align: Align = .start
@@ -1873,7 +1887,46 @@ final class LiveTextLayer: CALayer {
 
     override func action(forKey event: String) -> CAAction? { NSNull() }
 
+    func updateSelection(_ selection: (range: NSRange, color: CGColor)?, box: TextBox, bounds: CGRect, inset: Insets, align: Align) {
+        guard let selection, selection.range.length > 0 else {
+            clearSelection()
+            return
+        }
+        let origin = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
+        let path = CGMutablePath()
+        for rect in box.selectionRects(selection.range, maxY: bounds.maxY - origin.y) {
+            var line = rect.standardized.offsetBy(dx: origin.x, dy: origin.y)
+            line.size.width = max(2, line.width)
+            let clipped = line.intersection(bounds)
+            if !clipped.isEmpty { path.addRect(clipped) }
+        }
+        let frame = path.boundingBoxOfPath
+        guard !frame.isEmpty, LoomRuntimeLimits.isSane(frame) else {
+            clearSelection()
+            return
+        }
+        let layer = selectionLayer ?? CAShapeLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.bounds = frame
+        layer.position = CGPoint(x: frame.midX, y: frame.midY)
+        layer.path = path
+        layer.fillColor = selection.color
+        if selectionLayer == nil {
+            superlayer?.insertSublayer(layer, below: self)
+            selectionLayer = layer
+        }
+        CATransaction.commit()
+    }
+
+    private func clearSelection() {
+        guard let selectionLayer else { return }
+        selectionLayer.removeFromSuperlayer()
+        self.selectionLayer = nil
+    }
+
     func clear() {
+        clearSelection()
         key = nil
         box = nil
         version &+= 1

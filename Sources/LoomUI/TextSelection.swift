@@ -161,11 +161,12 @@ extension TextBox {
         return NSRange(location: location, length: length)
     }
 
-    func selectionRects(_ selection: NSRange) -> [CGRect] {
+    func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil) -> [CGRect] {
         guard selection.location != NSNotFound, !lines.isEmpty else { return [] }
         var rest = selection
         var rects: [CGRect] = []
         for i in 0..<lines.count {
+            if rest.length == 0 { break }
             let line = lines[i]
             let r = lineRange(i)
             guard NSIntersectionRange(r, rest).length > 0 else { continue }
@@ -173,6 +174,7 @@ extension TextBox {
             let length = min(r.location + r.length - begin, rest.length)
             rest.length -= length
             rest.location += length
+            if let maxY, origins[i].y - lineHeight >= maxY { continue }
             let end = min(begin + length, r.location + r.length)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
@@ -180,7 +182,8 @@ extension TextBox {
             var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
             if begin < end {
                 var index = end - 1
-                while endOffset == 0 && index > 0 {
+                let lower = maxY == nil ? 1 : max(1, r.location)
+                while endOffset == 0 && index >= lower {
                     endOffset = CTLineGetOffsetForStringIndex(line, index, nil)
                     index -= 1
                 }
