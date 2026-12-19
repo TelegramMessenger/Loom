@@ -187,6 +187,29 @@ final class SectionFolderSwitchTests: XCTestCase {
         XCTAssertTrue(hit(sections, NSPoint(x: 350, y: 20)) === contents[2])
     }
 
+    func testAccessibilityHitTestingFollowsSelectionDuringASwipe() throws {
+        let (sections, contents) = folders(3, selected: 1)
+        let view = sections.view
+        let window = try XCTUnwrap(view.window)
+        func target(_ x: CGFloat) -> AnyObject? {
+            let point = view.convert(NSPoint(x: x, y: 20), to: nil)
+            return view.accessibilityHitTest(window.convertPoint(toScreen: point)) as AnyObject?
+        }
+
+        XCTAssertTrue(try swipe(sections, 1, finger: -30))
+        XCTAssertIdentical(target(350), contents[1])
+        XCTAssertTrue(try swipe(sections, 2, finger: -60))
+        XCTAssertIdentical(target(20), contents[1])
+        XCTAssertIdentical(target(350), view)
+        view.accessibilityHitFallback = { _ in contents[1] }
+        XCTAssertIdentical(target(350), contents[1])
+        view.accessibilityHitFallback = nil
+
+        XCTAssertTrue(try swipe(sections, 2, finger: -120))
+        XCTAssertTrue(try swipe(sections, 4, finger: 0))
+        XCTAssertIdentical(target(350), contents[2])
+    }
+
     func testTheSectionClipsAndResizesItsFolders() {
         let (sections, contents) = folders(2)
         host(sections).layer?.masksToBounds = true
