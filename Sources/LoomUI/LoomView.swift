@@ -3369,7 +3369,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 if style.selectable { census.insert(.selectableText) }
             }
             for c in e.children { visit(c) }
-            if let rows = e.lazyRows { for case let row? in rows { visit(row) } }
             if let pin = e.pinnedRow { visit(pin.row) }
         }
         visit(runtime.root)

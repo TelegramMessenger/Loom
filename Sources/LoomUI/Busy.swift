@@ -17,9 +17,6 @@ extension LoomView {
         if e.style.hidden { return false }
         if e.style.busy { return true }
         for c in e.children where containsBusy(c) { return true }
-        if let rows = e.lazyRows {
-            for case let row? in rows where containsBusy(row) { return true }
-        }
         return false
     }
 
