@@ -52,6 +52,10 @@ extension LoomDocs {
     }
 
     public static func lookup(_ query: String, limit: Int = 4000) -> String? {
+        lookup(query, limit: limit, generatedTopic: { text($0) })
+    }
+
+    package static func lookup(_ query: String, limit: Int = 4000, generatedTopic: (String) -> String?) -> String? {
         let words = query.split(whereSeparator: { $0 == " " }).map(String.init)
         guard let first = words.first else { return nil }
         if words.count == 1, let text = page(first) ?? hostPage(first) { return text }
@@ -65,7 +69,10 @@ extension LoomDocs {
         }
         let part = words.count == 2 ? Int(words[1]) : nil
         if words.count == 1 || part != nil {
-            if let part, let text = page(first) ?? hostPage(first) { return bounded(first, text, part: part) }
+            if let part {
+                let text = generatedTopics.contains(first) ? generatedTopic(first) : page(first) ?? hostPage(first)
+                if let text { return bounded(first, text, part: part) }
+            }
             if first.contains("/") || first.contains("."), let text = read(first, part: part ?? 1) { return text }
         }
         if pages.contains(first), words.count > 1 { return section(first, words.dropFirst().joined(separator: " "), limit: limit) }
