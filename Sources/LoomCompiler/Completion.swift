@@ -1185,6 +1185,48 @@ extension LoomCompletion {
     ]
 }
 
+extension LoomCompletionData {
+    package func completionEdit(for item: LoomCompletionItem, in source: String, prefix: NSRange) -> (NSRange, String) {
+        let original = (prefix, item.insert)
+        let ns = source as NSString
+        let cursor = NSMaxRange(prefix)
+        guard cursor < ns.length else { return original }
+        if prefix.length == 0 {
+            guard cursor > 0, let before = Unicode.Scalar(ns.character(at: cursor - 1)), before == "$" || before == "." || before == "(" else { return original }
+        }
+        let tokens: [Token]
+        if let cached = documentSymbolCache?.symbols(for: source), cached.tokens.last?.kind == .eof {
+            tokens = cached.tokens
+        } else {
+            var lexer = Lexer(source)
+            tokens = (try? lexer.tokens()) ?? lexer.produced
+        }
+        var tail = tokens.drop(while: { $0.end <= prefix.location })
+        if let token = tail.first, case let .string(value) = token.kind,
+           let i = token.interpolations.lastIndex(where: { $0.offset <= prefix.location }) {
+            let parts = value.split(separator: "\u{1}", omittingEmptySubsequences: false)
+            guard i + 1 < parts.count else { return original }
+            let expression = parts[i + 1].prefix(while: { $0 != "\u{2}" })
+            var lexer = Lexer(expression, offsetBase: token.interpolations[i].offset)
+            let inner = (try? lexer.tokens()) ?? lexer.produced
+            tail = inner.drop(while: { $0.end <= prefix.location })
+        }
+        guard let name = tail.first, name.loc.offset == prefix.location, case let .ident(identifier) = name.kind, name.end >= cursor else { return original }
+        let range = NSRange(location: prefix.location, length: name.end - prefix.location)
+        let next = tail.dropFirst().first
+        if item.insert == item.label { return (range, item.insert) }
+        if item.insert.hasPrefix(item.label + "(") {
+            return (range, next?.kind == .symbol("(") ? item.label : item.insert)
+        }
+        if item.insert == item.label + ": ", next?.kind == .symbol(":") { return (range, item.label) }
+        if item.retriggerCompletion, item.insert == item.label + ".", identifier == item.label,
+           next?.kind == .symbol("."), next?.loc.offset == name.end {
+            return (NSRange(location: prefix.location, length: range.length + 1), item.insert)
+        }
+        return original
+    }
+}
+
 extension LoomCompletion {
     public static func isInString(_ source: String, at cursor: Int) -> Bool {
         let ns = source as NSString

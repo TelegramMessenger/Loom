@@ -315,6 +315,7 @@ private enum LoomCodeLineScanner {
 
 final class LoomCodeTextView: NSTextView {
     var completionProvider: ((String, Int) -> (NSRange, [LoomCompletionItem]))?
+    var completionData: (() -> LoomCompletionData?)?
     var signatureProvider: ((String, Int) -> LoomSignatureHelp?)?
     var docProvider: ((String, Int) -> (NSRange, LoomDocEntry)?)?
     var themeProvider: (() -> LoomTheme)?
@@ -1021,14 +1022,19 @@ final class LoomCodeTextView: NSTextView {
     }
 
     private func accept(_ item: LoomCompletionItem) {
-        let caret = selectedRange().location
-        let range = NSRange(location: popup.range.location, length: max(0, caret - popup.range.location))
+        let prefix = popup.range
+        let caret = selectedRange()
+        guard caret.length == 0, caret.location == NSMaxRange(prefix) else {
+            popup.hide()
+            return
+        }
+        let (range, text) = completionData?()?.completionEdit(for: item, in: string, prefix: prefix) ?? (prefix, item.insert)
         popup.hide()
         docPopover.hide()
         suppressCompletion = true
-        insertText(item.insert, replacementRange: range)
+        insertText(text, replacementRange: range)
         suppressCompletion = false
-        placeCaretInsideInserted(item.insert, startLocation: range.location)
+        placeCaretInsideInserted(text, startLocation: range.location)
         if item.retriggerCompletion {
             refreshCompletion(force: true)
         } else {

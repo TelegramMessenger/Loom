@@ -251,6 +251,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         codeView.delegate = self
         codeView.textStorage?.delegate = self
         codeView.setAccessibilityIdentifier("loomdev.code")
+        codeView.completionData = { [weak self] in self?.language == .loom ? self?.completion : nil }
         codeView.completionProvider = { [weak self] text, cursor in
             guard let self else { return (NSRange(location: cursor, length: 0), []) }
             return self.completions(text, cursor: cursor)
