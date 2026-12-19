@@ -224,4 +224,6 @@ Hours, minutes and, when `time.seconds` is set, seconds fields, 120x30 unless fr
 
 `ColorPicker(color: "#2481cc")`
 
-A hue and saturation plane with a brightness bar, as wide as offered and 122 pt tall unless framed. Every press, drag step and release runs `onChange` with `newValue` as `#rrggbb`; `color` sets the picker when it changes.
+A hue and saturation plane with a brightness bar, as wide as offered and 122 pt tall unless framed. Changes to `color` update the picker. A press, a drag that changes the colour and a release each run `onChange` with `newValue` as `#rrggbb`.
+
+A disabled picker ignores presses. Disabling it or marking it or its parent busy ends a drag without a release callback. Start a new drag once the picker is available again.

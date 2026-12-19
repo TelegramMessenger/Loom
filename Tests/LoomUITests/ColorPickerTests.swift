@@ -156,6 +156,56 @@ final class ColorPickerTests: XCTestCase {
         w.close()
     }
 
+    func testBlockingThePickerEndsTheCurrentGesture() throws {
+        let doc = try LoomCompiler.compile("""
+        state color = "#2481cc"
+        state locked = true
+        state saving = false
+        state seen = []
+        VStack {
+            ColorPicker(color: color).frame(width: 350, height: 122).id("p").disabled(locked).onChange {
+                color = newValue
+                seen = seen + [newValue]
+            }
+        }.busy(saving)
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 350, height: 122)
+        let window = RetinaTestWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let p = try picker(view)
+        let start = CGPoint(x: 70, y: 97)
+        let end = CGPoint(x: 270, y: 97)
+        gesture(view, [start, end])
+        XCTAssertTrue(seen(view).isEmpty)
+        XCTAssertEqual(p.hsv.hex, "#2481cc")
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        for key in ["locked", "saving"] {
+            let count = seen(view).count
+            gesture(view, [start], release: false)
+            view.updateNow()
+            XCTAssertEqual(seen(view).count, count + 1)
+            let color = p.hsv.hex
+            view.runtime.set(key, .bool(true))
+            view.updateNow()
+            view.runtime.set(key, .bool(false))
+            view.updateNow()
+            view.mouseDragged(with: mouse(.leftMouseDragged, view, end))
+            view.mouseUp(with: mouse(.leftMouseUp, view, end))
+            XCTAssertEqual(seen(view).count, count + 1)
+            XCTAssertEqual(p.hsv.hex, color)
+            XCTAssertEqual(view.runtime.value(of: "color")?.asString, color)
+        }
+        let count = seen(view).count
+        gesture(view, [start, end])
+        XCTAssertEqual(seen(view).count, count + 3)
+    }
+
     func testTheScreensColourSetsThePickerButItsOwnEchoDoesNot() throws {
         let (w, view) = try make("#2481cc", keep: false)
         let p = try picker(view)

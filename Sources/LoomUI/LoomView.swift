@@ -1922,6 +1922,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let listGeneration = runtime.lazyListGeneration
         let settled = !runtime.root.touched && heldUpdate == nil
         var result = runtime.flush()
+        if let e = colorPickerTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
+            (e.renderObject as? ColorPickerLayer)?.cancelTracking()
+        }
         if let revealLists, reorderAnimation != nil || runtime.lazyListGeneration != listGeneration || revealLists.contains(where: { $0.0.styleStamp != $0.1 }) {
             recheckPendingMinimalReveal()
         }
@@ -6364,6 +6367,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func colorPickerMouseDown(_ p: CGPoint) -> Bool {
         guard let l = colorPicker(at: p), let e = l.owner else { return false }
         colorPickerTracking = e
+        if e.style.disabled {
+            l.cancelTracking()
+            return true
+        }
         if let hex = l.press(at: l.convert(p, from: content)) { nativeChanged(e, .string(hex)) }
         return true
     }
