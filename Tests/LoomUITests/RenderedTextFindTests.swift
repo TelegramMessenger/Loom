@@ -511,6 +511,72 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertEqual(view.selectedTextRange, selected)
     }
 
+    func testLazyProjectionKeepsTheStateBudgetAndEachRowIndependent() throws {
+        let view = try view("""
+        state reserved = []
+        state spare = ""
+        ScrollView { List { for i in range(0, 12) key i { Text("row").selectable() } } }
+        """, height: 80)
+        let block = Value.string(String(repeating: "x", count: LoomRuntimeLimits.stringBytes))
+        let count = LoomRuntimeLimits.stateBytes / LoomRuntimeLimits.stringBytes - 1
+        view.runtime.set("reserved", .list(Array(repeating: block, count: count)))
+        view.updateNow()
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let batch = LoomRuntime.TextProjectionBatch(view.runtime)
+        func project(_ index: Int) -> LoomRuntime? {
+            view.runtime.projectLazyRow(list, index: index, environment: DefaultEnvironment(), maximumElements: 2048, batch: batch)?.runtime
+        }
+        let first = try XCTUnwrap(project(0))
+        let second = try XCTUnwrap(project(1))
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(second.trust, .user)
+        second.set("spare", block)
+        XCTAssertEqual(second.value(of: "spare"), .string(""))
+        second.set("reserved", .list([]))
+        second.set("spare", block)
+        XCTAssertEqual(second.value(of: "spare"), block)
+        XCTAssertEqual(first.value(of: "reserved")?.asList?.count, count)
+        XCTAssertEqual(view.runtime.value(of: "reserved")?.asList?.count, count)
+        XCTAssertEqual(project(2)?.value(of: "spare"), .string(""))
+        view.runtime.set("spare", block)
+        view.updateNow()
+        XCTAssertNil(project(3))
+        view.runtime.set("spare", .string("ok"))
+        view.updateNow()
+        XCTAssertEqual(project(4)?.value(of: "spare"), .string("ok"))
+    }
+
+    func testLazyProjectionRechecksUnrelatedStateChangedDuringLocalization() throws {
+        let view = try view("""
+        state other = []
+        ScrollView { List { for i in range(0, 12) key i { Text(l10n("title")).selectable() } } }
+        """, height: 80)
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        var deep = Value.int(0)
+        for _ in 0...LoomRuntimeLimits.valueDepth { deep = .list([deep]) }
+        var calls = 0
+        let projection = LoomTextFindProjection(localize: { _, _ in
+            calls += 1
+            if calls == 1 {
+                view.runtime.set("other", deep)
+                view.updateNow()
+            }
+            return "target"
+        })
+        let search = try XCTUnwrap(view.makeTextSearch(in: list, query: "target", projection: projection))
+        while search.status == .searching { search.advance() }
+        XCTAssertEqual(search.status, .incomplete)
+        XCTAssertEqual(search.processedRows, 12)
+        XCTAssertEqual(search.matches.count, 1)
+        XCTAssertEqual(calls, 1)
+        view.runtime.set("other", .list([]))
+        view.updateNow()
+        let next = try XCTUnwrap(view.makeTextSearch(in: list, query: "target", projection: projection))
+        while next.status == .searching { next.advance() }
+        XCTAssertEqual(next.status, .complete)
+        XCTAssertEqual(next.matches.count, 12)
+    }
+
     func testThousandRowProjectionBatchesAreBoundedAndDoNotRetainRows() throws {
         let view = try view("ScrollView { List { for i in range(0, 1000) key i { Text(\"needle \\(i)\").selectable() } } }", height: 80)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)

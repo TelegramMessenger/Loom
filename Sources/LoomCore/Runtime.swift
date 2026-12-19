@@ -1688,18 +1688,36 @@ public final class LoomRuntime {
         return dependencies.slots.filter { slots.indices.contains($0) }
     }
 
-    package func projectLazyRow(_ list: Element, index: Int, environment: LoomEnvironment, maximumElements: Int) -> (runtime: LoomRuntime, row: Element)? {
-        guard trust == .app, !hasPendingChanges, !hasPendingLazyRowRemovals, !hasLazyRowResources,
+    package final class TextProjectionBatch {
+        fileprivate let source: LoomRuntime
+        fileprivate lazy var document: Document = {
+            var document = source.document
+            document.nodes.append(Node(kind: .list, props: [Prop(.spacing, .constant(.int(0)))]))
+            document.root = Int32(document.nodes.count - 1)
+            return document
+        }()
+        fileprivate lazy var scan = LoomDocumentScan(document)
+        fileprivate var admitted: (slots: [Value], sizes: [Int], remaining: Int)?
+
+        package init(_ source: LoomRuntime) {
+            self.source = source
+        }
+
+        fileprivate var slots: [Value] {
+            let values = source.slots
+            if values.count == document.state.count { return values }
+            return document.state.indices.map { values.indices.contains($0) ? values[$0] : document.state[$0].initial }
+        }
+    }
+
+    package func projectLazyRow(_ list: Element, index: Int, environment: LoomEnvironment, maximumElements: Int, batch: TextProjectionBatch) -> (runtime: LoomRuntime, row: Element)? {
+        guard batch.source === self, trust == .app, !hasPendingChanges, !hasPendingLazyRowRemovals, !hasLazyRowResources,
               list.isLazy, index >= 0, index < list.rowCount, let parent = list.layoutParent, parent.kind == .list, !list.isLazyGrid else { return nil }
         let node = nodes[Int(list.node)]
         let value = structuralValue(list, node, .items)
         let mapped = list.displayOrder.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index
         guard let item = item(of: value, at: mapped) else { return nil }
-        var projectionDocument = document
-        projectionDocument.nodes.append(Node(kind: .list, props: [Prop(.spacing, .constant(.int(0)))]))
-        projectionDocument.root = Int32(projectionDocument.nodes.count - 1)
-        let initialState = Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), slots))
-        let projection = LoomRuntime(document: projectionDocument, initialState: initialState, lazy: false, trust: .user, sharesStaticStyles: true, sharesDocument: false, maximumElements: maximumElements)
+        let projection = LoomRuntime(document: batch.document, lazy: false, trust: .user, sharesStaticStyles: true, projectionBatch: batch, maximumElements: maximumElements)
         guard projection.exceeded == nil else { return nil }
         projection.hostEnvironment = nil
         projection.environment = environment
@@ -2153,11 +2171,15 @@ public final class LoomRuntime {
     private let maximumElements: Int
 
     public convenience init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, imageSizes: ((String) -> CGSize?)? = nil) {
-        self.init(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, sharesStaticStyles: true, maximumElements: maximumElements, profiler: profiler, imageSizes: imageSizes)
+        self.init(document: document, environment: environment, initialState: initialState, lazy: lazy, libraries: libraries, trust: trust, sharesStaticStyles: true, projectionBatch: nil, maximumElements: maximumElements, profiler: profiler, imageSizes: imageSizes)
     }
 
-    init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool, sharesDocument: Bool = true, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, imageSizes: ((String) -> CGSize?)? = nil) {
-        let prepared = sharesDocument ? LoomDocumentCache.prepared(document) : nil
+    convenience init(document: Document, trust: LoomTrust, sharesStaticStyles: Bool) {
+        self.init(document: document, trust: trust, sharesStaticStyles: sharesStaticStyles, projectionBatch: nil)
+    }
+
+    private init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool, projectionBatch: TextProjectionBatch?, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, imageSizes: ((String) -> CGSize?)? = nil) {
+        let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
@@ -2175,7 +2197,7 @@ public final class LoomRuntime {
         self.lazyAllowed = lazy
         self.exprs = document.exprs
         self.nodes = document.nodes
-        let scan = prepared?.scan ?? LoomDocumentScan(document)
+        let scan = projectionBatch?.scan ?? prepared?.scan ?? LoomDocumentScan(document)
         self.hasPagers = scan.hasPagers
         self.declinesFocus = scan.declinesFocus
         self.hasLoadMore = scan.hasLoadMore
@@ -2191,8 +2213,8 @@ public final class LoomRuntime {
         self.hasAdjustables = scan.hasAdjustables
         self.environment = environment
         self.imageSizes = imageSizes
-        self.slots = document.state.map { initialState[$0.name] ?? $0.initial }
-        if trust < .app { resetSlotLimits() }
+        self.slots = projectionBatch?.slots ?? document.state.map { initialState[$0.name] ?? $0.initial }
+        if trust < .app { resetSlotLimits(reusing: projectionBatch) }
         resolveHost()
         meterEnter()
         self.root = instantiate(document.root, scope: LocalScope.empty, parent: nil)
@@ -2203,7 +2225,15 @@ public final class LoomRuntime {
         pending.needsLayout = true
     }
 
-    private func resetSlotLimits() {
+    private func resetSlotLimits(reusing batch: TextProjectionBatch? = nil) {
+        if let admitted = batch?.admitted {
+            if LazyEdit.sameListStorage(admitted.slots, slots) {
+                slotSizes = admitted.sizes
+                remainingStateBytes = admitted.remaining
+                return
+            }
+            batch?.admitted = nil
+        }
         remainingStateBytes = LoomRuntimeLimits.stateBytes
         slotSizes = []
         for i in slots.indices {
@@ -2218,6 +2248,7 @@ public final class LoomRuntime {
             remainingStateBytes -= size
             slotSizes.append(size)
         }
+        if exceeded == nil { batch?.admitted = (slots, slotSizes, remainingStateBytes) }
     }
 
     public func value(of name: String) -> Value? {
