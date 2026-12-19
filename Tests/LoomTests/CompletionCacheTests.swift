@@ -2,6 +2,22 @@ import XCTest
 @testable import LoomCompiler
 
 final class CompletionCacheTests: XCTestCase {
+    func testSignatureHelpTracksDeclarationsAcrossEdits() throws {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        let call = "Text(\"new"
+        let builtin = try XCTUnwrap(LoomCompletion.signatureHelp(call, cursor: call.utf16.count, data: data))
+        let helper = "func /* note */ Text(label) = label\n"
+        let component = "component\r\nText(caption) { Spacer() }\n"
+        for (prefix, name) in [(helper, "label"), (helper + component, "caption"), (component, "caption")] {
+            let source = prefix + call
+            let help = try XCTUnwrap(LoomCompletion.signatureHelp(source, cursor: source.utf16.count, data: data))
+            XCTAssertEqual(help.parameters.first?.name, name)
+            XCTAssertEqual(help.activeParameter, 0)
+            XCTAssertEqual(LoomCompletion.signatureHelp(call, cursor: call.utf16.count, data: data), builtin)
+        }
+    }
+
     func testCompletionInitialsKeepWordBreaksAndWholeCharacters() {
         let cases = [
             ("", ""),

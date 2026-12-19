@@ -59,6 +59,7 @@ private final class LoomDocumentSymbolCache {
     private let lock = NSLock()
     private var entry: (symbols: DocumentSymbols, tokens: CompletionTokenSnapshot)?
     private var memberEntry: (probe: String, offset: Int, result: TypeCompletion)?
+    private var withoutCallables: String?
 
     func members(for probe: String, at offset: Int) -> TypeCompletion? {
         lock.lock()
@@ -74,13 +75,24 @@ private final class LoomDocumentSymbolCache {
         lock.unlock()
     }
 
-    func symbols(for source: String) -> DocumentSymbols {
+    func symbols(for source: String, localCallablesOnly: Bool = false) -> DocumentSymbols? {
         lock.lock()
         defer { lock.unlock() }
 
         if let entry, LoomCompiler.identicalSource(entry.symbols.source, source) { return entry.symbols }
+        if localCallablesOnly {
+            if let withoutCallables, LoomCompiler.identicalSource(withoutCallables, source) { return nil }
+            let text = source as NSString
+            if text.range(of: "func", options: .literal).location == NSNotFound,
+               text.range(of: "component", options: .literal).location == NSNotFound,
+               source.utf8.count <= LoomRuntimeLimits.sourceBytes {
+                withoutCallables = source
+                return nil
+            }
+        }
         let tokens = CompletionTokenSnapshot.scan(source, previousSource: entry?.symbols.source, previous: entry?.tokens)
         let symbols = DocumentSymbols.scan(source, tokens: tokens.tokens)
+        withoutCallables = nil
         entry = (symbols, tokens)
         return symbols
     }
@@ -139,6 +151,11 @@ public struct LoomCompletionData {
         }
         if let result, !usedResource { documentSymbolCache.storeMembers(result, for: probe, at: offset) }
         return result
+    }
+
+    fileprivate func localCallables(in source: String) -> DocumentSymbols? {
+        guard let documentSymbolCache else { return DocumentSymbols.scan(source) }
+        return documentSymbolCache.symbols(for: source, localCallablesOnly: true)
     }
 
     fileprivate func documentSymbols(for source: String) -> DocumentSymbols {
@@ -940,13 +957,15 @@ extension LoomCompletion {
         guard let ctx = enclosingCallInfo(ns, probe) else { return nil }
 
         let index = LoomCompletionIndex.shared(for: data)
-        let symbols = data.documentSymbols(for: source)
+        let dotted = ctx.callee.contains(".")
+        let locals = dotted ? nil : data.localCallables(in: source)
+        lazy var symbols = locals ?? data.documentSymbols(for: source)
 
         var entry: LoomDocEntry?
-        if let docComp = symbols.components.first(where: { $0.name == ctx.callee }) {
-            entry = symbols.componentDoc(docComp)
-        } else if let docFn = symbols.functions.first(where: { $0.name == ctx.callee }) {
-            entry = symbols.functionDoc(docFn)
+        if let locals, let docComp = locals.components.first(where: { $0.name == ctx.callee }) {
+            entry = locals.componentDoc(docComp)
+        } else if let locals, let docFn = locals.functions.first(where: { $0.name == ctx.callee }) {
+            entry = locals.functionDoc(docFn)
         } else if Codegen.fieldKinds.contains(ctx.callee), ctx.isModifier,
                   let container = enclosingCallInfo(ns, ctx.calleeStart - 1, throughList: true),
                   ["Physics", "Scene3D"].contains(container.callee) {
@@ -956,8 +975,8 @@ extension LoomCompletion {
                                  parameters: params, summary: LoomDocCatalog.physicsKind("fields", label: nil, name: ctx.callee)?.summary ?? "")
         } else if ctx.isModifier, let mod = index.modifierDocs[ctx.callee] {
             entry = mod
-        } else if let libraryName = ctx.callee.split(separator: ".").first, symbols.moduleAliases[String(libraryName)] == nil,
-                  let library = index.librariesByName[String(libraryName)], ctx.callee.contains(".") {
+        } else if dotted, let libraryName = ctx.callee.split(separator: ".").first,
+                  symbols.moduleAliases[String(libraryName)] == nil, let library = index.librariesByName[String(libraryName)] {
             entry = libraryEntry(library, name: ctx.callee, afterAwait: symbols.isAfterAwait(at: ctx.calleeStart, dotted: false), data: data)
         } else if let found = index.doc(named: ctx.callee) {
             if let access = found.access, !data.allows(access: access, permission: found.permission) {
@@ -967,7 +986,7 @@ extension LoomCompletion {
             }
         } else if let mod = index.modifierDocs[ctx.callee] {
             entry = mod
-        } else if ctx.callee.contains(".") {
+        } else if dotted {
             let parts = ctx.callee.split(separator: ".").map(String.init)
             if parts.count == 2, let members = moduleMembers(symbols, alias: parts[0], data: data),
                let found = members.first(where: { $0.label == parts[1] }) {
