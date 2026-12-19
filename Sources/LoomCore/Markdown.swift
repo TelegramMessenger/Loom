@@ -74,26 +74,36 @@ public struct LoomMarkdown {
     }
 
     public static func forEachLinkRun(_ text: String, keepUnmatchedBrackets: Bool = true, _ append: (String, String?) -> Void) {
-        let ns = text as NSString
+        let marker = keepUnmatchedBrackets ? "](" : "["
+        if (text as NSString).range(of: marker, options: .literal).location == NSNotFound {
+            if !text.isEmpty { append(text, nil) }
+            return
+        }
+        let bytes = Array(text.utf8)
+        func piece(_ range: Range<Int>) -> String {
+            String(decoding: bytes[range], as: UTF8.self)
+        }
         var start = 0
         var square = Delimiter()
         var round = Delimiter()
-        for i in 0 ..< ns.length where i >= start && ns.character(at: i) == UInt16(UInt8(ascii: "[")) {
-            guard let close = square.find(UInt16(UInt8(ascii: "]")), in: ns, from: i + 1), close + 1 < ns.length,
-                  ns.character(at: close + 1) == UInt16(UInt8(ascii: "(")), let end = round.find(UInt16(UInt8(ascii: ")")), in: ns, from: close + 2) else {
+        for i in bytes.indices where i >= start && bytes[i] == UInt8(ascii: "[") {
+            guard let close = square.find(UInt8(ascii: "]"), in: bytes, from: i + 1),
+                  close + 1 < bytes.count, bytes[close + 1] == UInt8(ascii: "("),
+                  let end = round.find(UInt8(ascii: ")"), in: bytes, from: close + 2) else {
                 if !keepUnmatchedBrackets {
-                    if i > start { append(ns.substring(with: NSRange(location: start, length: i - start)), nil) }
+                    if i > start { append(piece(start..<i), nil) }
                     start = i + 1
                 }
                 continue
             }
-            if i > start { append(ns.substring(with: NSRange(location: start, length: i - start)), nil) }
-            let label = unescape(ns.substring(with: NSRange(location: i + 1, length: close - i - 1)))
-            let target = unescape(ns.substring(with: NSRange(location: close + 2, length: end - close - 2)))
+            if i > start { append(piece(start..<i), nil) }
+            let label = unescape(piece(i + 1 ..< close))
+            let target = unescape(piece(close + 2 ..< end))
             append(label, target)
             start = end + 1
         }
-        if start < ns.length { append(ns.substring(from: start), nil) }
+        if start == 0 { append(text, nil) }
+        else if start < bytes.count { append(piece(start..<bytes.count), nil) }
     }
 
     private static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
@@ -108,10 +118,10 @@ public struct LoomMarkdown {
     private struct Delimiter {
         var index = 0
 
-        mutating func find(_ unit: UInt16, in text: NSString, from start: Int) -> Int? {
+        mutating func find(_ byte: UInt8, in bytes: [UInt8], from start: Int) -> Int? {
             index = max(index, start)
-            while index < text.length {
-                if text.character(at: index) == unit && text.character(at: index - 1) != UInt16(UInt8(ascii: "\\")) { return index }
+            while index < bytes.count {
+                if bytes[index] == byte && bytes[index - 1] != UInt8(ascii: "\\") { return index }
                 index += 1
             }
             return nil
