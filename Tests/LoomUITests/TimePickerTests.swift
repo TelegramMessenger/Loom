@@ -364,6 +364,72 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(2))
     }
 
+    func testRemovedSecondsDoNotControlAReplacementField() throws {
+        let (window, view) = try make("[\"hours\": 1, \"minutes\": 2, \"seconds\": 3]")
+        defer { window.close() }
+        let layer = try picker(view)
+        let fields = layer.fieldAccessibilityElements
+        let seconds = try XCTUnwrap(fields.last)
+        view.runtime.set("time", time(1, 2))
+        view.updateNow()
+        XCTAssertFalse(seconds.isAccessibilityEnabled())
+        view.runtime.set("time", time(1, 2, 4))
+        view.updateNow()
+        XCTAssertFalse(seconds.accessibilityPerformIncrement())
+        XCTAssertIdentical(fields.first, layer.fieldAccessibilityElements.first)
+        let current = try XCTUnwrap(layer.fieldAccessibilityElements.last)
+        XCTAssertTrue(current.accessibilityPerformIncrement())
+        XCTAssertEqual(layer.accessibilityTimeValue, "01:02:05")
+    }
+
+    func testReusedPickerRejectsInputFromItsPreviousOwner() throws {
+        let doc = try LoomCompiler.compile("""
+        state step = 0
+        state opening = ["hours": 8, "minutes": 20]
+        state closing = ["hours": 17, "minutes": 45]
+        VStack {
+            if step == 0 { TimePicker(time: opening).id("t").onChange { opening = newValue } }
+            if step == 2 { TimePicker(time: closing).id("end").onChange { closing = newValue } }
+        }
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 100)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let layer = try picker(view)
+        let input = try XCTUnwrap(view.textInputResponder(id: "t"))
+        let group = layer.accessibilityGroup
+        let hour = try XCTUnwrap(group.accessibilityChildren()?.first as? LoomTimeFieldElement)
+        XCTAssertTrue(view.focusField(id: "t"))
+
+        view.runtime.set("step", .int(1))
+        view.updateNow()
+        XCTAssertFalse(input.acceptsFirstResponder)
+        XCTAssertFalse(hour.isAccessibilityEnabled())
+        XCTAssertNil(group.accessibilityChildren())
+
+        view.runtime.set("step", .int(2))
+        view.updateNow()
+        XCTAssertIdentical(view.element(id: "end")?.renderObject, layer)
+        window.makeFirstResponder(input)
+        XCTAssertFalse(window.firstResponder === input)
+        XCTAssertFalse(hour.accessibilityPerformIncrement())
+        hour.setAccessibilityFocused(true)
+        XCTAssertFalse(view.focusesKeyField)
+        XCTAssertNil(group.accessibilityValue())
+        view.updateNow()
+        XCTAssertEqual(layer.accessibilityTimeValue, "17:45")
+
+        XCTAssertTrue(view.focusField(id: "end"))
+        let current = try XCTUnwrap(layer.accessibilityGroup.accessibilityChildren()?.first as? LoomTimeFieldElement)
+        XCTAssertTrue(current.accessibilityPerformIncrement())
+        view.updateNow()
+        XCTAssertEqual(layer.accessibilityTimeValue, "18:45")
+    }
+
     func testLeavingTheWindowOrBeingRemovedDropsTheFocusedField() throws {
         let (w, view) = try make()
         let p = try picker(view)
