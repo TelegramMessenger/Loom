@@ -192,6 +192,14 @@ public enum LoomDocText {
         return search(0, 0, remaining: limit)
     }
 
+    static func markdownLines(_ text: String) -> [String] {
+        var lines = text.components(separatedBy: "\n")
+        for index in lines.indices.dropLast() where lines[index].utf8.last == UInt8(ascii: "\r") {
+            lines[index].removeLast()
+        }
+        return lines
+    }
+
     public static func excerpt(_ text: String, matching terms: Set<String>, width: Int = 180) -> String {
         var best = ""
         var bestScore = -1

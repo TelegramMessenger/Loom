@@ -32,7 +32,7 @@ extension LoomDocs {
         var fence = false
         var title = topic
         var parent = ""
-        for line in markdown.components(separatedBy: "\n") {
+        for line in LoomDocText.markdownLines(markdown) {
             if line.hasPrefix("```") { fence.toggle() }
             if !fence, let level = headingLevel(line) {
                 let heading = String(line.dropFirst(level + 1)).trimmingCharacters(in: .whitespaces)

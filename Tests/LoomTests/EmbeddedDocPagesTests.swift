@@ -202,6 +202,38 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertEqual(reads, 3)
     }
 
+    func testMarkdownIndexKeepsParagraphLinksAndHeadingsAcrossLineEndings() {
+        let lines = ["# Guide", "## Toggle", "", "Choose the default value.", "", "A second paragraph.", "",
+                     "### Detail", "", "```loom", "## Not a heading", "```", ""]
+        let lf = lines.joined(separator: "\n")
+        func index(_ source: String) -> [LoomDocSection] {
+            LoomDocs.markdownSections(source, id: "guide", topic: "guide", kind: "topic", maxBytes: 40)
+        }
+        let expected = index(lf)
+        let headings = LoomDocs.sections("guide", markdown: lf)
+        XCTAssertTrue(expected.contains { $0.id == "guide/toggle#2" })
+        XCTAssertEqual(headings.first?.names, ["Toggle"])
+        XCTAssertEqual(LoomDocs.sections("guide", markdown: "## Label\r\nBody\r").first?.lines, ["Body\r"])
+        let repeated = index("## Detail\r\nKeep\r\r\nNext")
+        XCTAssertEqual(LoomDocText.excerpt(repeated.first?.text ?? "", matching: ["keep"]), "Keep\r")
+        for text in [lines.joined(separator: "\r\n"), lf.replacingOccurrences(of: "\n\n", with: "\r\n\n")] {
+            XCTAssertEqual(index(text), expected)
+            XCTAssertEqual(LoomDocs.sections("guide", markdown: text), headings)
+        }
+    }
+
+    func testHostGrepUsesTheHeadingWithoutItsCRLFEnding() {
+        let previous = LoomHostProfile.current
+        defer { LoomHostProfile.current = previous }
+        let article = "## Sample\r\n\r\nFind zzlineprobe\r\n"
+        LoomHostProfile.current = LoomHostProfile(name: "Sample", prelude: { nil }, docs: ["example": { article }],
+                                                  libraries: { LoomLibraries.standard })
+        XCTAssertEqual(LoomDocs.lookup("grep zzlineprobe"), "example › Sample: Find zzlineprobe")
+        let miss = LoomDocs.lookup("grep zzlineprobe\r zzabsent")
+        XCTAssertTrue(miss?.contains("- zzlineprobe\r: no lines") == true)
+        XCTAssertEqual(LoomDocs.hostPage("example"), article)
+    }
+
     func testDocumentationPaginationPreservesCRLFLines() {
         let lines = ["## Widget sizing", "", "```loom", "## Inside code", "Text(\"café\")", "```"] +
             (1...80).map { "Documentation line \($0)" } + ["", "### Last heading", ""]
