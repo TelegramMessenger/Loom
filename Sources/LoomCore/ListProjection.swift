@@ -85,10 +85,12 @@ struct ListProjection {
         return items.remove(at: index)
     }
 
-    private mutating func insert(_ position: Int, item: Value, into items: inout [Value]) {
+    @discardableResult
+    private mutating func insert(_ position: Int, item: Value, into items: inout [Value]) -> Int {
         let index = insertionIndex(position)
         positions.insert(UInt32(position), at: index)
         items.insert(item, at: index)
+        return index
     }
 
     private mutating func shift(at position: Int, by delta: Int) {
@@ -179,6 +181,19 @@ struct ListProjection {
         return totalCost <= VM.stepLimit
     }
 
+    private mutating func mergeSorted(_ added: [UInt32]) {
+        var end = positions.count
+        positions.append(contentsOf: added)
+        for i in added.indices.reversed() {
+            let index = insertionIndex(Int(added[i]), before: end)
+            while end > index {
+                end -= 1
+                positions[end + i + 1] = positions[end]
+            }
+            positions[index + i] = added[i]
+        }
+    }
+
     private mutating func applySortedPage(_ page: Page, ops: [ResolvedListOp], evaluate: (Value) -> (Value, Int)?) -> Bool {
         switch page {
         case let .insert(start, reversed):
@@ -198,16 +213,7 @@ struct ListProjection {
             let added = (UInt32(start)..<UInt32(start + ops.count)).sorted {
                 Self.precedes(Int($0), Int($1), keys: keys)
             }
-            var end = positions.count
-            positions.append(contentsOf: added)
-            for i in added.indices.reversed() {
-                let index = insertionIndex(Int(added[i]), before: end)
-                while end > index {
-                    end -= 1
-                    positions[end + i + 1] = positions[end]
-                }
-                positions[index + i] = added[i]
-            }
+            mergeSorted(added)
             sourceCount += ops.count
         case let .remove(range):
             for cost in costs[range] { totalCost -= Int(cost) }
@@ -231,6 +237,9 @@ struct ListProjection {
             guard applyFilterPage(page, ops: batch.ops, items: &items, evaluate: evaluate) else { return nil }
             return items
         }
+        let shiftLimit = !batch.structural && batch.ops.count >= 64 ? 8 * sourceCount : Int.max
+        var shiftedRows = 0
+        var changedPositions = [Bool]()
         for op in batch.ops {
             switch op {
             case let .insert(position, item):
@@ -260,10 +269,21 @@ struct ListProjection {
                 guard let (key, cost) = evaluate(item), let storedCost = UInt8(exactly: cost) else { return nil }
                 totalCost += cost - Int(costs[position])
                 costs[position] = storedCost
+                if operation == .sortBy {
+                    guard accepts(key) else { return nil }
+                    if shiftedRows >= shiftLimit {
+                        if changedPositions.isEmpty { changedPositions = [Bool](repeating: false, count: sourceCount) }
+                        if sortKeys[position] != key {
+                            changedPositions[position] = true
+                            sortKeys[position] = key
+                        }
+                        continue
+                    }
+                }
                 let index = insertionIndex(position)
                 let visible = positions.indices.contains(index) && positions[index] == UInt32(position)
                 if operation == .sortBy {
-                    guard accepts(key), visible else { return nil }
+                    guard visible else { return nil }
                     if sortKeys[position] == key {
                         items[index] = item
                         continue
@@ -271,7 +291,8 @@ struct ListProjection {
                     positions.remove(at: index)
                     items.remove(at: index)
                     sortKeys[position] = key
-                    insert(position, item: item, into: &items)
+                    let destination = insert(position, item: item, into: &items)
+                    shiftedRows += (positions.count - 1 - index) + (positions.count - 1 - destination)
                 } else if key.isTruthy && visible {
                     items[index] = item
                 } else if key.isTruthy {
@@ -283,6 +304,18 @@ struct ListProjection {
                 }
             }
         }
-        return totalCost <= VM.stepLimit ? items : nil
+        guard totalCost <= VM.stepLimit else { return nil }
+        if changedPositions.isEmpty { return items }
+        guard source.count == sourceCount else { return nil }
+        var changed = [UInt32]()
+        positions.removeAll { position in
+            guard changedPositions[Int(position)] else { return false }
+            changed.append(position)
+            return true
+        }
+        let keys = sortKeys
+        changed.sort { Self.precedes(Int($0), Int($1), keys: keys) }
+        mergeSorted(changed)
+        return self.items(in: source)
     }
 }

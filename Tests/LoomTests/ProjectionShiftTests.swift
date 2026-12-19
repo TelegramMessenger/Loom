@@ -95,6 +95,74 @@ final class ProjectionShiftTests: XCTestCase {
         }
     }
 
+    func testSortedUpdatesPreserveTiesAndLastWritesAcrossFlushes() throws {
+        let doc = try LoomCompiler.compile("""
+        state rows = []
+        ScrollView { List { for row in sortBy(rows, r => r.rank) key row.id { Text(row.id) } } }
+        """)
+        let large = 1 << 53
+        let cases: [[Value]] = [
+            [.int(large + 1), .double(Double(large)), .int(large), .int(.max), .double(-0.5)],
+            ["é", "b", "e\u{301}", "a", "z"]
+        ]
+        for ranks in cases {
+            var keys = (0..<180).map { ranks[$0 % ranks.count] }
+            var records = keys.indices.map { Value.record(["id": .int($0), "rank": keys[$0]]) }
+            let runtime = LoomRuntime(document: doc, initialState: ["rows": .list(records)], trust: .app)
+            _ = runtime.flush()
+            let list = try XCTUnwrap(runtime.lazyForEaches.first)
+            for count in [1, 96, 96, 1] {
+                for pass in 1...2 {
+                    let edits: [LoomListOp] = (0..<count).map { i in
+                        let index = i * 7 % records.count
+                        keys[index] = ranks[(index + pass + count) % ranks.count]
+                        records[index] = .record(["id": .int(index), "rank": keys[index], "revision": .int(pass)])
+                        return .update(key: .int(index), record: records[index], at: index)
+                    }
+                    XCTAssertTrue(runtime.applyListOps("rows", edits))
+                }
+                _ = runtime.flush()
+                let expected = keys.indices.sorted { (VM.compare(keys[$0], keys[$1]) ?? 0) < 0 }.map { records[$0] }
+                let actual = runtime.rowTextSources(list, range: 0..<list.rowCount)?.rows.map { $0[$0.count - 2] }
+                XCTAssertEqual(actual, expected)
+            }
+        }
+    }
+
+    func testSortedUpdatesChargeEachWriteAndRejectIntermediateInvalidKeys() throws {
+        func evaluate(_ item: Value) -> (Value, Int)? { (item, item == .int(-1) ? 2 : 1) }
+        let source = (0..<128).map(Value.int)
+        let initial = try XCTUnwrap(ListProjection(operation: .sortBy, source: source, overhead: VM.stepLimit - source.count, evaluate: evaluate))
+        for transient in [Value.int(-1), .string("other"), .double(.infinity)] {
+            var projection = initial
+            var next = source
+            var writes = [ResolvedListOp]()
+            func update(_ i: Int, _ value: Value) {
+                next[i] = value
+                writes.append(.update(at: i, item: value, changedFields: nil))
+            }
+            for index in 0..<72 { update(index, .int(100 + index)) }
+            update(8, transient)
+            update(8, .int(0))
+            let batch = PendingListOpBatch(oldCount: source.count, ops: writes, structural: false, rekeyedLists: [])
+            var evaluated = [Value]()
+            let result = projection.apply(batch, to: source, source: next) {
+                evaluated.append($0)
+                return evaluate($0)
+            }
+            if transient == .int(-1) {
+                XCTAssertEqual(result, next.sorted { $0.asInt! < $1.asInt! })
+                XCTAssertEqual(evaluated, (100..<172).map(Value.int) + [transient, .int(0)])
+                update(8, .int(-1))
+                let over = PendingListOpBatch(oldCount: source.count, ops: writes, structural: false, rekeyedLists: [])
+                var overBudget = initial
+                XCTAssertNil(overBudget.apply(over, to: source, source: next, evaluate: evaluate))
+            } else {
+                XCTAssertNil(result)
+            }
+        }
+    }
+
     func testMixedHostEditsKeepProjectedKeysInTheirExpectedOrder() throws {
         let source = ["filter(rows, r => r.visible)", "sortBy(rows, r => r.rank)"]
         for (index, expression) in source.enumerated() {
