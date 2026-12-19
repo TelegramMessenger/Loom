@@ -28,6 +28,65 @@ final class ContextualListKeysTests: XCTestCase {
         ])
     }
 
+    func testBatchUsesTheCurrentScopeAndBoundsKeyLookups() throws {
+        let doc = try LoomCompiler.compile("""
+        state scope = "draft/"
+        state rows = []
+        ScrollView {
+            List {
+                for row in rows key scope + row.id {
+                    Text(row.label)
+                }
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        let rows: [Value] = (0..<128).map { ["id": .string(String($0)), "label": "Pending"] }
+        runtime.set("rows", .list(rows))
+        _ = runtime.flush()
+        for scope in ["draft/", "review/"] {
+            runtime.set("scope", .string(scope))
+            let ops: [LoomListOp] = (96..<128).map {
+                .patch(key: .string(scope + String($0)), fields: ["label": .string(scope)])
+            }
+            let start = runtime.stats.evaluations
+            XCTAssertTrue(runtime.applyListOps("rows", ops))
+            XCTAssertLessThan(runtime.stats.evaluations - start, 4 * rows.count)
+            var expected = rows
+            for i in 96..<128 { expected[i] = ["id": .string(String(i)), "label": .string(scope)] }
+            XCTAssertEqual(runtime.value(of: "rows"), .list(expected))
+            _ = runtime.flush()
+        }
+    }
+
+    func testBatchFollowsRenamedKeysAndHonorsHintsAmongDuplicates() throws {
+        let doc = try LoomCompiler.compile("""
+        state scope = "draft/"
+        state rows = [["id": "a"], ["id": "b"], ["id": "b"]]
+        ScrollView {
+            List {
+                for row in rows key scope + row.id {
+                    Text(row.id)
+                }
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        XCTAssertTrue(runtime.applyListOps("rows", [
+            .patch(key: "draft/missing", fields: ["bad": true]),
+            .patch(key: "draft/absent", fields: ["bad": true]),
+            .patch(key: "draft/a", fields: ["id": "c"]),
+            .patch(key: "draft/a", fields: ["bad": true]),
+            .update(key: "draft/c", record: ["id": "d"]),
+            .patch(key: "draft/d", fields: ["found": true]),
+            .patch(key: "draft/b", fields: ["hint": true], at: 2),
+            .patch(key: "draft/b", fields: ["first": true], at: 0),
+        ]))
+        XCTAssertEqual(runtime.value(of: "rows"), .list([
+            ["id": "d", "found": true], ["id": "b", "first": true], ["id": "b", "hint": true],
+        ]))
+    }
+
     func testHostPatchFindsTheCurrentPositionAfterEarlierMove() throws {
         let doc = try LoomCompiler.compile("""
         state rows = [["id": "one", "label": "First"], ["id": "two", "label": "Second"]]

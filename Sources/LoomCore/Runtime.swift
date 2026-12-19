@@ -2972,13 +2972,42 @@ public final class LoomRuntime {
         func itemKey(_ item: Value, _ index: Int) -> Value {
             extractor.key(of: item, index: index, eval: { x, locals in self.eval(x, locals) })
         }
+        var patchIndex: ListPatchIndex?
+        var scanned = 0
+        var considerIndex = trust == .app && !list.isEmpty
+        var remaining = ops.count
+        func indexedKey(_ item: Value, _ index: Int) -> Value {
+            let key = itemKey(item, index)
+            switch key {
+            case .int, .string: return key
+            default: return .null
+            }
+        }
+        func canIndex() -> Bool {
+            guard case let .expr(x, _, _) = extractor, exprs[Int(x)].fast != .none else { return false }
+            return ops.allSatisfy {
+                switch $0 {
+                case .patch(.string, _, _), .patch(.int, _, _), .update(.string, _, _), .update(.int, _, _): return true
+                default: return false
+                }
+            }
+        }
         func findIndex(key: Value, hint: Int?) -> Int? {
             if let h = hint, h >= 0, h < list.count, itemKey(list[h], h) == key { return h }
-            for idx in 0..<list.count where itemKey(list[idx], idx) == key { return idx }
-            return nil
+            if considerIndex, scanned >= 2 * list.count, remaining > 0 {
+                considerIndex = false
+                if canIndex() { patchIndex = ListPatchIndex(ops: ops, list: list, keyOf: indexedKey) }
+            }
+            if let patchIndex {
+                return patchIndex.index(of: key) { list.indices.first { itemKey(list[$0], $0) == key } }
+            }
+            let match = list.indices.first { itemKey(list[$0], $0) == key }
+            scanned += match.map { $0 + 1 } ?? list.count
+            return match
         }
         var applied = false
         for op in ops {
+            remaining -= 1
             switch op {
             case let .insert(at, record):
                 guard list.count < VM.collectionLimit else { continue }
@@ -2996,6 +3025,7 @@ public final class LoomRuntime {
                 applied = true
             case let .update(key, record, at):
                 guard let idx = findIndex(key: key, hint: at), !LazyEdit.same(list[idx], record) else { continue }
+                patchIndex?.replace(old: key, new: indexedKey(record, idx), at: idx)
                 list[idx] = record
                 applied = true
             case let .patch(key, fields, at):
@@ -3007,6 +3037,7 @@ public final class LoomRuntime {
                     changed = true
                 }
                 if changed {
+                    patchIndex?.replace(old: key, new: indexedKey(.record(rec), idx), at: idx)
                     list[idx] = .record(rec)
                     applied = true
                 }
