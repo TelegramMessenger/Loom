@@ -74,6 +74,41 @@ final class PointerCensusTests: XCTestCase {
         XCTAssertNil(view.elementCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
     }
 
+    func testPointerAndBusyChecksFollowRealizedRows() throws {
+        let view = try makeView("""
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(500) {
+                    if i == 400 {
+                        Text("Pending").frame(height: 40).cursor("pointingHand").busy(true)
+                    } else {
+                        Rect().frame(height: 40)
+                    }
+                }
+            }
+        }
+        """)
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        XCTAssertNil(list.lazyRows?[400])
+        XCTAssertEqual(view.pointerCensus, [])
+        XCTAssertFalse(view.hasBusyElement)
+
+        view.scroll(scroll, toOffset: 400 * 40, animated: false)
+        view.updateNow()
+        let row = try XCTUnwrap(list.lazyRows?[400])
+        XCTAssertTrue(list.children.contains { $0 === row })
+        XCTAssertEqual(view.pointerCensus, [.cursor])
+        XCTAssertTrue(view.hasBusyElement)
+
+        view.scroll(scroll, toOffset: 0, animated: false)
+        view.runtime.unrealize(list, row: 400)
+        view.updateNow()
+        XCTAssertNil(list.lazyRows?[400])
+        XCTAssertEqual(view.pointerCensus, [])
+        XCTAssertFalse(view.hasBusyElement)
+    }
+
     func testARepeatedMoveIsHandledOnceUntilTheDocumentChanges() throws {
         let view = try makeView("""
         state enters = 0
