@@ -3,6 +3,28 @@ import XCTest
 
 final class DocsUTF8LimitTests: XCTestCase {
 
+    func testExactAndPrefixMatchesFillTheBudgetBeforeTypos() {
+        let sections = ["store", "storefront", "storehouse", "story", "stork"].map {
+            LoomDocSection(id: $0, title: $0, kind: "topic", text: $0)
+        }
+        let expected = ["store", "storefront", "storehouse"]
+        for input in [sections, Array(sections.reversed())] {
+            let index = LoomDocIndex(input)
+            XCTAssertEqual(index.rank("store").map(\.section.id), expected)
+        }
+    }
+
+    func testExpansionLimitsBreakTiesConsistently() {
+        let prefixes = (10...39).map { "widget\($0)q" }
+        let words = prefixes + ["stone", "store", "stole", "stove", "stoke"]
+        let sections = words.map { LoomDocSection(id: $0, title: $0, kind: "topic", text: $0) }
+        for input in [sections, Array(sections.reversed())] {
+            let index = LoomDocIndex(input)
+            XCTAssertEqual(index.expansions("widget").map(\.0), Array(prefixes.prefix(24)))
+            XCTAssertEqual(index.expansions("stoxe").map(\.0), ["stoke", "stole", "stone"])
+        }
+    }
+
     func testTopRankedDocsKeepScoresAndMatchesFromLongResults() {
         let sections = (0..<800).map { index in
             LoomDocSection(id: "reference/\(index)", title: "Preview motion timing",
