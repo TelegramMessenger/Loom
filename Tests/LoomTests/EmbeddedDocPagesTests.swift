@@ -159,6 +159,15 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertEqual(LoomDocs.lookup("start"), LoomDocs.text("start"))
     }
 
+    func testDefinitionLookupKeepsInflectionsAndTableHeaders() {
+        let clippings = LoomDocs.definitions("CLIPPINGS")
+        XCTAssertTrue(clippings.contains { $0.contains("- **Clipping.**") })
+        let pointers = LoomDocs.definitions("POINTERS", maxHits: 20)
+        XCTAssertTrue(pointers.contains { $0.contains("| Not observable | Test this instead |\n|---|---|\n| Pointer drags") })
+        let controls = LoomDocs.definitions("BUTTON", maxHits: 20)
+        XCTAssertTrue(controls.contains { $0.contains("| Buttons, switches, sliders") })
+    }
+
     func testGrepMatchesEveryWordInAnyOrderAndSaysWhenNothingMatches() throws {
         let both = try XCTUnwrap(LoomDocs.lookup("grep bottom anchor"))
         XCTAssertTrue(both.contains("anchor: .bottom"), both)
