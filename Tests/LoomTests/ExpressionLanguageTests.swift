@@ -95,6 +95,17 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(runtime.root), ["6", "10", "15", "6", "105"])
     }
 
+    func testInlineEstimateCountsEachArgumentAndSubstitutedField() throws {
+        var lexer = Lexer(#"label([value, value], ["title": "item \(value)"])"#)
+        var parser = Parser(try lexer.tokens())
+        let expression = try parser.expr()
+        let generator = Codegen(file: FileAST(), includesSourceMap: false)
+        XCTAssertEqual(generator.nodeCount(expression, nil), 8)
+        let scope = Scope(parent: nil)
+        scope.params["value"] = (.binary(.add, .literal(.int(1)), .literal(.int(2))), Scope(parent: nil))
+        XCTAssertEqual(generator.nodeCount(expression, scope), 14)
+    }
+
     func testSharedAndRecursiveInlineEstimatesKeepRuntimeValues() throws {
         let source = #"""
         state input = 3
