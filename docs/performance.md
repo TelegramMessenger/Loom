@@ -68,6 +68,7 @@ Reloading a live view reuses prepared graphics paths, gradients and clips for SV
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.
 
 - Unrealised rows use the height of the first measured row (or the host's `rowHeightHint`), corrected when they are realised. A correction recomputes offsets from that row on in one vectorised pass, never a walk over every row.
+- In app documents, a full pass over `.rowHeight(row.height)` reads the field directly. A single row view using only `.sticky(row.header)` or only `.section(row.header)` gets the same shortcut. Every row still contributes to the layout, including offscreen rows. Profiling and lower trust levels keep the usual expression accounting.
 - An update that inserts, deletes, moves or changes items costs the size of the edit, not of the list: old and new items are compared from both ends, only the edited range is keyed, and the offsets after it shift with one vectorised add.
 - Republishing a list in which most items are the same values costs nothing per unchanged row: realised rows with an unchanged item are not evaluated, measured or redrawn, even when the list is derived in the document (`let shown = filter(rows, …)`), and a change of a value from outside the row only re-evaluates the expressions that read it. `loombench rows 400 20 let-heavy` measures the first population and a 1-of-400 change.
 - Filtered and sorted list projections skip source index shifts when a host inserts or removes a row at the tail.

@@ -4418,12 +4418,29 @@ public final class LoomRuntime {
         return LayoutEngine.stored(CGFloat(height))
     }
 
+    private func directRowField(_ node: Node, _ prop: PropValue?) -> LoomFieldSite? {
+        guard trust == .app, profiler == nil, case let .expr(x)? = prop, exprs.indices.contains(Int(x)),
+              case let .operand(.localField(slot, field)) = exprs[Int(x)].fast,
+              slot == Int(node.locals) else { return nil }
+        return field
+    }
+
+    @inline(__always)
+    private func rowFieldValue(_ item: Value, _ field: LoomFieldSite) -> Value {
+        if let value = field.read(value: item) { return value }
+        var steps = 0
+        return VM.chargedField(item, field, &steps)
+    }
+
     private func hintedHeights(_ e: Element, _ items: [Value]) -> [CGFloat] {
         let node = nodes[Int(e.node)]
         switch node.prop(.rowHeight) {
         case let .constant(value):
             return [CGFloat](repeating: storedRowHeight(value), count: items.count)
         case let .expr(x):
+            if let field = directRowField(node, .expr(x)) {
+                return items.map { storedRowHeight(rowFieldValue($0, field)) }
+            }
             var locals = rowLocals(e, node: node, item: .null, index: 0)
             return items.map { item in
                 locals[Int(node.locals)] = item
@@ -4653,9 +4670,7 @@ public final class LoomRuntime {
         case let .operand(.local(l)) where l == Int(node.locals):
             return item
         case let .operand(.localField(l, site)) where l == Int(node.locals):
-            if let v = site.read(value: item) { return v }
-            var steps = 0
-            return VM.chargedField(item, site, &steps)
+            return rowFieldValue(item, site)
         default:
             return nil
         }
@@ -6626,6 +6641,12 @@ public final class LoomRuntime {
         var sections: [Int] = []
         var fixed: [Int] = []
 
+        mutating func appendHeader(_ index: Int, sticky: Value) {
+            sections.append(index)
+            self.sticky.append(index)
+            if sticky == .string("fixed") { fixed.append(index) }
+        }
+
         mutating func replace(_ range: Range<Int>, with middle: StickyRows, newEnd: Int) {
             sticky = LoomRuntime.patched(sticky, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.sticky)
             sections = LoomRuntime.patched(sections, start: range.lowerBound, oldEnd: range.upperBound, newEnd: newEnd, middle.sections)
@@ -6655,9 +6676,7 @@ public final class LoomRuntime {
             for child in node.children {
                 guard let value = stickyValue(child, locals) else { continue }
                 if value.isTruthy {
-                    rows.sticky.append(index)
-                    rows.sections.append(index)
-                    if value == .string("fixed") { rows.fixed.append(index) }
+                    rows.appendHeader(index, sticky: value)
                     return
                 }
                 break
@@ -6671,9 +6690,30 @@ public final class LoomRuntime {
         }
     }
 
+    private func directHeaderField(_ node: Node, _ template: StickyTemplate) -> LoomFieldSite? {
+        guard node.children.count == 1, template.hasSticky != template.hasSection else { return nil }
+        let child = nodes[Int(node.children[0])]
+        switch child.kind {
+        case .conditional, .bind, .group: return nil
+        default: return directRowField(node, child.prop(template.hasSticky ? .sticky : .section))
+        }
+    }
+
     private func stickyRows(_ e: Element, node: Node, items: [Value], range: Range<Int>) -> StickyRows {
         let template = stickyTemplate(e.node, node)
         var rows = StickyRows()
+        if let field = directHeaderField(node, template) {
+            for index in range {
+                let value = rowFieldValue(items[index], field)
+                guard value.isTruthy else { continue }
+                if template.hasSticky {
+                    rows.appendHeader(index, sticky: value)
+                } else {
+                    rows.sections.append(index)
+                }
+            }
+            return rows
+        }
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         for index in range {
