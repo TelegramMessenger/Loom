@@ -117,13 +117,14 @@ public final class LoomLazyTextSearch {
         let end = min(totalRows, processedRows + min(max(1, maximumRows), 64))
         let first = processedRows
         let deadline = CACurrentMediaTime() + 0.008
+        let batch = LoomRuntime.TextProjectionBatch(runtime)
         while processedRows < end {
             if processedRows > first, CACurrentMediaTime() >= deadline { return }
             let index = processedRows
             processedRows += 1
             guard remainingGlyphs > 0, results.count < maximumResults else { omitted = true; status = .incomplete; return }
             let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection)
-            guard let projected = runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: 2048), !environment.unsupported else {
+            guard let projected = runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: 2048, batch: batch), !environment.unsupported else {
                 omitted = true
                 continue
             }
