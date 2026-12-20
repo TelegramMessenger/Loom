@@ -172,6 +172,28 @@ final class MessageFinderTests: XCTestCase {
         }
     }
 
+    func testLocalSearchKeepsTheFirstHitAtTheBestRankAndDropsOneGrapheme() throws {
+        let (view, _) = try makeGame()
+        let rows: [Value] = [
+            ["text": "Status", "author": ["title": "Design"]],
+            ["text": "New design"],
+            ["text": "Design notes"],
+            ["text": "Design brief"],
+            ["text": "Design"],
+            ["text": "Design"],
+            ["text": "cafe\u{301}s"]
+        ]
+        for (count, expected) in [(6, 4), (4, 2), (2, 1), (1, 0), (0, -1)] {
+            view.runtime.set("messages", .list(Array(rows.prefix(count))))
+            try search("design", in: view)
+            XCTAssertEqual(view.runtime.value(of: "wanted"), .int(expected))
+            try search("", in: view)
+        }
+        view.runtime.set("messages", .list(rows))
+        try search("caf\u{1F469}\u{200D}\u{1F4BB}s", in: view)
+        XCTAssertEqual(view.runtime.value(of: "wanted"), .int(6))
+    }
+
     func testWalkPickReturnShowDropAndFetchLatestQuery() throws {
         let (view, physics) = try makeGame()
         XCTAssertEqual(phase(view), "idle")

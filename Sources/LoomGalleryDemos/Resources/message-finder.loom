@@ -38,8 +38,7 @@ func lane(i) = i == 40 ? 445 : 136 + band(i) * 103
 func cardWidth(i) = 31 + min(28, count(messageAt(i).text ?? "") * 0.65)
 func cardCenter(i) = cardX(i) + cardWidth(i) / 2
 func cardColor(i) = ["#b7dbf2", "#ffc2a3", "#fbdda4", "#aeddd1", "#e9ccef"][(i * 7 + pile(i)) % 5]
-func matchScore(m, q) = lower(m.text) == q ? 0 : (startsWith(lower(m.text), q) ? 1 : (contains(lower(m.text), q) ? 2 : (contains(lower(sender(m)), q) ? 3 : 4)))
-func omissions(word) = map(range(count(word)), i => join(map(range(count(word)), j => j == i ? "" : word[j]), ""))
+func omissions(word) = map(range(count(word)), i => substring(word, 0, i) + substring(word, i + 1))
 func nearWord(word, needle, keys) = abs(count(word) - count(needle)) > 1 ? false :
     (contains(keys, word) || first(omissions(word), key => key == needle || contains(keys, key)) != nil)
 func nearMessage(message, needle, keys) = first(split(lower(sender(message) + " " + message.text), " "),
@@ -109,12 +108,11 @@ on select() {
     if remoteResult != nil {
         wanted = first(range(count(messages)), i => messages[i].id == remoteResult.id) ?? 40
     } else if needle != "" {
-        for score in range(4) {
-            if wanted == -1 {
-                let hit = first(range(count(messages)), i => matchScore(messages[i], needle) == score)
-                wanted = hit ?? -1
-            }
-        }
+        var hit = findIndex(messages, m => lower(m.text) == needle)
+        if (hit ?? -1) == -1 { hit = findIndex(messages, m => startsWith(lower(m.text), needle)) }
+        if (hit ?? -1) == -1 { hit = findIndex(messages, m => contains(lower(m.text), needle)) }
+        if (hit ?? -1) == -1 { hit = findIndex(messages, m => contains(lower(sender(m)), needle)) }
+        wanted = hit ?? -1
         if wanted == -1 && count(needle) >= 5 && count(needle) <= 20 && !contains(needle, " ") {
             let keys = omissions(needle)
             for message, i in messages {
