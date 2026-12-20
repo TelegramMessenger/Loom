@@ -2546,10 +2546,14 @@ struct Codegen {
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             guard lhs.code.count == rhs.code.count else { return false }
-            return lhs.code.elementsEqual(rhs.code) { a, b in
-                if case let .push(x) = a, case let .push(y) = b { return sameLiteral(x, y) }
-                return a == b
+            for i in lhs.code.indices {
+                if case let .push(x) = lhs.code[i], case let .push(y) = rhs.code[i] {
+                    if !sameLiteral(x, y) { return false }
+                } else if lhs.code[i] != rhs.code[i] {
+                    return false
+                }
             }
+            return true
         }
 
         private static func sameLiteral(_ a: Value, _ b: Value) -> Bool {
