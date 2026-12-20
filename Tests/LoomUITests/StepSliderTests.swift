@@ -129,6 +129,27 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
     }
 
+    func testOnlyAnEffectiveStepSupersedesAPendingClick() throws {
+        for clicked in [2, 3] {
+            let (view, e, layer) = try makeView()
+            var pending: DispatchWorkItem?
+            layer.schedule = { pending = $1 }
+            let g = try XCTUnwrap(layer.geometry)
+            let point = CGPoint(x: g.center(clicked), y: 47)
+            view.mouseDown(with: mouse(.leftMouseDown, view, e, local: point))
+            view.mouseUp(with: mouse(.leftMouseUp, view, e, local: point))
+            let click = try XCTUnwrap(pending)
+            XCTAssertEqual(view.step(e, up: true), clicked == 2)
+            view.updateNow()
+            XCTAssertEqual(layer.current, 3)
+            XCTAssertEqual(view.runtime.value(of: "v"), .int(clicked == 2 ? 3 : 1))
+            click.perform()
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "v"), .int(3))
+            XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
+        }
+    }
+
     func testAHostValueDuringTheHoldDoesNotPullTheThumbBack() throws {
         let (view, e, layer) = try makeView(value: 0)
         var pending: [(TimeInterval, DispatchWorkItem)] = []

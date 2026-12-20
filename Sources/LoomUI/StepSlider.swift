@@ -526,15 +526,19 @@ final class StepSliderLayer: LoomLayer {
         CATransaction.commit()
     }
 
+    private func cancelPendingSelection() {
+        pendingSelect?.cancel()
+        pendingSelect = nil
+        committed = nil
+    }
+
     @discardableResult
     func press(at p: CGPoint) -> Bool {
         guard let g = geometry, g.count > 0, g.pressArea.contains(p) else { return false }
         let from = renderedPosition
         let previous = g.thumbRect(at: from)
         tracking = true
-        committed = nil
-        pendingSelect?.cancel()
-        pendingSelect = nil
+        cancelPendingSelection()
         lifted = liftsOnPress
         setDragPosition(atX: p.x, g)
         animatePosition(from: from)
@@ -564,8 +568,7 @@ final class StepSliderLayer: LoomLayer {
         current = index
         animatePosition(from: from)
         updateLens(from: previous, animation: .spring(duration: LoomStepSliderMotion.lensDuration))
-        pendingSelect?.cancel()
-        pendingSelect = nil
+        cancelPendingSelection()
         guard hostCurrent != current else { return }
         committed = (current, now() + LoomStepSliderMotion.applyDelay + LoomStepSliderMotion.commitHold)
         let work = DispatchWorkItem { [weak self] in
@@ -594,6 +597,7 @@ final class StepSliderLayer: LoomLayer {
         guard options.count > 0 else { return nil }
         let next = min(options.count - 1, max(0, current + delta))
         guard next != current else { return nil }
+        cancelPendingSelection()
         current = next
         stopPositionAnimation()
         CATransaction.begin()
@@ -611,9 +615,7 @@ final class StepSliderLayer: LoomLayer {
     }
 
     func reset() {
-        pendingSelect?.cancel()
-        pendingSelect = nil
-        committed = nil
+        cancelPendingSelection()
         tracking = false
         lifted = false
         dragPosition = nil

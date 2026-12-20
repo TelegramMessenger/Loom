@@ -94,7 +94,7 @@ When a slider becomes disabled, arrow keys and any drag in progress stop changin
 
 Discrete steps with optional titles; a step is a title or `["title": t, "image": "icon.x", "label": voiceOverValue]`. A change runs `onChange` with the index as `newValue`. Its padding is the inset of the track; with a 12 pt vertical padding it is 70 pt tall with titles (above the line) and 40 pt without. `markers: [small, large]` draws a small and a large "A" at the ends.
 The engine draws it: a click moves the thumb there with a short overshoot (0.35 s) and reports the step 0.42 s later, so the thumb settles before the screen changes; a press lifts a liquid glass lens over the thumb where the host turns `LoomControlLens.enabled` on; a drag follows the pointer and snaps on release.
-The arrow keys step a focused slider, and VoiceOver sees a slider whose increment and decrement report at once.
+The arrow keys step a focused slider, and VoiceOver sees a slider whose increment and decrement report at once. If either changes the step before a pending click or drag is reported, only the new step is reported.
 
 ### Segments
 
