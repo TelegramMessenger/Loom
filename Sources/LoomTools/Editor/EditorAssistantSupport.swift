@@ -279,7 +279,5 @@ extension LoomEditorView {
         diagnostics = problem.map { [LoomCompilation.Failure(message: $0)] } ?? []
         _ = syncDiagnosticMarks(in: text, isError: problem != nil)
         syncChromeBars()
-        onCompilation?(self)
-        notifyEditorObservers(.compiled)
     }
 }

@@ -1189,11 +1189,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             }
         case "test": runTests()
         case "build":
-            if let build = toolbarActions?.build { build() }
-            else {
-                compile(immediately: true)
-                builtInToolbarState.build = lastCompileFailed ? .failed : .passed
+            if let build = toolbarActions?.build {
+                cancelToolbarChecks(except: .test)
+                build()
+            } else {
+                builtInToolbarState.build = .running
                 syncChromeBars()
+                compile(immediately: true, check: .build)
             }
         case "export":
             if let exportAction = toolbarActions?.export { exportAction() }
@@ -1362,15 +1364,15 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     public func runTests() {
         if let customTest = toolbarActions?.test {
+            cancelToolbarChecks(except: .build)
             customTest()
             return
         }
         setBottomPanelVisible(true)
         selectBottomTab("tests")
-        testsRunning = true
         builtInToolbarState.test = .running
-        refreshTestsView()
-        syncChromeBars()
+        builtInToolbarState.testSummary = ""
+        updateTestResults([], summary: "", running: true)
 
         var results: [LoomEditorTestResult] = []
         if let sourceID = config.sourceID {
@@ -1389,22 +1391,39 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             }
         }
         if results.isEmpty {
-            compile(immediately: true)
-            let compiles = !lastCompileFailed && compilation != nil
-            results.append(LoomEditorTestResult(name: "Compiles cleanly", passed: compiles, location: fileDisplayName, error: compiles ? "" : (diagnostics.first?.message ?? "Compile failed")))
-            if let doc = compilation?.document {
-                let contractErr = config.validate?(doc)
-                results.append(LoomEditorTestResult(name: "Passes contract validation", passed: contractErr == nil, location: fileDisplayName, error: contractErr ?? ""))
-                let rendered = preview != nil && (preview?.metrics.elements ?? 0) > 0
-                results.append(LoomEditorTestResult(name: "Renders element tree", passed: rendered, location: fileDisplayName, error: rendered ? "" : "Preview rendered zero elements"))
-            }
+            compile(immediately: true, check: .test)
+        } else {
+            finishTests(results)
         }
+    }
+
+    enum ToolbarCheck { case test, build }
+
+    private func finishCheck(_ check: ToolbarCheck, contractError: String? = nil) {
+        if check == .build {
+            guard builtInToolbarState.build == .running else { return }
+            builtInToolbarState.build = lastCompileFailed ? .failed : .passed
+            syncChromeBars()
+            return
+        }
+        guard builtInToolbarState.test == .running else { return }
+        let compiles = config.compilesSource && !lastCompileFailed && compilation != nil
+        let unavailable = config.compilesSource ? statusLineText : "Preview compilation is disabled for this file"
+        let failure = lastCompileFailed ? diagnostics.first?.message ?? statusLineText : unavailable
+        var results = [LoomEditorTestResult(name: "Compiles cleanly", passed: compiles, location: fileDisplayName, error: compiles ? "" : failure)]
+        if compiles {
+            results.append(LoomEditorTestResult(name: "Passes contract validation", passed: contractError == nil, location: fileDisplayName, error: contractError ?? ""))
+            let rendered = (preview?.metrics.elements ?? 0) > 0
+            results.append(LoomEditorTestResult(name: "Renders element tree", passed: rendered, location: fileDisplayName, error: rendered ? "" : "Preview rendered zero elements"))
+        }
+        finishTests(results)
+    }
+
+    private func finishTests(_ results: [LoomEditorTestResult]) {
         let passed = results.filter(\.passed).count
-        let allPassed = passed == results.count && !results.isEmpty
-        updateTestResults(results, summary: "\(passed)/\(results.count) passed", running: false)
-        builtInToolbarState.test = allPassed ? .passed : .failed
+        builtInToolbarState.test = passed == results.count ? .passed : .failed
         builtInToolbarState.testSummary = "\(passed)/\(results.count)"
-        syncChromeBars()
+        updateTestResults(results, summary: "\(passed)/\(results.count) passed")
     }
 
     public func updateTestResults(_ results: [LoomEditorTestResult], summary: String, running: Bool = false) {
@@ -1852,13 +1871,28 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 #endif
 
-    func compile(immediately: Bool, text initialText: String? = nil) {
+    private func cancelToolbarChecks(except check: ToolbarCheck? = nil) {
+        if check != .test, builtInToolbarState.test == .running {
+            builtInToolbarState.test = .idle
+            updateTestResults([], summary: "")
+        }
+        if check != .build, builtInToolbarState.build == .running {
+            builtInToolbarState.build = .idle
+            syncChromeBars()
+        }
+    }
+
+    func compile(immediately: Bool, text initialText: String? = nil, check: ToolbarCheck? = nil) {
         pendingCompile?.cancel()
         compileRevision += 1
         let revision = compileRevision
+        cancelToolbarChecks(except: check)
         let text = initialText ?? source
         guard config.compilesSource else {
             applyPlainStatus(text)
+            if let check, compileRevision == revision { finishCheck(check) }
+            onCompilation?(self)
+            notifyEditorObservers(.compiled)
             return
         }
         if libraryBrowserVisible { libraryBrowser.update(source: text, data: config.completion, deferred: !immediately) }
@@ -1877,7 +1911,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let finish: (Result<EditorCompilation, Error>) -> Void = { [weak self] result in
             guard let self, self.compileRevision == revision else { return }
             self.pendingCompile = nil
-            self.applyCompilation(result)
+            self.applyCompilation(result, check: check)
         }
         if isolatedCompiler == nil && !backgroundCompilation && immediately {
             finish(compile())
@@ -1903,8 +1937,11 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
     }
 
-    func applyCompilation(_ result: Result<EditorCompilation, Error>) {
+    func applyCompilation(_ result: Result<EditorCompilation, Error>, check: ToolbarCheck? = nil) {
+        let revision = compileRevision
+        var contractError: String?
         defer {
+            if let check, compileRevision == revision { finishCheck(check, contractError: contractError) }
             onCompilation?(self)
             notifyEditorObservers(.compiled)
         }
@@ -1939,8 +1976,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             lastLayerCount = liveLayers
             lastByteSize = ByteCountFormatter.string(fromByteCount: Int64(compiled.bytes.count), countStyle: .memory)
             var line = String(format: "✓ compile %.1f ms · render %.1f ms · %d nodes · %@ · %d layers", compiled.ms, renderMs, doc.nodes.count, lastByteSize, liveLayers)
-            let problem = config.validatesBeforePreview ? nil : config.validate?(doc)
-            if let problem {
+            contractError = config.validatesBeforePreview ? nil : config.validate?(doc)
+            if let problem = contractError {
                 line += " · ⚠︎ \(problem)"
             } else if let w = warnings.first {
                 line += " · ⚠︎ \(w.line):\(w.column) \(w.message)" + (warnings.count > 1 ? " (+\(warnings.count - 1))" : "")
@@ -1954,7 +1991,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             reloadStateIfChanged(force: true)
             stateEmpty.isHidden = !slots.isEmpty
             tree.reload()
-            if let problem {
+            if let problem = contractError {
                 updateDiagnostics([.init(message: problem)] + warnings, isError: false)
             } else {
                 updateDiagnostics(warnings, isError: false)
@@ -2004,6 +2041,12 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func releasePreviewRuntime() {
+        cancelToolbarChecks()
+        disposePreviewRuntime()
+    }
+
+    private func disposePreviewRuntime() {
+        compileRevision += 1
         pendingCompile?.cancel()
         pendingCompile = nil
         pendingLive?.cancel()
@@ -2040,7 +2083,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     deinit {
         for (_, work) in stateEdits.values { work.cancel() }
         NotificationCenter.default.removeObserver(self)
-        releasePreviewRuntime()
+        disposePreviewRuntime()
     }
 
     func setBrowserActive(_ active: Bool, focusCode: Bool = false) {

@@ -48,6 +48,40 @@ final class EditorAssistantSupportTests: XCTestCase {
         XCTAssertEqual(changes.count, count, "an invalidated observation stops reporting")
     }
 
+    func testToolbarChecksUseTheRequestedCompilation() throws {
+        let (editor, window) = makeEditor()
+        defer { window.close() }
+        let toolbar = try XCTUnwrap(editor.subviews.compactMap { ($0 as? LoomChromeHostView)?.loomView }
+            .first { $0.runtime.value(of: "buildState") != nil })
+        editor.config.isolatedCompiler = { try LoomCompiler.compile($0) }
+        for action in ["test", "build"] {
+            for valid in [false, true] {
+                let done = expectation(description: action)
+                editor.onCompilation = { _ in done.fulfill() }
+                editor.setSource(valid ? source : "Txt(\"x\")")
+                XCTAssertTrue(editor.runCommand("action." + action))
+                XCTAssertEqual(toolbar.runtime.value(of: action + "State"), .string("running"))
+                if action == "test" { XCTAssertTrue(editor.testResults.isEmpty) }
+                wait(for: [done], timeout: 5)
+                XCTAssertEqual(toolbar.runtime.value(of: action + "State"), .string(valid ? "passed" : "failed"))
+                if action == "test" { XCTAssertEqual(editor.testResults.map(\.passed), valid ? [true, true, true] : [false]) }
+            }
+        }
+    }
+
+    func testEditingDuringATestDoesNotReportResultsForEitherRevision() {
+        let (editor, window) = makeEditor()
+        defer { window.close() }
+        editor.config.isolatedCompiler = { try LoomCompiler.compile($0) }
+        editor.runTests()
+        let done = expectation(description: "Updated preview")
+        editor.onCompilation = { _ in done.fulfill() }
+        editor.setSource("Text(\"New draft\")")
+        wait(for: [done], timeout: 5)
+        XCTAssertTrue(editor.compiledCurrentSource)
+        XCTAssertTrue(editor.testResults.isEmpty)
+    }
+
     func testDiagnosticsAreStructured() {
         let (editor, window) = makeEditor()
         defer { window.close() }
@@ -94,6 +128,8 @@ final class EditorAssistantSupportTests: XCTestCase {
         XCTAssertEqual(editor.source, "{\"a\": 1}")
         XCTAssertTrue(editor.statusText.hasPrefix("✓"), editor.statusText)
         XCTAssertTrue(editor.preview === preview, "the last preview stays while a plain file is open")
+        editor.runTests()
+        XCTAssertEqual(editor.testResults.map(\.passed), [false])
         editor.replaceSource(in: NSRange(location: 0, length: 1), with: "x")
         XCTAssertTrue(editor.statusText.contains("not JSON"), editor.statusText)
         XCTAssertEqual(attached, 1, "reconfiguring keeps the attached plugin panel")
