@@ -27,6 +27,15 @@ public struct LoomTimeValue: Equatable {
 
     var fields: [Int] { [hours, minutes] + (seconds.map { [$0] } ?? []) }
 
+    func field(at index: Int) -> Int? {
+        switch index {
+        case 0: return hours
+        case 1: return minutes
+        case 2: return seconds
+        default: return nil
+        }
+    }
+
     func setting(_ field: Int, _ v: Int) -> LoomTimeValue {
         var t = self
         switch field {
@@ -231,6 +240,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         }
         let time = LoomTimeValue(e.style.markers)
         if time != self.time || fieldLayers.isEmpty {
+            if let f = focusedField, time.field(at: f) != self.time.field(at: f) { first = true }
             set(time)
         } else if paletteChanged {
             redraw()
@@ -360,10 +370,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     func keyDown(_ event: NSEvent) -> Bool {
         guard isEnabled else { return true }
-        let wasFirst = first
-        first = false
         if let d = TimePickerLayer.digits[event.keyCode] {
-            type(d, first: wasFirst)
+            type(d)
             return true
         }
         switch event.keyCode {
@@ -375,13 +383,14 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         return true
     }
 
-    func type(_ digit: Int, first: Bool) {
-        guard let f = focusedField, f < time.fields.count else { return }
-        let current = time.fields[f]
+    func type(_ digit: Int) {
+        guard let f = focusedField, let current = time.field(at: f) else { return }
         var value = digit
         if !first, current > 0, current < 10 {
             value = min(current * 10 + digit, f == 0 ? 23 : 59)
             move(right: true)
+        } else {
+            first = false
         }
         apply(time.setting(f, value))
     }
@@ -405,8 +414,9 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func adjust(_ index: Int, up: Bool) -> Bool {
-        guard isEnabled, time.fields.indices.contains(index) else { return false }
-        let v = time.fields[index], max = index == 0 ? 23 : 59
+        guard isEnabled, let v = time.field(at: index) else { return false }
+        if index == focusedField { first = true }
+        let max = index == 0 ? 23 : 59
         apply(time.setting(index, up ? (v >= max ? 0 : v + 1) : (v <= 0 ? max : v - 1)))
         return true
     }

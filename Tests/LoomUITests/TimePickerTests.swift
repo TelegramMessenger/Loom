@@ -216,6 +216,59 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
+    func testDigitsAppendOnlyToTheUsersOwnEntry() throws {
+        let (window, view) = try make()
+        defer { window.close() }
+        let p = try picker(view)
+        XCTAssertTrue(view.focusField(id: "t"))
+        digit(2, p)
+        view.updateNow()
+        view.runtime.set("time", time(7, 30))
+        view.updateNow()
+        digit(1, p)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 30))
+        XCTAssertEqual(p.focusedField, 0)
+        view.runtime.set("time", time(1, 45))
+        view.updateNow()
+        digit(6, p)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "seen"), time(16, 45))
+        XCTAssertEqual(p.focusedField, 1)
+    }
+
+    func testRemovingSecondsStartsFreshInMinutes() throws {
+        let (window, view) = try make("[\"hours\": 9, \"minutes\": 5, \"seconds\": 0]")
+        defer { window.close() }
+        let p = try picker(view)
+        p.focus(2)
+        digit(2, p)
+        view.updateNow()
+        view.runtime.set("time", time(9, 5))
+        view.updateNow()
+        digit(3, p)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "seen"), time(9, 3))
+        XCTAssertEqual(p.focusedField, 1)
+    }
+
+    func testOnlyTypedDigitsCanStartAPair() throws {
+        let (window, view) = try make()
+        defer { window.close() }
+        let p = try picker(view)
+        XCTAssertTrue(view.focusField(id: "t"))
+        key(51, p)
+        digit(1, p)
+        view.updateNow()
+        XCTAssertEqual(p.time, LoomTimeValue(hours: 1, minutes: 5))
+        XCTAssertTrue(p.fieldAccessibilityElements[0].accessibilityPerformIncrement())
+        view.updateNow()
+        digit(3, p)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "seen"), time(3, 5))
+        XCTAssertEqual(p.focusedField, 0)
+    }
+
     func testThePickerAlwaysShowsTheScreensTime() throws {
         let (w, view) = try make(keep: false)
         let p = try picker(view)
