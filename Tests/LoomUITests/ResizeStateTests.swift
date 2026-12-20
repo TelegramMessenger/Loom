@@ -59,6 +59,26 @@ final class ResizeStateTests: XCTestCase {
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
     }
 
+    func testGeometryRemovingTheFocusedFieldPublishesTheNewFocus() throws {
+        let view = try makeView("""
+        state bounds = ["width": 0, "height": 0]
+        state text = ""
+        VStack {
+            if bounds.width < 500 { TextField("Compose", text: $text).id("compose") }
+            Text("[" + focusedField + "]").id("size")
+        }.fillWidth().fillHeight().geometry($bounds)
+        """)
+        view.focus(try XCTUnwrap(view.element(id: "compose")))
+        drainMainQueue()
+        XCTAssertEqual(renderedText(view), "[compose]")
+
+        view.setFrameSize(NSSize(width: 600, height: 400))
+        drainMainQueue()
+        XCTAssertNil(view.element(id: "compose"))
+        XCTAssertEqual(renderedText(view), "[]")
+        XCTAssertFalse(view.hasPendingUpdate)
+    }
+
     func testResizeWithoutMetaLeavesStateAloneAndOnlyLaysOutOnce() throws {
         let view = try makeView("""
         state width = 1

@@ -1935,6 +1935,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func updateForReorder(animation: Double, curve: LoomCurve?) { update(force: false, animation: animation, curve: curve) }
 
+    private func flushRuntime() -> UpdateResult {
+        let result = runtime.flush()
+        if !result.removed.isEmpty, let focused, !isAttached(focused) { focus(nil) }
+        return result
+    }
+
     func update(force requestedForce: Bool, animation reorderAnimation: Double? = nil, curve: LoomCurve? = nil, offMainShaping: Bool = false) {
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         let force = requestedForce || frameSizeUpdateRequiresForce || renderer.rescaling
@@ -1987,7 +1993,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let listGeneration = runtime.lazyListGeneration
         let settled = !runtime.root.touched && heldUpdate == nil
-        var result = runtime.flush()
+        var result = flushRuntime()
         if let e = colorPickerTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
             (e.renderObject as? ColorPickerLayer)?.cancelTracking()
         }
@@ -2052,8 +2058,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var passes = 0
             while passes < 2, publishGeometry(guardsOscillation: true) {
                 passes += 1
-                let again = runtime.flush()
-                scheduled = false
+                let again = flushRuntime()
+                scheduled = runtime.hasPendingChanges
                 result.changed += again.changed
                 result.removed += again.removed
                 removed += again.removed
@@ -2185,7 +2191,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func updateContextInk(_ ink: LoomContextInk.DisplayList, force: Bool) {
         let first = !committed
-        let result = runtime.flush()
+        let result = flushRuntime()
         let size = bounds.size
         let relayout = first || size != contextInkSize || result.needsLayout
         if relayout || force {
@@ -5715,7 +5721,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             let t0 = CACurrentMediaTime()
             guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative) else { break }
-            let r = runtime.flush()
+            let r = flushRuntime()
             removed += r.removed
             let t1 = CACurrentMediaTime()
             let anchors = lazyAnchors()
@@ -6318,7 +6324,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let anchors = lazyAnchors()
             let pins = capturePins(limit: 1, only: e)
             for k in missing { runtime.realize(fe, row: k) }
-            removed += runtime.flush().removed
+            removed += flushRuntime().removed
             layoutEngine.layout(runtime.root, in: bounds.size)
             let anchored = keepAnchors(anchors)
             let pinned = applyPins(pins)

@@ -82,6 +82,32 @@ final class KeyRoutingTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(slot(view, "activated"), .list([.string("narrow"), .string("next"), .string("narrow")]))
     }
+
+    func testDismissingTheFocusedButtonReleasesFocus() throws {
+        let view = try make("""
+        state shown = true
+        state log = []
+        VStack {
+            if shown {
+                HStack { Button("Dismiss") { log.append("dismiss"); shown = false } }
+            }
+            Button("Next") { log.append("next") }
+        }
+        on key(name) { log.append(name) }
+        """)
+        view.routesKeys = true
+        XCTAssertTrue(view.automationKey("tab"))
+        XCTAssertTrue(view.automationKey("space"))
+        view.updateNow()
+        XCTAssertNil(view.focused)
+        XCTAssertTrue(view.focusRing.isHidden)
+
+        XCTAssertTrue(view.automationKey("return"))
+        XCTAssertTrue(view.automationKey("tab"))
+        XCTAssertTrue(view.automationKey("space"))
+        view.updateNow()
+        XCTAssertEqual(slot(view, "log"), .list([.string("dismiss"), .string("return"), .string("next")]))
+    }
 }
 
 final class ShortcutKeyRoutingTests: XCTestCase {
