@@ -3,7 +3,7 @@ import LoomCompiler
 import LoomCore
 
 final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    private enum Row {
+    private enum Row: Equatable {
         case header(title: String, count: Int, imported: Bool, libraryName: String?)
         case entry(LoomDocEntry, libraryName: String?, imported: Bool)
     }
@@ -289,7 +289,8 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
         return true
     }
 
-    private func reload() {
+    private func reload(searchChanged: Bool = false) {
+        let canReuseRows = searchChanged && pendingSourceReload == nil && data.moduleResolver == nil
         cancelSourceReload()
         let previousEntry = activeEntry
         let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: filter)
@@ -302,9 +303,11 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
                 total += 1
             }
         }
-        rows = built
-        countLabel.stringValue = "\(total) items"
-        table.reloadData()
+        if !canReuseRows || rows != built {
+            rows = built
+            countLabel.stringValue = "\(total) items"
+            table.reloadData()
+        }
         if let previousEntry, let idx = findRow(named: previousEntry.qualifiedName, kind: previousEntry.kind) {
             table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
         } else if let first = rows.firstIndex(where: { if case .entry = $0 { return true }; return false }) {
@@ -347,7 +350,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     func controlTextDidChange(_ obj: Notification) {
         query = searchField.stringValue
-        reload()
+        reload(searchChanged: true)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
