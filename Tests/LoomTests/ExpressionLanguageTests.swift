@@ -37,6 +37,41 @@ final class ExpressionLanguageTests: XCTestCase {
         }
     }
 
+    func testArgumentListsPreserveLabelsAndTrailingCommas() throws {
+        var lexer = Lexer("Panel(1, next: { },).size(width: 2, height: 3,).show().hide")
+        var parser = Parser(try lexer.tokens())
+        guard case let .call(_, args, _, _, modifiers, _) = try parser.view() else { return XCTFail() }
+        XCTAssertEqual(args.map(\.label), [nil, "next"])
+        guard case .action = args.last?.value else { return XCTFail() }
+        XCTAssertEqual(modifiers.map { $0.args.map(\.label) }, [["width", "height"], [], []])
+        XCTAssertEqual(parser.tok.kind, .eof)
+    }
+
+    func testCallsOutsideColorExpressionsKeepSourceOrder() throws {
+        for prefix in ["color", "await color", "await palette.color"] {
+            var lexer = Lexer("\(prefix)(dark: 1, light: 2,)")
+            var parser = Parser(try lexer.tokens())
+            let args: [ExprAST]
+            switch try parser.statement() {
+            case let .callAction(_, values, _), let .awaitStmt(_, values, _, _): args = values
+            default: return XCTFail(prefix)
+            }
+            XCTAssertEqual(args.count, 2, prefix)
+            guard case .literal(.int(1)) = args.first, case .literal(.int(2)) = args.last else { return XCTFail(prefix) }
+            XCTAssertEqual(parser.tok.kind, .eof, prefix)
+        }
+    }
+
+    func testArgumentListsRejectMissingSeparators() throws {
+        for source in ["Panel(1 2)", "Panel().size(1 2)", "Panel(f(1 2))"] {
+            var lexer = Lexer(source)
+            var parser = Parser(try lexer.tokens())
+            XCTAssertThrowsError(try parser.view(), source) { error in
+                XCTAssertEqual((error as? CompileError)?.message, "expected ',' or ')'", source)
+            }
+        }
+    }
+
     func testComponentLookupCapturesCallerLocalsButNotCallerParameters() throws {
         let source = """
         state title = "state"

@@ -397,14 +397,7 @@ struct Parser {
             name += "." + (try ident())
         }
         try expect("(")
-        var args: [ExprAST] = []
-        while !isSymbol(")") {
-            if case .ident = tok.kind, isSymbol(":", at: 1) { next(); next() }
-            args.append(try expr())
-            if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-        }
-        next()
-        return (name, args)
+        return (name, try callArguments())
     }
 
     mutating func viewBlock() throws -> [ViewAST] {
@@ -498,8 +491,7 @@ struct Parser {
             next()
             name += "." + (try ident())
         }
-        var args: [Arg] = []
-        if isSymbol("(") { args = try argList() }
+        let args = try argList()
         var children: [ViewAST]? = nil
         var trailing: [StmtAST]? = nil
         if isSymbol("{") {
@@ -520,8 +512,7 @@ struct Parser {
             next()
             let ml = loc
             let mname = try ident()
-            var margs: [Arg] = []
-            if isSymbol("(") { margs = try argList() }
+            var margs = try argList()
             if mname == "mask" && margs.isEmpty && isSymbol("{") {
                 modifiers.append(Modifier(name: mname, args: [], loc: ml, views: try viewBlock()))
                 continue
@@ -532,24 +523,19 @@ struct Parser {
         return modifiers
     }
 
-    mutating func argList() throws -> [Arg] {
-        try expect("(")
-        var args: [Arg] = []
-        while !isSymbol(")") {
-            var label: String? = nil
-            if case let .ident(s) = tok.kind, isSymbol(":", at: 1) {
-                label = s
-                next(); next()
-            }
-            if isSymbol("{") {
-                args.append(Arg(label: label, value: .action(try actionBlock())))
-            } else {
-                args.append(Arg(label: label, value: .expr(try expr())))
-            }
-            if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-        }
-        next()
+    private mutating func argList() throws -> [Arg] {
+        guard consume("("), !consume(")") else { return [] }
+        let first = try argument()
+        guard try moreArguments() else { return [first] }
+        var args = [first, try argument()]
+        while try moreArguments() { args.append(try argument()) }
         return args
+    }
+
+    private mutating func argument() throws -> Arg {
+        let label = consumeArgumentLabel()
+        let value: ArgValue = isSymbol("{") ? .action(try actionBlock()) : .expr(try expr())
+        return Arg(label: label, value: value)
     }
 
     mutating func actionBlock() throws -> [StmtAST] {
@@ -578,14 +564,7 @@ struct Parser {
         if case let .ident(name) = tok.kind, isSymbol("(", at: 1) {
             next()
             try expect("(")
-            var args: [ExprAST] = []
-            while !isSymbol(")") {
-                if case .ident = tok.kind, isSymbol(":", at: 1) { next(); next() }
-                args.append(try expr())
-                if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-            }
-            next()
-            return (name, args, timeout)
+            return (name, try callArguments(), timeout)
         }
         throw error("expected a function call after await")
     }
@@ -680,17 +659,7 @@ struct Parser {
             return .ifElse(c, t, o)
         }
         let name = try ident()
-        if isSymbol("(") {
-            next()
-            var args: [ExprAST] = []
-            while !isSymbol(")") {
-                if case .ident = tok.kind, isSymbol(":", at: 1) { next(); next() }
-                args.append(try expr())
-                if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-            }
-            next()
-            return .callAction(name: name, args: args, loc: l)
-        }
+        if consume("(") { return .callAction(name: name, args: try callArguments(), loc: l) }
         var index: ExprAST? = nil
         var field: String? = nil
         var fieldLocation = l
@@ -1037,19 +1006,22 @@ struct Parser {
         default: break
         }
         guard consume("(") else { return .ident(name, l) }
-        return try callExpression(name, l)
+        let isColor = name == "color" || name == "colour"
+        return .call(name, try callArguments(colorAt: isColor ? l : nil), l)
     }
 
-    private mutating func callExpression(_ name: String, _ l: Location) throws -> ExprAST {
-        var args: [ExprAST] = []
-        var labels: [String?] = []
-        while !consume(")") {
-            labels.append(consumeArgumentLabel())
+    private mutating func callArguments(colorAt location: Location? = nil) throws -> [ExprAST] {
+        guard !consume(")") else { return [] }
+        let firstLabel = consumeArgumentLabel()
+        var args = [try expr()]
+        var labels: [String?] = location == nil ? [] : [firstLabel]
+        while try moreArguments() {
+            let label = consumeArgumentLabel()
+            if location != nil { labels.append(label) }
             args.append(try expr())
-            try consumeArgumentSeparator()
         }
-        if name == "color" || name == "colour" { args = try Parser.colorArguments(args, labels, l) }
-        return .call(name, args, l)
+        if let location { return try Parser.colorArguments(args, labels, location) }
+        return args
     }
 
     private mutating func consumeArgumentLabel() -> String? {
@@ -1058,9 +1030,10 @@ struct Parser {
         return label
     }
 
-    private mutating func consumeArgumentSeparator() throws {
-        if consume(",") { return }
-        if !isSymbol(")") { throw error("expected ',' or ')'") }
+    private mutating func moreArguments() throws -> Bool {
+        if consume(")") { return false }
+        guard consume(",") else { throw error("expected ',' or ')'") }
+        return !consume(")")
     }
 
     private mutating func enumCaseExpression(_ l: Location) throws -> ExprAST {
