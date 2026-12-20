@@ -4533,12 +4533,15 @@ public final class LoomRuntime {
     }
 
     public func rowTextSources(_ fe: Element, range: Range<Int>) -> (slots: [Value], rows: [[Value]])? {
-        guard fe.isLazy else { return nil }
+        guard let lazyRows = fe.lazyRows else { return nil }
         let node = nodes[Int(fe.node)]
-        let items = forEachItems(fe, node: node)
+        let source = structuralValue(fe, node, .items)
+        let count = itemCount(of: source)
+        let order = displayOrder(fe, count: count)
         var rows: [[Value]] = []
-        for i in range where i >= 0 && i < items.count && fe.lazyRows?[i] == nil {
-            rows.append(rowLocals(fe, node: node, item: items[i], index: i))
+        for i in range.clamped(to: 0..<min(count, lazyRows.count)) where lazyRows[i] == nil {
+            guard let value = item(of: source, at: order?[i] ?? i) else { continue }
+            rows.append(rowLocals(fe, node: node, item: value, index: i))
         }
         return (slots, rows)
     }
@@ -4634,14 +4637,18 @@ public final class LoomRuntime {
         return []
     }
 
+    private func displayOrder(_ e: Element, count: Int) -> [Int]? {
+        guard let order = e.displayOrder else { return nil }
+        guard order.count == count else {
+            e.displayOrder = nil
+            return nil
+        }
+        return order
+    }
+
     private func forEachItems(_ e: Element, node: Node) -> [Value] {
         let items = rawItems(e, node: node)
-        guard let order = e.displayOrder else { return items }
-        guard order.count == items.count else {
-            e.displayOrder = nil
-            return items
-        }
-        return order.map { items[$0] }
+        return displayOrder(e, count: items.count)?.map { items[$0] } ?? items
     }
 
     public func itemCount(_ e: Element) -> Int {

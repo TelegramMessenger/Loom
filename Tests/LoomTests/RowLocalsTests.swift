@@ -145,6 +145,41 @@ final class RowLocalsTests: XCTestCase {
         XCTAssertEqual(last.children.first?.frame.minY, expected)
     }
 
+    func testRowTextSourcesUseDisplayPositionsAndSkipRealizedRows() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        ScrollView { List { for item, i in items key item { Text(str(item)) } } }
+        """)
+        for items in [Value.int(5), .list((0..<5).map(Value.int))] {
+            let rt = LoomRuntime(document: doc, initialState: ["items": items])
+            let list = try XCTUnwrap(rt.lazyForEaches.first)
+            XCTAssertTrue(rt.moveRow(list, from: 1, to: 3))
+            _ = try XCTUnwrap(rt.realize(list, row: 2))
+            let source = try XCTUnwrap(rt.rowTextSources(list, range: 1..<4))
+            XCTAssertEqual(source.rows, [[.int(2), .int(1)], [.int(1), .int(3)]])
+            XCTAssertEqual(source.slots, rt.slots)
+            XCTAssertEqual(rt.rowTextSources(list, range: 4..<9)?.rows, [[.int(4), .int(4)]])
+            list.displayOrder = [1, 0]
+            XCTAssertEqual(rt.rowTextSources(list, range: -2..<2)?.rows, [[.int(0), .int(0)], [.int(1), .int(1)]])
+            XCTAssertNil(list.displayOrder)
+        }
+    }
+
+    func testRowTextSourcesStayWithinBothListSizesDuringAnInsert() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = [10, 20, 30]
+        ScrollView { List { for item in items key item { Text(str(item)) } } }
+        """)
+        let rt = LoomRuntime(document: doc)
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        XCTAssertTrue(rt.applyListOps("items", [.insert(at: 1, record: .int(15))]))
+        XCTAssertEqual(rt.itemCount(list), 4)
+        XCTAssertEqual(list.rowCount, 3)
+        XCTAssertEqual(rt.rowTextSources(list, range: 2..<4)?.rows, [[.int(20), .int(2)]])
+        _ = rt.flush()
+        XCTAssertEqual(rt.rowTextSources(list, range: 2..<4)?.rows, [[.int(20), .int(2)], [.int(30), .int(3)]])
+    }
+
     func testLazyMoveStopsAfterTheLastReusableRowIncludingDuplicateKeys() throws {
         let doc = try LoomCompiler.compile("""
         state items = []
