@@ -454,7 +454,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         case "deleteWordForward:":
             deleteForward { index in index >= self.textStorage.length ? nil : self.textStorage.nextWord(from: index, forward: true) }
         case "deleteToBeginningOfLine:":
-            deleteBackward { index in self.lineRange(at: index).location }
+            deleteBackward { index in self.lineRange(at: index, upstream: self.isUpstream(at: index)).location }
         case "deleteToEndOfLine:":
             deleteForward { index in self.lineEnd(at: index) }
         case "deleteToBeginningOfParagraph:":

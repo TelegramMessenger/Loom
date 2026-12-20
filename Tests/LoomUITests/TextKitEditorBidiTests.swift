@@ -62,6 +62,27 @@ final class TextKitEditorBidiTests: XCTestCase {
         XCTAssertTrue(visited.contains(11))
     }
 
+    func testDeleteToBeginningOfLineUsesTheVisibleSideOfASoftWrap() throws {
+        let (editor, view, _) = makeEditor(width: 90)
+        let text = "aaaa bbbb cccc"
+        set(text, in: editor)
+        editor.select(NSRange(location: 0, length: 0))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        let end = view.selectedRange()
+        XCTAssertTrue(editor.caretIsUpstream)
+        view.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        XCTAssertEqual(editor.string, (text as NSString).substring(from: end.location))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+        view.undo(nil)
+        XCTAssertEqual(editor.string, text)
+        XCTAssertEqual(view.selectedRange(), end)
+        editor.select(end)
+        XCTAssertFalse(editor.caretIsUpstream)
+        view.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        XCTAssertEqual(editor.string, text)
+        XCTAssertEqual(view.selectedRange(), end)
+    }
+
     func testCaretAtTheEndOfASoftWrappedLineStaysOnThatLine() throws {
         let (editor, view, window) = makeEditor(width: 90)
         set("aaaa bbbb cccc", in: editor)
