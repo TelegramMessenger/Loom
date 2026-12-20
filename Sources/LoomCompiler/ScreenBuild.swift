@@ -143,6 +143,14 @@ public enum LoomScreenBuild {
         let module: Bool
     }
 
+    static func cacheInputs(_ inputs: [Input]) -> [Input] {
+        guard inputs.count > 2 else { return inputs }
+        var byPath: [Data: Input] = [:]
+        return inputs.filter { input in
+            byPath.updateValue(input, forKey: Data(input.path.utf8)) != input
+        }
+    }
+
     private struct InputValidator {
         private var verifiedBytes: [String: Data] = [:]
         let prelude: [String: Input]
@@ -260,7 +268,7 @@ public enum LoomScreenBuild {
                     try? manager.removeItem(at: binaryURL)
                 }
                 let used = preludeInputs.isEmpty ? [] : [""] + compiled.preludeFamilies
-                let recorded = compiled.inputs + used.compactMap { preludeInputs[preludeInputPrefix + $0] }
+                let recorded = cacheInputs(compiled.inputs) + used.compactMap { preludeInputs[preludeInputPrefix + $0] }
                 try JSONEncoder().encode(Record(inputs: recorded, module: compiled.binary == nil)).write(to: recordURL)
             } catch {
                 try? manager.removeItem(at: recordURL)

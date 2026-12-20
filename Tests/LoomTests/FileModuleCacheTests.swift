@@ -43,6 +43,64 @@ final class FileModuleCacheTests: XCTestCase {
         XCTAssertEqual(diagnostics, [])
     }
 
+    func testCacheInputsKeepDistinctBytesAndConflictingReads() {
+        let root = LoomScreenBuild.Input(path: "main.loom", text: "Spacer()")
+        let first = LoomScreenBuild.Input(path: "Café.svg", text: "one")
+        let changed = LoomScreenBuild.Input(path: first.path, text: "two")
+        let other = LoomScreenBuild.Input(path: "Cafe\u{301}.svg", text: "one")
+        let recorded = LoomScreenBuild.cacheInputs([root, first, first, other, changed, changed])
+        XCTAssertEqual(recorded, [root, first, other, changed])
+        XCTAssertEqual(recorded.map { Array($0.path.utf8) }, [root, first, other, changed].map { Array($0.path.utf8) })
+    }
+
+    func testFolderBuildRecordsSharedLeafOncePerScreen() throws {
+        struct Record: Decodable { let inputs: [LoomScreenBuild.Input] }
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let source = root.appendingPathComponent("Loom")
+        let parts = source.appendingPathComponent("Parts")
+        let output = root.appendingPathComponent("Output")
+        let cache = root.appendingPathComponent("Cache")
+        try manager.createDirectory(at: parts, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let leaf = parts.appendingPathComponent("leaf.loom")
+        let left = parts.appendingPathComponent("left.loom")
+        let right = parts.appendingPathComponent("right.loom")
+        for branch in [left, right] {
+            try #"import shared from "./leaf.loom"; func label() = shared.caption()"#.write(to: branch, atomically: true, encoding: .utf8)
+        }
+        let screen = #"""
+        import left from "./Parts/left.loom"
+        import right from "./Parts/right.loom"
+        Text(left.label() + right.label())
+        """#
+        let names = ["a", "b"]
+        for name in names {
+            try screen.write(to: source.appendingPathComponent(name + ".loom"), atomically: true, encoding: .utf8)
+        }
+        let prelude = try LoomCompiler.PreparedPrelude("")
+        func build() -> [String] {
+            let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: { prelude }, libraries: { .standard }, log: { XCTFail($0) })
+            XCTAssertTrue(result.ok)
+            return result.compiled
+        }
+        for caption in ["One", "Two"] {
+            try "func caption() = \"\(caption)\"".write(to: leaf, atomically: true, encoding: .utf8)
+            XCTAssertEqual(build(), ["a.loom", "b.loom"])
+            XCTAssertEqual(build(), [])
+            for name in names {
+                let file = source.appendingPathComponent(name + ".loom")
+                let inputs = try LoomScreenBuild.compile(file: file, prelude: prelude, libraries: .standard).inputs
+                XCTAssertEqual(inputs.map(\.path), [file, left, leaf, right, leaf].map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+                let data = try Data(contentsOf: cache.appendingPathComponent(name + ".inputs"))
+                let record = try JSONDecoder().decode(Record.self, from: data)
+                XCTAssertEqual(record.inputs, Array(inputs.dropLast()))
+                let binary = try Data(contentsOf: output.appendingPathComponent(name + ".loomb"))
+                XCTAssertEqual(LoomRuntime(document: try Document(data: binary)).root.style.text, caption + caption)
+            }
+        }
+    }
+
     func testFolderBuildRestoresMissingCacheFilesWithEscapedNames() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
