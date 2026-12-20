@@ -416,9 +416,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let selected = selectedIndex.map { tokens[$0] }
         let set = Set(ids)
         guard tokens.contains(where: { set.contains($0.id) }) else { return }
+        let mayShareTitles = titleCache.count < tokens.count
         tokens.removeAll { set.contains($0.id) }
+        let retainedTitles = mayShareTitles ? Set(tokens.lazy.map(\.title)) : []
         tokenLayers.removeAll { layer in
             guard set.contains(layer.token.id) else { return false }
+            if !retainedTitles.contains(layer.token.title) { titleCache[layer.token.title] = nil }
             fadeOut(layer, animated: animated)
             return true
         }

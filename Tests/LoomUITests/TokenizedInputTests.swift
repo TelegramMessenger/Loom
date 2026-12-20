@@ -26,6 +26,30 @@ final class TokenizedInputTests: XCTestCase {
         (v.container.sublayers ?? []).compactMap { $0 as? LoomTokenizedView.TokenLayer }.filter { $0.opacity > 0 }
     }
 
+    func testRemovingTheLastTokenWithATitleEvictsItsImage() throws {
+        let (window, field) = make()
+        defer { window.close() }
+        field.addTokens(tokens(["Keep", "Group"]), animated: false)
+        let original = try XCTUnwrap(visible(field).first { $0.token.id == 2 }?.title.contents as AnyObject?)
+        field.removeTokens([2], animated: false)
+        field.addTokens(tokens(["Group"], from: 3), animated: false)
+        let replacement = try XCTUnwrap(visible(field).first { $0.token.id == 3 }?.title.contents as AnyObject?)
+        XCTAssertFalse(replacement === original)
+    }
+
+    func testRemovingOneOfTwoMatchingTitlesKeepsTheSharedImageReusable() throws {
+        let (window, field) = make()
+        defer { window.close() }
+        field.addTokens(tokens(["Group", "Group"]), animated: false)
+        let image = try XCTUnwrap(visible(field).first?.title.contents as AnyObject?)
+        field.removeTokens([1], animated: false)
+        field.addTokens(tokens(["Group"], from: 3), animated: false)
+        XCTAssertEqual(visible(field).count, 2)
+        for layer in visible(field) {
+            XCTAssertTrue(layer.title.contents as AnyObject? === image)
+        }
+    }
+
     func testEmptyFieldShowsThePlaceholderAndKeepsTheMinimumHeight() {
         let (_, v) = make()
         XCTAssertEqual(v.frame.height, 30)
