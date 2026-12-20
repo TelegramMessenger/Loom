@@ -604,6 +604,11 @@ public enum LoomTextMeasure {
         return out
     }
 
+    private static let clusterShape = LoomShape.builder([
+        "baseline", "caret", "caretEnd", "font", "glyphIndex", "glyphs", "index", "length", "line",
+        "lineAscent", "lineDescent", "size", "text", "top", "truncation", "width", "x",
+    ])
+
     public static func clusterValues(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, fonts: LoomTextFontProvider? = nil) -> Value {
         let list: [Cluster]
         if case let .list(spans) = source {
@@ -615,13 +620,12 @@ public enum LoomTextMeasure {
         }
         guard list.count <= 4096 else { return .null }
         return .list(list.map { c in
-            .record([
-                "text": .string(c.text), "index": .int(c.location), "length": .int(c.length), "line": .int(c.line),
-                "x": .double(Double(c.x)), "caret": .double(Double(c.caret)), "caretEnd": .double(Double(c.caretEnd)), "width": .double(Double(c.advance)), "top": .double(Double(c.top)), "baseline": .double(Double(c.baseline)),
-                "truncation": .bool(c.token), "font": .string(c.fontName), "size": .double(Double(c.fontSize)),
-                "glyphs": .int(c.glyphs), "glyphIndex": .int(c.glyphIndex),
-                "lineAscent": .double(Double(c.lineAscent)), "lineDescent": .double(Double(c.lineDescent)),
-            ])
+            clusterShape.make(
+                .double(Double(c.baseline)), .double(Double(c.caret)), .double(Double(c.caretEnd)), .string(c.fontName),
+                .int(c.glyphIndex), .int(c.glyphs), .int(c.location), .int(c.length), .int(c.line),
+                .double(Double(c.lineAscent)), .double(Double(c.lineDescent)), .double(Double(c.fontSize)),
+                .string(c.text), .double(Double(c.top)), .bool(c.token), .double(Double(c.advance)), .double(Double(c.x))
+            )
         })
     }
 

@@ -140,6 +140,23 @@ final class TextMeasureTests: XCTestCase {
         XCTAssertEqual(first["caretEnd"]?.asDouble ?? 0, Double(cut[0].caretEnd), accuracy: 0.0001)
     }
 
+    func testClusterRecordsMatchShapedClusters() {
+        for text in Self.samples {
+            let clusters = LoomTextMeasure.clusters(text, font: LoomTextMeasure.font(.int(15)), maxWidth: 90, lineLimit: 2)
+            let values = LoomTextMeasure.clusterValues(.string(text), font: .int(15), maxWidth: .int(90), lineLimit: .int(2))
+            XCTAssertEqual(values, .list(clusters.map { c in
+                .record([
+                    "text": .string(c.text), "index": .int(c.location), "length": .int(c.length), "line": .int(c.line),
+                    "x": .double(Double(c.x)), "width": .double(Double(c.advance)), "top": .double(Double(c.top)),
+                    "caret": .double(Double(c.caret)), "caretEnd": .double(Double(c.caretEnd)), "baseline": .double(Double(c.baseline)),
+                    "font": .string(c.fontName), "size": .double(Double(c.fontSize)), "truncation": .bool(c.token),
+                    "glyphs": .int(c.glyphs), "glyphIndex": .int(c.glyphIndex),
+                    "lineAscent": .double(Double(c.lineAscent)), "lineDescent": .double(Double(c.lineDescent)),
+                ])
+            }))
+        }
+    }
+
     func testFontRecordNameSelectsANamedFont() {
         let menlo = LoomTextMeasure.font(.record(["size": .double(11.5), "name": .string("Menlo-Regular")]))
         XCTAssertEqual(menlo.fontName, "Menlo-Regular")
