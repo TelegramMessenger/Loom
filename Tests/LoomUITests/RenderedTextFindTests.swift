@@ -221,12 +221,21 @@ final class RenderedTextFindTests: XCTestCase {
         let ranges = [NSRange(location: 3, length: 3), NSRange(location: 3, length: 3),
                       NSRange(location: 5, length: 2), NSRange(location: 7, length: 1),
                       NSRange(location: 4, length: 1), NSRange(location: 4, length: 5)]
-        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [0, 2, 1, 3], [0, 4, 2, 3], [0, 2, 5]] {
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [0, 2, 1, 3], [0, 4, 2, 3], [0, 2, 5], [0, 3, 2], [3, 0], [1], []] {
             let glyphs = order.enumerated().map { index, id in
                 LoomFindGlyph(range: ranges[id], rect: CGRect(x: index, y: 0, width: id == 1 ? 0 : 1, height: 1), line: 0)
             }
             var group = LoomFindGlyphGroup()
             for glyph in glyphs { group.append(glyph) }
+            var covered = IndexSet()
+            for glyph in glyphs { covered.insert(integersIn: glyph.range.location..<NSMaxRange(glyph.range)) }
+            var segments: [NSRange] = []
+            group.forEachSegment { range, segment in
+                segments.append(range)
+                let expected = glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }
+                XCTAssertEqual(segment.visibleGlyphs(in: range).map(\.rect), expected.map(\.rect))
+            }
+            XCTAssertEqual(segments, covered.rangeView.map { NSRange(location: $0.lowerBound, length: $0.count) })
             for start in 0...9 {
                 for length in 0...4 {
                     let range = NSRange(location: start, length: length)
@@ -778,5 +787,12 @@ final class RenderedTextFindTests: XCTestCase {
         let snapshot = view.renderedTextSnapshot(maximumGlyphs: 2)
         XCTAssertTrue(snapshot.omissions.contains(.limitExceeded))
         XCTAssertTrue(snapshot.segments.isEmpty)
+
+        let styled = try text("""
+        Text(spans: [["text": "ab"], ["text": "cd", "color": "#ff0000"]]).selectable()
+        """)
+        let partial = styled.renderedTextSnapshot(maximumGlyphs: 2)
+        XCTAssertTrue(partial.omissions.contains(.limitExceeded))
+        XCTAssertEqual(partial.segments.map(\.text), ["ab"])
     }
 }

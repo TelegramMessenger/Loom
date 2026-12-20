@@ -70,6 +70,39 @@ struct LoomFindGlyphGroup {
         glyphs.append(glyph)
     }
 
+    func forEachSegment(_ visit: (NSRange, LoomFindGlyphGroup) -> Void) {
+        guard let first = glyphs.first else { return }
+        var available = IndexSet()
+        var span = first.range
+        for glyph in glyphs.dropFirst() {
+            if glyph.range.location > NSMaxRange(span) || NSMaxRange(glyph.range) < span.location {
+                available.insert(integersIn: span.location..<NSMaxRange(span))
+                span = glyph.range
+            } else {
+                span = NSUnionRange(span, glyph.range)
+            }
+        }
+        if available.isEmpty {
+            visit(span, self)
+            return
+        }
+        available.insert(integersIn: span.location..<NSMaxRange(span))
+        let ranges = Array(available.rangeView)
+        var grouped = Array(repeating: LoomFindGlyphGroup(), count: ranges.count)
+        for glyph in glyphs {
+            var lower = 0, upper = ranges.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if ranges[middle].upperBound <= glyph.range.location { lower = middle + 1 } else { upper = middle }
+            }
+            if grouped.indices.contains(lower) { grouped[lower].append(glyph) }
+        }
+        for (index, range) in ranges.enumerated() {
+            let sourceRange = NSRange(location: range.lowerBound, length: range.count)
+            visit(sourceRange, grouped[index])
+        }
+    }
+
     func visibleGlyphs(in range: NSRange) -> [LoomFindGlyph] {
         guard range.length > 0 else { return [] }
         guard inSourceOrder else {
@@ -105,27 +138,28 @@ extension TextBox {
         return result
     }
 
-    func findGlyphs(revealed: Bool, color: CGColor, budget: inout Int) -> [LoomFindGlyph] {
+    func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
         var truncatedClusterEnds: [Int: Int] = [:]
         if let source = truncationSource {
             let count = CTLineGetGlyphCount(source)
-            guard count <= budget else { budget = -1; return [] }
+            guard count <= budget else { budget = -1; return }
             budget -= count
             truncatedClusterEnds = Self.clusterEnds(in: source)
         }
+        let length = string.length
         var excluded = IndexSet()
         for range in emojis.map(\.range) + images.map(\.range) + (revealed ? [] : spoilers) {
-            let clipped = NSIntersectionRange(range, NSRange(location: 0, length: string.length))
+            let clipped = NSIntersectionRange(range, NSRange(location: 0, length: length))
             if clipped.length > 0 { excluded.insert(integersIn: clipped.location..<NSMaxRange(clipped)) }
         }
-        var result: [LoomFindGlyph] = []
+        let hasExclusions = !excluded.isEmpty
         for (lineIndex, line) in lines.enumerated() {
             guard origins.indices.contains(lineIndex) else { continue }
             let origin = origins[lineIndex]
             for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
                 let count = CTRunGetGlyphCount(run)
                 guard count > 0 else { continue }
-                guard count <= budget else { budget = -1; return result }
+                guard count <= budget else { budget = -1; return }
                 budget -= count
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 guard attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] == nil, (runInk(attributes) ?? color).alpha > 0 else { continue }
@@ -149,8 +183,8 @@ extension TextBox {
                 for i in indices.indices {
                     let start = indices[i]
                     let localEnd = ordered ? (i + 1 < count ? indices[i + 1] : runEnd) : ends[start]
-                    guard let end = truncatedClusterEnds[start] ?? localEnd, start >= 0, end > start, end <= string.length,
-                          !excluded.intersects(integersIn: start..<end) else { continue }
+                    guard let end = truncatedClusterEnds[start] ?? localEnd, start >= 0, end > start, end <= length,
+                          !hasExclusions || !excluded.intersects(integersIn: start..<end) else { continue }
                     let range = NSRange(location: start, length: end - start)
                     let isReplacement = range.length == 1
                         ? string.character(at: start) == 0xfffc
@@ -159,11 +193,10 @@ extension TextBox {
                     let x = positions[i].x, advance = advances[i].width
                     let rect = CGRect(x: origin.x + min(x, x + advance), y: origin.y - positions[i].y - ascent, width: abs(advance), height: ascent + descent)
                     guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite, rect.height > 0 else { continue }
-                    result.append(LoomFindGlyph(range: range, rect: rect, line: lineIndex))
+                    visit(LoomFindGlyph(range: range, rect: rect, line: lineIndex))
                 }
             }
         }
-        return result
     }
 }
 
@@ -237,34 +270,24 @@ extension LoomView {
                         let bounds = textLayer?.bounds ?? CGRect(origin: .zero, size: element.frame.size)
                         let origin = TextLayer.origin(box, bounds: bounds, inset: element.style.padding, align: element.style.textAlign)
                         let translation = textLayer == nil ? offset : .zero
-                        let glyphs = box.findGlyphs(revealed: revealed, color: textLayer?.color ?? theme.color(element.effectiveForeground, default: "text"), budget: &budget).compactMap { glyph -> LoomFindGlyph? in
+                        var group = LoomFindGlyphGroup()
+                        box.forEachFindGlyph(revealed: revealed, color: textLayer?.color ?? theme.color(element.effectiveForeground, default: "text"), budget: &budget) { glyph in
                             let rect = glyph.rect.offsetBy(dx: origin.x + translation.x, dy: origin.y + translation.y)
-                            let clipped = rect.intersection(clip)
+                            let visible: CGRect
                             if rect.width == 0 {
-                                guard clip.contains(CGPoint(x: rect.minX, y: rect.midY)) else { return nil }
-                                return LoomFindGlyph(range: glyph.range, rect: rect, line: glyph.line)
+                                guard clip.contains(CGPoint(x: rect.minX, y: rect.midY)) else { return }
+                                visible = rect
+                            } else {
+                                visible = rect.intersection(clip)
+                                guard !visible.isEmpty, !visible.isNull else { return }
                             }
-                            guard !clipped.isEmpty, !clipped.isNull else { return nil }
-                            return LoomFindGlyph(range: glyph.range, rect: clipped, line: glyph.line)
+                            group.append(LoomFindGlyph(range: glyph.range, rect: visible, line: glyph.line))
                         }
-                        var available = IndexSet()
-                        for glyph in glyphs { available.insert(integersIn: glyph.range.location..<NSMaxRange(glyph.range)) }
-                        let ranges = Array(available.rangeView)
-                        var grouped = Array(repeating: LoomFindGlyphGroup(), count: ranges.count)
-                        for glyph in glyphs {
-                            var lower = 0, upper = ranges.count
-                            while lower < upper {
-                                let middle = (lower + upper) / 2
-                                if ranges[middle].upperBound <= glyph.range.location { lower = middle + 1 } else { upper = middle }
-                            }
-                            if grouped.indices.contains(lower) { grouped[lower].append(glyph) }
-                        }
-                        for (index, range) in ranges.enumerated() {
-                            let sourceRange = NSRange(location: range.lowerBound, length: range.count)
+                        group.forEachSegment { sourceRange, glyphs in
                             let id = LoomRenderedTextID(generation: state.generation, index: state.entries.count)
                             segments.append(LoomRenderedTextSegment(id: id, text: box.string.substring(with: sourceRange), sourceRange: sourceRange))
                             state.entries.append(LoomRenderedTextState.Entry(element: element, layer: layer, box: box, sourceRange: sourceRange,
-                                glyphs: grouped[index], flatGeneration: textLayer == nil ? flat?.generation : nil, revealed: revealed))
+                                glyphs: glyphs, flatGeneration: textLayer == nil ? flat?.generation : nil, revealed: revealed))
                         }
                     } else {
                         omissions.insert(.unsupportedContent)
