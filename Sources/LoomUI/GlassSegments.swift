@@ -939,7 +939,8 @@ final class SegmentsLayer: LoomLayer {
         } else if overlapping, let nearest = LoomSegmentsGeometry.nearestSlot(to: p.x, frames: slots) {
             pressedIndex = nearest
         } else {
-            pressedIndex = slots.firstIndex(where: { p.x < $0.maxX }) ?? slots.count - 1
+            let rtl = rightToLeft
+            pressedIndex = slots.firstIndex(where: { rtl ? p.x >= $0.minX : p.x < $0.maxX }) ?? slots.count - 1
         }
         let canScroll = maximumScrollOffset > 0
         tracking = Tracking(start: p, pressedIndex: pressedIndex, startOffset: scrollOffset, canScroll: canScroll, slots: slots, position: CGFloat(pressedIndex))

@@ -98,6 +98,11 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertGreaterThan(rtl.slotFrames[0].minX, rtl.slotFrames[2].minX)
         XCTAssertEqual(rtl.selectionLayer.frame.midX, rtl.bounds.width - ltr.selectionLayer.frame.midX, accuracy: 0.5)
         XCTAssertEqual(rtlTabs.slotFrames[0].maxX, rtlTabs.bounds.width - ltrTabs.slotFrames[0].minX)
+        for (index, slot) in rtl.slotFrames.enumerated() {
+            let point = CGPoint(x: slot.midX, y: slot.midY)
+            rtl.press(at: point)
+            XCTAssertEqual(rtl.release(at: point)?.index, index)
+        }
     }
 
     func testDefaultWidthFitsLongTitlesAndKeepsExplicitWidths() throws {
