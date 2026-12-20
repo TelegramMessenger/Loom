@@ -283,26 +283,29 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     static func jsonCompletions(_ text: String, cursor: Int, items: [LoomCompletionItem]) -> (range: NSRange, items: [LoomCompletionItem]) {
-        let units = text.utf16
-        guard cursor >= 0, let end = units.index(units.startIndex, offsetBy: cursor, limitedBy: units.endIndex) else {
-            return (NSRange(location: cursor < 0 ? 0 : units.count, length: 0), [])
+        let ns = text as NSString
+        guard cursor >= 0, cursor <= ns.length else {
+            return (NSRange(location: max(0, min(cursor, ns.length)), length: 0), [])
         }
-        var line = units[..<end]
-        if let newline = line.lastIndex(where: { $0 == 10 || $0 == 13 }) {
-            line = line[units.index(after: newline)...]
+        var i = cursor
+        while i > 0 {
+            let unit = ns.character(at: i - 1)
+            if unit == 10 || unit == 13 { break }
+            i -= 1
         }
-        var start: String.Index?
-        while let unit = line.popFirst() {
+        var start: Int?
+        while i < cursor {
+            let unit = ns.character(at: i)
+            i += 1
             if unit == 34 {
-                start = start == nil ? line.startIndex : nil
+                start = start == nil ? i : nil
             } else if unit == 92, start != nil {
-                _ = line.popFirst()
+                i += 1
             }
         }
         guard let start else { return (NSRange(location: cursor, length: 0), []) }
-        let length = units.distance(from: start, to: end)
-        let range = NSRange(location: cursor - length, length: length)
-        let prefix = String(decoding: units[start..<end], as: UTF16.self).lowercased()
+        let range = NSRange(location: start, length: cursor - start)
+        let prefix = ns.substring(with: range).lowercased()
         return (range, prefix.isEmpty ? items : items.filter { $0.label.lowercased().hasPrefix(prefix) })
     }
 
