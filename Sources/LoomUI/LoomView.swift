@@ -3222,8 +3222,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return true
         }
         if let a = e.style.onTap {
+            let source = runtime
+            let slot = e.style.binding.map(Int.init)
+            let previous = slot.map { source.slots[$0].text }
             runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
                             directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
+            if let slot, runtime === source, fields[id] === control,
+               control.currentEditor() === textView, !textView.hasMarkedText() {
+                let updated = source.slots[slot].text
+                if updated != previous && updated != textView.string { control.stringValue = updated }
+            }
         }
         return true
     }

@@ -24,8 +24,8 @@ final class MultilineTextFieldTests: XCTestCase {
     }
     """
 
-    private func make(lines: Int) throws -> LoomView {
-        let doc = try LoomCompiler.compile("state lines = \(lines)\n" + source)
+    private func make(lines: Int, source: String? = nil) throws -> LoomView {
+        let doc = try LoomCompiler.compile("state lines = \(lines)\n" + (source ?? self.source))
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -97,6 +97,43 @@ final class MultilineTextFieldTests: XCTestCase {
         XCTAssertTrue(LoomMultilineField.insertsNewline(#selector(NSResponder.insertNewline(_:)), modifiers: .shift))
         XCTAssertTrue(LoomMultilineField.insertsNewline(#selector(NSResponder.insertLineBreak(_:)), modifiers: []))
         XCTAssertFalse(LoomMultilineField.insertsNewline(#selector(NSResponder.insertNewline(_:)), modifiers: []))
+    }
+
+    func testReturnClearsTheActiveEditorBeforeTheNextMessage() throws {
+        for lines in [1, 5] {
+            let view = try make(lines: lines)
+            let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "composer"))))
+            XCTAssertTrue(view.window?.makeFirstResponder(field) == true)
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.insertText("first", replacementRange: editor.selectedRange())
+            view.updateNow()
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "sent"), .string("first"))
+            XCTAssertEqual(view.runtime.value(of: "draft"), .string(""))
+            XCTAssertTrue(field.currentEditor() === editor)
+            XCTAssertEqual(editor.string, "")
+            editor.insertText("next", replacementRange: editor.selectedRange())
+            XCTAssertEqual(view.runtime.value(of: "draft"), .string("next"))
+        }
+    }
+
+    func testSubmitReplacementDoesNotEchoAnEditOrMoveAnUnchangedSelection() throws {
+        let view = try make(lines: 1, source: """
+        state draft = "start"
+        state changes = 0
+        TextField("Title", text: $draft).onChange { changes += 1 }.onTap { draft = "next" }.id("title")
+        """)
+        XCTAssertTrue(view.focusField(id: "title"))
+        let field = try XCTUnwrap(view.textInputResponder(id: "title") as? NSTextField)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(editor.string, "next")
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertEqual(view.runtime.value(of: "changes"), .int(0))
     }
 
     func testTestRunnerSeesTheHeight() throws {
