@@ -48,6 +48,27 @@ final class SyntaxAPITests: XCTestCase {
         }
     }
 
+    func testCompactInputWithUnicodeAtBothEnds() throws {
+        let source = "é" + String(repeating: " ", count: 507) + "值"
+        XCTAssertEqual(source.utf8.count, 512)
+        var lexer = Lexer(source)
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), [.ident("é"), .ident("值"), .eof])
+        XCTAssertEqual(tokens.map(\.loc.offset), [0, 508, 509])
+    }
+
+    func testCompactSliceKeepsTheFirstCombiningMarkAndTheLastCRLF() throws {
+        let spaces = String(repeating: " ", count: 256)
+        let text = "🦉" + spaces + "e\u{301} X\r\nY" + spaces
+        var lexer = Lexer(text.dropFirst(), offsetBase: 37, line: 7, recordRestartPoints: true)
+        let tokens = try lexer.tokens()
+        XCTAssertEqual(tokens.map(\.kind), [.ident("é"), .ident("X"), .ident("Y"), .eof])
+        XCTAssertEqual(tokens.map(\.loc.offset), [293, 296, 299, 556])
+        XCTAssertEqual(tokens.map(\.loc.column), [257, 259, 1, 258])
+        XCTAssertEqual(tokens.map(\.loc.line), [7, 7, 8, 8])
+        XCTAssertEqual(lexer.restartPoints?.map(\.offset), [299])
+    }
+
     func testASCIISlicesMatchGraphemeScanningForStringsAndInterpolations() throws {
         let source = #"""
         @item_0?.name ?? "a long plain string with an escaped \"quote\" and \\"

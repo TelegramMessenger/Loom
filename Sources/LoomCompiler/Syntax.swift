@@ -73,13 +73,15 @@ struct Lexer {
         private static func compact(_ source: some StringProtocol) -> (codes: [UInt8], table: [Character])? {
             var codes = Array(source.utf8)
             var table = Self.table
-            var input = 0
+            func special(_ byte: UInt8) -> Bool { byte >= 128 || byte == UInt8(ascii: "\r") }
+            guard let first = codes.firstIndex(where: special), let last = codes.lastIndex(where: special) else { return (codes, table) }
+            var input = Swift.max(0, first - 1)
             var boundary = source.startIndex
             var boundaryOffset = 0
-            var output = 0
-            while input < codes.count {
+            var output = input
+            while input <= last {
                 let byte = codes[input]
-                if byte < 128 && byte != UInt8(ascii: "\r") && (input + 1 == codes.count || codes[input + 1] < 128) {
+                if !special(byte) && (input + 1 == codes.count || codes[input + 1] < 128) {
                     codes[output] = byte
                     input += 1
                 } else {
@@ -110,7 +112,7 @@ struct Lexer {
                 }
                 output += 1
             }
-            codes.removeLast(codes.count - output)
+            codes.removeSubrange(output..<input)
             return (codes, table)
         }
 
