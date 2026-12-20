@@ -23,6 +23,14 @@ final class StandardLibraryTests: XCTestCase {
         return runtime.value(of: "out") ?? .null
     }
 
+    func testCallLabelsPreserveOrdinaryArgumentsAndOrderColorChannels() throws {
+        XCTAssertEqual(try eval(#"substring("abcd", from: 1, to: 3)"#), .string("bc"))
+        for name in ["color", "colour"] {
+            XCTAssertEqual(try eval("\(name)(dark: .white, light: .accent)"), .string("accent|white"))
+            XCTAssertEqual(try eval("\(name)(.accent, setAlpha: 0.5)"), .string("accent@=0.5"))
+        }
+    }
+
     func testLogIsNaturalOrInABaseAndNilOutsideItsDomain() throws {
         XCTAssertEqual(try eval("log(1)"), .double(0))
         XCTAssertEqual(try eval("log(2.718281828459045)").asDouble ?? .nan, 1, accuracy: 1e-15)

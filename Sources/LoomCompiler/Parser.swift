@@ -1041,14 +1041,16 @@ struct Parser {
     }
 
     private mutating func callExpression(_ name: String, _ l: Location) throws -> ExprAST {
+        let isColor = name == "color" || name == "colour"
         var args: [ExprAST] = []
         var labels: [String?] = []
         while !consume(")") {
-            labels.append(consumeArgumentLabel())
+            let label = consumeArgumentLabel()
+            if isColor { labels.append(label) }
             args.append(try expr())
             try consumeArgumentSeparator()
         }
-        if name == "color" || name == "colour" { args = try Parser.colorArguments(args, labels, l) }
+        if isColor { args = try Parser.colorArguments(args, labels, l) }
         return .call(name, args, l)
     }
 
