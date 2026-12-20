@@ -40,7 +40,7 @@ extension Codegen {
 
     static func checkedProps(_ props: [Prop], for kind: NodeKind, at loc: Location) throws -> [Prop] {
         func has(_ key: PropKey) -> Bool {
-            props.contains { $0.key == key }
+            props.indices.contains { props[$0].key == key }
         }
         func error(_ message: String) -> CompileError {
             CompileError(message: message, line: loc.line, column: loc.column)
