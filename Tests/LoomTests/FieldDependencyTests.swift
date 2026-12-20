@@ -262,6 +262,72 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertFalse(doubleKeyed.style.hidden)
     }
 
+    func testEveryRowSelectorComparesIntsAndDoublesLikeVM() throws {
+        let corpus: [Value] = [
+            .int(0), .double(0), .double(-0.0),
+            .int(1), .double(1), .double(1.5),
+            .int(-2), .double(-2),
+            .int(1 << 53), .double(Double(1 << 53)), .int((1 << 53) + 1),
+            .int(Int.min), .double(Double(Int.min)),
+            .int(Int.max), .double(Double(Int.max)),
+            .double(.nan), .double(.infinity), .double(-.infinity),
+        ]
+        let selectors: [(expr: String, usesField: Bool, negated: Bool)] = [
+            ("selected == item", false, false),
+            ("item == selected", false, false),
+            ("selected != item", false, true),
+            ("item != selected", false, true),
+            ("selected == row.group", true, false),
+            ("row.group == selected", true, false),
+            ("selected != row.group", true, true),
+            ("row.group != selected", true, true),
+        ]
+        for lazy in [true, false] {
+            for spec in selectors {
+                let loop = spec.usesField
+                    ? "for row in rows key row.id { Rect().hidden(\(spec.expr)) }"
+                    : "for item, i in rows key i { Rect().hidden(\(spec.expr)) }"
+                let container = lazy ? "List { \(loop) }" : "VStack { \(loop) }"
+                let doc = try LoomCompiler.compile("""
+                state selected = 0
+                state rows = []
+                \(container)
+                """)
+                let rt = LoomRuntime(document: doc, trust: .app)
+                let rowsValue: [Value] = spec.usesField
+                    ? corpus.enumerated().map { selectorRow($0.offset, group: $0.element) }
+                    : corpus
+                rt.set("rows", .list(rowsValue))
+                rt.set("selected", .int(0))
+                _ = rt.flush()
+                let elements: [Element]
+                if lazy {
+                    let list = try XCTUnwrap(rt.lazyForEaches.first)
+                    elements = try corpus.indices.map { try XCTUnwrap(rt.realize(list, row: $0)?.children.first) }
+                } else {
+                    var found: [Element] = []
+                    rt.root.forEachDescendant { if $0.kind == .rect { found.append($0) } }
+                    elements = found
+                }
+                XCTAssertEqual(elements.count, corpus.count, "\(spec.expr) lazy=\(lazy)")
+                for (index, value) in corpus.enumerated() {
+                    let isNaN: Bool
+                    if case let .double(d) = value, d.isNaN { isNaN = true } else { isNaN = false }
+                    XCTAssertEqual(elements[index].selectorKeys.count, isNaN ? 0 : 1, "\(spec.expr) lazy=\(lazy) row=\(index)")
+                }
+                for next in corpus {
+                    rt.set("selected", next)
+                    _ = rt.flush()
+                    for (index, value) in corpus.enumerated() {
+                        let equal = VM.equal(next, value)
+                        let expected = spec.negated ? !equal : equal
+                        XCTAssertEqual(elements[index].style.hidden, expected, "\(spec.expr) lazy=\(lazy) selected=\(next) row=\(value)")
+                    }
+                }
+            }
+        }
+    }
+
     func testSharedSelectorKeepsRemainingRowAndRegistersReturningRow() throws {
         let rt = try selectorRuntime()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
