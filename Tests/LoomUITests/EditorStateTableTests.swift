@@ -78,6 +78,27 @@ final class EditorStateTableTests: XCTestCase {
         }
     }
 
+    func testStateTableDefersPreviewUpdatesUntilItsTabIsSelected() throws {
+        try withState("""
+        state page = 0
+        state flag = true
+        Text(str(page))
+        """) { editor, preview, table in
+            let previous = try field(table, 0)
+            editor.selectBottomTab("events")
+            for page in 1...3 {
+                preview.runtime.set("page", .int(page))
+                preview.runtime.set("flag", .string("draft"))
+                preview.updateNow()
+                XCTAssertTrue(table.view(atColumn: 1, row: 0, makeIfNecessary: false) === previous)
+            }
+            preview.runtime.set("page", .int(4))
+            editor.selectBottomTab("state")
+            XCTAssertEqual(try field(table, 0).stringValue, "4")
+            XCTAssertEqual(try field(table, 1).stringValue, "\"draft\"")
+        }
+    }
+
     func testOffscreenStateRowChangesControlBeforeScrollingBack() throws {
         let middle = (0..<25).map { "state counter\($0) = \($0)" }.joined(separator: "\n")
         try withState("""

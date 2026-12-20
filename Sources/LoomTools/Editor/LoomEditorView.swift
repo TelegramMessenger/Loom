@@ -986,12 +986,15 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         if id != "tools" && id != "plugin" {
             layoutStore.selectedBottomTab = id
         }
-        inspectorTabs.selectTabViewItem(withIdentifier: id)
+        if id == "state", inspectorTabs.selectedTabViewItem?.identifier as? String == id {
+            reloadStateIfChanged(force: true)
+        } else {
+            inspectorTabs.selectTabViewItem(withIdentifier: id)
+        }
         tree.setVisible(id == "tree")
         switch id {
         case "state":
             stateEmpty.isHidden = !slots.isEmpty
-            reloadStateIfChanged(force: true)
         case "events":
             eventsEmpty.isHidden = !eventsView.string.isEmpty
         case "journal":
@@ -2224,6 +2227,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         tree.tabView(tabView, didSelect: tabViewItem)
+        if tabViewItem?.identifier as? String == "state" { reloadStateIfChanged(force: true) }
         if tabViewItem?.identifier as? String == "journal" { renderJournal() }
     }
 
@@ -2509,6 +2513,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func reloadStateIfChanged(force: Bool) {
         guard let preview = preview else { return }
+        if !force, inspectorTabs.selectedTabViewItem?.identifier as? String != "state" {
+            lastSlotValues = nil
+            return
+        }
         let values = slots.map { preview.runtime.value(of: $0.name) ?? .null }
         guard force || values != lastSlotValues else { return }
         let previous = lastSlotValues
