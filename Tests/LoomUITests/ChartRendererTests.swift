@@ -410,6 +410,33 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertEqual(chart.effectiveRange, 0...0.6)
     }
 
+    func testLegendPressCannotToggleAReplacementSeries() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state series = []
+        state visible = ["y0", "y1", "y2"]
+        ChartLegend(series: series, visible: $visible).id("legend")
+        """, state: ["series": sample.series])
+        let element = try XCTUnwrap(view.element(id: "legend"))
+        let layer = try XCTUnwrap(element.renderObject as? ChartLegendLayer)
+        let chip = try XCTUnwrap(layer.chipFrames.first)
+        let point = view.convert(view.content.convert(CGPoint(x: chip.minX + 10, y: chip.midY), from: layer), to: nil)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let before = view.runtime.value(of: "visible")
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        view.runtime.set("series", .list(Array(try XCTUnwrap(sample.series.asList).reversed())))
+        view.updateNow()
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "visible"), before)
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "visible"), .list([.string("y1"), .string("y0")]))
+    }
+
     func testLegendToggleSoloAndLastSeriesGuard() throws {
         let sample = sampleData()
         let source = """

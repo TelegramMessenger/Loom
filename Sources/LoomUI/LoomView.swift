@@ -494,8 +494,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var stepSliderTracking: Element?
     private var chartPreviewTracking: Element?
     private var chartScrubTracking: (element: Element, dragged: Bool)?
-    private var chartLegendPressed: (element: Element, index: Int, soloed: Bool)?
-    private var chartLegendLongPress: DispatchWorkItem?
+    private var chartLegendPressed: ChartLegendPress?
     private weak var hoveredNativeChart: Element?
     private var firedOnPress = false
     private weak var hovered: Element?
@@ -512,6 +511,29 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { duration, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
+    private final class ChartLegendPress {
+        let element: Element
+        let index: Int
+        let seriesID: String
+        var windowPoint: CGPoint
+        var soloed = false
+        var work: DispatchWorkItem?
+
+        init(element: Element, index: Int, seriesID: String, windowPoint: CGPoint) {
+            self.element = element
+            self.index = index
+            self.seriesID = seriesID
+            self.windowPoint = windowPoint
+        }
+
+        func target(in view: LoomView) -> ChartLegendLayer? {
+            guard let layer = element.renderObject as? ChartLegendLayer, layer.owner === element,
+                  layer.series.indices.contains(index), layer.series[index].id == seriesID else { return nil }
+            let point = layer.convert(view.convert(windowPoint, from: nil), from: view.content)
+            return layer.hitChip(at: point) == index ? layer : nil
+        }
+    }
+
     private final class WindowPointerPress {
         weak var window: NSWindow?
         let checksWindowHit: Bool
@@ -4063,17 +4085,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if e.kind == .chartLegend, let l = e.renderObject as? ChartLegendLayer {
             let localPt = l.convert(p, from: content)
-            if let idx = l.hitChip(at: localPt) {
-                chartLegendLongPress?.cancel()
-                chartLegendPressed = (e, idx, false)
-                let work = DispatchWorkItem { [weak self, weak e] in
-                    guard let self, let e, let pressed = self.chartLegendPressed, pressed.element === e, pressed.index == idx, !pressed.soloed else { return }
-                    self.chartLegendPressed?.soloed = true
-                    if let layer = e.renderObject as? ChartLegendLayer, let ids = layer.solo(index: idx) {
-                        self.applyChartVisible(e, ids)
+            if let idx = l.hitChip(at: localPt), l.series.indices.contains(idx) {
+                chartLegendPressed?.work?.cancel()
+                let press = ChartLegendPress(element: e, index: idx, seriesID: l.series[idx].id, windowPoint: event.locationInWindow)
+                chartLegendPressed = press
+                let work = DispatchWorkItem { [weak self, weak press] in
+                    guard let self, let press, self.chartLegendPressed === press else { return }
+                    press.soloed = true
+                    if let ids = press.target(in: self)?.solo(index: press.index) {
+                        self.applyChartVisible(press.element, ids)
                     }
                 }
-                chartLegendLongPress = work
+                press.work = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
             }
             return
@@ -4174,10 +4197,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if let legend = chartLegendPressed {
-            if let l = legend.element.renderObject as? ChartLegendLayer, l.hitChip(at: l.convert(p, from: content)) != legend.index {
-                chartLegendLongPress?.cancel()
-                chartLegendLongPress = nil
-            }
+            legend.windowPoint = event.locationInWindow
+            if legend.target(in: self) == nil { legend.work?.cancel() }
             return
         }
         if dragToggle(to: p) { return }
@@ -4253,14 +4274,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if let legend = chartLegendPressed {
-            chartLegendLongPress?.cancel()
-            chartLegendLongPress = nil
+            legend.work?.cancel()
             chartLegendPressed = nil
-            if !legend.soloed, let l = legend.element.renderObject as? ChartLegendLayer {
-                let pt = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                if l.hitChip(at: pt) == legend.index, let ids = l.toggle(index: legend.index) {
-                    applyChartVisible(legend.element, ids)
-                }
+            legend.windowPoint = event.locationInWindow
+            if !legend.soloed, let ids = legend.target(in: self)?.toggle(index: legend.index) {
+                applyChartVisible(legend.element, ids)
             }
             return
         }
