@@ -2,6 +2,10 @@ import Foundation
 
 public enum LoomFormatter {
     public static func format(_ source: String, indent: String = "    ") -> String {
+        format(source, indent: indent, trackingLine: 1).text
+    }
+
+    package static func format(_ source: String, indent: String = "    ", trackingLine: Int) -> (text: String, line: Int) {
         var verbatim: [Range<Int>] = []
         var changes: [(offset: Int, delta: Int)] = []
         for token in LoomSyntax.lexed(source).tokens {
@@ -24,7 +28,9 @@ public enum LoomFormatter {
         var location = 0
         let lines = source.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var blank = 0
+        var outputLine = trackingLine
         for (index, line) in lines.enumerated() {
+            if index + 1 == trackingLine { outputLine = out.count + 1 }
             let hasEnding = index < lines.count - 1
             let hasCRLF = hasEnding && line.hasSuffix("\r")
             let ending = hasEnding ? (hasCRLF ? "\r\n" : "\n") : ""
@@ -65,8 +71,9 @@ public enum LoomFormatter {
             location = nextLocation
         }
         while out.last?.text == "" && out.count > 1 { out.removeLast() }
-        guard let last = out.last else { return "" }
+        guard let last = out.last else { return ("", 1) }
         let finalEnding = source.utf8.last == 10 ? last.ending : ""
-        return out.dropLast().map { $0.text + $0.ending }.joined() + last.text + finalEnding
+        let text = out.dropLast().map { $0.text + $0.ending }.joined() + last.text + finalEnding
+        return (text, outputLine)
     }
 }

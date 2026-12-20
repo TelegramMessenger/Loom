@@ -19,6 +19,16 @@ final class EditorLineIndexTests: XCTestCase {
             let expected = (editor.source as NSString).range(of: "Text(\"Target\")").location
             XCTAssertNotEqual(editor.source, source)
             XCTAssertEqual(editor.codeView.selectedRange(), NSRange(location: expected, length: 0))
+
+            let lines = ["VStack {", "", "  ", " Text(\"One", "", "", "Two\")", "", "", " Text(\"One\")", "}"]
+            let draft = lines.joined(separator: separator)
+            for marker in ["Two", "Text(\"One\")"] {
+                editor.setSource(draft)
+                editor.codeView.setSelectedRange((draft as NSString).range(of: marker))
+                editor.format()
+                let start = (editor.source as NSString).range(of: marker).location
+                XCTAssertEqual(editor.codeView.selectedRange(), NSRange(location: start, length: 0))
+            }
         }
     }
 

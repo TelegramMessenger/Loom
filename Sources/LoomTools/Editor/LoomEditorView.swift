@@ -2583,9 +2583,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     func format() {
         guard config.compilesSource else { return }
-        let formatted = LoomFormatter.format(codeView.string)
+        let currentLine = codeView.lineIndex.line(forOffset: codeView.selectedRange().location)
+        let (formatted, line) = LoomFormatter.format(codeView.string, trackingLine: currentLine)
         guard formatted != codeView.string else { return }
-        let line = codeView.lineIndex.line(forOffset: codeView.selectedRange().location)
         codeView.insertText(formatted, replacementRange: NSRange(location: 0, length: (codeView.string as NSString).length))
         let text = codeView.string as NSString
         var location = codeView.lineIndex.offset(forLine: line)
