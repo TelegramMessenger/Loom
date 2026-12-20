@@ -526,6 +526,83 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(field.state, .focus)
     }
 
+    func testDisablingSearchEndsEditingAndPreservesTheQueryUntilReenabled() throws {
+        let (window, view) = try document("""
+        SearchField("Search", text: $q).disabled(locked).id("q").frame(width: 300, height: 30)
+        """, decls: "state q = \"\"\nstate locked = true")
+        defer { window.close() }
+        let element = try XCTUnwrap(view.element(id: "q"))
+        let field = try XCTUnwrap(view.searchField(for: element))
+        let ax = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomSearchAccessibility }.first)
+        let frame = view.rect(of: element)
+        let point = CGPoint(x: frame.minX + 12, y: frame.midY)
+        try click(view, window, at: point)
+        XCTAssertEqual(field.state, .none)
+        XCTAssertFalse(ax.isAccessibilityEnabled())
+        XCTAssertFalse(ax.accessibilityPerformPress())
+        ax.setAccessibilityValue("ignored")
+        XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        try click(view, window, at: point)
+        XCTAssertTrue(window.firstResponder === field.input)
+        field.setString("bridge")
+        view.updateNow()
+        let clear = field.hostRect(field.clear.frame)
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(window.firstResponder === field.input)
+        XCTAssertFalse(field.textInput.isEditable)
+        field.focus(animated: false)
+        XCTAssertEqual(field.query, "bridge")
+        try click(view, window, at: CGPoint(x: clear.midX, y: clear.midY))
+        XCTAssertEqual(field.query, "bridge")
+        XCTAssertEqual(view.runtime.value(of: "q"), .string("bridge"))
+
+        view.runtime.set("locked", .bool(false))
+        view.updateNow()
+        try click(view, window, at: point)
+        XCTAssertTrue(field.textInput.isEditable)
+        XCTAssertTrue(window.firstResponder === field.input)
+    }
+
+    func testDisablingSearchFinishesCompositionWithAMatchingBinding() throws {
+        let (window, view) = try document("""
+        SearchField("Search", text: $q).disabled(locked).id("q")
+        """, decls: "state q = \"\"\nstate locked = false")
+        defer { window.close() }
+        let input = try XCTUnwrap(view.textInputResponder(id: "q") as? NSTextView)
+        XCTAssertTrue(view.focusField(id: "q"))
+        input.insertText("a", replacementRange: input.selectedRange())
+        input.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0), replacementRange: input.selectedRange())
+        XCTAssertTrue(input.hasMarkedText())
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(input.hasMarkedText())
+        XCTAssertTrue(input.string.hasPrefix("a"))
+        XCTAssertEqual(view.runtime.value(of: "q"), .string(input.string))
+    }
+
+    func testDisablingSearchCancelsAPressEvenIfReenabledBeforeRelease() throws {
+        let (window, view) = try document("""
+        SearchField("Search", text: $q).disabled(locked).id("q")
+        """, decls: "state q = \"\"\nstate locked = false")
+        defer { window.close() }
+        let element = try XCTUnwrap(view.element(id: "q"))
+        let field = try XCTUnwrap(view.searchField(for: element))
+        let frame = view.rect(of: element)
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        XCTAssertTrue(view.searchFieldMouseDown(point))
+        for locked in [true, false] {
+            view.runtime.set("locked", .bool(locked))
+            view.updateNow()
+        }
+        _ = view.searchFieldMouseUp(point)
+        XCTAssertEqual(field.state, .none)
+        XCTAssertFalse(window.firstResponder === field.input)
+    }
+
     func testVoiceOverSeesAnIdleDocumentFieldAsASearchFieldAndTheTextViewOnceFocused() throws {
         let (window, view) = try document(Self.fieldPage)
         defer { window.close() }

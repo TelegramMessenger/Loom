@@ -79,6 +79,7 @@ final class LoomSearchFieldControl: LoomNativeTextInput, LoomHostFramedControl {
             if search.query.trimmingCharacters(in: .whitespacesAndNewlines) != text { search.setString(text) }
             if text.isEmpty, !search.isResponder, search.state == .focus { search.change(state: .none, animated: animated) }
         }
+        search.isEnabled = !element.style.disabled
         if search.isLoading != element.style.loading { search.isLoading = element.style.loading }
     }
 

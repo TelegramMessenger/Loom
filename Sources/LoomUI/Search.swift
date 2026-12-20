@@ -271,7 +271,18 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     private var clearSize = NSSize.zero
     private var lock = false
     private var becoming = false
-    private var pressedClear = false
+    private var pressedClear: Bool?
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            input?.isEditable = isEnabled
+            input?.isSelectable = isEnabled
+            if !isEnabled {
+                pressedClear = nil
+                if let input, window?.firstResponder === input { window?.makeFirstResponder(nil) }
+            }
+        }
+    }
 
     public convenience init(frame: NSRect, style: Style) {
         self.init(frame: frame, style: style, editorOnly: false)
@@ -650,7 +661,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func change(state: State, animated: Bool) {
-        guard state != self.state, !lock else { return }
+        guard state != self.state, !lock, isEnabled || state == .none else { return }
         self.state = state
         loomStateChanging = true
         lock = true
@@ -660,6 +671,10 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
             input.isHidden = false
             if !becoming { window?.makeFirstResponder(input) }
             lock = false
+            if !isEnabled, isEmpty {
+                change(state: .none, animated: false)
+                return
+            }
             if !editorOnly {
                 clear.isHidden = false
                 clear.opacity = 1
@@ -709,7 +724,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         change(state: .none, animated: animated)
     }
 
-    private func requestCancel() {
+    fileprivate func requestCancel() {
         if let onCancel { onCancel() } else { cancelSearch() }
     }
 
@@ -723,6 +738,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func focus(animated: Bool = true) {
+        guard isEnabled else { return }
         if state == .focus { cancelSearch() } else { change(state: .focus, animated: animated) }
     }
 
@@ -807,6 +823,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard isEnabled else { return true }
         if let onCommand, onCommand(commandSelector) {
             return true
         }
@@ -833,7 +850,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func mouseDown(at p: NSPoint) {
-        guard !editorOnly else { return }
+        guard isEnabled, !editorOnly else { return }
         pressedClear = showsText && !showsSpinner && !isClearHidden && clearZone.contains(p)
     }
 
@@ -843,7 +860,8 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func mouseUp(at p: NSPoint) {
-        guard !editorOnly else { return }
+        guard let pressedClear else { return }
+        self.pressedClear = nil
         guard bounds.contains(p) else { return }
         if showsSpinner, spinner.frame.contains(p) {
             requestCancel()
@@ -854,12 +872,12 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         } else if !isResponder {
             window?.makeFirstResponder(makeInput())
         }
-        pressedClear = false
     }
 
     public var accessibilityShowsField: Bool { editorOnly ? !showsText : scroll?.isHidden != false }
 
     public func accessibilityPress() -> Bool {
+        guard isEnabled else { return false }
         if !routeLoomEditor(.accessibility) { change(state: .focus, animated: true) }
         return true
     }
@@ -869,12 +887,13 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     }
 
     public func accessibilitySetValue(_ value: Any?) {
+        guard isEnabled else { return }
         if accessibilityShowsField { _ = accessibilityPress() }
         makeInput().setAccessibilityValue((value as? NSAttributedString)?.string ?? (value as? String) ?? "")
     }
 
     var showsClearForAccessibility: Bool {
-        !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || showsSpinner)
+        isEnabled && !editorOnly && clearAccessibilityLabel != nil && (!clear.isHidden || showsSpinner)
     }
 
     public func accessibilityClearChildren(parent: Any) -> [Any] {
@@ -886,7 +905,7 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
     lazy var accessibilityField = LoomSearchAccessibility(field: self)
 
     func accessibilityChildren(parent: Any) -> [Any] {
-        if accessibilityShowsField {
+        if !isEnabled || accessibilityShowsField {
             if (accessibilityField.accessibilityParent() as AnyObject?) !== (parent as AnyObject) { accessibilityField.setAccessibilityParent(parent) }
             return [accessibilityField]
         }
@@ -909,10 +928,6 @@ public final class LoomSearchField: NSObject, NSTextViewDelegate {
         }
         guard let window, let host else { return .zero }
         return window.convertToScreen(host.convert(hostRect(bounds), to: nil))
-    }
-
-    func pressClear() {
-        requestCancel()
     }
 }
 
@@ -1018,9 +1033,10 @@ final class LoomSearchClearElement: NSAccessibilityElement {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { field?.clearAccessibilityLabel }
     override func accessibilityFrame() -> NSRect { field?.clearScreenFrame ?? .zero }
+    override func isAccessibilityEnabled() -> Bool { field?.isEnabled == true }
     override func accessibilityPerformPress() -> Bool {
-        guard let field else { return false }
-        field.pressClear()
+        guard let field, field.isEnabled else { return false }
+        field.requestCancel()
         return true
     }
 }
@@ -1036,6 +1052,8 @@ final class LoomSearchAccessibility: NSAccessibilityElement {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .textField }
     override func accessibilitySubrole() -> NSAccessibility.Subrole? { .searchField }
+    override func isAccessibilityEnabled() -> Bool { field?.isEnabled == true }
+    override func accessibilityValue() -> Any? { field?.query }
     override func accessibilityLabel() -> String? { field?.style.placeholder }
     override func accessibilityFrame() -> NSRect { field?.screenFrame ?? .zero }
     override func accessibilityChildren() -> [Any]? { field?.accessibilityClearChildren(parent: self) ?? [] }
@@ -1051,7 +1069,7 @@ final class LoomSearchAccessibility: NSAccessibilityElement {
     }
 
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        if selector == #selector(setAccessibilityValue(_:)) { return true }
+        if selector == #selector(setAccessibilityValue(_:)) { return isAccessibilityEnabled() }
         return super.isAccessibilitySelectorAllowed(selector)
     }
 }
