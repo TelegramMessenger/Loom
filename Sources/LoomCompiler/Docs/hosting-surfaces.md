@@ -1,6 +1,6 @@
 # Hosting surfaces
 
-The rest of the host guide after `hosting`: host text layouts and native fonts, editable document text, hosted glass and glass groups, several ScrollViews in one view, rendered-text find, the visible-rect hook, elastic tab selection, gradient spaces, row thumbnails and contextual ink. Read it when you write the Swift side of a host.
+The Swift host guide continues after `hosting`: host text layouts and native fonts, editable document text, hosted glass and glass groups, several ScrollViews in one view, rendered-text find, the visible-rect hook, elastic tab selection, gradient spaces, row thumbnails and contextual ink.
 
 [Host text](#host-text) · [Editable document text](#editable-document-text) · [Glass](#glass) · [Other host hooks](#other-host-hooks) · [TextKit 1 editor](hosting-editor.md) · [Layer hosts and windows](hosting-windows.md)
 
@@ -15,23 +15,27 @@ On a palette switch, re-register every host id for the new palette before assign
 
 ### Host text from spans
 
-A host that needs a pre-shaped layout or a measurement doesn't have to build platform text. It hands the same span data a document takes: a `LoomRichText` (text plus `LoomRun` ranges), a base `FontSpec` and a base `ColorRef`.
-- `LoomTextRequest.lineMode` participates in the cache key. Keep `.standard` for normal text. Use `.compact` for an unadjusted baseline with first-run direction and word wrapping before truncation, `.singleLine` to keep a single unadjusted line even across newlines, and `.textView` for paragraph measurement alongside editable text. On macOS, `LoomCoreTextBackend.coreLayout` accepts a native base font and ink for existing platform bindings. A native font also preserves the immutable selection source with the layout. Reuse the layout's lines for display.
+For a pre-shaped layout or measurement, pass the same data as document spans: a `LoomRichText` (text and `LoomRun` ranges), a base `FontSpec` and a base `ColorRef`.
+- The cache key includes `LoomTextRequest.lineMode`. Use `.standard` for normal text, `.compact` for an unadjusted baseline with first-run direction and word wrapping before truncation,
+  `.singleLine` for one unadjusted line across newlines, and `.textView` to measure paragraphs alongside editable text. On macOS, `LoomCoreTextBackend.coreLayout` accepts a native base font and ink for platform bindings.
+  A native font preserves the layout's immutable selection source. Reuse the layout's lines for display.
 - `TextSystem.shapeSpans(text, font:, color:, theme:, maxWidth:, alignment:, lineLimit:)` shapes the spans into a `LoomHostTextLayout` stamped with `theme.identity`. Colours resolve through the theme: tokens (`"accent"`), hex and `light|dark` pairs.
-- `registry.publish(id, spans:, font:, theme:, maxWidth:, lineLimit:)` shapes a document's span records with `shapeSpans`, registers the layout (fixed colours unless `fixedColors: false`) and returns its `size` and the hosted `spans` to show, so a host never builds an attributed string; empty spans unregister the id.
+- `registry.publish(id, spans:, font:, theme:, maxWidth:, lineLimit:)` uses `shapeSpans` to register a document's span layout (fixed colours unless `fixedColors: false`). It returns its `size` and hosted `spans` without building an attributed string in the host. Empty spans unregister the id.
 - A run's `weight`, `size`, `italic`, `mono`, `rounded` and `code` change its font, and `strike` strikes it through. `link` collects the link (in the `link` colour unless the run has one), and `emoji` leaves a clear placeholder whose rect goes to the layout's `emojis`.
 - Standard multiline layouts support `quote`, including a header, icon, header link and several styled runs in one block. The document and the host use the same line breaking and quote painter. Other line modes fall back for quotes.
 - Runs with a `background`, `image`, `spoiler`, `underline`, `badge` or `block` return `nil`; pass those spans to the document instead.
 - `LoomTextMetrics.width(text, font:, trailingWhitespace:)` is the typographic width of one line. `hostSize(text, font:, maxWidth:, lineLimit:)` is the size of the host layout `shapeSpans` would make, and `lineFrames(text, font:, width:, lineLimit:)` the line frames of a wrapped paragraph.
-- `drawingSize(text, font:)` and `containerSize(text, font:, width:)` are the platform's own string measurements (on macOS `NSAttributedString.size()` and a text container's used rect with its 5 pt line padding), for hosts that must keep a native layout's exact numbers. `lineHeight(font)` and `singleLineHeight(font)` are the host-text line metrics.
-- A `FontSpec` with a `size` and no `style` resolves through the host fonts the platform layer installs with `LoomTextMetrics.setHostFonts { size, weight in … }` (Telegram installs its font family there), and otherwise through the system font. A `style` resolves through the theme passed in, or the light theme. A theme's `fontFamily` (`LoomFontFamily(id:font:digits:)`, compared by `id`) gives styled and `digits` text its face (`monospaced` keeps the system face); without one the theme uses the system font. A family change moves the theme identity, so views lay out again.
-- `setHostFonts` moves `fontsRevision`; a host that caches measurements keys them on the spec and the revision. The same fonts measure a document's `text.measure` and `text.size`, so documents measure in the family they render.
+- For exact native measurements use `drawingSize(text, font:)` and `containerSize(text, font:, width:)` (macOS: `NSAttributedString.size()` and the text container's used rect with 5 pt line padding). `lineHeight(font)` and `singleLineHeight(font)` give host-text line metrics.
+- A `FontSpec` with a `size` and no `style` uses fonts installed with `LoomTextMetrics.setHostFonts { size, weight in … }` (Telegram installs its font family there), defaulting to the system font. A `style` resolves through the supplied theme, defaulting to light.
+  A theme's `fontFamily` (`LoomFontFamily(id:font:digits:)`, compared by `id`) supplies the face for styled and `digits` text. Without one, or for `monospaced`, the theme uses the system font. Changing the family changes theme identity and triggers layout.
+- `setHostFonts` changes `fontsRevision`. Key cached measurements by spec and revision. A document's `text.measure` and `text.size` use the fonts it renders with.
 
 ### Selections across spans
 
 `view.selectedSpans` returns the selected part of one rich Text element, including links, quotes and inline emoji, for document spans and layouts shaped from spans. Each run is clipped to the selection and rebased to the start of its string. Hosts can also use `rich.slice(range)` with UTF-16 offsets. Empty ranges, out-of-bounds offsets and ranges that split a character return nil.
 
-`view.textLink(at: point)` returns the element, target and hit line fragment in view coordinates, including linked quote headers. Native paragraphs and document spans use the same hit regions. Set `view.textMenu` to receive the selected `spans`, `selectionRange` and text. A secondary click on a selected action opens the selection menu. Outside the selection the action receives its usual menu event.
+`view.textLink(at: point)` returns the element, target and hit line fragment in view coordinates, including linked quote headers. Native paragraphs and document spans use the same hit regions.
+Set `view.textMenu` to receive the selected `spans`, `selectionRange` and text. A secondary click on a selected action opens the selection menu. Outside the selection the action receives its usual menu event.
 
 ### Host text actions
 
@@ -44,7 +48,8 @@ Spoilers need no action: `loomView.concealsSpoiler(at:)` tells such a host wheth
 
 ### Connected text backgrounds and raster images
 
-Use `LoomSelectionShape.connectedPath(rects, inset: 1, outerRadius: 5, innerRadius: 3)` for the outline of a run of wrapped text. Pass line rectangles in points. Positive inset expands each line. An empty rectangle separates paragraphs. Nearby overlapping rows meet at a shared edge, with separate radii for outer corners and inward steps. Pass the result to `LoomSelectionShape.svg` for a document path.
+Use `LoomSelectionShape.connectedPath(rects, inset: 1, outerRadius: 5, innerRadius: 3)` to outline wrapped text. Pass line rectangles in points. Positive inset expands each line. Empty rectangles separate paragraphs.
+Nearby overlapping rows share an edge, with separate radii for outer corners and inward steps. Convert the result to a document path with `LoomSelectionShape.svg`.
 
 For exact parity with a document span carrying `block: true`, pass its padded, overlapping lines in text order to `LoomSelectionShape.fillBlock(_:color:outerRadius:innerRadius:in:)`. It composites the fill once, even when translucent.
 
@@ -174,7 +179,8 @@ The view keeps the function, so capture the host weakly. Scrolls inside the docu
 - In context ink, a solid Circle or Rect with `.blend("destinationOut")` punches out earlier paint using its fill alpha. Use this on an isolated bitmap when the cut must cross overlapping fills.
 - `LoomView.artworkMask(source:placement:)` renders a named context-ink subtree at one pixel per point, independently of siblings and ancestor opacity. The second element supplies the resulting layer’s local frame including its offset, before transforms. Mirror its keyframes to animate the mask without redrawing it.
 - Pass a dictionary of decoded frames to `prepare(state:size:theme:images:)`. An `Image` or image mask can refer to a key for the current render without entering the shared icon cache. Reusing a name for another frame replaces it.
-- For intrinsic artwork, pass `CGFloat.infinity` along each unconstrained axis to `LoomContextInk.prepare`. Read `size` afterwards or call `renderedImage(scale:colorSpace:)` for a bounded bitmap. In context ink, `.lineLimit(1)` uses the whole-point single-line box, baseline and truncation of `TextSystem.prepareSingleLine` and honours `.textAlign`. Use `.smoothFonts()` to keep font smoothing at Retina scale, including for colour glyphs.
+- For intrinsic artwork, pass `CGFloat.infinity` on each unconstrained axis to `LoomContextInk.prepare`. Read `size` or call `renderedImage(scale:colorSpace:)` for a bounded bitmap. In context ink, `.lineLimit(1)` uses the whole-point single-line box, baseline and truncation of `TextSystem.prepareSingleLine` and honours `.textAlign`.
+  `.smoothFonts()` preserves Retina font smoothing, including for colour glyphs.
 - Masks: `mask { views }` by the subtree's alpha (a gradient `Rect` fades text out), `mask("circle")`, `mask("capsule")`, `mask(path:)` and `mask(image:)`.
 - `Image` from theme images or SF Symbols in every content mode but slicing, with `tint` and `cornerRadius`; a name only a `LoomImageSource` handles draws nothing.
 - `geometry(of:)` on prepared context ink returns a named element’s layout frame in document coordinates, before transforms, and its four corner radii. Use a named spacer for the stretch region of an image.
@@ -184,7 +190,8 @@ The view keeps the function, so capture the host weakly. Scrolls inside the docu
   For a bare context (a layer's `draw(in:)`, a bitmap context, a host text decoration) call `draw(in: context, dirtyRect: rect, flipped: isFlipped)` on `LoomContextInk` or `LoomContextPaint`: it installs an `NSGraphicsContext` for the duration of the draw, so AppKit fills and text land in that context.
   Pass `flipped: true` when the context's CTM already runs top-down (as in a flipped view or a layer with `isGeometryFlipped`); the CTM itself is left to the caller.
 
-Use `LoomDocumentLayer` when existing code both mounts a layer and calls its `draw(in:)` method directly. Assign a `LoomLayerHost` to `host`. The live subtree is attached to the layer, and explicit drawing renders it into a top-left context. For an image-only platform API use `LoomLayerSnapshot.image(of: host)` at the host's backing scale. Set `sizesToFit` before the first update for intrinsically sized artwork.
+Use `LoomDocumentLayer` to mount a layer and call `draw(in:)` directly. Assign a `LoomLayerHost` to `host`. The layer holds the live subtree. Explicit drawing renders it into a top-left context.
+For image-only APIs use `LoomLayerSnapshot.image(of: host)` at the host's backing scale. Set `sizesToFit` before the first update for intrinsic artwork sizing.
 
 Use `view.artworkImage(source:scale:)` for a bitmap of a named, laid-out element at the display scale. It renders the element and its descendants in isolation, including single-line text kerning. Put zero opacity on an enclosing stack to keep a source offscreen. Unsupported paint operations or out-of-range allocations return nil.
 

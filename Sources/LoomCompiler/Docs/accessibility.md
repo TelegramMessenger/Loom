@@ -30,10 +30,13 @@ VStack(spacing: 12) {
 `env.reduceMotion` and `env.reduceTransparency` are true while the system's Reduce motion and Reduce transparency display settings are on. Like `env.rtl` they are ordinary state slots, declared only in a document that reads them, and every `LoomView` and `LoomLayerHost` keeps them up to date, so views and `onChange(of: env.reduceMotion)` follow a change while the screen is open:
 
 ```loom
-Glow().opacity(env.reduceTransparency ? 1 : 0.6).animation(duration: env.reduceMotion ? 0 : 0.3)
+Circle().fill(.accent).frame(width: 24, height: 24)
+    .opacity(env.reduceTransparency ? 1 : 0.6)
+    .animation(duration: env.reduceMotion ? 0 : 0.3)
 ```
 
-A host decides how motion it steps itself reacts by reading the slots from the document (`runtime.value(of: "env.reduceMotion")`) instead of observing the system on its own. `LoomAccessibilityDisplay.reduceMotion` and `.reduceTransparency` are the sources the engine reads; a test replaces them and calls `LoomAccessibilityDisplay.refresh()`. `loom test` runs every document test with both settings off, whatever the machine's settings, so a test of the reduced path sets the state the document derives from them.
+For animations the host drives itself, read the document slots (for example, `runtime.value(of: "env.reduceMotion")`) instead of observing the system separately.
+Loom reads `LoomAccessibilityDisplay.reduceMotion` and `.reduceTransparency`. Tests can replace these providers and call `LoomAccessibilityDisplay.refresh()`. `loom test` runs with both settings off regardless of system preferences. To test reduced motion or transparency, set the state the document derives from those settings.
 
 ## Modifiers
 

@@ -122,7 +122,8 @@ A skin is UTF-8 JSON (`.tgskin`), checked in as a folder (`manifest.json`, `them
 
 - `version` is a semantic version of the design; format 1's integer `N` reads as `N.0.0`. `platform` must match the app.
 - The build and Loom ranges are inclusive; a package outside them is refused whole with a reason.
-- Limits for an imported package: 2 MiB, 128 KiB per source, 160 components (and 160 contract versions), 32 screens, 32 assets, 512 KiB of component text added to the prelude. Official layers may implement up to 2048 components. The resolved prelude stays under 3 MiB. Every imported component is probed, about 1.2 ms each in Release: 128 of the largest desktop components compile in 0.24 s (0.09 s without them) and raise the compiler's peak memory by about 32 MB, so the count stays far inside the 6 s request watchdog; the 512 KiB text limit bounds the rest.
+- Limits for an imported package: 2 MiB, 128 KiB per source, 160 components (and 160 contract versions), 32 screens, 32 assets, 512 KiB of component text added to the prelude. Official layers may implement up to 2048 components. The resolved prelude stays under 3 MiB.
+  Every imported component is probed, about 1.2 ms each in Release: 128 of the largest desktop components compile in 0.24 s (0.09 s without them) and raise the compiler's peak memory by about 32 MB, so the count stays far inside the 6 s request watchdog; the 512 KiB text limit bounds the rest.
 
 ## Inheritance
 
@@ -138,9 +139,10 @@ A skin is UTF-8 JSON (`.tgskin`), checked in as a folder (`manifest.json`, `them
 | Official | Bundled with the app or delivered signed (Ed25519 over a fixed prefix and the exact bytes) | Every non-sensitive screen. Inside protected and locked screens only its `protected` contracts, through the protected prelude |
 | Imported | A user file or an agent's draft | Unlocked, non-sensitive, unprotected screens; restricted added-screen capabilities |
 
-- A protected screen is one the host lists (`LoomSkinPolicy.isProtected` in Telegram). A locked screen (`LoomScreenResolver.lockedScreen`: sign-in, passcode, recovery, payments, wallet, privacy, confirmation alerts and toasts in Telegram) refuses every change to its source: overrides, user components, agent edits, skin replacements. For a skin it is a protected screen: it may take the official chain's `protected` contract implementations, which change how a part looks and never what the screen does.
+- A protected screen is one the host lists (`LoomSkinPolicy.isProtected` in Telegram). A locked screen (`LoomScreenResolver.lockedScreen`: sign-in, passcode, recovery, payments, wallet, privacy, confirmation alerts and toasts in Telegram) refuses every change to its source: overrides, user components, agent edits, skin replacements.
+  For a skin it is a protected screen: it may take the official chain's `protected` contract implementations, which change how a part looks and never what the screen does.
 - What keeps a skin out of the logic of a protected or locked screen:
-  - **Components only.** The screen compiles with the protected prelude: the built-in prelude plus the `protected` implementations of the official layers. No tokens, no replacements, no slots, no added screens; the screen keeps the built-in palette and the bundled icons. A protected implementation that calls an unprotected contract gets the built-in one there, and a colour only the skin's theme defines resolves to the built-in key, so protected implementations draw their own colours as `"#day|#night"` literals.
+  - **Components only.** The screen compiles with the built-in prelude plus official `protected` implementations. No tokens, replacements, slots or extra screens. Built-in icons and palette stay. Calls from protected implementations to unprotected contracts use built-ins. Skin-only colours resolve to built-in keys, so protected implementations use `"#day|#night"` literals.
   - **Presentation only.** Every implementation passed the contract checks: no state, handlers, functions, imports or libraries, only the contract's events with their arities, its ids and roles.
   - **Official only.** Only official layers implement `protected` contracts, and an official package is bundled or signed. An imported skin without an official parent's protected prelude leaves these screens untouched.
   - **Same screen contract.** The recompiled document must keep the bundled document's state, library use and screen contract, or the bundled one shows (`userPreludeFallback`).

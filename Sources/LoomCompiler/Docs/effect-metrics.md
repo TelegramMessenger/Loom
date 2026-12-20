@@ -1,6 +1,6 @@
 # Effect metrics
 
-Exact timings, curves and formulas of transitions, content transitions, keyframe tracks and surface effects. Not needed to write a screen; read it when an effect must match another renderer or when you need its exact behaviour. The `animation` and `surface` topics document the modifiers themselves.
+Exact timings, curves and formulas for matching transitions, content transitions, keyframe tracks and surface effects to another renderer. See the `animation` and `surface` topics for the modifiers.
 
 [Animation](#animation) · [Surfaces](#surfaces)
 
@@ -23,21 +23,21 @@ Exact timings, curves and formulas of transitions, content transitions, keyframe
 
 ### Curve details
 
-`appear: "pixelSteps"` in the record makes a view that goes from opacity 0 to visible in an animated update move in whole backing-pixel steps of the same curve (a discrete keyframe track), the way AppKit draws a view it animates off the layer path; its opacity stays continuous.
+`appear: "pixelSteps"` moves a view becoming visible from opacity 0 in whole backing-pixel steps on the update's curve (a discrete keyframe track), like AppKit animating off the layer path. Opacity stays continuous.
 
-`animation(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5, duration: 0.2)` plays 0.5 seconds of the physical spring in 0.2 seconds. Set both durations for explicit playback. A playback duration of zero disables the animation for that update.
+`animation(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5, duration: 0.2)` plays 0.5 seconds of the physical spring in 0.2 seconds. Set both durations to control playback. Zero playback duration disables animation for that update.
 
 ### Content transition details
 
-`contentTransition("push")` animates a `Text`'s change of text: the new text pushes in from the top for 0.22 s ease-out (a Core Animation push transition on the text's layer; `"pushUp"` comes from the bottom; `"fade"` cross-fades). The new text renders synchronously for it. The first text and unchanged text don't animate.
-A push travels the `Text`'s own height, padding included (a 12 pt medium label is 15 pt). Text that becomes empty under a push has no height for its transition: the old text holds, then fades out.
+`contentTransition("push")` pushes changed `Text` in from the top for 0.22 s ease-out via Core Animation on the text layer. `"pushUp"` comes from the bottom and `"fade"` cross-fades. New text renders synchronously. Initial and unchanged text don't animate.
+A push travels the `Text` height including padding (a 12 pt medium label is 15 pt). Empty replacement text has no height, so the old text holds, then fades out.
 - On a container, `contentTransition(name)` animates a swap of its children (an `if`/`else` branch, a child whose `.id` changes) with a Core Animation `CATransition` on the container's layer: the removed children go at once instead of fading.
   Names: `"fade"`, `"pushFromLeft"`, `"pushFromRight"`, `"moveInFromTop"`, and `"flip"`, a card flip: the old children are snapshotted and turn away about y while the new ones turn in, perspective 650, both faces culled at their back and clipped to the container's corner radius, the container scaling to 0.9 and a #003a80 shade rising to 0.55 at the half,
   0.4 s easeOut (add `hardEdges()` to the container for aliased card edges). The default timing is 0.18 s easeOut, or the container's `animation(duration:)`. The push draws outside the container, so clip a parent, not the container itself: `ZStack { ZStack { … }.contentTransition(dir) }.clip()`.
 
-`contentTransition("textMorph")` morphs a `Text`'s old text into the new one letter by letter.
-The two texts are compared by words, and inside a changed word by letters (a corrected typo, an added word, a reflowed paragraph): every letter the new text keeps travels from its old place to its new one, across lines too, while removed letters fade out shrinking under a slight blur and new ones fade in rising, staggered in reading order.
-A translation keeps almost no letters, so it dissolves into the new text. The letters are drawn once into an atlas and moved by Core Animation (0.32 s, or the `Text`'s own `animation(...)` curve so they move with a growing container); when it ends the `Text` draws as usual, so nothing stays allocated.
+`contentTransition("textMorph")` compares old and new `Text` by words, then by letters within changed words (a corrected typo, added word or reflowed paragraph).
+Kept letters travel to their new positions across lines, removed letters fade out shrinking with a slight blur, and new letters fade in rising, staggered in reading order.
+With few letters in common, a translation dissolves. Letters are drawn once into an atlas and moved by Core Animation (0.32 s, or the `Text`'s own `animation(...)` curve to follow a growing container). Afterward `Text` draws normally and releases the atlas.
 Above 600 letters, and for quotes and other decorations, it works line by line: both texts are drawn once and old line i fades out sinking while new line i fades in rising at its own y, 30 ms apart, so the two texts are never readable at once. With spoilers, inline emoji, selection or a gradient, and while Reduce motion is on, it cross-fades instead.
 Host laid-out text (`Text(spans:)` with a `host`) morphs too. Use a condition to morph only some updates: `.contentTransition(m ? "textMorph" : "")`.
 
@@ -67,8 +67,10 @@ Host laid-out text (`Text(spans:)` with a `host`) morphs too. Use a condition to
 
 ### Cube metrics
 
-`cube(progress: p, direction: "right"/"left", settle: true)` on a container with two children (the outgoing face, then the incoming one, each with `backface(false)` so it has its own layer) is an interactive cube rotation between them: perspective 3500 on the container's sublayer transform with `rotation.y` ±π/2·p and `translation.x` ±w/2·p, `translation.z` −w/2·p,
-the incoming face turned in from the side about its trailing edge, the faces' opacities crossing (1 − p, p). With `box: [x, y, w, h]` the width, the trailing edge and the perspective centre come from that box; a hosted `Media` face gets the same projection on its native view's layer, and during a settle it steps through exact poses held for 1/240 s each (sampled at the middle of each step), because Core Animation can't interpolate a near edge-on projection. Faces may come from a keyed `for` loop: the loop and its single-child rows are looked through. Changing `progress` follows a drag at once; with `settle: true`, a change to 0 or 1 from in between runs a finish animation instead: 0.25 s easeInEaseOut on the transform and 0.25 s easeOut on the opacities.
+`cube(progress: p, direction: "right"/"left", settle: true)` rotates interactively between two children, outgoing then incoming, each on its own layer via `backface(false)`. The container's sublayer transform uses perspective 3500 with `rotation.y` ±π/2·p, `translation.x` ±w/2·p and `translation.z` −w/2·p.
+The incoming face turns in from the side about its trailing edge. Opacities cross at (1 − p, p). `box: [x, y, w, h]` supplies the width, trailing edge and perspective centre.
+A hosted `Media` face gets the same projection on its native layer. During a settle it holds exact midpoint poses for 1/240 s each because Core Animation can't interpolate near edge-on projections.
+Faces can come from a keyed `for` loop, which is looked through along with its single-child rows. `progress` follows a drag immediately. With `settle: true`, a change from an intermediate value to 0 or 1 animates the transform (0.25 s easeInEaseOut) and opacities (0.25 s easeOut).
 
 ## Surfaces
 
@@ -80,8 +82,9 @@ the incoming face turned in from the side about its trailing edge, the faces' op
 - `cornerRadius(10, curve: "continuous")` uses the continuous (squircle) corner curve of `CALayer.cornerCurve`; it applies when all rounded corners share one radius.
 - App-trusted documents can pass `clamp: false` on uniform layer corners to keep the Core Animation radius when the frame is smaller than twice that radius.
 
-`cornerRadius(n, curve: "drawn")` draws a solid-colour box with Core Graphics (tangent arcs) into its own layer at its laid-out size instead of using a Core Animation corner. While its size animates, the bitmap keeps its size, pinned to the leading edge and cropped by the bounds, with transparent texels around it so fractional positions blend the edges like a view backing store.
-A background that arrives or changes after the first render (state, theme) repaints that bitmap; the layer never falls back to a square colour.
+`cornerRadius(n, curve: "drawn")` uses Core Graphics tangent arcs in place of a Core Animation corner, drawing the solid-colour box into its own layer at its laid-out size.
+During size animations, the bitmap keeps its size, pinned to the leading edge and cropped to bounds. Surrounding transparent texels blend edges at fractional positions like a view backing store.
+A background set or changed after the first render (state, theme) repaints the bitmap without reverting to square corners.
 - Such a view is not flattened, except when it holds only text (through `if`/`for` groups), has one radius for all corners, opacity 1, no border and no effect but its shape. Then the fill and the glyphs are drawn into one bitmap in the window's colour space, and boxes with the same colour, radius, size, scale and texts share that bitmap (a 2 MB cache).
 - Otherwise boxes with the same colour, radii, size and scale share one fill bitmap (a 2 MB cache) and the text is a layer over it, so a list of count badges costs one image per distinct badge.
 - Use it for count badges (`cornerRadius(height / 2, curve: "drawn")`) and other boxes whose edges must match a filled Core Graphics path: a Core Animation corner differs from it by up to 26/255 on the edge.

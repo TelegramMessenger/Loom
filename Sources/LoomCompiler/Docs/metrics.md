@@ -58,17 +58,17 @@ Return submits a full code, or focuses and shakes the first empty cell. Another 
 
 ### Pointer feedback metrics
 
-`pressScale(s)`: while the view is pressed, its layer springs to scale `s` about its centre and back on release, instead of the default dimming (`pressScale(1.03)` grows, `pressScale(0.97)` shrinks). The view keeps its own layer, without edge antialiasing.
+`pressScale(s)` replaces press dimming with a spring to scale `s` about the centre and back on release (`pressScale(1.03)` grows, `pressScale(0.97)` shrinks). The view has its own layer without edge antialiasing.
 
 ## Lists and scroll
 
 ### Horizontal scroll views
 
-`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays its direct children out left to right with no scroller and no bounce; over it the mouse wheel and vertical trackpad deltas move it sideways instead of scrolling the enclosing list, as long as its content is wider than it.
-`reveal:` names the child (by `.id`) to keep visible: on the first layout, when the value changes and when the content width changes, a child that isn't fully visible is centred (a child that ends in the left half leaves the offset at 0).
+`ScrollView(.horizontal)` (also `axis: "horizontal"`) lays direct children left to right without a scroller or bounce. When content overflows, the wheel and vertical trackpad deltas over it scroll sideways instead of scrolling the enclosing list.
+`reveal:` keeps the child named by `.id` visible. At first layout and on changes to the value or content width, it centres a partly or fully hidden child. If the child ends in the left half, the offset stays 0.
 `justify: .center` instead always centres the child (`midX - width / 2`, clamped), and every reveal after the first animates with a spring (mass 3, stiffness 1000, damping 500, 0.35 s); a `matchedGeometry` move inside the strip during that spring moves in viewport space, as if the moving view were outside the scroll view.
-`ScrollView(.horizontal, wheel: "horizontal")` (the `stripWheel` property; `"horizontal"` is the only value `wheel:` accepts) takes a wheel or trackpad gesture only when it starts more horizontal than vertical (a mouse wheel only with a horizontal delta), so a strip wider than its row under the pointer does not block the vertical scroll of the list around it;
-a horizontal gesture scrolls the strip by its horizontal delta.
+`ScrollView(.horizontal, wheel: "horizontal")` sets the `stripWheel` property. `"horizontal"` is the only value `wheel:` accepts. It takes trackpad gestures that start more horizontal than vertical and wheel events with a horizontal delta.
+It scrolls by the horizontal delta and lets the surrounding list scroll vertically even over a strip wider than its row.
 
 ### Pager physics
 
@@ -116,41 +116,44 @@ every settle runs on Core Animation as keyframes (simulated once per input on th
 
 ### Line metrics
 
-`lineHeight(1.4)` makes every line box 1.4 × the font size tall and `lineHeight(points: 20)` (`lineHeightPoints`) 20 pt, with the extra space split above and below the glyphs, exactly as CSS `line-height` in WebKit (baseline = (L − (ascent + descent)) / 2 + ascent, no rounding of the box), so a port of an HTML card is as tall as the original.
-It inherits like `font`: set it once on the root (`.font(size: 14).lineHeight(1.3)` for `body { font-size: 14px; line-height: 1.3 }`). Without it, text uses the default line metrics (see **Text box height**).
+`lineHeight(1.4)` sets each line box to 1.4 × font size, and `lineHeight(points: 20)` (`lineHeightPoints`) sets it to 20 pt.
+Like CSS `line-height` in WebKit, it splits extra space above and below the glyphs (baseline = (L − (ascent + descent)) / 2 + ascent, with no box rounding), preserving the height of a ported HTML card.
+It inherits like `font` (`.font(size: 14).lineHeight(1.3)` on the root for `body { font-size: 14px; line-height: 1.3 }`). Otherwise see **Text box height** for the default.
 
-**Text box height.** A `Text` box is `lines × (lineHeight + spacing)` tall, where `lineHeight = floor(ascent + descent)` and `spacing = floor(lineHeight × 0.12)`; the interline spacing is added after the last line too (13 pt: 16 per line, 15 pt: 19, 18 pt: 23). Glyphs sit at the top of the box, so the extra spacing is below the last line.
-Don't add `padding(bottom: 1/2/3)` to compensate; the box already includes it. A `lineHeight(...)` text is exactly its lines.
+**Text box height.** A `Text` box is `lines × (lineHeight + spacing)` tall, with `lineHeight = floor(ascent + descent)` and `spacing = floor(lineHeight × 0.12)` (13 pt: 16 per line, 15 pt: 19, 18 pt: 23).
+Glyphs sit at the top, leaving spacing below even the last line, so omit compensating `padding(bottom: 1/2/3)`. A `lineHeight(...)` text is exactly as tall as its lines.
 
-`smoothFonts()` draws the text with Core Graphics font smoothing (slightly heavier strokes); other texts keep smoothing off.
-With `textAlign(.center)` a smoothed text is centred without rounding to whole points, the way a centred AppKit label (`NSTextField(labelWithString:)` with `alignment = .center`) places its glyphs, so `Text(t).smoothFonts().textAlign(.center)` in the label's frame matches such a label.
+`smoothFonts()` enables Core Graphics font smoothing (slightly heavier strokes), off by default.
+With `textAlign(.center)`, smoothed text centres without whole-point rounding, like an AppKit label (`NSTextField(labelWithString:)` with `alignment = .center`). `Text(t).smoothFonts().textAlign(.center)` matches the label in the same frame.
 
 `strikeStyle("legacy")` draws the text's strikethrough (`strikethrough()` or span `strike`) itself: Core Text does not draw the line; a 1 pt rect in the range's colour is filled at the baseline minus half the cap height of the range's font, unrounded, from the floored to the ceiled offsets of each attribute run on each line. Copy still carries the strikethrough.
 Without it (the default) Core Text draws the line on whole pixels.
 
 ### Counter and roll metrics
 
-**Animated counters.** `Text("\(count)").counter()` draws every character as its own glyph layer, placed exactly where a plain `Text` would draw it, with equal-width (tabular) digits.
+**Animated counters.** `Text("\(count)").counter()` puts each character on a glyph layer at its plain `Text` position, with equal-width (tabular) digits.
 - When the text changes, only the changed characters move: the old one rises 0.6 of the line height, shrinks to 0.3 and fades out while the new one comes up from below, grows from 0.3 and fades in, in 0.42 s on the curve `(0.3, 0, 0.2, 1)`; nothing is clipped. Digits go up when the number grows and down when it shrinks; `counter(reversed: true)` flips that (countdowns).
 - The common prefix and suffix stay put and the rest is paired from the right, so `99` → `100` changes the two nines and brings in a new `1`, and kept characters glide to their new x on the same curve. When the width change moves the counter itself (centred or trailing), its glyphs glide from their old place too.
 - A change during a change continues from what is on screen: leaving glyphs keep leaving, and a digit coming back (`18` → `19` → `18`) turns around from where it is.
-- `counter(count: n)` animates only that substring and treats the rest as one prefix and one suffix (`"12 participants"` with `count: "12"`). `kerned:` is accepted and has no effect (positions always come from the whole line). There are no modes: `counter("rolling")` is a compile error. The arguments compile to the Text's `counter`, `counterCount`, `counterKerned` and `counterReversed` properties.
+- `counter(count: n)` animates only that substring, keeping one prefix and one suffix (`"12 participants"` with `count: "12"`). `kerned:` is accepted but has no effect (positions always use the whole line). There are no modes, so `counter("rolling")` is a compile error.
+  Arguments compile to the Text's `counter`, `counterCount`, `counterKerned` and `counterReversed` properties.
 - The first value, colour and font changes don't animate. Everything runs on Core Animation: nothing on the main thread while it animates, nothing at idle.
 
 **Rolling digits in.** `Text(…).roll(pending:, at:, duration: 0.42, delay: 0, turns: 2, curve: cubicBezier(0.25, 0, 0.2, 1))` rolls a one-line text's digits up from zero once: every digit becomes a column that steps from 0 through `value + 10 * min(turns, prefix / 10)` values (`prefix` is the number read so far, capped at 1,000,000), each value rising 0.6 of the line height,
 shrinking to 0.3 and fading as the next comes up, on linear keyframes sampled at 120 Hz from `curve`; the other characters stay put.
-- `pending: true` shows the zero state and waits. `at` is the absolute start (`CACurrentMediaTime`, seconds); the roll starts at `at + delay` and lasts `duration`, so several texts started from one clock stay in step.
+- `pending: true` shows zero and waits. The roll starts at `at + delay`, with absolute `at` in `CACurrentMediaTime` seconds, and lasts `duration`. Texts using one clock stay in step.
 - Each `at` plays once; a past one doesn't play. `at: 0` (or dropping `roll`) removes it, and so does a change of the text mid-roll.
-- The text's own bitmap is kept, hidden, under the columns until the roll ends, so nothing flickers. Core Animation only: one bitmap per distinct glyph, nothing on the main thread while it runs, nothing after it. The record compiles to the Text's `roll` property.
+- The hidden text bitmap stays under the columns until the roll ends to prevent flicker. Core Animation uses one bitmap per distinct glyph, with no main-thread work during playback or work afterward. The record compiles to the Text's `roll` property.
 
 ### Block backgrounds and quotes
 
-- **Block backgrounds.** A record with `background` and `block: true` joins the neighbouring block runs of that colour into one shape around their lines: each line's box (the line height plus 5 pt, 5 pt wider on each side), lines whose widths differ by less than 40 pt made equally wide, rounded outer corners (half the height on one line,
-  10 pt on several) and concave 5 pt corners where a line is narrower than its neighbour, filled once (no darker overlaps). The block reaches 5 pt left and right and about 4 pt above and below the text, so give the Text that much padding.
+- **Block backgrounds.** A record with `background` and `block: true` joins adjacent block runs of that colour. Line boxes add 5 pt to the line height and 5 pt on each side. Lines differing in width by less than 40 pt are made equally wide.
+  Outer corners are rounded (half the height on one line, 10 pt on several). Narrower lines have concave 5 pt corners at their joins. One fill avoids dark overlaps. Pad the Text by 5 pt left and right and about 4 pt top and bottom to fit the block.
 - **Block quotes.** A record's `quote: ["id": "q1", "color": .accent, "secondary": …, "tertiary": …, "icon": "icon.quote", "space": 4]` makes its run a block quote. Neighbouring runs with an equal `quote` record form one block, whose lines break `space` x 2 + 20 pt narrower and start `space` x 2 pt in; `space` + the line spacing goes above the block and 1.5 x `space` below it.
   Each line's box (the line height + 2 x `space`, the line width + 28 pt) merges with the next into one rect as wide as the widest, filled with `color` at 0.1 (3 pt corners), with the 3 pt bar on its leading edge (dashed with `secondary`, and `tertiary`;
   a `secondary` with alpha 0.2 is the monochrome style) and `icon` (an image name, tinted `color`) 4 pt from its top trailing corner. A text with a `lineLimit` lays its last allowed line out indented and spaced, without a block. Quoted lines are start-aligned. Spans have no collapsing.
-- **Code blocks.** A quote record with `code: true` fills its block with `tertiary` (else `color`) at 0.25 instead of `color` at 0.1, as a chat bubble's `pre` block. `header: "swift"` adds a header: 20 pt more above the block's first line, a 22 pt bar across the block's top (top corners rounded, `color` at 0.2) with the title in the text's font at medium weight in `color` 8 pt in, the block at least as wide as the title plus the quote insets, and `icon` (e.g. a copy glyph) tinted `color` 3 pt from the bar's trailing end instead of the block's corner. `link: "copy:1"` makes a click on the bar run the Text's `onLink` with that target, so a document copies the block's text itself.
+- **Code blocks.** A quote record with `code: true` fills with `tertiary` (else `color`) at 0.25 instead of `color` at 0.1, like a chat bubble's `pre` block. `header: "swift"` adds 20 pt above the first line and a 22 pt bar across the top (rounded top corners, `color` at 0.2).
+  The title uses the text's font at medium weight in `color`, inset 8 pt. The block is at least the title width plus quote insets. The `icon` (e.g. a copy glyph), tinted `color`, sits 3 pt from the bar's trailing end instead of at the block's corner. `link: "copy:1"` sends that target to the Text's `onLink` when the bar is clicked so the document can copy the block's text.
 
 ## Images and SVG
 
@@ -164,8 +167,8 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 
 ### SVG support
 
-`Svg(…)` takes a constant: inline SVG text (starting with `<`) or a file name. The compiler finds files next to the `.loom` source (`loomc`) or through the host's resolver (by default the host's main bundle); names must be relative and must not contain `..`.
-The SVG is parsed when the document compiles, never at run time, into validated vector data stored in the `.loomb` (only documents that use `Svg` carry this section). Identical drawings are stored once. A one-axis `frame` (also a percentage) keeps the drawing's aspect ratio.
+`Svg(…)` takes constant SVG text (starting with `<`) or a file name. The compiler looks next to the `.loom` source (`loomc`) or uses the host resolver (main bundle by default). Names must be relative and contain no `..`.
+Compilation parses and validates SVG, storing vector data in the `.loomb` once per identical drawing. There is no runtime parsing. Only documents using `Svg` carry this section. A one-axis `frame` (including a percentage) preserves the drawing's aspect ratio.
 
 - **Drawn:** `path` (the whole path grammar;
   arcs become cubic curves), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
@@ -180,7 +183,7 @@ The SVG is parsed when the document compiles, never at run time, into validated 
 
 ### Pixel centring
 
-`pixelCenter()` on a stack floors the centring offset to device pixels (half points on Retina): on the cross axis, and on the main axis when the stack is taller (wider) than its children and has no flexible child. By default centring rounds down to whole points.
+`pixelCenter()` on a stack floors centring to device pixels (half points on Retina) on the cross axis, and on the main axis if the stack is taller (wider) than its children and none is flexible. Default centring floors to whole points.
 - `pixelCenter("round")` rounds the offset to the nearest whole point instead (`round((H - h) / 2)`). On a `ZStack` it rounds both axes to whole points.
 - `pixelCenter("roundX")` rounds the horizontal centre to whole points and snaps the vertical inset from the bottom to backing pixels.
 - A plain `pixelCenter()` leaves a `ZStack` flooring to whole points.
@@ -189,7 +192,7 @@ The SVG is parsed when the document compiles, never at run time, into validated 
 
 ### Aspect ratio table
 
-`aspect(ratio)` fixes width ÷ height. The height comes from the width when the view has an explicit width (`frame(width:)`, also a percentage) or its content has no height; otherwise the content's height wins and the ratio is ignored. At 400 pt:
+`aspect(ratio)` fixes width ÷ height. Width determines height if set explicitly (`frame(width:)`, including percentages) or if the content has no height. Otherwise the content height wins and the ratio is ignored. At 400 pt:
 
 | View | Frame |
 |---|---|

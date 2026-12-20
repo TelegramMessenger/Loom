@@ -25,7 +25,8 @@ Use `text.containerSize(title, 13)` for the unconstrained [width, height] of a n
 
 ### fontDesign
 
-`fontDesign(.rounded)` (also `font(size: 20, weight: .bold, design: .rounded)`; `.serif`, `.monospaced`, `.default`) sets the system font's design. `.app` draws and measures with the font family the host installed for the app's text (`LoomTextMetrics.setHostFonts`), at the size and weight given, and with the system font when the host installed none. At a backing scale of 1 it is drawn with font smoothing, as host-shaped text is, so a `Text` with `.app` and the same size and weight is pixel-equal to the host's own text at every scale.
+`fontDesign(.rounded)` (also `font(size: 20, weight: .bold, design: .rounded)`; `.serif`, `.monospaced`, `.default`) sets the system font's design. `.app` draws and measures with the font family the host installed for the app's text (`LoomTextMetrics.setHostFonts`), at the size and weight given, and with the system font when the host installed none.
+At a backing scale of 1 it is drawn with font smoothing, as host-shaped text is, so a `Text` with `.app` and the same size and weight is pixel-equal to the host's own text at every scale.
 
 ### fontFeatures
 
@@ -51,7 +52,8 @@ Tags that aren't four ASCII letters or digits are ignored, and a list with no va
 
 ### lineBreak
 
-`lineBreak(.middle)` (`truncation`) puts the ellipsis in the middle of the last line (a file name keeps its ending); `.head` puts it first, `.tail` is the default. `lineBreak(.balance)` never truncates and wraps lines to even widths. `lineBreak(.clip)` with `lineLimit(n)` keeps the first n lines where they wrap and adds no ellipsis, as a collapsed paragraph with a "More" link over its last line draws it; `text.measure` takes it as `"truncation": "clip"` with `"rendered": true`.
+`lineBreak(.middle)` (`truncation`) puts the ellipsis in the middle of the last line (a file name keeps its ending); `.head` puts it first, `.tail` is the default. `lineBreak(.balance)` never truncates and wraps lines to even widths.
+`lineBreak(.clip)` with `lineLimit(n)` keeps the first n lines where they wrap and adds no ellipsis, as a collapsed paragraph with a "More" link over its last line draws it; `text.measure` takes it as `"truncation": "clip"` with `"rendered": true`.
 
 ### firstLineIndent
 
@@ -81,7 +83,7 @@ A `Text` box is `lines × (lineHeight + spacing)` tall, the interline spacing ad
 `Text { Span("Run "); Span("npm i").code(); Span(" now").bold().color(.red) }` · `Text(spans: list)`
 
 - A span takes `bold()`, `italic()`, `fontWeight`/`weight`, `font(size:weight:)`, `fontSize`, `monospaced()`, `rounded()`, `code()`, `kerning(points)`, `color(…)`, `background(…)`, `pill(…)`, `strikethrough()`, `underline()`, `spoiler()`, `emoji(id)`, `image(name)` and `link(target)`.
-- From data, `Text(spans: item.parts)` takes a list of records with the fields `text`, `weight`, `italic`, `mono`, `rounded`, `code`, `size`, `name` (a PostScript font name, as in `measureText`), `kern` (letter spacing in points, -100…100, as NSAttributedString `.kern`), `color`, `background`, `backgroundPadding`, `block`, `pill`, `strike`, `underline`, `spoiler`, `emoji`, `image`, `link`, `quote` and `style`.
+- `Text(spans: item.parts)` reads a list of records with fields `text`, `weight`, `italic`, `mono`, `rounded`, `code`, `size`, `name` (a PostScript font name, as in `measureText`), `kern` (letter spacing in points, -100…100, as NSAttributedString `.kern`), `color`, `background`, `backgroundPadding`, `block`, `pill`, `strike`, `underline`, `spoiler`, `emoji`, `image`, `link`, `quote` and `style`.
 - A host that still needs an attributed string or shaped lines builds them from span records with `TextSystem.attributedSpans(spans, font:, color:, theme:)` or `TextSystem.shapeSpans`, instead of setting fonts, colours and kerning itself.
 A span's `style` names a host font style (`"appText.italic"`): the run takes the theme's native font for that style, its `style.weight` variant when the span has a `weight`, in place of the element's font with `weight`, `mono`, `italic` or `rounded` applied, so a host can carry the exact face of each run of rich text it hands over; a style the theme does not know is ignored.
 - The paragraph is one text layout: spans add no layers or elements, and tests read only the plain `text`. At most 512 spans.
@@ -136,7 +138,9 @@ The capsule may leave the text box, so give the `Text` that much padding: `Text(
 
 ### Inline images, emoji and spoilers
 
-`Span("#").image("icon.x")` draws a theme image inside the sentence. `Span("👍").emoji(fileId)` keeps the emoji's place for a custom emoji the host's image source draws (the `hosting` topic). An emoji id with a colon that no inline media takes and the theme resolves as an image (`"theme:Icon_EmojiLock:white:0.8"`) is that image stretched into the emoji's box, so an icon keeps the placeholder's advance where `image` would take the icon's own width. `||hidden||` with `markdown(.rich)`, or `Span("…").spoiler()`, hides the glyphs under animated dust until a click reveals them. The click runs the nearest `.onTextAction` with `phase == "reveal"` (the `input` topic).
+`Span("#").image("icon.x")` draws a theme image inside the sentence. `Span("👍").emoji(fileId)` keeps the emoji's place for a custom emoji the host's image source draws (the `hosting` topic).
+An emoji id with a colon that no inline media takes and the theme resolves as an image (`"theme:Icon_EmojiLock:white:0.8"`) is that image stretched into the emoji's box, so an icon keeps the placeholder's advance where `image` would take the icon's own width.
+`||hidden||` with `markdown(.rich)`, or `Span("…").spoiler()`, hides the glyphs under animated dust until a click reveals them. The click runs the nearest `.onTextAction` with `phase == "reveal"` (the `input` topic).
 
 ## Measuring text
 

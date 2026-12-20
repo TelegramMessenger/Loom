@@ -165,7 +165,7 @@ A native text field. `onChange` runs after every edit with `newValue`, `onTap` o
 
 The native search field, 30 pt tall and as wide as offered, with a magnifier, a placeholder and a clear button; Escape clears it. Clicking the magnifier returns keyboard focus to an existing query.
 Each edit writes the trimmed text and runs `onChange`. `onFocus { … }` runs with `focused` and `responder` as it gains and loses focus; `onTap { … }` runs on Return, which the field then keeps; `.loading(true)` shows a spinner. In `loomc shot` the typed text is not drawn; tests read the slot.
-`chrome: false` draws only the input: the typed text, the caret and the selection, with no fill, border, corners, magnifier, placeholder, clear button or spinner, so a frame drawn around it supplies the look. The field covers its whole frame, so a click anywhere on it focuses it; its leading and trailing padding inset the text, and a click in the trailing padding clears the query (or ends an empty search) as the clear button does.
+`chrome: false` draws only text, caret and selection. A surrounding view can supply the styling. The field omits the fill, border, corners, magnifier, placeholder, clear button and spinner. Leading and trailing padding inset the text. The whole frame accepts clicks to focus. Clicking the trailing padding acts like the clear button, clearing the query or ending an empty search.
 
 ### TokenField
 

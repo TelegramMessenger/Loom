@@ -241,7 +241,8 @@ The host window must be non-opaque with a clear background (a borderless transpa
 
 `particles(birthRate:, lifetime:, velocity:, direction: -90, emissionRange:, scale:, alphaSpeed:, color:, image:, size: 8, x: 0.5, y: 0.5, shape: "point" | "line" | "rectangle" | "circle", cells: [[…], …])` emits particles from the view (angles in degrees, `x`/`y` as fractions of the frame, no `image` = a soft dot);
 `cells` gives several particle kinds. The other `CAEmitterCell` names (`lifetimeRange`, `velocityRange`, `spin`, `spinRange`, `scaleRange`, `scaleSpeed`, `alphaRange`, `xAcceleration`, `yAcceleration`, `colorRange`, `width`, `height`, `mode`, `renderMode`) are accepted too.
-`playing: false` pauses emission without rebuilding the cells: the emitter's birth rate drops to 0, live particles finish their lifetime and fade out naturally, and `playing: true` resumes (a one-shot emitter bursts again for its `duration`). Changing only `playing` never restarts the emitter. Changing only `x`, `y`, `width` or `height` moves where new particles are born and leaves the live ones where they were, so a document can drag an emitter along a playhead every frame.
+`playing: false` sets the birth rate to 0 without rebuilding cells. Live particles finish their lifetimes and fade out. `playing: true` resumes emission. A one-shot emitter bursts again for its `duration`. Changing only `playing` never restarts the emitter.
+Changing only `x`, `y`, `width` or `height` moves the origin of new particles without moving existing ones. This lets an emitter follow a playhead every frame.
 `particles(style: "spoiler", revealed: r)` is hidden-media dust that fades out when `revealed`. Untrusted documents keep at most 300 live particles. A native host shows the same dust with the public `LoomMediaDustLayer`: `layout(in:particles:)`, `cut(_:)` for holes, `setRevealed(_:animated:)` and `windowFrozen`.
 
 ### replicate

@@ -1,19 +1,19 @@
 # Input
 
-Pointer actions and the values they receive, pointer feedback, keys and the order they are routed in, focus, text input, keyboard selection in a list, and drag and drop. Read it when a view reacts to the user.
+Pointer actions and their values, pointer feedback, key routing order, focus, text input, list keyboard selection, and drag and drop.
 
 [Rules](#rules) · [Pointer actions](#pointer-actions) · [Pointer feedback](#pointer-feedback) · [Keys](#keys) · [Focus](#focus) · [Text input](#text-input) · [Keyboard selection in a list](lists.md#keyboard-selection-in-a-list) · [Drag and drop](#drag-and-drop)
 
 ## Rules
 
-1. An action modifier runs a block: `.onTap { … }`, `.onDoubleTap`, `.onLongPress`, `.onHover`, `.onDrag`, `.onMagnify`, `.onRotate`, `.onPress`, `.onScroll`, `.onSwipe`, `.onMenu`, `.onLink`, `.onChange`, `.onDrop`. The block can read the values in the table below as plain names.
+1. Action modifiers run a block: `.onTap { … }`, `.onDoubleTap`, `.onLongPress`, `.onHover`, `.onDrag`, `.onMagnify`, `.onRotate`, `.onPress`, `.onScroll`, `.onSwipe`, `.onMenu`, `.onLink`, `.onChange`, `.onDrop`. Blocks read the table values as plain names.
 2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off.
 3. Keys go to the focused control first (Space and Return activate it, arrows move a slider), then to a focused text field, then to the document's `on key(name, modifiers)`.
-4. `on key` gets a key only while no text field has the keyboard; use `on fieldKey` for keys typed into a field (the app's screens and add-ons).
-5. Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and text fields in document order; Escape clears focus. A focused button inside nested scroll views is revealed through each scroll view.
+4. `on key` receives keys only when no text field has focus. Use `on fieldKey` for keys typed into fields in the app's screens and add-ons.
+5. Tab and Shift-Tab traverse buttons, tappable views, toggles, sliders and text fields in document order. Escape clears focus. Each enclosing scroll view reveals a focused button.
 6. A text field writes its binding on every edit and runs `.onChange`; Return runs its `.onTap`.
-7. Updates during a drag render without animation, so a view follows the pointer; the release update animates with the view's curve.
-8. Tests drive taps, menus, keys, focus, typing, scrolling and swipes; they cannot drag, hover or drop. Put the work in a `func` or an `on` handler that a test can call with `handle`.
+7. Drag updates render without animation to follow the pointer. The release update animates with the view's curve.
+8. Tests drive taps, menus, keys, focus, typing, scrolling and swipes. They cannot drag, hover or drop. Put that work in a `func` or `on` handler and test it with `handle`.
 
 | Action | Runs | Values |
 |---|---|---|
@@ -40,22 +40,22 @@ Pointer actions and the values they receive, pointer feedback, keys and the orde
 
 `onTap { actions }` (alias `action`)
 
-Runs on mouse up over the view, and on Space or Return while the view has focus. A drag never taps. On a control it runs with the control's own action: `TextField` runs it on Return, and `Toggle(value:)` runs it when it has no `.onChange`.
-A block that reads `x`, `y` gets the click point in the view and `rootX`, `rootY` in the document, as in `onMenu` (a name the document defines keeps its meaning); a keyboard or VoiceOver activation and `tap("id")` use the view's centre. Text fields and `Segments` pass their own values and have no pointer position.
+Runs on mouse up over the view or on Space or Return when focused. A drag never taps. On controls it runs with the control's action. `TextField` runs it on Return, and `Toggle(value:)` runs it when it has no `.onChange`.
+Blocks that read `x`, `y` get the click point in the view and `rootX`, `rootY` in the document, as in `onMenu`. Document-defined names keep their meaning. Keyboard and VoiceOver activation and `tap("id")` use the view's centre. Text fields and `Segments` supply their own values without a pointer position.
 
 ### onDoubleTap
 
-`onDoubleTap { actions }`: runs on the mouse up of a double click, with `x`, `y` the click point in the view; `onTap` still runs on each click.
+`onDoubleTap { actions }` runs on double-click mouse up with the click point `x`, `y` in the view. `onTap` still runs on each click.
 
 ### onLongPress
 
-`onLongPress { actions }`: runs when the view is held for 0.35 s without moving more than 2 pt; the mouse up that follows does not tap.
+`onLongPress { actions }` runs after a 0.35 s hold with at most 2 pt of movement. The following mouse up never taps.
 
-`onLongPress(delay: seconds) { actions }` (or `.longPressDelay(seconds)` next to it) holds for that view's own delay instead of 0.35 s (`LoomView.longPressDelay`); a shorter click still taps.
+`onLongPress(delay: seconds) { actions }` (or adjacent `.longPressDelay(seconds)`) overrides the 0.35 s default (`LoomView.longPressDelay`). A shorter click still taps.
 
-`.windowPointerPress()` judges that view's tap and long press by the window's own hit test at release, not by the view's frame: a release over a sheet, a native view or a window above it does nothing, and moving the window cancels the press.
+`.windowPointerPress()` uses the window's hit test at release for taps and long presses. Releasing over a sheet, native view or window above the view does nothing. Moving the window cancels the press.
 
-With a `delay:` and an `onDrag` on or around the view, the long press starts that drag: every later move runs `onDrag`, and the release runs it with `ended`:
+With `delay:` and `onDrag` on the view or an ancestor, the long press starts the drag. Later moves run `onDrag`, and release runs it with `ended`:
 
     Tile(item).onLongPress(delay: 0.25) { lifted = item.id }
         .onDrag { if ended { drop(item.id, dx, dy); lifted = "" } else { liftOffset = [dx, dy] } }
@@ -66,12 +66,12 @@ With a `delay:` and an `onDrag` on or around the view, the long press starts tha
 
 ### onHover
 
-`onHover { actions }`: runs with `hovering` true when the pointer enters the view and false when it leaves: `.onHover { playing = hovering }`.
-A block that reads `x` or `y` also runs on each pointer move over the view, a press included, with the pointer in the view; leaving passes `hovering` false and the last point: `.onHover { picker.hover(hovering, x, y) }`.
+`onHover { actions }` gets `hovering` true on pointer entry and false on exit, as in `.onHover { playing = hovering }`.
+Reading `x` or `y` also triggers the block on each move over the view, including a press, with view coordinates. Exit passes `hovering` false and the last point: `.onHover { picker.hover(hovering, x, y) }`.
 
 ### onAppear, onDisappear
 
-`onAppear { actions }` runs once after the update that creates the view, `onDisappear { actions }` once after the update that removes it. In a lazy list they follow the row key (the `lists` topic): `Tile(it).onAppear { emit("load", it.id) }`.
+`onAppear { actions }` runs once after the update that creates the view. `onDisappear { actions }` runs once after the update that removes it. Lazy lists follow the row key (the `lists` topic): `Tile(it).onAppear { emit("load", it.id) }`.
 
 ### onDrag
 
@@ -81,126 +81,129 @@ A block that reads `x` or `y` also runs on each pointer move over the view, a pr
     Circle().fill(.accent).frame(width: 40, height: 40).offset(x: pos)
         .onDrag { if ended { withAnimation(0.3) { pos = 0 } } else { pos = dx } }
 
-Runs while the mouse drags over the view, after it moved 3 pt (see `dragThreshold`), with `dx`, `dy` (the translation since mouse down), `ended` (true once, on release) and `x`, `y` (the mouse-down point in the view). Follow the pointer with state the drag writes, and settle on `ended`. A drag never taps.
+Runs during a drag over the view after 3 pt of movement (see `dragThreshold`). `dx`, `dy` give translation since mouse down, `ended` is true once on release, and `x`, `y` give the mouse-down point in the view. Use state to follow the pointer and settle on `ended`. A drag never taps.
 
-`modifiers` lists the keys held at that event as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`), so Shift can unlock an aspect ratio. The block also reads `vx`, `vy`: the pointer velocity in points per second, measured over the last 80 ms of moves (the estimate `NSPanGestureRecognizer` gives; `vx` follows the reading direction like `dx`).
-A release after the pointer rested for more than 80 ms reports 0. `began` is true on the first call of the drag only, also when that call is the release. Fling on release with the velocity:
+`modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`), so Shift can unlock an aspect ratio. `vx`, `vy` give the `NSPanGestureRecognizer` velocity estimate in points per second over the last 80 ms of moves. `vx` follows reading direction like `dx`.
+Release reports 0 velocity after more than 80 ms at rest. `began` is true only on the first call, even if that call is the release. Use velocity to fling on release:
 
     .onDrag { if ended { withAnimation(.spring) { pos = abs(vx) > 600 ? (vx > 0 ? 160 : -160) : 0 } } else { pos = dx } }
 
 
-In a lazy list the drag and `onPress` follow the row key: if the row is recycled, later moves, the one `ended` and `onPress(false)` reach the view of that key (`dx`, `dy` still from the mouse-down point), or the original view's block if the key is gone.
+In lazy lists, drag and `onPress` follow the row key. After recycling, moves, the single `ended` and `onPress(false)` reach the view for that key or the original view's block if the key is gone. `dx`, `dy` still use the mouse-down point.
 ### dragThreshold
 
-`dragThreshold(points)` on a view with `onDrag` sets how far the mouse must move from the mouse-down point before that drag starts. `dragThreshold(0)` starts it on the first moved point, so a 1 pt or 2 pt move already runs the block, and a release away from the mouse-down point with no drag event runs it once with `ended`; a press released without moving is still a tap.
+`dragThreshold(points)` sets how far the pointer must move from mouse down to start `onDrag`. `dragThreshold(0)` starts it on the first move, even by 1 pt or 2 pt. At this threshold, releasing elsewhere without a drag event runs the block once with `ended`. A release without movement still taps.
 
     state size = 0.5
     Rect().frame(width: 30, height: 240)
         .onDrag { size = max(0, min(1, 1 - (y + dy) / 240)) }
         .dragThreshold(0)
 
-Without the modifier the view uses `LoomView.dragThreshold` (3 pt). The value applies to that drag only: a press on another view keeps its own slop, so a tap that moves 1 pt there still taps when released inside. While a view with `onDrag` is under the mouse-down point, its threshold is also the slop of the taps it covers, as `LoomView.dragThreshold` would be. Negative values count as 0.
+The default is `LoomView.dragThreshold` (3 pt). The threshold applies to that drag and, when the view with `onDrag` is under the mouse-down point, to the taps it covers, like `LoomView.dragThreshold`. Other views keep their own slop, so a tap that moves 1 pt and releases inside still taps there. Negative values count as 0.
 
 ### onPress
 
-`onPress { actions }`: runs with `pressed` true when the mouse goes down on the view, and once with `pressed` false when it comes up or the press is cancelled (the view leaves the window, or another press begins).
-`x`, `y` are the pointer in the view; a cancelled press reports the last pointer position the view saw.
-The false call comes after a drag on the same view, after a long press and after a release outside the view. A Control-click opens the context menu instead of starting a press. If something else swallows the mouse up, the press ends when another press begins or the view leaves the window.
-It runs alongside `onTap`, `onDrag` and `onLongPress` on the same view and does not change them. The deepest view with the handler under the pointer gets it, and `disabled` turns it off.
-`loomc test` cannot press; put the work in a `func` or an `on` handler that a test can call with `handle`.
+`onPress { actions }` runs with `pressed` true on mouse down and once with `pressed` false on mouse up or cancellation. Leaving the window or starting another press cancels it.
+`x`, `y` give view coordinates. Cancellation reports the last point the view saw.
+The false call follows a drag on the same view, a long press or release outside. Control-click opens the context menu instead. If something swallows mouse up, another press or the view leaving the window ends the press.
+Runs alongside `onTap`, `onDrag` and `onLongPress` on the same view without changing them. The deepest handler under the pointer wins. `disabled` turns it off.
+`loomc test` cannot press. Put the work in a `func` or `on` handler and test it with `handle`.
 
 ### onScroll
 
-`onScroll { actions }`: runs for every trackpad or wheel scroll event over the view and consumes it, so nothing under it scrolls for that event.
-`dx`, `dy` are `scrollingDeltaX` and `scrollingDeltaY` of the event: points when `precise` is true (a trackpad), lines for a mouse wheel. `x`, `y` are the pointer in the view, `t` is the event timestamp in seconds and `modifiers` is the list of held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`). `inverted` is true when the deltas are inverted from the device (natural scrolling), so `inverted ? dx : -dx` follows the fingers whatever the setting.
-`phase` is "began", "changed", "ended" or "cancelled" for a trackpad gesture and "" for a plain wheel. `momentum` is true for the inertial events that follow a finger lift, and `momentumPhase` is then "began", "changed", "ended" or "cancelled" ("" otherwise), so a view can settle exactly when the inertia stops.
-The deepest view with the handler under the pointer at "began" gets the whole gesture and its momentum, even when the pointer leaves it; once such a gesture ends, its momentum events are swallowed until the momentum ends, even if the view is gone. Leaving the window ends a live gesture with phase "cancelled". A plain wheel looks for the view under the pointer on every event.
-A gesture that began over no handler is left to the normal scrolling, and so are its momentum events. Documents without `onScroll` behave exactly as before.
-`loomc test` cannot scroll this way; put the work in a `func` or an `on` handler that a test can call with `handle`.
+`onScroll { actions }` consumes every trackpad or wheel scroll event over the view, preventing scrolling below it.
+`dx`, `dy` give the event's `scrollingDeltaX` and `scrollingDeltaY` in points when `precise` is true (trackpad) and lines for a mouse wheel. `x`, `y` give view coordinates. `t` is the timestamp in seconds, and `modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`).
+`inverted` is true for deltas inverted from the device (natural scrolling). `inverted ? dx : -dx` follows the fingers in either setting.
+Trackpad `phase` is "began", "changed", "ended" or "cancelled". A plain wheel passes "". `momentum` is true during inertia after a finger lift. `momentumPhase` is then "began", "changed", "ended" or "cancelled" ("" otherwise), so a view can settle when inertia stops.
+The deepest handler under the pointer at "began" gets the whole gesture and its momentum, even if the pointer leaves. After the gesture ends, momentum events are swallowed until inertia stops, even if the view is gone. Leaving the window ends a live gesture with phase "cancelled". A plain wheel checks the view under the pointer on every event.
+Gestures that start over no handler and their momentum scroll normally. Documents without `onScroll` behave as before.
+`loomc test` cannot scroll this way. Put the work in a `func` or `on` handler and test it with `handle`.
 
 ### onMagnify, onRotate
 
-`onMagnify { actions }` and `onRotate { actions }`: the deepest view with the handler under the pointer when a trackpad pinch or rotation begins gets every event of that gesture.
-While a view's `onDrag` or `onPress` is running, a pinch or rotation anywhere in the window goes to that view's own `onMagnify` or `onRotate`, so a lifted item scales mid-drag.
-`onMagnify` runs with `magnification` (the change since the previous event, as `NSEvent.magnification`: scale by `1 + magnification`) and `ended`.
-`onRotate` runs with `degrees` (the change since the previous event, counterclockwise positive) and `ended`. `ended` is true on the final event of the gesture.
-Both also get `x`, `y`, the pointer in the view, and `cancelled`, true on the last event when the system cancelled the gesture (`ended` is true then too).
-Both are opt-in, run alongside an `onDrag` on the same view, never tap, and update without animation like a drag.
-`loomc test` cannot send them; put the work in a `func` or an `on` handler that a test can call with `handle`.
+`onMagnify { actions }` and `onRotate { actions }` route every event of a trackpad pinch or rotation to the deepest handler under the pointer at the start.
+During a view's `onDrag` or `onPress`, pinches or rotations anywhere in the window go to its own `onMagnify` or `onRotate`, so a lifted item can scale mid-drag.
+`onMagnify` gets `magnification` (change since the previous event, as `NSEvent.magnification`: scale by `1 + magnification`) and `ended`.
+`onRotate` gets `degrees` (change since the previous event, counterclockwise positive) and `ended`. `ended` is true on the final event.
+Both get `x`, `y` in view coordinates and `cancelled`, true on the final event if the system cancelled the gesture (`ended` is also true).
+Both are opt-in, run alongside `onDrag` on the same view, never tap and update without animation.
+`loomc test` cannot send these gestures. Put the work in a `func` or `on` handler and test it with `handle`.
 
 ### onLook
 
-`onLook { actions }`: mouse look for games (pointer lock). A click on the view locks the pointer: the click also gives the document keyboard focus and the cursor hides and stays where it was.
-Every mouse move or drag then runs the block with `dx`, `dy` (points the mouse moved since the last call, positive `dy` is down) and `locked` true, at most once per frame. The locking click runs nothing else; later clicks run `onTap` and `onPress` at the lock point, so a game can shoot.
-The block also runs once with `dx`, `dy` 0 and `locked` true when the lock starts, and once with `locked` false when it ends, so a game can pause or show "click to play".
-The lock ends on Esc (the document still gets `on key("escape")`), when the document loses keyboard focus, the window stops being key or visible, a sheet, menu or modal opens, the app is deactivated,
-on a right click, Control-click or Command shortcut, and when the view or the handler's view leaves the screen or is disabled.
-While it is locked, scroll, swipe, pinch and rotation go to the document's `onScroll`, `onSwipe`, `onMagnify` and `onRotate` and never scroll anything else.
-A document cannot lock the pointer from a timer, an action or a key: only a click with no modifier on the view, in the key window of the active app, starts it, and a control above the view at the click takes the click instead. The host shows its "Press Esc to exit" notice when the lock starts.
-`loomc test` cannot lock the pointer; put the look math in a `func` or an `on` handler that a test can call with `handle`.
+`onLook { actions }` enables mouse look for games (pointer lock). Clicking the view locks the pointer, focuses the document and hides the cursor in place.
+Moves and drags run the block at most once per frame with `dx`, `dy` (points since the last call, positive `dy` is down) and `locked` true. The locking click runs nothing else. Later clicks run `onTap` and `onPress` at the lock point, so a game can shoot.
+The block runs once at lock start with `dx`, `dy` 0 and `locked` true, and once at the end with `locked` false, so a game can pause or show "click to play".
+Lock ends on Esc (the document still gets `on key("escape")`), loss of document keyboard focus, the window ceasing to be key or visible, a sheet, menu or modal opening, app deactivation,
+right click, Control-click, a Command shortcut, or the view or handler's view leaving the screen or becoming disabled.
+During lock, scroll, swipe, pinch and rotation go to the document's `onScroll`, `onSwipe`, `onMagnify` and `onRotate` without scrolling anything else.
+Only an unmodified click on the view in the active app's key window starts the lock. Timers, actions and keys cannot. A control above the view at that point takes the click instead. The host shows "Press Esc to exit" when locking.
+`loomc test` cannot lock the pointer. Put the look math in a `func` or `on` handler and test it with `handle`.
 
 ### yieldsToControls
 
-`yieldsToControls()` (or `yieldsToControls(cond)`) on a view with `onDrag`, `onPress`, `onMenu`, `onScroll`, `onMagnify` or `onRotate` makes that handler step aside when a control draws above the view at the pointer.
-A control is a button, a view with `onTap`, `onLongPress` or `onPress`, a slider, a segmented control, a toggle, a text field or a scroll view or list. A control inside the view does not count.
-A drag, press, pinch or rotation that starts over such a control is not armed, so the control tracks it as usual, and a right click or Control-click over it doesn't open the view's `onMenu` (a control with its own `onMenu` opens that one). For `onScroll` only a scroll view or list above the view counts, and the event then scrolls it normally.
-"Above" means later in document order; inside a depth-ordered container `zIndex` is honoured, and elements in a `belowNatives()` plane are still compared by document order.
+`yieldsToControls()` (or `yieldsToControls(cond)`) makes `onDrag`, `onPress`, `onMenu`, `onScroll`, `onMagnify` or `onRotate` yield to a control drawn above the view at the pointer.
+Controls include buttons, views with `onTap`, `onLongPress` or `onPress`, sliders, segmented controls, toggles, text fields, scroll views and lists. Controls inside the view do not count.
+Drags, presses, pinches and rotations that start over such a control leave tracking to it. Right click or Control-click there skips the view's `onMenu`. A control with its own `onMenu` opens that menu. For `onScroll` only scroll views and lists above the view count, and they scroll normally.
+"Above" means later in document order. Depth-ordered containers honour `zIndex`. Document order still applies in a `belowNatives()` plane.
 A disabled control without onTap does not count; a disabled view with onTap, a text field, a scroll view or a list still does.
-Without the modifier a handler claims the gesture whatever is above it.
+Without the modifier, the handler claims the gesture regardless of what draws above it.
 
 ### takesFocus
 
-`takesFocus(false)` on a view keeps a click on it from making the `LoomView` the first responder, so a text field being edited elsewhere keeps its focus. A control drawn above the view still takes focus when it is the one clicked.
-`takesFocus(true)` is the default. Documents that never use the modifier do no extra work on a click.
+`takesFocus(false)` keeps a click on the view from making the `LoomView` first responder, preserving focus in a text field elsewhere. A control above the view still takes focus if clicked.
+`takesFocus(true)` is the default. Documents without the modifier do no extra work on click.
 
 ### busy
 
-`busy(cond)` marks a control that is waiting for the action it started, such as a write to a server.
-While `cond` is true, clicks, Return, Space, VoiceOver presses and custom accessibility actions do nothing on the view and everything inside it, and hover and press effects stay off.
-Unlike `disabled`, it doesn't change the look: the control keeps its colours and size, so a spinner inside it can say what is happening.
+`busy(cond)` marks a control waiting for its own action, such as a server write.
+While `cond` is true, clicks, Return, Space, VoiceOver presses and custom accessibility actions do nothing on the view or its contents. Hover and press effects stay off.
+The control keeps its colours and size, so a spinner can show its status. `disabled` dims it.
 
     Row { RowTitle(text: "Revoke Link"); Spacer(); if revoking { InfiniteProgress(nil, lineWidth: 1.5).frame(width: 16, height: 16) } }
         .onTap { revoke() }
         .busy(revoking)
 
-VoiceOver reads `Loading` after the control's value, announces `Loading` once the wait passes 0.25 s and `Done` when the last busy view in the document ends, unless an alert or sheet took the focus.
-A wait shorter than 0.25 s announces nothing. A host sets the spoken words with `LoomView.busyLoadingText` and `LoomView.busyDoneText`, or takes them with `busyAnnouncer`.
-Pair it with `exclusive on` (the `state` topic) so the handler itself ignores a second run. Documents that never use the modifier do no extra work.
+VoiceOver reads `Loading` after the control's value, announces `Loading` once the wait exceeds 0.25 s and `Done` when the last busy view in the document ends, unless an alert or sheet took focus.
+Waits under 0.25 s announce nothing. Hosts set the words with `LoomView.busyLoadingText` and `LoomView.busyDoneText` or receive them with `busyAnnouncer`.
+Pair with `exclusive on` (the `state` topic) so the handler ignores a second run. Documents without the modifier do no extra work.
 
 ### focusedField
 
-`focusedField` is the id of the text input that has the keyboard (a `TextField`, `SearchField`, `TokenField` or `CodeField`, or the nearest id above it), or `""` when none has. It is read-only and updates as focus moves, also after `focus("id")` in a test, so a frame drawn around a field can show its focused look: `FieldChrome(focused: focusedField == "search") { SearchField("Search", text: $query, chrome: false).id("search") }`.
+`focusedField` is the id of the focused `TextField`, `SearchField`, `TokenField` or `CodeField` (or the nearest ancestor id), or `""` when none has focus. It is read-only and updates on focus changes, including `focus("id")` in tests. Use it for field chrome:
+`FieldChrome(focused: focusedField == "search") { SearchField("Search", text: $query, chrome: false).id("search") }`.
 
 ### focusable
 
-`focusable(false)` (or `focusable(cond)` with a false value) keeps the view and every control inside it out of the Tab and Shift-Tab order: a tappable swatch, a button, a slider or a text field. The mouse, `onTap`, `onDrag`, VoiceOver actions and `ui.focus(id)` still reach it; only keyboard traversal skips it.
+`focusable(false)` (or `focusable(cond)` with a false value) excludes the view and its controls from Tab and Shift-Tab traversal, including tappable swatches, buttons, sliders and fields. Mouse input, `onTap`, `onDrag`, VoiceOver actions and `ui.focus(id)` still reach it.
 
     Rect().fill(color).frame(width: 32, height: 32)
         .onTap { picked = color }
         .focusable(false)
 
-`focusable()` and `focusable(true)` are the default. Documents that never use the modifier walk the Tab order as before.
+`focusable()` and `focusable(true)` are the default. Documents without the modifier keep their Tab order.
 
 ### onSwipe
 
-`onSwipe { actions }`: a horizontal trackpad swipe over the view runs the block when the gesture ends after more than 50 pt, with `direction` 1 (content moved left, next) or -1. Vertical gestures and mouse wheels scroll as usual.
+`onSwipe { actions }` runs when a horizontal trackpad swipe over the view ends after more than 50 pt. `direction` is 1 (content moved left, next) or -1. Vertical gestures and mouse wheels scroll normally.
 
 ### onMenu
 
-`onMenu { actions }`: runs on right click, Control-click and VoiceOver "show menu"; the nearest view with one wins, and Control-click never taps. `x`, `y` are the pointer in the view and `rootX`, `rootY` in the whole document, so a menu drawn by the document opens at the pointer (the `overlays` topic). On a `Segments`, `segment` is the index of the segment under the pointer (-1 outside them).
-A name the document already defines (a state `x`) keeps its meaning. Tests: `menu("id")` at the centre, `menu("id", x: 30, y: 10)`. In a host, `ui.menu` opens at the click.
+`onMenu { actions }` runs on right click, Control-click and VoiceOver "show menu". The nearest handler wins. Control-click never taps. `x`, `y` give view coordinates and `rootX`, `rootY` document coordinates for opening a document menu at the pointer (the `overlays` topic). On `Segments`, `segment` is the index under the pointer (-1 outside the segments).
+Document-defined names such as state `x` keep their meaning. Tests use `menu("id")` at the centre or `menu("id", x: 30, y: 10)`. In a host, `ui.menu` opens at the click.
 
 ### onLink
 
-`onLink { actions }`: runs when a link of a `markdown()` text inside the view is clicked, with `url`: `onLink { emit("link", url) }`. Without one, the document's `on link(url)` handler runs.
+`onLink { actions }` receives `url` when a link in `markdown()` text inside the view is clicked: `onLink { emit("link", url) }`. Without this modifier the document's `on link(url)` handler runs.
 
 ### onTextAction
 
-`onTextAction { actions }`: runs for the action ranges and hotspots of host text inside the view (the `hosting-surfaces` topic), with `phase` (`tap`, `menu`, `enter`, `exit`), `id`, `payload` and the action's rect in the text view's coordinates `x`, `y`, `width`, `height`: `onTextAction { if phase == "tap" { emit("open", id, payload) } }`. A click that reveals a spoiler in a `Text` inside the view runs it once with `phase` `reveal`, `id` `spoiler`, a nil `payload` and the text's bounds, so a document can remember the reveal (`state shown = false` … `Span(code).spoiler()` only while `!shown`).
+`onTextAction { actions }` handles host text action ranges and hotspots inside the view (the `hosting-surfaces` topic). It receives `phase` (`tap`, `menu`, `enter`, `exit`), `id`, `payload` and the action rect in text view coordinates `x`, `y`, `width`, `height`: `onTextAction { if phase == "tap" { emit("open", id, payload) } }`.
+A click that reveals a spoiler in a `Text` inside the view runs the handler once with `phase` `reveal`, `id` `spoiler`, a nil `payload` and the text bounds. To remember the reveal, use `state shown = false` and apply `Span(code).spoiler()` only while `!shown`.
 
 ### onScrub
 
-`onScrub { actions }` on a `Slider(lineWidth:)` runs with `phase` (`"start"`, `"move"`, `"end"`, `"hover"`) and `value` while the bar is pressed, dragged or hovered (the `metrics` topic, Slider).
+`onScrub { actions }` on a `Slider(lineWidth:)` receives `phase` (`"start"`, `"move"`, `"end"`, `"hover"`) and `value` while the bar is pressed, dragged or hovered (the `metrics` topic, Slider).
 
 ### disabled
 
@@ -208,7 +211,7 @@ A name the document already defines (a state `x`) keeps its meaning. Tests: `men
 
 ### hitThrough
 
-`hitThrough()` (or `hitThrough(cond)`): clicks over the view reach the native views below a raised overlay (the `hosting` topic); taps, hover and menus of Loom views are not affected.
+`hitThrough()` (or `hitThrough(cond)`) passes clicks to native views below a raised overlay (the `hosting` topic). Taps, hover and menus of Loom views are unaffected.
 
 ### blocksPaging, swallowsScroll
 
@@ -273,11 +276,11 @@ VStack(spacing: 8) {
 }
 ```
 
-A tap is felt only while a finger rests on a Force Touch trackpad and does nothing on a mouse or a Mac without one, so it adds to visible feedback and never replaces it.
+Taps supplement visible feedback. They require a finger on a Force Touch trackpad and do nothing on a mouse or a Mac without one.
 Nothing plays while the view is hidden, occluded or minimised or the app is in the background.
 Untrusted and user documents (Telegram add-ons) feel it only as the result of a user action: within 2 s of a click, key or command the view handled, so an awaited reply or an `on arrive` right after the click still counts.
 They get at most 4 calls per action, 8 taps a second and patterns of 8 taps within 1 s. App documents have no action rule, 30 taps a second and patterns of 16 taps within 2 s.
-A host holds a view to the add-on rules with `view.hapticBudget = .plugin`; tests swap `LoomHaptics.performer` for a recording one.
+Hosts apply add-on rules with `view.hapticBudget = .plugin`. Tests substitute a recording `LoomHaptics.performer`.
 
 ## Keys
 
@@ -292,12 +295,12 @@ A host holds a view to the add-on rules with `view.hapticBudget = .plugin`; test
     }
 
 - Names: `"left"`, `"right"`, `"up"`, `"down"`, `"escape"`, `"pageUp"`, `"pageDown"`, `"home"`, `"end"`, `"return"`, `"delete"`, `"forwardDelete"` and `"space"`; `modifiers` (optional) is a list of `"shift"`, `"cmd"`, `"option"`, `"ctrl"`.
-- `on key(name, modifiers, repeated)`: `repeated` is true for the auto-repeat presses of a held key, so a stepper that moves once per press acts only `if !repeated`.
+- `on key(name, modifiers, repeated)` passes `repeated` true on held-key auto-repeat. A stepper that moves once per press acts only `if !repeated`.
 - The app's screen host adds `"search"` (Cmd+F), `"tab"`, `"cmd0"`…`"cmd9"` (Cmd+0…9), `"cmdR"` (Cmd+R) and `"cmdT"` (Cmd+T). Other keys, letters and shortcuts are the host's.
 - **Shortcut keys.** A `LoomView` with both `routesKeys` and `routesShortcutKeys` (every add-on view except overlays) also gives `on key` `"tab"` and the Control and Command letter and digit shortcuts that no menu item took.
 - They are named by the lowercase letter or digit with its modifiers: Control+L arrives as `("l", ["ctrl"])`. Option and Shift alone never make a shortcut, so typing is never routed. A key press routed this way counts as a direct user action, as a click does, while its handler runs.
 - **Order.** A key goes first to the focused control (Space, Return and Escape on a focused control, Left and Right on a focused slider), then to a focused text field, then to `on key`. `loomc`, the editor and a `LoomView` with `routesKeys` route keys this way; the app's screen host routes them with its own priorities (before `meta done` and before a focused text field).
-- **Passing.** In a host the screen takes every key `on key` receives unless the handler calls `ui.pass()`; call it for every key the handler does not act on, so Backspace still edits a field.
+- **Passing.** The host screen consumes every key `on key` receives unless the handler calls `ui.pass()`. Pass unhandled keys so Backspace still edits fields.
 - **Tests.** `key("down")`, `key("shift+down")`, `key("shift+tab")` send a key as the user would; after `focus("id")` the focused control gets it first.
 
 ### on fieldKey, on paste
@@ -323,7 +326,7 @@ Return still runs the field's `.onTap`, as a direct user action. Characters, edi
         else { plugin.passKey() }
     }
 
-While a `.secretField` has the keyboard, `on paste` gets an empty `text`: the host reads the clipboard itself.
+With `.secretField` focused, `on paste` gets empty `text`. The host reads the clipboard.
 
 ### on swipe
 
@@ -333,8 +336,8 @@ Host only. `on swipe(direction)` runs on a three-finger swipe anywhere in the wi
 
 Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and enabled text fields in document order, with a focus ring; Space or Return activates the focused control, the arrows move a focused slider, and Escape clears focus. A host can focus a field with `ui.focus(id)`; tests use `focus("id")`.
 
-Inside `ViewThatFits`, Tab and Shift-Tab visit only controls in the chosen alternative.
-`focusable(false)` on a view takes it and everything inside it out of that order, as native controls that are not key views are; see `focusable`.
+In `ViewThatFits`, Tab and Shift-Tab visit only the chosen alternative's controls.
+`focusable(false)` excludes the view and its contents, like native controls outside the key-view order. See `focusable`.
 Inside a `Pager`, they visit only the selected page, and changing pages clears focus from a control on the outgoing page.
 
 ## Text input
@@ -343,7 +346,7 @@ Inside a `Pager`, they visit only the selected page, and changing pages clears f
 
     TextField("Message", text: $draft).lineLimit(5).fillWidth().onTap { sendDraft() }.id("composer")
 
-- Each edit writes the binding and runs `.onChange` with `newValue`; Return runs `.onTap`. A correction written into the slot in `onChange` replaces the field's text with the caret at the end.
+- Each edit writes the binding and runs `.onChange` with `newValue`. Return runs `.onTap`. A slot correction in `onChange` replaces the field's text and moves the caret to the end.
 - `.lineLimit(n)` with n ≥ 2 wraps and grows the field up to n lines; Shift-Return and Option-Return add a line.
 - `.allow("[0-9.,]")` rejects edits that don't match, `.secure()` hides the text, `.limit(n)` caps its length.
 - `.secretField("name")` keeps a password or code out of state: no `text:` / `code:` binding, `onChange` gets only `kind` and `length`, `onTap` no arguments, and the host receives the text through `LoomView.bindSecretField` (the `controls` topic).
@@ -353,16 +356,17 @@ Inside a `Pager`, they visit only the selected page, and changing pages clears f
 
 ### dropKinds
 
-`dropKinds("files,image,text")` makes a view with `onDropHover` or `onDrop` a drop destination for those kinds (default all three).
+`dropKinds("files,image,text")` sets accepted kinds for a view with `onDropHover` or `onDrop` (default all three).
 
 ### onDropHover
 
-`onDropHover { actions }`: runs with `hovering` true when a drag that carries an accepted kind enters the view and false when it leaves or drops. Every accepting view under the pointer is targeted, so a screen-wide target and the card under the pointer both react. `kinds` lists what the drag carries; below `app` trust `files` and `text` stay empty until the drop.
+`onDropHover { actions }` gets `hovering` true when a drag of an accepted kind enters and false on exit or drop. Every accepting view under the pointer reacts, including a screen-wide target and its hovered card. `kinds` lists the drag's contents. Below `app` trust, `files` and `text` stay empty until the drop.
 
 ### onDrop
 
-`onDrop { actions }`: the innermost accepting view under the pointer takes the drop, with `kinds`, `files` (paths), `text` and `pasteboard` (the drag pasteboard's name, for a library). Native text fields take drags over themselves, unless an accepting view marked `.aboveNatives()` covers them: its frame then takes every drag of the kinds it accepts, the way a screen-wide drop overlay should, and other drags still reach the fields. Put the cards that take the drop inside that view, so hovering a card keeps the overlay targeted.
+`onDrop { actions }` runs on the innermost accepting view under the pointer with `kinds`, `files` (paths), `text` and `pasteboard` (the drag pasteboard's name, for a library).
+Native text fields take drags over themselves unless an accepting `.aboveNatives()` view covers them. Its frame takes every drag of an accepted kind, as a screen-wide drop overlay would. Other drags reach the fields. Put drop cards inside the overlay so it stays targeted as the pointer crosses them.
 
 ### Host drop targets
 
-A host that accepts its own pasteboard type (a chat dragged onto a folder tab) sets `LoomView.hostDrop` to a `LoomHostDropTarget` instead of wrapping the view in an `NSView` subclass. The view registers the target's `dropTypes`, hands drags that carry one of them to `update`, `perform` and `exit`, and routes every other drag to the document as before. The view holds the target weakly.
+To accept a host pasteboard type, such as a chat dragged onto a folder tab, assign a `LoomHostDropTarget` to `LoomView.hostDrop` without wrapping the view in an `NSView` subclass. The view registers `dropTypes`, sends matching drags to `update`, `perform` and `exit`, and routes other drags to the document. It holds the target weakly.
