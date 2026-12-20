@@ -2774,17 +2774,18 @@ struct Codegen {
         if reference == nil, slot == nil, modules != nil,
            try emitModuleConstant(prefix + "." + name, scope: scope, code: &code) { return true }
         guard site.offset < LoomCompiler.preludeBase, !checksTypes else { return false }
+        let load: Instr
         if let slot {
-            code.append(.slot(slot))
-            code.append(.field(name))
-            return true
+            load = .slot(slot)
+        } else if case let .local(index) = reference {
+            load = .local(index)
+        } else {
+            return false
         }
-        if case let .local(index) = reference {
-            code.append(.local(index))
-            code.append(.field(name))
-            return true
-        }
-        return false
+        if code.isEmpty { code.reserveCapacity(2) }
+        code.append(load)
+        code.append(.field(name))
+        return true
     }
 
     private mutating func emitIndex(_ base: ExprAST, _ i: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
