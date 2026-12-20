@@ -149,14 +149,42 @@ struct Lexer {
         lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
 
-    private static let symbolsByFirstCharacter: [[(text: String, characters: [Character])]] = {
-        let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->", "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
-        var groups = [[(text: String, characters: [Character])]](repeating: [], count: 128)
-        for symbol in symbols {
-            if let first = symbol.utf8.first { groups[Int(first)].append((symbol, Array(symbol))) }
+    private func symbol(_ byte: UInt8) -> String? {
+        func follows(_ expected: Character, at offset: Int = 1) -> Bool {
+            i + offset < chars.count && chars[i + offset] == expected
         }
-        return groups
-    }()
+        switch byte {
+        case UInt8(ascii: "{"): return "{"
+        case UInt8(ascii: "}"): return "}"
+        case UInt8(ascii: "("): return "("
+        case UInt8(ascii: ")"): return ")"
+        case UInt8(ascii: "["): return "["
+        case UInt8(ascii: "]"): return "]"
+        case UInt8(ascii: ","): return ","
+        case UInt8(ascii: ":"): return ":"
+        case UInt8(ascii: "/"): return "/"
+        case UInt8(ascii: "%"): return "%"
+        case UInt8(ascii: "$"): return "$"
+        case UInt8(ascii: "."): return follows(".") && follows(".", at: 2) ? "..." : "."
+        case UInt8(ascii: "&"): return follows("&") ? "&&" : nil
+        case UInt8(ascii: "|"): return follows("|") ? "||" : nil
+        case UInt8(ascii: "="):
+            if follows(">") { return "=>" }
+            return follows("=") ? "==" : "="
+        case UInt8(ascii: "!"): return follows("=") ? "!=" : "!"
+        case UInt8(ascii: "<"): return follows("=") ? "<=" : "<"
+        case UInt8(ascii: ">"): return follows("=") ? ">=" : ">"
+        case UInt8(ascii: "+"): return follows("=") ? "+=" : "+"
+        case UInt8(ascii: "-"):
+            if follows(">") { return "->" }
+            return follows("=") ? "-=" : "-"
+        case UInt8(ascii: "*"): return follows("=") ? "*=" : "*"
+        case UInt8(ascii: "?"):
+            if follows(".") { return "?." }
+            return follows("?") ? "??" : "?"
+        default: return nil
+        }
+    }
 
     func isPercentEnd(_ from: Int) -> Bool {
         var j = from
@@ -425,17 +453,12 @@ struct Lexer {
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
-                guard let byte, let match = Lexer.symbolsByFirstCharacter[Int(byte)].first(where: { symbol in
-                    let length = symbol.characters.count
-                    if length == 1 { return true }
-                    guard i + length <= chars.count else { return false }
-                    for offset in 1..<length where chars[i + offset] != symbol.characters[offset] { return false }
-                    return true
-                }) else { throw CompileError(message: "unexpected character '\(chars[i])'", line: loc.line, column: loc.column) }
-                i += match.characters.count
-                col += match.characters.count
-                u16 += match.characters.count
-                produced.append(Token(kind: .symbol(match.text), loc: loc, end: u16))
+                guard let byte, let match = symbol(byte) else { throw CompileError(message: "unexpected character '\(chars[i])'", line: loc.line, column: loc.column) }
+                let length = match.utf8.count
+                i += length
+                col += length
+                u16 += length
+                produced.append(Token(kind: .symbol(match), loc: loc, end: u16))
             }
         }
     }

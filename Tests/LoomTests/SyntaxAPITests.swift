@@ -156,6 +156,31 @@ final class SyntaxAPITests: XCTestCase {
         }
     }
 
+    func testSymbolLookaheadKeepsGraphemeBoundariesAndShortPrefixes() throws {
+        for symbol in ["&", "|"] {
+            var lone = Lexer(symbol)
+            XCTAssertThrowsError(try lone.tokens()) { error in
+                XCTAssertEqual((error as? CompileError)?.message, "unexpected character '\(symbol)'")
+            }
+        }
+        for prefix in ["", "/*🌙*/", "/*🌙*/" + String(repeating: " ", count: 512)] {
+            var lexer = Lexer(prefix + "..?->?.")
+            let tokens = try lexer.tokens()
+            XCTAssertEqual(tokens.map(\.kind), [".", ".", "?", "->", "?."].map(TokenKind.symbol) + [.eof])
+            XCTAssertEqual(tokens.last?.loc.offset, prefix.utf16.count + 7)
+            for (text, first) in [("=\u{301}", "="), ("?\u{301}", "?"), (".\u{301}.", ".")] {
+                var scanner = Lexer(prefix + first + text)
+                XCTAssertThrowsError(try scanner.tokens())
+                XCTAssertEqual(scanner.produced.map(\.kind), [.symbol(first)])
+                XCTAssertEqual(scanner.produced.first?.end, prefix.utf16.count + 1)
+            }
+            var ellipsis = Lexer(prefix + "...\u{301}")
+            XCTAssertThrowsError(try ellipsis.tokens())
+            XCTAssertEqual(ellipsis.produced.map(\.kind), [.symbol("."), .symbol(".")])
+            XCTAssertEqual(ellipsis.produced.last?.end, prefix.utf16.count + 2)
+        }
+    }
+
     func testLexerPrefersLongerOperatorsAndKeepsSymbolLocations() throws {
         let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->",
                        "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
