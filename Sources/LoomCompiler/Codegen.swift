@@ -1014,18 +1014,30 @@ struct Codegen {
                 }
                 return out
             }
-            if in3D || name == "Mesh" || name == "Light" || name == "Voxels" || name == "Terrain" || name == "Model" || name == "GlyphGrass" || name == "NavGrid" || name == "Particles3D", let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
+            if in3D, let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
                 if let site = site { for o in out { sourceMap?[o] = site } }
                 return out
             }
-            guard var kind = NodeKind.named(name) else { throw error("unknown view \(name)", loc) }
+            guard var kind = NodeKind.named(name) else {
+                if !in3D {
+                    switch name {
+                    case "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D":
+                        if let out = try node3D(name, args, children, trailing, modifiers, scope, loc) {
+                            if let site = site { for o in out { sourceMap?[o] = site } }
+                            return out
+                        }
+                    default: break
+                    }
+                }
+                throw error("unknown view \(name)", loc)
+            }
             var args = args
             if kind == .list {
                 kind = try listAxis(&args, loc)
-            }
-            if name == "LazyGrid" || name == "LazyVGrid" {
-                if let first = args.indices.first(where: { args[$0].label == nil }), case .expr = args[first].value { args[first].label = "columns" }
-                guard kind == .list, args.contains(where: { $0.label == "columns" || $0.label == "minCellWidth" }) else { throw error("\(name) needs columns: or minCellWidth:", loc) }
+                if name == "LazyGrid" || name == "LazyVGrid" {
+                    if let first = args.indices.first(where: { args[$0].label == nil }), case .expr = args[first].value { args[first].label = "columns" }
+                    guard kind == .list, args.contains(where: { $0.label == "columns" || $0.label == "minCellWidth" }) else { throw error("\(name) needs columns: or minCellWidth:", loc) }
+                }
             }
             if kind == .scroll {
                 kind = try scrollAxis(&args, loc)
@@ -1043,48 +1055,55 @@ struct Codegen {
             }
             var props: [Prop] = []
             var childIdx: [Int32] = []
-            if name == "MetalView" { props.append(Prop(.shader, try shaderValue(args, fill: true, scope: scope, loc: loc))) }
-            var plain = name == "MetalView" ? [] : args
-            if name == "Pager" {
-                props.append(Prop(.pager, .constant(true)))
-                plain = []
-                for a in args {
-                    guard a.label == "selection", case let .expr(e) = a.value else { throw error("Pager takes selection: $page (or a value with .onChange) and its pages as children", loc) }
-                    if Codegen.isBinding(e, scope) {
-                        props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
-                    } else {
-                        props.append(Prop(.value, try propValue(e, scope)))
+            var plain = args
+            switch kind {
+            case .rect:
+                if name == "MetalView" {
+                    props.append(Prop(.shader, try shaderValue(args, fill: true, scope: scope, loc: loc)))
+                    plain = []
+                } else if name == "Tilemap" || name == "Sprite" {
+                    props.append(contentsOf: try gameView(name, args, scope: scope, loc: loc))
+                    plain = []
+                }
+            case .hscroll:
+                if name == "Pager" {
+                    props.append(Prop(.pager, .constant(true)))
+                    plain = []
+                    for a in args {
+                        guard a.label == "selection", case let .expr(e) = a.value else { throw error("Pager takes selection: $page (or a value with .onChange) and its pages as children", loc) }
+                        if Codegen.isBinding(e, scope) {
+                            props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
+                        } else {
+                            props.append(Prop(.value, try propValue(e, scope)))
+                        }
                     }
                 }
-            }
-            if name == "Physics" {
-                var fields: [(String, ExprAST)] = []
-                var aligned = false
-                for a in args {
-                    guard case let .expr(e) = a.value, let label = a.label else { throw error("Physics takes labelled values (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
-                    if label == "alignment" { aligned = true; props.append(Prop(.align, try propValue(e, scope))); continue }
-                    guard Codegen.physicsLabels.contains(label) else { throw error("unknown Physics argument \(label) (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
-                    if label == "fields" { try validateFields(e, loc) }
-                    if label == "camera" { try validateCamera2D(e, loc) }
-                    fields.append((label, e))
+            case .zstack:
+                if name == "Physics" {
+                    var fields: [(String, ExprAST)] = []
+                    var aligned = false
+                    for a in args {
+                        guard case let .expr(e) = a.value, let label = a.label else { throw error("Physics takes labelled values (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
+                        if label == "alignment" { aligned = true; props.append(Prop(.align, try propValue(e, scope))); continue }
+                        guard Codegen.physicsLabels.contains(label) else { throw error("unknown Physics argument \(label) (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
+                        if label == "fields" { try validateFields(e, loc) }
+                        if label == "camera" { try validateCamera2D(e, loc) }
+                        fields.append((label, e))
+                    }
+                    plain = []
+                    props.append(Prop(.physics, try propValue(.record(fields), scope)))
+                    if !aligned { props.append(Prop(.align, .constant("topLeading"))) }
                 }
-                plain = []
-                props.append(Prop(.physics, try propValue(.record(fields), scope)))
-                if !aligned { props.append(Prop(.align, .constant("topLeading"))) }
-            }
-            if name == "Tilemap" || name == "Sprite" {
-                props.append(contentsOf: try gameView(name, args, scope: scope, loc: loc))
-                plain = []
-            }
-            if kind == .storyRing {
+            case .storyRing:
                 props.append(Prop(.storyRing, try propValue(.record(try storyRingFields(args, loc)), scope)))
                 plain = []
-            }
-            if kind == .glassWave {
+            case .glassWave:
                 let fields = try glassWaveFields(args, loc)
                 if let level = fields.first(where: { $0.0 == "level" }) { props.append(Prop(.value, try propValue(level.1, scope))) }
                 props.append(Prop(.glassWave, try propValue(.record(fields.filter { $0.0 != "level" }), scope)))
                 plain = []
+            default:
+                break
             }
             let metal3D = kind == .scene3D && Codegen.isScene3D(args)
             if metal3D {
@@ -1872,10 +1891,6 @@ struct Codegen {
 
     private static let accessibilityLabels: [String: PropKey] = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame]
     private static let counterLabels: [String: PropKey] = ["mode": .counter, "count": .counterCount, "kerned": .counterKerned, "reversed": .counterReversed]
-    private static let ordinaryModifiers: Set<String> = [
-        "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
-        "lineLimit", "pixelCenter", "offset", "textAlign", "opacity", "clip", "pressOpacity", "pressScale"
-    ]
 
     private mutating func valueChange(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
         let usage = ".onChange(of: value) { … } takes one value and one action block, which reads newValue and oldValue"
@@ -1885,21 +1900,35 @@ struct Codegen {
         props.append(Prop(.onChangeOf, .action(try action(stmts, actionScope(.onChangeOf, scope), exclusive: false))))
     }
 
-    mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
-        if Self.ordinaryModifiers.contains(m.name) {
-            return try modifierArguments(m, props: &props, scope: scope)
+    private mutating func recordModifierProp(_ key: PropKey, _ m: Modifier, props: inout [Prop], scope: Scope) throws {
+        var fields: [(String, ExprAST)] = []
+        for a in m.args {
+            guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
+            fields.append((a.label ?? "value", e))
         }
-        if m.name == "onMove" { throw error(".onMove applies to a for loop", m.loc) }
-        if m.name == "onChange", m.args.contains(where: { $0.label == "of" }) { return try valueChange(m, props: &props, scope: scope) }
-        if m.name == "geometry" {
+        props.append(Prop(key, try propValue(.record(fields), scope)))
+    }
+
+    mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
+        switch m.name {
+        case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
+             "lineLimit", "pixelCenter", "offset", "textAlign", "opacity", "clip", "pressOpacity", "pressScale":
+            return try modifierArguments(m, props: &props, scope: scope)
+        case "onMove":
+            throw error(".onMove applies to a for loop", m.loc)
+        case "onChange":
+            if m.args.contains(where: { $0.label == "of" }) { return try valueChange(m, props: &props, scope: scope) }
+            return try modifierArguments(m, props: &props, scope: scope)
+        case "geometry":
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error(".geometry takes one state binding: .geometry($size)", m.loc) }
             props.append(Prop(.geometryBinding, try slotTarget(e, ".geometry takes one state binding: .geometry($size)", m.loc, scope)))
+        case "game":
+            throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc)
+        case "bold":
+            props.append(Prop(.fontWeight, .constant("bold")))
+        case "italic":
             return
-        }
-        if m.name == "game" { throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc) }
-        if m.name == "bold" { props.append(Prop(.fontWeight, .constant("bold"))); return }
-        if m.name == "italic" { return }
-        if m.name == "onSwipeDrag" {
+        case "onSwipeDrag":
             var args: [Arg] = [Arg(label: "drag", value: .expr(.literal(.bool(true))))]
             for a in m.args {
                 switch a.value {
@@ -1912,8 +1941,7 @@ struct Codegen {
                 }
             }
             return try modifier(Modifier(name: "reveal", args: args, loc: m.loc), props: &props, scope: scope)
-        }
-        if m.name == "accessibilityAdjustable" {
+        case "accessibilityAdjustable":
             var blocks: [String: [StmtAST]] = [:]
             for a in m.args {
                 guard case let .action(stmts) = a.value, let label = a.label, label == "increment" || label == "decrement", blocks[label] == nil else {
@@ -1926,9 +1954,7 @@ struct Codegen {
             }
             let stmts: [StmtAST] = [.ifElse(.ident(Codegen.adjustDirection, m.loc), increment, decrement)]
             props.append(Prop(.onAccessibilityAdjust, .action(try action(stmts, actionScope(.onAccessibilityAdjust, scope), exclusive: false))))
-            return
-        }
-        if m.name == "reveal" {
+        case "reveal":
             var fields: [(String, ExprAST)] = []
             var revealExclusive = false
             var revealActions: [[StmtAST]] = []
@@ -1950,9 +1976,7 @@ struct Codegen {
                 props.append(Prop(.onReveal, .action(try action(stmts, actionScope(.onReveal, scope), exclusive: revealExclusive))))
             }
             if !fields.isEmpty { props.append(Prop(.reveal, try propValue(.record(fields), scope))) }
-            return
-        }
-        if m.name == "sound" {
+        case "sound":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("sound takes values, not actions", m.loc) }
@@ -1965,9 +1989,7 @@ struct Codegen {
             }
             guard fields.contains(where: { $0.0 == "name" }) else { throw error(".sound(\"name\") needs a sound name", m.loc) }
             props.append(Prop(.sound, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "symbol" {
+        case "symbol":
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.symbolLabels.contains(label) else {
@@ -1982,9 +2004,7 @@ struct Codegen {
             }
             guard !fields.isEmpty else { throw error(".symbol takes size:, weight: or fallback:", m.loc) }
             props.append(Prop(.symbol, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "audio" {
+        case "audio":
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.audioLabels.contains(label) else {
@@ -2001,9 +2021,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.audio, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "loadMore" {
+        case "loadMore":
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.loadMoreLabels.contains(label) else {
@@ -2012,9 +2030,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.loadMore, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "body" {
+        case "body":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("body takes values, not actions", m.loc) }
@@ -2028,9 +2044,7 @@ struct Codegen {
             }
             if !fields.contains(where: { $0.0 == "type" }) { fields.append(("type", .literal(.string("dynamic")))) }
             props.append(Prop(.body, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "letters" {
+        case "letters":
             var fields: [(String, ExprAST)] = [("type", .literal(.string("dynamic"))), ("letters", .literal(.bool(true)))]
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("letters takes values, not actions", m.loc) }
@@ -2038,9 +2052,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.body, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "joint" {
+        case "joint":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("joint takes values, not actions", m.loc) }
@@ -2061,45 +2073,35 @@ struct Codegen {
             let value = try propValue(.list(items), scope)
             jointSources[value] = items
             props.append(Prop(.joint, value))
-            return
-        }
-        if m.name == "glassGroup" {
+        case "glassGroup":
             guard m.args.count <= 1 else { throw error("glassGroup takes one value, spacing:", m.loc) }
             guard let a = m.args.first else { props.append(Prop(.glassGroup, .constant(0))); return }
             guard case let .expr(e) = a.value, a.label == nil || a.label == "spacing" else { throw error("glassGroup takes spacing:", m.loc) }
             props.append(Prop(.glassGroup, try propValue(e, scope)))
-            return
-        }
-        if m.name == "glass" {
+        case "glass":
             var fields: [(String, ExprAST)] = [("material", .literal(.string("glass")))]
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("glass takes values, not actions", m.loc) }
                 fields.append((a.label ?? "radius", e))
             }
             props.append(Prop(.backdrop, try propValue(.record(fields), scope)))
-            return
-        }
-        if Codegen.shaderModifiers.contains(m.name) { props.append(Prop(.shader, try shaderValue(m.args, fill: false, via: m.name, scope: scope, loc: m.loc))); return }
-        if m.name == "hitShape" {
+        case "hitShape":
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error("hitShape takes \"circle\" or \"rect\"", m.loc) }
             if let shape = try constant(e, scope), shape != .string("circle"), shape != .string("rect") { throw error("hitShape takes \"circle\" or \"rect\"", m.loc) }
-        }
-        if m.name == "grayscale" {
+            try modifierArguments(m, props: &props, scope: scope)
+        case "grayscale":
             guard m.args.count == 1, m.args[0].label == "linear", case let .expr(e) = m.args[0].value else { throw error("grayscale takes linear: and applies to an Image; .colorEffect(\"grayscale\", amount) is the shader", m.loc) }
             props.append(Prop(.grayscale, try propValue(e, scope)))
-            return
-        }
-        if m.name == "renderingMode" {
+        case "renderingMode":
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error("renderingMode takes \"original\" or \"template\"", m.loc) }
             if let mode = try constant(e, scope), mode != .string("original"), mode != .string("template") { throw error("renderingMode takes \"original\" or \"template\"", m.loc) }
-        }
-        if m.name == "glyphRange" {
+            try modifierArguments(m, props: &props, scope: scope)
+        case "glyphRange":
             guard m.args.count == 2, m.args.allSatisfy({ $0.label == nil }), case let .expr(from) = m.args[0].value, case let .expr(to) = m.args[1].value else { throw error("glyphRange takes the first and the end UTF-16 index of the glyphs to draw: glyphRange(from, to)", m.loc) }
             props.append(Prop(.glyphRange, try propValue(.list([from, to]), scope)))
-            return
-        }
-        if m.name == "snapshotSource" { props.append(Prop(.snapshotSource, try snapshotSourceValue(m.args, scope: scope, loc: m.loc))); return }
-        if m.name == "flightTarget" {
+        case "snapshotSource":
+            props.append(Prop(.snapshotSource, try snapshotSourceValue(m.args, scope: scope, loc: m.loc)))
+        case "flightTarget":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("flightTarget takes values, not actions", m.loc) }
@@ -2109,30 +2111,26 @@ struct Codegen {
             }
             guard fields.contains(where: { $0.0 == "id" }) else { throw error("flightTarget needs the flight id: flightTarget(\"send\", hold: 0.5)", m.loc) }
             props.append(Prop(.flightTarget, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "stroke", let problem = Codegen.strokeMisuse(m.args) { throw error(problem, m.loc) }
-        if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }) {
-            var fields: [(String, ExprAST)] = []
-            for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-                fields.append((a.label ?? "value", e))
+        case "stroke":
+            if let problem = Codegen.strokeMisuse(m.args) { throw error(problem, m.loc) }
+            if m.args.contains(where: { $0.label != nil }) {
+                return try recordModifierProp(.stroke, m, props: &props, scope: scope)
             }
-            props.append(Prop(key, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "cornerRadius" || m.name == "radius" || m.name == "corner", m.args.contains(where: { $0.label != nil }) {
-            var fields: [(String, ExprAST)] = []
-            for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-                let label = a.label ?? "all"
-                guard Codegen.cornerLabels.contains(label) else { throw error("unknown corner \(label) (topLeading, topTrailing, bottomLeading, bottomTrailing, curve, clamp)", m.loc) }
-                fields.append((label, e))
+            try modifierArguments(m, props: &props, scope: scope)
+        case "cornerRadius", "radius", "corner":
+            if m.args.contains(where: { $0.label != nil }) {
+                var fields: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
+                    let label = a.label ?? "all"
+                    guard Codegen.cornerLabels.contains(label) else { throw error("unknown corner \(label) (topLeading, topTrailing, bottomLeading, bottomTrailing, curve, clamp)", m.loc) }
+                    fields.append((label, e))
+                }
+                props.append(Prop(.corners, try propValue(.record(fields), scope)))
+                return
             }
-            props.append(Prop(.corners, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "contentInsets" || m.name == "scrollerInsets" {
+            try modifierArguments(m, props: &props, scope: scope)
+        case "contentInsets", "scrollerInsets":
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
@@ -2141,71 +2139,88 @@ struct Codegen {
             }
             guard !fields.isEmpty else { throw error(".\(m.name) needs top: or bottom:", m.loc) }
             props.append(Prop(m.name == "contentInsets" ? .contentInsets : .scrollerInsets, try propValue(.record(fields), scope)))
-            return
-        }
-        var m = try Codegen.colorModifier(m) ?? m
-        if m.name == "tint", let i = m.args.firstIndex(where: { $0.label == "grey" }) {
-            guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("tint takes a colour, then opacity: and grey:", m.loc) }
-            props.append(Prop(.greyTint, try propValue(e, scope)))
-            m.args.remove(at: i)
-        }
-        if m.name == "secretText", let i = m.args.firstIndex(where: { $0.label == "format" }) {
-            guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("secretText takes a name, then format:", m.loc) }
-            props.append(Prop(.secretFormat, try propValue(e, scope)))
-            m.args.remove(at: i)
-        }
-        if m.name == "border", m.args.contains(where: { $0.label.flatMap { Codegen.sideLabels[$0] } != nil }) {
-            var fields: [(String, ExprAST)] = []
-            var rest: [Arg] = []
-            for a in m.args {
-                if let label = a.label, let side = Codegen.sideLabels[label] {
-                    guard case let .expr(e) = a.value else { throw error("border takes values, not actions", m.loc) }
-                    fields.append((side, e))
-                } else {
-                    rest.append(a)
+        case "tint":
+            var m = try Codegen.colorModifier(m) ?? m
+            if let i = m.args.firstIndex(where: { $0.label == "grey" }) {
+                guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("tint takes a colour, then opacity: and grey:", m.loc) }
+                props.append(Prop(.greyTint, try propValue(e, scope)))
+                m.args.remove(at: i)
+            }
+            try modifierArguments(m, props: &props, scope: scope)
+        case "secretText":
+            var m = m
+            if let i = m.args.firstIndex(where: { $0.label == "format" }) {
+                guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("secretText takes a name, then format:", m.loc) }
+                props.append(Prop(.secretFormat, try propValue(e, scope)))
+                m.args.remove(at: i)
+            }
+            try modifierArguments(m, props: &props, scope: scope)
+        case "border":
+            var m = try Codegen.colorModifier(m) ?? m
+            if m.args.contains(where: { $0.label.flatMap { Codegen.sideLabels[$0] } != nil }) {
+                var fields: [(String, ExprAST)] = []
+                var rest: [Arg] = []
+                for a in m.args {
+                    if let label = a.label, let side = Codegen.sideLabels[label] {
+                        guard case let .expr(e) = a.value else { throw error("border takes values, not actions", m.loc) }
+                        fields.append((side, e))
+                    } else {
+                        rest.append(a)
+                    }
                 }
+                props.append(Prop(.borderSides, try propValue(.record(fields), scope)))
+                if !rest.contains(where: { $0.label == "color" || $0.label == nil }) { props.append(Prop(.borderColor, .constant("separator"))) }
+                m.args = rest
+                if rest.isEmpty { return }
             }
-            props.append(Prop(.borderSides, try propValue(.record(fields), scope)))
-            if !rest.contains(where: { $0.label == "color" || $0.label == nil }) { props.append(Prop(.borderColor, .constant("separator"))) }
-            m.args = rest
-            if rest.isEmpty { return }
-        }
-        if m.name == "animation" || m.name == "keyframes" || m.name == "colorAnimation", m.args.contains(where: { $0.label != nil }) {
-            var fields: [(String, ExprAST)] = []
-            for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-                fields.append((a.label ?? "value", e))
+            try modifierArguments(m, props: &props, scope: scope)
+        case "animation", "keyframes", "colorAnimation":
+            if m.args.contains(where: { $0.label != nil }) {
+                return try recordModifierProp(m.name == "animation" ? .animation : (m.name == "keyframes" ? .keyframes : .colorAnimation), m, props: &props, scope: scope)
             }
-            props.append(Prop(m.name == "animation" ? .animation : (m.name == "keyframes" ? .keyframes : .colorAnimation), try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "aboveNatives", m.args.contains(where: { $0.label != nil }) {
-            var fields: [(String, ExprAST)] = []
-            for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("aboveNatives takes values, not actions", m.loc) }
-                let label = a.label ?? "value"
-                guard label == "value" || label == "inScroll" else { throw error("aboveNatives takes a condition and inScroll:", m.loc) }
-                fields.append((label, e))
+            try modifierArguments(m, props: &props, scope: scope)
+        case "aboveNatives":
+            if m.args.contains(where: { $0.label != nil }) {
+                var fields: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value else { throw error("aboveNatives takes values, not actions", m.loc) }
+                    let label = a.label ?? "value"
+                    guard label == "value" || label == "inScroll" else { throw error("aboveNatives takes a condition and inScroll:", m.loc) }
+                    fields.append((label, e))
+                }
+                props.append(Prop(.aboveNatives, try propValue(.record(fields), scope)))
+                return
             }
-            props.append(Prop(.aboveNatives, try propValue(.record(fields), scope)))
-            return
-        }
-        if m.name == "crossfade", m.args.contains(where: { $0.label != nil }) {
-            var fields: [(String, ExprAST)] = []
-            for a in m.args {
-                guard case let .expr(e) = a.value, a.label == nil || a.label == "hosted" else { throw error("crossfade takes seconds and hosted:", m.loc) }
-                fields.append((a.label ?? "value", e))
+            try modifierArguments(m, props: &props, scope: scope)
+        case "crossfade":
+            if m.args.contains(where: { $0.label != nil }) {
+                var fields: [(String, ExprAST)] = []
+                for a in m.args {
+                    guard case let .expr(e) = a.value, a.label == nil || a.label == "hosted" else { throw error("crossfade takes seconds and hosted:", m.loc) }
+                    fields.append((a.label ?? "value", e))
+                }
+                props.append(Prop(.crossfade, try propValue(.record(fields), scope)))
+                return
             }
-            props.append(Prop(.crossfade, try propValue(.record(fields), scope)))
-            return
+            try modifierArguments(m, props: &props, scope: scope)
+        case "counter":
+            if m.args.contains(where: { $0.label == nil || $0.label == "mode" }) {
+                throw error("counter() has one behaviour; it takes count:, kerned: and reversed:", m.loc)
+            }
+            if !m.args.isEmpty {
+                props.append(Prop(.counter, .constant(true)))
+            }
+            try modifierArguments(m, props: &props, scope: scope)
+        default:
+            if Codegen.shaderModifiers.contains(m.name) {
+                props.append(Prop(.shader, try shaderValue(m.args, fill: false, via: m.name, scope: scope, loc: m.loc)))
+                return
+            }
+            if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }) {
+                return try recordModifierProp(key, m, props: &props, scope: scope)
+            }
+            try modifierArguments(try Codegen.colorModifier(m) ?? m, props: &props, scope: scope)
         }
-        if m.name == "counter", m.args.contains(where: { $0.label == nil || $0.label == "mode" }) {
-            throw error("counter() has one behaviour; it takes count:, kerned: and reversed:", m.loc)
-        }
-        if m.name == "counter", !m.args.isEmpty {
-            props.append(Prop(.counter, .constant(true)))
-        }
-        try modifierArguments(m, props: &props, scope: scope)
     }
 
     private mutating func modifierArguments(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
