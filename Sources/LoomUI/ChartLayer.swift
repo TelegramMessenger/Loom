@@ -171,7 +171,7 @@ final class ChartLayer: LoomLayer {
 
     private struct TooltipKey: Equatable {
         let index: Int
-        let pieSlice: Int
+        let pieSum: Double
         let type: ChartType
         let zoomable: Bool
         let zoomed: Bool
@@ -1218,11 +1218,12 @@ final class ChartLayer: LoomLayer {
         if type == .pie {
             hoverLineLayer?.isHidden = true
             for b in bulletLayers { b.isHidden = true }
-            guard let sliceIdx = hoveredPieSlice, sliceIdx < cachedPieSlices.count else {
+            guard let sliceIdx = hoveredPieSlice, cachedPieSlices.indices.contains(sliceIdx) else {
                 tooltipLayer?.isHidden = true
                 return
             }
-            renderTooltip(index: -1, pieSliceIndex: sliceIdx, anchorX: pr.width / 4, plotRect: pr)
+            let slice = cachedPieSlices[sliceIdx]
+            renderTooltip(index: slice.seriesIndex, pieSum: slice.sum, anchorX: pr.width / 4, plotRect: pr)
             return
         }
 
@@ -1275,7 +1276,7 @@ final class ChartLayer: LoomLayer {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        renderTooltip(index: idx, pieSliceIndex: -1, anchorX: pr.minX + px, plotRect: pr)
+        renderTooltip(index: idx, anchorX: pr.minX + px, plotRect: pr)
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
@@ -1292,11 +1293,11 @@ final class ChartLayer: LoomLayer {
         return line
     }
 
-    private func renderTooltip(index: Int, pieSliceIndex: Int, anchorX: CGFloat, plotRect pr: CGRect) {
+    private func renderTooltip(index: Int, pieSum: Double = 0, anchorX: CGFloat, plotRect pr: CGRect) {
         let scale = max(1, contentsScale)
         let tKey = TooltipKey(
             index: index,
-            pieSlice: pieSliceIndex,
+            pieSum: pieSum,
             type: effectiveType,
             zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
@@ -1323,7 +1324,7 @@ final class ChartLayer: LoomLayer {
         var size = tip.bounds.size
         if tKey != lastTooltipKey {
             lastTooltipKey = tKey
-            if let rendered = drawTooltipBitmap(index: index, pieSliceIndex: pieSliceIndex, scale: scale) {
+            if let rendered = drawTooltipBitmap(tKey) {
                 tip.contents = rendered.image
                 tip.contentsScale = scale
                 size = rendered.size
@@ -1337,7 +1338,7 @@ final class ChartLayer: LoomLayer {
         tip.frame = CGRect(x: floor(max(0, tx) * scale) / scale, y: pr.minY + 5, width: size.width, height: size.height)
     }
 
-    private func drawTooltipBitmap(index: Int, pieSliceIndex: Int, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    private func drawTooltipBitmap(_ key: TooltipKey) -> (image: CGImage, size: CGSize)? {
         struct Row {
             let prefix: String
             let label: String
@@ -1346,18 +1347,18 @@ final class ChartLayer: LoomLayer {
             let currencyIcon: String
         }
 
-        let type = effectiveType
+        let type = key.type
+        let index = key.index
         var header = ""
         var rows: [Row] = []
 
-        if type == .pie && pieSliceIndex >= 0 && pieSliceIndex < cachedPieSlices.count {
-            let slice = cachedPieSlices[pieSliceIndex]
-            let s = data.series[slice.seriesIndex]
+        if type == .pie {
+            let s = data.series[index]
             rows.append(Row(
                 prefix: "",
                 label: s.name,
-                value: ChartMath.formatDetailNumber(slice.sum),
-                valueColor: palette.seriesColor(s, index: slice.seriesIndex, theme: theme),
+                value: ChartMath.formatDetailNumber(key.pieSum),
+                valueColor: palette.seriesColor(s, index: index, theme: theme),
                 currencyIcon: ""
             ))
         } else if index >= 0 && index < data.count {
@@ -1422,7 +1423,7 @@ final class ChartLayer: LoomLayer {
         }
 
         guard !rows.isEmpty else { return nil }
-        let showChevron = (options.zoomable || (type == .percent && options.zoomToPie)) && !isEffectivelyZoomed
+        let showChevron = key.zoomable && !key.zoomed
         let isGlass = options.style.isGlass
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
@@ -1443,12 +1444,12 @@ final class ChartLayer: LoomLayer {
         let width = ceil(2 * (padH + inset) + prefixW + max(60, labelColumn, valueWidth(header)) + valueColumn)
         let height = ceil(padV * 2 + headerH + CGFloat(rows.count) * rowH)
 
-        let pw = Int(ceil(width * scale))
-        let ph = Int(ceil(height * scale))
+        let pw = Int(ceil(width * key.scale))
+        let ph = Int(ceil(height * key.scale))
         guard pw > 0, ph > 0, let bitmap = LoomBitmap(width: pw, height: ph, space: rasterSpace) else { return nil }
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(ph))
-        ctx.scaleBy(x: scale, y: -scale)
+        ctx.scaleBy(x: key.scale, y: -key.scale)
 
         let rect = CGRect(x: 0.5, y: 0.5, width: width - 1, height: height - 1)
         let corner: CGFloat = isGlass ? 14 : 5

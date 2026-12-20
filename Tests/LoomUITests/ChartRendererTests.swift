@@ -89,6 +89,46 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.hoveredIndex)
     }
 
+    func testPieTooltipTracksTheSumAndSeriesAtTheSameSlicePosition() throws {
+        let view = try mount("""
+        state r = [0.0, 0.30]
+        state series = [
+            ["id": "a", "name": "Photos", "values": [10, 10, 10, 10, 90, 90, 90, 90, 0, 0, 0, 0]],
+            ["id": "b", "name": "Videos", "values": [0, 0, 0, 0, 0, 0, 0, 0, 90, 90, 90, 90]]
+        ]
+        Chart(type: .pie, series: series, x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], range: $r, animated: false).id("chart")
+        """, state: [:])
+        let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        let plot = chart.plotRect()
+        let point = CGPoint(x: plot.midX - 20, y: plot.midY)
+        chart.hover(at: point)
+        let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
+
+        func pixels() throws -> Data {
+            let image = try XCTUnwrap(tip.contents as! CGImage?)
+            return try XCTUnwrap(image.dataProvider?.data as Data?)
+        }
+        func select(_ lower: Double, _ upper: Double) {
+            view.runtime.set("r", .list([.double(lower), .double(upper)]))
+            view.updateNow()
+            XCTAssertEqual(chart.hoveredPieSlice, 0)
+            XCTAssertFalse(tip.isHidden)
+        }
+        let first = try pixels()
+        select(0.35, 0.65)
+        let second = try pixels()
+        XCTAssertNotEqual(first, second)
+        select(0.70, 1)
+        let third = try pixels()
+        XCTAssertNotEqual(second, third)
+        let image = try XCTUnwrap(tip.contents) as AnyObject
+        select(0.71, 1)
+        XCTAssertTrue(tip.contents as AnyObject === image)
+        chart.hover(at: nil)
+        chart.hover(at: point)
+        XCTAssertEqual(try pixels(), third)
+    }
+
     func testBarHoverReusesPathsAndUpdatesHighlightsAcrossViewportChanges() throws {
         let sample = sampleData(count: 48)
         let data = ChartData.parse(x: sample.x, series: sample.series)
