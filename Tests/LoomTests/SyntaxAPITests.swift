@@ -2,6 +2,37 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testStringTokenKindsKeepEscapesAndLiteralInterpolationMarkers() {
+        let cases: [(String, LoomToken.Kind)] = [
+            (#""🌙 é \\(name)""#, .string),
+            (#""🌙 \(name)""#, .interpolation),
+            ("\"a\u{1}b\"", .interpolation),
+            ("\"a\u{1}name\u{2}b\"", .interpolation),
+            ("\"a\u{2}b\"", .string),
+            ("\"\"\"a\u{1}name\u{2}b\"\"\"", .string),
+            ("50%", .string)
+        ]
+        for (source, kind) in cases {
+            let tokens = LoomSyntax.tokens(source)
+            XCTAssertEqual(tokens.map(\.kind), [kind], source)
+            XCTAssertEqual(tokens.map(\.range), [NSRange(location: 0, length: source.utf16.count)], source)
+        }
+    }
+
+    func testRecoveredInterpolationsKeepTheirUTF16Ranges() {
+        for newline in ["\n", "\r\n"] {
+            let first = "\"🌙\" ¿" + newline
+            let second = #""\(n)" // tail"# + newline
+            let tokens = LoomSyntax.tokens(first + second + "\"\u{1}\"")
+            let start = first.utf16.count
+            XCTAssertEqual(tokens.map(\.kind), [.string, .interpolation, .comment, .interpolation])
+            XCTAssertEqual(tokens.map(\.range), [
+                NSRange(location: 0, length: 4), NSRange(location: start, length: 6),
+                NSRange(location: start + 7, length: 7), NSRange(location: start + second.utf16.count, length: 3)
+            ])
+        }
+    }
+
     func testStringStartingWithCombiningMarksKeepsItsDelimiterAndFollowingOffsets() throws {
         for padding in ["", String(repeating: " ", count: 520), String(repeating: "📨", count: 80)] {
             let prefix = "/*" + padding + "*/\r\n"

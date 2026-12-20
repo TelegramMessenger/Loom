@@ -56,7 +56,7 @@ public enum LoomSyntax {
             case .number:
                 out.append(LoomToken(kind: .number, range: range))
             case let .string(s):
-                out.append(LoomToken(kind: s.contains("\u{1}") ? .interpolation : .string, range: range))
+                out.append(LoomToken(kind: s.utf8.contains(UInt8(ascii: "\u{1}")) ? .interpolation : .string, range: range))
             case .symbol:
                 out.append(LoomToken(kind: .symbol, range: range))
             }
