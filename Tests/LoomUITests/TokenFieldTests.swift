@@ -67,6 +67,55 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "removed"), .int(3))
     }
 
+    func testBackspaceDeletesSelectedTextBeforeTouchingRecipients() throws {
+        let (window, view, field) = try make(Self.source)
+        field.focus()
+        let input = field.input
+        XCTAssertTrue(window.firstResponder === input)
+        input.insertText("abc", replacementRange: input.selectedRange())
+        input.selectAll(nil)
+        XCTAssertEqual(input.selectedRange(), NSRange(location: 0, length: 3))
+        input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(input.string, "")
+        XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
+        XCTAssertEqual(view.runtime.value(of: "seen"), .string(""))
+
+        input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(field.tokens.map(\.id), [1, 2, 3])
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(0))
+    }
+
+    func testASelectedPrefixTakesPrecedenceOverASelectedToken() throws {
+        let (_, view, field) = try make(Self.source)
+        field.focus()
+        field.setString("abc")
+        field.input.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.moveLeft(_:))))
+        field.input.setSelectedRange(NSRange(location: 0, length: 2))
+        field.input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "q"), .string("c"))
+        XCTAssertEqual(field.tokens.map(\.id), [1, 2, 3])
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(0))
+    }
+
+    func testCollapsingTextSelectionDoesNotLeaveARecipientSelected() throws {
+        let (_, view, field) = try make(Self.source)
+        field.focus()
+        field.setString("abc")
+        field.input.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.moveLeft(_:))))
+        field.input.selectAll(nil)
+        field.input.doCommand(by: #selector(NSResponder.moveLeft(_:)))
+        XCTAssertEqual(field.input.selectedRange(), NSRange(location: 0, length: 0))
+        field.input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(0))
+        XCTAssertEqual(view.runtime.value(of: "q"), .string("abc"))
+    }
+
     func testSlotChangesAddAndRemoveTokensAndResizeTheElement() throws {
         let (_, view, f) = try make(TokenFieldTests.source)
         view.runtime.set("toks", .list([.record(["id": .int(1), "title": .string("Alice")])]))

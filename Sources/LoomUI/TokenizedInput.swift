@@ -794,7 +794,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     @discardableResult
     public func perform(command: Selector) -> Bool {
         if command == #selector(NSResponder.insertNewline(_:)) { return true }
-        guard input.selectedRange().location == 0 else { return false }
+        let selection = input.selectedRange()
+        guard selection.length == 0 else {
+            selectedIndex = nil
+            return false
+        }
+        guard selection.location == 0 else { return false }
         if command == #selector(NSResponder.moveLeft(_:)) {
             if let index = selectedIndex {
                 selectedIndex = max(index - 1, 0)
@@ -827,7 +832,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
                 selectedIndex = tokens.count - 1
                 return true
             }
-            if input.selectedRange().length == 0, let onDeleteAtStart {
+            if let onDeleteAtStart {
                 onDeleteAtStart()
                 return true
             }
