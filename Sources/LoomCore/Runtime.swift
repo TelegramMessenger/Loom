@@ -5207,6 +5207,7 @@ public final class LoomRuntime {
     }
 
     private func register(_ e: Element, slot: Int, key: Value) {
+        if case let .double(number) = key, number.isNaN { return }
         var keys: [(slot: Int, key: Value)] = []
         swap(&keys, &e.selectorKeys)
         keys.append((slot, key))
@@ -5215,12 +5216,17 @@ public final class LoomRuntime {
         if selectorSeen[slot] == nil { selectorSeen[slot] = slots[slot] }
     }
 
+    private func removeSelector(_ e: Element, from bucket: inout [ObjectIdentifier: Element]?) {
+        bucket?[ObjectIdentifier(e)] = nil
+        if bucket?.isEmpty == true { bucket = nil }
+    }
+
     private func unregister(_ e: Element, slot: Int) {
         var keys: [(slot: Int, key: Value)] = []
         swap(&keys, &e.selectorKeys)
         keys.removeAll { k in
             guard k.slot == slot else { return false }
-            selectors[slot]?[k.key]?[ObjectIdentifier(e)] = nil
+            removeSelector(e, from: &selectors[slot, default: [:]][k.key])
             return true
         }
         swap(&keys, &e.selectorKeys)
@@ -5231,7 +5237,7 @@ public final class LoomRuntime {
         if !e.selectorKeys.isEmpty {
             var keys: [(slot: Int, key: Value)] = []
             swap(&keys, &e.selectorKeys)
-            for k in keys { selectors[k.slot]?[k.key]?[ObjectIdentifier(e)] = nil }
+            for k in keys { removeSelector(e, from: &selectors[k.slot, default: [:]][k.key]) }
         }
         if e.kind == .forEach {
             if let binding = forEachBinding(e.node) { boundLists[binding.target]?[ObjectIdentifier(e)] = nil }

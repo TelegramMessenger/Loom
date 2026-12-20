@@ -167,6 +167,101 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertTrue(c.style.hidden)
     }
 
+    private func selectorRuntime() throws -> LoomRuntime {
+        let doc = try LoomCompiler.compile("""
+        state selected = ""
+        state rows = []
+        List {
+            for row in rows key row.id {
+                Rect().hidden(selected == row.group)
+            }
+        }
+        """)
+        return LoomRuntime(document: doc, trust: .app)
+    }
+
+    private func selectorRow(_ id: Int, group: Value) -> Value {
+        .record(["id": .int(id), "group": group])
+    }
+
+    func testRemovingLastRowReleasesSelectorKey() throws {
+        let rt = try selectorRuntime()
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        weak var released: LoomParsedSpans?
+        do {
+            let group = LoomParsedSpans(plain: "retired")
+            released = group
+            rt.set("rows", .list([selectorRow(1, group: .spans(group))]))
+            _ = rt.flush()
+            let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+            XCTAssertEqual(rect.selectorKeys.count, 1)
+        }
+        rt.unrealize(list, row: 0)
+        rt.set("rows", .list([]))
+        _ = rt.flush()
+        withExtendedLifetime(rt) { XCTAssertNil(released) }
+    }
+
+    func testRebindingRowReleasesPreviousSelectorKey() throws {
+        let rt = try selectorRuntime()
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        weak var released: LoomParsedSpans?
+        do {
+            let group = LoomParsedSpans(plain: "previous")
+            released = group
+            rt.set("rows", .list([selectorRow(1, group: .spans(group))]))
+            _ = rt.flush()
+        }
+        let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+        XCTAssertEqual(rect.selectorKeys.count, 1)
+        rt.set("rows", .list([selectorRow(1, group: .string("current"))]))
+        _ = rt.flush()
+        XCTAssertTrue(rt.realize(list, row: 0)?.children.first === rect)
+        XCTAssertNil(released)
+        XCTAssertFalse(rect.style.hidden)
+        rt.set("selected", .string("current"))
+        _ = rt.flush()
+        XCTAssertTrue(rect.style.hidden)
+    }
+
+    func testNaNSelectorDoesNotRetainRetiredRowOrPreventRebinding() throws {
+        let rt = try selectorRuntime()
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        rt.set("rows", .list([selectorRow(1, group: .double(.nan))]))
+        _ = rt.flush()
+        weak var retired = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+        rt.unrealize(list, row: 0)
+        _ = rt.flush()
+        XCTAssertNil(retired)
+        let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+        XCTAssertFalse(rect.style.hidden)
+        rt.set("rows", .list([selectorRow(1, group: .double(7))]))
+        _ = rt.flush()
+        rt.set("selected", .double(7))
+        _ = rt.flush()
+        XCTAssertTrue(rect.style.hidden)
+    }
+
+    func testSharedSelectorKeepsRemainingRowAndRegistersReturningRow() throws {
+        let rt = try selectorRuntime()
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        let group = Value.string("shared")
+        rt.set("rows", .list([selectorRow(1, group: group), selectorRow(2, group: group)]))
+        _ = rt.flush()
+        XCTAssertNotNil(rt.realize(list, row: 0))
+        let second = try XCTUnwrap(rt.realize(list, row: 1)?.children.first)
+        rt.unrealize(list, row: 0)
+        rt.set("selected", group)
+        _ = rt.flush()
+        XCTAssertTrue(second.style.hidden)
+        rt.unrealize(list, row: 1)
+        let first = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+        XCTAssertTrue(first.style.hidden)
+        rt.set("selected", .string("other"))
+        _ = rt.flush()
+        XCTAssertFalse(first.style.hidden)
+    }
+
     func testUnchangedFieldsSkipTheirReaders() throws {
         let rt = try runtime(40)
         let before = rt.stats.evaluations
