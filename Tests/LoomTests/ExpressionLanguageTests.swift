@@ -37,6 +37,36 @@ final class ExpressionLanguageTests: XCTestCase {
         }
     }
 
+    func testPostfixFieldsAndEnvironmentSlotsKeepTheirLocations() throws {
+        var lexer = Lexer("env?.rtl ?? env.rtl ? rows[0].rtl : env.rtl")
+        var parser = Parser(try lexer.tokens())
+        guard case let .ternary(
+            .binary(.coalesce, .field(.ident("env", _), "rtl", optional), .ident("env.rtl", first)),
+            .field(.index(.ident("rows", _), .literal(.int(0))), "rtl", plain),
+            .ident("env.rtl", last)
+        ) = try parser.expr() else { return XCTFail("unexpected postfix expression") }
+        XCTAssertEqual(parser.tok.kind, .eof)
+        XCTAssertEqual(optional?.offset, 5)
+        XCTAssertEqual(plain?.offset, 30)
+        XCTAssertEqual([first.offset, last.offset], [12, 36])
+        XCTAssertEqual(parser.environmentSlots.map { $0.0 }, ["env.rtl"])
+        XCTAssertEqual(parser.environmentSlots.first?.1.offset, 12)
+    }
+
+    func testPostfixLimitIsCheckedAtEndOfInput() throws {
+        let chain = "x" + String(repeating: ".a", count: Parser.maxDepth - 1)
+        var lexer = Lexer(chain)
+        var parser = Parser(try lexer.tokens())
+        _ = try parser.expr()
+        XCTAssertEqual(parser.tok.kind, .eof)
+        lexer = Lexer(chain + ".a")
+        parser = Parser(try lexer.tokens())
+        XCTAssertThrowsError(try parser.expr()) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "too many member operations in one expression")
+            XCTAssertEqual((error as? CompileError)?.column, chain.count + 3)
+        }
+    }
+
     func testComponentLookupCapturesCallerLocalsButNotCallerParameters() throws {
         let source = """
         state title = "state"

@@ -870,7 +870,10 @@ struct Parser {
         while true {
             guard count < Parser.maxDepth else { throw error("too many member operations in one expression") }
             count += 1
-            if isSymbol("."), case let .ident(f) = tokens[p + 1].kind {
+            guard case let .symbol(symbol) = tok.kind, let first = symbol.utf8.first else { return e }
+            switch first {
+            case UInt8(ascii: ".") where symbol == ".":
+                guard case let .ident(f) = tokens[p + 1].kind else { return e }
                 if isSymbol("(", at: 2), Builtin.named(f) != nil || EachOp.named(f) != nil {
                     next(); next()
                     var args = [e]
@@ -886,7 +889,7 @@ struct Parser {
                     next()
                     let fieldLocation = loc
                     next()
-                    if Parser.environmentFields.contains(f), case let .ident("env", identLocation) = e {
+                    if case let .ident("env", identLocation) = e, Parser.environmentFields.contains(f) {
                         let slot = "env." + f
                         if !environmentSlots.contains(where: { $0.0 == slot }) { environmentSlots.append((slot, identLocation)) }
                         e = .ident(slot, identLocation)
@@ -894,16 +897,16 @@ struct Parser {
                         e = .field(e, f, fieldLocation)
                     }
                 }
-            } else if isSymbol("?.") {
+            case UInt8(ascii: "?") where symbol == "?.":
                 next()
                 let fieldLocation = loc
                 e = .field(e, try ident(), fieldLocation)
-            } else if isSymbol("[") {
+            case UInt8(ascii: "[") where symbol == "[":
                 next()
                 let i = try expr()
                 try expect("]")
                 e = .index(e, i)
-            } else {
+            default:
                 return e
             }
         }
