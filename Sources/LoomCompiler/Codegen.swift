@@ -388,7 +388,7 @@ struct Codegen {
     var recorder = SymbolRecorder()
     var preludeFamilies: [String] = []
 
-    func site(_ l: Location, module: Int) -> LoomSourceSite {
+    mutating func site(_ l: Location, module: Int) -> LoomSourceSite {
         let file: String?
         if module != 0, let source = modules?.sources[module] {
             file = source
@@ -417,7 +417,7 @@ struct Codegen {
         return table
     }
 
-    func noteFunction(_ name: String, _ index: Int32, _ l: Location) {
+    mutating func noteFunction(_ name: String, _ index: Int32, _ l: Location) {
         recorder.function = name
         recorder.symbols.exprs[index] = LoomSymbol(name: Codegen.displayName(name), kind: .function, site: site(l, module: modules?.origins[name] ?? 0))
     }
