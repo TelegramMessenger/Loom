@@ -3,6 +3,12 @@ import LoomCore
 import LoomUI
 import XCTest
 
+extension NSMenu {
+    func submenuItem(containing action: String) -> NSMenuItem? {
+        items.first { item in item.submenu?.items.contains { $0.action == NSSelectorFromString(action) } == true }
+    }
+}
+
 final class TextKitEditorMenuTests: XCTestCase {
     private let font = NSFont.systemFont(ofSize: 13)
 
@@ -31,10 +37,6 @@ final class TextKitEditorMenuTests: XCTestCase {
         (menu?.items ?? []).map { $0.isSeparatorItem ? "-" : $0.action.map(NSStringFromSelector) ?? "submenu" }
     }
 
-    private func submenu(_ menu: NSMenu, containing action: String) -> NSMenuItem? {
-        menu.items.first { item in item.submenu?.items.contains { $0.action == NSSelectorFromString(action) } == true }
-    }
-
     func testTheStockMenuMatchesThePlainTextViewMenu() throws {
         let (editor, view, window) = makeEditor()
         editor.select(NSRange(location: 0, length: 5))
@@ -54,8 +56,8 @@ final class TextKitEditorMenuTests: XCTestCase {
                            native.items.first { $0.action == NSSelectorFromString(action) }?.title)
         }
         for anchor in ["showGuessPanel:", "replaceQuotesInSelection:", "uppercaseWord:", "startSpeaking:"] {
-            let ours = try XCTUnwrap(submenu(stock, containing: anchor), anchor)
-            let theirs = try XCTUnwrap(submenu(native, containing: anchor), anchor)
+            let ours = try XCTUnwrap(stock.submenuItem(containing: anchor), anchor)
+            let theirs = try XCTUnwrap(native.submenuItem(containing: anchor), anchor)
             XCTAssertEqual(ours.title, theirs.title)
             XCTAssertEqual(actions(ours.submenu), actions(theirs.submenu).filter { $0 != "addLinksInSelection:" }, anchor)
             for item in ours.submenu?.items ?? [] where !item.isSeparatorItem {
@@ -63,7 +65,7 @@ final class TextKitEditorMenuTests: XCTestCase {
             }
         }
         let order = ["showGuessPanel:", "replaceQuotesInSelection:", "uppercaseWord:", "startSpeaking:"].compactMap { anchor in
-            submenu(stock, containing: anchor).flatMap { stock.items.firstIndex(of: $0) }
+            stock.submenuItem(containing: anchor).flatMap { stock.items.firstIndex(of: $0) }
         }
         XCTAssertEqual(order, order.sorted())
         XCTAssertTrue(stock.items.contains { $0.action == NSSelectorFromString("lookUpInDictionary:") && $0.title.contains("hello") })
@@ -74,13 +76,13 @@ final class TextKitEditorMenuTests: XCTestCase {
         var received: [String] = []
         editor.menuConfigurator = { menu in
             received = menu.items.compactMap { $0.action.map(NSStringFromSelector) }
-            if let item = self.submenu(menu, containing: "orderFrontSubstitutionsPanel:") { menu.removeItem(item) }
+            if let item = menu.submenuItem(containing: "orderFrontSubstitutionsPanel:") { menu.removeItem(item) }
             menu.addItem(NSMenuItem(title: "Settings", action: nil, keyEquivalent: ""))
             return menu
         }
         let menu = try XCTUnwrap(view.menu(for: try rightClick(view, window)))
         XCTAssertTrue(received.contains("paste:"))
-        XCTAssertNil(submenu(menu, containing: "orderFrontSubstitutionsPanel:"))
+        XCTAssertNil(menu.submenuItem(containing: "orderFrontSubstitutionsPanel:"))
         XCTAssertEqual(menu.items.last?.title, "Settings")
         editor.menuConfigurator = { _ in nil }
         XCTAssertNil(view.menu(for: try rightClick(view, window)))

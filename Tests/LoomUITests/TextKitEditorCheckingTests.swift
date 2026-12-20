@@ -157,9 +157,9 @@ final class TextKitEditorCheckingTests: XCTestCase {
                                                      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         let menu = try XCTUnwrap(view.menu(for: event))
         XCTAssertEqual(Array(menu.items.prefix(5).map(\.title)), ["quiz", "quick", "", "Ignore Spelling", "Learn Spelling"])
-        let spelling = try XCTUnwrap(menu.items.first { $0.title == "Spelling and Grammar" }?.submenu)
+        let spelling = try XCTUnwrap(menu.submenuItem(containing: "showGuessPanel:")?.submenu)
         XCTAssertEqual(spelling.items.first { $0.action == NSSelectorFromString("toggleContinuousSpellChecking:") }?.state, .on)
-        let substitutions = try XCTUnwrap(menu.items.first { $0.title == "Substitutions" }?.submenu)
+        let substitutions = try XCTUnwrap(menu.submenuItem(containing: "replaceQuotesInSelection:")?.submenu)
         let toggles = ["toggleAutomaticQuoteSubstitution:", "toggleAutomaticDashSubstitution:", "toggleAutomaticTextReplacement:"].map(NSSelectorFromString)
         XCTAssertEqual(substitutions.items.filter { toggles.contains($0.action ?? #selector(NSObject.copy)) }.map(\.state), [.off, .off, .off])
         let guess = menu.items[0]
