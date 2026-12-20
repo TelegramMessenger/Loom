@@ -5213,14 +5213,20 @@ public final class LoomRuntime {
         swap(&list, &pending.lazyRowMoves)
     }
 
-    private func register(_ e: Element, slot: Int, key: Value) {
-        if case let .double(number) = key, number.isNaN { return }
+    private func selectorKey(_ value: Value) -> Value {
+        guard case let .double(number) = value, let integer = Int(exactly: number) else { return value }
+        return .int(integer)
+    }
+
+    private func register(_ e: Element, slot: Int, key value: Value) {
+        if case let .double(number) = value, number.isNaN { return }
+        let key = selectorKey(value)
         var keys: [(slot: Int, key: Value)] = []
         swap(&keys, &e.selectorKeys)
         keys.append((slot, key))
         swap(&keys, &e.selectorKeys)
         selectors[slot, default: [:]][key, default: [:]][ObjectIdentifier(e)] = e
-        if selectorSeen[slot] == nil { selectorSeen[slot] = slots[slot] }
+        if selectorSeen[slot] == nil { selectorSeen[slot] = selectorKey(slots[slot]) }
     }
 
     private func removeSelector(_ e: Element, from bucket: inout [ObjectIdentifier: Element]?) {
@@ -5260,7 +5266,7 @@ public final class LoomRuntime {
     private func runSelectors(_ changed: SlotSet) {
         for (slot, index) in selectors where changed.contains(slot) {
             let old = selectorSeen[slot] ?? .null
-            let new = slots[slot]
+            let new = selectorKey(slots[slot])
             selectorSeen[slot] = new
             var hit: [Element] = []
             if let a = index[old] { hit += a.values }

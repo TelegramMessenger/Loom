@@ -242,6 +242,26 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertTrue(rect.style.hidden)
     }
 
+    func testSelectorsMatchEqualIntAndDoubleValues() throws {
+        let rt = try selectorRuntime()
+        let list = try XCTUnwrap(rt.lazyForEaches.first)
+        rt.set("rows", .list([selectorRow(1, group: .int(1)), selectorRow(2, group: .double(2))]))
+        rt.set("selected", .double(1))
+        _ = rt.flush()
+        let intKeyed = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
+        let doubleKeyed = try XCTUnwrap(rt.realize(list, row: 1)?.children.first)
+        XCTAssertTrue(intKeyed.style.hidden)
+        XCTAssertFalse(doubleKeyed.style.hidden)
+        rt.set("selected", .int(2))
+        _ = rt.flush()
+        XCTAssertFalse(intKeyed.style.hidden)
+        XCTAssertTrue(doubleKeyed.style.hidden)
+        rt.set("selected", .double(1))
+        _ = rt.flush()
+        XCTAssertTrue(intKeyed.style.hidden)
+        XCTAssertFalse(doubleKeyed.style.hidden)
+    }
+
     func testSharedSelectorKeepsRemainingRowAndRegistersReturningRow() throws {
         let rt = try selectorRuntime()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
