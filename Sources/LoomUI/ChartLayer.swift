@@ -1319,18 +1319,16 @@ final class ChartLayer: LoomLayer {
             tooltipLayer = l
             return l
         }()
-        tip.isHidden = false
-
         var size = tip.bounds.size
         if tKey != lastTooltipKey {
             lastTooltipKey = tKey
-            if let rendered = drawTooltipBitmap(tKey) {
-                tip.contents = rendered.image
-                tip.contentsScale = scale
-                size = rendered.size
-            }
+            let rendered = drawTooltipBitmap(tKey)
+            tip.contents = rendered?.image
+            tip.contentsScale = scale
+            size = rendered?.size ?? .zero
         }
-        guard size.width > 0, size.height > 0 else { return }
+        tip.isHidden = tip.contents == nil
+        guard !tip.isHidden else { return }
         let margin: CGFloat = 8
         let tx = anchorX < size.width + margin
             ? min(anchorX + margin, bounds.width - size.width)

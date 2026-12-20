@@ -89,6 +89,40 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.hoveredIndex)
     }
 
+    func testTooltipHidesWhileAllSeriesAreFilteredOut() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        state visible = [true, true, true]
+        Chart(type: .line, series: series, x: x, visible: $visible, animated: false).id("chart")
+        """, state: ["x": sample.x, "series": sample.series])
+        let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        chart.hover(at: CGPoint(x: 100, y: 120))
+        let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
+        let frame = tip.frame
+        func filter(_ mask: [Value]) {
+            view.runtime.set("visible", .list(mask))
+            view.updateNow()
+        }
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertNotNil(tip.contents)
+        filter([false, false, false])
+        XCTAssertTrue(tip.isHidden)
+        XCTAssertNil(tip.contents)
+        filter([true, true, true])
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertNotNil(tip.contents)
+        XCTAssertEqual(tip.frame, frame)
+        filter([false, false, false])
+        XCTAssertTrue(tip.isHidden)
+        chart.hover(at: CGPoint(x: 300, y: 120))
+        XCTAssertTrue(tip.isHidden)
+        filter([true, false, false])
+        XCTAssertFalse(tip.isHidden)
+        XCTAssertNotNil(tip.contents)
+    }
+
     func testPieTooltipTracksTheSumAndSeriesAtTheSameSlicePosition() throws {
         let view = try mount("""
         state r = [0.0, 0.30]
