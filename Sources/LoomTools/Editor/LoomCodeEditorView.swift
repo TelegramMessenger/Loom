@@ -283,17 +283,27 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     static func jsonCompletions(_ text: String, cursor: Int, items: [LoomCompletionItem]) -> (range: NSRange, items: [LoomCompletionItem]) {
-        let ns = text as NSString
-        let empty = (NSRange(location: cursor, length: 0), [LoomCompletionItem]())
-        guard cursor <= ns.length else { return empty }
-        let line = ns.lineRange(for: NSRange(location: cursor, length: 0))
-        let before = ns.substring(with: NSRange(location: line.location, length: cursor - line.location))
-        let quotes = before.filter { $0 == "\"" }.count
-        guard quotes % 2 == 1, let open = before.lastIndex(of: "\"") else { return empty }
-        let prefix = String(before[before.index(after: open)...])
-        let start = cursor - (prefix as NSString).length
-        let matches = items.filter { prefix.isEmpty || $0.label.lowercased().hasPrefix(prefix.lowercased()) }
-        return (NSRange(location: start, length: cursor - start), matches)
+        let units = text.utf16
+        guard cursor >= 0, let end = units.index(units.startIndex, offsetBy: cursor, limitedBy: units.endIndex) else {
+            return (NSRange(location: cursor < 0 ? 0 : units.count, length: 0), [])
+        }
+        var line = units[..<end]
+        if let newline = line.lastIndex(where: { $0 == 10 || $0 == 13 }) {
+            line = line[units.index(after: newline)...]
+        }
+        var start: String.Index?
+        while let unit = line.popFirst() {
+            if unit == 34 {
+                start = start == nil ? line.startIndex : nil
+            } else if unit == 92, start != nil {
+                _ = line.popFirst()
+            }
+        }
+        guard let start else { return (NSRange(location: cursor, length: 0), []) }
+        let length = units.distance(from: start, to: end)
+        let range = NSRange(location: cursor - length, length: length)
+        let prefix = String(decoding: units[start..<end], as: UTF16.self).lowercased()
+        return (range, prefix.isEmpty ? items : items.filter { $0.label.lowercased().hasPrefix(prefix) })
     }
 
     public static func classify(_ text: String, language: Language, libraries: Set<String> = []) -> [LoomCodeToken] {
