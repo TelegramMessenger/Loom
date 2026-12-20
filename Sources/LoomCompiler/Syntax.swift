@@ -413,7 +413,7 @@ struct Lexer {
                             let start = i
                             guard scanInterpolation() else { throw CompileError(message: "unterminated string", line: loc.line, column: loc.column) }
                             s.append("\u{1}")
-                            s.append(contentsOf: chars[start..<i])
+                            for index in start..<i { s.append(chars[index]) }
                             s.append("\u{2}")
                             advance()
                         default: s.append(n)
