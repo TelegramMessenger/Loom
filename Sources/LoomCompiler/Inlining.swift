@@ -5,6 +5,7 @@ final class InlineBody {
     let body: ExprAST
     let module: Int
     var expansionCounts: [Int: Int] = [:]
+    var repeatedUses: [ParamUses?] = []
 
     init(params: [String], body: ExprAST, module: Int) {
         self.params = params
@@ -306,10 +307,14 @@ extension Codegen {
         let scope = Scope(parent: nil, module: f.module)
         scope.localCount = caller.localCount
         var folded = false
-        for (p, a) in zip(f.params, args) {
-            var uses = ParamUses()
-            paramUses(p, in: f.body, &uses)
-            if uses.total <= 1 || trivial(a, caller) {
+        for i in f.params.indices {
+            let p = f.params[i], a = args[i]
+            if i == f.repeatedUses.count {
+                var uses = ParamUses()
+                paramUses(p, in: f.body, &uses)
+                f.repeatedUses.append(uses.total > 1 ? uses : nil)
+            }
+            guard let uses = f.repeatedUses[i], !trivial(a, caller) else {
                 scope.params[p] = (a, caller)
                 continue
             }

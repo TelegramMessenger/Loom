@@ -95,6 +95,27 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(runtime.root), ["6", "10", "15", "6", "105"])
     }
 
+    func testRepeatedProjectionsCheckArgumentsAtEachCall() throws {
+        let document = try LoomCompiler.compile("""
+        state n = 3
+        func pair(r, items) = r.left + r.left + items[0] + items[0]
+        VStack {
+            Text(str(pair(["left": n + 1], [n])))
+            Text(str(pair(["left": n], [n + 2])))
+            Text(str(pair(["left": n], [n])))
+            Text(str(pair(["left": n], [n + 3])))
+        }
+        """)
+        let expressions = document.exprs.filter { e in e.code.contains { if case .slot = $0 { return true }; return false } }
+        let calls = expressions.map { e in e.code.contains { if case .apply = $0 { return true }; return false } }
+        XCTAssertEqual(calls, [true, true, false, true])
+        let runtime = LoomRuntime(document: try roundTrip(document))
+        XCTAssertEqual(texts(runtime.root), ["14", "16", "12", "18"])
+        runtime.set("n", .int(5))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["22", "24", "20", "26"])
+    }
+
     func testInlineEstimateCountsEachArgumentAndSubstitutedField() throws {
         var lexer = Lexer(#"label([value, value], ["title": "item \(value)"])"#)
         var parser = Parser(try lexer.tokens())
