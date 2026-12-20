@@ -107,7 +107,7 @@ public enum LoomScreenBuild {
         var document: Document
         do {
             document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache)
-        } catch let error as CompileError where error.message == "no views" && LoomCompiler.isModuleSource(source) {
+        } catch let error as CompileError where error.isViewlessModule {
             return Compiled(binary: nil, inputs: inputs, preludeFamilies: prelude.families(referencing: texts).map(\.name))
         } catch let error as CompileError {
             throw Failure(description: "\(error.file ?? file.path):\(error.line):\(error.column): error: \(error.message)")

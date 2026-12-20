@@ -5,6 +5,32 @@ import LoomCore
 
 final class FileModuleCacheTests: XCTestCase {
 
+    func testScreenBuildChecksModuleDeclarationsWithoutCountingThePrelude() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).loom")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let prelude = try LoomCompiler.PreparedPrelude(#"component Badge { Text("New") }"#)
+        func compile(_ source: String) throws -> LoomScreenBuild.Compiled {
+            try source.write(to: file, atomically: true, encoding: .utf8)
+            return try LoomScreenBuild.compile(file: file, prelude: prelude, libraries: .standard)
+        }
+
+        let module = "let answer = 42"
+        XCTAssertTrue(LoomCompiler.isModuleSource(module))
+        XCTAssertNil(try compile(module).binary)
+
+        for (source, isModule, diagnostic) in [
+            ("", false, "0:0: error: no views"),
+            ("state answer = 42", false, "0:0: error: no views"),
+            ("component {", false, "1:11: error: expected identifier"),
+            (module + "\nlet answer = 43", true, "2:5: error: duplicate state answer")
+        ] {
+            XCTAssertEqual(LoomCompiler.isModuleSource(source), isModule, source)
+            XCTAssertThrowsError(try compile(source), source) { error in
+                XCTAssertEqual((error as? LoomScreenBuild.Failure)?.description, "\(file.path):\(diagnostic)", source)
+            }
+        }
+    }
+
     func testFolderBuildKeepsSharedInputRecordsAndRebuildsAfterAChange() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("loom-folder-\(UUID().uuidString)")

@@ -270,7 +270,7 @@ public struct LoomCommandLine {
             do {
                 let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name ? LoomDeveloperTools.standaloneTheme : nil
                 doc = try LoomCompiler.compile(source, prelude: usesPrelude ? host.profile.prelude : nil, libraries: usesPrelude ? host.profile.libraries() : nil, trust: .app, resources: LoomSVG.fileResolver(base: base), modules: modules, sourceID: input.path, theme: theme, warnings: { FileHandle.standardError.write("\($0.file ?? args[1]):\($0) (warning)\n".data(using: .utf8)!) })
-            } catch let error as CompileError where error.message == "no views" && args.contains("--skip-modules") && LoomCompiler.isModuleSource(source) {
+            } catch let error as CompileError where error.isViewlessModule && args.contains("--skip-modules") {
                 print("\(args[1]): module")
                 exit(0)
             }

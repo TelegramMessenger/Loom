@@ -240,11 +240,10 @@ public final class LoomDeveloperTools {
     }
 
     func compileFixtureScreen(_ file: URL, registry: LoomLibraries) throws -> Document {
+        let source = try String(contentsOf: file, encoding: .utf8)
         do {
-            return try compile(file, registry: registry)
-        } catch let error as CompileError where error.message == "no views" {
-            let source = try String(contentsOf: file, encoding: .utf8)
-            guard LoomCompiler.isModuleSource(source) else { throw error }
+            return try compile(file, source: source, registry: registry)
+        } catch let error as CompileError where error.isViewlessModule {
             return try compile(file, source: source + "\nSpacer()\n", registry: registry)
         }
     }
