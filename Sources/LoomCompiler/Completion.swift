@@ -380,7 +380,7 @@ public enum LoomCompletion {
             return leadingDotCompletions(ns: ns, dotPos: dotPos, partial: partial, symbols: symbols, index: index)
         }
 
-        if let typed = typedMembers(source, replacing: range, data: data) {
+        if let typed = typedMembers(source, replacing: range, data: data, tokens: symbols.tokens) {
             return rankLegacy(typed, partial)
         }
 

@@ -726,8 +726,31 @@ struct DocumentSymbols {
 }
 
 extension LoomCompletion {
-    static func typedMembers(_ source: String, replacing range: NSRange, data: LoomCompletionData) -> [LoomCompletionItem]? {
+    private static func mayCheckTypes(_ tokens: [Token]) -> Bool {
+        guard tokens.last?.kind == .eof else { return true }
+        var inFunctionHeader = false
+        for i in tokens.indices.dropLast() {
+            switch tokens[i].kind {
+            case .ident("type"), .ident("enum"):
+                if case .ident = tokens[i + 1].kind { return true }
+            case .ident("import"), .ident("from"):
+                if case .string = tokens[i + 1].kind { return true }
+            case .ident("state"), .ident("var"), .ident("let"):
+                if i + 2 < tokens.count, tokens[i + 2].kind == .symbol(":") { return true }
+            case .ident("func"): inFunctionHeader = true
+            case .symbol(")"): inFunctionHeader = false
+            case .symbol(":"), .symbol("<"):
+                if inFunctionHeader { return true }
+            case .symbol("->"): return true
+            default: break
+            }
+        }
+        return false
+    }
+
+    static func typedMembers(_ source: String, replacing range: NSRange, data: LoomCompletionData, tokens: [Token] = []) -> [LoomCompletionItem]? {
         guard source.contains("type") || source.contains("enum") else { return nil }
+        if data.moduleResolver == nil, data.prelude == nil, !mayCheckTypes(tokens) { return nil }
         let ns = source as NSString
         let probe = ns.replacingCharacters(in: range, with: TypeCompletion.marker)
         let resolved = data.typedMembers(for: probe, at: range.location) { resources in

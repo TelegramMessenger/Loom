@@ -283,6 +283,19 @@ final class CompilerSymbolScanTests: XCTestCase {
         }
     }
 
+    func testMemberCompletionKeepsBuiltinDatesWhenOnlyAnnotationsEnableTypeChecking() {
+        var data = LoomCompletionData()
+        data.enableDocumentSymbolCaching()
+        for declaration in ["state seed: int = 0", "let seed: int = 0", "var seed: int = 0",
+                            "func read(d: date) = d", "func one() -> int = 1", "func identity<T>(a) = a"] {
+            let prefix = declaration + "\nText(dateParse(\"type\").se"
+            for suffix in [")", "", ")\nText(\""] {
+                let result = LoomCompletion.complete(prefix + suffix, cursor: prefix.utf16.count, data: data)
+                XCTAssertEqual(result.items.map(\.label), ["seconds"], declaration)
+            }
+        }
+    }
+
     func testMemberProbeRequiresTheSameBytesOffsetAndCompilerInputs() {
         var cached = LoomCompletionData()
         cached.enableDocumentSymbolCaching()
