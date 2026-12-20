@@ -452,6 +452,37 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertFalse(found.contains(where: \.strict))
     }
 
+    func testModifierWarningOrderAndOutputWithAndWithoutSourceMaps() throws {
+        let source = """
+        state on = true
+        component Badge(on) { if on { Text("A") } }
+        VStack {
+            Button("Save") { on.toggle() }.color(.accent)
+                .frame(width: 90).padding(4)
+                .contentTransition("textMorph")
+            Badge(on: on)
+                .frame(width: 20).padding(4)
+                .color("#12345")
+        }
+        """
+        var warnings: [CompileError] = []
+        var mappedWarnings: [CompileError] = []
+        let plain = try LoomCompiler.compile(source).encoded()
+        let linted = try LoomCompiler.compile(source, warnings: { warnings.append($0) })
+        let mapped = try LoomCompiler.compileWithSourceMap(source)
+        let mappedLinted = try LoomCompiler.compileWithSourceMap(source, warnings: { mappedWarnings.append($0) })
+
+        XCTAssertEqual(warnings.map(\.line), [5, 4, 6, 8, 9, 7])
+        XCTAssertEqual(warnings.filter(\.strict).map(\.line), [9])
+        XCTAssertEqual(mappedWarnings.map(\.description), warnings.map(\.description))
+        XCTAssertEqual(mappedWarnings.map(\.strict), warnings.map(\.strict))
+        XCTAssertEqual(linted.encoded(), plain)
+        XCTAssertEqual(mapped.document.encoded(), plain)
+        XCTAssertEqual(mappedLinted.document.encoded(), plain)
+        XCTAssertFalse(mapped.sourceMap.isEmpty)
+        XCTAssertEqual(mappedLinted.sourceMap, mapped.sourceMap)
+    }
+
     func testInterpolationMarkersPreserveLiteralAndDynamicText() throws {
         let cases = [
             (#"Text("🌙 é \\(name)")"#, "🌙 é \\(name)", "🌙 é \\(name)"),

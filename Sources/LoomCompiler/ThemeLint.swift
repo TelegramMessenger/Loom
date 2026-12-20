@@ -20,7 +20,7 @@ extension Codegen {
     static let themeColorKeys: Set<PropKey> = [.background, .foreground, .tint, .borderColor, .pressColor, .hoverColor, .ripple, .hoverTint, .pressTint, .offTint, .disabledTint, .caretColor]
 
     mutating func lintTheme(_ key: PropKey, _ value: PropValue, _ e: ExprAST, scope: Scope, loc: Location) {
-        guard lintsTheme else { return }
+        guard collectsWarnings else { return }
         let isColor = Codegen.themeColorKeys.contains(key)
         guard isColor || key == .font else { return }
         let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]

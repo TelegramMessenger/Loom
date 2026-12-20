@@ -192,9 +192,8 @@ public enum LoomCompiler {
         gen.resources = resources
         gen.moduleResolver = modules
         gen.sourceID = sourceID
-        gen.lintEagerRepeats = warnings != nil
+        gen.collectsWarnings = warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
-        gen.lintsTheme = warnings != nil
         gen.themeVocabulary = theme
         var document = try gen.run()
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
@@ -365,7 +364,7 @@ struct Codegen {
     var vectors: [LoomVector] = []
     var vectorIndex: [UInt64: Int] = [:]
     var warnings: [CompileError] = []
-    var lintEagerRepeats = false
+    var collectsWarnings = false
     var dynamicRepeatWarnings: [Int32: CompileError] = [:]
     var lintsUnscrolledLists = false
     var unscrolledLists: [Int32: CompileError] = [:]
@@ -383,7 +382,6 @@ struct Codegen {
     var sourceID: String?
     var foldExceeded = false
     var themeVocabulary: LoomThemeVocabulary?
-    var lintsTheme = false
     var lintedTheme: Set<ThemeLintSite> = []
     var recorder = SymbolRecorder()
     var preludeFamilies: [String] = []
@@ -970,7 +968,7 @@ struct Codegen {
             }
             let children = try views(body, inner)
             let node = add(Node(kind: .forEach, props: props, children: children, locals: UInt8(clamping: base)))
-            if lintEagerRepeats {
+            if collectsWarnings {
                 let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
                 if loc.offset < LoomCompiler.preludeBase || importedFile != nil {
                     if case .expr = props[0].value, !hasStaticRepeatBound(items) {
@@ -1183,13 +1181,16 @@ struct Codegen {
                 if metal3D && panel3D { props.append(Prop(.panel3d, .constant(.bool(true)))) }
             }
             let split = modifiers.firstIndex { $0.views != nil } ?? modifiers.count
-            lintFramePadding(modifiers[..<split])
-            if kind == .button, plain.contains(where: { $0.label == nil }) {
+            if collectsWarnings { lintFramePadding(modifiers[..<split]) }
+            let titledButton = kind == .button && plain.contains(where: { $0.label == nil })
+            if titledButton {
                 for m in Codegen.titledButtonStyle(modifiers[..<split], loc) { try modifier(m, props: &props, scope: scope) }
-                lintTitledButtonInk(modifiers[..<split], loc: loc, scope: scope)
+                if collectsWarnings { lintTitledButtonInk(modifiers[..<split], loc: loc, scope: scope) }
             }
             for m in modifiers[..<split] { try modifier(m, props: &props, scope: scope) }
-            lintTextTransition(modifiers[..<split], kind: kind, view: name, titledButton: kind == .button && plain.contains(where: { $0.label == nil }), scope: scope)
+            if collectsWarnings {
+                lintTextTransition(modifiers[..<split], kind: kind, view: name, titledButton: titledButton, scope: scope)
+            }
             let checked = try Codegen.checkedProps(props, for: kind, at: loc)
             var index = add(Node(kind: kind, props: checked, children: childIdx))
             recorder.symbols.nodeSites[index] = self.site(loc, module: scope.module)
@@ -1367,7 +1368,7 @@ struct Codegen {
             let targetLocals = modifierTargetLocals(out[0], callerLocals: scope.localCount)
             let target = modifierTarget(out[0])
             var node = nodes[Int(target)]
-            lintFramePadding(modifiers[..<split])
+            if collectsWarnings { lintFramePadding(modifiers[..<split]) }
             var added: [(String, ArraySlice<Prop>)] = []
             let modifierScope = targetLocals > scope.localCount ? Scope(parent: scope) : scope
             if modifierScope !== scope { modifierScope.localCount = targetLocals }
@@ -1387,7 +1388,7 @@ struct Codegen {
                 }
                 let before = node.props.count
                 try modifier(m, props: &node.props, scope: modifierScope)
-                if node.kind.isTransparent { added.append((m.name, node.props[before...])) }
+                if collectsWarnings && node.kind.isTransparent { added.append((m.name, node.props[before...])) }
             }
             if !added.isEmpty { lintTransparentModifiers(added, all: node.props, component: comp.name, kind: node.kind, scope: scope, loc: loc) }
             node.props = try Codegen.checkedProps(node.props, for: node.kind, at: loc)
