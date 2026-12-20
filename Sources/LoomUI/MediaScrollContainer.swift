@@ -175,7 +175,8 @@ extension LoomView {
 
 extension LoomView {
     func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
-        guard let space = container.layer else { return }
+        guard let containerLayer = container.layer else { return }
+        let space = containerLayer.superlayer == nil ? scroll : containerLayer
         var visible: CGRect?
         var ancestor = scroll.superlayer
         while let layer = ancestor, layer !== renderer.root.superlayer {

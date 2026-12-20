@@ -62,6 +62,32 @@ final class MediaContainerClipTests: XCTestCase {
         XCTAssertEqual(try visibleRect(of: "hidden", in: view).width, 40, accuracy: 0.5)
     }
 
+    func testNewScrollInOffsetViewClipsMediaBeforeFirstScroll() throws {
+        let doc = try LoomCompiler.compile(#"""
+        state open = false
+        ZStack(alignment: .topLeading) {
+            if open {
+                ScrollView {
+                    VStack { Media("icon").frame(width: 30, height: 30).id("icon") }
+                }.frame(width: 300, height: 260)
+            }
+        }.frame(width: 300, height: 260).clip()
+        """#)
+        let view = LoomView(document: try Document(data: doc.encoded()), frame: CGRect(x: 110, y: 66, width: 300, height: 260))
+        view.media = { _, _ in ClipRow() }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        windows.append(window)
+        window.contentView?.wantsLayer = true
+        window.contentView?.addSubview(view)
+        view.updateNow()
+        CATransaction.flush()
+
+        view.runtime.set("open", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(try visibleRect(of: "icon", in: view).size, CGSize(width: 30, height: 30))
+    }
+
     func testNativeSlotClipsToRectangularViewportWithoutResizing() throws {
         let viewport = #"""
         ZStack(alignment: .topLeading) {
