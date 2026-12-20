@@ -378,7 +378,7 @@ struct Lexer {
                     continue
                 }
                 produced.append(Token(kind: .number(v, isInt: isInt), loc: loc, end: u16))
-            } else if atRawQuote {
+            } else if byte == UInt8(ascii: "\""), atRawQuote {
                 advance(); advance(); advance()
                 if i < chars.count, chars[i] == "\n" || chars[i] == "\r\n" { advance() }
                 let contentLine = line
@@ -393,7 +393,7 @@ struct Lexer {
                     advance()
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, contentLine: contentLine))
-            } else if chars[i] == "\"" {
+            } else if byte == UInt8(ascii: "\"") {
                 advance()
                 var s = ""
                 var interpolations: [Location] = []
