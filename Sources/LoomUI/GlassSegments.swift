@@ -576,6 +576,9 @@ final class SegmentsLayer: LoomLayer {
             cancelTracking()
             lens.reset()
             requestedAccessibilityID = nil
+        } else if tracking != nil, nextTitles.count < titles.count {
+            cancelTracking()
+            appliedPosition = nil
         }
         compact = s.compact
         compactStyle = nextCompactStyle
