@@ -472,6 +472,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return l
     }()
     private var dragging: Element?
+    private struct SliderScrub {
+        weak var layer: BarLayer?
+        let action: Int32
+        let rowKey: Value?
+    }
+    private var sliderScrub: SliderScrub?
     private var sliderTrack: (start: CGPoint, span: CGFloat, scale: CGFloat)?
 
     private func sliderPoint(_ point: CGPoint, in layer: CALayer) -> CGPoint {
@@ -4033,6 +4039,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         takeFocus(at: p)
         if e.kind == .slider {
+            sliderScrub = nil
             if e.style.knob != nil, e.style.lineWidth == nil, !e.style.vertical {
                 if event.clickCount == 2 {
                     setSlider(e, e.style.origin ?? e.style.minValue)
@@ -4288,7 +4295,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             return
         }
-        if let e = dragging, e.style.vertical {
+        let started = sliderScrub
+        sliderScrub = nil
+        if let e = dragging, e.style.disabled, let started {
+            dragging = nil
+            sliderTrack = nil
+            endDisabledScrub(e, started)
+        } else if let e = dragging, e.style.vertical {
             let grabbed = knobGrab != nil
             knobGrab = nil
             if !grabbed, let l = e.renderObject as? CALayer {
@@ -4456,7 +4469,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func scrub(_ e: Element, _ phase: String, _ value: Double?) {
         guard let a = e.style.onScrub, !e.style.disabled else { return }
+        if phase == "start" {
+            sliderScrub = SliderScrub(layer: e.renderObject as? BarLayer, action: a, rowKey: lazyRowKey(above: e))
+        }
         runtime.perform(action: a, on: e, arguments: [.string(phase), value.map { .double($0) } ?? .null])
+    }
+
+    private func endDisabledScrub(_ e: Element, _ started: SliderScrub) {
+        guard let layer = started.layer, layer === e.renderObject, layer.owner === e,
+              isAttached(e), lazyRowKey(above: e) == started.rowKey else { return }
+        if let bar = layer.linear, bar.scrubbing != nil {
+            bar.scrub(nil, bounds: layer.bounds, scale: layer.contentsScale)
+        }
+        if scrubHover === e {
+            scrubHover = nil
+            scrubHoverValue = nil
+        }
+        if e.style.onScrub == started.action {
+            runtime.perform(action: started.action, on: e, arguments: [.string("end"), .null])
+        }
     }
 
     private func scrubValue(_ e: Element, _ local: CGPoint) -> Double {

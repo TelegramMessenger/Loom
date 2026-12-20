@@ -168,6 +168,43 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
 
+    func testDisabledSliderFinishesAnActiveScrubWithoutSeeking() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state locked = false
+        Slider(0.5, min: 0, max: 1, lineWidth: 5).linear(["live": false])
+            .frame(width: 200, height: 16).disabled(locked).id("bar")
+            .onScrub { emit("scrub", phase, value) }
+            .onChange { emit("seek") }
+        """, window: window)
+        var events: [String] = []
+        view.onEmit = { [weak view] name, args in
+            let event = args.first?.asString ?? name
+            events.append(event)
+            if event == "end" {
+                XCTAssertEqual(args.last, .null)
+                view?.runtime.set("locked", .bool(false))
+                view?.updateNow()
+            }
+        }
+        let slider = try XCTUnwrap(view.element(id: "bar"))
+        let frame = view.renderedFrame(slider)
+        let start = CGPoint(x: frame.midX, y: frame.midY)
+        let end = CGPoint(x: frame.maxX - 8, y: frame.midY)
+        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
+        view.updateNow()
+        XCTAssertEqual(events, ["start", "move"])
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: end))
+        view.updateNow()
+        XCTAssertEqual(events, ["start", "move", "end"])
+        XCTAssertFalse(slider.style.disabled)
+        XCTAssertNil((slider.renderObject as? BarLayer)?.linear?.scrubbing)
+    }
+
     func testSelectingTallLiveTextKeepsGlyphsAndSearchResults() throws {
         let window = window()
         defer { window.close() }

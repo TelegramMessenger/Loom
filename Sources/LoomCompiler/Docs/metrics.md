@@ -33,8 +33,8 @@ the view's own `.cornerRadius` clips it and the hover fill), `minimum` (at least
 
 ### onScrub phases
 
-`onScrub { actions }` on a `Slider(lineWidth:)` runs with `phase` and `value`: `"start"` on mouse down; `"move"` with the value under the pointer during a `live: false` drag, and with `null` on that press and after every release; `"end"` on mouse up, before `onChange`;
-and `"hover"` with the value under the pointer while it moves over the bar or drags it, `null` when it leaves (for a preview bar or a time tooltip). `value` is in the slider's `min`…`max`. Only documents that use it look for it on mouse moves.
+On a `Slider(lineWidth:)`, `onScrub` receives `phase` and `value`. Press sends `"start"`. With `live: false`, `"move"` gives `null` on press and the pointer value during a drag. Release sends `"end"` before `onChange`, then `"move"` with `null` for linear bars. If disabled at release, an active scrub gets only `"end"`.
+`"hover"` gives the pointer value (`min`…`max`) over the bar, including on drags, and `null` on exit. Only documents using `onScrub` track it on mouse moves.
 
 ### Segments metrics
 
