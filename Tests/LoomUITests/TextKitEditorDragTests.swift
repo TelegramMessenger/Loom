@@ -83,6 +83,26 @@ final class TextKitEditorDragTests: XCTestCase {
         XCTAssertEqual(editor.string, "three")
     }
 
+    func testScrolledSelectionIncludesTheTrailingLineUntilItShrinks() throws {
+        let (editor, view, window) = makeEditor(height: 60)
+        window.contentView?.addSubview(view)
+        editor.textInset = CGSize(width: 8, height: 6)
+        editor.scrollsWithinBounds = true
+        editor.setAttributedText(NSAttributedString(string: "a\nb\nc\nd\n", attributes: editor.defaultAttributes))
+        editor.scroll(to: editor.maximumScrollOffset)
+        XCTAssertGreaterThan(editor.scrollOffset, 0)
+        editor.select(NSRange(location: 4, length: 4))
+        let end = point(editor, 8)
+        XCTAssertTrue(editor.pointInSelection(point(editor, 4)))
+        XCTAssertTrue(editor.pointInSelection(end))
+        XCTAssertTrue(editor.paintedArea.contains(end))
+
+        editor.select(NSRange(location: 4, length: 1))
+        XCTAssertFalse(editor.pointInSelection(end))
+        XCTAssertFalse(editor.paintedArea.contains(end))
+        XCTAssertTrue(try XCTUnwrap(editor.invalidatedArea).contains(end))
+    }
+
     func testClickInsideTheSelectionWaitsForADragAndCollapsesOnRelease() throws {
         let (editor, view, window) = makeEditor()
         window.contentView?.addSubview(view)

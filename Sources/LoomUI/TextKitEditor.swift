@@ -1085,17 +1085,16 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     }
 
     public var paint: LoomContextPaint {
-        .group(basePaint() + caretPaint())
+        layoutManager.ensureLayout(for: textContainer)
+        return .group(basePaint(selectionRects()) + caretPaint())
     }
 
-    func basePaint() -> [LoomContextPaint] {
-        layoutManager.ensureLayout(for: textContainer)
+    func basePaint(_ rects: [CGRect]) -> [LoomContextPaint] {
         var items: [LoomContextPaint] = []
-        let range = selection
-        if range.length > 0 {
+        if !rects.isEmpty {
             let color = focused ? selectionColor : inactiveSelectionColor
-            for rect in selectionRects(range) {
-                items.append(.fill(.rect(rect.offsetBy(dx: textInset.width, dy: textOriginY)), .appKit(color)))
+            for rect in rects {
+                items.append(.fill(.rect(rect), .appKit(color)))
             }
         }
         items.append(.text(LoomContextText(layoutManager, container: textContainer, at: CGPoint(x: textInset.width, y: textOriginY)).calibrated(usesCalibratedTextDrawing)))
@@ -1111,21 +1110,14 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         return [.fill(.rect(caretRect(at: selection.location)), .appKit(caretColor))]
     }
 
-    func selectionArea() -> CGRect {
-        var area = selection.length == 0 ? caretRect(at: selection.location) : .null
-        if selection.length > 0 {
-            for rect in selectionRects(selection) { area = area.union(rect.offsetBy(dx: textInset.width, dy: textOriginY)) }
-        }
-        if let dropCaretIndex { area = area.union(caretRect(at: dropCaretIndex)) }
-        return area
-    }
-
     var inactiveSelectionColor: NSColor {
         if #available(macOS 10.14, *) { return .unemphasizedSelectedTextBackgroundColor }
         return .secondarySelectedControlColor
     }
 
-    func selectionRects(_ range: NSRange) -> [CGRect] {
+    func selectionRects() -> [CGRect] {
+        let range = selection
+        guard range.length > 0 else { return [] }
         let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var rects: [CGRect] = []
         for line in lineFragments(in: glyphs) {
@@ -1133,11 +1125,11 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             let bounds = layoutManager.boundingRect(forGlyphRange: piece, in: textContainer)
             let continues = NSMaxRange(glyphs) > NSMaxRange(line.glyphs)
             let maxX = continues ? line.rect.maxX : bounds.maxX
-            rects.append(CGRect(x: bounds.minX, y: line.rect.minY, width: max(0, maxX - bounds.minX), height: line.rect.height))
+            rects.append(CGRect(x: bounds.minX + textInset.width, y: line.rect.minY + textOriginY, width: max(0, maxX - bounds.minX), height: line.rect.height))
         }
         if endsWithNewline(), NSMaxRange(range) == textStorage.length {
             let extra = layoutManager.extraLineFragmentRect
-            if !extra.isEmpty { rects.append(CGRect(x: extra.minX, y: extra.minY, width: caretWidth, height: extra.height)) }
+            if !extra.isEmpty { rects.append(CGRect(x: extra.minX + textInset.width, y: extra.minY + textOriginY, width: caretWidth, height: extra.height)) }
         }
         return rects
     }
@@ -1160,10 +1152,14 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
 
     func publishPaint() {
         guard let view else { return }
-        let base = cachedBasePaint ?? basePaint()
+        if cachedBasePaint == nil { layoutManager.ensureLayout(for: textContainer) }
+        let rects = selectionRects()
+        let base = cachedBasePaint ?? basePaint(rects)
         cachedBasePaint = base
         let paint = LoomContextPaint.group(base + caretPaint())
-        let area = selectionArea()
+        var area = selection.length == 0 ? caretRect(at: selection.location) : CGRect.null
+        for rect in rects { area = area.union(rect) }
+        if let dropCaretIndex { area = area.union(caretRect(at: dropCaretIndex)) }
         if needsFullRedraw {
             needsFullRedraw = false
             invalidatedArea = nil
