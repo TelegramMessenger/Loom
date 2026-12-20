@@ -122,6 +122,23 @@ final class ToggleLensTests: XCTestCase {
         return (view, toggle, try XCTUnwrap(toggle.renderObject as? ToggleLayer))
     }
 
+    func testDisablingAButtonCancelsItsDraggedSwitch() throws {
+        let (view, toggle, layer) = try hostedView("""
+        state locked = false
+        state taps = 0
+        Button { Toggle(value: false).controlled(true) }.disabled(locked).onTap { taps += 1 }
+        """)
+        view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 12, in: view))
+        XCTAssertTrue(layer.isOn)
+        view.mouseUp(with: mouse(.leftMouseUp, at: toggle, dx: 12, in: view))
+        view.updateNow()
+        XCTAssertFalse(layer.isOn)
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
+    }
+
     func testADraggedSwitchInsideATappableRowKeepsItsPositionUnlessControlled() throws {
         for (allow, controlled) in [(false, false), (true, false), (false, true), (true, true)] {
             let body = "HStack { Text(\"Row\"); Spacer(); Toggle(value: on).controlled(\(controlled)) }.frame(width: 180, height: 44).onTap { taps = taps + 1; if \(allow) { on = !on } }"

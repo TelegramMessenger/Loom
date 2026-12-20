@@ -53,6 +53,9 @@ final class LoomDeveloperToolsTests: XCTestCase {
             expect(element("send").visible && element("send").frame.width > 0)
             tap("send"); expectEvent("send", args: ["hello"], count: 1)
             focus("send"); key("return"); expectEvent("send", count: 2)
+            set(message: ""); expect(element("send").disabled)
+            key("return"); key("enter"); key("space"); expectEvent("send", count: 2)
+            set(message: "again"); key("space"); expectEvent("send", count: 3)
         }
         test "failure" { expect(element("missing").exists) }
         """, to: folder)

@@ -4363,15 +4363,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
         firedOnPress = false
         guard activatesOnRelease else { return }
+        let disabledButton = e.kind == .button && e.style.disabled
         if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if l.isOn != (t.style.value != 0) {
+            if !disabledButton, l.isOn != (t.style.value != 0) {
                 activate(e, directInput: true)
                 updateNow()
             }
-            if t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
+            if disabledButton || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard windowPress?.hasDragged != true else { return }
+        guard !disabledButton, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }

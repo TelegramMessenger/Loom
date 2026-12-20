@@ -105,6 +105,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(outer.scrollOffset.y, 0)
     }
 
+    func testDisablingAPressedButtonPreventsActivationOnRelease() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state locked = false
+        state sends = 0
+        Button("Send") { sends += 1 }.disabled(locked).id("send")
+        """, window: window)
+        let button = try XCTUnwrap(view.element(id: "send"))
+        let frame = view.renderedFrame(button)
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(button.style.disabled)
+        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "sends"), .int(0))
+    }
+
     func testFocusedSliderStopsChangingWhenDisabled() throws {
         let window = window()
         defer { window.close() }
