@@ -79,6 +79,29 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertEqual(f.query, "abc")
     }
 
+    func testUpdatingTokenTitlesAndOrderMovesTheSelectionWithItsID() throws {
+        let (_, view, field) = try make(TokenFieldTests.source)
+        let selected = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomTokenAccessibility }.last)
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.moveLeft(_:))))
+        let updated: [Value] = [
+            .record(["id": .int(3), "title": .string("C")]),
+            .record(["id": .int(1), "title": .string("A")]),
+            .record(["id": .int(2), "title": .string("B")])
+        ]
+        view.runtime.set("toks", .list(updated))
+        view.updateNow()
+        XCTAssertEqual(field.tokens.map(\.id), [3, 1, 2])
+        XCTAssertEqual(field.frame.height, 30)
+        let buttons = view.accessibilityChildren()?.compactMap { $0 as? LoomTokenAccessibility } ?? []
+        XCTAssertEqual(buttons.map { $0.accessibilityLabel() }, ["C", "A", "B"])
+        XCTAssertEqual(selected.accessibilityLabel(), "C")
+        XCTAssertTrue(buttons.first?.isAccessibilitySelected() == true)
+        XCTAssertEqual(selected.accessibilityFrame(), buttons.first?.accessibilityFrame())
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.deleteBackward(_:))))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(3))
+    }
+
     func testResizingReusesFittingTitlesAndRedrawsForTruncationThemeAndScale() throws {
         final class BackingWindow: NSWindow {
             var scale: CGFloat = 1

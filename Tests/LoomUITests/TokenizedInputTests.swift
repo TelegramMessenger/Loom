@@ -175,6 +175,19 @@ final class TokenizedInputTests: XCTestCase {
         XCTAssertEqual(visible(v).map(\.isFailed), [false, false, false])
     }
 
+    func testInsertingBetweenExistingTokensReportsTheDisplayedOrder() {
+        let (_, field) = make()
+        let original = tokens(["A", "B"])
+        field.setTokens(original, animated: false)
+        var changes: [[Int64]] = []
+        field.onTokens = { changes.append($0.map(\.id)) }
+        field.setTokens([original[0], LoomInputToken(id: 3, title: "C"), original[1]], animated: true)
+        XCTAssertEqual(changes, [[1, 3, 2]])
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.deleteBackward(_:))))
+        XCTAssertTrue(field.perform(command: #selector(NSResponder.deleteBackward(_:))))
+        XCTAssertEqual(changes.last, [1, 3])
+    }
+
     func testAccessibilityListsTokensAndTheInput() {
         let (_, v) = make()
         v.addTokens(tokens(["Alice", "Bob"]), animated: false)

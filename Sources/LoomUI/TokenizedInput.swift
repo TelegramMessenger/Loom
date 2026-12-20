@@ -45,7 +45,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     final class TokenLayer: CALayer {
-        let token: LoomInputToken
+        var token: LoomInputToken
         let title = CALayer()
         let clear = CALayer()
         var fresh = true
@@ -384,11 +384,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func addTokens(_ added: [LoomInputToken], animated: Bool) {
-        addTokens(added, animated: animated, scrollLimit: nil)
+        guard !added.isEmpty else { return }
+        appendLayers(added)
+        didAddTokens(animated: animated)
     }
 
-    private func addTokens(_ added: [LoomInputToken], animated: Bool, scrollLimit: CGFloat?) {
-        guard !added.isEmpty else { return }
+    private func appendLayers(_ added: [LoomInputToken]) {
         tokens.append(contentsOf: added)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -401,6 +402,9 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
             tokenLayers.append(t)
         }
         CATransaction.commit()
+    }
+
+    private func didAddTokens(animated: Bool, scrollLimit: CGFloat? = nil) {
         if !input.string.isEmpty { input.string = "" }
         textChanged()
         layoutContainer(animated: animated)
@@ -429,8 +433,28 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let removed = tokens.filter { !ids.contains($0.id) }.map(\.id)
         if !removed.isEmpty { removeTokens(removed, animated: animated) }
         let known = Set(tokens.map(\.id))
+        let unique = ids.count == list.count && known.count == tokens.count
         let added = list.filter { !known.contains($0.id) }
-        if !added.isEmpty { addTokens(added, animated: animated, scrollLimit: previousScrollLimit) }
+        if !added.isEmpty { appendLayers(added) }
+        let needsUpdate = unique && tokens.count == list.count && tokens != list
+        if needsUpdate {
+            let selected = selectedIndex.map { tokenLayers[$0] }
+            let layers = Dictionary(uniqueKeysWithValues: tokenLayers.map { ($0.token.id, $0) })
+            tokenLayers = list.compactMap { layers[$0.id] }
+            for (layer, token) in zip(tokenLayers, list) where layer.token.title != token.title {
+                titleCache[layer.token.title] = nil
+                layer.token = token
+                renderToken(layer)
+            }
+            tokens = list
+            selectedIndex = selected.flatMap { tokenLayers.firstIndex(of: $0) }
+        }
+        if !added.isEmpty {
+            didAddTokens(animated: animated, scrollLimit: previousScrollLimit)
+        } else if needsUpdate {
+            layoutContainer(animated: animated)
+        }
+        if needsUpdate, let host { NSAccessibility.post(element: host, notification: .layoutChanged) }
     }
 
     private func fadeOut(_ t: TokenLayer, animated: Bool) {
@@ -846,7 +870,6 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         var children: [Any] = tokenLayers.map { t in
             let e = LoomTokenAccessibility()
             e.setAccessibilityRole(.button)
-            e.setAccessibilityLabel(t.token.title)
             e.setAccessibilityParent(parent)
             e.field = self
             e.token = t
@@ -861,6 +884,7 @@ final class LoomTokenAccessibility: NSAccessibilityElement {
     weak var field: LoomTokenizedView?
     weak var token: LoomTokenizedView.TokenLayer?
 
+    override func accessibilityLabel() -> String? { token?.token.title }
     override func isAccessibilitySelected() -> Bool { token?.isSelected == true }
 
     override func accessibilityFrame() -> NSRect {
