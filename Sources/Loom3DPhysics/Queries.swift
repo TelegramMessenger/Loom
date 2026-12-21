@@ -85,6 +85,8 @@ extension P3World {
             sphere(.zero, sh.radius)
         case .capsule:
             let r = sh.radius, hh = sh.halfHeight
+            let axisPoint = V3(0, min(hh, max(-hh, a.y)), 0)
+            if lenSq3(a - axisPoint) < r * r { return nil }
             sphere(V3(0, hh, 0), r)
             sphere(V3(0, -hh, 0), r)
             let ax = V2C(a.x, a.z), dx = V2C(d.x, d.z)

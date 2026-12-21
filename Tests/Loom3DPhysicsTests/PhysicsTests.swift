@@ -636,6 +636,19 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(w2.position(m).x, 2, accuracy: 0.1)
     }
 
+    func testRayInsideCapsuleSkipsInternalCapSurfaces() throws {
+        let w = world()
+        let body = w.createBody(P3BodyDef(type: .static, position: .zero))
+        w.addShape(body, .capsule(halfHeight: 2, radius: 0.5))
+        for sign: Float in [-1, 1] {
+            let end = V3(0, sign * 4, 0)
+            XCTAssertNil(w.rayCastClosest(from: .zero, to: end))
+            let hit = try XCTUnwrap(w.rayCastClosest(from: end, to: .zero))
+            XCTAssertEqual(hit.point.y, sign * 2.5, accuracy: 1e-5)
+            XCTAssertEqual(hit.normal.y, sign, accuracy: 1e-5)
+        }
+    }
+
     func testRayCastHitsClosest() {
         let w = world()
         P3Scenes.ground(w)
