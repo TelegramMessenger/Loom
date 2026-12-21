@@ -844,12 +844,7 @@ struct Parser {
                     next(); next()
                     var args = [e]
                     try expect("(")
-                    while !isSymbol(")") {
-                        if case .ident = tok.kind, isSymbol(":", at: 1) { next(); next() }
-                        args.append(try expr())
-                        if isSymbol(",") { next() }
-                    }
-                    next()
+                    args.append(contentsOf: try callArguments())
                     e = .call(f, args, loc)
                 } else {
                     next()

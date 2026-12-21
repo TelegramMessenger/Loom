@@ -62,6 +62,22 @@ final class ExpressionLanguageTests: XCTestCase {
         }
     }
 
+    func testMethodArgumentsRequireSeparators() throws {
+        for source in ["x.clamp(1 2)", "x.clamp(low: 1 high: 2)"] {
+            var lexer = Lexer(source)
+            var parser = Parser(try lexer.tokens())
+            XCTAssertThrowsError(try parser.expr(), source) { error in
+                XCTAssertEqual((error as? CompileError)?.message, "expected ',' or ')'", source)
+            }
+        }
+        var lexer = Lexer("x.clamp(low: 1, high: 2,)")
+        var parser = Parser(try lexer.tokens())
+        guard case let .call("clamp", args, _) = try parser.expr() else { return XCTFail() }
+        XCTAssertEqual(args.count, 3)
+        guard case .ident("x", _) = args.first else { return XCTFail() }
+        XCTAssertEqual(parser.tok.kind, .eof)
+    }
+
     func testArgumentListsRejectMissingSeparators() throws {
         for source in ["Panel(1 2)", "Panel().size(1 2)", "Panel(f(1 2))"] {
             var lexer = Lexer(source)
