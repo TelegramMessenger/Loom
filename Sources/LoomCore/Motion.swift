@@ -295,10 +295,20 @@ enum LoomKeyframeFall {
         return v
     }
 
-    static func grid(_ from: Double, _ to: Double, _ step: Double) -> [Double] {
+    static func grid(_ from: Double, _ to: Double, _ step: Double, limit: Int = LoomKeyframes.maxFrames) -> [Double] {
+        guard from.isFinite, to.isFinite, step.isFinite, step > 0, limit > 0 else { return [] }
         let first = (from / step).rounded(.down)
-        let count = Int(max(0, (to / step).rounded(.up) - first - 1))
-        return [from] + (0 ..< min(count, LoomKeyframes.maxFrames)).map { (first + 1 + Double($0)) * step } + [to]
+        let last = (to / step).rounded(.up)
+        let raw = last - first - 1
+        let cap = Double(limit)
+        let count = first.isFinite && last.isFinite && raw > 0 ? (raw >= cap ? limit : Int(raw)) : 0
+        var out = [from]
+        if out.count < limit {
+            let interior = min(count, limit - out.count)
+            for i in 0 ..< interior { out.append((first + 1 + Double(i)) * step) }
+        }
+        if out.count < limit { out.append(to) }
+        return out
     }
 
     static func expand(_ r: LoomRecord) -> LoomRecord {
@@ -313,12 +323,15 @@ enum LoomKeyframeFall {
         let above = number(f, "above", 1), firstCopy = number(f, "first", 2), per = max(0.0001, number(f, "per", 1)), most = number(f, "most", 14)
         let glyphs = (f["glyphs"]?.asList ?? []).map { $0.asString ?? "" }
         let tick = max(0.0001, number(f, "tick", 1)), firstTick = number(f, "firstTick", 0), length = max(0.0001, number(f, "length", 1))
+        let maxTimes = LoomKeyframes.maxFrames - 3
         var times: [Double] = []
         for span in spans {
-            guard let pair = span.asList, pair.count == 2, let from = pair[0].asDouble, let to = pair[1].asDouble else { continue }
-            times += grid(from, to, step)
+            guard times.count < maxTimes else { break }
+            guard let pair = span.asList, pair.count == 2,
+                  let from = pair[0].asDouble, from.isFinite,
+                  let to = pair[1].asDouble, to.isFinite else { continue }
+            times += grid(from, to, step, limit: maxTimes - times.count)
         }
-        times = Array(times.prefix(LoomKeyframes.maxFrames - 3))
         guard !times.isEmpty else { return r }
         var ys: [Double] = [], lengths: [Double] = [], counts: [Double] = [], alphas: [Double] = [], texts: [String] = []
         for t in times {
@@ -330,8 +343,8 @@ enum LoomKeyframeFall {
             lengths.append(l)
             counts.append(l > above ? min(firstCopy + (l / per).rounded(.down), most) : 1)
             alphas.append(line > 0 ? e * e : e)
-            let index = Int((t / tick + 0.0001).rounded(.down) - firstTick)
-            texts.append(index >= 0 && index < glyphs.count ? glyphs[index] : "")
+            let rawIndex = (t / tick + 0.0001).rounded(.down) - firstTick
+            texts.append(rawIndex >= 0 && rawIndex < Double(glyphs.count) ? glyphs[Int(rawIndex)] : "")
         }
         let moments = times.map { min(1, max(0, $0 / length)) }
         var d: [String: Value] = [:]
