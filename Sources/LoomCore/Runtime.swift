@@ -6318,7 +6318,6 @@ public final class LoomRuntime {
                     let row = makeRow(e, node: node, item: item, index: idx)
                     localPatchLocal = savedLocal
                     children.insert(row, at: idx)
-                    updatedFields[ObjectIdentifier(row)] = .some([])
                 }
             case let .move(from, to, _):
                 children.insert(children.remove(at: from), at: to)

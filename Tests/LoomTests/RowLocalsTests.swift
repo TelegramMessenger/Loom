@@ -3,6 +3,24 @@ import XCTest
 @testable import LoomCore
 
 final class RowLocalsTests: XCTestCase {
+    func testEagerRowInsertedAndPatchedInOneBatch() throws {
+        let document = try LoomCompiler.compile("""
+        state items = []
+        VStack {
+            for item in items key item.id { Text(item.name) }
+        }
+        """)
+        let runtime = LoomRuntime(document: document, trust: .app)
+        runtime.set("items", .list([record(1, "First")]))
+        _ = runtime.flush()
+        XCTAssertTrue(runtime.applyListOps("items", [
+            .insert(at: 1, record: record(2, "Draft")),
+            .patch(key: .int(2), fields: ["name": .string("Final")], at: 1)
+        ]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["First", "Final"])
+    }
+
     func texts(_ e: Element, _ out: inout [String]) {
         if e.kind == .text { out.append(e.style.text) }
         for c in e.children { texts(c, &out) }
