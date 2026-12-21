@@ -1,0 +1,119 @@
+import LoomCoreAnimation
+import LoomCoreAnimationCA
+import QuartzCore
+import XCTest
+
+final class QuartzRendererTests: XCTestCase {
+    private let linear = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
+
+    func testBindingAndSamplingWritePresentationWithoutImplicitAnimations() {
+        let renderer = LoomQuartzRenderer()
+        let timeline = LoomAnimationTimeline(render: renderer.render)
+        let layer = timeline.makeLayer(.init(positionX: 4, positionY: -8, opacity: 0.25))
+        let target = CALayer()
+        target.actions = ["position": CABasicAnimation(keyPath: "position"),
+                          "opacity": CABasicAnimation(keyPath: "opacity")]
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        CATransaction.setDisableActions(false)
+        renderer.bind(layer, to: target)
+        XCTAssertEqual(target.position, CGPoint(x: 4, y: -8))
+        XCTAssertEqual(target.opacity, 0.25)
+        XCTAssertEqual(target.animationKeys() ?? [], [])
+        XCTAssertFalse(CATransaction.disableActions())
+
+        timeline.commit(at: 0) {
+            $0.set(layer, .positionX, to: 20, timing: linear)
+            $0.set(layer, .positionY, to: 12, timing: linear)
+            $0.set(layer, .opacity, to: 0.75, timing: linear)
+        }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(target.position, CGPoint(x: 12, y: 2))
+        XCTAssertEqual(target.opacity, 0.5)
+        XCTAssertEqual(target.animationKeys() ?? [], [])
+        XCTAssertFalse(CATransaction.disableActions())
+
+        let replacement = CALayer()
+        renderer.bind(layer, to: replacement)
+        XCTAssertEqual(replacement.position, target.position)
+        XCTAssertEqual(replacement.opacity, target.opacity)
+        timeline.advance(to: 1)
+        XCTAssertEqual(replacement.position, CGPoint(x: 20, y: 12))
+        XCTAssertEqual(replacement.opacity, 0.75)
+        XCTAssertEqual(target.position, CGPoint(x: 12, y: 2))
+        XCTAssertEqual(target.opacity, 0.5)
+    }
+
+    func testRecycledTargetIgnoresPreviousOwnerAndStaleCleanup() {
+        let renderer = LoomQuartzRenderer()
+        let timeline = LoomAnimationTimeline(render: renderer.render)
+        let old = timeline.makeLayer()
+        let current = timeline.makeLayer(.init(positionX: 7))
+        let target = CALayer()
+        renderer.bind(old, to: target)
+        timeline.commit(at: 0) { $0.set(old, .positionX, to: 100, timing: linear) }
+        renderer.bind(current, to: target)
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(old.presentation.positionX, 50)
+        XCTAssertEqual(target.position.x, 7)
+
+        renderer.unbind(old)
+        timeline.remove(old)
+        renderer.bind(old, to: target)
+        timeline.commit(at: 1) { $0.set(current, .positionX, to: 9) }
+        XCTAssertEqual(target.position.x, 9)
+        renderer.unbind(current)
+        timeline.commit(at: 2) { $0.set(current, .positionX, to: 11) }
+        XCTAssertEqual(target.position.x, 9)
+    }
+
+    func testBindingRetainsNeitherTargetNorLayer() {
+        let renderer = LoomQuartzRenderer()
+        let timeline = LoomAnimationTimeline(render: renderer.render)
+        let layer = timeline.makeLayer()
+        weak var releasedTarget: CALayer?
+        autoreleasepool {
+            let target = CALayer()
+            releasedTarget = target
+            renderer.bind(layer, to: target)
+        }
+        XCTAssertNil(releasedTarget)
+        timeline.commit(at: 0) { $0.set(layer, .positionY, to: 8) }
+
+        let target = CALayer()
+        weak var releasedLayer: LoomAnimationLayer?
+        autoreleasepool {
+            let temporary = timeline.makeLayer()
+            releasedLayer = temporary
+            renderer.bind(temporary, to: target)
+        }
+        XCTAssertNil(releasedLayer)
+        renderer.bind(layer, to: target)
+        XCTAssertEqual(target.position.y, 8)
+        timeline.commit(at: 1) { $0.set(layer, .positionY, to: 12) }
+        XCTAssertEqual(target.position.y, 12)
+    }
+
+    func testSynchronousPositionObserverCanReplacePendingOpacity() {
+        final class ObservingLayer: CALayer {
+            var moved: (() -> Void)?
+            override var position: CGPoint {
+                didSet { moved?() }
+            }
+        }
+        let renderer = LoomQuartzRenderer()
+        let timeline = LoomAnimationTimeline(render: renderer.render)
+        let layer = timeline.makeLayer()
+        let target = ObservingLayer()
+        renderer.bind(layer, to: target)
+        target.moved = {
+            timeline.commit(at: 1) { $0.set(layer, .opacity, to: 0.75) }
+        }
+        timeline.commit(at: 1) {
+            $0.set(layer, .positionX, to: 10)
+            $0.set(layer, .opacity, to: 0.5)
+        }
+        XCTAssertEqual(layer.presentation.opacity, 0.75)
+        XCTAssertEqual(target.opacity, 0.75)
+    }
+}

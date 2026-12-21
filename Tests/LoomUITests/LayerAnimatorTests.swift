@@ -1,0 +1,99 @@
+import LoomCoreAnimation
+import QuartzCore
+import XCTest
+@testable import LoomUI
+
+final class LayerAnimatorTests: XCTestCase {
+    private let linear = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
+
+    @MainActor func testFramesDriveBoundTargetUntilReentrantAnimationFinishes() {
+        let frames = LoomScreenFrames()
+        frames.isForeground = false
+        var time = 10.0
+        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        let target = CALayer()
+        target.position = CGPoint(x: 4, y: 7)
+        target.opacity = 0.25
+        let layer = animator.bind(target)
+        XCTAssertEqual(layer.model, LoomLayerState(positionX: 4, positionY: 7, opacity: 0.25))
+        XCTAssertFalse(animator.isRunning)
+
+        let timing = linear
+        var results: [Bool] = []
+        animator.commit {
+            $0.set(layer, .positionX, to: 12, timing: timing) { finished in
+                results.append(finished)
+                XCTAssertEqual(target.position.x, 12)
+                XCTAssertFalse(animator.isRunning)
+                animator.commit {
+                    $0.set(layer, .opacity, to: 0.75, timing: timing) { results.append($0) }
+                }
+            }
+        }
+        XCTAssertTrue(animator.isRunning)
+        XCTAssertEqual(target.position.x, 4)
+        time = 10.5
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(target.position, CGPoint(x: 8, y: 7))
+        XCTAssertTrue(results.isEmpty)
+        time = 11
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(results, [true])
+        XCTAssertTrue(animator.isRunning)
+        time = 12
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(target.opacity, 0.75)
+        XCTAssertEqual(results, [true, true])
+        XCTAssertFalse(animator.isRunning)
+    }
+
+    @MainActor func testRemovingLastLayerCancelsOnceAndStopsFrames() {
+        let frames = LoomScreenFrames()
+        frames.isForeground = false
+        var time = 0.0
+        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        let target = CALayer()
+        let layer = animator.bind(target)
+        var results: [Bool] = []
+        animator.commit {
+            $0.set(layer, .opacity, to: 0, timing: linear) { results.append($0) }
+        }
+        time = 0.5
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(target.opacity, 0.5)
+        animator.remove(layer)
+        XCTAssertFalse(layer.isAttached)
+        XCTAssertFalse(animator.isRunning)
+        XCTAssertEqual(results, [false])
+        time = 2
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(target.opacity, 0.5)
+        XCTAssertEqual(results, [false])
+    }
+
+    @MainActor func testRebindingTargetRetiresEarlierGeneration() {
+        let frames = LoomScreenFrames()
+        frames.isForeground = false
+        var time = 0.0
+        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        let target = CALayer()
+        let old = animator.bind(target)
+        var results: [Bool] = []
+        animator.commit {
+            $0.set(old, .positionX, to: 60, timing: linear) { results.append($0) }
+        }
+        time = 0.5
+        frames.deliver(now: time, period: 1.0 / 60)
+        let current = animator.bind(target)
+        XCTAssertEqual(current.model.positionX, 30)
+        XCTAssertFalse(old.isAttached)
+        XCTAssertFalse(animator.isRunning)
+        XCTAssertEqual(results, [false])
+        animator.commit {
+            $0.set(old, .positionX, to: -10) { results.append($0) }
+            $0.set(current, .positionY, to: 42)
+        }
+        XCTAssertEqual(results, [false, false])
+        XCTAssertEqual(target.position, CGPoint(x: 30, y: 42))
+    }
+}
