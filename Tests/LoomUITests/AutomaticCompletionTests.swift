@@ -1,5 +1,5 @@
 import AppKit
-import LoomCompiler
+@testable import LoomCompiler
 import XCTest
 @testable import LoomTools
 
@@ -81,6 +81,52 @@ final class AutomaticCompletionTests: XCTestCase {
             XCTAssertEqual(view.signaturePopover.currentHelp?.name, "Text")
             view.refreshCompletion(force: true)
             XCTAssertTrue(view.popup.isVisible)
+        }
+    }
+
+    func testEmbeddedEditorsKeepExactInsertionsAndPreludeLocations() throws {
+        let session = LoomCompletionSession()
+        try withEditor { first, _ in
+            try withEditor { second, _ in
+                let cases = [
+                    (first, "K.Caf\u{E9}", "\u{212B}"),
+                    (second, "K.Cafe\u{301}", "\u{212B}"),
+                    (second, "K.Caf\u{E9}", "\u{212B}"),
+                    (first, "K.Caf\u{E9}", "A\u{30A}")
+                ]
+                for (editor, key, letter) in cases {
+                    let prelude = "component Start() { Text(\"\(letter)\") }\ncomponent Next() { Text(\"next\") }"
+                    editor.completion = LoomCompletionData(prelude: prelude, images: [key], localizationKeys: [key])
+                    for source in ["l10n(\"K.", "Image(\"K."] {
+                        let item = try XCTUnwrap(editor.completions(source, cursor: source.utf16.count).items.first)
+                        XCTAssertEqual(Array(item.insert.utf8), Array(key.utf8), source)
+                    }
+                    let next = try XCTUnwrap(editor.completions("Nex", cursor: 3).items.first { $0.label == "Next" })
+                    guard case let .prelude(_, range, _)? = next.doc?.sourceLocation else { return XCTFail("Missing prelude location") }
+                    XCTAssertEqual(range.location, (prelude as NSString).range(of: "component Next").location)
+                }
+            }
+        }
+        withExtendedLifetime(session) {}
+    }
+
+    func testAttachedEditorReusesCompletionIndexUntilLanguageChangeOrDetach() throws {
+        try withEditor { editor, _ in
+            _ = editor.completions("VSt", cursor: 3)
+            weak var first = LoomCompletionIndex.cachedIndex
+            XCTAssertNotNil(first)
+            let edited = "Text(\"b\")\nVSta"
+            editor.setText(edited, language: .loom)
+            _ = editor.completions(edited, cursor: edited.utf16.count)
+            XCTAssertTrue(first != nil && first === LoomCompletionIndex.cachedIndex)
+            editor.setText("{}", language: .json)
+            XCTAssertNil(first)
+            editor.setText("VSt", language: .loom)
+            _ = editor.completions("VSt", cursor: 3)
+            weak var second = LoomCompletionIndex.cachedIndex
+            XCTAssertNotNil(second)
+            editor.window?.contentView = nil
+            XCTAssertNil(second)
         }
     }
 }

@@ -30,6 +30,11 @@ package final class LoomCompletionSession {
     deinit { LoomCompletionIndex.endSession() }
 }
 
+package final class LoomCompletionScope {
+    package init() { LoomCompletionIndex.observeMemoryPressure() }
+    deinit { LoomCompletionIndex.purge(owner: ObjectIdentifier(self)) }
+}
+
 final class LoomCompletionIndex {
     struct SearchLabel {
         let name: String
@@ -155,9 +160,9 @@ final class LoomCompletionIndex {
     }
 
     private struct CacheKey: Equatable {
+        let owner: ObjectIdentifier?
         let libraries: [LoomLibrary]
-        let prelude: String?
-        let preludeByteCount: Int?
+        let prelude: LoomDocCatalog.Prelude?
         let colors: [String]
         let fonts: [String]
         let images: [String]
@@ -165,18 +170,14 @@ final class LoomCompletionIndex {
         let hints: LoomCompletionHints
 
         init(_ data: LoomCompletionData) {
+            owner = data.indexScope.map(ObjectIdentifier.init)
             libraries = data.libraries
-            prelude = data.prelude
-            preludeByteCount = data.prelude?.utf8.count
+            prelude = data.prelude.map(LoomDocCatalog.Prelude.init)
             colors = data.colorTokens
             fonts = data.fontStyles
             images = data.images
             localizationKeys = data.localizationKeys
             hints = data.hints
-        }
-
-        func hasSamePrelude(as other: CacheKey) -> Bool {
-            preludeByteCount == other.preludeByteCount && prelude == other.prelude
         }
     }
 
@@ -225,10 +226,14 @@ final class LoomCompletionIndex {
         return cache?.index
     }
 
-    static func beginSession() {
+    static func observeMemoryPressure() {
         #if canImport(Darwin)
         _ = pressure
         #endif
+    }
+
+    static func beginSession() {
+        observeMemoryPressure()
         cacheLock.lock()
         sessionCount += 1
         cacheLock.unlock()
@@ -237,29 +242,32 @@ final class LoomCompletionIndex {
     static func endSession() {
         cacheLock.lock()
         sessionCount -= 1
-        if sessionCount == 0 { cache = nil }
+        if sessionCount == 0, cache?.key.owner == nil { cache = nil }
         cacheLock.unlock()
     }
 
-    static func purge() {
+    static func purge(owner: ObjectIdentifier? = nil) {
         cacheLock.lock()
-        cache = nil
+        if owner == nil || cache?.key.owner == owner { cache = nil }
         cacheLock.unlock()
     }
 
     static func shared(for data: LoomCompletionData) -> LoomCompletionIndex {
         let key = CacheKey(data)
+        defer { withExtendedLifetime(data.indexScope) {} }
         cacheLock.lock()
         defer { cacheLock.unlock() }
         if let cache, cache.key == key { return cache.index }
-        let preludeEntries = cache.flatMap { key.hasSamePrelude(as: $0.key) ? $0.index.preludeEntries : nil }
-        cache = nil
-        let index = LoomCompletionIndex(data: data, preludeEntries: preludeEntries)
-        if sessionCount > 0 { cache = (key, index) }
+        let reusable = cache.flatMap { key.prelude == $0.key.prelude ? $0.index.preludeEntries : nil }
+        let shouldCache = sessionCount > 0 || key.owner != nil
+        if shouldCache { cache = nil }
+        let entries = reusable ?? key.prelude.map(LoomDocCatalog.preludeEntries) ?? []
+        let index = LoomCompletionIndex(data: data, preludeEntries: entries)
+        if shouldCache { cache = (key, index) }
         return index
     }
 
-    private init(data: LoomCompletionData, preludeEntries: [LoomDocEntry]?) {
+    private init(data: LoomCompletionData, preludeEntries: [LoomDocEntry]) {
         var docs: [String: LoomDocEntry] = [:]
         var modDocs: [String: LoomDocEntry] = [:]
 
@@ -382,9 +390,8 @@ final class LoomCompletionIndex {
         let topKwSet: Set<String> = ["import", "state", "let", "var", "component", "func", "async", "exclusive", "on", "meta", "title", "type", "enum", "voxels", "pixels", "tilemap", "spritesheet", "shader", "if", "else", "for", "in", "key", "slot", "content", "true", "false", "nil"]
         self.topLevelKeywords = kwItems.filter { topKwSet.contains($0.item.label) }
 
-        let pEntries = preludeEntries ?? data.prelude.map { LoomDocCatalog.preludeEntries(from: $0) } ?? []
-        self.preludeEntries = pEntries
-        self.preludeComponents = pEntries.map { entry in
+        self.preludeEntries = preludeEntries
+        self.preludeComponents = preludeEntries.map { entry in
             docs[entry.name] = entry
             let item = LoomCompletionItem(
                 label: entry.name,

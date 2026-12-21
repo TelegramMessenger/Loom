@@ -246,11 +246,10 @@ public enum LoomDocCatalog {
     private static let preludeDocsLock = NSLock()
     private static var preludeDocsCache: (source: String, table: [String: String])?
 
-    static var preludeDocs: [String: String] {
-        let source = LoomDocs.text("prelude") ?? ""
+    private static func preludeDocs(_ source: String) -> [String: String] {
         preludeDocsLock.lock()
         defer { preludeDocsLock.unlock() }
-        if let cache = preludeDocsCache, cache.source == source { return cache.table }
+        if let cache = preludeDocsCache, LoomCompiler.identicalSource(cache.source, source) { return cache.table }
         let table = parsePreludeTable(source)
         preludeDocsCache = (source, table)
         return table
@@ -385,8 +384,32 @@ public enum LoomDocCatalog {
         )
     }
 
+    struct Prelude: Equatable {
+        let source: String
+        let host: String
+        let docs: String
+
+        init(_ source: String) {
+            let profile = LoomHostProfile.current
+            self.source = source
+            host = profile.name
+            docs = profile.preludeDocs ?? ""
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            LoomCompiler.identicalSource(lhs.source, rhs.source)
+                && LoomCompiler.identicalSource(lhs.host, rhs.host)
+                && LoomCompiler.identicalSource(lhs.docs, rhs.docs)
+        }
+    }
+
     public static func preludeEntries(from prelude: String) -> [LoomDocEntry] {
-        let docs = preludeDocs
+        preludeEntries(Prelude(prelude))
+    }
+
+    static func preludeEntries(_ input: Prelude) -> [LoomDocEntry] {
+        let prelude = input.source
+        let docs = preludeDocs(input.docs)
         var lexer = Lexer(prelude)
         let tokens = (try? lexer.tokens()) ?? lexer.produced
         let ns = prelude as NSString
@@ -445,7 +468,7 @@ public enum LoomDocCatalog {
                 let rawSnippet = declRange.location + declRange.length <= ns.length ? ns.substring(with: declRange) : ""
                 let snippetLines = rawSnippet.components(separatedBy: "\n")
                 let snippet = snippetLines.count > 12 ? snippetLines.prefix(12).joined(separator: "\n") + "\n    …" : rawSnippet
-                let docBody = docs[name] ?? "\(LoomHostProfile.current.name) prelude component."
+                let docBody = docs[name] ?? "\(input.host) prelude component."
                 let paramSig = params.map(\.displayLabel).joined(separator: ", ")
                 let signature = "\(name)(\(paramSig))"
                 let insertArgs = params.map { "\($0.name): " }.joined(separator: ", ")

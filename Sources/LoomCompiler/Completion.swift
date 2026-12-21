@@ -100,6 +100,7 @@ private final class LoomDocumentSymbolCache {
 
 public struct LoomCompletionData {
     private var documentSymbolCache: LoomDocumentSymbolCache?
+    package var indexScope: LoomCompletionScope?
 
     public var prelude: String? {
         didSet { resetDocumentCache() }

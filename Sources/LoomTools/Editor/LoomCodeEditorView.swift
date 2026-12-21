@@ -36,7 +36,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     public var onChange: ((String) -> Void)?
     public var onSave: (() -> Void)?
     public var completion = LoomCompletionData() {
-        didSet { libraryNames = Set(completion.libraries.map(\.name)); highlight() }
+        didSet {
+            completionScope = nil
+            libraryNames = Set(completion.libraries.map(\.name))
+            highlight()
+        }
     }
     public var jsonCompletions: [LoomCompletionItem] = []
     public var fallbackUndoManager: UndoManager? {
@@ -45,8 +49,12 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
     private let textUndo = UndoManager()
     public private(set) var language: Language = .loom {
-        didSet { codeView.usesLoomCompletions = language == .loom }
+        didSet {
+            if language != .loom { completionScope = nil }
+            codeView.usesLoomCompletions = language == .loom
+        }
     }
+    private var completionScope: LoomCompletionScope?
     private var libraryNames: Set<String> = []
 
     private let scroll = NSScrollView()
@@ -90,6 +98,19 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { completionScope = nil }
+    }
+
+    private var indexedCompletion: LoomCompletionData {
+        guard window != nil else { return completion }
+        if completionScope == nil { completionScope = LoomCompletionScope() }
+        var data = completion
+        data.indexScope = completionScope
+        return data
+    }
 
     public var text: String { codeView.string }
 
@@ -261,11 +282,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         }
         codeView.signatureProvider = { [weak self] text, cursor in
             guard let self, self.language == .loom else { return nil }
-            return LoomCompletion.signatureHelp(text, cursor: cursor, data: self.completion)
+            return LoomCompletion.signatureHelp(text, cursor: cursor, data: self.indexedCompletion)
         }
         codeView.docProvider = { [weak self] text, offset in
             guard let self, self.language == .loom else { return nil }
-            return LoomCompletion.documentation(text, at: offset, data: self.completion)
+            return LoomCompletion.documentation(text, at: offset, data: self.indexedCompletion)
         }
         codeView.onSave = { [weak self] in self?.onSave?() }
     }
@@ -273,7 +294,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     public func completions(_ text: String, cursor: Int) -> (range: NSRange, items: [LoomCompletionItem]) {
         switch language {
         case .loom:
-            let result = LoomCompletion.complete(text, cursor: cursor, data: completion)
+            let result = LoomCompletion.complete(text, cursor: cursor, data: indexedCompletion)
             return (result.range, result.items)
         case .json:
             return Self.jsonCompletions(text, cursor: cursor, items: jsonCompletions)
