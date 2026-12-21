@@ -53,7 +53,8 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
-| `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
+| `LoomTools` | The editor, gallery infrastructure, developer commands and the `loom_*` agent tools. |
+| `LoomGalleryDemos` | The built-in Demo sections and pages. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
 | `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
 | `Loom3D`, `Loom3DPhysics`, `LoomGLTF`, `LoomModelPayload` | Metal 3D scenes, 3D rigid bodies, glTF import and the model payload ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md), [3d-models.md](3d-models.md)). |

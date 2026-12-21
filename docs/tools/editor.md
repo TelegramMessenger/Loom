@@ -4,7 +4,10 @@ The developer window (`LoomEditorView`, `LoomEditorBrowserView`, in `Sources/Loo
 
 A host embeds it in its Debug build and decides how it opens (a menu item, a shortcut, a developer screen); tests and tools can drive it headless (see [Programmatic use](#programmatic-use)).
 
+For the built-in gallery below, add `LoomGalleryDemos` to the host target's dependencies. It provides `LoomGallery.sections` and the `browserItems` overload that takes no page list.
+
 ```swift
+import LoomGalleryDemos
 import LoomTools
 import LoomUI
 

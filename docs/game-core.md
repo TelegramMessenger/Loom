@@ -78,7 +78,7 @@ Source paths below are relative to the repository root.
 | Asset syntax, physics and scene code generation, file imports | `LoomCompiler` | `Sources/LoomCompiler/GameCodegen.swift`, `Codegen.swift`, `Codegen3D.swift`, `Modules.swift` |
 | 2D game runtime and rigid-body solver | `Loom2D` | `Sources/Loom2D/Game2D.swift`, `GameQueries2D.swift`, `PhysicsPlugin.swift`, `Geometry.swift` |
 | 3D game runtime and rigid-body solver | `Loom3D`, `Loom3DPhysics` | `Sources/Loom3D/Game3D.swift`, `Physics3D.swift`, `ScenePlugin.swift`, `Sources/Loom3DPhysics` |
-| Game core gallery | `LoomTools` | `Sources/LoomTools/Gallery/GalleryGameCore.swift` |
+| Game core gallery | `LoomGalleryDemos` | `Sources/LoomGalleryDemos/GalleryGameCore.swift` |
 | Tests | `LoomGameTests`, `Loom2DTests`, `Loom3DTests` | `Tests/LoomGameTests`, `Tests/Loom2DTests/GameCoreTests.swift`, `Tests/Loom3DTests/GameCore3DTests.swift` |
 
 ## Game loop
