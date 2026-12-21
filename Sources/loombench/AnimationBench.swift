@@ -90,10 +90,13 @@ private func microseconds(since start: UInt64) -> Double {
 @available(macOS 10.15, *)
 private func run(_ mode: Mode, layers: Int, fps: Int) throws -> [String: Any] {
     let surface = try AnimationSurface(width: 512, height: 512)
-    var result: [String: Any] = ["mode": mode.rawValue, "layers": layers, "fps": fps]
+    var result: [String: Any] = ["mode": mode.rawValue, "layers": layers, "fps": fps, "device": surface.deviceID]
     if mode == .verify {
         let apple = Scene(.apple, layers: layers, surface: surface)
         let loom = try Scene(.loom, layers: layers, surface: AnimationSurface(width: 512, height: 512))
+        guard apple.surface.deviceID == loom.surface.deviceID else {
+            throw BenchmarkError("Metal device changed during verification")
+        }
         var parity = ParityCheck()
         for frame in 0...fps {
             try autoreleasepool {

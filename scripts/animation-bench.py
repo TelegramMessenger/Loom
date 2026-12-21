@@ -25,6 +25,8 @@ def run(executable, mode, layers, fps):
         type(data.get(k)) is not type(v) or data[k] != v for k, v in expected.items()
     ):
         raise SystemExit(f"{case} returned invalid metadata")
+    if type(data.get("device")) is not int:
+        raise SystemExit(f"{case} returned no Metal device identifier")
     if mode == "verify":
         delta, pixels = data.get("max_delta"), data.get("differing_pixels")
         if (type(delta) is not int or delta not in (0, 1) or type(pixels) is not int
@@ -46,6 +48,9 @@ def scenario(executable, layers, fps, pairs):
     for index in range(pairs):
         order = MODES if index % 2 == 0 else MODES[::-1]
         trials.append({"order": order, **{m: run(executable, m, layers, fps) for m in order}})
+    for trial in trials:
+        if any(trial[m].pop("device") != verification["device"] for m in MODES):
+            raise SystemExit("Metal device changed during timing")
     medians = {
         mode: {k: median(t[mode][k] for t in trials) for k in METRICS}
         for mode in MODES
@@ -67,7 +72,9 @@ def main():
         parser.error("--pairs must be even and at least 2")
     scenarios = [scenario(args.executable, layers, fps, args.pairs)
                  for layers in (1, 64) for fps in (60, 120)]
-    print(json.dumps({"pairs": args.pairs, "scenarios": scenarios}, allow_nan=False))
+    if len({s["verification"].pop("device") for s in scenarios}) != 1:
+        raise SystemExit("Metal device changed between scenarios")
+    print(json.dumps({"pairs": args.pairs, "same_device": True, "scenarios": scenarios}, allow_nan=False))
 
 
 if __name__ == "__main__":

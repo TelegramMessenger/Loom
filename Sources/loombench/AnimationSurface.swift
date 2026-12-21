@@ -16,6 +16,7 @@ final class AnimationSurface {
     private let renderer: CARenderer
     private let clearPass = MTLRenderPassDescriptor()
     private var hasFrame = false
+    var deviceID: UInt64 { texture.device.registryID }
 
     init(width: Int, height: Int) throws {
         guard (1...16384).contains(width), (1...16384).contains(height) else {

@@ -45,7 +45,8 @@ state to its renderer. Frame batches contain only changed presentation values.
   Omit timing for an immediate update, including reduced motion.
 - Completion receives `true` on success and `false` on cancellation, invalid
   input or supersession. Callbacks run after presentation updates and can
-  commit another transaction. Release captures that would keep an active
+  commit another transaction. Commits made by a synchronous layer observer
+  during rendering run after the current batch returns. Release captures that would keep an active
   timeline alive indefinitely.
 - Use named timing, cubic Bézier or the same spring curves available through
   `LoomCore.LoomCurve`. Optional keyframes give intermediate scalar values at
@@ -75,7 +76,8 @@ Over one second each moves 120 pixels horizontally and fades from 0.25 to 1.
 Native `CABasicAnimation` uses a linear cubic with evenly spaced control
 points. The portable timeline samples linear progress at the same times.
 Both paths drive a paused layer tree through `CARenderer` on the same Metal
-device. The verification run reads every BGRA pixel including both endpoints
+device. The runner checks the GPU identifier across all processes and omits it
+from the saved report. The verification run reads every BGRA pixel including both endpoints
 at 60 and 120 samples per second. It checks visible area, horizontal extent
 and opacity, and fails above a one-level channel difference. The JSON records
 the actual maximum and differing pixel count.
