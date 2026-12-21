@@ -103,4 +103,24 @@ final class AnimationTimelineLifecycleTests: XCTestCase {
         owner.advance(to: 1)
         XCTAssertEqual(layer.presentation.opacity, 0)
     }
+
+    func testRendererSubmissionsDrainInOrderAcrossNestedBatches() {
+        var seen: [Double] = []
+        var timeline: LoomAnimationTimeline!
+        timeline = LoomAnimationTimeline { updates in
+            guard let update = updates.first else { return }
+            seen.append(update.value)
+            if update.value == 1 {
+                timeline.commit(at: 2) { $0.set(update.layer, .positionX, to: 2) }
+                timeline.commit(at: 3) { $0.set(update.layer, .positionX, to: 3) }
+            } else if update.value == 2 {
+                timeline.commit(at: 4) { $0.set(update.layer, .positionX, to: 4) }
+            }
+        }
+        let layer = timeline.makeLayer()
+        timeline.commit(at: 1) { $0.set(layer, .positionX, to: 1) }
+        XCTAssertEqual(seen, [1, 2, 3, 4])
+        XCTAssertEqual(layer.presentation.positionX, 4)
+        timeline = nil
+    }
 }

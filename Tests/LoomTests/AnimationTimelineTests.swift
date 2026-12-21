@@ -137,20 +137,22 @@ final class AnimationTimelineTests: XCTestCase {
     }
 
     func testRetargetAtRoundedDeadlineFinishesOriginalOnce() {
-        let timeline = LoomAnimationTimeline()
-        let layer = timeline.makeLayer()
-        var results: [Bool] = []
-        timeline.commit(at: 0.15) {
-            $0.set(layer, .positionX, to: 100, timing: linear(0.2, delay: 0.1)) { results.append($0) }
+        for (start, delay, duration, frame) in [(0.15, 0.1, 0.2, 27.0), (0.05, 0.56, 0.34, 57.0)] {
+            let timeline = LoomAnimationTimeline()
+            let layer = timeline.makeLayer()
+            var results: [Bool] = []
+            timeline.commit(at: start) {
+                $0.set(layer, .positionX, to: 100, timing: linear(duration, delay: delay)) { results.append($0) }
+            }
+            timeline.advance(to: (frame - 1) / 60)
+            XCTAssertTrue(results.isEmpty)
+            timeline.commit(at: frame / 60) {
+                $0.set(layer, .positionX, to: 20, timing: linear(0.2))
+            }
+            XCTAssertEqual(layer.presentation.positionX, 100)
+            XCTAssertEqual(results, [true])
+            timeline.advance(to: 2)
+            XCTAssertEqual(results, [true])
         }
-        timeline.advance(to: 26.0 / 60)
-        XCTAssertTrue(results.isEmpty)
-        timeline.commit(at: 27.0 / 60) {
-            $0.set(layer, .positionX, to: 20, timing: linear(0.2))
-        }
-        XCTAssertEqual(layer.presentation.positionX, 100)
-        XCTAssertEqual(results, [true])
-        timeline.advance(to: 1)
-        XCTAssertEqual(results, [true])
     }
 }

@@ -86,4 +86,19 @@ import XCTest
         XCTAssertEqual((spring.toValue as? NSValue)?.pointValue, .zero)
         XCTAssertEqual(view.frame.origin, NSPoint(x: -50, y: 12))
     }
+
+    func testRepeatedAnimatedDestinationKeepsPendingMotion() throws {
+        let (view, layer) = try page()
+        LoomNavigationStage.move(view, to: 80, duration: 1, curve: .linear)
+        LoomNavigationStage.fade(view, to: 0.25, duration: 1, curve: .linear)
+        XCTAssertNil(layer.presentation())
+        LoomNavigationStage.move(view, to: 80, duration: 0.2, curve: .easeOut)
+        LoomNavigationStage.fade(view, to: 0.25, duration: 0.2, curve: .easeOut)
+        XCTAssertEqual(layer.animation(forKey: "position")?.duration, 1)
+        XCTAssertEqual(layer.animation(forKey: "opacity")?.duration, 1)
+        LoomNavigationStage.move(view, to: 80, duration: 0)
+        LoomNavigationStage.fade(view, to: 0.25, duration: 0)
+        XCTAssertNil(layer.animation(forKey: "position"))
+        XCTAssertNil(layer.animation(forKey: "opacity"))
+    }
 }

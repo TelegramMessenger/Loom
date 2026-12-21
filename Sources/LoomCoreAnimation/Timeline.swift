@@ -16,7 +16,7 @@ private struct Change {
     var isValid: Bool {
         guard destination.isFinite else { return false }
         if let timing {
-            guard timing.duration.isFinite, timing.delay.isFinite, timing.delay >= 0,
+            guard timing.hasFiniteParameters, timing.duration.isFinite, timing.delay.isFinite, timing.delay >= 0,
                   (timing.delay + timing.duration).isFinite else { return false }
             switch timing.kind {
             case .timing: break
@@ -77,6 +77,8 @@ public final class LoomAnimationTimeline {
     private let render: ([LoomAnimationUpdate]) -> Void
     private var time = 0.0
     private var active: [Track] = []
+    private var rendering = false
+    private var pending: [(Transaction, Double)] = []
 
     public init(render: @escaping ([LoomAnimationUpdate]) -> Void = { _ in }) {
         self.render = render
@@ -111,6 +113,31 @@ public final class LoomAnimationTimeline {
     }
 
     private func apply(_ transaction: Transaction, at timestamp: Double) {
+        if rendering {
+            pending.append((transaction, timestamp))
+            return
+        }
+        applyNow(transaction, at: timestamp)
+    }
+
+    func performRender(_ body: () -> Void) {
+        if rendering {
+            body()
+            return
+        }
+        rendering = true
+        body()
+        var index = 0
+        while index < pending.count {
+            let (batch, timestamp) = pending[index]
+            index += 1
+            applyNow(batch, at: timestamp)
+        }
+        if index > 0 { pending.removeAll() }
+        rendering = false
+    }
+
+    private func applyNow(_ transaction: Transaction, at timestamp: Double) {
         guard timestamp.isFinite else {
             for change in transaction.changes { change.completion?(false) }
             return
@@ -133,7 +160,7 @@ public final class LoomAnimationTimeline {
         active.removeAll { track in
             let change = track.change
             let end = track.start + (track.timing.delay + track.timing.duration)
-            let done = now > track.start && now >= end.nextDown
+            let done = now > track.start && now >= end.nextDown.nextDown
             let value = done ? track.to : track.value(at: now)
             if !transaction.changes.isEmpty, let index = transaction.last[change.slot],
                transaction.changes[index].isValid {
@@ -164,7 +191,7 @@ public final class LoomAnimationTimeline {
             }
         }
 
-        if !updates.isEmpty { render(updates) }
+        if !updates.isEmpty { performRender { render(updates) } }
         for (callback, success) in callbacks { callback(success) }
     }
 }

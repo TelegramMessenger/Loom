@@ -10,6 +10,7 @@ public struct LoomAnimationTiming: Hashable {
     public var kind: Kind
     public var duration: Double
     public var delay: Double
+    private(set) var hasFiniteParameters = true
 
     public init(kind: Kind, duration: Double, delay: Double) {
         self.kind = kind
@@ -22,7 +23,11 @@ public struct LoomAnimationTiming: Hashable {
         let stiffness = pow(2 * Double.pi / r, 2)
         let ratio = 1 - min(0.95, max(-1, bounce))
         let damping = 2 * ratio * sqrt(stiffness)
-        return LoomAnimationTiming(kind: .spring(mass: 1, stiffness: stiffness, damping: damping), duration: LoomAnimationTiming.settling(mass: 1, stiffness: stiffness, damping: damping), delay: max(0, delay))
+        let duration = settling(mass: 1, stiffness: stiffness, damping: damping)
+        var timing = LoomAnimationTiming(kind: .spring(mass: 1, stiffness: stiffness, damping: damping),
+                                         duration: duration, delay: max(0, delay))
+        timing.hasFiniteParameters = response.isFinite && bounce.isFinite && delay.isFinite
+        return timing
     }
 
     public static func settling(mass: Double, stiffness: Double, damping: Double) -> Double {

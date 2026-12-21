@@ -116,4 +116,36 @@ final class QuartzRendererTests: XCTestCase {
         XCTAssertEqual(layer.presentation.opacity, 0.75)
         XCTAssertEqual(target.opacity, 0.75)
     }
+
+    func testPositionWillSetPreservesNestedWriteToOtherAxis() {
+        final class ObservingLayer: CALayer {
+            var moving: (() -> Void)?
+            override var position: CGPoint {
+                willSet {
+                    let callback = moving
+                    moving = nil
+                    callback?()
+                }
+            }
+        }
+        for duringBind in [false, true] {
+            let renderer = LoomQuartzRenderer()
+            let timeline = LoomAnimationTimeline(render: renderer.render)
+            let layer = timeline.makeLayer(.init(positionX: duringBind ? 10 : 0))
+            let target = ObservingLayer()
+            if !duringBind { renderer.bind(layer, to: target) }
+            target.moving = {
+                timeline.commit(at: 1) {
+                    $0.set(layer, .positionY, to: 4) { _ in XCTAssertEqual(target.position, CGPoint(x: 10, y: 4)) }
+                }
+            }
+            if duringBind {
+                renderer.bind(layer, to: target)
+            } else {
+                timeline.commit(at: 1) { $0.set(layer, .positionX, to: 10) }
+            }
+            XCTAssertEqual(layer.presentation, LoomLayerState(positionX: 10, positionY: 4))
+            XCTAssertEqual(target.position, CGPoint(x: 10, y: 4))
+        }
+    }
 }

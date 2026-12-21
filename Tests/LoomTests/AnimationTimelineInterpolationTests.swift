@@ -90,4 +90,25 @@ final class AnimationTimelineInterpolationTests: XCTestCase {
         timeline.advance(to: 1)
         XCTAssertEqual(layer.presentation.positionX, 8)
     }
+
+    func testInvalidSpringParametersDoNotCancelActiveMotion() {
+        let timeline = LoomAnimationTimeline()
+        let layer = timeline.makeLayer()
+        var results: [Bool] = []
+        timeline.commit(at: 0) { $0.set(layer, .positionX, to: 8, timing: linear) }
+        let invalid: [LoomAnimationTiming] = [
+            .spring(response: 0.5, bounce: .infinity), .spring(response: .nan, bounce: 0),
+            .spring(response: 0.5, bounce: 0, delay: -.infinity)
+        ]
+        for timing in invalid {
+            timeline.commit(at: 0.25) {
+                $0.set(layer, .positionX, to: 9, timing: timing) { results.append($0) }
+            }
+            XCTAssertEqual(layer.model.positionX, 8)
+            XCTAssertEqual(layer.presentation.positionX, 2)
+        }
+        XCTAssertEqual(results, [false, false, false])
+        timeline.advance(to: 1)
+        XCTAssertEqual(layer.presentation.positionX, 8)
+    }
 }

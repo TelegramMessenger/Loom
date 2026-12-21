@@ -41,6 +41,10 @@ public final class LoomAnimationLayer {
     public internal(set) var presentation: LoomLayerState
     public var isAttached: Bool { timeline != nil }
 
+    package func synchronizeRenderer(_ body: () -> Void) {
+        timeline?.performRender(body)
+    }
+
     init(_ state: LoomLayerState, timeline: LoomAnimationTimeline) {
         var initial = state
         if !initial.positionX.isFinite { initial.positionX = 0 }

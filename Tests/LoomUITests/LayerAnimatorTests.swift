@@ -10,7 +10,11 @@ final class LayerAnimatorTests: XCTestCase {
         let frames = LoomScreenFrames()
         frames.isForeground = false
         var time = 10.0
-        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        var clockReads = 0
+        let animator = LoomLayerAnimator(frames: frames, now: {
+            clockReads += 1
+            return time
+        })
         let target = CALayer()
         target.position = CGPoint(x: 4, y: 7)
         target.opacity = 0.25
@@ -45,13 +49,20 @@ final class LayerAnimatorTests: XCTestCase {
         XCTAssertEqual(target.opacity, 0.75)
         XCTAssertEqual(results, [true, true])
         XCTAssertFalse(animator.isRunning)
+        let idle = clockReads
+        frames.deliver(now: 13, period: 1.0 / 60)
+        XCTAssertEqual(clockReads, idle)
     }
 
     @MainActor func testRemovingLastLayerCancelsOnceAndStopsFrames() {
         let frames = LoomScreenFrames()
         frames.isForeground = false
         var time = 0.0
-        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        var clockReads = 0
+        let animator = LoomLayerAnimator(frames: frames, now: {
+            clockReads += 1
+            return time
+        })
         let target = CALayer()
         let layer = animator.bind(target)
         var results: [Bool] = []
@@ -65,8 +76,10 @@ final class LayerAnimatorTests: XCTestCase {
         XCTAssertFalse(layer.isAttached)
         XCTAssertFalse(animator.isRunning)
         XCTAssertEqual(results, [false])
+        let idle = clockReads
         time = 2
         frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(clockReads, idle)
         XCTAssertEqual(target.opacity, 0.5)
         XCTAssertEqual(results, [false])
     }

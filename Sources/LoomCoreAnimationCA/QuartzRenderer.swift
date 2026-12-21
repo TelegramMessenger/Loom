@@ -21,11 +21,13 @@ public final class LoomQuartzRenderer {
         }
         targets.setObject(target, forKey: layer)
         owners.setObject(layer, forKey: target)
-        withoutActions {
-            let state = layer.presentation
-            target.position = CGPoint(x: state.positionX, y: state.positionY)
-            guard layer.isAttached, targets.object(forKey: layer) === target else { return }
-            target.opacity = Float(layer.presentation.opacity)
+        layer.synchronizeRenderer {
+            withoutActions {
+                let state = layer.presentation
+                target.position = CGPoint(x: state.positionX, y: state.positionY)
+                guard layer.isAttached, targets.object(forKey: layer) === target else { return }
+                target.opacity = Float(state.opacity)
+            }
         }
         return previous
     }
