@@ -180,6 +180,28 @@ final class DocumentCacheTests: XCTestCase {
         XCTAssertGreaterThan(kept.adoptedKernels, 0)
     }
 
+    func testOversizedDocumentRespectsByteLimit() throws {
+        let doc = try document()
+        for limit in [0, 256] {
+            LoomDocumentCache.purge()
+            LoomDocumentCache.byteLimit = limit
+            let runtime = LoomRuntime(document: doc, trust: .app)
+            _ = runtime.flush()
+            XCTAssertGreaterThan(runtime.compiledKernelCount, 0)
+            XCTAssertLessThanOrEqual(LoomDocumentCache.statistics.bytes, limit)
+        }
+    }
+
+    func testOversizedDocumentPreservesSmallerEntry() throws {
+        LoomDocumentCache.byteLimit = 512
+        let small = try document("Rect()")
+        let cached = try XCTUnwrap(LoomDocumentCache.prepared(small))
+        let runtime = LoomRuntime(document: try document(), trust: .app)
+        _ = runtime.flush()
+        XCTAssertGreaterThan(runtime.compiledKernelCount, 0)
+        XCTAssertTrue(LoomDocumentCache.prepared(small) === cached)
+    }
+
     func testTheByteLimitBoundsTheCache() throws {
         let docs = try (0..<3).map { _ in try document() }
         _ = LoomRuntime(document: docs[0], trust: .app).flush()

@@ -201,7 +201,11 @@ public enum LoomDocumentCache {
             }
 
             mutating func trim(keeping kept: ObjectIdentifier?) {
-                while entries.count > documentLimit || (bytes > byteLimit && entries.count > (kept == nil ? 0 : 1)) {
+                if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit {
+                    remove(kept)
+                    evictions += 1
+                }
+                while entries.count > documentLimit || bytes > byteLimit {
                     var victim: ObjectIdentifier?
                     var oldest = UInt64.max
                     for (key, entry) in entries where key != kept && entry.prepared.lastUse < oldest {
