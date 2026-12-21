@@ -1830,7 +1830,7 @@ public final class LayoutEngine {
             y += rowHeight + spacing
             row += 1
         }
-        return CGSize(width: width, height: max(0, y - spacing))
+        return CGSize(width: width, height: children.isEmpty ? 0 : max(0, y - spacing))
     }
 
     private func wrap(_ e: Element, _ inner: CGSize, place: Bool, origin: CGPoint) -> CGSize {

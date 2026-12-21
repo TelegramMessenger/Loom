@@ -3,6 +3,24 @@ import XCTest
 @testable import LoomCore
 
 final class LayoutOptimizationTests: XCTestCase {
+    func testEmptyGridsHaveNoTrailingOverlap() throws {
+        for grid in ["Grid(columns: 2, spacing: -6)", "LazyGrid(columns: 2, rowSpacing: -6)"] {
+            let rt = LoomRuntime(document: try LoomCompiler.compile("""
+            state show = false
+            \(grid) {
+                if show { Rect().frame(height: 20) }
+            }
+            """))
+            let engine = LayoutEngine(measurer: FixedMeasurer())
+            for visible in [false, true, false] {
+                rt.set("show", .bool(visible))
+                _ = rt.flush()
+                engine.layout(rt.root, in: CGSize(width: 200, height: CGFloat.infinity))
+                XCTAssertEqual(rt.root.frame.height, visible ? 20 : 0, grid)
+            }
+        }
+    }
+
     private final class Measurer: TextMeasurer {
         var onText: ((Element, CGFloat) -> Void)?
         var onImage: ((Element) -> Void)?

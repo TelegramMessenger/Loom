@@ -338,7 +338,7 @@ extension LayoutEngine {
             y += h + g.rowSpacing
             k = end
         }
-        return CGSize(width: g.width, height: max(0, y - g.rowSpacing))
+        return CGSize(width: g.width, height: cells.isEmpty ? 0 : max(0, y - g.rowSpacing))
     }
 }
 
