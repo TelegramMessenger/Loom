@@ -48,6 +48,6 @@ Inactive pages stop live source subscriptions and cancel timers and awaits. Retu
 ## Rules and pitfalls
 
 - Gallery documents compile at app trust with the host's libraries; an example that works there may need grants or a higher trust than a plugin gets ([security.md](../security.md)).
-- Snapshot comparison covers Loom layers only; GPU surfaces and hosted media need a window capture.
+- Snapshot comparison includes Loom layers and visible AppKit controls. GPU-only surfaces and hosted media may need a window capture.
 - Recordings capture only elements with an `.id`, and never secure fields. Timed flows need scenario data and `advance()` in the exported test.
 - A page that is not warm stops its sources, timers and awaits; state that depends on a running source restarts when you return.
