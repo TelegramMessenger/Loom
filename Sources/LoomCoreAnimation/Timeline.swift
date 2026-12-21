@@ -39,11 +39,17 @@ private struct Track {
     let change: Change
     let timing: LoomAnimationTiming
     let start: Double
+    let end: Double
     let from: Double
     let to: Double
 
     func value(at time: Double) -> Double {
-        let fraction = timing.progress(at: time - start)
+        let value = interpolate(timing.progress(at: time - start))
+        return value.isFinite ? change.property.constrained(value) : from
+    }
+
+    private func interpolate(_ fraction: Double) -> Double {
+        if change.keyframes.isEmpty { return from * (1 - fraction) + to * fraction }
         var a = LoomAnimationKeyframe(time: 0, value: from)
         var b = LoomAnimationKeyframe(time: 1, value: to)
         for frame in change.keyframes {
@@ -54,8 +60,7 @@ private struct Track {
             a = frame
         }
         let t = (fraction - a.time) / (b.time - a.time)
-        let value = a.value * (1 - t) + b.value * t
-        return value.isFinite ? change.property.constrained(value) : from
+        return a.value * (1 - t) + b.value * t
     }
 }
 
@@ -159,8 +164,7 @@ public final class LoomAnimationTimeline {
         var starts: [Slot: Double] = [:]
         active.removeAll { track in
             let change = track.change
-            let end = track.start + (track.timing.delay + track.timing.duration)
-            let done = now > track.start && now >= end.nextDown.nextDown
+            let done = now > track.start && now >= track.end
             let value = done ? track.to : track.value(at: now)
             if !transaction.changes.isEmpty, let index = transaction.last[change.slot],
                transaction.changes[index].isValid {
@@ -183,7 +187,8 @@ public final class LoomAnimationTimeline {
             change.layer.model[change.property] = to
             if let timing = change.timing, timing.duration > 0,
                !change.keyframes.isEmpty || LoomBasicAnimation(from: from, to: to, duration: timing.duration) != nil {
-                active.append(Track(change: change, timing: timing, start: now, from: from, to: to))
+                let end = (now + (timing.delay + timing.duration)).nextDown.nextDown
+                active.append(Track(change: change, timing: timing, start: now, end: end, from: from, to: to))
                 present(change, from)
             } else {
                 present(change, to)

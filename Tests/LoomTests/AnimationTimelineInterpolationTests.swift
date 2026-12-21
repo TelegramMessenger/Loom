@@ -4,6 +4,17 @@ import XCTest
 final class AnimationTimelineInterpolationTests: XCTestCase {
     private let linear = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
 
+    func testBasicTrackInterpolatesOppositeFiniteExtremes() {
+        let timeline = LoomAnimationTimeline()
+        let limit = Double.greatestFiniteMagnitude
+        let layer = timeline.makeLayer(.init(positionX: -limit))
+        timeline.commit(at: 0) { $0.set(layer, .positionX, to: limit, timing: linear) }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(layer.presentation.positionX, 0)
+        timeline.advance(to: 1)
+        XCTAssertEqual(layer.presentation.positionX, limit)
+    }
+
     func testKeyframesReturnToStartingValueThroughUnequalSegments() {
         let timeline = LoomAnimationTimeline()
         let layer = timeline.makeLayer(.init(positionX: 2))
