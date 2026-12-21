@@ -40,7 +40,7 @@ Scene3D(camera: .perspective(fov: 45, position: [0, 2.2, 5], target: [0, 1, 0]))
 untrusted .glb / .gltf / .usdz / .obj
        │
        ▼  host's sandboxed import process (LoomGLTF for glTF; the host's own extractor for USD/OBJ)
-LoomModelPayload bytes (v1 static, v2 skinned and animated), validated before they leave the process
+LoomModelPayload bytes (v1 static, v2 static or animated), validated before they leave the process
        │
        ▼  decoded and validated again under the view's trust limits
 Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per node) ──▶ Metal GPU skinning
@@ -68,9 +68,9 @@ Model names are 1–200 bytes. Below app trust, a view without a `models` source
 | Version | Contents |
 |---|---|
 | v1 | Meshes (positions, normals, optional UVs, triangle indices, material index), PBR/Phong/constant materials, RGBA8 textures. |
-| v2 | All v1 data plus optional per-mesh skinning (`4 × UInt16` joint indices and `4 × Float` normalised weights per vertex), an optional `Skeleton` (joint names, parent indices, local bind transforms, inverse bind matrices) and an `AnimationClip` list (name, duration, per-joint T/R/S keyframe tracks, keyframe event markers). |
+| v2 | All v1 data plus optional mesh and material names, optional card offsets (`2 × Float` per vertex), optional per-mesh skinning (`4 × UInt16` joint indices and `4 × Float` normalised weights per vertex), an optional `Skeleton` (joint names, parent indices, local bind transforms, inverse bind matrices) and an `AnimationClip` list (name, duration, per-joint T/R/S keyframe tracks, keyframe event markers). |
 
-`ModelPreviewPayload.encoded()` selects v1 when a model has no skeleton, skin weights or animation clips, and v2 otherwise.
+`ModelPreviewPayload.encoded()` selects v2 for a skeleton, animation clips, joint indices or weights, nonempty mesh or material names, or nonempty mesh `cards`. Otherwise it writes v1 unless called with `forceVersion2: true`.
 
 ### Limits (`ModelPreviewLimits`)
 
@@ -114,7 +114,7 @@ Every decode rejects:
 
 | glTF | Payload and engine |
 |---|---|
-| Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_0`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
+| Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_0`, `_CARD` (VEC2 card offsets), sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
 | Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. |
 | `baseColorTexture` (PNG, JPEG, or WebP via `EXT_texture_webp`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. |
 | Node hierarchy: TRS or `matrix`, default scene or all roots | Skeleton joints: every skin joint and every animated node with a mesh below it, plus their ancestors, so joint names are node names (`.attach("head")`). Meshes on non-skinned nodes under an animated node are bound rigidly to it (a spinning propeller). |
