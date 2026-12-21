@@ -51,7 +51,7 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 | Factory | Trust |
 |---|---|
 | `LoomEditorConfiguration(title:source:context:…)` | `.user` unless you set `trust` |
-| `LoomEditorConfiguration.bundledScreen(id:bundledURL:resolver:…)` | `.app` for the bundled screen, the resolver's `overrideTrust` once an override exists; uses the host's libraries like the running screen |
+| `LoomEditorConfiguration.bundledScreen(id:bundledURL:resolver:…)` | `.app` for the bundled screen, the resolver's `documentTrust` (`.app` if `grantsAppAccess` is enabled, otherwise `overrideTrust`) when loading an override; sensitive functions are filtered for overrides unless `overrideTrust` is `.app` |
 | `LoomEditorConfiguration.chatFile(name:source:…)` | `.untrusted` for any external file, whatever its name |
 
 ## Code
