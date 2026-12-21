@@ -204,14 +204,20 @@ public enum LoomStandardLibrary {
     public static var pluginActions: [String: ([Value], LoomCall) -> Void] = [:]
     public static var pluginQueries: [String: ([Value]) -> Value] = [:]
     static func trimCharacters(_ text: String) -> String {
-        var string = text.replacingOccurrences(of: "\u{2028}", with: "\n")
-        while !string.isEmpty, let range = string.rangeOfCharacter(from: .whitespacesAndNewlines), range.lowerBound == string.startIndex {
-            string = String(string[range.upperBound...])
+        let string = text.utf8.contains(0xE2) ? text.replacingOccurrences(of: "\u{2028}", with: "\n") : text
+        let scalars = string.unicodeScalars
+        let set = CharacterSet.whitespacesAndNewlines
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, set.contains(scalars[start]) {
+            scalars.formIndex(after: &start)
         }
-        while !string.isEmpty, let range = string.rangeOfCharacter(from: .whitespacesAndNewlines, options: .literal, range: string.index(before: string.endIndex)..<string.endIndex) {
-            string = String(string[..<range.lowerBound])
+        while start < end {
+            let last = max(start, string.index(before: end))
+            guard let found = scalars[last..<end].firstIndex(where: { set.contains($0) }) else { break }
+            end = found
         }
-        return string
+        return start == scalars.startIndex && end == scalars.endIndex ? string : String(scalars[start..<end])
     }
 
     public static var scopedPluginQueries: [String: ([Value], AnyObject?) -> Value] = [:]
