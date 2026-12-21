@@ -66,7 +66,7 @@ The cars move with `.move` on the scene clock, so the document does no work per 
 - The clock is `LoomView.loomFrames`, the shared visible-only display link. It runs while something moves, tweens, a follow camera is catching up, a body is awake, or the document has `on tick`, and stops otherwise; a change then draws one frame at once.
 - Per frame: advance the scene clock (`dt` clamped to 0.1 s), update transforms, run `on tick(dt)` (every frame for app documents, at most 60 per second for user documents, 30 for untrusted) whose state changes sync before drawing, move the follow camera (exponential smoothing), draw.
 - `on key(code, down)` comes from the view's key events; a document with key handlers takes focus when its scene attaches or is clicked. `on tap3d(id, x, y, z)` comes from a ray through the click: mesh bounds in local space, terrain surface intersections, and the ground plane `y = 0` when nothing is hit.
-- **Watchdog.** A scene whose frames take longer than the budget (4 / 8 / 12 ms by trust) 30 times in a row is paused until its `Scene3D` arguments change.
+- **Watchdog.** A scene whose frames take longer than the budget (4 / 8 / 12 ms by trust, multiplied by 16 in Debug to 64 / 128 / 192 ms) 30 times in a row is paused until its `Scene3D` arguments change.
 
 ## Composite transforms
 
@@ -105,7 +105,7 @@ Several plugins can run in one view, so a view can be a Loom2D body, sit in a `P
 
 ## Limits
 
-| Trust | Nodes | Triangles drawn | Terrain cells per axis | Drawables + shadow map | Panel textures | Frame budget | `on tick` |
+| Trust | Nodes | Triangles drawn | Terrain cells per axis | Drawables + shadow map | Panel textures | Base frame budget | `on tick` |
 |---|---|---|---|---|---|---|---|
 | untrusted | 500 | 100k | 128 | 24 MB | 8 MB | 4 ms | 30/s (and 30 fps) |
 | user | 5000 | 1M | 256 | 96 MB | 32 MB | 8 ms | 60/s |
