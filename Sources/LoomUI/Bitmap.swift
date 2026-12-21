@@ -322,7 +322,7 @@ public extension NSImage {
             context.withFlippedContext(horizontal: flipHorizontal, vertical: flipVertical) { ctx in
                 ctx.interpolationQuality = .high
                 guard let color else { ctx.draw(image, in: rect); return }
-                let mask = CGRect(x: 0, y: 0, width: ctx.size.width * zoom, height: ctx.size.height * zoom)
+                let mask = CGRect(origin: .zero, size: ctx.size)
                 ctx.clip(to: mask, mask: image)
                 ctx.setFillColor(color.cgColor)
                 ctx.fill(mask)
