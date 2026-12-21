@@ -3,6 +3,17 @@ import XCTest
 @testable import LoomCore
 
 final class ExpressionLanguageTests: XCTestCase {
+    func testFixedPreservesIntegerDigitsBeyondDoublePrecision() {
+        let expression = Expr(code: [.slot(0), .slot(1), .call(.fixed, 2)])
+        for integer in [Int.min, -9_007_199_254_740_993, 9_007_199_254_740_993, Int.max] {
+            for (digits, suffix) in [(-1, ""), (0, ""), (2, ".00"), (11, ".0000000000")] {
+                let output = VM.eval(expression, slots: [.int(integer), .int(digits)], locals: [], env: nil)
+                XCTAssertEqual(output, .string(String(integer) + suffix))
+            }
+        }
+        XCTAssertEqual(VM.eval(expression, slots: [.double(1.75), .int(1)], locals: [], env: nil), .string("1.8"))
+    }
+
     func testBinaryOperatorsKeepPrecedenceAndStopAtOtherSymbols() throws {
         let levels: [[(String, BinaryOp)]] = [
             [("??", .coalesce)], [("||", .or)], [("&&", .and)],

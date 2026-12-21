@@ -1469,6 +1469,10 @@ public enum VM {
         case .ceil: return a0.asDouble.map { toInt($0.rounded(.up)) } ?? .null
         case .fixed:
             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
+            if case let .int(integer) = a0 {
+                let fraction = digits == 0 ? "" : "." + String(repeating: "0", count: digits)
+                return .string(String(integer) + fraction)
+            }
             return .string(String(format: "%.\(digits)f", a0.asDouble ?? 0))
         case .contains:
             return contains(a0, a1)
