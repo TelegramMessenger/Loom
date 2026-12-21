@@ -74,6 +74,35 @@ final class AccessibilityScrollAreaTests: XCTestCase {
         XCTAssertEqual(child.accessibilityLabel(), "Browse")
     }
 
+    func testExplicitRoleReplacesAnAutomaticScrollArea() throws {
+        let doc = try LoomCompiler.compile("""
+        state kind = ""
+        ScrollView(.horizontal) {
+            Button("Browse") {}.frame(width: 400, height: 50)
+        }.frame(width: 200, height: 50).accessibility("Reactions", role: kind)
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 200, height: 50)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let area = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        XCTAssertEqual(area.accessibilityRole(), .scrollArea)
+        view.runtime.set("kind", .string("groupWithChildren"))
+        view.updateNow()
+        let group = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        XCTAssertTrue(area.element === group.element)
+        XCTAssertEqual(group.accessibilityRole(), .group)
+        XCTAssertTrue(group.accessibilityActionNames().isEmpty)
+        XCTAssertEqual((group.accessibilityChildren()?.first as? LoomAccessibilityElement)?.accessibilityLabel(), "Browse")
+        view.runtime.set("kind", .string(""))
+        view.updateNow()
+        let restored = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+        XCTAssertEqual(restored.accessibilityRole(), .scrollArea)
+    }
+
     func testScrollAreaKeepsAnExplicitLabel() throws {
         let doc = try LoomCompiler.compile("""
         ScrollView(.horizontal) {

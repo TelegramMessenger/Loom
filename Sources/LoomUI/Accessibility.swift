@@ -894,7 +894,7 @@ extension LoomView {
                                 heldVisibleAccessibilityRowProxy = ax
                             }
                         }
-                    } else if let cached, cached.element === e, !cached.hasRowProxyModel {
+                    } else if let cached, cached.element === e, !cached.hasRowProxyModel, !cached.scrollArea {
                         ax = cached
                     } else {
                         ax = LoomAccessibilityElement()
