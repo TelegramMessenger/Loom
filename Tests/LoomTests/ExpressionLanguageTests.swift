@@ -130,6 +130,19 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(runtime.root), ["6", "10", "15", "6", "105"])
     }
 
+    func testInterpolationRegistersEnvironmentSlots() throws {
+        let source = #"Text("\(env.rtl ? 1 : 0)/\(env.reduceMotion ? 1 : 0)/\(env.rtl ? 1 : 0)")"#
+        let document = try LoomCompiler.compile(source)
+        XCTAssertNotNil(document.slot(named: "env.rtl"))
+        XCTAssertNotNil(document.slot(named: "env.reduceMotion"))
+        XCTAssertNil(document.slot(named: "env.reduceTransparency"))
+        let runtime = LoomRuntime(document: document)
+        XCTAssertEqual(texts(runtime.root), ["0/0/0"])
+        runtime.set("env.rtl", .bool(true))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["1/0/1"])
+    }
+
     func testInlineEstimateCountsEachArgumentAndSubstitutedField() throws {
         var lexer = Lexer(#"label([value, value], ["title": "item \(value)"])"#)
         var parser = Parser(try lexer.tokens())

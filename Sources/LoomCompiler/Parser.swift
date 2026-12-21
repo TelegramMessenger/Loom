@@ -1138,7 +1138,7 @@ struct Parser {
         return false
     }
 
-    func interpolate(_ s: String, _ l: Location, starts: [Location] = []) throws -> ExprAST {
+    mutating func interpolate(_ s: String, _ l: Location, starts: [Location] = []) throws -> ExprAST {
         guard !starts.isEmpty || s.utf8.contains(UInt8(ascii: "\u{1}")) else { return .literal(.string(s)) }
         var parts: [ExprAST] = []
         var literal = ""
@@ -1159,9 +1159,11 @@ struct Parser {
                 sub.imports = imports
                 sub.moduleAliases = moduleAliases
                 sub.enumNames = enumNames
+                sub.environmentSlots = environmentSlots
                 sub.depth = depth
                 parts.append(try sub.expr())
                 guard sub.tok.kind == .eof else { throw CompileError(message: "bad interpolation", line: sub.loc.line, column: sub.loc.column) }
+                environmentSlots = sub.environmentSlots
                 code = ""
                 inCode = false
             } else if inCode {
