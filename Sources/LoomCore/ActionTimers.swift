@@ -114,9 +114,10 @@ final class LoomActionTimers {
     }
 
     func cancelAll() {
-        for entry in active.values { entry.cancel() }
+        let entries = active.values
         active.removeAll()
         keyed.removeAll()
+        for entry in entries { entry.cancel() }
     }
 }
 

@@ -97,6 +97,32 @@ final class AsyncRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "out"), .string("beta:1:15:99"))
     }
 
+    func testTimerCancellationInvalidatesTicksBeforeCallingClock() throws {
+        let doc = try LoomCompiler.compile("""
+        state count = 0
+        on start() { every(1) { count += 1 } }
+        Text("ok")
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        var ticks: [() -> Void] = []
+        rt.actionTimerClock = { [weak rt] _, _, fire in
+            ticks.append(fire)
+            let restart = ticks.count == 1
+            return {
+                fire()
+                if restart { rt?.handle("start") }
+            }
+        }
+        XCTAssertTrue(rt.handle("start"))
+        rt.cancelScheduledActions()
+        XCTAssertEqual(rt.value(of: "count"), .int(0))
+        XCTAssertEqual(ticks.count, 2)
+        for tick in ticks { tick() }
+        XCTAssertEqual(rt.value(of: "count"), .int(1))
+        rt.cancelScheduledActions()
+        XCTAssertEqual(rt.value(of: "count"), .int(1))
+    }
+
     func testTimersInsideAsyncAndExclusiveHandlers() throws {
         final class Entry {
             let fire: () -> Void

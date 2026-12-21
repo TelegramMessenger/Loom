@@ -1423,8 +1423,9 @@ public final class LoomRuntime {
     }
 
     public func cancelScheduledActions() {
-        actionTimers?.cancelAll()
+        let timers = actionTimers
         actionTimers = nil
+        timers?.cancelAll()
     }
 
     private var successor: LoomRuntime? {
