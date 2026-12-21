@@ -203,6 +203,28 @@ public enum LoomStandardLibrary {
 
     public static var pluginActions: [String: ([Value], LoomCall) -> Void] = [:]
     public static var pluginQueries: [String: ([Value]) -> Value] = [:]
+    static func replacing(_ text: String, target: String, replacement: String, limit: Int = 65_536) -> String? {
+        guard !target.isEmpty, let first = text.range(of: target) else { return text }
+        let replacementUnits = replacement.utf16.count
+        var out = ""
+        var size = 0
+        var start = text.startIndex
+        var next: Range<String.Index>? = first
+        while let match = next {
+            let prefix = text[start..<match.lowerBound]
+            size += prefix.utf16.count + replacementUnits
+            guard size <= limit else { return nil }
+            out.append(contentsOf: prefix)
+            out.append(replacement)
+            start = match.upperBound
+            next = text.range(of: target, range: start..<text.endIndex)
+        }
+        let tail = text[start...]
+        guard size + tail.utf16.count <= limit else { return nil }
+        out.append(contentsOf: tail)
+        return out
+    }
+
     static func trimCharacters(_ text: String) -> String {
         var string = text.replacingOccurrences(of: "\u{2028}", with: "\n")
         while !string.isEmpty, let range = string.rangeOfCharacter(from: .whitespacesAndNewlines), range.lowerBound == string.startIndex {
@@ -877,10 +899,9 @@ public enum LoomStandardLibrary {
         }
         l.implement("text.replacing") { args in
             guard args.count == 3, case let .string(text) = args[0], case let .string(target) = args[1], case let .string(replacement) = args[2],
-                  text.utf16.count <= 65_536, target.utf16.count <= 65_536, replacement.utf16.count <= 65_536 else { return .null }
-            guard !target.isEmpty else { return .string(text) }
-            let result = text.replacingOccurrences(of: target, with: replacement)
-            return result.utf16.count <= 65_536 ? .string(result) : .null
+                  text.utf16.count <= 65_536, target.utf16.count <= 65_536, replacement.utf16.count <= 65_536,
+                  let result = replacing(text, target: target, replacement: replacement) else { return .null }
+            return .string(result)
         }
         l.implement("text.double") { args in
             guard args.count == 1, case let .string(text) = args[0], text.utf8.count <= 1024, let value = Double(text), value.isFinite else { return .null }

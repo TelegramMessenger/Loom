@@ -47,5 +47,28 @@ final class TextReplacingTests: XCTestCase {
         XCTAssertEqual(libs.callPure("text.replacing", [.string(big), .string("a"), .string("b")]), .null)
         XCTAssertEqual(libs.callPure("text.replacing", [.string(String(repeating: "a", count: 40_000)), .string("a"), .string("bb")]), .null)
         XCTAssertEqual(libs.callPure("text.replacing", [.int(1), .string("a"), .string("b")]), .null)
+        XCTAssertEqual(libs.callPure("text.replacing", [.string(String(repeating: "a", count: 65_536)), .string("a"), .string(String(repeating: "b", count: 65_536))]), .null)
+        XCTAssertEqual(libs.callPure("text.replacing", [.string("a" + String(repeating: "x", count: 65_535)), .string("a"), .string(String(repeating: "b", count: 65_536))]), .null)
+        XCTAssertEqual(libs.callPure("text.replacing", [.string(String(repeating: "a", count: 32_768)), .string("a"), .string("bb")]), .string(String(repeating: "b", count: 65_536)))
+        XCTAssertEqual(libs.callPure("text.replacing", [.string(String(repeating: "a", count: 32_769)), .string("a"), .string("bb")]), .null)
+    }
+
+    func testReplacingMatchesFoundationAcrossRandomizedUnicodeInputs() {
+        let pieces = ["", "a", "b", " ", "\n", "\r", "\r\n", "e", "\u{301}", "\u{302}", "é", "ﬁ", "fi", "👨", "👨‍👩‍👧", "🇺🇸", "\u{2028}"]
+        var state: UInt64 = 0x5EED_9876_5432_0002
+        func next(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        for _ in 0..<1_000 {
+            var text = ""
+            for _ in 0..<next(12) { text += pieces[next(pieces.count)] }
+            var target = ""
+            for _ in 0..<next(3) { target += pieces[next(pieces.count)] }
+            var replacement = ""
+            for _ in 0..<next(3) { replacement += pieces[next(pieces.count)] }
+            let expected = target.isEmpty ? text : text.replacingOccurrences(of: target, with: replacement)
+            XCTAssertEqual(libs.callPure("text.replacing", [.string(text), .string(target), .string(replacement)]), .string(expected), "\(text.debugDescription) / \(target.debugDescription)")
+        }
     }
 }
