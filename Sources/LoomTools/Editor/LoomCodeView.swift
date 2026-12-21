@@ -1217,15 +1217,19 @@ final class LoomCodeTextView: NSTextView {
         let ns = string as NSString
         let caret = selectedRange().location
         let lineRange = ns.lineRange(for: NSRange(location: caret, length: 0))
+        let end = NSMaxRange(lineRange)
+        let boundary = end > 0 && ns.character(at: end - 1) == 10 ? end : lineRange.location
+        let newline = boundary >= 2 && ns.character(at: boundary - 2) == 13 && ns.character(at: boundary - 1) == 10 ? "\r\n" : "\n"
         let line = ns.substring(with: NSRange(location: lineRange.location, length: caret - lineRange.location))
         let indent = String(line.prefix { $0 == " " || $0 == "\t" })
         let opens = line.trimmingCharacters(in: .whitespaces).last.map { Self.pairs[$0] != nil } == true
             && (editingLanguage == .plain || pairingContext(at: caret) == .code)
         if opens, let next = char(at: caret), LoomCodeTextView.closers.contains(next) {
-            insertText("\n" + indent + "    " + "\n" + indent, replacementRange: selectedRange())
-            setSelectedRange(NSRange(location: caret + 1 + indent.count + 4, length: 0))
+            let prefix = newline + indent + "    "
+            insertText(prefix + newline + indent, replacementRange: selectedRange())
+            setSelectedRange(NSRange(location: caret + prefix.utf16.count, length: 0))
         } else {
-            insertText("\n" + indent + (opens ? "    " : ""), replacementRange: selectedRange())
+            insertText(newline + indent + (opens ? "    " : ""), replacementRange: selectedRange())
         }
     }
 

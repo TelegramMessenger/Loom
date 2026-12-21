@@ -139,6 +139,13 @@ final class LoomCodeScannerTests: XCTestCase {
         try checkEdit("Text(\"\"\"|\"left\"\"\")", "\"", "Text(\"\"\"\"|\"left\"\"\")")
     }
 
+    func testReturnPreservesLocalCRLFAndCaret() throws {
+        try checkEdit("  VStack {|}\r\nText()", "\n", "  VStack {\r\n      |\r\n  }\r\nText()")
+        try checkEdit("Text(\"🌿\")\r\n  Text()|", "\n", "Text(\"🌿\")\r\n  Text()\r\n  |")
+        try checkEdit("Text()\r\n|", "\n", "Text()\r\n\r\n|")
+        try checkEdit("Text()\r\nVStack {|}\n", "\n", "Text()\r\nVStack {\n    |\n}\n")
+    }
+
     func testReturnOnlyExpandsBracketsInCode() throws {
         try checkEdit("Text(\"\"\"Some {|} text\"\"\")", "\n", "Text(\"\"\"Some {\n|} text\"\"\")")
         try checkEdit("  /* (|) */", "\n", "  /* (\n  |) */")
