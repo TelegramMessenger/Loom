@@ -92,8 +92,8 @@ extension Element {
     public func gridIndex(at p: CGPoint) -> Int? {
         guard let g = gridGeometry else { return nil }
         let offsets = rowOffsets
-        guard !offsets.isEmpty else { return nil }
-        let last = max(0, offsets.upperBound(of: p.y) - 1)
+        guard let first = offsets.first else { return nil }
+        let last = max(0, offsets.upperBound(of: p.y < first ? first : p.y) - 1)
         let start = gridRowStart(last)
         if gridSectionStart(start).header { return start }
         let pitch = g.cellWidth + g.spacing

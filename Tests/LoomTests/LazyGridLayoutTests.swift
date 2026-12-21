@@ -278,6 +278,14 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(list.gridCellRect(1), CGRect(x: 0, y: 28, width: 320, height: 20))
     }
 
+    func testGridHitAboveFirstRowPreservesTheTargetColumn() throws {
+        let (rt, _) = try runtime(source, items: [cell(0), cell(1), cell(2), cell(3, head: true)])
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.gridIndex(at: CGPoint(x: 90, y: -1)), 1)
+        XCTAssertEqual(rows.gridIndex(at: CGPoint(x: 319, y: -10)), 2)
+        XCTAssertEqual(rows.gridIndex(at: CGPoint(x: 319, y: 0)), 2)
+    }
+
     func testGridHitTestingKeepsCollapsedColumnsInTheirRow() throws {
         let (rt, engine) = try runtime(source.replacingOccurrences(of: "spacing: 8", with: "spacing: 0"), items: (0..<6).map { cell($0) })
         let list = try forEach(rt)
