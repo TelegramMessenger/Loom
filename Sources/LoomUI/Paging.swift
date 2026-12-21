@@ -54,9 +54,9 @@ struct LoomPaging {
             swallowsMomentum = false
             gesture = Gesture()
         }
-        guard var current = gesture else { return (false, .none) }
+        guard let axis = gesture?.axis else { return (false, .none) }
         let isEnd = phase.contains(.ended) || phase.contains(.cancelled)
-        switch current.axis {
+        switch axis {
         case .undecided:
             if isEnd {
                 gesture = nil
@@ -64,25 +64,22 @@ struct LoomPaging {
             }
             let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
             if dx == 0 && dy == 0 {
-                if phase.contains(.began) { current.beganPassedThrough = true }
-                gesture = current
+                if phase.contains(.began) { gesture?.beganPassedThrough = true }
                 return (false, .none)
             }
             let delta = LoomPaging.fingerDelta(event)
             if abs(dx) > abs(dy), canBegin(delta) {
-                current.axis = .horizontal
-                current.samples.append((event.timestamp, delta))
-                gesture = current
+                gesture?.axis = .horizontal
+                gesture?.samples.append((event.timestamp, delta))
                 return (true, .begin(delta))
             }
-            current.axis = .vertical
-            gesture = current
+            gesture?.axis = .vertical
             return (false, .none)
         case .vertical:
             if isEnd { gesture = nil }
             return (false, .none)
         case .horizontal:
-            if isEnd {
+            if isEnd, let current = gesture {
                 gesture = nil
                 swallowsMomentum = true
                 let consumed = !current.beganPassedThrough
@@ -90,8 +87,7 @@ struct LoomPaging {
                 return (consumed, .release(velocity: LoomPaging.velocity(at: event.timestamp, samples: current.samples)))
             }
             let delta = LoomPaging.fingerDelta(event)
-            current.samples.append((event.timestamp, delta))
-            gesture = current
+            gesture?.samples.append((event.timestamp, delta))
             return (true, .track(delta))
         }
     }
