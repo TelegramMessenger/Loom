@@ -1,9 +1,11 @@
+mod fling;
 mod gpu;
 mod ime;
 mod stage;
 mod text;
 mod touch;
 
+use fling::FlingState;
 use touch::{TouchAction, TouchOutcome, TouchSample, TouchTracker};
 
 use android_activity::{
@@ -66,7 +68,7 @@ fn prepare(app: &AndroidApp) -> std::io::Result<()> {
     std::env::set_current_dir(root)
 }
 
-fn input(app: &AndroidApp, scale: f32, touch: &mut TouchTracker) {
+fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker, fling: &mut FlingState) {
     let Ok(mut events) = app.input_events_iter() else {
         return;
     };
@@ -90,6 +92,7 @@ fn input(app: &AndroidApp, scale: f32, touch: &mut TouchTracker) {
         let pointer_count = event.pointer_count();
         if pointer_count == 0 {
             touch.reset();
+            fling.stop();
             return InputStatus::Handled;
         }
         let p = event.pointer_at_index(0);
@@ -102,23 +105,35 @@ fn input(app: &AndroidApp, scale: f32, touch: &mut TouchTracker) {
             time_s: event.event_time() as f64 * 1e-9,
         };
         match touch.process(sample) {
+            TouchOutcome::Down { .. } => {
+                fling.stop();
+            }
             TouchOutcome::Scroll { origin_x, origin_y, dy, .. } => {
+                fling.stop();
+                fling.record_scroll(dy);
                 unsafe { loom_android_scroll(origin_x, origin_y, dy) }
                 loom_host_redraw();
             }
-            TouchOutcome::Release { final_dy, .. } if final_dy != 0.0 => {
-                unsafe { loom_android_scroll(sample.x, sample.y, final_dy) }
-                loom_host_redraw();
+            TouchOutcome::Release { origin_x, origin_y, final_dy, velocity_y, .. } => {
+                if final_dy != 0.0 {
+                    fling.record_scroll(final_dy);
+                    unsafe { loom_android_scroll(origin_x, origin_y, final_dy) }
+                    loom_host_redraw();
+                }
+                if fling.start(origin_x, origin_y, velocity_y, start.elapsed().as_secs_f64()) {
+                    loom_host_wake(1.0 / 60.0);
+                }
             }
             TouchOutcome::Tap { x, y } => {
+                fling.stop();
                 log::info!("tap {x:.1} {y:.1}");
                 unsafe { loom_android_tap(x, y) }
                 loom_host_redraw();
             }
-            TouchOutcome::Down { .. }
-            | TouchOutcome::Release { .. }
-            | TouchOutcome::Cancelled
-            | TouchOutcome::Ignored => {}
+            TouchOutcome::Cancelled => {
+                fling.stop();
+            }
+            TouchOutcome::Ignored => {}
         }
         InputStatus::Handled
     }) {}
@@ -187,6 +202,7 @@ fn android_main(app: AndroidApp) {
     log::info!("screen loaded {:?}", start.elapsed());
     let mut gpu = None;
     let mut touch = TouchTracker::default();
+    let mut fling = FlingState::default();
     let mut running = true;
     let mut first = true;
     let mut active = false;
@@ -218,6 +234,7 @@ fn android_main(app: AndroidApp) {
                 MainEvent::TerminateWindow { .. } => {
                     gpu = None;
                     touch.reset();
+                    fling.on_surface_changed();
                 }
                 MainEvent::WindowResized { .. }
                 | MainEvent::RedrawNeeded { .. }
@@ -230,9 +247,10 @@ fn android_main(app: AndroidApp) {
                 MainEvent::Pause => {
                     active = false;
                     touch.reset();
+                    fling.stop();
                 }
                 MainEvent::Destroy => running = false,
-                MainEvent::InputAvailable => input(&app, scale, &mut touch),
+                MainEvent::InputAvailable => input(&app, scale, start, &mut touch, &mut fling),
                 _ => {}
             }
         });
@@ -249,6 +267,16 @@ fn android_main(app: AndroidApp) {
             continue;
         }
         let begin = Instant::now();
+        let wake_gen = fling.generation();
+        if let Some((ox, oy)) = fling.origin() {
+            let step = fling.advance(start.elapsed().as_secs_f64(), wake_gen);
+            if step.delta_y != 0.0 {
+                unsafe { loom_android_scroll(ox, oy, step.delta_y) }
+            }
+            if let Some(next_s) = step.next_wake_s {
+                loom_host_wake(next_s);
+            }
+        }
         stage::stage(|s| s.begin(size, scale));
         unsafe {
             loom_android_frame(

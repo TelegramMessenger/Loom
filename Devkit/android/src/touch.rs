@@ -28,7 +28,7 @@ pub enum TouchOutcome {
     Down { x: f32, y: f32 },
     Scroll { origin_x: f32, origin_y: f32, dy: f32, velocity_y: f32 },
     Tap { x: f32, y: f32 },
-    Release { final_dy: f32, velocity_y: f32, dragged: bool },
+    Release { origin_x: f32, origin_y: f32, final_dy: f32, velocity_y: f32, dragged: bool },
     Cancelled,
 }
 
@@ -154,6 +154,7 @@ impl TouchTracker {
         Self { slop, active: None }
     }
 
+    #[cfg(test)]
     pub fn is_active(&self) -> bool {
         self.active.is_some()
     }
@@ -218,7 +219,13 @@ impl TouchTracker {
                     let final_dy = sample.y - touch.last_y;
                     touch.last_y = sample.y;
                     let velocity_y = touch.velocity_y(sample.time_s);
-                    TouchOutcome::Release { final_dy, velocity_y, dragged: true }
+                    TouchOutcome::Release {
+                        origin_x: touch.start_x,
+                        origin_y: touch.start_y,
+                        final_dy,
+                        velocity_y,
+                        dragged: true,
+                    }
                 } else {
                     TouchOutcome::Tap { x: sample.x, y: sample.y }
                 }
@@ -305,7 +312,20 @@ mod tests {
             TouchOutcome::Scroll { dy, .. } if (dy - 40.0).abs() < 1e-4
         ));
         let end = tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 1, pointer_count: 1, x: 10.0, y: 100.0, time_s: 0.050 });
-        assert!(matches!(end, TouchOutcome::Release { dragged: true, .. }));
+        assert!(matches!(end, TouchOutcome::Release { origin_x, origin_y, dragged: true, .. } if origin_x == 10.0 && origin_y == 100.0));
+    }
+
+    #[test]
+    fn release_preserves_gesture_origin_when_lifted_elsewhere() {
+        let mut tracker = TouchTracker::default();
+        tracker.process(TouchSample { action: TouchAction::Down, pointer_id: 3, pointer_count: 1, x: 40.0, y: 200.0, time_s: 0.0 });
+        let _ = tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 3, pointer_count: 1, x: 90.0, y: 160.0, time_s: 0.016 });
+        let out = tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 3, pointer_count: 1, x: 180.0, y: 120.0, time_s: 0.032 });
+        assert!(matches!(
+            out,
+            TouchOutcome::Release { origin_x, origin_y, final_dy, dragged: true, .. }
+                if origin_x == 40.0 && origin_y == 200.0 && (final_dy - (-40.0)).abs() < 1e-4
+        ));
     }
 
     #[test]
@@ -357,7 +377,16 @@ mod tests {
         tracker.process(TouchSample { action: TouchAction::Down, pointer_id: 1, pointer_count: 1, x: 0.0, y: 200.0, time_s: 0.0 });
         tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 1, pointer_count: 1, x: 0.0, y: 100.0, time_s: 0.02 });
         let out = tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 1, pointer_count: 1, x: 0.0, y: 100.0, time_s: 0.25 });
-        assert_eq!(out, TouchOutcome::Release { final_dy: 0.0, velocity_y: 0.0, dragged: true });
+        assert_eq!(
+            out,
+            TouchOutcome::Release {
+                origin_x: 0.0,
+                origin_y: 200.0,
+                final_dy: 0.0,
+                velocity_y: 0.0,
+                dragged: true,
+            }
+        );
     }
 
     #[test]
@@ -380,6 +409,15 @@ mod tests {
         tracker.process(TouchSample { action: TouchAction::Down, pointer_id: 1, pointer_count: 1, x: 0.0, y: 0.0, time_s: 0.0 });
         let _ = tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 1, pointer_count: 1, x: 0.0, y: 5000.0, time_s: 0.001 });
         let out = tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 1, pointer_count: 1, x: 0.0, y: 5000.0, time_s: 0.002 });
-        assert_eq!(out, TouchOutcome::Release { final_dy: 0.0, velocity_y: MAX_VELOCITY, dragged: true });
+        assert_eq!(
+            out,
+            TouchOutcome::Release {
+                origin_x: 0.0,
+                origin_y: 0.0,
+                final_dy: 0.0,
+                velocity_y: MAX_VELOCITY,
+                dragged: true,
+            }
+        );
     }
 }
