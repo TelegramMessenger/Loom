@@ -1845,11 +1845,12 @@ public final class LayoutEngine {
                 x = 0
                 lineH = 0
             }
-            let s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
+            var s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
             if x > 0 && x + s.width > limit {
                 y += lineH + spacing
                 x = 0
                 lineH = 0
+                if rest != nil { s = size(c, CGSize(width: inner.width, height: .infinity)) }
             }
             if place { self.place(c, CGRect(x: origin.x + x, y: origin.y + y, width: s.width, height: s.height)) }
             x += s.width + spacing

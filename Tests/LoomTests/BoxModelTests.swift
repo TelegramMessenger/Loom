@@ -30,6 +30,16 @@ final class BoxModelTests: XCTestCase {
         return found!
     }
 
+    func testWrapRemeasuresFillChildWhenMarginsForceANewRow() throws {
+        let root = try layout("""
+        Wrap(spacing: 4) {
+            Rect().frame(width: 120, height: 20)
+            Rect().frame(height: 30).frame(minWidth: 70).fillWidth().margin(h: 8).id("field")
+        }.frame(width: 200)
+        """, CGSize(width: 200, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "field").frame, CGRect(x: 8, y: 24, width: 184, height: 30))
+    }
+
     func testWrapFillChildTakesTheRestOfItsRow() throws {
         let root = try layout("""
         Wrap(spacing: 4) {
