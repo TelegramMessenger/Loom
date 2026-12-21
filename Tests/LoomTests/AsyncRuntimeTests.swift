@@ -253,6 +253,34 @@ final class AsyncRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "snapshot"), .string("10->42+3"))
     }
 
+    func testResumedActionRecordsHandledAndForwardedEvents() throws {
+        try XCTSkipUnless(LoomDiagnostics.isAvailable)
+        let libs = makeLibraries(onFetch: { _, call in call.reply(.int(7)) })
+        let doc = try LoomCompiler.compile("""
+        import api
+        state count = 0
+        on received(amount) { count = amount }
+        on load() {
+            let amount = await api.fetch(1)
+            emit("received", amount)
+            emit("forwarded", amount)
+        }
+        Text("ok")
+        """, libraries: libs, trust: .app)
+        let diagnostics = LoomDiagnostics()
+        let rt = diagnostics.withRecording { LoomRuntime(document: doc, libraries: libs, trust: .app) }
+        var entries: [LoomDiagnostics.Entry] = []
+        diagnostics.onEntry = { entry in
+            if entry.name == "received" || entry.name == "forwarded" { entries.append(entry) }
+        }
+        XCTAssertTrue(rt.handle("load"))
+        spin(1) { rt.pendingAwaitCount == 0 }
+        XCTAssertEqual(rt.value(of: "count"), .int(7))
+        XCTAssertEqual(entries.map(\.kind), ["handled", "event"])
+        XCTAssertEqual(entries.map(\.name), ["received", "forwarded"])
+        for entry in entries { XCTAssertEqual(entry.arguments, [.int(7)]) }
+    }
+
     func testOrderingOfMultipleAwaitsPreservedOnMainThread() throws {
         var calls: [Int: LoomCall] = [:]
         let libs = makeLibraries(onFetch: { args, call in

@@ -3784,6 +3784,9 @@ public final class LoomRuntime {
             case let .emit(name, args):
                 let values = args.map { eval($0, locals) }
                 if handlerDepth < 8, let h = document.handlers.first(where: { $0.name == name }) {
+                    #if DEBUG || LOOM_DIAGNOSTICS
+                    observeEvent(name, values, handled: true)
+                    #endif
                     handlerDepth += 1
                     let handlerArgs = Array(values.prefix(h.parameters)) + Array(repeating: Value.null, count: max(0, h.parameters - values.count))
                     let handlerAction = document.actions[Int(h.action)]
@@ -3797,6 +3800,9 @@ public final class LoomRuntime {
                     }
                     handlerDepth -= 1
                 } else {
+                    #if DEBUG || LOOM_DIAGNOSTICS
+                    observeEvent(name, values, handled: false)
+                    #endif
                     delegate?.loomRuntime(self, emitted: name, args: values)
                 }
             case let .setField(s, i, f, e):
