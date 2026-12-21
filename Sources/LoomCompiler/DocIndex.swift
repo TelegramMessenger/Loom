@@ -192,12 +192,16 @@ public enum LoomDocText {
         return search(0, 0, remaining: limit)
     }
 
-    static func markdownLines(_ text: String) -> [String] {
-        var lines = text.components(separatedBy: "\n")
-        for index in lines.indices.dropLast() where lines[index].utf8.last == UInt8(ascii: "\r") {
-            lines[index].removeLast()
+    static func markdownLines(_ text: String) -> UnfoldSequence<String, String.Index?> {
+        let bytes = text.utf8
+        return sequence(state: bytes.startIndex) { start in
+            guard let first = start else { return nil }
+            let end = bytes[first...].firstIndex(of: UInt8(ascii: "\n"))
+            start = end.map { bytes.index(after: $0) }
+            let line = bytes[first..<(end ?? bytes.endIndex)]
+            let crlf = end != nil && line.last == UInt8(ascii: "\r")
+            return String(decoding: crlf ? line.dropLast() : line, as: UTF8.self)
         }
-        return lines
     }
 
     public static func excerpt(_ text: String, matching terms: Set<String>, width: Int = 180) -> String {

@@ -212,6 +212,8 @@ final class EmbeddedDocPagesTests: XCTestCase {
     }
 
     func testMarkdownIndexKeepsParagraphLinksAndHeadingsAcrossLineEndings() {
+        XCTAssertEqual(Array(LoomDocText.markdownLines("")), [""])
+        XCTAssertEqual(Array(LoomDocText.markdownLines("\r\nA\r\r\n\nB\rC\n")), ["", "A\r", "", "B\rC", ""])
         let lines = ["# Guide", "## Toggle", "", "Choose the default value.", "", "A second paragraph.", "",
                      "### Detail", "", "```loom", "## Not a heading", "```", ""]
         let lf = lines.joined(separator: "\n")
