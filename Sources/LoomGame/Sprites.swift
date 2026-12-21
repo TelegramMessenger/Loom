@@ -138,13 +138,16 @@ public struct LoomSpriteAnimator: Equatable {
         let elapsed = dt * Double(max(0, speed))
         guard elapsed.isFinite, (time + elapsed).isFinite else { return false }
         time += elapsed
+        var clipTime = time
+        var advanced = 0
         while budget > 0 {
             budget -= 1
             let c = sheet.clips[clip]
             guard c.fps.isFinite, c.fps > 0, !c.frames.isEmpty else { break }
-            let duration = 1 / Double(c.fps)
-            guard time >= duration else { break }
-            time -= duration
+            let boundary = Double(advanced + 1) / Double(c.fps)
+            guard clipTime >= boundary else { break }
+            advanced += 1
+            time = clipTime - boundary
             if index + 1 < c.frames.count {
                 index += 1
             } else if c.loop {
@@ -154,6 +157,8 @@ public struct LoomSpriteAnimator: Equatable {
                 if let n = c.next, let next = sheet.clipIndex(n), next != clip {
                     clip = next
                     index = 0
+                    clipTime = time
+                    advanced = 0
                 } else {
                     finished = true
                     time = 0

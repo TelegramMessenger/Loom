@@ -222,6 +222,34 @@ final class CoreTests: XCTestCase {
         ])
     }
 
+    func testSpriteAdvanceAcrossMultipleLoopsAtExactBoundary() {
+        let s = sheet()
+        var run = LoomSpriteAnimator(clip: 1)
+        var events: [String] = []
+        run.advance(1.4, sheet: s, event: { _, name in events.append(name) }, ended: { _ in })
+        XCTAssertEqual(run.frame(in: s), 6)
+        XCTAssertEqual(run.time, 0)
+        XCTAssertEqual(events, Array(repeating: "step", count: 7))
+        var land = LoomSpriteAnimator(clip: 2)
+        land.advance(0.75, sheet: s, event: { _, _ in }, ended: { _ in })
+        XCTAssertEqual(land.clip, 0)
+        XCTAssertEqual(land.index, 1)
+        XCTAssertEqual(land.time, 0.05, accuracy: 1e-12)
+    }
+
+    func testSpriteAdvanceMatchesSeekAtFrameBoundary() {
+        let s = sheet()
+        var reference = LoomSpriteAnimator(clip: 1)
+        reference.seek(0.3, sheet: s)
+        var run = LoomSpriteAnimator(clip: 1)
+        var events: [String] = []
+        run.advance(0.3, sheet: s, event: { _, name in events.append(name) }, ended: { _ in })
+        XCTAssertEqual(run.frame(in: s), reference.frame(in: s))
+        XCTAssertEqual(events, ["step", "step"])
+        run.advance(0.09999, sheet: s, event: { _, _ in }, ended: { _ in })
+        XCTAssertEqual(run.frame(in: s), 7)
+    }
+
     func testSpriteSeekKeepsTheCurrentFrameForItsFullDuration() {
         let s = sheet()
         var run = LoomSpriteAnimator(clip: 1)
