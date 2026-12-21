@@ -1071,6 +1071,7 @@ struct Parser {
             } else {
                 let first = try expr()
                 if isSymbol(":") {
+                    guard items.isEmpty else { throw error("record fields cannot mix with list items") }
                     next()
                     let key: String
                     switch first {
@@ -1081,6 +1082,7 @@ struct Parser {
                     fields.append((key, try expr()))
                 } else {
                     guard spreadParts.isEmpty else { throw error("record spread entries need key: value") }
+                    guard fields.isEmpty else { throw error("record fields cannot mix with list items") }
                     items.append(first)
                 }
             }
@@ -1091,7 +1093,7 @@ struct Parser {
             if !fields.isEmpty { spreadParts.append(.record(fields)) }
             return .call("mergeRecord", spreadParts, l)
         }
-        if !fields.isEmpty && items.isEmpty { return .record(fields) }
+        if !fields.isEmpty { return .record(fields) }
         return .list(items)
     }
 

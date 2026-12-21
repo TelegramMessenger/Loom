@@ -99,6 +99,21 @@ final class ExpressionLanguageTests: XCTestCase {
         }
     }
 
+    func testMixedRecordAndListLiteralsRejectDroppedFields() throws {
+        for source in ["[1, name: 2]", #"["name": 2, 1]"#, "[name: 2, 1, ...other]"] {
+            var lexer = Lexer(source)
+            var parser = Parser(try lexer.tokens())
+            XCTAssertThrowsError(try parser.expr(), source) { error in
+                XCTAssertEqual((error as? CompileError)?.message, "record fields cannot mix with list items", source)
+            }
+        }
+        var lexer = Lexer("[[name: 2], [name: 3]]")
+        var parser = Parser(try lexer.tokens())
+        guard case let .list(items) = try parser.expr() else { return XCTFail() }
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(parser.tok.kind, .eof)
+    }
+
     func testInlineRecordAndListParametersRespectShadowingAndCallerLocals() throws {
         let source = #"""
         state value = 3
