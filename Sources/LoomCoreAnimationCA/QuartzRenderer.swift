@@ -3,12 +3,21 @@ import LoomCoreAnimation
 import QuartzCore
 
 public final class LoomQuartzRenderer {
-    private let targets = NSMapTable<LoomAnimationLayer, CALayer>(
-        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory
+    private final class Binding {
+        weak var target: CALayer?
+
+        init(_ target: CALayer) {
+            self.target = target
+        }
+    }
+
+    private let targets = NSMapTable<LoomAnimationLayer, Binding>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
     )
     private let owners = NSMapTable<CALayer, LoomAnimationLayer>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory
     )
+    private var bindingRevision = 0
 
     public init() {}
 
@@ -19,13 +28,13 @@ public final class LoomQuartzRenderer {
         if let previous {
             targets.removeObject(forKey: previous)
         }
-        targets.setObject(target, forKey: layer)
+        targets.setObject(Binding(target), forKey: layer)
         owners.setObject(layer, forKey: target)
         layer.synchronizeRenderer {
             withoutActions {
                 let state = layer.presentation
                 target.position = CGPoint(x: state.positionX, y: state.positionY)
-                guard layer.isAttached, targets.object(forKey: layer) === target else { return }
+                guard layer.isAttached, targets.object(forKey: layer)?.target === target else { return }
                 target.opacity = Float(state.opacity)
             }
         }
@@ -33,7 +42,8 @@ public final class LoomQuartzRenderer {
     }
 
     public func unbind(_ layer: LoomAnimationLayer) {
-        if let target = targets.object(forKey: layer) {
+        bindingRevision &+= 1
+        if let target = targets.object(forKey: layer)?.target {
             owners.removeObject(forKey: target)
         }
         targets.removeObject(forKey: layer)
@@ -42,9 +52,17 @@ public final class LoomQuartzRenderer {
     public func render(_ updates: [LoomAnimationUpdate]) {
         guard !updates.isEmpty else { return }
         withoutActions {
+            var lastLayer: LoomAnimationLayer?
+            var lastBinding: Binding?
+            var lastBindingRevision = bindingRevision
             for update in updates {
-                guard update.layer.isAttached, update.layer.presentation[update.property] == update.value,
-                      let target = targets.object(forKey: update.layer) else { continue }
+                guard update.layer.isAttached, update.layer.presentation[update.property] == update.value else { continue }
+                if lastLayer !== update.layer || lastBindingRevision != bindingRevision {
+                    lastLayer = update.layer
+                    lastBindingRevision = bindingRevision
+                    lastBinding = targets.object(forKey: update.layer)
+                }
+                guard let target = lastBinding?.target else { continue }
                 switch update.property {
                 case .positionX: target.position.x = CGFloat(update.value)
                 case .positionY: target.position.y = CGFloat(update.value)

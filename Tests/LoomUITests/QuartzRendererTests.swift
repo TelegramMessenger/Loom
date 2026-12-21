@@ -6,6 +6,13 @@ import XCTest
 final class QuartzRendererTests: XCTestCase {
     private let linear = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
 
+    private final class ObservingLayer: CALayer {
+        var moved: (() -> Void)?
+        override var position: CGPoint {
+            didSet { moved?() }
+        }
+    }
+
     func testBindingAndSamplingWritePresentationWithoutImplicitAnimations() {
         let renderer = LoomQuartzRenderer()
         let timeline = LoomAnimationTimeline(render: renderer.render)
@@ -95,12 +102,6 @@ final class QuartzRendererTests: XCTestCase {
     }
 
     func testSynchronousPositionObserverCanReplacePendingOpacity() {
-        final class ObservingLayer: CALayer {
-            var moved: (() -> Void)?
-            override var position: CGPoint {
-                didSet { moved?() }
-            }
-        }
         let renderer = LoomQuartzRenderer()
         let timeline = LoomAnimationTimeline(render: renderer.render)
         let layer = timeline.makeLayer()
@@ -115,6 +116,70 @@ final class QuartzRendererTests: XCTestCase {
         }
         XCTAssertEqual(layer.presentation.opacity, 0.75)
         XCTAssertEqual(target.opacity, 0.75)
+    }
+
+    func testPositionObserverCanUnbindOrRecycleTargetBeforeOpacityWrite() {
+        for recycle in [false, true] {
+            let renderer = LoomQuartzRenderer()
+            let timeline = LoomAnimationTimeline(render: renderer.render)
+            let layer = timeline.makeLayer()
+            let replacement = timeline.makeLayer(.init(positionX: 5, opacity: 0.75))
+            let target = ObservingLayer()
+            renderer.bind(layer, to: target)
+            target.moved = {
+                target.moved = nil
+                if recycle {
+                    renderer.bind(replacement, to: target)
+                } else {
+                    renderer.unbind(layer)
+                }
+            }
+            timeline.commit(at: 1) {
+                $0.set(layer, .positionX, to: 10)
+                $0.set(layer, .opacity, to: 0.25)
+            }
+            XCTAssertEqual(layer.presentation.opacity, 0.25)
+            XCTAssertEqual(target.position.x, recycle ? 5 : 10)
+            XCTAssertEqual(target.opacity, recycle ? 0.75 : 1)
+        }
+    }
+
+    func testReleasingTargetDuringPositionWriteCanRebindNextLayer() {
+        final class ReleasingLayer: CALayer {
+            var moved: (() -> Void)?
+            var faded: (() -> Void)?
+            var released: (() -> Void)?
+            override var position: CGPoint {
+                get { .zero }
+                set { moved?() }
+            }
+            override var opacity: Float {
+                get { 1 }
+                set { faded?() }
+            }
+            deinit { released?() }
+        }
+        let renderer = LoomQuartzRenderer()
+        let timeline = LoomAnimationTimeline(render: renderer.render)
+        let first = timeline.makeLayer()
+        let second = timeline.makeLayer()
+        let replacement = timeline.makeLayer(.init(opacity: 0.75))
+        var target: ReleasingLayer? = ReleasingLayer()
+        let other = CALayer()
+        autoreleasepool {
+            if let target { renderer.bind(first, to: target) }
+            renderer.bind(second, to: other)
+        }
+        target?.moved = { target = nil }
+        target?.faded = { XCTFail("Released target received a pending opacity write") }
+        target?.released = { renderer.bind(replacement, to: other) }
+        timeline.commit(at: 1) {
+            $0.set(first, .positionX, to: 10)
+            $0.set(first, .opacity, to: 0.25)
+            $0.set(second, .opacity, to: 0.5)
+        }
+        XCTAssertNil(target)
+        XCTAssertEqual(other.opacity, 0.75)
     }
 
     func testPositionWillSetPreservesNestedWriteToOtherAxis() {
