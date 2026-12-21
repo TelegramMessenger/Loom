@@ -276,6 +276,26 @@ final class SVGTests: XCTestCase {
         let points = "<svg><polyline stroke=\"red\" points=\"" + String(repeating: "1 2 ", count: 50_000) + "\"/></svg>"
         let (pc, _) = try vector(points, limits: .untrusted)
         XCTAssertLessThanOrEqual(pc.pointCount, VectorLimits.untrusted.maxPoints)
+        var emptyBomb = "<svg><defs><g id=\"e0\"/>"
+        for i in 1...3 { emptyBomb += "<g id=\"e\(i)\">" + String(repeating: "<use href=\"#e\(i - 1)\"/>", count: 50) + "</g>" }
+        emptyBomb += "</defs><use href=\"#e3\"/></svg>"
+        XCTAssertThrowsError(try vector(emptyBomb, limits: .untrusted))
+        var invisibleBomb = "<svg><defs><rect id=\"z0\" width=\"0\" height=\"0\"/>"
+        for i in 1...3 { invisibleBomb += "<g id=\"z\(i)\">" + String(repeating: "<use href=\"#z\(i - 1)\"/>", count: 50) + "</g>" }
+        invisibleBomb += "</defs><use href=\"#z3\"/></svg>"
+        XCTAssertThrowsError(try vector(invisibleBomb, limits: .untrusted))
+        let clipCycle = "<svg width=\"10\" height=\"10\"><defs><clipPath id=\"c\"><g id=\"a\"><use href=\"#a\"/><rect width=\"1\" height=\"1\"/></g></clipPath></defs><rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/></svg>"
+        let (cc, cw) = try vector(clipCycle, limits: .skinIcon)
+        XCTAssertEqual(cc.clips.count, 1)
+        XCTAssertTrue(cw.contains { $0.contains("cycle") })
+        let clipSelfBomb = "<svg width=\"10\" height=\"10\"><defs><clipPath id=\"c\"><g id=\"a\">" + String(repeating: "<use href=\"#a\"/>", count: 100) + "</g></clipPath></defs><rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/></svg>"
+        XCTAssertThrowsError(try vector(clipSelfBomb, limits: .skinIcon))
+        let clipDeep = "<svg width=\"10\" height=\"10\"><defs><rect id=\"r0\" width=\"1\" height=\"1\"/><g id=\"r1\"><use href=\"#r0\"/></g><g id=\"r2\"><use href=\"#r1\"/></g><clipPath id=\"c\"><use href=\"#r2\"/></clipPath></defs><rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/></svg>"
+        XCTAssertThrowsError(try vector(clipDeep, limits: .skinIcon))
+        var clipDag = "<svg width=\"10\" height=\"10\"><defs><g id=\"g0\"><rect width=\"0\" height=\"0\"/></g>"
+        for i in 1...3 { clipDag += "<g id=\"g\(i)\">" + String(repeating: "<use href=\"#g\(i - 1)\"/>", count: 30) + "</g>" }
+        clipDag += "<clipPath id=\"c\"><use href=\"#g3\"/></clipPath></defs><rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/></svg>"
+        XCTAssertThrowsError(try vector(clipDag, limits: .untrusted))
     }
 
     func testSvgLayoutUsesTheIntrinsicSizeAndAspect() throws {

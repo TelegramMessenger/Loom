@@ -337,10 +337,15 @@ struct SVGBuilder {
     var useDepth = 0
     var viewport = CGSize(width: 300, height: 150)
     var budget: Int
+    let visitLimit: Int
+    var visitBudget: Int
 
     init(limits: VectorLimits) {
         self.limits = limits
         self.budget = limits.maxNodes
+        let capped = min(max(limits.maxNodes, 0), Int.max / 4 - 16)
+        self.visitLimit = capped * 4 + 64
+        self.visitBudget = self.visitLimit
     }
 
     mutating func warn(_ m: String) {
@@ -718,6 +723,11 @@ struct SVGBuilder {
         guard budget >= 0 else { throw SVGError(message: "more than \(limits.maxNodes) drawn elements") }
     }
 
+    mutating func spendVisit() throws {
+        visitBudget -= 1
+        guard visitBudget >= 0 else { throw SVGError(message: "more than \(visitLimit) expanded elements") }
+    }
+
     static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "symbol", "stop"]
     static let unsupported: [String: String] = [
         "script": "scripts are never run and are ignored",
@@ -741,6 +751,7 @@ struct SVGBuilder {
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
+        try spendVisit()
         let p = props(e)
         scanUnsafe(e.attrs)
         if p["display"]?.trimmingCharacters(in: .whitespaces) == "none" { return }
@@ -997,6 +1008,7 @@ struct SVGBuilder {
     mutating func clipShapes(_ list: [XMLElement], style: SVGStyle, pending: CGAffineTransform, depth: Int) throws {
         guard depth < 8 else { return }
         for e in list {
+            try spendVisit()
             let p = props(e)
             if p["display"]?.trimmingCharacters(in: .whitespaces) == "none" { continue }
             let s = inherit(style, p)
@@ -1019,6 +1031,12 @@ struct SVGBuilder {
                 c.clipNodes.append(n)
             case "use":
                 guard let href = e.attrs["href"] ?? e.attrs["xlink:href"], href.hasPrefix("#"), let target = ids[String(href.dropFirst())] else { continue }
+                let id = ObjectIdentifier(target)
+                guard !expanding.contains(id) else { warn("a <use> cycle is ignored"); continue }
+                guard useDepth < limits.maxUseDepth else { throw SVGError(message: "<use> nested deeper than \(limits.maxUseDepth)") }
+                expanding.insert(id)
+                useDepth += 1
+                defer { expanding.remove(id); useDepth -= 1 }
                 let x = p["x"].flatMap { length($0, axis: 0) } ?? 0, y = p["y"].flatMap { length($0, axis: 1) } ?? 0
                 try clipShapes([target], style: s, pending: CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)).concatenating(t), depth: depth + 1)
             case "g":
