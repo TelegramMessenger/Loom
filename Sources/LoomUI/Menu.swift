@@ -845,6 +845,7 @@ public final class LoomMenuPresenter {
     private var interacted = false
     private var query = ""
     private var queryTimer: Timer?
+    private var entriesRevision = 0
     private var hoverCloseTimer: Timer?
     private var restoreMouseMoved: Bool?
     public private(set) var isClosed = false
@@ -1148,6 +1149,8 @@ public final class LoomMenuPresenter {
             }
             let gainedSelected = gained(level.selected)
             let gainedHovered = gained(level.hovered)
+            entriesRevision &+= 1
+            for affected in levels.dropFirst(index) where affected.hoverTimer != nil { arm(affected, nil) }
             level.entries = entries
             if let selected = level.selected, selected >= entries.count || !entries[selected].selectable { select(level, nil) }
             if let hovered = level.hovered, hovered >= entries.count { hover(level, nil) }
@@ -1434,9 +1437,10 @@ public final class LoomMenuPresenter {
 
     public func invokeKeyEquivalent(_ key: String) {
         guard let level = active, let row = LoomMenuNavigation.keyEquivalent(level.entries, key: key) else { return }
+        let revision = entriesRevision
         select(level, row)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self, weak level] in
-            guard let self, let level else { return }
+            guard let self, let level, self.active === level, self.entriesRevision == revision else { return }
             self.activate(level, row: row, byMouse: false)
         }
     }
