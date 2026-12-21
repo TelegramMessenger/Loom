@@ -295,6 +295,26 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testDiffRejectsInvalidTolerancesAndKeepsFractionalPoints() throws {
+        let folder = try workspace()
+        try write("before.json", #"[{"frame":[0,0,10,10]}]"#, to: folder)
+        try write("after.json", #"[{"frame":[0.5,0,10,10]}]"#, to: folder)
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        let args = ["diff", "before.json", "after.json"]
+        XCTAssertEqual((cli.run(args).payload["changes"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual((cli.run(args + ["--points", "0.5"]).payload["changes"] as? [[String: Any]])?.count, 0)
+        for value in ["nan", "inf", "-1", "abc"] {
+            let result = cli.run(args + ["--points", value])
+            XCTAssertFalse(result.ok)
+            XCTAssertTrue(result.message.contains("--points"))
+        }
+        for value in ["-1", "0.5"] {
+            let result = cli.run(args + ["--color", value])
+            XCTAssertFalse(result.ok)
+            XCTAssertTrue(result.message.contains("--color"))
+        }
+    }
+
     func testNewWritesIntoTheFolderOfItsPath() throws {
         let folder = try workspace()
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("screens"), withIntermediateDirectories: true)

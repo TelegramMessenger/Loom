@@ -237,7 +237,11 @@ public struct LoomDeveloperCommand {
                 }
                 return rows
             }
-            let changes = try LoomElementDiff.compare(read(positionals[0]), read(positionals[1]), points: values["--points"].flatMap(Double.init) ?? 0, color: values["--color"].flatMap(Int.init) ?? 0)
+            guard let points = Double(values["--points"] ?? "0"), points.isFinite, points >= 0 else {
+                throw LoomToolError("--points takes a finite nonnegative number")
+            }
+            guard let color = Int(values["--color"] ?? "0"), color >= 0 else { throw LoomToolError("--color takes a nonnegative integer") }
+            let changes = try LoomElementDiff.compare(read(positionals[0]), read(positionals[1]), points: points, color: color)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: changes, options: [.sortedKeys]), as: UTF8.self), ["changes": changes])
         case "tree":
             try require(1...1)
