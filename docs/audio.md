@@ -52,7 +52,7 @@ on key(code, down) { if code == "space" && down { audio.play("builtin:jump", 0.8
 | Music | no | yes | yes |
 | Sources | builtins | builtins, package sounds | builtins, package sounds, registered, loader |
 
-Decoded payload limits (`LoomAudioLimits`): `standard` 32 MiB file, 600 s, 240 MiB PCM; `plugin` 2 MiB file, 60 s, 24 MiB PCM; `untrusted` 512 KiB, 8 s, 4 MiB. Names are 1–200 bytes without `/`, `\` or a leading dot; names that failed to load are remembered so a missing sound costs one lookup.
+Decoded payload limits (`LoomAudioLimits`): `standard` 32 MiB file, 600 s, 240 MiB PCM; `plugin` 2 MiB file, 60 s, 24 MiB PCM; `untrusted` 512 KiB, 8 s, 4 MiB. Names are 1–200 bytes without `/`, `\` or a leading dot. Each `LoomAudioPlugin` remembers up to 64 failed sound names. Further misses can trigger repeated lookups.
 
 ## Payload format
 
@@ -79,6 +79,6 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 - A one-shot `.sound` plays when the view appears and whenever `trigger` changes; it does not replay on re-render. A looping `.sound` plays while `playing` is true.
 - Trust limits clamp silently: untrusted documents get 4 voices, volume at most 0.5, 8 emitters, built-in sounds only and no music; voices past the limit steal the oldest voice of the same sound, then the oldest overall. `.audio(voices:)` can only lower the limit.
 - Package sounds need the `audio` permission; without it a plugin's audio calls and modifiers fail validation.
-- Sound names are 1–200 bytes without `/`, `\` or a leading dot. A name that failed to load is remembered and stays silent; `audio.duration(name)` returns `nil` until a clip has loaded, and a one-shot that arrives more than 350 ms late is dropped.
+- Sound names are 1–200 bytes without `/`, `\` or a leading dot. `audio.duration(name)` returns `nil` if the clip is unavailable. It can retry a missing package payload on the next query. A one-shot that arrives more than 350 ms late is dropped.
 - Sound pauses with the view: hidden or off-screen views, a paused `Physics` or `Scene3D`, `.audio(paused: true)` and `audio.pause()` all pause it and resume where it was.
 - 2D spatial sound pans by horizontal offset from the listener and fades out at `range` (default the view's larger side); in `Scene3D` the listener defaults to the camera.
