@@ -37,7 +37,7 @@ To pick a column count by width, put `.geometry($size)` on the `ScrollView` and 
 
 ## Geometry
 
-- The column width is `(width - spacing * (n - 1)) / n`. A cell with no fixed width is as wide as its column. A cell with `frame(width:)` keeps its width and sits at the column's leading edge. To place fixed-width tiles exactly, make the grid `n * tile + (n - 1) * spacing` wide: 3 tiles of 109 pt with spacing 10 need 347 pt, which gives x = 0, 119 and 238.
+- The column width is `max(0, (width - spacing * (n - 1)) / n)`. A cell with no fixed width is as wide as its column. A cell with `frame(width:)` keeps its width and sits at the column's leading edge. To place fixed-width tiles exactly, make the grid `n * tile + (n - 1) * spacing` wide: 3 tiles of 109 pt with spacing 10 need 347 pt, which gives x = 0, 119 and 238.
 - A grid row is as tall as its tallest cell. Each cell sits at the top of its row with its own height.
 - A section header is a row whose top element has `.section(cond)` or `.sticky(cond)`. It ends the current grid row, spans the full width, and the next cell starts again in column 0. Sticky headers pin as in `List`.
 
