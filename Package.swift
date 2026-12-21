@@ -46,7 +46,7 @@ let package = Package(
         .target(name: "LoomAtomic"),
         .target(name: "LoomGame", dependencies: ["LoomSIMD"]),
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
-        .target(name: "LoomCore", dependencies: ["LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"]),
+        .target(name: "LoomCore", dependencies: ["LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"]),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport"], resources: [.copy("Docs")]),
         .executableTarget(name: "loom-plans", dependencies: ["LoomCompiler", "LoomCore"]),
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
