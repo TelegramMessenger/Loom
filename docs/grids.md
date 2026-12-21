@@ -101,3 +101,9 @@ Motion is per cell:
 - A cell with `frame(width:)` does not stretch to its column; size the grid as `n * tile + (n - 1) * spacing` to place fixed-width tiles exactly.
 - Cells realised by scrolling never play their insert transition, and cells that move entirely off screen do not animate.
 - `.onMove` moves a cell only within its section.
+
+### Keeping a cell in view
+
+During a width change, the layout engine steps back to the first column of the row intersecting the viewport. It preserves the top of that cell relative to the viewport even when the new column count puts it in another row. A partially visible cell keeps its negative offset. Section headers do not compete with cells for the anchor.
+
+For keyed edits the engine records the visible, realised cells in their old order before reconciliation. The first surviving cell keeps its own offset, including when it moves. If the entire visible window disappears, the replacement at the old first index inherits that offset, falling back to the last item for a truncated tail. The enclosing scroll view clamps the result. A top or bottom pin, elastic overscroll or an explicit scroll between the edit and placement takes precedence.

@@ -493,4 +493,146 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(feUniform.gridGeometry?.width, 400)
         XCTAssertEqual(feUniform.rowOffsets, [0, 0, 0, 0, 52, 52, 52, 52, 104, 104, 104, 104])
     }
+
+    private static let adaptive = """
+    state items = []
+    ScrollView {
+        LazyGrid(minCellWidth: 60, spacing: 4, cellHeight: 40) {
+            for item in items key item.id {
+                if item.head { Rect().frame(height: 24).sticky() }
+                else { Rect().frame(height: 40) }
+            }
+        }
+    }
+    """
+
+    func testReflowWithStickyHeadersAndKeyedEdits() throws {
+        let doc = try LoomCompiler.compile(Self.adaptive)
+        var items = (0..<180).map { cell($0, head: $0 % 31 == 0) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let rows = try forEach(rt)
+        let scroll = try XCTUnwrap(rows.layoutParent?.layoutParent)
+        var size = CGSize(width: 320, height: 240)
+        func layout(_ runtime: LoomRuntime, _ engine: LayoutEngine) throws -> Element {
+            _ = runtime.flush()
+            let grid = try forEach(runtime)
+            for i in items.indices where !grid.isLazyRowRealized(i) { runtime.realize(grid, row: i) }
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: size)
+            return grid
+        }
+        _ = try layout(rt, engine)
+        var random = RelayoutFuzzTests.Generator(state: 191)
+        for step in 0..<80 {
+            let at = 30 + random.next(90)
+            let top = rows.rowOffsets[at] + 7
+            scroll.scrollOffset.y = top
+            let visible = items.indices.filter {
+                rows.rowOffsets[$0] + rows.rowHeights[$0] > top && rows.rowOffsets[$0] < top + size.height
+                    && !(rows.sectionRows ?? []).contains($0)
+            }.map { (items[$0], rows.rowOffsets[$0] - top) }
+            let first = try XCTUnwrap(visible.first)
+            let index = try XCTUnwrap(items.firstIndex(of: first.0))
+            switch step % 5 {
+            case 0: break
+            case 1:
+                let new = cell(200 + step, head: step % 2 == 0)
+                items.insert(new, at: 0)
+                XCTAssertTrue(rt.applyListOps("items", [.insert(at: 0, record: new)]))
+            case 2:
+                items.remove(at: index)
+                rt.set("items", .list(items))
+            case 3:
+                let key = try XCTUnwrap(rt.rowKey(of: XCTUnwrap(rows.lazyRows?[index])))
+                items.insert(items.remove(at: index), at: 65)
+                XCTAssertTrue(rt.applyListOps("items", [.move(key: key, to: 65)]))
+            default:
+                items.swapAt(index, 90)
+                rt.set("items", .list(items))
+            }
+            size.width = CGFloat(200 + random.next(350))
+            _ = try layout(rt, engine)
+            let fresh = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+            let reference = try layout(fresh, LayoutEngine(measurer: FixedMeasurer()))
+            XCTAssertEqual(rows.rowOffsets, reference.rowOffsets, "step \(step)")
+            XCTAssertEqual(rows.sectionRows, reference.sectionRows)
+            let survivor = try XCTUnwrap(visible.first { items.contains($0.0) })
+            let i = try XCTUnwrap(items.firstIndex(of: survivor.0))
+            let target = min(max(0, reference.rowOffsets[i] - survivor.1), scroll.maxScrollOffset)
+            XCTAssertEqual(scroll.scrollOffset.y, target, accuracy: 0.5, "step \(step)")
+            XCTAssertEqual(rows.lazyRows?.compactMap { $0 }.compactMap { rt.rowKey(of: $0) },
+                           reference.lazyRows?.compactMap { $0 }.compactMap { fresh.rowKey(of: $0) })
+        }
+    }
+
+    func testLargeGridLiveReflow() throws {
+        let doc = try LoomCompiler.compile(Self.adaptive)
+        let items = (0..<50_000).map { cell($0) }
+        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let grid = try forEach(rt)
+        let scroll = try XCTUnwrap(grid.layoutParent?.layoutParent)
+        var size = CGSize(width: 320, height: 480)
+        engine.layout(rt.root, in: size)
+        engine.visibleResizeOnly = true
+        var times = [UInt64]()
+        var maxError: CGFloat = 0
+        var peak = 0
+        var realized = 0
+        var random = RelayoutFuzzTests.Generator(state: 191)
+        for _ in 0..<1_000 {
+            let columns = try XCTUnwrap(grid.gridGeometry).columns
+            let first = 25_000 / columns * columns
+            scroll.scrollOffset.y = grid.rowOffsets[first] + 9
+            let window = first..<(first + 120)
+            for row in grid.children {
+                if let i = row.locals.last?.asInt, !window.contains(i) { rt.unrealize(grid, row: i) }
+            }
+            for i in window where !grid.isLazyRowRealized(i) { rt.realize(grid, row: i); realized += 1 }
+            _ = rt.flush()
+            engine.layout(rt.root, in: size)
+            size.width = size.width < 450 ? CGFloat(460 + random.next(160)) : CGFloat(210 + random.next(210))
+            let start = DispatchTime.now().uptimeNanoseconds
+            engine.layout(rt.root, in: size)
+            times.append(DispatchTime.now().uptimeNanoseconds - start)
+            maxError = max(maxError, abs(grid.rowOffsets[first] - scroll.scrollOffset.y + 9))
+            peak = max(peak, grid.children.count)
+            let keys = grid.children.compactMap { rt.rowKey(of: $0)?.asInt }
+            XCTAssertEqual(Set(keys).count, grid.children.count)
+        }
+        print("LazyGrid p95 ns \(times.sorted()[949]), error \(maxError), peak cells \(peak), realized \(realized)")
+        XCTAssertLessThanOrEqual(maxError, 0.5)
+        XCTAssertLessThanOrEqual(peak, 120)
+    }
+
+    func testDeletedViewportClampsAndExplicitScrollWins() throws {
+        var items = (0..<120).map { cell($0) }
+        let (rt, engine) = try runtime(Self.adaptive, items: items)
+        let grid = try forEach(rt)
+        let scroll = try XCTUnwrap(grid.layoutParent?.layoutParent)
+        let size = CGSize(width: 320, height: 140)
+        engine.layout(rt.root, in: size)
+        scroll.scrollOffset.y = grid.rowOffsets[35] + 8
+        items.removeSubrange(35..<65)
+        rt.set("items", .list(items))
+        _ = rt.flush()
+        engine.layout(rt.root, in: CGSize(width: 200, height: 140))
+        XCTAssertEqual(scroll.scrollOffset.y, grid.rowOffsets[35] + 8)
+        items.insert(cell(999), at: 0)
+        rt.set("items", .list(items))
+        _ = rt.flush()
+        scroll.scrollOffset.y = 25
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(scroll.scrollOffset.y, 25)
+        scroll.scrollOffset.y = scroll.maxScrollOffset
+        rt.set("items", .list(Array(items.prefix(30))))
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)
+        rt.set("items", .list([]))
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
 }

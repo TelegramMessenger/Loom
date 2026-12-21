@@ -5316,10 +5316,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 pins[k].rows = [(anchor, fe, top + offsets[j])]
                 continue
             }
-            var i = max(0, a - 1)
+            var i = fe.gridRowStart(max(0, a - 1))
             while i < offsets.count && offsets[i] < hi && pins[k].rows.count < limit {
                 let h = heights[i]
-                if let row = rows[i], row !== pinned, h > 0.5, offsets[i] + h > lo + 0.5 {
+                if let row = rows[i], row !== pinned, h > 0.5, offsets[i] + h > lo + 0.5,
+                   !fe.isLazyGrid || !fe.gridSectionStart(i).header {
                     pins[k].rows.append((row, fe, top + offsets[i]))
                 }
                 i += 1
@@ -5357,7 +5358,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 return top + pin.fe.rowOffsets[i]
             }
             let match: (index: Int, position: CGFloat)?
-            if p.rows.count == 1 {
+            if p.rows[0].fe.isLazyGrid {
+                match = p.rows.indices.lazy.compactMap { i in position(of: p.rows[i]).map { (i, $0) } }.first
+            } else if p.rows.count == 1 {
                 match = position(of: p.rows[0]).map { (0, $0) }
             } else {
                 let now = p.rows.map(position(of:))

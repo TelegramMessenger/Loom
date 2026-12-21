@@ -12,7 +12,7 @@ The rest of this page is how the engine keeps a list stable.
 
 What the user is looking at in a Loom `List` never moves unless they move it. That holds while rows are inserted, removed, moved, measured or resized; while several animations overlap; while the user pans or flings; and while an animated scroll-to is in flight. This page describes how the engine keeps that promise and how it is tested.
 
-Grids are lazy lists in a grid layout mode and follow every rule below per cell; see [grids.md](grids.md).
+Grids share the lazy list machinery. During reflow they keep the first surviving visible cell in the old reading order, including across column changes and moves. See [grid anchors](grids.md#keeping-a-cell-in-view) for deletion and edge behavior.
 
 ## The rule
 

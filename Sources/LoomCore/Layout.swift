@@ -729,6 +729,7 @@ public final class LayoutEngine {
             let p = CGSize(width: inner.width, height: .infinity)
             var y: CGFloat = e.contentInsetTop
             var w: CGFloat = 0
+            let priorOffset = e.scrollOffset.y
             let bottom = place && inner.height.isFinite && e.anchorsBottom
             if bottom {
                 var total = e.contentInsetTop + e.contentInsetBottom
@@ -753,7 +754,7 @@ public final class LayoutEngine {
             }
             if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
-                let over = e.elasticOffsets ? (e.scrollOffset.y < 0 ? e.scrollOffset.y : max(0, e.scrollOffset.y - oldMax)) : 0
+                let over = e.elasticOffsets ? (priorOffset < 0 ? priorOffset : max(0, priorOffset - oldMax)) : 0
                 e.contentSize = CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
                 if over < 0 {

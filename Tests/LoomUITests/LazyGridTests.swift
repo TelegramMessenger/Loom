@@ -604,4 +604,17 @@ final class LazyGridTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r2.minX, -0.5)
         XCTAssertLessThanOrEqual(r2.maxX, 300.5)
     }
+
+    func testResizeKeepsLeadingCellOfPartiallyVisibleRow() throws {
+        let source = plain.replacingOccurrences(of: "columns: 3", with: "minCellWidth: 100")
+        let view = try make(source, keys: Array(0..<600), window: false)
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, by: 2320)
+        view.updateNow()
+        let before = try XCTUnwrap(frame(view, 63)).minY - scroll.scrollOffset.y
+        XCTAssertEqual(before, -10, accuracy: 0.5)
+        view.setFrameSize(CGSize(width: 550, height: 400))
+        view.updateNow()
+        XCTAssertEqual(try XCTUnwrap(frame(view, 63)).minY - scroll.scrollOffset.y, before, accuracy: 0.5)
+    }
 }

@@ -103,6 +103,71 @@ extension Element {
     }
 }
 
+// Keyed reconciliation carries surviving row elements to their new indices.
+// Keep just the visible candidates between reconciliation and placement.
+struct GridAnchor {
+    let scrollID: ObjectIdentifier
+    let offset: CGFloat
+    var candidates: [(row: Element?, index: Int, y: CGFloat)] = []
+}
+
+extension Element {
+    func captureGridAnchor(editing: Bool) {
+        let s = lazyState
+        guard s.gridAnchor == nil, offsetsValid, s.rowsPlaced, rowCount > 0,
+              s.rowOffsets.count == rowCount, s.rowHeights.count == rowCount,
+              let grid = layoutParent, let (scroll, y, _) = LayoutEngine.contentTop(grid),
+              !scroll.sticksToBottom else { return }
+        let offset = scroll.scrollOffset.y
+        let top = offset - y - grid.storedStyle.padding.top
+        guard offset > 0.5, offset <= scroll.maxScrollOffset, top >= 0, top < totalHeight else { return }
+        var anchor = GridAnchor(scrollID: ObjectIdentifier(scroll), offset: offset)
+        let first = gridRowStart(max(0, s.rowOffsets.upperBound(of: top) - 1))
+        let end = top + scroll.frame.height
+        var i = first
+        while i < rowCount && s.rowOffsets[i] < end {
+            let h = s.rowHeights[i]
+            let height = LayoutEngine.measured(h) ? h : rowHeightEstimate
+            if height > 0.5, s.rowOffsets[i] + height > top + 0.5, !gridSectionStart(i).header {
+                let row = s.lazyRows?[i]
+                if row != nil || !editing {
+                    anchor.candidates.append((row, i, s.rowOffsets[i] - top))
+                    if !editing { break }
+                }
+            }
+            i += 1
+        }
+        guard !anchor.candidates.isEmpty else { return }
+        s.gridAnchor = anchor
+    }
+
+    func restoreGridAnchor() {
+        let s = lazyState
+        guard let anchor = s.gridAnchor else { return }
+        s.gridAnchor = nil
+        guard let grid = layoutParent, let (scroll, y, _) = LayoutEngine.contentTop(grid),
+              ObjectIdentifier(scroll) == anchor.scrollID, scroll.scrollOffset.y == anchor.offset,
+              !scroll.sticksToBottom else { return }
+        guard let first = anchor.candidates.first, !s.rowOffsets.isEmpty else { return }
+        // If the entire viewport disappeared, prefer the replacement at the old
+        // leading index, or the last item when the tail was deleted.
+        var index = min(first.index, s.rowOffsets.count - 1)
+        var screenY = first.y
+        for candidate in anchor.candidates {
+            let i = candidate.row?.locals.last?.asInt ?? candidate.index
+            guard s.rowOffsets.indices.contains(i), candidate.row == nil || s.lazyRows?[i] === candidate.row else { continue }
+            index = i
+            screenY = candidate.y
+            break
+        }
+        let target = y + grid.storedStyle.padding.top + s.rowOffsets[index] - screenY
+        if target != anchor.offset {
+            scroll.scrollOffset.y = target
+            scroll.touched = true
+        }
+    }
+}
+
 extension LayoutEngine {
     func gridHeight(_ c: Element, _ i: Int, estimate: CGFloat) -> CGFloat {
         let h = c.lazyState.rowHeights[i]
@@ -198,7 +263,10 @@ extension LayoutEngine {
         if s.rowHeights.count != count { s.replaceRowHeights([CGFloat](repeating: 0, count: count)) }
         let prev = s.grid
         let geometryChanged = prev != g
-        if geometryChanged { s.grid = g }
+        if geometryChanged {
+            if prev != nil { c.captureGridAnchor(editing: false) }
+            s.grid = g
+        }
         let uniform = g.cellHeight > 0
         if uniform && geometryChanged { s.estimatedRowHeight = g.cellHeight }
         let fixedAxis = uniform && prev.map { $0.columns == g.columns && $0.rowSpacing == g.rowSpacing && $0.cellHeight == g.cellHeight } == true
@@ -211,7 +279,7 @@ extension LayoutEngine {
         let full = refillAll || cellsChanged || (place && s.placedOrigin != origin)
         if full { s.invalidateCreatedRange() }
         let measureAll = refillAll || !s.rowsPlaced
-        let band = visibleBand(e, horizontal: false)
+        var band = visibleBand(e, horizontal: false)
         let measureBand = (c.offsetsValid && s.rowOffsets.count == count && (prev?.columns ?? g.columns) == g.columns) ? band : nil
         var changedFrom = Int.max
         let estimate0 = c.estimatedRowHeight
@@ -279,6 +347,10 @@ extension LayoutEngine {
             }
         }
         if place {
+            if s.gridAnchor != nil {
+                c.restoreGridAnchor()
+                band = visibleBand(e, horizontal: false)
+            }
             let offsets = s.rowOffsets
             let start = full ? 0 : s.placeFrom
             let placeEstimate = uniform ? g.cellHeight : (c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44)
