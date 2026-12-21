@@ -396,7 +396,13 @@ public struct ModelPreviewPayload: Equatable {
             textureBytes = nextTextureBytes
         }
 
+        func validateOptionalName(_ name: String) throws {
+            guard name.utf8.count <= limits.maxNameBytes else { throw ModelPreviewPayloadError.limitExceeded }
+            guard !name.utf8.contains(0) else { throw ModelPreviewPayloadError.malformed }
+        }
+
         for material in materials {
+            try validateOptionalName(material.name)
             let values = [material.color.x, material.color.y, material.color.z, material.color.w, material.metalness, material.roughness]
             guard values.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
                 throw ModelPreviewPayloadError.malformed
@@ -409,6 +415,7 @@ public struct ModelPreviewPayload: Equatable {
         var vertices = 0
         var triangles = 0
         for mesh in meshes {
+            try validateOptionalName(mesh.name)
             let vertexCount = mesh.vertexCount
             guard vertexCount >= 1, mesh.positions.count == vertexCount * 3, !mesh.indices.isEmpty, mesh.indices.count % 3 == 0 else {
                 throw ModelPreviewPayloadError.malformed

@@ -25,6 +25,24 @@ final class ModelWireTests: XCTestCase {
                      skeleton: skinned ? .init(joints: [joint]) : nil, animations: skinned ? [clip] : [])
     }
 
+    func testOptionalNamesRespectDecoderBoundaries() throws {
+        var model = payload(skinned: false)
+        model.materials = [.init(color: SIMD4(repeating: 1), metalness: 0, roughness: 1, texture: -1, lighting: .constant, isDoubleSided: false)]
+        let limit = ModelPreviewLimits.plugin.maxNameBytes
+        for name in ["a\0b", String(repeating: "a", count: limit - 1) + "é"] {
+            model.meshes[0].name = name
+            XCTAssertThrowsError(try model.validate(limits: .plugin))
+            model.meshes[0].name = ""
+            model.materials[0].name = name
+            XCTAssertThrowsError(try model.validate(limits: .plugin))
+            model.materials[0].name = ""
+        }
+        model.meshes[0].name = String(repeating: "a", count: limit)
+        model.materials[0].name = "metal/blue"
+        try model.validate(limits: .plugin)
+        XCTAssertEqual(try ModelPreviewPayload.decode(model.encoded(), limits: .plugin), model)
+    }
+
     func testVersionOneGolden() throws {
         let words: [UInt32] = [
             0x334d4754, 1, 0, 0, 1,
