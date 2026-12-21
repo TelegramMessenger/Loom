@@ -295,11 +295,7 @@ struct LoomTiledParser {
     static func propertyText(_ value: Any) -> String? {
         if let text = value as? String { return text }
         guard let number = value as? NSNumber else { return nil }
-        #if canImport(Darwin)
-        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
-        #else
-        if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
-        #endif
+        if isBoolean(number) { return number.boolValue ? "true" : "false" }
         let double = number.doubleValue
         guard double.isFinite else { return nil }
         if double == double.rounded(), abs(double) < 1e15 { return String(Int64(double)) }
@@ -385,8 +381,16 @@ struct LoomTiledParser {
         return component == "." || component == ".." ? "" : component
     }
 
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        return String(cString: number.objCType) == "c"
+        #endif
+    }
+
     static func number(_ value: Any) -> Double? {
-        guard let number = value as? NSNumber else { return nil }
+        guard let number = value as? NSNumber, !isBoolean(number) else { return nil }
         let double = number.doubleValue
         return double.isFinite ? double : nil
     }
