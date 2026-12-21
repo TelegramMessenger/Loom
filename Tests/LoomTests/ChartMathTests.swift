@@ -5,6 +5,14 @@ import LoomCore
 import XCTest
 
 final class ChartMathTests: XCTestCase {
+    func testScaleLabelsSuppressNegativeZeroAfterRounding() {
+        for value in [-0.0000001, -0.001, -0.0049] {
+            XCTAssertEqual(ChartMath.formatScaleNumber(value), "0")
+        }
+        XCTAssertEqual(ChartMath.formatScaleNumber(-0.006), "-0.01")
+        XCTAssertEqual(ChartMath.formatScaleNumber(0.006), "0.01")
+    }
+
     private final class FixedMeasurer: TextMeasurer {
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 16) }
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 16, height: 16) }

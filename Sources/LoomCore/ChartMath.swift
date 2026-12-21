@@ -615,7 +615,7 @@ public enum ChartMath {
         if !value.isFinite { return "0" }
         let sign = value < 0 ? "-" : ""
         let absVal = abs(value)
-        if absVal < 1e-9 { return "0" }
+        if absVal < 1e-6 { return "0" }
         if absVal >= 1_000_000_000 {
             return sign + trimFraction(absVal / 1_000_000_000, digits: 1) + "B"
         }
@@ -629,7 +629,8 @@ public enum ChartMath {
             return sign + String(Int64(absVal.rounded()))
         }
         if absVal < 1 {
-            return sign + trimFraction(absVal, digits: 2)
+            let magnitude = trimFraction(absVal, digits: 2)
+            return magnitude == "0" ? magnitude : sign + magnitude
         }
         return sign + trimFraction(absVal, digits: 1)
     }
