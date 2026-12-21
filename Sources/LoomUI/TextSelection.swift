@@ -173,15 +173,13 @@ extension TextBox {
             var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
             if begin < end {
                 var index = end - 1
-                let lower = maxY == nil ? 1 : max(1, r.location)
+                let lower = max(1, r.location)
                 while endOffset == 0 && index >= lower {
                     endOffset = CTLineGetOffsetForStringIndex(line, index, nil)
                     index -= 1
                 }
             }
-            var rect = lineFrame(i)
-            rect.size.width = endOffset - startOffset
-            rect.origin.x = origins[i].x + startOffset
+            var rect = CGRect(x: origins[i].x + startOffset, y: origins[i].y, width: endOffset - startOffset, height: lineHeight)
             rect.origin.y = rect.minY - rect.height + rect.height * 0.12
             rect.size.height += ceil(descent - leading)
             if let selectionX = selectionGeometry?.paintX {
