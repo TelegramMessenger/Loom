@@ -373,9 +373,9 @@ public final class LoomNavigationStage: NSView {
         }
         let moving = layer.animation(forKey: positionKey) != nil
         let from = moving ? layer.presentation().map { NSPoint(x: $0.frame.minX, y: origin.y) } ?? origin : origin
-        if !animated {
+        if !animated || duration <= 0 || duration.isNaN {
             if moving { layer.removeAnimation(forKey: positionKey) }
-        } else if from != target, duration > 0 {
+        } else if from != target {
             let offset = NSPoint(x: from.x - target.x, y: 0)
             view.setFrameOrigin(target)
             animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: duration, curve: curve, timing: timing, additive: true, completion: completion)
@@ -389,9 +389,9 @@ public final class LoomNavigationStage: NSView {
         guard let layer = view.layer else { return }
         let moving = layer.animation(forKey: opacityKey) != nil
         let from = moving ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
-        if !animated {
+        if !animated || duration <= 0 || duration.isNaN {
             if moving { layer.removeAnimation(forKey: opacityKey) }
-        } else if from != value, duration > 0 {
+        } else if from != value {
             animate(layer, key: opacityKey, from: from, to: value, duration: duration, curve: curve, timing: timing)
         }
         layer.opacity = value

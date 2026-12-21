@@ -61,6 +61,24 @@ final class LoomPageTransitionTests: XCTestCase {
         XCTAssertTrue(motion.timing === timing)
     }
 
+    func testZeroDurationStopsAnInFlightSlideAndFade() throws {
+        let page = NSView(frame: NSRect(x: 0, y: 12, width: 800, height: 600))
+        page.wantsLayer = true
+        let layer = try XCTUnwrap(page.layer)
+        LoomNavigationStage.move(page, to: 200, duration: 1, curve: .linear)
+        LoomNavigationStage.fade(page, to: 0.5, duration: 1, curve: .linear)
+        XCTAssertNotNil(layer.animation(forKey: "position"))
+        XCTAssertNotNil(layer.animation(forKey: "opacity"))
+        var completions: [Bool] = []
+        LoomNavigationStage.move(page, to: 40, duration: 0) { completions.append($0) }
+        LoomNavigationStage.fade(page, to: 1, duration: 0)
+        XCTAssertNil(layer.animation(forKey: "position"))
+        XCTAssertNil(layer.animation(forKey: "opacity"))
+        XCTAssertEqual(page.frame.origin, NSPoint(x: 40, y: 12))
+        XCTAssertEqual(layer.opacity, 1)
+        XCTAssertEqual(completions, [true])
+    }
+
     func testSwipeMovesBothPagesAndFadesTheActiveOne() {
         let stage = LoomNavigationStage(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         let active = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
