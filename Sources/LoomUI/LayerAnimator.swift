@@ -33,8 +33,8 @@ import LoomCoreAnimationCA
         let layer = timeline.makeLayer(state)
         if let previous = renderer.bind(layer, to: target) {
             timeline.remove(previous)
-            refresh()
         }
+        refresh()
         return layer
     }
 

@@ -109,4 +109,41 @@ final class LayerAnimatorTests: XCTestCase {
         XCTAssertEqual(results, [false, false])
         XCTAssertEqual(target.position, CGPoint(x: 30, y: 42))
     }
+
+    @MainActor func testAnimationSubmittedWhileBindingStartsTheFrameLink() {
+        final class ObservingLayer: CALayer {
+            var moving: (() -> Void)?
+            override var position: CGPoint {
+                willSet {
+                    let callback = moving
+                    moving = nil
+                    callback?()
+                }
+            }
+        }
+        let frames = LoomScreenFrames()
+        frames.isForeground = false
+        var time = 0.0
+        let animator = LoomLayerAnimator(frames: frames, now: { time })
+        let page = CALayer()
+        let moving = animator.bind(page)
+        let other = ObservingLayer()
+        var finished: [Bool] = []
+        let timing = linear
+        other.moving = {
+            animator.commit {
+                $0.set(moving, .positionY, to: 40, timing: timing) { finished.append($0) }
+            }
+        }
+        _ = animator.bind(other)
+        XCTAssertTrue(animator.isRunning)
+        time = 0.5
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(page.position.y, 20)
+        time = 1
+        frames.deliver(now: time, period: 1.0 / 60)
+        XCTAssertEqual(page.position.y, 40)
+        XCTAssertEqual(finished, [true])
+        XCTAssertFalse(animator.isRunning)
+    }
 }
