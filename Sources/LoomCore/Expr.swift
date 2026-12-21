@@ -1464,9 +1464,12 @@ public enum VM {
         case .abs:
             if case let .int(i) = a0, i != .min { return .int(Swift.abs(i)) }
             return a0.asDouble.map { .double(Swift.abs($0)) } ?? .null
-        case .round: return a0.asDouble.map { toInt($0.rounded()) } ?? .null
-        case .floor: return a0.asDouble.map { toInt($0.rounded(.down)) } ?? .null
-        case .ceil: return a0.asDouble.map { toInt($0.rounded(.up)) } ?? .null
+        case .round, .floor, .ceil:
+            if case .int = a0 { return a0 }
+            guard let number = a0.asDouble else { return .null }
+            if fn == .floor { return toInt(number.rounded(.down)) }
+            if fn == .ceil { return toInt(number.rounded(.up)) }
+            return toInt(number.rounded())
         case .fixed:
             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
             return .string(String(format: "%.\(digits)f", a0.asDouble ?? 0))

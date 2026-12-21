@@ -963,9 +963,13 @@ final class Kernel {
             case .stan: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.tan($0)) } ?? .null
             case .ssin: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.sin($0)) } ?? .null
             case .scos: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.cos($0)) } ?? .null
-            case .sfloor: s[d] = s[Int(i.a)].asDouble.map { KMath.toInt($0.rounded(.down)) } ?? .null
-            case .sceil: s[d] = s[Int(i.a)].asDouble.map { KMath.toInt($0.rounded(.up)) } ?? .null
-            case .sround: s[d] = s[Int(i.a)].asDouble.map { KMath.toInt($0.rounded()) } ?? .null
+            case .sfloor, .sceil, .sround:
+                let a = s[Int(i.a)]
+                if a.tag == KS.tInt { s[d] = a }
+                else if let number = a.asDouble {
+                    let rule: FloatingPointRoundingRule = i.op == .sfloor ? .down : i.op == .sceil ? .up : .toNearestOrAwayFromZero
+                    s[d] = KMath.toInt(number.rounded(rule))
+                } else { s[d] = .null }
             case .satan2:
                 if let y = s[Int(i.a)].asDouble, let x = s[Int(i.b)].asDouble { s[d] = .double(Foundation.atan2(y, x)) } else { s[d] = .null }
             case .spow: s[d] = KMath.pow(s[Int(i.a)], s[Int(i.b)])

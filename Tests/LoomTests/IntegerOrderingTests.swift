@@ -3,6 +3,31 @@ import XCTest
 @testable import LoomCore
 
 final class IntegerOrderingTests: XCTestCase {
+    func testKernelMatchesVMForDynamicRounding() throws {
+        let large = (1 << 53) + 1
+        let inputs: [Value] = [.int(.min), .int(-large), .int(large), .int(.max), .double(-1.5), .bool(true), .null]
+        for fn in [Builtin.round, .floor, .ceil] {
+            let expression = Expr(code: [.slot(0), .call(fn, 1)])
+            let kernel = try XCTUnwrap(Kernel.build(0, [expression]))
+            for input in inputs {
+                var steps = 0
+                let expected = VM.eval(expression, slots: [input], locals: [], env: nil)
+                XCTAssertEqual(kernel.run([input], ValueBuffer([]), nil, [expression], &steps), expected, "\(fn) \(input)")
+            }
+        }
+    }
+
+    func testRoundingPreservesExactIntegerInputs() {
+        let large = (1 << 53) + 1
+        for fn in [Builtin.round, .floor, .ceil] {
+            let expression = Expr(code: [.slot(0), .call(fn, 1)])
+            for value in [Int.min, -large, large, Int.max] {
+                XCTAssertEqual(VM.eval(expression, slots: [.int(value)], locals: [], env: nil), .int(value), "\(fn) \(value)")
+            }
+            XCTAssertEqual(VM.eval(expression, slots: [.double(-1.5)], locals: [], env: nil), .int(fn == .ceil ? -1 : -2))
+        }
+    }
+
     func testSortByPreservesStableIntegerRanksAndMixedKeyFallback() {
         let sort = Expr(code: [.slot(0), .each(.sortBy, 0, 0)])
         let field = Expr(code: [.local(0), .field("rank")])
