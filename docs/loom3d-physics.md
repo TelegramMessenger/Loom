@@ -49,7 +49,7 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 
 ## Swift API
 
-`Loom3DPhysics` is a standalone SwiftPM target. It depends only on `Loom2DAtomics` (the C atomics shared with Loom2D) and `simd`; `Loom3D` depends on it.
+`Loom3DPhysics` is a standalone SwiftPM target. Its direct package dependencies are `LoomSIMD` and `LoomWorkers`; `Loom3D` depends on it.
 
 - **Shapes** (`P3Geometry`): `sphere`, `box`, `capsule` (along local Y), `hull(points:)` (convex hull of up to `limits.maxHullPoints` points, built once at creation; the hull has 3…64 vertices and at most 128 faces), `mesh(vertices:indices:)` and `heightfield` (static bodies only; exactly `rows × columns` samples, at most 2²¹, where a height that is not finite or exceeds 10¹² in magnitude becomes 0). A body can have several shapes, each with a local position and rotation. Mass, centre of mass and the full inertia tensor come from the shapes (hulls are integrated over tetrahedra).
 - **Joints** (`P3JointDef`): `ball`; `hinge` with limit, motor and spring; `fixed`; `slider` with limit, motor and spring; `distance`, which is rigid, a spring (`enableSpring`, `hertz`, `dampingRatio`) or a rope with min and max (`enableLimit`). Anchors and axes can be given in world space (`worldAnchor`, `worldAnchorB`, `worldAxis`) or in body space. Read-back: `hingeAngle`, `sliderTranslation`, `setMotorSpeed`.
@@ -103,7 +103,7 @@ The solver is Box2D v3's soft step, in 3D.
 
 ## Threads and determinism
 
-`P3WorkerPool.shared` is a fixed pool of up to 6 threads (at most half the cores) that sleep on semaphores between jobs. Inside a job every stage hands out blocks through an atomic counter and ends in a spin barrier.
+`p3Workers` is Loom3DPhysics’s own `LoomWorkers.WorkerPool` (up to 6 workers including the caller, capped at half the active processors with a minimum of 1). Parallel solver stages assign blocks in round-robin order by worker index and end at a barrier. The other parallel stages below claim blocks through a shared counter (atomic on macOS 15 and later, locked on earlier systems).
 
 | Stage | Runs threaded from |
 |---|---|
@@ -113,7 +113,7 @@ The solver is Box2D v3's soft step, in 3D.
 | Finalize | 4096 awake bodies |
 | Continuous collision | 32 fast bodies |
 
-Barrier cost grows with machine load, so small worlds stay on one thread. Parallel stages write only to their own slots, and side effects (contact creation and destruction, events, tree moves) are applied serially in a fixed order. Results are bit-identical for any thread count (`testSameResultForAnyThreadCount`, run with `parallelSolveBundles = 1` so that every stage really is threaded).
+Barrier cost grows with machine load, so small worlds stay on one thread. Parallel stages write only to their own slots, and side effects (contact creation and destruction, events, tree moves) are applied serially in a fixed order. Results are bit-identical for any thread count (`testSameResultForAnyThreadCount`, run with `parallelSolveBundles = 1` to lower the solver’s parallelism threshold).
 
 ## Memory
 
