@@ -143,6 +143,30 @@ final class AsyncRuntimeTests: XCTestCase {
         """, libraries: libs))
     }
 
+    func testCancellingSuspendedAwaitsPreservesRunningExclusiveHandler() throws {
+        var calls: [LoomCall] = []
+        let libs = makeLibraries(onFetch: { _, call in calls.append(call) })
+        let doc = try LoomCompiler.compile("""
+        import time
+        import api
+        exclusive on load() {
+            time.cancelAwaits()
+            let _ = await api.fetch(1)
+        }
+        Text("ok")
+        """, libraries: libs, trust: .app)
+        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        XCTAssertTrue(rt.handle("load"))
+        XCTAssertTrue(rt.handle("load"))
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertFalse(try XCTUnwrap(calls.first).isCancelled)
+        rt.cancelPendingAwaits()
+        XCTAssertTrue(try XCTUnwrap(calls.first).isCancelled)
+        XCTAssertTrue(rt.handle("load"))
+        XCTAssertEqual(calls.count, 2)
+        rt.cancelPendingAwaits()
+    }
+
     func testExclusiveBranchLocalsLeaveOuterSlotsIntact() throws {
         let doc = try LoomCompiler.compile("""
         state output = []

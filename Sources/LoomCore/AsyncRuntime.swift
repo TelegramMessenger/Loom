@@ -102,7 +102,13 @@ final class LoomAsyncState {
         queueLock.unlock()
         let items = Array(pending.values)
         pending.removeAll(keepingCapacity: false)
-        activeExclusive.removeAll(keepingCapacity: false)
+        if close {
+            activeExclusive.removeAll(keepingCapacity: false)
+        } else {
+            for item in items {
+                if let key = item.exclusiveKey { activeExclusive.remove(key) }
+            }
+        }
         for item in items {
             item.stopTimer()
             item.token.cancel()
