@@ -3,6 +3,25 @@ import XCTest
 @testable import LoomCore
 
 final class RowLocalsTests: XCTestCase {
+    func testEagerInsertionWithSharedStateOnlyRefreshesExistingRows() throws {
+        let document = try LoomCompiler.compile("""
+        state items = []
+        state suffix = ""
+        VStack {
+            for item in items key item.id { Text(item.name + suffix) }
+        }
+        """)
+        let runtime = LoomRuntime(document: document, trust: .app)
+        runtime.set("items", .list([record(1, "First")]))
+        _ = runtime.flush()
+        let before = runtime.stats.rowUpdates
+        runtime.set("suffix", .string("!"))
+        XCTAssertTrue(runtime.applyListOps("items", [.insert(at: 1, record: record(2, "Second"))]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["First!", "Second!"])
+        XCTAssertEqual(runtime.stats.rowUpdates - before, 1)
+    }
+
     func testEagerRowInsertedAndPatchedInOneBatch() throws {
         let document = try LoomCompiler.compile("""
         state items = []

@@ -6269,6 +6269,7 @@ public final class LoomRuntime {
         var children = e.children
         var removedStash: [Value: [Element]] = [:]
         var updatedFields: [ObjectIdentifier: [String]?] = [:]
+        var insertedRows: Set<ObjectIdentifier> = []
         var updatedRows: [Element] = []
         var shiftLo = Int.max
         var shiftHi = -1
@@ -6318,6 +6319,7 @@ public final class LoomRuntime {
                     let row = makeRow(e, node: node, item: item, index: idx)
                     localPatchLocal = savedLocal
                     children.insert(row, at: idx)
+                    if otherChanged { insertedRows.insert(ObjectIdentifier(row)) }
                 }
             case let .move(from, to, _):
                 children.insert(children.remove(at: from), at: to)
@@ -6362,7 +6364,8 @@ public final class LoomRuntime {
         }
         if otherChanged {
             Element.withEach(e.children) { row in
-                if updatedFields[ObjectIdentifier(row)] == nil && row.subtreeDeps.intersects(changed) {
+                let id = ObjectIdentifier(row)
+                if updatedFields[id] == nil && row.subtreeDeps.intersects(changed) && !insertedRows.contains(id) {
                     let before = stats.evaluations
                     updateElement(row, changed: changed, localsChanged: false, force: false)
                     if stats.evaluations != before { stats.rowUpdates += 1 }
