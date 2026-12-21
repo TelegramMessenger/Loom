@@ -317,7 +317,9 @@ public struct LoomDeveloperCommand {
                 !path.deletingPathExtension().lastPathComponent.hasSuffix(".mock") ? withSidecars(path) : [path]
         }
         if path == nil, let root {
-            return LoomDirectoryHost.repositoryScreens(root: root).values.flatMap(withSidecars).sorted { $0.path < $1.path }
+            let screens = LoomDirectoryHost.repositoryScreens(root: root)
+            guard !screens.isEmpty else { throw LoomToolError("no Loom screens in \(root.path)") }
+            return screens.values.flatMap(withSidecars).sorted { $0.path < $1.path }
         }
         let folder = path ?? currentDirectory
         let files = walk(folder) { $0.pathExtension == "loom" || $0.lastPathComponent.hasSuffix(".mock.json") }

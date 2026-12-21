@@ -25,6 +25,21 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         return folder
     }
 
+    func testCheckRejectsRepositoryWithoutScreens() throws {
+        let folder = try workspace()
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        let args = ["check", "--repo", "."]
+        let empty = cli.run(args)
+        XCTAssertFalse(empty.ok)
+        XCTAssertTrue(empty.message.contains("no Loom screens"))
+        let screens = folder.appendingPathComponent("packages/App/Sources/App/Loom")
+        try FileManager.default.createDirectory(at: screens, withIntermediateDirectories: true)
+        try write("home.loom", "Text(\"Ready\")", to: screens)
+        let populated = cli.run(args)
+        XCTAssertTrue(populated.ok, populated.message)
+        XCTAssertEqual(populated.payload["checked"] as? Int, 1)
+    }
+
     func testAScreenErrorIsReportedOnceUnderTheScreen() throws {
         let folder = try brokenScreen()
         let result = LoomDeveloperCommand(currentDirectory: folder).run(["check", "a.screen.loom"])
