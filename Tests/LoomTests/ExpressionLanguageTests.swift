@@ -47,6 +47,23 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(parser.tok.kind, .eof)
     }
 
+    func testColorRejectsDuplicateLabelsIncludingAlphaAlias() throws {
+        for (source, key) in [("color(light: 1, light: 2)", "light"),
+                              ("colour(alpha: 1, opacity: 2)", "opacity"),
+                              ("color(opacity: 1, alpha: 2)", "opacity")] {
+            var lexer = Lexer(source)
+            var parser = Parser(try lexer.tokens())
+            XCTAssertThrowsError(try parser.expr(), source) { error in
+                XCTAssertEqual((error as? CompileError)?.message, "duplicate color() argument \(key):", source)
+            }
+        }
+        var lexer = Lexer("colour(dark: 2, light: 1, alpha: 3)")
+        var parser = Parser(try lexer.tokens())
+        guard case let .call("colour", args, _) = try parser.expr() else { return XCTFail() }
+        XCTAssertEqual(args.count, 3)
+        guard case .literal(.int(1)) = args.first, case .literal(.int(3)) = args.last else { return XCTFail() }
+    }
+
     func testCallsOutsideColorExpressionsKeepSourceOrder() throws {
         for prefix in ["color", "await color", "await palette.color"] {
             var lexer = Lexer("\(prefix)(dark: 1, light: 2,)")

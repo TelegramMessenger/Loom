@@ -885,7 +885,9 @@ struct Parser {
         for (a, label) in zip(args, labels) {
             if let label = label {
                 guard ["light", "dark", "opacity", "alpha", "setAlpha"].contains(label) else { throw CompileError(message: "color() takes light:, dark:, opacity: and setAlpha:, not \(label):", line: l.line, column: l.column) }
-                named[label == "alpha" ? "opacity" : label] = a
+                let key = label == "alpha" ? "opacity" : label
+                guard named[key] == nil else { throw CompileError(message: "duplicate color() argument \(key):", line: l.line, column: l.column) }
+                named[key] = a
             } else {
                 positional.append(a)
             }
