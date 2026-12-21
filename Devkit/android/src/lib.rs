@@ -1,6 +1,9 @@
 mod gpu;
 mod stage;
 mod text;
+mod touch;
+
+use touch::{TouchAction, TouchOutcome, TouchSample, TouchTracker};
 
 use android_activity::{
     AndroidApp, InputStatus, MainEvent, PollEvent,
@@ -50,13 +53,7 @@ fn prepare(app: &AndroidApp) -> std::io::Result<()> {
     std::env::set_current_dir(root)
 }
 
-struct Touch {
-    x: f32,
-    y: f32,
-    last: f32,
-    drag: bool,
-}
-fn input(app: &AndroidApp, scale: f32, touch: &mut Option<Touch>) {
+fn input(app: &AndroidApp, scale: f32, touch: &mut TouchTracker) {
     let Ok(mut events) = app.input_events_iter() else {
         return;
     };
@@ -71,40 +68,44 @@ fn input(app: &AndroidApp, scale: f32, touch: &mut Option<Touch>) {
         let InputEvent::MotionEvent(event) = event else {
             return InputStatus::Unhandled;
         };
-        if event.pointer_count() != 1 {
-            *touch = None;
+        let action = match event.action() {
+            MotionAction::Down => TouchAction::Down,
+            MotionAction::Move => TouchAction::Move,
+            MotionAction::Up => TouchAction::Up,
+            _ => TouchAction::Cancel,
+        };
+        let pointer_count = event.pointer_count();
+        if pointer_count == 0 {
+            touch.reset();
             return InputStatus::Handled;
         }
         let p = event.pointer_at_index(0);
-        let (x, y) = (p.x() / scale, p.y() / scale);
-        match event.action() {
-            MotionAction::Down => {
-                *touch = Some(Touch {
-                    x,
-                    y,
-                    last: y,
-                    drag: false,
-                })
+        let sample = TouchSample {
+            action,
+            pointer_id: p.pointer_id(),
+            pointer_count,
+            x: p.x() / scale,
+            y: p.y() / scale,
+            time_s: event.event_time() as f64 * 1e-9,
+        };
+        match touch.process(sample) {
+            TouchOutcome::Scroll { origin_x, origin_y, dy, .. } => {
+                unsafe { loom_android_scroll(origin_x, origin_y, dy) }
+                loom_host_redraw();
             }
-            MotionAction::Move | MotionAction::Up => {
-                if let Some(t) = touch {
-                    t.drag |= (x - t.x).hypot(y - t.y) > 6.;
-                    if t.drag && y != t.last {
-                        unsafe { loom_android_scroll(t.x, t.y, y - t.last) }
-                        t.last = y;
-                        loom_host_redraw();
-                    }
-                    if event.action() == MotionAction::Up {
-                        if !t.drag {
-                            log::info!("tap {x:.1} {y:.1}");
-                            unsafe { loom_android_tap(x, y) }
-                            loom_host_redraw();
-                        }
-                        *touch = None;
-                    }
-                }
+            TouchOutcome::Release { final_dy, .. } if final_dy != 0.0 => {
+                unsafe { loom_android_scroll(sample.x, sample.y, final_dy) }
+                loom_host_redraw();
             }
-            _ => *touch = None,
+            TouchOutcome::Tap { x, y } => {
+                log::info!("tap {x:.1} {y:.1}");
+                unsafe { loom_android_tap(x, y) }
+                loom_host_redraw();
+            }
+            TouchOutcome::Down { .. }
+            | TouchOutcome::Release { .. }
+            | TouchOutcome::Cancelled
+            | TouchOutcome::Ignored => {}
         }
         InputStatus::Handled
     }) {}
@@ -128,7 +129,7 @@ fn android_main(app: AndroidApp) {
     }
     log::info!("settings.root loaded {:?}", start.elapsed());
     let mut gpu = None;
-    let mut touch = None;
+    let mut touch = TouchTracker::default();
     let mut running = true;
     let mut first = true;
     let mut active = false;
@@ -156,7 +157,7 @@ fn android_main(app: AndroidApp) {
                 }
                 MainEvent::TerminateWindow { .. } => {
                     gpu = None;
-                    touch = None;
+                    touch.reset();
                 }
                 MainEvent::WindowResized { .. }
                 | MainEvent::RedrawNeeded { .. }
@@ -168,7 +169,7 @@ fn android_main(app: AndroidApp) {
                 }
                 MainEvent::Pause => {
                     active = false;
-                    touch = None;
+                    touch.reset();
                 }
                 MainEvent::Destroy => running = false,
                 MainEvent::InputAvailable => input(&app, scale, &mut touch),
