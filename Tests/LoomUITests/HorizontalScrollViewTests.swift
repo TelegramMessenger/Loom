@@ -48,6 +48,48 @@ final class HorizontalScrollViewTests: XCTestCase {
     let onStrip = CGPoint(x: 150, y: 330)
     let offStrip = CGPoint(x: 150, y: 200)
 
+    func testWheelMovesHoverBetweenTilesUnderAStationaryPointer() throws {
+        let button = LoomView.primaryButtonDown
+        defer { LoomView.primaryButtonDown = button }
+        LoomView.primaryButtonDown = { false }
+        let doc = try LoomCompiler.compile("""
+        state events = ""
+        ScrollView(.horizontal) {
+            for i in range(6) key i {
+                Rect().frame(width: 80, height: 80)
+                    .onHover {
+                        events += hovering ? "+\\(i)" : "-\\(i)"
+                        if !hovering { emit("left") }
+                    }
+            }
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 160, height: 80))
+        view.updateNow()
+        let point = CGPoint(x: 40, y: 40)
+        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
+            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+        view.mouseMoved(with: move)
+        XCTAssertEqual(view.runtime.value(of: "events"), .string("+0"))
+        view.scrollWheel(with: wheel(dy: -80), at: point)
+        XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1"))
+        view.scrollWheel(with: wheel(dy: -10), at: point)
+        XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1"))
+
+        let next = wheel(dy: -80)
+        view.onEmit = { [weak view] name, _ in
+            guard name == "left" else { return }
+            view?.onEmit = nil
+            view?.scrollWheel(with: next, at: point)
+        }
+        view.scrollWheel(with: next, at: point)
+        XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1-1+3"))
+
+        LoomView.primaryButtonDown = { true }
+        view.scrollWheel(with: next, at: point)
+        XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1-1+3"))
+    }
+
     func testVerticalDeltasMoveTheStripAndNeverTheList() throws {
         let (view, page, strip) = try make()
         view.scrollWheel(with: wheel(dy: -40), at: onStrip)

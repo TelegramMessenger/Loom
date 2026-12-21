@@ -3636,16 +3636,35 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         setHovered(e)
     }
 
-    private func updateHoverHandler(_ p: CGPoint?) {
+    private func refreshStripHover(_ strip: Element) {
+        guard runtime.hoverHandlers, let point = hoverWindowPoint,
+              tracksPointerInActiveApp ? Self.appIsActive() : window?.isKeyWindow != false,
+              pointerLockState == nil, !Self.primaryButtonDown(), !isHiddenOrHasHiddenAncestor, !isCoveredByViewAbove(at: point) else { return }
+        let local = convert(point, from: nil)
+        withPointerHits(at: local) {
+            if horizontalScroll(at: local) === strip { updateHoverHandler(local, scrolled: strip) }
+        }
+    }
+
+    private func updateHoverHandler(_ p: CGPoint?, scrolled strip: Element? = nil) {
         let found = p.flatMap { hit(runtime.root, $0, { $0.style.onHover != nil && !$0.style.disabled }) }
         let e = found?.0
         guard hoverHandler !== e else {
-            if let e, let local = found?.1, e.style.hoverPoint, let action = e.style.onHover { runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, local)) }
+            if let e, let local = found?.1, e.style.hoverPoint, strip == nil || local != lastHoverPoint, let action = e.style.onHover {
+                runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, local))
+            }
             return
         }
-        let old = hoverHandler
-        hoverHandler = e
-        if let old = old, let action = old.style.onHover { runtime.perform(action: action, on: old, arguments: hoverArguments(old, false, p.map { hoverLocal(old, $0) })) }
+        if let old = hoverHandler, let action = old.style.onHover {
+            hoverHandler = strip == nil ? e : nil
+            runtime.perform(action: action, on: old, arguments: hoverArguments(old, false, p.map { hoverLocal(old, $0) }))
+            if let strip {
+                if hoverHandler == nil { refreshStripHover(strip) }
+                return
+            }
+        } else {
+            hoverHandler = e
+        }
         if let e = e, let action = e.style.onHover { runtime.perform(action: action, on: e, arguments: hoverArguments(e, true, found?.1)) }
     }
 
@@ -4699,7 +4718,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let strip = horizontalTarget(event, at: p) {
             guard shouldScroll?(event) ?? true else { return }
             let delta = strip.style.stripWheel || event.scrollingDeltaY == 0 ? event.scrollingDeltaX : event.scrollingDeltaY
+            let previous = strip.scrollOffset.x
             scroll(strip, byX: -(event.hasPreciseScrollingDeltas ? delta : delta * 12))
+            if strip.scrollOffset.x != previous { refreshStripHover(strip) }
             return
         }
         if !releasedStripEvents.isEmpty {
@@ -6594,6 +6615,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window {
+            hoverWindowPoint = nil
             resignKeyFieldFocus()
             frameClock?.windowWillChange()
             onWindowWillChange?(newWindow)
@@ -6712,7 +6734,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private var pointerTrackingAreas: [NSTrackingArea] = []
-    private var hasPointerHover = false
+    private var hoverWindowPoint: CGPoint?
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -6737,10 +6759,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func trackPointerHover(at windowPoint: CGPoint) -> Bool {
         if isCoveredByViewAbove(at: windowPoint) {
-            if hasPointerHover { clearPointerHover() }
+            if hoverWindowPoint != nil { clearPointerHover() }
             return false
         }
-        hasPointerHover = true
+        hoverWindowPoint = windowPoint
         return true
     }
 
@@ -6807,7 +6829,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func clearPointerHover() {
-        hasPointerHover = false
+        hoverWindowPoint = nil
         updateLinkCursor(nil)
         updateTextActionHover(nil)
         updateHover(nil)
