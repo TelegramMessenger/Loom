@@ -56,6 +56,21 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(plain, "field").frame, CGRect(x: 0, y: 24, width: 200, height: 30))
     }
 
+    func testLeadingChildTracksMirroredParentResize() throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack(alignment: .leading) {
+            Rect().frame(width: 100, height: 20).id("tile")
+        }
+        """))
+        _ = rt.flush()
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        engine.rightToLeft = true
+        for width: CGFloat in [100, 240, 100] {
+            engine.layout(rt.root, in: CGSize(width: width, height: 20))
+            XCTAssertEqual(find(rt.root, "tile").frame.maxX, width)
+        }
+    }
+
     func testMarginIsOutsideTheFrame() throws {
         let root = try layout("""
         VStack(spacing: 0, alignment: .leading) {

@@ -492,7 +492,13 @@ public final class LayoutEngine {
 
     @inline(__always)
     static func settled(_ e: Element, _ frame: CGRect) -> Bool {
-        !e.needsLayout && !e.subtreeNeedsLayout && e.frame == frame && e.storedStyle.layoutBox == nil
+        guard !e.needsLayout, !e.subtreeNeedsLayout, e.storedStyle.layoutBox == nil else { return false }
+        if e.mirroredInParent, let parent = e.layoutParent {
+            var mirrored = frame
+            mirrored.origin.x = mirrorWidth(parent) - frame.maxX
+            return e.frame == mirrored
+        }
+        return e.frame == frame
     }
 
     public func place(_ e: Element, _ frame: CGRect) {
