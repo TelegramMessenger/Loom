@@ -80,6 +80,26 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertEqual(l.selectionLayer.backgroundColor?.alpha ?? 0, 0.075, accuracy: 0.001)
     }
 
+    func testRetainedSegmentActionsCheckTheCurrentOptions() throws {
+        let (view, _) = try hosted("""
+        state titles = ["All", "Missed", "Outgoing"]
+        state filter = 0
+        Segments(titles: titles, binding: $filter).id("s")
+        """)
+        let element = try XCTUnwrap(view.element(id: "s"))
+        let actions = view.segmentActions(for: element)
+        let outgoing = try XCTUnwrap(actions.last?.handler)
+        view.runtime.set("titles", .list([.string("All"), .string("Missed")]))
+        view.updateNow()
+        XCTAssertFalse(outgoing())
+        XCTAssertEqual(view.runtime.value(of: "filter")?.asInt, 0)
+        view.runtime.set("titles", .list([.string("All"), .string("Missed"), .string("Incoming")]))
+        view.updateNow()
+        XCTAssertFalse(outgoing())
+        XCTAssertTrue(view.segmentActions(for: element).last?.handler?() ?? false)
+        XCTAssertEqual(view.runtime.value(of: "filter")?.asInt, 2)
+    }
+
     func testRemovedSegmentCannotBePickedOnRelease() throws {
         let (view, _) = try hosted("""
         state titles = ["All", "Missed", "Outgoing"]

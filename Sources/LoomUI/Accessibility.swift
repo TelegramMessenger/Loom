@@ -671,7 +671,8 @@ extension LoomView {
         guard e.kind == .segments, !e.style.disabled else { return [] }
         return (e.style.steps.asList ?? []).enumerated().map { index, title in
             NSAccessibilityCustomAction(name: title.text, handler: { [weak self, weak e] in
-                guard let self = self, let e = e, !e.style.disabled else { return false }
+                guard let self, let e, !e.style.disabled, !e.style.hidden,
+                      let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
                 self.pickSegment(e, index, changed: Double(index) != e.style.value.rounded(.towardZero))
                 return true
             })
