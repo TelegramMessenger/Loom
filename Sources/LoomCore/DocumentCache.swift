@@ -279,8 +279,14 @@ public enum LoomDocumentCache {
             }
             lock.unlock()
             let prepared = LoomPreparedDocument(document, key: key)
+            return register(prepared, owner: owner)
+        }
+
+        func register(_ prepared: LoomPreparedDocument, owner: LoomDocumentFacts) -> LoomPreparedDocument? {
+            let key = prepared.key
             lock.lock()
             defer { lock.unlock() }
+            guard state.enabled else { return nil }
             if let entry = state.entries[key] {
                 state.touch(entry.prepared)
                 return entry.prepared

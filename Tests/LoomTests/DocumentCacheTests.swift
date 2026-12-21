@@ -77,6 +77,19 @@ final class DocumentCacheTests: XCTestCase {
 
     private let steps: [(String, [Value])] = [("bump", []), ("rename", [.string("Renamed")]), ("bump", []), ("bump", [])]
 
+    func testDisablingCacheRejectsAnInFlightPreparation() throws {
+        let doc = try document()
+        let owner = doc.cacheIdentity
+        let pending = LoomPreparedDocument(doc, key: ObjectIdentifier(owner))
+        LoomDocumentCache.isEnabled = false
+        XCTAssertNil(LoomDocumentCache.registry.register(pending, owner: owner))
+        XCTAssertEqual(LoomDocumentCache.statistics.documents, 0)
+        XCTAssertEqual(LoomDocumentCache.statistics.bytes, 0)
+        LoomDocumentCache.isEnabled = true
+        let fresh = try XCTUnwrap(LoomDocumentCache.prepared(doc))
+        XCTAssertFalse(fresh === pending)
+    }
+
     func testLaterRuntimesOfADocumentAdoptItsCompiledKernels() throws {
         let doc = try document()
         let first = LoomRuntime(document: doc, trust: .app)
