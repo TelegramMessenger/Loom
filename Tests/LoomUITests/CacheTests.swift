@@ -20,6 +20,8 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(LoomCaches.imageBytes, before + ring.bytesPerRow * ring.height)
         BarLayer.knobs.set("knob", knob)
         XCTAssertEqual(LoomCaches.imageBytes, before + ring.bytesPerRow * ring.height + knob.bytesPerRow * knob.height)
+        LoomCaches.purge()
+        XCTAssertEqual(LoomCaches.imageBytes, 0)
     }
 
     func image(_ w: Int, _ h: Int) -> CGImage {

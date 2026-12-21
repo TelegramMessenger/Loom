@@ -115,6 +115,8 @@ public enum LoomCaches {
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()
         LoomIconRaster.shared.removeAll()
+        RadialRaster.cache.removeAll()
+        BarLayer.knobs.removeAll()
         SpinnerLayer.purgeFrames()
         LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()
