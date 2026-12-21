@@ -99,7 +99,10 @@ public enum LoomCaches {
     private static var pressure: DispatchSourceMemoryPressure?
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
-    public static var imageBytes: Int { ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes }
+    public static var imageBytes: Int {
+        ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
+            + RadialRaster.cache.bytes + BarLayer.knobs.bytes
+    }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
 
     public static func purge() {

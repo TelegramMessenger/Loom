@@ -5,6 +5,23 @@ import XCTest
 @testable import LoomUI
 
 final class CacheTests: XCTestCase {
+    func testImageBytesIncludesRadialAndKnobImages() {
+        RadialRaster.cache.removeAll()
+        BarLayer.knobs.removeAll()
+        defer {
+            RadialRaster.cache.removeAll()
+            BarLayer.knobs.removeAll()
+        }
+        let before = LoomCaches.imageBytes
+        let paint = RadialPaint(diameter: 8, scale: 1, background: nil, foreground: CGColor(gray: 1, alpha: 1), lineWidth: 2, twist: false, clockwise: true, cutout: false, cancelIcon: nil, iconOffset: .zero, badge: nil)
+        let ring = image(8, 8)
+        let knob = image(16, 16)
+        RadialRaster.cache.set(.init(paint: paint, part: .ring(.init(alpha: 1, progress: 0.5))), ring)
+        XCTAssertEqual(LoomCaches.imageBytes, before + ring.bytesPerRow * ring.height)
+        BarLayer.knobs.set("knob", knob)
+        XCTAssertEqual(LoomCaches.imageBytes, before + ring.bytesPerRow * ring.height + knob.bytesPerRow * knob.height)
+    }
+
     func image(_ w: Int, _ h: Int) -> CGImage {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
         return ctx.makeImage()!
