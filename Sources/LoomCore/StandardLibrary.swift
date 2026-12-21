@@ -150,7 +150,7 @@ extension VM {
         case .parseInt:
             switch first {
             case let .int(n): return .int(n)
-            case let .double(d): return d.isFinite && abs(d) < 9.2e18 ? .int(Int(d)) : .null
+            case let .double(d): return Int(exactly: d.rounded(.towardZero)).map(Value.int) ?? .null
             case let .string(s):
                 guard let text = numericText(s, limit: 32), let n = Int(text) else { return .null }
                 return .int(n)

@@ -37,6 +37,18 @@ final class NumericTextTests: XCTestCase {
         XCTAssertEqual(output?.last?.asList?.last?.asDouble?.bitPattern, (-0.0).bitPattern)
     }
 
+    func testParseIntChecksTheExactDoubleBoundsAfterTruncation() throws {
+        let lower = Double(Int.min)
+        let upper = -lower
+        let values = [lower.nextDown, lower, -2.75, upper.nextDown, upper]
+        let output = try parse(values.map(Value.double))
+        let expected: [Value] = [
+            [.null, .double(lower.nextDown)], [.int(Int.min), .double(lower)], [.int(-2), .double(-2.75)],
+            [.int(Int.max - 1023), .double(upper.nextDown)], [.null, .double(upper)]
+        ]
+        XCTAssertEqual(output, expected)
+    }
+
     func testNumericValuesKeepTheirDirectConversions() throws {
         let output = try parse([.int(7), .double(2.5), .double(.nan), .double(.infinity), .bool(true)])
         let expected: [Value] = [[.int(7), .double(7)], [.int(2), .double(2.5)], [.null, .null], [.null, .null], [.null, .null]]
