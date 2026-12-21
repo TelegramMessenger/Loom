@@ -116,6 +116,20 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(result.error?.hasPrefix("unknown function Double. Numbers need no casts"), true)
     }
 
+    func testGraphRejectsMalformedPaginationInsteadOfUsingDefaults() throws {
+        let cli = LoomDeveloperCommand(currentDirectory: try workspace())
+        let args = ["graph", "component", "--repo", "."]
+        XCTAssertTrue(cli.run(args).ok)
+        XCTAssertTrue(cli.run(args + ["--offset", "0", "--limit", "1"]).ok)
+        for option in ["--limit", "--offset"] {
+            for value in ["1.5", String(Int.max) + "0"] {
+                let result = cli.run(args + [option, value])
+                XCTAssertFalse(result.ok)
+                XCTAssertEqual(result.payload["error"] as? String, "\(option) takes an integer")
+            }
+        }
+    }
+
     func testDeveloperCommandsAcceptSeveralExplicitLibraryManifests() throws {
         let folder = try workspace()
         try write("host.json", """

@@ -212,7 +212,9 @@ public struct LoomDeveloperCommand {
             return result(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), as: UTF8.self), report)
         case "graph":
             try require(1...1)
-            let graph = try tools.graph(positionals[0], limit: values["--limit"].flatMap(Int.init) ?? 80, offset: values["--offset"].flatMap(Int.init) ?? 0)
+            guard let limit = Int(values["--limit"] ?? "80") else { throw LoomToolError("--limit takes an integer") }
+            guard let offset = Int(values["--offset"] ?? "0") else { throw LoomToolError("--offset takes an integer") }
+            let graph = try tools.graph(positionals[0], limit: limit, offset: offset)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: graph, options: [.sortedKeys]), as: UTF8.self), graph)
         case "budget":
             try require(1...1)
