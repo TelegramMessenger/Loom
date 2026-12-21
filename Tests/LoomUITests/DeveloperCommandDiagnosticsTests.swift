@@ -161,6 +161,22 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertFalse(LoomDeveloperCommand(currentDirectory: folder).run(["docs", "nosuch", "--json"]).ok)
     }
 
+    func testRecordRejectsInvalidAnonymizationBeforeReturningData() throws {
+        let folder = try workspace()
+        try write("sample.loom", "Text(\"Sample\")", to: folder)
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        let args = ["record", "sample.loom", "--anonymize"]
+        let invalid = cli.run(args + ["ture"])
+        XCTAssertFalse(invalid.ok)
+        XCTAssertEqual(invalid.payload["error"] as? String, "--anonymize takes true or false")
+        XCTAssertNil(invalid.payload["tree"])
+        for flag in [true, false] {
+            let report = cli.run(args + [String(flag)])
+            XCTAssertTrue(report.ok, report.message)
+            XCTAssertEqual(report.payload["anonymized"] as? Bool, flag)
+        }
+    }
+
     func testShotNamesTheScenarioAndTheTheme() throws {
         let folder = try workspace()
         try write("s.loom", "VStack { Text(\"x\") }.frame(width: 100, height: 60)\n", to: folder)

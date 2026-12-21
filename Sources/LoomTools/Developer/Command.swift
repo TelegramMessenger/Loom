@@ -208,7 +208,8 @@ public struct LoomDeveloperCommand {
             return result(diff, ["diff": diff, "source": source])
         case "record":
             try require(1...1)
-            let report = try tools.record(screen(positionals[0]), scenario: scenario, width: values["--width"].flatMap(Double.init), step: values["--step"].flatMap(Int.init) ?? -1, element: values["--element"], anonymize: values["--anonymize"] == "true")
+            guard let anonymize = Bool(values["--anonymize"] ?? "false") else { throw LoomToolError("--anonymize takes true or false") }
+            let report = try tools.record(screen(positionals[0]), scenario: scenario, width: values["--width"].flatMap(Double.init), step: values["--step"].flatMap(Int.init) ?? -1, element: values["--element"], anonymize: anonymize)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), as: UTF8.self), report)
         case "graph":
             try require(1...1)
