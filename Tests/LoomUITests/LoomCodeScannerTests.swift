@@ -203,6 +203,18 @@ final class LoomCodeScannerTests: XCTestCase {
         XCTAssertEqual(view.findMatchingBrackets().map { [$0.0, $0.1] }, [arrayOpen, arrayClose])
     }
 
+    func testBracketScanLimitIsSymmetricInUTF16() {
+        let view = LoomCodeTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        for distance in 4095...4097 {
+            view.string = "{🌿" + String(repeating: " ", count: distance - 3) + "}"
+            for caret in [0, distance + 1] {
+                view.setSelectedRange(NSRange(location: caret, length: 0))
+                let match = view.findMatchingBrackets().map { [$0.0, $0.1] }
+                XCTAssertEqual(match, distance <= 4096 ? [0, distance] : nil, "distance \(distance), caret \(caret)")
+            }
+        }
+    }
+
     func testBracketMatchingHandlesNestingBoundariesAndNonMatches() {
         let view = LoomCodeTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         view.string = "VStack { HStack([1, 2]) }"

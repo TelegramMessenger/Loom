@@ -480,9 +480,9 @@ final class LoomCodeTextView: NSTextView {
             let ch = ns.character(at: idx)
             if let close = Self.openToCloseUTF16[ch], !ignoresBracket(at: idx) {
                 var depth = 1
-                let limit = min(len, idx + maxScan)
+                let limit = min(len - 1, idx + maxScan)
                 var i = idx + 1
-                while i < limit {
+                while i <= limit {
                     let cur = ns.character(at: i)
                     if cur == ch, !ignoresBracket(at: i) { depth += 1 }
                     else if cur == close, !ignoresBracket(at: i) {
