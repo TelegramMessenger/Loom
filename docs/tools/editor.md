@@ -64,7 +64,7 @@ A host opens the editor with a configuration, and its `trust` decides what the p
   - `import …` suggests libraries permitted by the document's trust (`.untrusted`, `.user`, `.app`);
   - `lib.` offers that imported library's functions. Large libraries are organized into subgroups (`lib.group.`). Source arguments with a fixed set of string values offer those values;
   - `await …` and `await(timeout: …) …` in actions suggest async library functions and local async helpers. Signature help and hover identify the overload used at the call site;
-  - views, prelude components (from `LoomPrelude`), document components and functions, module exports, stdlib functions (including method syntax), timers (`after`, `every`, `debounce`, `throttle`, `.cancel()`), types and enum cases;
+  - views, prelude components (from `config.completion.prelude`, falling back to `config.prelude`), document components and functions, module exports, stdlib functions (including method syntax), timers (`after`, `every`, `debounce`, `throttle`, `.cancel()`), types and enum cases;
   - the plugin reference includes `plugin`, `network`, and manifest extension points. When comparing `context.point` or `input.point` to a string, completion offers the registered point names. Plugin calls run through the plugin compiler and host;
   - `.modifiers` (view modifiers, `Span` modifiers, and 3D modifiers inside `Scene3D`);
   - theme colour tokens inside `.color(.…)` / `.background(.…)`;
