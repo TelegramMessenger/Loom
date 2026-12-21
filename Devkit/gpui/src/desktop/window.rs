@@ -205,12 +205,15 @@ fn listen(window: &mut Window) {
     });
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
-            let (dx, dy, precise) = match e.delta {
-                ScrollDelta::Pixels(d) => (d.x.into(), d.y.into(), true),
-                ScrollDelta::Lines(d) => (d.x * 40., d.y * 40., false),
+            let unit = match e.delta {
+                ScrollDelta::Pixels(d) => super::scroll::ScrollUnit::Pixels { dx: d.x.into(), dy: d.y.into() },
+                ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
             };
-            input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), dx, dy, precise));
-            settle(window, cx);
+            let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
+            if !normalized.is_zero() {
+                input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
+                settle(window, cx);
+            }
         }
     });
 }
