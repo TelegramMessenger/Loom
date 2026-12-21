@@ -354,7 +354,6 @@ struct SVGBuilder {
 
     mutating func build(_ root: XMLElement) throws {
         collectIds(root)
-        let p = props(root)
         let box = SVGBuilder.numbers(root.attrs["viewBox"] ?? "")
         let w = root.attrs["width"].flatMap { SVGBuilder.absoluteLength($0) }
         let h = root.attrs["height"].flatMap { SVGBuilder.absoluteLength($0) }
@@ -373,9 +372,7 @@ struct SVGBuilder {
         c.height = Float(min(height, 100_000))
         (c.align, c.slice) = SVGBuilder.aspect(root.attrs["preserveAspectRatio"])
         viewport = CGSize(width: vb[2], height: vb[3])
-        scanUnsafe(root.attrs)
-        let style = inherit(SVGStyle(), p)
-        try element(root, isRoot: true, style: style, pending: .identity)
+        try element(root, isRoot: true, style: SVGStyle(), pending: .identity)
     }
 
     mutating func scanUnsafe(_ attrs: [String: String]) {
@@ -744,14 +741,13 @@ struct SVGBuilder {
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
-        let p = isRoot ? [:] : props(e)
-        if !isRoot { scanUnsafe(e.attrs) }
+        let p = props(e)
+        scanUnsafe(e.attrs)
         if p["display"]?.trimmingCharacters(in: .whitespaces) == "none" { return }
-        let style = isRoot ? parentStyle : inherit(parentStyle, p)
-        let rootProps = isRoot ? props(e) : p
-        let local = SVGBuilder.transform(rootProps["transform"]).concatenating(extra)
-        let opacity = SVGBuilder.fraction(rootProps["opacity"] ?? "1") ?? 1
-        let clip = try clipReference(rootProps["clip-path"])
+        let style = inherit(parentStyle, p)
+        let local = SVGBuilder.transform(p["transform"]).concatenating(extra)
+        let opacity = SVGBuilder.fraction(p["opacity"] ?? "1") ?? 1
+        let clip = try clipReference(p["clip-path"])
         switch e.name {
         case "g", "svg", "a", "switch":
             if e.name == "a" { warn("links are not followed; <a> draws as a group") }

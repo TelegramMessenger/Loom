@@ -13,6 +13,16 @@ final class SVGTests: XCTestCase {
         c.verbs[Int(n.verbStart)..<Int(n.verbStart + n.verbCount)].map { VectorVerb(rawValue: $0)! }
     }
 
+    func testRootDisplayNoneSuppressesVisibleDescendants() throws {
+        for attribute in ["display='none'", "style='display: none'"] {
+            let (content, _) = try vector("<svg width='12' height='8' \(attribute)><rect display='inline' width='12' height='8'/></svg>")
+            XCTAssertEqual(content.width, 12)
+            XCTAssertEqual(content.height, 8)
+            XCTAssertTrue(content.nodes.isEmpty, attribute)
+            XCTAssertTrue(content.points.isEmpty, attribute)
+        }
+    }
+
     func testInlineSvgCompilesIntoTheDocument() throws {
         let doc = try LoomCompiler.compile(##"Svg("""<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="#f00"/></svg>""").id("icon")"##)
         XCTAssertEqual(doc.vectors.count, 1)
