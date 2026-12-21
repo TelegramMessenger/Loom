@@ -48,7 +48,8 @@ jobs:
           done
           if [[ "$RUNNER_OS" == Windows ]]; then
             # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
-            swift test
+            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
+            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
           else
             swift test --filter LoomTests "${flags[@]}"
           fi
