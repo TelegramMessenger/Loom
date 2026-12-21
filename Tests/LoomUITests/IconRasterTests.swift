@@ -15,6 +15,17 @@ final class IconRasterTests: XCTestCase {
         return pixel[3]
     }
 
+    func testPixelBoundsAreCheckedBeforeIntegerConversion() throws {
+        let raster = LoomIconRaster(byteLimit: 1 << 20, countLimit: 16)
+        let v = try vector()
+        for extent in [CGFloat.infinity, CGFloat.greatestFiniteMagnitude, 2048.01] {
+            XCTAssertNil(raster.bitmap(v, size: CGSize(width: extent, height: 4), scale: 2))
+            XCTAssertNil(raster.bitmap(v, size: CGSize(width: 4, height: extent), scale: 2))
+        }
+        let edge = try XCTUnwrap(raster.bitmap(v, size: CGSize(width: 2047.75, height: 4), scale: 2))
+        XCTAssertEqual(edge.image.width, 4096)
+    }
+
     func testRasterHasBackingPixelSizeAndDrawsTheShape() throws {
         let raster = LoomIconRaster(byteLimit: 1 << 20, countLimit: 16)
         let v = try vector()

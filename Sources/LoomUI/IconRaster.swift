@@ -86,8 +86,9 @@ public final class LoomIconRaster {
     public func bitmap(_ vector: LoomVector, size: CGSize? = nil, scale: CGFloat) -> LoomIconBitmap? {
         let size = size ?? vector.size
         guard size.width > 0, size.height > 0, scale > 0, scale <= 8 else { return nil }
-        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
-        guard pw > 0, ph > 0, pw <= 4096, ph <= 4096 else { return nil }
+        let width = size.width * scale, height = size.height * scale
+        guard width > 0, height > 0, width <= 4096, height <= 4096 else { return nil }
+        let pw = Int(width.rounded(.up)), ph = Int(height.rounded(.up))
         let solid = LoomIconRaster.solidColor(vector.content)
         let color = solid.map { LoomVectorRender.color($0) }
         let key = VectorRasterKey(digest: vector.digest, width: pw, height: ph, current: 0x0000_00ff, tint: solid == nil ? 1 : 0)
