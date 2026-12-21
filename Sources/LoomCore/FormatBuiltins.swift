@@ -13,6 +13,7 @@ public enum LoomLocaleFormatters {
     private static let lock = NSLock()
     private static let capacity = 64
 
+    #if canImport(ObjectiveC)
     private static let temperatureSuffix: String = {
         let formatter = MeasurementFormatter()
         formatter.locale = Locale.current
@@ -29,6 +30,15 @@ public enum LoomLocaleFormatters {
         let valueString = formatter.string(from: Measurement(value: value, unit: UnitTemperature.celsius)).trimmingCharacters(in: CharacterSet(charactersIn: "0123456789-,.").inverted)
         return valueString + temperatureSuffix
     }
+    #else
+    public static func temperature(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale.current
+        formatter.maximumFractionDigits = 0
+        let valueString = formatter.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value)
+        return valueString + "°C"
+    }
+    #endif
 
     private struct ZoneLocaleKey: Hashable {
         let locale: Locale

@@ -180,7 +180,9 @@ public enum LoomText {
 }
 
 private enum LoomLinkDetector {
+    #if canImport(ObjectiveC)
     static let dataDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    #endif
     static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.ton\b"#)
     static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
@@ -222,6 +224,7 @@ private enum LoomLinkDetector {
         guard containsSomething else { return [] }
         var results: [NSRange] = []
         let full = NSRange(location: 0, length: length)
+        #if canImport(ObjectiveC)
         dataDetector?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
             guard let match else { return }
             let scheme = match.url?.scheme?.lowercased()
@@ -230,6 +233,7 @@ private enum LoomLinkDetector {
                 results.append(match.range)
             }
         }
+        #endif
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
             if let match { results.append(match.range) }
         }

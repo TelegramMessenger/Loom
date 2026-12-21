@@ -22,6 +22,7 @@ final class LocalizedFormatStyleTests: XCTestCase {
         return runtime.value(of: "out") ?? .null
     }
 
+    #if canImport(Darwin)
     private func expected(_ seconds: Int, locale: String) -> String? {
         let formatter = DateComponentsFormatter()
         var calendar = Calendar.current
@@ -31,8 +32,10 @@ final class LocalizedFormatStyleTests: XCTestCase {
         formatter.unitsStyle = .full
         return formatter.string(from: TimeInterval(seconds))
     }
+    #endif
 
     func testFullDurationSpellsUnitsOutInTheLocale() throws {
+        #if canImport(Darwin)
         for locale in ["en_US", "ru_RU", "de_DE", "ja_JP"] {
             let env = LocaleEnvironment(locale)
             for seconds in [1, 59, 60, 65, 3599, 3600, 3601, 3661, 7325, 90061] {
@@ -40,6 +43,7 @@ final class LocalizedFormatStyleTests: XCTestCase {
             }
         }
         XCTAssertEqual(try eval("formatDuration(65, \"full\")", env: LocaleEnvironment("en_US")).asString, "1 minute, 5 seconds")
+        #endif
         XCTAssertEqual(try eval("formatDuration(-1, \"full\")", env: LocaleEnvironment("en_US")), .null)
     }
 

@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -127,7 +129,9 @@ final class HostDependentBuiltinTests: XCTestCase {
 
     func testSymbolAvailableFollowsTheSystemAndIsNeverFolded() throws {
         var system = false
+        #if canImport(AppKit)
         if #available(macOS 11.0, *) { system = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: nil) != nil }
+        #endif
         XCTAssertEqual(try run("symbolAvailable(arg)", "lock.shield.fill"), .bool(system))
         XCTAssertEqual(try run("symbolAvailable(arg)", "loom.no.such.symbol"), .bool(false))
         XCTAssertEqual(try run("symbolAvailable(\"lock.shield.fill\")"), .bool(system))

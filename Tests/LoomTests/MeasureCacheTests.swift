@@ -120,8 +120,10 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     func testElementStaysWithinItsMallocClass() {
+        #if canImport(ObjectiveC)
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 592)
         XCTAssertLessThanOrEqual(class_getInstanceSize(MeasureMemo.self), 96)
+        #endif
     }
 
     func testAMorphBetweenTwoSizesMeasuresNothingAfterTheFirstRoundTrip() throws {
