@@ -237,7 +237,14 @@ final class LayoutWorkCountTests: XCTestCase {
     func testInterruptedToggleWork() throws {
         let page = try Page(LayoutWorkCountTests.interrupted, size: CGSize(width: 400, height: 800))
         let events = (0..<20).map { _ in { _ = page.runtime.handle("toggle") } }
-        XCTAssertEqual(page.work(events), Work(measured: 60, texts: 60, placed: 440, arranged: 40, realized: 0))
+        XCTAssertEqual(page.work(events), Work(measured: 60, texts: 40, placed: 440, arranged: 40, realized: 0))
+        let doc = try LoomCompiler.compile(Self.interrupted)
+        for open in [true, false] {
+            _ = page.work { page.runtime.set("open", .bool(open)) }
+            var shot = RelayoutFuzzTests.Shot()
+            RelayoutFuzzTests.shot(page.runtime.root, &shot, page.measurer)
+            XCTAssertEqual(shot, RelayoutFuzzTests.fresh(doc, ["open": .bool(open)], page.size))
+        }
     }
 
     static let feed = """
@@ -293,6 +300,151 @@ final class LayoutWorkCountTests: XCTestCase {
         let large = try lazyListWork(rows: 100_000)
         XCTAssertEqual(small, large)
         XCTAssertEqual(small, [Work(measured: 155, texts: 76, placed: 156, arranged: 79, realized: 38), Work(measured: 43, texts: 20, placed: 44, arranged: 23, realized: 10), Work(measured: 0, texts: 0, placed: 1, arranged: 0, realized: 0), Work(measured: 3, texts: 0, placed: 90, arranged: 3, realized: 0), Work(measured: 6, texts: 3, placed: 53, arranged: 5, realized: 0)])
+    }
+
+    func testNestedTyping() throws {
+        let count = 500
+        let fields = (0..<count).map { "state field\($0) = \"seed\"" }
+        let rows = (0..<count).map { i in
+            """
+            VStack(spacing: 2, align: .leading) {
+                Text("Label \(i)")
+                VStack(align: .leading) {
+                    Text(field\(i)).fontSize(font).frame(maxWidth: .infinity)
+                    if details { Text("Details") }
+                }.padding(3)
+            }.frame(maxWidth: .infinity)
+            """
+        }
+        let source = (fields + ["state font = 13", "state details = false",
+            "ScrollView { VStack(spacing: 4, align: .leading) {"] + rows + ["} }"]).joined(separator: "\n")
+        let doc = try LoomCompiler.compile(source)
+        let measurer = RelayoutFuzzTests.Measurer()
+        let session = LoomLayoutSession(document: doc, measurer: measurer)
+        let engine = session.engine
+        var state = [String: Value]()
+        var viewport = CGSize(width: 320, height: 640)
+        var random = RelayoutFuzzTests.Generator(state: 192)
+        var edits = [UInt64](), resizes = [UInt64]()
+        var work = Work()
+        let root = session.layout(in: viewport)
+        let verify = ProcessInfo.processInfo.environment["LOOM_LAYOUT_BENCH"] == nil
+        for step in 0..<1_000 {
+            let field = "field\(random.next(count))"
+            let text = String(repeating: "word ", count: 1 + random.next(32))
+            state[field] = .string(text)
+            session.runtime.set(field, .string(text))
+            let before = (engine.measureCount, measurer.calls, engine.placeCount, engine.arrangeCount)
+            let start = DispatchTime.now().uptimeNanoseconds
+            _ = session.layout(in: viewport)
+            edits.append(DispatchTime.now().uptimeNanoseconds - start)
+            work.measured += engine.measureCount - before.0
+            work.texts += measurer.calls - before.1
+            work.placed += engine.placeCount - before.2
+            work.arranged += engine.arrangeCount - before.3
+            if verify {
+                var shot = RelayoutFuzzTests.Shot()
+                RelayoutFuzzTests.shot(root, &shot, measurer)
+                let fresh = RelayoutFuzzTests.fresh(doc, state, viewport)
+                guard shot == fresh else {
+                    return XCTFail("edit \(step): \(LayoutWorkFuzzTests.firstDifference(shot, fresh)), stale \(shot.stale.prefix(5))")
+                }
+            }
+            if step % 10 == 9 {
+                viewport.width = viewport.width == 320 ? 245 : 320
+                let resize = DispatchTime.now().uptimeNanoseconds
+                _ = session.layout(in: viewport)
+                resizes.append(DispatchTime.now().uptimeNanoseconds - resize)
+            }
+            if step % 100 == 99 {
+                state["font"] = .int(step % 200 == 99 ? 16 : 13)
+                state["details"] = .bool(step % 200 == 99)
+                for key in ["font", "details"] { session.runtime.set(key, state[key]!) }
+                _ = session.layout(in: viewport)
+            }
+            RelayoutFuzzTests.settle(root)
+        }
+        print("Nested p95 ns \(edits.sorted()[949]), resize \(resizes.sorted()[94]), \(work)")
+        XCTAssertLessThan(work.texts, 4_000)
+    }
+
+    func testWrappingMovesCleanFieldsWithoutLayingThemOutAgain() throws {
+        let doc = try LoomCompiler.compile("""
+        state value = "short"
+        state hidden = false
+        state font = 12
+        ScrollView {
+            VStack(spacing: 3) {
+                Text(value).fontSize(font).frame(maxWidth: .infinity)
+                for i in range(40) {
+                    Text("row").frame(maxWidth: .infinity).hidden(hidden && i == 3)
+                }
+            }
+        }
+        """)
+        let m = RelayoutFuzzTests.Measurer()
+        let session = LoomLayoutSession(document: doc, measurer: m)
+        var size = CGSize(width: 120, height: 300)
+        let root = session.layout(in: size)
+        RelayoutFuzzTests.settle(root)
+        let text = Value.string("one two three four five six seven eight")
+        let calls = m.calls
+        let placed = session.engine.placeCount
+        session.runtime.set("value", text)
+        _ = session.layout(in: size)
+        XCTAssertEqual(m.calls - calls, 1)
+        XCTAssertLessThan(session.engine.placeCount - placed, 10)
+        var state = ["value": text]
+        for step in 0..<6 {
+            if step == 1 { state["hidden"] = .bool(true) }
+            if step == 2 { state["font"] = .int(21) }
+            if step == 3 { size.width = 93.5 }
+            if step == 4 { state["hidden"] = .bool(false) }
+            if step == 5 {
+                session.engine.scale = 3
+                session.engine.interfaceScale = 1.5
+                session.runtime.invalidateAllLayout()
+            }
+            for (key, value) in state { session.runtime.set(key, value) }
+            _ = session.layout(in: size)
+            var actual = RelayoutFuzzTests.Shot()
+            RelayoutFuzzTests.shot(root, &actual, m)
+            let reference = LoomLayoutSession(document: doc, state: state, measurer: RelayoutFuzzTests.Measurer())
+            reference.engine.scale = session.engine.scale
+            reference.engine.interfaceScale = session.engine.interfaceScale
+            var expected = RelayoutFuzzTests.Shot()
+            RelayoutFuzzTests.shot(reference.layout(in: size), &expected)
+            XCTAssertEqual(actual, expected, "step \(step)")
+        }
+    }
+
+    func testCachedWidthReusesOnlyUnbrokenText() throws {
+        let doc = try LoomCompiler.compile("""
+        state value = "short"
+        VStack { Text(value).frame(maxWidth: .infinity) }
+        """)
+        let m = RelayoutFuzzTests.Measurer()
+        let session = LoomLayoutSession(document: doc, measurer: m)
+        func layout(_ width: CGFloat) {
+            _ = session.layout(in: CGSize(width: width, height: 200))
+        }
+        layout(160)
+        layout(80)
+        layout(160)
+        let calls = m.calls
+        layout(80)
+        layout(160)
+        XCTAssertEqual(m.calls, calls)
+        session.runtime.set("value", .string("one two three four five six"))
+        layout(80)
+        let narrow = session.runtime.root.layoutChildren[0].frame
+        layout(160)
+        let wide = session.runtime.root.layoutChildren[0].frame
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        let wrappedCalls = m.calls
+        layout(80)
+        XCTAssertGreaterThan(m.calls, wrappedCalls)
+        XCTAssertEqual(session.runtime.root.layoutChildren[0].frame, narrow)
     }
 }
 

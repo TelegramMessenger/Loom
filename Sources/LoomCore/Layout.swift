@@ -501,20 +501,25 @@ public final class LayoutEngine {
         return e.frame == frame
     }
 
+    @inline(__always)
+    private func markMoved(_ e: Element, to origin: CGPoint) {
+        noteMove(e, to: origin)
+        e.touched = true
+        e.dirty.insert(.moved)
+        var p = e.parent
+        while let x = p, x.kind.isTransparent || !x.touched {
+            x.touched = true
+            p = x.parent
+        }
+    }
+
     public func place(_ e: Element, _ frame: CGRect) {
         var frame = e.storedStyle.margin.map { m in CGRect(x: frame.minX + m.leading, y: frame.minY + m.top, width: max(0, frame.width - m.horizontal), height: max(0, frame.height - m.vertical)) } ?? frame
         if rightToLeft || e.storedDirection != 0 { frame = directed(e, frame) }
         storedPlaceCount &+= 1
         if e.frame != frame {
             if e.frame != .zero, e.layoutParentKind == .list || e.layoutParentKind == .hlist { rowsResized = true }
-            noteMove(e, to: frame.origin)
-            e.touched = true
-            e.dirty.insert(.moved)
-            var p = e.parent
-            while let x = p, x.kind.isTransparent || !x.touched {
-                x.touched = true
-                p = x.parent
-            }
+            markMoved(e, to: frame.origin)
         }
         if !e.subtreeNeedsLayout && !e.needsLayout && e.frame.size == frame.size {
             e.frame = frame
@@ -526,7 +531,11 @@ public final class LayoutEngine {
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
         if e.kind == .text {
             let width = LayoutEngine.textWidthKey(inner.width)
-            if e.textMeasureWidth != width && !(width < e.textMeasureWidth && width >= (e.measureMemo?.textFloor ?? .nan)) {
+            // An unbroken, untruncated line still fits when a cached proposal
+            // widens again. Invalidation clears textMeasureWidth, and a nested
+            // measure uses negative infinity while the host is being called.
+            if e.textMeasureWidth != width,
+               !e.textMeasureWidth.isFinite || !(width >= (e.measureMemo?.textFloor ?? .nan)) {
                 _ = measureText(e, inner.width)
             }
         } else {
@@ -680,7 +689,18 @@ public final class LayoutEngine {
         let origin = CGPoint(x: padding.leading, y: padding.top)
         switch e.kind {
         case .vstack:
-            return stack(e, inner, vertical: true, spacing: e.storedStyle.spacing ?? 8, place: place, origin: origin, range: &range)
+            let spacing = e.storedStyle.spacing ?? 8
+            let children = e.layoutChildren
+            if !bandsStacks, let first = children.first {
+                if !place, inner.height == .infinity {
+                    return measureColumn(e, children, inner, spacing: spacing, range: &range)
+                }
+                if place, !rightToLeft, children.count > 1, first.measured.width == inner.width,
+                   placeNaturalColumn(children, inner, spacing: spacing, origin: origin) {
+                    return inner
+                }
+            }
+            return stack(e, inner, vertical: true, spacing: spacing, place: place, origin: origin, range: &range)
         case .list:
             return list(e, inner, place: place, origin: origin)
         case .hlist:
@@ -1143,6 +1163,58 @@ public final class LayoutEngine {
         var scratch = scratchBuffers.popLast() ?? Scratch()
         if scratch.sizes.count < count { scratch.sizes = Array(repeating: .zero, count: count) }
         return scratch
+    }
+
+    // An unbounded column proposes the same width and infinite height to every child.
+    // No flex distribution or per-child scratch storage is needed for measurement.
+    private func measureColumn(_ e: Element, _ children: [Element], _ inner: CGSize,
+                               spacing: CGFloat, range: inout MeasureWidthRange) -> CGSize {
+        var height = CGFloat(children.count - 1) * spacing
+        var width: CGFloat = 0
+        Element.withEach(children) { child in
+            let answer = size(child, inner)
+            width = max(width, answer.width)
+            height += answer.height
+        }
+        if width < inner.width, inner.width.isFinite, LayoutEngine.canNarrowBox(e, children, inner.width) {
+            range = .narrower
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    // Only reuse exact, full-width answers. Check the whole column before placing
+    // anything so the general path can still run callbacks in their original order.
+    private func placeNaturalColumn(_ children: [Element], _ inner: CGSize, spacing: CGFloat, origin: CGPoint) -> Bool {
+        let proposal = CGSize(width: inner.width, height: .infinity)
+        var scratch = takeScratch(children.count)
+        defer { scratchBuffers.append(scratch) }
+        var height = CGFloat(children.count - 1) * spacing
+        var i = 0
+        // Snapshot sizes before callbacks can reenter the engine and change a
+        // later sibling's last proposal.
+        Element.withEach(children) { child in
+            guard i >= 0, child.measuredFor == proposal, child.measured.width == inner.width,
+                  child.storedDirection == 0, child.storedStyle.layoutBox == nil,
+                  !isFlexible(child, vertical: true) else { i = -1; return }
+            scratch.sizes[i] = child.measured
+            height += child.measured.height
+            i += 1
+        }
+        guard i == children.count, height == inner.height else { return false }
+        var y = origin.y
+        i = 0
+        Element.withEach(children) { child in
+            let frame = CGRect(x: origin.x, y: y, width: inner.width, height: scratch.sizes[i].height)
+            if child.needsLayout || child.subtreeNeedsLayout || child.frame.size != frame.size {
+                place(child, frame)
+            } else if child.frame.origin != frame.origin {
+                markMoved(child, to: frame.origin)
+                child.frame = frame
+            }
+            y += frame.height + spacing
+            i += 1
+        }
+        return true
     }
 
     @inline(never)
