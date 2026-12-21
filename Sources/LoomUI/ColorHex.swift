@@ -29,7 +29,7 @@ extension NSColor {
     }
 
     public func loomHex(in colorSpace: NSColorSpace, uppercase: Bool = true) -> String? {
-        guard let converted = usingColorSpace(colorSpace) else { return nil }
+        guard colorSpace.colorSpaceModel == .rgb, let converted = usingColorSpace(colorSpace) else { return nil }
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0

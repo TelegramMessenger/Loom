@@ -3,6 +3,13 @@ import XCTest
 @testable import LoomUI
 
 final class ColorHexTests: XCTestCase {
+    func testHexRejectsNonRGBDestinations() {
+        let gray = NSColor(deviceWhite: 0.5, alpha: 1)
+        XCTAssertNil(gray.loomHex(in: .deviceGray))
+        XCTAssertNil(gray.loomHex(in: .deviceCMYK))
+        XCTAssertNotNil(gray.loomHex(in: .sRGB))
+    }
+
     func testSRGBHexFormattingClampingAndFallbacks() {
         let color = NSColor(srgbRed: 1, green: 0, blue: 0.5, alpha: 0.8)
         XCTAssertEqual(color.loomSRGBHex, "#FF0080CC")
