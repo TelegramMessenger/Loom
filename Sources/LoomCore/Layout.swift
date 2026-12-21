@@ -514,6 +514,7 @@ public final class LayoutEngine {
             e.frame = frame
             return
         }
+        let previousWidth = e.frame.width
         e.frame = frame
         let padding = e.storedStyle.padding
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
@@ -525,7 +526,7 @@ public final class LayoutEngine {
         } else {
             storedArrangeCount &+= 1
             var range = MeasureWidthRange.exact
-            _ = arrange(e, inner, place: true, range: &range)
+            _ = arrange(e, inner, place: true, range: &range, previousWidth: previousWidth)
         }
         e.needsLayout = false
         e.subtreeNeedsLayout = false
@@ -545,6 +546,7 @@ public final class LayoutEngine {
         if e.kind == .hscroll, !e.storedStyle.pager {
             e.contentSize = .zero
             e.scrollOffset.x = 0
+            e.revealed = (nil, 0)
         }
         if !e.needsLayout { e.invalidateSubtreeLayout() }
     }
@@ -667,7 +669,7 @@ public final class LayoutEngine {
         return mainAvail
     }
 
-    private func arrange(_ e: Element, _ inner: CGSize, place: Bool, range: inout MeasureWidthRange) -> CGSize {
+    private func arrange(_ e: Element, _ inner: CGSize, place: Bool, range: inout MeasureWidthRange, previousWidth: CGFloat = 0) -> CGSize {
         let padding = e.storedStyle.padding
         let origin = CGPoint(x: padding.leading, y: padding.top)
         switch e.kind {
@@ -772,6 +774,7 @@ public final class LayoutEngine {
             var h: CGFloat = 0
             let mirrored = place && e.storedDirection & Element.directionRTL != 0
             let oldContentWidth = e.contentSize.width
+            let keep = place && e.frame.width < previousWidth ? visibleReveal(in: e, width: previousWidth) : nil
             if mirrored {
                 var total: CGFloat = 0
                 for c in children { total += self.size(c, p).width }
@@ -788,7 +791,7 @@ public final class LayoutEngine {
                 e.contentSize = CGSize(width: x + e.storedStyle.padding.horizontal, height: (inner.height.isFinite ? inner.height : h) + e.storedStyle.padding.vertical)
                 let maxX = max(0, e.contentSize.width - e.frame.width)
                 if mirrored { e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + e.contentSize.width - oldContentWidth }
-                reveal(e, maxX: maxX)
+                reveal(e, maxX: maxX, keeping: keep)
                 e.scrollOffset.x = min(max(0, e.scrollOffset.x), maxX)
                 e.scrollOffset.y = 0
             }
@@ -1013,7 +1016,25 @@ public final class LayoutEngine {
         return true
     }
 
-    private func reveal(_ e: Element, maxX: CGFloat) {
+    private func visibleReveal(in e: Element, width: CGFloat) -> Element? {
+        guard let id = e.revealed.id, !id.isEmpty, id == e.style.text,
+              let target = LayoutEngine.descendant(of: e, id: id) else { return nil }
+        let f = revealFrame(target, in: e)
+        let x = e.scrollOffset.x
+        return f.width > 0 && f.minX >= x - 0.5 && f.maxX <= x + width + 0.5 ? target : nil
+    }
+
+    private func revealFrame(_ target: Element, in e: Element) -> CGRect {
+        var f = target.frame
+        var p = target.layoutParent
+        while let x = p, x !== e {
+            f = f.offsetBy(dx: x.frame.minX, dy: 0)
+            p = x.layoutParent
+        }
+        return f
+    }
+
+    private func reveal(_ e: Element, maxX: CGFloat, keeping target: Element?) {
         let id = e.style.text
         let content = e.contentSize.width
         let last = e.revealed
@@ -1021,17 +1042,18 @@ public final class LayoutEngine {
             if let lastID = last.id, !lastID.isEmpty { e.revealed = (id, content) }
             return
         }
-        guard last.id != id || last.width != content else { return }
         let viewport = e.frame.width
+        if last.id == id, last.width == content {
+            if let target {
+                let f = revealFrame(target, in: e)
+                e.scrollOffset.x = min(f.minX, max(e.scrollOffset.x, f.maxX - viewport))
+            }
+            return
+        }
         guard viewport > 0, let target = LayoutEngine.descendant(of: e, id: id) else { return }
         e.revealed = (id, content)
         guard content >= viewport else { return }
-        var f = target.frame
-        var p = target.layoutParent
-        while let x = p, x !== e {
-            f = f.offsetBy(dx: x.frame.minX, dy: 0)
-            p = x.layoutParent
-        }
+        let f = revealFrame(target, in: e)
         let visible = e.scrollOffset.x
         let offset: CGFloat
         if e.storedStyle.justify == "center" {

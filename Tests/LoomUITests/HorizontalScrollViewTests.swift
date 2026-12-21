@@ -111,6 +111,61 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual(page.scrollOffset.y, 30, "mouse wheels route per event")
     }
 
+    func testNarrowingKeepsAVisibleTargetWithoutUndoingManualScroll() throws {
+        for centered in [false, true] {
+            let (view, _, strip) = try make(reveal: "t8", center: centered)
+            view.setFrameSize(NSSize(width: 190, height: 400))
+            view.updateNow()
+            XCTAssertEqual(strip.scrollOffset.x, 625)
+            view.setFrameSize(NSSize(width: 130, height: 400))
+            view.updateNow()
+            XCTAssertEqual(strip.scrollOffset.x, 685)
+            let tile = try XCTUnwrap(view.element(id: "t8"))
+            let bounds = view.renderedFrame(strip)
+            let card = view.renderedFrame(tile)
+            XCTAssertGreaterThanOrEqual(card.minX, bounds.minX)
+            XCTAssertLessThanOrEqual(card.maxX, bounds.maxX)
+            let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
+            XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+
+            view.scroll(strip, byX: -1000)
+            view.setFrameSize(NSSize(width: 110, height: 400))
+            view.updateNow()
+            XCTAssertEqual(strip.scrollOffset.x, 0)
+        }
+    }
+
+    func testNarrowingUsesTheNewPositionWhenTheStripReflows() throws {
+        let doc = try LoomCompiler.compile("""
+        state leading = 220
+        ScrollView(.horizontal, reveal: "item") {
+            Spacer().frame(width: leading)
+            Rect().frame(width: 50, height: 40).id("item")
+            Spacer().frame(width: 520 - leading)
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 40))
+        view.updateNow()
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.renderedFrame(item).minX, 220)
+        view.runtime.set("leading", .int(20))
+        view.setFrameSize(NSSize(width: 200, height: 40))
+        view.updateNow()
+        XCTAssertEqual(view.renderedFrame(item).minX, 20)
+    }
+
+    func testDirectionChangesRevealTheSameTargetAgain() throws {
+        let (view, _, strip) = try make(reveal: "t8", center: true)
+        for direction: NSUserInterfaceLayoutDirection in [.rightToLeft, .leftToRight] {
+            view.userInterfaceLayoutDirection = direction
+            view.updateNow()
+            let tile = try XCTUnwrap(view.element(id: "t8"))
+            XCTAssertEqual(view.renderedFrame(tile).midX, view.renderedFrame(strip).midX, accuracy: 0.5)
+            let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
+            XCTAssertNil(layer.content.animation(forKey: LoomView.revealKey))
+        }
+    }
+
     func testTheFirstFrameIsAlreadyRevealed() throws {
         let (_, _, strip) = try make(reveal: "t8")
         XCTAssertEqual(strip.scrollOffset.x, 620)
