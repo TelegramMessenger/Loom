@@ -252,14 +252,13 @@ public enum LoomLocaleFormatters {
                 negative = bytes[0] == 45
                 bytes.removeFirst()
             }
-            guard !bytes.isEmpty, bytes.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            guard !bytes.isEmpty, bytes.count <= unitsDigitLimit, bytes.allSatisfy({ (48...57).contains($0) }) else { return nil }
             source = bytes
         default: return nil
         }
         var start = 0
         while start < source.count - 1, source[start] == 48 { start += 1 }
         let digits = Array(source[start...])
-        guard digits.count <= unitsDigitLimit else { return nil }
         if digits == [48] { negative = false }
         return (negative, digits)
     }

@@ -244,6 +244,14 @@ final class FormatBuiltinTests: XCTestCase {
         return text
     }
 
+    func testFormatUnitsCountsLeadingZerosButNotTheSign() throws {
+        let digits = String(repeating: "0", count: 79) + "7"
+        for sign in ["", "+", "-"] {
+            XCTAssertEqual(try eval("formatUnits(\"\(sign)\(digits)\", 0)"), .string(sign == "-" ? "-7" : "7"))
+            XCTAssertEqual(try eval("formatUnits(\"\(sign)0\(digits)\", 0)"), .null)
+        }
+    }
+
     func testFormatUnitsShiftsTheDecimalPointExactly() throws {
         var generator = Generator(state: 5)
         for _ in 0 ..< 400 {
