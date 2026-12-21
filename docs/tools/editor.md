@@ -149,7 +149,7 @@ These calls drive the editor the same way the tests and the shot tool do; automa
 - The preview compiles at the configuration's `trust` (`.user` by default). Preview a plugin at `.user` and a widget at `.untrusted`, or calls that the host will reject work in the editor.
 - The installed in-process compiler can reuse parsed syntax for an app-trusted file import when the source bytes match. Each compilation still resolves and validates imports, checks the module limits and links a fresh graph. The cache is bounded by entry count and retained source bytes.
 - An override saved from the editor must keep every state slot of the bundled screen; the editor warns and does not apply one that drops a slot ([overrides.md](../overrides.md)).
-- Close tabs you no longer need (`⌘W`): each open tab keeps its own `LoomView` and `LoomRuntime` alive.
+- The browser keeps up to ten tabs open. When the editor cache exceeds `warmCapacity` (default four, minimum one active editor), it discards the least recently used editor and releases its preview runtime. Returning to that tab recreates the editor. Close tabs with `⌘W`.
 - Headless shots of the editor draw host media and images as stubs unless the configuration supplies `media` and `images`.
 
 ## Watch and "why did this update" (design, not built)
