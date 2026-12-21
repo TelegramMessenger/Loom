@@ -116,6 +116,29 @@ public enum LoomText {
     }
 
     @available(macOS 26, *)
+    private static func kmpSearch(_ text: Span<UInt8>, _ part: Span<UInt8>, from start: Int) -> Bool {
+        let length = part.count
+        var failure = [Int](repeating: 0, count: length)
+        var k = 0
+        for j in 1 ..< length {
+            while k > 0, part[j] != part[k] { k = failure[k - 1] }
+            if part[j] == part[k] { k += 1 }
+            failure[j] = k
+        }
+        var matched = 0
+        var i = start
+        let total = text.count
+        while i < total {
+            let byte = text[i]
+            while matched > 0, byte != part[matched] { matched = failure[matched - 1] }
+            if byte == part[matched] { matched += 1 }
+            if matched == length { return true }
+            i += 1
+        }
+        return false
+    }
+
+    @available(macOS 26, *)
     static func search(_ text: Span<UInt8>, _ part: Span<UInt8>) -> Bool {
         let length = part.count
         guard length <= text.count else { return false }
@@ -123,11 +146,14 @@ public enum LoomText {
         let first = part[0]
         var i = 0
         let last = text.count - length
+        var remaining = text.count <= Int.max / 2 ? max(text.count * 2, 256) : Int.max
         while i <= last {
             if text[i] == first {
                 var k = 1
                 while k < length, text[i + k] == part[k] { k += 1 }
                 if k == length { return true }
+                remaining -= k
+                if remaining < 0 { return i < last && kmpSearch(text, part, from: i + 1) }
             }
             i += 1
         }
@@ -141,15 +167,22 @@ public enum LoomText {
         let rest = part.index(after: part.startIndex)
         var left = total - length
         var i = text.startIndex
+        var remaining = total <= Int.max / 2 ? max(total * 2, 256) : Int.max
         while true {
             if text[i] == first {
                 var a = text.index(after: i)
                 var b = rest
+                var matched = 1
                 while b != part.endIndex, text[a] == part[b] {
                     a = text.index(after: a)
                     b = part.index(after: b)
+                    matched += 1
                 }
                 if b == part.endIndex { return true }
+                remaining -= matched
+                if remaining < 0 {
+                    return left > 0 && VM.patternIndex(of: Array(part), in: text[text.index(after: i)...], from: 0) >= 0
+                }
             }
             if left == 0 { return false }
             left -= 1

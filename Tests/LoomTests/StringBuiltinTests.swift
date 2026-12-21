@@ -114,6 +114,41 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertFalse(LoomText.search("".utf8, "a".utf8))
     }
 
+    func testPlainByteSearchFallbackMatchesHitsAndMissesOnBothPaths() {
+        let cases: [(String, String, Bool)] = [
+            (String(repeating: "a", count: 2_000), String(repeating: "a", count: 1_000) + "b", false),
+            (String(repeating: "a", count: 2_000) + "b", String(repeating: "a", count: 1_000) + "b", true),
+            (String(repeating: "ab", count: 1_000) + "ac", String(repeating: "ab", count: 400) + "ac", true),
+            (String(repeating: "ab", count: 1_000) + "ad", String(repeating: "ab", count: 400) + "ac", false),
+            (String(repeating: "a", count: 1_200), String(repeating: "a", count: 1_200), true),
+            (String(repeating: "a", count: 1_200), String(repeating: "a", count: 1_201), false),
+            (String(repeating: "aab", count: 600), String(repeating: "aab", count: 200) + "x", false),
+            (String(repeating: "a", count: 500) + "b" + String(repeating: "a", count: 500), String(repeating: "a", count: 400) + "b" + String(repeating: "a", count: 400), true),
+        ]
+        for (text, part, expected) in cases {
+            XCTAssertEqual(LoomText.search(text.utf8, part.utf8), expected)
+            XCTAssertEqual(LoomText.contains(text, part), expected)
+            if #available(macOS 26, *) {
+                XCTAssertEqual(LoomText.search(text.utf8.span, part.utf8.span), expected)
+            }
+        }
+        var state: UInt64 = 0x5EED_CAFE_BABE_0003
+        func next(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        let alphabet = ["a", "b"]
+        for _ in 0..<200 {
+            let text = (0..<(50 + next(300))).map { _ in alphabet[next(2)] }.joined()
+            let part = (0..<(10 + next(60))).map { _ in alphabet[next(2)] }.joined()
+            let expected = text.contains(part)
+            XCTAssertEqual(LoomText.search(text.utf8, part.utf8), expected)
+            if #available(macOS 26, *) {
+                XCTAssertEqual(LoomText.search(text.utf8.span, part.utf8.span), expected)
+            }
+        }
+    }
+
     func testPlainScanAcrossWordBoundaries() {
         for count in 0...32 {
             let prefix = String(repeating: "a", count: count)

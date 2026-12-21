@@ -406,7 +406,7 @@ extension VM {
         return patternIndex(of: Array(part), in: text[startIndex...], from: start)
     }
 
-    private static func patternIndex<Text: Sequence>(of needle: [Text.Element], in text: Text, from start: Int) -> Int where Text.Element: Equatable {
+    static func patternIndex<Text: Sequence>(of needle: [Text.Element], in text: Text, from start: Int) -> Int where Text.Element: Equatable {
         guard !needle.isEmpty else { return start }
         var failure = [Int](repeating: 0, count: needle.count)
         var k = 0
