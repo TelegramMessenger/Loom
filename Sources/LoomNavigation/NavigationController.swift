@@ -320,8 +320,11 @@ public final class LoomNavigationStage: NSView {
     }
 
     public func setPageFrame(_ frame: NSRect, for page: NSView, animated: Bool) {
-        guard animated, let layer = page.layer, page.frame != frame else {
-            if page.frame != frame { page.frame = frame }
+        guard page.frame != frame else { return }
+        guard animated, let layer = page.layer else {
+            page.layer?.removeAnimation(forKey: "loom.header.position")
+            page.layer?.removeAnimation(forKey: "loom.header.bounds")
+            page.frame = frame
             return
         }
         let presentation = layer.presentation() ?? layer

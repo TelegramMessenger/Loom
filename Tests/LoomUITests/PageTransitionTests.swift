@@ -108,6 +108,27 @@ final class LoomPageTransitionTests: XCTestCase {
         XCTAssertEqual(settle?.duration ?? 0, 0.25, accuracy: 0.0001)
     }
 
+    func testImmediatePageResizeClearsThePreviousHeaderMotion() throws {
+        let stage = LoomNavigationStage(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let page = NSView(frame: stage.bounds)
+        page.wantsLayer = true
+        stage.addSubview(page)
+        let layer = try XCTUnwrap(page.layer)
+        let target = NSRect(x: 0, y: 48, width: 800, height: 570)
+        stage.setPageFrame(target, for: page, animated: true)
+        XCTAssertNotNil(layer.animation(forKey: "loom.header.position"))
+        XCTAssertNotNil(layer.animation(forKey: "loom.header.bounds"))
+        stage.setPageFrame(target, for: page, animated: false)
+        XCTAssertNotNil(layer.animation(forKey: "loom.header.position"))
+        XCTAssertNotNil(layer.animation(forKey: "loom.header.bounds"))
+        var resized = target
+        resized.size.width = 720
+        stage.setPageFrame(resized, for: page, animated: false)
+        XCTAssertEqual(page.frame, resized)
+        XCTAssertNil(layer.animation(forKey: "loom.header.position"))
+        XCTAssertNil(layer.animation(forKey: "loom.header.bounds"))
+    }
+
     func testDismissedHeaderSlidesAboveTheStageWithTheHeaderMotionThenLeaves() {
         let stage = LoomNavigationStage(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         let still = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 40))
