@@ -50,6 +50,7 @@ thread_local! {
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
     static GLIDE: RefCell<Glide> = RefCell::default();
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -73,6 +74,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     stage::begin(bounds);
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
+    ACTIVE.set(window.is_window_active());
     let drawn = surface::measure(w, h);
     if drawn {
         access::begin(window);
@@ -206,6 +208,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
 pub struct Screen {
     focus: FocusHandle,
     _visibility: Subscription,
+    _activation: Subscription,
 }
 
 impl Drop for Screen {
@@ -382,7 +385,8 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
             window.refresh();
         }
     });
-    Screen { focus, _visibility: visibility }
+    let activation = cx.observe_window_activation(window, |_, window, _| window.refresh());
+    Screen { focus, _visibility: visibility, _activation: activation }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {
@@ -683,6 +687,11 @@ pub fn loom_host_redraw() {
 #[ffi_export]
 pub fn loom_host_lifecycle() -> bool {
     false
+}
+
+#[ffi_export]
+pub fn loom_host_active() -> bool {
+    ACTIVE.get()
 }
 
 #[ffi_export]

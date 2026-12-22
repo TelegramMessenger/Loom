@@ -6,7 +6,15 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
-    var time = 0.0
+    var time = 0.0 {
+        didSet {
+            active = loom_host_active()
+            if active { dustTime = time }
+        }
+    }
+    private var active = false
+    private var dustTime = 0.0
+    private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
     var field: Field?
@@ -28,8 +36,9 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         let bounds = CGRect(origin: .zero, size: size)
+        window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
-        draw(root, canvas, canvas.t.bounds(bounds))
+        draw(root, canvas, window)
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -275,11 +284,24 @@ final class Painter {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
         }
         c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
-        for mark in content.marks {
+        dust(e, c, content, block, CGPoint(x: x, y: y), Double(inner.width))
+        for mark in content.marks where mark.shown > 0 {
             guard let name = mark.image, let rect = block.rects(mark.start, mark.end, origin: { CGPoint(x: block.lead($0, width: Double(inner.width), align: s.textAlign), y: 0) }).first else { continue }
+            var c = c
+            c.alpha *= mark.shown
             let side = min(rect.width, rect.height * 1.25)
             image(e, name, c, CGRect(x: CGFloat(x) + rect.minX, y: CGFloat(y) + rect.midY - side / 2, width: rect.width, height: side), Radii())
         }
+    }
+
+    private func dust(_ e: Element, _ c: Canvas, _ content: Typesetter.Content, _ block: TextBlock, _ origin: CGPoint, _ width: Double) {
+        let hidden = content.marks.filter { $0.spoiler && $0.shown < 1 }
+        guard let shown = hidden.first?.shown else { return }
+        let rects = hidden.flatMap { mark in
+            block.rects(mark.start, mark.end) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: e.style.textAlign), y: Double(origin.y)) }
+        }
+        Dust(rects, on: c, in: window).paint(c, palette.ink(e.effectiveForeground, "text").faded(1 - shown), time: dustTime)
+        if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
     private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {

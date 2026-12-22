@@ -23,6 +23,7 @@ struct Mark {
     var link: String?
     var image: String?
     var spoiler = false
+    var shown = 1.0
 }
 
 final class TextBlock {
@@ -120,6 +121,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     var palette: Palette
     let images: Images
+    let spoilers = Spoilers()
+    var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
 
@@ -160,7 +163,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk)
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: spoilers.shown(e, parsed.string))
             rich.lineHeight = lineHeight
             return rich
         }
@@ -173,13 +176,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
         guard !rich.string.isEmpty else { return (.zero, 0) }
-        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil).spans
+        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
         let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: UInt32(min(3, s.truncation)), indent: 0, lineHeight: nil))
         return (made.size, made.lines)
     }
 
-    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?) -> Content {
+    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
         let source = rich.string as NSString
         var spans: [Span] = [], marks: [Mark] = []
         var offset = 0
@@ -198,12 +201,15 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if run.strike { span.flags |= 4 }
             if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link, "accent") }
             if let background = run.background { span.background = palette.ink(background, "surface") }
-            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler)
+            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
                 span.attachment = run.image.flatMap { images.size($0) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
             }
-            if run.spoiler { span.background = span.ink.faded(0.25); span.ink = .clear }
+            if run.spoiler {
+                span.background = span.background.faded(mark.shown)
+                span.ink = span.ink.faded(mark.shown)
+            }
             if mark.link != nil || mark.image != nil || mark.spoiler { marks.append(mark) }
             offset += piece.utf8.count
             spans.append(span)
@@ -216,6 +222,18 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let truncation = UInt32(min(3, s.truncation))
         return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
                          indent: Double(s.firstLineIndent), lineHeight: content.lineHeight))
+    }
+
+    func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
+        let content = content(e)
+        guard !content.marks.isEmpty else { return [] }
+        let s = e.style
+        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
+        let block = block(e, content: content, width: width)
+        let point = CGPoint(x: local.x - s.padding.leading, y: local.y - s.padding.top - max(0, ((height - block.size.height) / 2).rounded()))
+        return content.marks.filter { mark in
+            rects(block, mark) { CGPoint(x: block.lead($0, width: Double(width), align: s.textAlign), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
+        }
     }
 
     func block(_ e: Element, width: CGFloat) -> TextBlock { block(e, content: content(e), width: width) }

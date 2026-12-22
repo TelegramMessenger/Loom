@@ -87,6 +87,7 @@ bool loom_access_active(void);
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
 void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
+bool loom_host_active(void);
 void loom_host_wake(double seconds);
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
