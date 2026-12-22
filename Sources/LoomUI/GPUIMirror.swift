@@ -42,6 +42,7 @@ final class GPUIMirror {
     private var delay = 0.0
     private var onlyChild: [ObjectIdentifier: CALayer?] = [:]
     private var kinds: [ObjectIdentifier: GPUIMirrorKind] = [:]
+    private var glassContainers: [ObjectIdentifier: Bool] = [:]
     private var colors: [ObjectIdentifier: (CGColor, UInt32)] = [:]
     private let encoder = GPUIDisplayEncoder()
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -95,23 +96,38 @@ final class GPUIMirror {
         let space = GPUIMirrorSpace(local: local, clip: CGRect(origin: .zero, size: size), flipped: flipped)
         let node = GPUIMirrorNode(layer: root, shown: shown, kind: kind(of: root), space: space, bounds: bounds)
         let first = natives.count
-        paint(node)
+        paint(node, sublayers: root.sublayers ?? [])
         guard natives.count > first else { return }
         let inverse = local.inverted()
         natives = natives.map { $0.applying(inverse) }
     }
 
     func kind(of layer: CALayer) -> GPUIMirrorKind {
+        classify(layer).kind
+    }
+
+    private func classify(_ layer: CALayer) -> (kind: GPUIMirrorKind, isGlassContainer: Bool) {
         let known = classified(type(of: layer))
-        guard known == .plain else { return known }
+        guard known == .plain else { return (known, false) }
         if layer is LoomGlassHostLayer {
-            return (layer.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === layer ? .material : .plain
+            return ((layer.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === layer ? .material : .plain, false)
         }
+        var isContainer = false
         if let delegate = layer.delegate {
-            let owner = classified(type(of: delegate))
-            if owner != .plain { return owner }
+            let delegateType = type(of: delegate)
+            let owner = classified(delegateType)
+            if owner != .plain { return (owner, false) }
+            if let glassContainer = Self.glassContainer {
+                let key = ObjectIdentifier(delegateType)
+                if let cached = glassContainers[key] {
+                    isContainer = cached
+                } else {
+                    isContainer = (delegate as? NSView)?.isKind(of: glassContainer) == true
+                    glassContainers[key] = isContainer
+                }
+            }
         }
-        return layer.backgroundFilters?.isEmpty ?? true ? .plain : .material
+        return (layer.backgroundFilters?.isEmpty ?? true ? .plain : .material, isContainer)
     }
 
     private func classified(_ type: AnyClass) -> GPUIMirrorKind {
@@ -194,8 +210,8 @@ final class GPUIMirror {
         if items.count == mark + 1 { items.removeLast() } else { items.append(pop) }
     }
 
-    func children(of node: GPUIMirrorNode, transform: CATransform3D = CATransform3DIdentity, opacity: Float = 1, delay: Double = 0) {
-        guard let sublayers = node.layer.sublayers, !sublayers.isEmpty, opacity > 0 else { return }
+    func children(of node: GPUIMirrorNode, transform: CATransform3D = CATransform3DIdentity, opacity: Float = 1, delay: Double = 0, sublayers: [CALayer]? = nil) {
+        guard let sublayers = sublayers ?? node.layer.sublayers, !sublayers.isEmpty, opacity > 0 else { return }
         let saved = self.delay
         self.delay += delay
         defer { self.delay = saved }
@@ -206,16 +222,20 @@ final class GPUIMirror {
             let around = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-x, -y, 0), transform), CATransform3DMakeTranslation(x, y, 0))
             space.local = GPUIMirrorSpace.flattened(around, around: CGPoint(x: node.bounds.midX, y: node.bounds.midY)).concatenating(space.local)
         }
+        let sublayerTransform = node.shown.sublayerTransform
+        let sublayerTransformIsIdentity = CATransform3DIsIdentity(sublayerTransform)
         grouped(opacity) {
             var ordered = sublayers
             if !onlyChild.isEmpty, let child = onlyChild[ObjectIdentifier(node.layer)] {
                 ordered = sublayers.filter { $0 === child }
-            } else if sublayers.contains(where: { $0.zPosition != 0 }) {
+            } else if sublayers.count > 1, sublayers.contains(where: { $0.zPosition != 0 }) {
                 ordered = sublayers.enumerated().sorted {
                     ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset)
                 }.map(\.element)
             }
-            for sublayer in ordered { visit(sublayer, parent: node.shown, space: space) }
+            for sublayer in ordered {
+                visit(sublayer, parent: node.shown, space: space, sublayerTransform: sublayerTransform, sublayerTransformIsIdentity: sublayerTransformIsIdentity)
+            }
         }
     }
 
@@ -274,38 +294,61 @@ final class GPUIMirror {
         }
     }
 
-    func visit(_ layer: CALayer, parent: CALayer, space: GPUIMirrorSpace) {
+    func visit(_ layer: CALayer, parent: CALayer, space: GPUIMirrorSpace,
+               sublayerTransform: CATransform3D? = nil, sublayerTransformIsIdentity: Bool? = nil) {
         guard !layer.isHidden else { return }
         statistics.visited += 1
         let shown = displayed(layer)
-        let kind = kind(of: layer)
+        let baseOpacity = shown.opacity
+        guard baseOpacity > 0.001 else { return }
+        let classifiedLayer = classify(layer)
+        let kind = classifiedLayer.kind
         guard kind != .backdrop else { return }
-        let opacity = shown.opacity * blendOpacity(layer)
-        guard opacity > 0.001 else { return }
-        let placed = space.child(shown, of: parent)
-        guard !placed.facesAway else { return }
         let bounds = shown.bounds
+        let placed = space.child(shown, of: parent, bounds: bounds, isTransform: kind == .transform,
+                                 sublayerTransform: sublayerTransform, sublayerTransformIsIdentity: sublayerTransformIsIdentity)
+        guard !placed.facesAway else { return }
         var node = GPUIMirrorNode(layer: layer, shown: shown, kind: kind, space: placed.space, bounds: bounds)
         let rect = node.rect
         guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width.isFinite, rect.size.height.isFinite else { return }
-        if !rect.intersects(space.clip) {
-            let shadow = shown.shadowOpacity > 0
-            if shown.masksToBounds || node.kind == .native || (!shadow && !node.kind.isSpecial && layer.sublayers == nil && !contentsOverflow(node)) {
+        let visible = rect.intersects(space.clip)
+        let masks = shown.masksToBounds
+        let shadowOpacity = shown.shadowOpacity
+        let sublayers: [CALayer]?
+        if !visible {
+            if masks || node.kind == .native {
                 statistics.skipped += 1
                 return
             }
+            if shadowOpacity <= 0 && !node.kind.isSpecial && !contentsOverflow(node) {
+                let children = layer.sublayers
+                if children?.isEmpty ?? true {
+                    statistics.skipped += 1
+                    return
+                }
+                sublayers = children
+            } else {
+                sublayers = layer.sublayers
+            }
+        } else {
+            sublayers = node.kind == .native ? nil : layer.sublayers
         }
+        let opacity = baseOpacity * blendOpacity(layer)
+        guard opacity > 0.001 else { return }
         if node.kind == .transform {
-            grouped(opacity) { children(of: node) }
+            grouped(opacity) { children(of: node, sublayers: sublayers) }
             return
         }
-        guard needsPush(node) else {
-            masked(node, opacity: opacity)
+        let hasShadow = shadowOpacity > 0
+        guard needsPush(node, hasShadow: hasShadow) else {
+            masked(node, opacity: opacity, sublayers: sublayers, masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: classifiedLayer.isGlassContainer)
             return
         }
         guard let pushed = node.space.pushed() else { return }
         node.space = pushed.space
-        scoped(.pushTransform(pushed.transform), .popTransform) { masked(node, opacity: opacity) }
+        scoped(.pushTransform(pushed.transform), .popTransform) {
+            masked(node, opacity: opacity, sublayers: sublayers, masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: classifiedLayer.isGlassContainer)
+        }
     }
 
     private func blendOpacity(_ layer: CALayer) -> Float {
@@ -330,16 +373,16 @@ final class GPUIMirror {
         return fills.reduce(0) { $0 + Float(($1 >> 24) + ($1 >> 16 & 0xFF) + ($1 >> 8 & 0xFF)) / 765 } / Float(fills.count)
     }
 
-    private func needsPush(_ node: GPUIMirrorNode) -> Bool {
+    private func needsPush(_ node: GPUIMirrorNode, hasShadow: Bool? = nil) -> Bool {
         let upright = node.space.upright
         guard GPUIMirrorSpace.isAligned(upright) else { return true }
         guard abs(upright.a - upright.d) > 1e-6 * upright.a else { return false }
-        return node.shown.cornerRadius > 0 || node.shown.borderWidth > 0 || node.shown.shadowOpacity > 0
+        return node.shown.cornerRadius > 0 || node.shown.borderWidth > 0 || (hasShadow ?? (node.shown.shadowOpacity > 0))
     }
 
-    private func masked(_ node: GPUIMirrorNode, opacity: Float) {
+    private func masked(_ node: GPUIMirrorNode, opacity: Float, sublayers: [CALayer]?, masks: Bool? = nil, shadowOpacity: Float? = nil, isGlassContainer: Bool? = nil) {
         guard node.kind != .native, let mask = node.layer.mask, kind(of: mask) != .native else {
-            grouped(opacity) { paint(node) }
+            grouped(opacity) { paint(node, sublayers: sublayers ?? [], masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: isGlassContainer) }
             return
         }
         guard !mask.isHidden else { return }
@@ -347,7 +390,7 @@ final class GPUIMirror {
             var inner = node
             inner.space.clip = node.space.clip.intersection(clip.rect)
             guard !inner.space.clip.isEmpty else { return }
-            grouped(opacity) { scoped(.pushClip(clip.rect, clip.radii), .popClip) { paint(inner) } }
+            grouped(opacity) { scoped(.pushClip(clip.rect, clip.radii), .popClip) { paint(inner, sublayers: sublayers ?? [], masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: isGlassContainer) } }
             return
         }
         let mark = items.count
@@ -356,12 +399,12 @@ final class GPUIMirror {
         visit(mask, parent: node.shown, space: node.space)
         if items.count == mark + 1 {
             items.removeLast()
-            if statistics.unsupported > unsupported { grouped(opacity) { paint(node) } }
+            if statistics.unsupported > unsupported { grouped(opacity) { paint(node, sublayers: sublayers ?? [], masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: isGlassContainer) } }
             return
         }
         let content = items.count
         items.append(.maskContent)
-        grouped(opacity) { paint(node) }
+        grouped(opacity) { paint(node, sublayers: sublayers ?? [], masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: isGlassContainer) }
         if items.count == content + 1 { items.removeSubrange(mark...) } else { items.append(.endMask) }
     }
 
@@ -409,9 +452,9 @@ final class GPUIMirror {
         return color(tint)
     }
 
-    private func paint(_ node: GPUIMirrorNode) {
+    private func paint(_ node: GPUIMirrorNode, sublayers: [CALayer], masks: Bool? = nil, shadowOpacity: Float? = nil, isGlassContainer: Bool? = nil) {
         let layer = node.layer, shown = node.shown
-        let glassTint = node.kind == .material || Self.isGlassContainer(layer) ? glass(node) : 0
+        let glassTint = node.kind == .material || (isGlassContainer ?? Self.isGlassContainer(layer)) ? glass(node) : 0
         let rect = node.rect
         if node.kind == .native {
             let area = rect.intersection(node.space.clip)
@@ -420,11 +463,11 @@ final class GPUIMirror {
         }
         let first = items.count
         let radii = node.radii
-        let masks = shown.masksToBounds
+        let masks = masks ?? shown.masksToBounds
         let visible = rect.intersects(node.space.clip)
         var quad = GPUIQuad(rect: rect, radii: radii)
         if visible { quad.fill = color(shown.backgroundColor) }
-        if !masks, shown.shadowOpacity > 0 { shadow(node, into: &quad) }
+        if !masks, (shadowOpacity ?? shown.shadowOpacity) > 0 { shadow(node, into: &quad, opacity: shadowOpacity) }
         let hasBase = quad.fill != 0 || quad.shadow.color != 0
         if hasBase { items.append(.quad(quad)) }
         let base = items.count
@@ -444,10 +487,10 @@ final class GPUIMirror {
             if clips { scoped(.pushClip(rect, radii), .popClip, draw) } else { draw() }
             if visible, glassTint != 0 { items.append(.quad(GPUIQuad(rect: rect, radii: radii, fill: glassTint))) }
         }
-        let hasChildren = walks && layer.sublayers != nil
+        let hasChildren = walks && !sublayers.isEmpty
         let draw = {
             if let contents { self.image(contents, in: inner, rounded: false) }
-            if hasChildren { self.children(of: inner) }
+            if hasChildren { self.children(of: inner, sublayers: sublayers) }
         }
         if clips, !inner.space.clip.isEmpty {
             if !hasChildren, let contents, image(contents, in: inner, rounded: true) {} else {
@@ -473,9 +516,9 @@ final class GPUIMirror {
         if items.count > first { statistics.drawn += 1 }
     }
 
-    private func shadow(_ node: GPUIMirrorNode, into quad: inout GPUIQuad) {
+    private func shadow(_ node: GPUIMirrorNode, into quad: inout GPUIQuad, opacity: Float? = nil) {
         let shown = node.shown
-        let tint = GPUIColor.faded(color(shown.shadowColor), shown.shadowOpacity)
+        let tint = GPUIColor.faded(color(shown.shadowColor), opacity ?? shown.shadowOpacity)
         guard tint & 0xFF != 0 else { return }
         var box = quad.rect
         if let path = shown.shadowPath {

@@ -45,25 +45,41 @@ struct GPUIMirrorSpace {
         return (transform, next)
     }
 
-    func child(_ layer: CALayer, of parent: CALayer) -> (space: GPUIMirrorSpace, facesAway: Bool) {
+    func child(_ layer: CALayer, of parent: CALayer, bounds: CGRect? = nil, isTransform: Bool? = nil,
+               sublayerTransform: CATransform3D? = nil, sublayerTransformIsIdentity: Bool? = nil) -> (space: GPUIMirrorSpace, facesAway: Bool) {
         var next = self
         next.projection = nil
-        let bounds = layer.bounds
+        let bounds = bounds ?? layer.bounds
         let anchor = layer.anchorPoint
         let position = layer.position
         let flips = layer.isGeometryFlipped
         next.flipped = flipped != flips
         let transform = layer.transform
-        let sublayers = parent.sublayerTransform
+        let transformLayer = isTransform ?? (layer is CATransformLayer)
+        let sublayersIdentity: Bool
+        let sublayers: CATransform3D
+        if let known = sublayerTransformIsIdentity, known {
+            sublayersIdentity = true
+            sublayers = CATransform3DIdentity
+        } else {
+            sublayers = sublayerTransform ?? parent.sublayerTransform
+            sublayersIdentity = sublayerTransformIsIdentity ?? CATransform3DIsIdentity(sublayers)
+        }
         let pivot = CGPoint(x: bounds.origin.x + anchor.x * bounds.size.width, y: bounds.origin.y + anchor.y * bounds.size.height)
-        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
-        let plain = CATransform3DIsIdentity(sublayers) && projection == nil && !(layer is CATransformLayer)
+        let plain = sublayersIdentity && projection == nil && !transformLayer
         if plain, CATransform3DIsIdentity(transform) {
-            var matrix = CGAffineTransform(translationX: position.x - pivot.x, y: position.y - pivot.y)
-            if flips { matrix = flip.concatenating(matrix) }
-            next.local = matrix.concatenating(local)
+            let dx = position.x - pivot.x, dy = position.y - pivot.y
+            if flips {
+                let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
+                next.local = flip.concatenating(CGAffineTransform(translationX: dx, y: dy)).concatenating(local)
+            } else {
+                next.local = local
+                next.local.tx += dx * local.a + dy * local.c
+                next.local.ty += dx * local.b + dy * local.d
+            }
             return (next, false)
         }
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
         if plain, CATransform3DIsAffine(transform) {
             var matrix = CGAffineTransform(a: transform.m11, b: transform.m12, c: transform.m21, d: transform.m22, tx: transform.m41, ty: transform.m42)
             matrix = CGAffineTransform(translationX: -pivot.x, y: -pivot.y).concatenating(matrix)
@@ -75,7 +91,7 @@ struct GPUIMirrorSpace {
         var full = CATransform3DConcat(CATransform3DMakeTranslation(-pivot.x, -pivot.y, -layer.anchorPointZ), transform)
         full = CATransform3DConcat(full, CATransform3DMakeTranslation(position.x, position.y, layer.zPosition))
         if flips { full = CATransform3DConcat(CATransform3DMakeAffineTransform(flip), full) }
-        if !CATransform3DIsIdentity(sublayers) {
+        if !sublayersIdentity {
             let area = parent.bounds
             let center = CGPoint(x: area.origin.x + parent.anchorPoint.x * area.size.width, y: area.origin.y + parent.anchorPoint.y * area.size.height)
             full = CATransform3DConcat(full, CATransform3DMakeTranslation(-center.x, -center.y, -parent.anchorPointZ))
@@ -84,7 +100,7 @@ struct GPUIMirrorSpace {
         }
         if let projection { full = CATransform3DConcat(full, projection.matrix) }
         let base = projection?.base ?? local
-        if layer is CATransformLayer { next.projection = (full, base) }
+        if transformLayer { next.projection = (full, base) }
         next.local = Self.flattened(full, around: CGPoint(x: bounds.midX, y: bounds.midY)).concatenating(base)
         let facesAway = !layer.isDoubleSided && Self.facesAway(full)
         return (next, facesAway)
