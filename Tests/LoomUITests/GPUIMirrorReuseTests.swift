@@ -404,6 +404,51 @@ final class GPUIMirrorReuseTests: XCTestCase {
         XCTAssertEqual(mirror.statistics.visited, 2)
     }
 
+    func testADirtyPaneSplicesCleanSiblingsAndReusesCachedGrandchildren() {
+        let root = makeRoot()
+        var rows: [CALayer] = []
+        var marks: [CALayer] = []
+        let dirtyPane = box(CGRect(x: 0, y: 0, width: 96, height: 160), color(0.95, 0.95, 0.95), in: root)
+        for row in 0 ..< 6 {
+            let group = box(CGRect(x: 4, y: CGFloat(row) * 26, width: 88, height: 24), color(0.9, 0.9, 1), in: dirtyPane)
+            rows.append(group)
+            marks.append(box(CGRect(x: 2, y: 2, width: 20, height: 20), color(0, 0, 1), in: group))
+        }
+        let cleanPane = box(CGRect(x: 104, y: 0, width: 96, height: 160), color(0.95, 0.95, 0.95), in: root)
+        for row in 0 ..< 6 {
+            box(CGRect(x: 4, y: CGFloat(row) * 26, width: 88, height: 24), color(1, 0.9, 0.9), in: cleanPane)
+        }
+        let wrapper = CALayer()
+        wrapper.delegate = LoomActionlessDelegate.shared
+        wrapper.frame = CGRect(x: 0, y: 0, width: 96, height: 160)
+        dirtyPane.addSublayer(wrapper)
+        let spinner = box(CGRect(x: 70, y: 140, width: 12, height: 12), color(1, 0, 0), in: wrapper)
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = 2 * Double.pi
+        spin.duration = 1
+        spin.repeatCount = .infinity
+        spinner.add(spin, forKey: "spin")
+        let nested = box(CGRect(x: 60, y: 4, width: 28, height: 18), color(0, 1, 0), in: wrapper)
+        let nestedMark = box(CGRect(x: 2, y: 2, width: 10, height: 10), color(1, 1, 0), in: nested)
+        CATransaction.flush()
+        let mirror = GPUIMirror()
+        check(mirror, root, "nested start")
+        cleanPane.backgroundColor = color(0.8, 0.8, 0.8)
+        check(mirror, root, "clean pane dirtied so dirty pane is spliced")
+        marks[1].backgroundColor = color(1, 0, 0)
+        check(mirror, root, "grandchild dirty without wrapper")
+        XCTAssertLessThan(mirror.statistics.visited, 8)
+        XCTAssertGreaterThan(mirror.statistics.reused, 6)
+        nestedMark.opacity = 0.5
+        check(mirror, root, "grandchild dirty under emitted-nil wrapper")
+        XCTAssertLessThan(mirror.statistics.visited, 10)
+        XCTAssertGreaterThan(mirror.statistics.reused, 6)
+        marks[4].opacity = 0.3
+        check(mirror, root, "another cached grandchild")
+        XCTAssertLessThan(mirror.statistics.visited, 8)
+    }
+
     func testReusedImagesStayRegisteredAndDroppedOnesAreReleased() throws {
         let root = makeRoot()
         let image = box(CGRect(x: 0, y: 0, width: 20, height: 20), nil, in: root)

@@ -521,10 +521,12 @@ final class GPUILayerState {
     }
 
     func carry(from parent: Emitted) {
-        emitted?.follow(parent)
-        let known = emitted ?? parent
-        for child in children { child.carry(from: known) }
-        mask?.carry(from: known)
+        if emitted != nil {
+            emitted?.follow(parent)
+            return
+        }
+        for child in children { child.carry(from: parent) }
+        mask?.carry(from: parent)
     }
 
     func detach() {
