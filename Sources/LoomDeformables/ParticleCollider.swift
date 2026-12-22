@@ -24,16 +24,25 @@ public struct ParticleCollider {
     }
 
     public func project(_ point: SIMD3<Float>, previous: SIMD3<Float>, radius: Float) -> SIMD3<Float> {
-        let bound = simd_length_squared(half + (rounded + radius))
-        guard simd_distance_squared(point, center) < bound else { return point }
+        let shell = radius + rounded
+        let extent = half + shell
+        let bound = simd_length(extent)
+        guard !any(simd_min(point, previous) .> center + bound),
+              !any(simd_max(point, previous) .< center - bound) else { return point }
         let inverse = rotation.conjugate
         let local = inverse.act(point - center)
-        let shell = radius + rounded
+        let old = inverse.act(previous - center)
         if oneWay {
             let surface = -half.y - shell
-            let old = inverse.act(previous - center)
-            guard old.y <= surface + 0.015, local.y > surface, abs(local.x) < half.x + shell else { return point }
+            guard old.y <= surface + 0.015, local.y > surface else { return point }
+            let fraction = old.y < surface ? (surface - old.y) / (local.y - old.y) : 0
+            let crossing = old.x + fraction * (local.x - old.x)
+            guard abs(crossing) < half.x + shell else { return point }
             return center + rotation.act(SIMD3(local.x, surface, local.z))
+        }
+        guard !any(simd_min(old, local) .> extent), !any(simd_max(old, local) .< -extent) else { return point }
+        if old != local, shell > 0, let slide = sweep(from: old, to: local, shell: shell) {
+            return center + rotation.act(slide)
         }
         let closest = simd_clamp(local, -half, half)
         let delta = local - closest
@@ -47,6 +56,53 @@ public struct ParticleCollider {
         var result = local
         result[axis] = (half[axis] + shell) * (local[axis] < 0 ? -1 : 1)
         return center + rotation.act(result)
+    }
+
+    private func sweep(from old: SIMD3<Float>, to local: SIMD3<Float>, shell: Float) -> SIMD3<Float>? {
+        let start = SIMD3<Double>(old)
+        let end = SIMD3<Double>(local)
+        let motion = end - start
+        let box = SIMD3<Double>(half)
+        let radius = Double(shell)
+        let initial = start - simd_clamp(start, -box, box)
+        let distance = simd_length(initial)
+        guard distance > 0, simd_dot(initial, motion) < 0 else { return nil }
+        if distance <= radius {
+            let normal = initial / distance
+            let worldNormal = rotation.act(SIMD3<Float>(normal))
+            let scale = simd_dot(simd_abs(normal), simd_abs(start)) + Double(simd_dot(simd_abs(worldNormal), simd_abs(center)))
+            let tolerance = 2 * Double(Float.ulpOfOne) * scale
+            guard radius - distance <= tolerance else { return nil }
+            return SIMD3<Float>(end + normal * (radius - distance - simd_dot(normal, motion)))
+        }
+        var lower = 0.0
+        while lower < 1 {
+            var upper = 1.0
+            for axis in 0..<3 where motion[axis] != 0 {
+                let a = (-box[axis] - start[axis]) / motion[axis]
+                let b = (box[axis] - start[axis]) / motion[axis]
+                if a > lower { upper = min(upper, a) }
+                if b > lower { upper = min(upper, b) }
+            }
+            let midpoint = start + motion * ((lower + upper) * 0.5)
+            let offset = midpoint - simd_clamp(midpoint, -box, box)
+            let slope = motion.replacing(with: SIMD3<Double>.zero, where: offset .== SIMD3<Double>.zero)
+            let speedSquared = simd_length_squared(slope)
+            guard speedSquared > 0 else { return nil }
+            let nearestTime = -simd_dot(offset, slope) / speedSquared
+            let halfSpan = (upper - lower) * 0.5
+            guard nearestTime > -halfSpan else { return nil }
+            let minimum = offset + slope * min(nearestTime, halfSpan)
+            if simd_length_squared(minimum) < radius * radius {
+                let perpendicular = offset + slope * nearestTime
+                let depth = max(0, radius * radius - simd_length_squared(perpendicular))
+                let normal = (perpendicular - slope * (depth / speedSquared).squareRoot()) / radius
+                let support = simd_dot(simd_abs(normal), box) + radius
+                return SIMD3<Float>(end + normal * (support - simd_dot(normal, end)))
+            }
+            lower = upper
+        }
+        return nil
     }
 }
 
