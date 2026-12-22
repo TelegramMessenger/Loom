@@ -717,6 +717,15 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.aspect("invalid slice").0, 5)
         XCTAssertTrue(SVGBuilder.aspect("invalid slice").1)
 
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0 3)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("scale(2 2 2)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("rotate(10 1)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("rotate(10 1 2 3)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10,)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0) junk scale(2)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0)scale(2)"), .identity)
+        XCTAssertEqual(SVGBuilder.transform("translate(10-20)"), .identity)
+
         let combined = SVGBuilder.transform(" translate(10, 20), scale(2) rotate(90 5 5) skewX(0) skewY(0) matrix(1 0 0 1 3 4) ")
         let expected = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 3, ty: 4)
             .concatenating(CGAffineTransform(translationX: -5, y: -5).concatenating(CGAffineTransform(rotationAngle: .pi / 2)).concatenating(CGAffineTransform(translationX: 5, y: 5)))

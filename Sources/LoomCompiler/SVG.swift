@@ -246,6 +246,10 @@ struct NumberScanner {
 
     mutating func number() -> Double? {
         skipSeparators()
+        return numberHere()
+    }
+
+    mutating func numberHere() -> Double? {
         let start = i
         var k = i
         if k < b.count, b[k] == UInt8(ascii: "+") || b[k] == UInt8(ascii: "-") { k += 1 }
@@ -737,48 +741,92 @@ struct SVGBuilder {
         return out
     }()
 
-    private static func trimTransformName(_ raw: Substring) -> Substring {
-        var start = raw.startIndex
-        var end = raw.endIndex
-        func isSeparator(_ c: Character) -> Bool {
-            c == " " || c == "," || c == "\t" || c == "\n" || c == "\r" || c == "\r\n"
-        }
-        while start < end && isSeparator(raw[start]) { raw.formIndex(after: &start) }
-        while end > start {
-            let prev = raw.index(before: end)
-            if !isSeparator(raw[prev]) { break }
-            end = prev
-        }
-        return raw[start..<end]
-    }
-
     static func transform(_ raw: String?) -> CGAffineTransform {
         guard let raw = raw, !raw.isEmpty else { return .identity }
-        var m = CGAffineTransform.identity
-        var rest = Substring(raw)
-        while let open = rest.firstIndex(of: "("), let close = rest[open...].firstIndex(of: ")") {
-            let name = trimTransformName(rest[..<open])
-            let a = numbers(String(rest[rest.index(after: open)..<close])).map { CGFloat($0) }
-            rest = rest[rest.index(after: close)...]
+        var scanner = NumberScanner(raw)
+        var result = CGAffineTransform.identity
+
+        func spaces() -> Int {
+            let start = scanner.i
+            while scanner.i < scanner.b.count, XMLReader.isSpace(scanner.b[scanner.i]) { scanner.i += 1 }
+            return scanner.i - start
+        }
+
+        func consume(_ byte: UInt8) -> Bool {
+            guard scanner.i < scanner.b.count, scanner.b[scanner.i] == byte else { return false }
+            scanner.i += 1
+            return true
+        }
+
+        func transformName() -> String? {
+            let start = scanner.i
+            while scanner.i < scanner.b.count {
+                let byte = scanner.b[scanner.i]
+                guard (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) else { break }
+                scanner.i += 1
+            }
+            guard scanner.i > start else { return nil }
+            return String(decoding: scanner.b[start..<scanner.i], as: UTF8.self)
+        }
+
+        func arguments() -> [CGFloat]? {
+            var values: [CGFloat] = []
+            _ = spaces()
+            if consume(UInt8(ascii: ")")) { return values }
+            while true {
+                guard let value = scanner.numberHere() else { return nil }
+                values.append(CGFloat(value))
+                let whitespace = spaces()
+                if consume(UInt8(ascii: ")")) { return values }
+                var separated = whitespace > 0
+                if consume(UInt8(ascii: ",")) {
+                    _ = spaces()
+                    separated = true
+                }
+                guard separated else { return nil }
+            }
+        }
+
+        _ = spaces()
+        while !scanner.atEnd {
+            guard let name = transformName() else { return .identity }
+            _ = spaces()
+            guard consume(UInt8(ascii: "(")), let arguments = arguments() else { return .identity }
+
             var t = CGAffineTransform.identity
             switch name {
-            case "matrix" where a.count == 6: t = CGAffineTransform(a: a[0], b: a[1], c: a[2], d: a[3], tx: a[4], ty: a[5])
-            case "translate" where a.count >= 1: t = CGAffineTransform(translationX: a[0], y: a.count > 1 ? a[1] : 0)
-            case "scale" where a.count >= 1: t = CGAffineTransform(scaleX: a[0], y: a.count > 1 ? a[1] : a[0])
-            case "rotate" where a.count >= 1:
-                let r = a[0] * .pi / 180
-                if a.count >= 3 {
-                    t = CGAffineTransform(translationX: -a[1], y: -a[2]).concatenating(CGAffineTransform(rotationAngle: r)).concatenating(CGAffineTransform(translationX: a[1], y: a[2]))
+            case "matrix" where arguments.count == 6:
+                t = CGAffineTransform(a: arguments[0], b: arguments[1], c: arguments[2], d: arguments[3], tx: arguments[4], ty: arguments[5])
+            case "translate" where arguments.count == 1 || arguments.count == 2:
+                t = CGAffineTransform(translationX: arguments[0], y: arguments.count > 1 ? arguments[1] : 0)
+            case "scale" where arguments.count == 1 || arguments.count == 2:
+                t = CGAffineTransform(scaleX: arguments[0], y: arguments.count > 1 ? arguments[1] : arguments[0])
+            case "rotate" where arguments.count == 1 || arguments.count == 3:
+                let angle = arguments[0] * .pi / 180
+                if arguments.count == 3 {
+                    t = CGAffineTransform(translationX: -arguments[1], y: -arguments[2]).concatenating(CGAffineTransform(rotationAngle: angle)).concatenating(CGAffineTransform(translationX: arguments[1], y: arguments[2]))
                 } else {
-                    t = CGAffineTransform(rotationAngle: r)
+                    t = CGAffineTransform(rotationAngle: angle)
                 }
-            case "skewX" where a.count == 1: t = CGAffineTransform(a: 1, b: 0, c: tan(a[0] * .pi / 180), d: 1, tx: 0, ty: 0)
-            case "skewY" where a.count == 1: t = CGAffineTransform(a: 1, b: tan(a[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
-            default: return m
+            case "skewX" where arguments.count == 1:
+                t = CGAffineTransform(a: 1, b: 0, c: tan(arguments[0] * .pi / 180), d: 1, tx: 0, ty: 0)
+            case "skewY" where arguments.count == 1:
+                t = CGAffineTransform(a: 1, b: tan(arguments[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
+            default:
+                return .identity
             }
-            m = t.concatenating(m)
+            result = t.concatenating(result)
+
+            let whitespace = spaces()
+            guard !scanner.atEnd else { break }
+            if consume(UInt8(ascii: ",")) {
+                _ = spaces()
+                guard !scanner.atEnd else { return .identity }
+            } else if whitespace == 0 {
+                return .identity
+            }
         }
-        return m
+        return result
     }
 
     mutating func addTransform(_ t: CGAffineTransform) -> Int32 {
