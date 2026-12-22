@@ -19,8 +19,15 @@ extension LoomElementSource {
 
     private func reindent(_ node: Node, to prefix: String) -> String {
         let original = indent(node.range.lowerBound)
+        let strings = tokens.filter {
+            guard case .string = $0.kind else { return false }
+            return node.range.contains($0.loc.offset)
+        }
+        var offset = node.range.lowerBound
         return text(node.range).components(separatedBy: "\n").enumerated().map { i, line in
-            if i == 0 || line.isEmpty { return line }
+            let start = offset
+            offset += line.utf16.count + 1
+            if i == 0 || line.isEmpty || strings.contains(where: { $0.loc.offset < start && start < $0.end }) { return line }
             return prefix + (line.hasPrefix(original) ? String(line.dropFirst(original.count)) : line)
         }.joined(separator: "\n")
     }

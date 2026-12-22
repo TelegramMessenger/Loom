@@ -145,6 +145,17 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertThrowsError(try change("wrap", ["container": "HStack"], element: "@Text"))
     }
 
+    func testStructuralEditingKeepsMultilineStrings() throws {
+        let literal = "\"\"\"\n    first\nsecond\n    \"\"\""
+        let source = "VStack {\n    HStack {\n        Text(\(literal)).id(\"text\")\n    }.id(\"row\")\n    Text(\"other\").id(\"other\")\n}"
+        for fields in [["op": "wrap", "element": "text", "container": "ZStack"], ["op": "unwrap", "element": "row"],
+                       ["op": "move", "element": "text", "before": "row"], ["op": "extract", "element": "text", "component": "Note"]] {
+            let result = try LoomElementSource.edit(source, fields)
+            _ = try LoomCompiler.compile(result)
+            XCTAssertTrue(result.contains(literal), result)
+        }
+    }
+
     func testAutonomousLayoutTask() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
