@@ -220,8 +220,10 @@ extension P3World {
 
     @inline(__always) func twistAngle(_ jt: P3Joint, _ qA: Quat, _ qB: Quat) -> Float {
         let rel = qA.conjugate * qB * jt.refQ.conjugate
-        let s = dot3(rel.imag, jt.localAxisA)
-        return 2 * atan2(s, rel.real)
+        var v = rel.vector
+        if v.w < 0 { v = -v }
+        let s = dot3(V3(v.x, v.y, v.z), jt.localAxisA)
+        return 2 * atan2(s, v.w)
     }
 
     func prepareJoints(dt: Float, h: Float, soft: P3Softness) {

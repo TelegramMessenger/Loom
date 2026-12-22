@@ -623,6 +623,25 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(simd_length(w2.center(wheel) - V3(0, 3, 0)), 0, accuracy: 0.01)
     }
 
+    func testHingeAngleCanonicalizesAntipodalQuaternion() {
+        let w = world()
+        let base = w.createBody(P3BodyDef(type: .static))
+        let wheel = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 3, 0)))
+        w.addShape(wheel, .box(halfExtents: V3(0.5, 0.5, 0.1)))
+        var md = P3JointDef(type: .hinge, bodyA: base, bodyB: wheel)
+        md.worldAnchor = V3(0, 3, 0)
+        md.worldAxis = V3(0, 0, 1)
+        let j = w.createJoint(md)
+        // Negating a unit quaternion represents the exact same 3D orientation.
+        let q = simd_quatf(angle: 0.25, axis: V3(0, 0, 1))
+        w.setTransform(wheel, position: V3(0, 3, 0), rotation: q)
+        let posAngle = w.hingeAngle(j)
+        w.setTransform(wheel, position: V3(0, 3, 0), rotation: simd_quatf(vector: -q.vector))
+        let negAngle = w.hingeAngle(j)
+        XCTAssertEqual(posAngle, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(negAngle, 0.25, accuracy: 1e-4)
+    }
+
     func testFixedJointHoldsBodiesTogether() {
         let w = world()
         let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
