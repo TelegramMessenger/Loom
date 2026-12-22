@@ -552,14 +552,15 @@ final class GPUIMirror {
         guard delay == 0, space.projection == nil, let known = state.emitted, known.frame + 1 == sequence, known.flipped == space.flipped,
               known.natives.isEmpty || known.surface == space.surface else { return false }
         let start = items.count, native = natives.count
-        var moved = known.extent, shifts = false
+        var moved = known.extent, delta = CGPoint.zero, shifts = false
         if known.local != space.local || known.clip != space.clip {
             guard known.natives.isEmpty, let shift = shift(from: known, to: space) else { return false }
-            moved = known.extent.offsetBy(dx: shift.x, dy: shift.y)
+            delta = shift
+            moved = LoomMirrorReplay.moved(known.extent, by: delta)
             if !space.clip.intersects(moved), known.unsupported == 0 { return leave(state, known, to: moved, in: space) }
             guard Self.isSettled(known, moved, in: space.clip) else { return false }
-            shifts = shift != .zero
-            if shifts, !copy(known.items, by: shift) { return false }
+            shifts = delta.x != 0 || delta.y != 0
+            if shifts, !replay(known, by: delta) { return false }
         }
         if !shifts, !known.items.isEmpty {
             reuses.append((start, known.items))
@@ -572,6 +573,10 @@ final class GPUIMirror {
         statistics.drawn += known.drawn
         var next = known
         next.reuse(in: sequence, depth: pushes, items: start, natives: native, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
+        if shifts {
+            next.items = start ..< items.count
+            next.shift = LoomMirrorReplay.accumulated(known.shift, delta)
+        }
         state.emitted = next
         extent = extent.union(moved)
         isSnapped = isSnapped || known.isSnapped
@@ -646,18 +651,34 @@ final class GPUIMirror {
         return true
     }
 
+    private func replay(_ known: GPUILayerState.Emitted, by shift: CGPoint) -> Bool {
+        let wrapped = known.shift.x != 0 || known.shift.y != 0
+        let inner = wrapped ? LoomMirrorReplay.wrapped(known.items, shift: known.shift) : known.items
+        if wrapped {
+            guard known.items.count >= 2, case .pushTransform = lastItems[known.items.lowerBound],
+                  case .popTransform = lastItems[known.items.upperBound - 1] else { return false }
+        }
+        let total = LoomMirrorReplay.accumulated(known.shift, shift)
+        items.append(.pushTransform(CGAffineTransform(translationX: total.x, y: total.y)))
+        if !inner.isEmpty {
+            reuses.append((items.count, inner))
+            for item in lastItems[inner] { resources.keep(item) }
+            items.append(contentsOf: lastItems[inner])
+        }
+        items.append(.popTransform)
+        return true
+    }
+
     private func shift(from known: GPUILayerState.Emitted, to space: GPUIMirrorSpace) -> CGPoint? {
         let old = known.local, new = space.local
-        guard old.a == new.a, old.b == new.b, old.c == new.c, old.d == new.d else { return nil }
-        let shift = CGPoint(x: new.tx - old.tx, y: new.ty - old.ty)
-        guard known.isSnapped else { return shift }
-        let x = shift.x * scale, y = shift.y * scale
-        return abs(x - x.rounded()) < 1e-6 && abs(y - y.rounded()) < 1e-6 ? shift : nil
+        guard let shift = LoomMirrorReplay.translation(from: LoomTransform(a: old.a, b: old.b, c: old.c, d: old.d, tx: old.tx, ty: old.ty),
+                                                       to: LoomTransform(a: new.a, b: new.b, c: new.c, d: new.d, tx: new.tx, ty: new.ty)) else { return nil }
+        guard !known.isSnapped || LoomMirrorReplay.isPixelAligned(shift, scale: scale) else { return nil }
+        return shift
     }
 
     private static func isSettled(_ known: GPUILayerState.Emitted, _ moved: CGRect, in clip: CGRect) -> Bool {
-        if known.extent.isNull || known.clip.contains(known.extent) && clip.contains(moved) { return true }
-        return !known.clip.intersects(known.extent) && !clip.intersects(moved)
+        LoomMirrorReplay.isSettled(extent: known.extent, clip: known.clip, moved: moved, nextClip: clip)
     }
 
     private func copy(_ range: Range<Int>, by shift: CGPoint) -> Bool {

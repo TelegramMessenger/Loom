@@ -165,6 +165,7 @@ final class GPUILayerState {
         var flipped: Bool
         var unsupported: Int
         var drawn: Int
+        var shift = CGPoint.zero
         var isEmpty: Bool { items.isEmpty && natives.isEmpty }
         private var itemShift = 0
         private var nativeShift = 0
@@ -215,6 +216,10 @@ final class GPUILayerState {
             let moves = depth == parent.openedDepth
             depth += parent.depth - parent.openedDepth
             guard moves else { return }
+            if parent.shift.x != 0 || parent.shift.y != 0 {
+                shift(items: 1, natives: 0)
+                return
+            }
             local.tx += parent.move.x
             local.ty += parent.move.y
             clip = clip.offsetBy(dx: parent.move.x, dy: parent.move.y)

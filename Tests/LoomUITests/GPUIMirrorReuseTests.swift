@@ -48,7 +48,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
             func near(_ value: CGFloat) -> CGFloat { (value * 1024).rounded() / 1024 }
             return CGRect(x: near(rect.origin.x), y: near(rect.origin.y), width: near(rect.width), height: near(rect.height))
         }
-        return items.map { item in
+        return flattened(items).map { item in
             switch item {
             case var .quad(quad):
                 quad.rect = snapped(quad.rect)
@@ -76,6 +76,45 @@ final class GPUIMirrorReuseTests: XCTestCase {
             default: return item
             }
         }
+    }
+
+    private func flattened(_ items: [GPUIItem]) -> [GPUIItem] {
+        var transforms = [CGAffineTransform.identity], result: [GPUIItem] = []
+        for item in items {
+            let transform = transforms.last!
+            switch item {
+            case let .pushTransform(next):
+                transforms.append(next.concatenating(transform))
+            case .popTransform:
+                if transforms.count > 1 { transforms.removeLast() }
+            case var .quad(quad):
+                quad.rect = quad.rect.applying(transform)
+                result.append(.quad(quad))
+            case var .gradient(gradient):
+                gradient.rect = gradient.rect.applying(transform)
+                result.append(.gradient(gradient))
+            case var .image(image):
+                image.rect = image.rect.applying(transform)
+                result.append(.image(image))
+            case var .text(run):
+                run.rect = run.rect.applying(transform)
+                result.append(.text(run))
+            case let .pushClip(rect, radii):
+                result.append(.pushClip(rect.applying(transform), radii))
+            case var .backdrop(backdrop):
+                backdrop.rect = backdrop.rect.applying(transform)
+                result.append(.backdrop(backdrop))
+            case .path:
+                if transform.isIdentity { result.append(item) } else {
+                    result.append(.pushTransform(transform))
+                    result.append(item)
+                    result.append(.popTransform)
+                }
+            default:
+                result.append(item)
+            }
+        }
+        return result
     }
 
     private func word(_ bytes: [UInt8], _ index: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(bytes[index + $1]) << (8 * $1) } }
