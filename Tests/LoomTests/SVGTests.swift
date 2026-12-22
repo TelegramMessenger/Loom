@@ -23,6 +23,22 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testClipPathOnUseMovesWithTheUse() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 100 20">
+          <defs><clipPath id="half"><rect width="5" height="10"/></clipPath><rect id="box" width="10" height="10"/><symbol id="icon" viewBox="0 0 5 5"><rect width="5" height="5"/></symbol></defs>
+          <use href="#box" x="10" transform="translate(40 2)" clip-path="url(#half)"/>
+          <use href="#icon" x="10" width="10" height="10" transform="translate(60 2)" clip-path="url(#half)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.group), [true, false, true, false])
+        XCTAssertEqual(c.nodes.map(\.clip), [0, -1, 0, -1])
+        XCTAssertEqual(c.transform(c.nodes[0].transform), CGAffineTransform(translationX: 50, y: 2))
+        XCTAssertEqual(c.transform(c.nodes[1].transform), .identity)
+        XCTAssertEqual(c.transform(c.nodes[2].transform), CGAffineTransform(translationX: 70, y: 2))
+        XCTAssertEqual(c.transform(c.nodes[3].transform), CGAffineTransform(scaleX: 2, y: 2))
+    }
+
     func testInlineSvgCompilesIntoTheDocument() throws {
         let doc = try LoomCompiler.compile(##"Svg("""<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="#f00"/></svg>""").id("icon")"##)
         XCTAssertEqual(doc.vectors.count, 1)

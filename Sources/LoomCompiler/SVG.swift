@@ -860,12 +860,13 @@ struct SVGBuilder {
         defer { expanding.remove(id); useDepth -= 1 }
         let x = p["x"].flatMap { length($0, axis: 0) } ?? 0
         let y = p["y"].flatMap { length($0, axis: 1) } ?? 0
-        var t = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)).concatenating(local)
+        let placement = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)).concatenating(local)
+        var content = CGAffineTransform.identity
         let g = XMLElement(name: "g", attrs: [:])
         if target.name == "symbol" || target.name == "svg" {
             let w = p["width"].flatMap { length($0, axis: 0) }
             let h = p["height"].flatMap { length($0, axis: 1) }
-            t = nestedViewport(target, [:], width: w, height: h).concatenating(t)
+            content = nestedViewport(target, [:], width: w, height: h)
             g.children = target.children
             var attrs = target.attrs
             attrs["transform"] = nil
@@ -880,13 +881,13 @@ struct SVGBuilder {
             let index = c.nodes.count
             var n = VectorNode()
             n.group = true
-            n.transform = addTransform(pending)
+            n.transform = addTransform(placement.concatenating(pending))
             n.clip = clip
             c.nodes.append(n)
-            try element(g, style: style, pending: .identity, extra: t)
+            try element(g, style: style, pending: .identity, extra: content)
             c.nodes[index].end = Int32(c.nodes.count)
         } else {
-            try element(g, style: style, pending: pending, extra: t)
+            try element(g, style: style, pending: pending, extra: content.concatenating(placement))
         }
     }
 
