@@ -82,6 +82,25 @@ final class EditorAssistantSupportTests: XCTestCase {
         XCTAssertTrue(editor.testResults.isEmpty)
     }
 
+    func testRunningSiblingTestsUsesTheEditorText() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let screen = directory.appendingPathComponent("screen.loom")
+        try source.write(to: screen, atomically: true, encoding: .utf8)
+        try #"test "title" { expect(element("title").text == "Title") }"#
+            .write(to: directory.appendingPathComponent("screen.test.loom"), atomically: true, encoding: .utf8)
+        let (editor, window) = makeEditor { $0.sourceID = screen.path }
+        defer { window.close() }
+        editor.runTests()
+        XCTAssertEqual(editor.testResults.map(\.passed), [true])
+        for draft in [source.replacingOccurrences(of: "\"Title\"", with: "\"Draft\""), "Txt(\"x\")"] {
+            editor.setSource(draft)
+            editor.runTests()
+            XCTAssertEqual(editor.testResults.map(\.passed), [false], draft)
+        }
+    }
+
     func testDiagnosticsAreStructured() {
         let (editor, window) = makeEditor()
         defer { window.close() }

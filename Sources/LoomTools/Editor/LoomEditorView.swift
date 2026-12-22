@@ -1376,12 +1376,12 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         updateTestResults([], summary: "", running: true)
 
         var results: [LoomEditorTestResult] = []
-        if let sourceID = config.sourceID {
+        if config.compilesSource, let sourceID = config.sourceID {
             let url = URL(fileURLWithPath: sourceID)
             let sibling = url.deletingPathExtension().appendingPathExtension("test.loom")
             if FileManager.default.fileExists(atPath: sibling.path) {
                 do {
-                    let report = try LoomDeveloperTools().test(sibling)
+                    let report = try LoomDeveloperTools(trust: config.trust).test(sibling, screenSource: source)
                     for item in report.tests {
                         let loc = item.line > 0 ? "\(sibling.lastPathComponent):\(item.line)" : sibling.lastPathComponent
                         results.append(LoomEditorTestResult(name: item.name, passed: item.passed, location: loc, error: item.error ?? ""))
