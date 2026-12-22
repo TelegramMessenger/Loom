@@ -81,7 +81,7 @@ public struct LoomAnimationTiming: Hashable {
         var lo = 0.0, hi = 1.0, t = x
         for _ in 0..<24 {
             let v = coord(t, x1, x2)
-            if abs(v - x) < 1e-5 { break }
+            if v == x { break }
             if v < x { lo = t } else { hi = t }
             t = (lo + hi) / 2
         }
