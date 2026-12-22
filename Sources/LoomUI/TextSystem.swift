@@ -473,14 +473,17 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false) {
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
         }
         drawSelection(selection, in: ctx)
-        if !quotes.isEmpty { drawQuotes(in: ctx) }
-        if !backgrounds.isEmpty { drawBackgrounds(in: ctx) }
+        if !quotes.isEmpty || !backgrounds.isEmpty {
+            let fills = LoomTextFills(onEmptyCanvas: onEmptyCanvas && selection == nil)
+            drawQuotes(in: ctx, fills: fills)
+            drawBackgrounds(in: ctx, fills: fills)
+        }
         let restore = !isolated || !images.isEmpty
         if restore { ctx.saveGState() }
         if !spoilers.isEmpty, spoiler != .shown {
@@ -839,12 +842,14 @@ final class TextBox {
         return low..<upper
     }
 
-    func drawBackgrounds(in ctx: CGContext) {
+    func drawBackgrounds(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
+        guard !backgrounds.isEmpty else { return }
         let ends = backgroundLineEnds()
         var blocks: [(range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat)] = []
         for bg in backgrounds {
             if bg.pill {
                 for rect in pillRects(bg.range, pad: bg.pad, ends: ends) {
+                    fills.note(rect)
                     TextBox.fillBlock([rect], color: bg.color, in: ctx)
                 }
                 continue
@@ -874,15 +879,13 @@ final class TextBox {
                     let lineHeight = ascent + descent + leading + TextBox.badgeGrow
                     let glyphCenter = o.y - (bg.ascent - bg.descent) / 2
                     let rect = CGRect(x: x0, y: glyphCenter - lineHeight / 2, width: x1 - x0, height: lineHeight)
-                    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
-                    ctx.fillPath()
+                    fills.roundedRect(rect, radius: rect.height / 2, in: ctx)
                     continue
                 }
                 let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil) - (lo == bg.range.location ? bg.pad : 0)
                 let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
                 let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(4, rect.height / 2), cornerHeight: min(4, rect.height / 2), transform: nil))
-                ctx.fillPath()
+                fills.roundedRect(rect, radius: min(4, rect.height / 2), in: ctx)
             }
         }
         for block in blocks {

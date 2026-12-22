@@ -169,14 +169,13 @@ extension TextSystem {
 }
 
 extension TextBox {
-    func drawQuotes(in ctx: CGContext) {
+    func drawQuotes(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
         let radius = TextSystem.quoteRadius
         for q in quotes {
             let frame = q.frame
             let fill = q.code ? (q.tertiary ?? q.color) : q.color
             ctx.setFillColor(fill.copy(alpha: fill.alpha * (q.code ? 0.25 : 0.1)) ?? fill)
-            ctx.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            ctx.fillPath()
+            fills.roundedRect(frame, radius: radius, in: ctx)
             if let line = q.header, let bar = q.headerFrame {
                 let path = CGMutablePath()
                 path.move(to: CGPoint(x: bar.minX, y: bar.maxY))
