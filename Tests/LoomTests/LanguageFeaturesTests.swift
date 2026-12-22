@@ -911,6 +911,24 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
     }
 
+    func testAGenericParameterAcceptsAnImportedTypeUnderBothOfItsNames() throws {
+        let module = """
+        type Note { text: string }
+        func draft() -> Note = ["text": "Draft"]
+        """
+        let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
+        let document = try LoomCompiler.compile("""
+        import "./notes.loom"
+        state saved: Note = ["text": "Saved"]
+        func pick<T>(first: T, second: T) -> T = second
+        VStack {
+            Text(pick(saved, draft()).text)
+            Text(pick(draft(), saved).text)
+        }
+        """, modules: resolver)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft", "Saved"])
+    }
+
     func testImportedFunctionKeepsGenericKeysAndValuesDistinctFromQualifiedTypes() throws {
         let helpers = """
         import schema from "./schema.loom"
