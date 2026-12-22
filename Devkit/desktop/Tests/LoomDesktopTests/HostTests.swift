@@ -18,8 +18,8 @@ final class HostTests: XCTestCase {
     func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
         let screen = try open("""
         ViewThatFits {
-            HStack { Text("wide").onAppear { emit("wide") } }.frame(minWidth: 500)
-            Text("narrow").onAppear { emit("narrow") }
+            HStack { Text("wide").onAppear { emit("wide") }.onDisappear { emit("hideWide") } }.frame(minWidth: 500)
+            Text("narrow").onAppear { emit("narrow") }.onDisappear { emit("hideNarrow") }
         }
         """)
         var events: [String] = []
@@ -32,9 +32,9 @@ final class HostTests: XCTestCase {
         let wide = CGSize(width: 600, height: 100)
         screen.frame(wide, scale: 1, time: 1)
         screen.frame(wide, scale: 1, time: 2)
-        XCTAssertEqual(events, ["narrow", "wide"])
+        XCTAssertEqual(events, ["narrow", "hideNarrow", "wide"])
         screen.frame(size, scale: 1, time: 3)
-        XCTAssertEqual(events, ["narrow", "wide", "narrow"])
+        XCTAssertEqual(events, ["narrow", "hideNarrow", "wide", "hideWide", "narrow"])
     }
 
     func testControlClickUsesThePlatformContextMenuGesture() throws {
@@ -198,6 +198,67 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
     }
 
+    func testCodePasteReplacesAllCellsAndSubmitsOnce() throws {
+        let screen = try open("""
+        state code = ""
+        VStack {
+            CodeField(count: 4, code: $code).id("input")
+                .onChange { emit("changed", code, newValue.code, newValue.kind) }
+                .onTap { emit("submit", code) }
+        }
+        """)
+        var events: [[String]] = []
+        screen.emitted = { events.append([$0] + $1.map(\.text)); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeCommitText("9", cursor: 1, session: session))
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("1234")
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(events, [["changed", "9", "9", "type"], ["changed", "1234", "1234", "paste"], ["submit", "1234"]])
+        for text in ["56-78", "５６-٧٨"] {
+            events.removeAll()
+            screen.edit(4, session: UInt32(session), range: nil, text: text, selected: nil)
+            XCTAssertEqual(events, [["changed", "5678", "5678", "paste"], ["submit", "5678"]])
+        }
+    }
+
+    func testCodePasteRejectsWrongLengthWithoutChangingSelection() throws {
+        let screen = try open("""
+        state code = "98"
+        VStack {
+            CodeField(count: 4, code: $code).id("input")
+                .onChange { emit("changed") }.onTap { emit("submit") }
+        }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeSetSelection(start: 0, end: 1, session: session))
+        for text in ["", "abc", "123", "12345", "12⑩34"] { screen.type(text) }
+        XCTAssertTrue(events.isEmpty)
+        screen.onFieldSync = { field, _ in
+            XCTAssertEqual(field?.edit.text, "78")
+        }
+        XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
+        XCTAssertEqual(events, ["changed"])
+    }
+
+    func testSecretCodePasteKeepsDigitsOutOfTheChangeRecord() throws {
+        let screen = try open("""
+        VStack {
+            CodeField(count: 4).secretField("input")
+                .onChange { emit("changed", newValue.kind, newValue.length, newValue.code == nil) }
+        }
+        """)
+        var edits: [[String]] = [], submissions: [String] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.submitted = { _, value in submissions.append(value) }
+        let session = try focus(screen)
+        screen.edit(4, session: UInt32(session), range: nil, text: "12 34", selected: nil)
+        XCTAssertEqual(edits, [["paste", "4", "true"]])
+        XCTAssertEqual(submissions, ["1234"])
+    }
+
     func testBoundSliderChangeRunsOncePerStep() throws {
         let screen = try open("""
         state volume = 0
@@ -215,6 +276,26 @@ final class HostTests: XCTestCase {
         screen.move(start, held: true)
         screen.up(start, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
+    }
+
+    func testSliderDragStopsAtTheMaximumBetweenSteps() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 10, step: 6).frame(width: 200, height: 100)
+            .onChange { emit("changed", volume, newValue) }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in
+            edits.append(args.map(\.text))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        let middle = CGPoint(x: 100, y: 50), end = CGPoint(x: 192, y: 50)
+        screen.down(middle, button: 0, clicks: 1, modifiers: 0)
+        screen.move(end, held: true)
+        screen.move(end, held: true)
+        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["6", "6"], ["10", "10"]])
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {

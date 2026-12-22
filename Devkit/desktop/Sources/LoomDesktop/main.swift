@@ -43,11 +43,6 @@ extension Desktop {
     }
 }
 
-if CommandLine.arguments.contains("--help") {
-    print(Options.usage)
-    exit(0)
-}
-
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
@@ -85,6 +80,9 @@ do {
     }
     let finished = try Desktop.run(screen, options)
     exit(finished ? 0 : 1)
+} catch is Options.HelpRequested {
+    print(Options.usage)
+    exit(0)
 } catch {
     Log.warn("\(error)")
     exit(1)

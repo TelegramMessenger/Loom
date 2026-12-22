@@ -10,7 +10,7 @@ LoomDesktop runs Loom screens in a GPUI window on macOS, Linux and Windows. Loom
 ./LoomDesktop my.loom --mock my.mock.json --prelude prelude.loom
 ```
 
-Without arguments it opens a list of screens. Escape returns to the list. `--help` prints every option.
+Without arguments it opens a list of screens. Escape returns to the list unless the screen takes the key. `--help` prints every option.
 
 Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig and libxkbcommon.
 
@@ -30,7 +30,7 @@ This fills `assets`. To see the Telegram screens in a downloaded package, copy `
 ./package.sh
 ```
 
-The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`.
+The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`.
 
 ## Check
 
