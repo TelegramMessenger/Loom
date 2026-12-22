@@ -906,10 +906,6 @@ final class ChartLayer: LoomLayer {
 
         ChartMath.horizontalTickIndices(x: data.x, plotWidth: pr.width, sideInset: pr.minX, format: format,
                                         stepInterval: data.stepInterval, range: viewport.range, type: type, into: &xTickIndices)
-        let span = max(1e-9, data.xMax - plotXMin)
-        let visLo = plotXMin + viewport.range.lowerBound * span
-        let visHi = plotXMin + viewport.range.upperBound * span
-        let visSpan = max(1e-9, visHi - visLo)
 
         ensurePool(&xTickLayers, count: xTickIndices.count, parent: axesLayer)
         var usedCount = 0
@@ -920,12 +916,18 @@ final class ChartLayer: LoomLayer {
             guard let image else { continue }
             if xTickImages.count >= 128 { xTickImages.removeAll(keepingCapacity: true) }
             xTickImages[index] = image
-            let cx = pr.minX + CGFloat((value - visLo) / visSpan) * pr.width
             let layer = xTickLayers[usedCount]
             layer.isHidden = false
             layer.contents = image.image
             layer.contentsScale = scale
-            layer.frame = CGRect(x: cx - image.size.width + 1, y: pr.maxY + 6, width: image.size.width, height: image.size.height)
+            layer.frame = ChartAxisLayout.xTickLabelFrame(
+                value: value,
+                plotXMin: plotXMin,
+                xMax: data.xMax,
+                visibleRange: viewport.range,
+                plotRect: pr,
+                labelSize: image.size
+            )
             usedCount += 1
         }
         for i in usedCount..<xTickLayers.count { xTickLayers[i].isHidden = true }
@@ -933,33 +935,33 @@ final class ChartLayer: LoomLayer {
 
     private func updateYAxis(_ axis: YAxisKey) {
         let pr = axis.plotRect
-        let pixel = 1 / axis.scale
-        let usesBarGrid = axis.type == .bars || axis.type == .stackedBars || axis.type == .percent || (axis.type == .step && !axis.dualAxis)
+        let usesBarGrid = ChartAxisLayout.usesBarGrid(type: axis.type, dualAxis: axis.dualAxis)
         let gridColor = usesBarGrid ? palette.barGridLine : palette.gridLine
-        let useRightGrid = axis.dualAxis && !axis.leftVisible
-        let ticks = useRightGrid ? axis.rightTicks : axis.leftTicks
-        let range = useRightGrid ? axis.right ?? axis.left : axis.left
-        let span = max(1e-9, range.upperBound - range.lowerBound)
-        while gridLayers.count < ticks.count {
+        let active = ChartAxisLayout.activeGridTicks(
+            leftTicks: axis.leftTicks,
+            leftRange: axis.left,
+            rightTicks: axis.rightTicks,
+            rightRange: axis.right,
+            dualAxis: axis.dualAxis,
+            leftVisible: axis.leftVisible
+        )
+        let grid = ChartAxisLayout.gridFrames(ticks: active.ticks, range: active.range, plotRect: pr, scale: axis.scale)
+        while gridLayers.count < grid.lines.count {
             let layer = CALayer()
             layer.delegate = LoomActionlessDelegate.shared
             axesLayer.insertSublayer(layer, below: baselineLayer)
             gridLayers.append(layer)
         }
-        var usedCount = 0
-        for tick in ticks {
-            let y = ceil((pr.maxY - CGFloat((tick.value - range.lowerBound) / span) * pr.height) * axis.scale) / axis.scale
-            guard y < pr.maxY - 2, y >= pr.minY - pixel else { continue }
-            let layer = gridLayers[usedCount]
+        for (index, frame) in grid.lines.enumerated() {
+            let layer = gridLayers[index]
             layer.isHidden = false
             layer.backgroundColor = gridColor
-            layer.frame = CGRect(x: pr.minX, y: y - pixel / 2, width: pr.width, height: pixel)
-            usedCount += 1
+            layer.frame = frame
         }
-        for i in usedCount..<gridLayers.count { gridLayers[i].isHidden = true }
+        for i in grid.lines.count..<gridLayers.count { gridLayers[i].isHidden = true }
         baselineLayer.isHidden = false
         baselineLayer.backgroundColor = usesBarGrid ? palette.barGridLine : palette.baseLine
-        baselineLayer.frame = CGRect(x: pr.minX, y: pr.maxY - pixel / 2, width: pr.width, height: pixel)
+        baselineLayer.frame = grid.baseline
 
         let leftColor = axis.dualAxis ? seriesColors.first ?? palette.secondary : palette.secondary
         let rightColor = axis.dualAxis && seriesColors.count >= 2 ? seriesColors[1] : palette.secondary
@@ -978,20 +980,17 @@ final class ChartLayer: LoomLayer {
         rightAligned: Bool
     ) {
         ensurePool(&layers, count: ticks.count, parent: axesLayer)
-        let span = max(1e-9, range.upperBound - range.lowerBound)
         for (index, tick) in ticks.enumerated() {
             let layer = layers[index]
-            let y = plotRect.maxY - CGFloat((tick.value - range.lowerBound) / span) * plotRect.height
-            guard y >= plotRect.minY, y <= plotRect.maxY,
-                  let label = ChartTextCache.label(tick.label, size: 11, weight: .regular, color: color, scale: scale, space: rasterSpace, currencyIcon: currency) else {
+            guard let label = ChartTextCache.label(tick.label, size: 11, weight: .regular, color: color, scale: scale, space: rasterSpace, currencyIcon: currency),
+                  let frame = ChartAxisLayout.yTickLabelFrame(value: tick.value, range: range, plotRect: plotRect, labelSize: label.size, rightAligned: rightAligned) else {
                 layer.isHidden = true
                 continue
             }
             layer.isHidden = false
             layer.contents = label.image
             layer.contentsScale = scale
-            let x = rightAligned ? plotRect.maxX - label.size.width : plotRect.minX
-            layer.frame = CGRect(x: x, y: y - 19, width: label.size.width, height: label.size.height)
+            layer.frame = frame
         }
         for index in ticks.count..<layers.count { layers[index].isHidden = true }
     }
