@@ -226,6 +226,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var brokenBodies: [ObjectIdentifier: Value] = [:]
     var pendingPhysicsNotes: [(String, [Value])] = []
     var stopFrames: (() -> Void)?
+    var stopChunkFrames: (() -> Void)?
     var accumulator: Double = 0
     var mouseJoint: Int32 = -1
     var pressed: (element: Element, start: CGPoint, moved: Bool)?
@@ -319,6 +320,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if config.pauseAnimations { view.loomPauseAnimationsWhenHidden(in: nil) }
         stopFrames?()
         stopFrames = nil
+        endChunkFrames()
         dropFocusObservers()
         endAllLetters()
         releaseParticles()
@@ -328,6 +330,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 
     deinit {
         stopFrames?()
+        stopChunkFrames?()
         focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
         for set in letterSets { set.letters.end() }
     }
@@ -496,6 +499,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             applyCamera(1)
+            cullTilemaps()
             CATransaction.commit()
         }
     }
@@ -771,6 +775,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         while !deformables.isEmpty { removeDeformable(deformables.count - 1) }
         brokenBodies.removeAll()
         stop()
+        endChunkFrames()
     }
 
     func rebuildAll() {
@@ -836,6 +841,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         accumulator = 0
         deformableTime = 0
         stats.running = true
+        endChunkFrames()
         stopFrames = view.loomFrames(maxFps: config.displayHz) { [weak self] dt in self?.tick(dt) }
     }
 
@@ -843,6 +849,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         stopFrames?()
         stopFrames = nil
         stats.running = false
+        startChunkFramesIfNeeded()
     }
 
     var userActions: UInt64 { (view?.userActions ?? 0) &+ pointerActions }

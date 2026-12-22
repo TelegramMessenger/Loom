@@ -678,6 +678,44 @@ final class GameCoreTests: XCTestCase {
         }
     }
 
+    func testStillWorldDrawsEveryVisibleTilemapChunkWithoutStepping() throws {
+        let rows = Array(repeating: String(repeating: "#", count: 80), count: 60).joined(separator: "\n")
+        for options in ["paused: true, bounds: false", "bounds: false"] {
+            let (view, physics) = try view("""
+            import p2d
+            \(GameCoreTests.art)
+            tilemap board(tileset: "tiles", tile: 8, legend: ["#": 0], data: \"\"\"
+            \(rows)
+            \"\"\")
+            Physics(\(options)) { Tilemap("board") }.frame(width: 640, height: 480)
+            """, size: CGSize(width: 640, height: 480))
+            func drawn() -> Int { physics.game.tilemaps[0].chunks.values.filter { $0.layer.contents != nil }.count }
+            XCTAssertEqual(physics.game.tilemaps[0].chunks.count, 20)
+            XCTAssertLessThan(drawn(), 20)
+            for frame in 1...3 {
+                let before = drawn()
+                view.frameClock?.deliver(Double(frame))
+                XCTAssertLessThanOrEqual(drawn() - before, LoomGame2D.chunkDrawsPerFrame)
+            }
+            XCTAssertEqual(drawn(), 20, options)
+            XCTAssertEqual(physics.stats.steps, 0)
+            XCTAssertEqual(view.frameClock?.subscriberCount, 0)
+        }
+    }
+
+    func testPausedWorldDrawsTheTilemapChunksUnderItsCamera() throws {
+        let rows = Array(repeating: String(repeating: "#", count: 80), count: 60).joined(separator: "\n")
+        let (_, physics) = try view("""
+        import p2d
+        \(GameCoreTests.art)
+        tilemap board(tileset: "tiles", tile: 8, legend: ["#": 0], data: \"\"\"
+        \(rows)
+        \"\"\")
+        Physics(paused: true, bounds: false, camera: .fixed(at: [600, 440])) { Tilemap("board") }.frame(width: 100, height: 100)
+        """, size: CGSize(width: 100, height: 100))
+        XCTAssertNotNil(physics.game.tilemaps[0].chunks[19]?.layer.contents)
+    }
+
     func testUntrustedTilemapBudgetsAndNoPerFrameGrowth() throws {
         let rows = (0..<64).map { y in String(repeating: y % 7 == 0 ? "#" : ".", count: 256) }.joined(separator: "\n")
         let source = """

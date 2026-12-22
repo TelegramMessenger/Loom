@@ -70,6 +70,7 @@ final class LoomGame2D {
         var blocked: [UInt8]?
         var collisionCodes: LoomTileCodeTable?
         var visible = SIMD4<Int32>(0, 0, -1, -1)
+        var pendingChunks = false
         var columns: Int { (map.width + LoomGame2D.chunkTiles - 1) / LoomGame2D.chunkTiles }
         var rows: Int { (map.height + LoomGame2D.chunkTiles - 1) / LoomGame2D.chunkTiles }
     }
@@ -791,8 +792,9 @@ extension LoomPhysicsPlugin {
         let x1 = Int32(max(-1, min(CGFloat(t.columns - 1), floor(v.maxX / pw))))
         let y1 = Int32(max(-1, min(CGFloat(t.rows - 1), floor(v.maxY / ph))))
         let range = SIMD4(x0, y0, x1, y1)
-        guard range != t.visible else { return }
+        guard range != t.visible || t.pendingChunks else { return }
         t.visible = range
+        t.pendingChunks = false
         game.frame += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -802,10 +804,14 @@ extension LoomPhysicsPlugin {
                 for cx in Int(x0)...Int(x1) {
                     let k = cy * t.columns + cx
                     var chunk = t.chunks[k] ?? LoomGame2D.Chunk(layer: makeChunkLayer(CGRect(x: CGFloat(cx) * pw, y: CGFloat(cy) * ph, width: pw, height: ph)))
-                    if !chunk.drawn, draws < LoomGame2D.chunkDrawsPerFrame {
-                        chunk.layer.contents = renderChunk(t, cx, cy)
-                        chunk.drawn = true
-                        draws += 1
+                    if !chunk.drawn {
+                        if draws < LoomGame2D.chunkDrawsPerFrame {
+                            chunk.layer.contents = renderChunk(t, cx, cy)
+                            chunk.drawn = true
+                            draws += 1
+                        } else {
+                            t.pendingChunks = true
+                        }
                     }
                     if !chunk.attached {
                         t.root.addSublayer(chunk.layer)
@@ -826,8 +832,24 @@ extension LoomPhysicsPlugin {
             for (k, _) in old.prefix(t.chunks.count - budget) { t.chunks[k] = nil }
         }
         CATransaction.commit()
-        if draws == LoomGame2D.chunkDrawsPerFrame { t.visible = SIMD4(0, 0, -1, -1) }
         game.tilemaps[i] = t
+        startChunkFramesIfNeeded()
+    }
+
+    func startChunkFramesIfNeeded() {
+        guard stopFrames == nil, stopChunkFrames == nil, let view, game.tilemaps.contains(where: { $0.pendingChunks }) else { return }
+        stopChunkFrames = view.loomFrames(maxFps: config.displayHz) { [weak self] _ in self?.drawPendingChunks() }
+    }
+
+    func drawPendingChunks() {
+        guard stopChunkFrames != nil else { return }
+        cullTilemaps()
+        if !game.tilemaps.contains(where: { $0.pendingChunks }) { endChunkFrames() }
+    }
+
+    func endChunkFrames() {
+        stopChunkFrames?()
+        stopChunkFrames = nil
     }
 
     func makeChunkLayer(_ frame: CGRect) -> CALayer {
