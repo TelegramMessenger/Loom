@@ -1,10 +1,19 @@
 #if DEBUG && os(macOS)
 import AppKit
+import LoomCompiler
 import LoomCoreAnimation
 import XCTest
 @testable import LoomUI
 
 final class GPUIOverlayTests: XCTestCase {
+    private func waitForImage(_ overlay: CALayer) throws -> CGImage {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while overlay.contents == nil && overlay.borderWidth == 0 && Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        return try XCTUnwrap(overlay.contents) as! CGImage
+    }
+
     func testUnsupportedGradientIsVisible() {
         let overlay = LoomGPUIOverlay()
         let bounds = CGRect(x: 0, y: 0, width: 60, height: 60)
@@ -31,11 +40,7 @@ final class GPUIOverlayTests: XCTestCase {
             XCTAssertTrue(overlay is LoomGPUIOverlay)
             XCTAssertNil(overlay.mask)
             func pixels() throws -> Data {
-                let deadline = Date(timeIntervalSinceNow: 5)
-                while overlay.contents == nil && overlay.borderWidth == 0 && Date() < deadline {
-                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-                }
-                let image = try XCTUnwrap(overlay.contents) as! CGImage
+                let image = try waitForImage(overlay)
                 return try XCTUnwrap(image.dataProvider?.data) as Data
             }
             let arc = try pixels()
@@ -65,6 +70,65 @@ final class GPUIOverlayTests: XCTestCase {
         }
         ring.reset()
         XCTAssertNil(overlay.superlayer)
+    }
+
+    func testLoadingRingsShareFrameTicksAndRefreshOnColorSpaceChanges() throws {
+        try XCTSkipUnless(LoomGPUIOverlay.enabled, "Requires the GPUI backend")
+        let document = try LoomCompiler.compile("Text(\"Stories\")")
+        let view = LoomView(document: document, trust: .app)
+        let clock = LoomFrameClock(view: view)
+        view.frameClock = clock
+        clock.drive(period: 1.0 / 60, from: 1)
+        var model = LoomStoryRingModel()
+        model.loading = true
+        func ring(_ side: CGFloat, in host: LoomView?, space: CGColorSpace = LoomRasterSpace.sRGB) -> StoryRingLayer {
+            let ring = StoryRingLayer()
+            ring.gpuiView = host
+            ring.rasterSpace = space
+            ring.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            ring.apply(model)
+            return ring
+        }
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let rings = [ring(60, in: view), ring(60, in: view, space: p3)]
+        let overlays = try rings.map { try XCTUnwrap($0.sublayers?.last) }
+        defer { rings.forEach { $0.reset() } }
+        func waitForEarlierRenders() throws {
+            let last = ring(48, in: nil)
+            _ = try waitForImage(XCTUnwrap(last.sublayers?.last))
+        }
+
+        try waitForEarlierRenders()
+        let initial = try overlays.map(waitForImage)
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"])
+        let bridge = try XCTUnwrap(Bundle(path: path)?.principalClass as? ValueTransformer.Type).init()
+        let bgra = bridge.transformedValue(["ringBGRA"]) as? Bool == true
+        XCTAssertEqual(initial[0].alphaInfo, bgra ? .premultipliedFirst : .last)
+        XCTAssertEqual(initial[1].alphaInfo, .last)
+        clock.advanceManual(to: 1.25)
+        try waitForEarlierRenders()
+        for (overlay, image) in zip(overlays, initial) {
+            XCTAssertTrue(try waitForImage(overlay) === image)
+        }
+        clock.advanceManual(to: 1.5)
+        for (overlay, image) in zip(overlays, initial) {
+            let current = try XCTUnwrap(overlay.contents)
+            XCTAssertFalse(current as AnyObject === image)
+        }
+        try waitForEarlierRenders()
+        rings[0].rasterSpace = p3
+        try waitForEarlierRenders()
+        clock.advanceManual(to: 1.75)
+        XCTAssertEqual(try waitForImage(overlays[0]).alphaInfo, .last)
+
+        let pausedView = LoomView(document: document, trust: .app)
+        pausedView.setPlaybackActive(false)
+        let paused = ring(60, in: pausedView)
+        let stationary = try XCTUnwrap(paused.sublayers?.last)
+        _ = try waitForImage(stationary)
+        paused.rasterSpace = p3
+        try waitForEarlierRenders()
+        XCTAssertEqual(try waitForImage(stationary).alphaInfo, .last)
     }
 }
 #endif

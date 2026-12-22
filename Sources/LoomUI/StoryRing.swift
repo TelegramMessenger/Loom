@@ -212,10 +212,15 @@ private final class StoryRingDrawLayer: CALayer {
 }
 
 final class StoryRingLayer: LoomLayer {
+    static let fadeKey = "storyRingOpacity"
     private let ring = StoryRingDrawLayer()
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     weak var gpuiView: LoomView?
     private var colorLayer: CALayer?
+
+    override var rasterSpace: CGColorSpace {
+        didSet { (colorLayer as? LoomGPUIOverlay)?.rendersInSRGB = rasterSpace === LoomRasterSpace.sRGB }
+    }
     #else
     private var colorLayer: LoomCAGradient?
     #endif
@@ -294,6 +299,7 @@ final class StoryRingLayer: LoomLayer {
         if LoomGPUIOverlay.enabled {
             let overlay = colorLayer as? LoomGPUIOverlay ?? LoomGPUIOverlay()
             if colorLayer == nil {
+                overlay.rendersInSRGB = rasterSpace === LoomRasterSpace.sRGB
                 overlay.opacity = 0
                 colorLayer = overlay
                 addSublayer(overlay)
@@ -352,6 +358,6 @@ final class StoryRingLayer: LoomLayer {
         }
         let transaction = LoomFrameCommit.transaction
         let track = LoomScalarTrack(.opacity, .tween(Double(from), Double(value)), duration: 0.2, curve: .easeOut)
-        transaction.animate(track, on: layer, key: "storyRingOpacity", completion: completion)
+        transaction.animate(track, on: layer, key: Self.fadeKey, completion: completion)
     }
 }

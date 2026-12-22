@@ -10,24 +10,35 @@ final class LoomGPUIOverlay: CALayer {
               let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
         return type.init()
     }()
+    private static let bgraOperation = "ringBGRA"
+    private static let supportsBGRA = renderer?.transformedValue([bgraOperation]) as? Bool == true
     private static var lastFrame: ([Double], CGImage)?
     private var cancel: (() -> Void)?
+    private weak var clock: LoomFrameClock?
+    private var stagedImage: CGImage?
     private var started = 0.0
     private var change: (time: Double, track: LoomScalarTrack)?
     private var model: LoomStrokeLayer?
     private var palette = [Double]()
     private var rotation: LoomScalarTrack?
     private var trim: LoomScalarTrack?
-    private var pending = false
-    private var queuedTime: Double?
+    private var requestedTime = 0.0
     private var failure: String?
+    private var pending = false
+    private var queued = false
+    var rendersInSRGB = false {
+        didSet {
+            guard oldValue != rendersInSRGB, model != nil else { return }
+            stagedImage = nil
+            render(at: requestedTime)
+        }
+    }
 
     override func action(forKey event: String) -> CAAction? { NSNull() }
     deinit { cancel?() }
 
     private static func rgba(_ color: CGColor) -> Double? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let channels = color.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+        guard let channels = color.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components,
               channels.count == 4, channels.allSatisfy({ $0.isFinite }) else { return nil }
         return channels.reduce(0) { $0 * 256 + Double((max(0, min(1, $1)) * 255).rounded()) }
     }
@@ -35,6 +46,7 @@ final class LoomGPUIOverlay: CALayer {
     private func unsupported(_ reason: String) {
         if failure != reason { NSLog("Loom GPUI unsupported: %@", reason) }
         failure = reason
+        stagedImage = nil
         contents = nil
         borderColor = NSColor.magenta.cgColor
         borderWidth = 2
@@ -44,6 +56,7 @@ final class LoomGPUIOverlay: CALayer {
 
     func apply(_ next: LoomStrokeLayer, paint: LoomLinearGradient<[CGColor]>, scale: CGFloat,
                rotation: LoomScalarTrack, trim: LoomScalarTrack?, animated: Bool, view: LoomView?) {
+        present()
         frame = next.bounds.cgRect
         contentsScale = scale
         let side = (bounds.width * scale).rounded()
@@ -74,8 +87,11 @@ final class LoomGPUIOverlay: CALayer {
         self.trim = trim
         if cancel == nil {
             cancel = view?.loomFrames(maxFps: 0) { [weak self] _ in
-                self?.render(at: LoomFrameCommit.transaction.targetTime ?? CACurrentMediaTime())
+                guard let self else { return }
+                self.present()
+                self.render(at: LoomFrameCommit.transaction.targetTime ?? CACurrentMediaTime())
             }
+            clock = view?.frameClock
         }
         render(at: now)
     }
@@ -85,9 +101,16 @@ final class LoomGPUIOverlay: CALayer {
         return change.track.sample(elapsed: time - change.time) ?? value
     }
 
+    private func present() {
+        guard let stagedImage else { return }
+        self.stagedImage = nil
+        contents = stagedImage
+    }
+
     private func render(at time: Double) {
+        requestedTime = time
         if pending {
-            queuedTime = time
+            queued = true
             return
         }
         guard failure == nil, let model, let angle = rotation?.sample(elapsed: time - started) else { return }
@@ -104,31 +127,37 @@ final class LoomGPUIOverlay: CALayer {
             request.append(max(0, end - start) * 2 * .pi)
         }
         pending = true
-        Self.worker.async { [weak self, request] in
-            let image = Self.image(request, side: side)
+        Self.worker.async { [weak self, request, rendersInSRGB] in
+            let image = Self.image(request, side: side, sRGB: rendersInSRGB)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.pending = false
                 defer {
-                    if let queued = self.queuedTime {
-                        self.queuedTime = nil
-                        self.render(at: queued)
+                    self.pending = false
+                    if self.queued {
+                        self.queued = false
+                        self.render(at: self.requestedTime)
                     }
                 }
-                guard self.failure == nil, self.model?.stroke == model.stroke, self.model?.replicas == model.replicas,
+                guard self.failure == nil, self.rendersInSRGB == rendersInSRGB,
+                      self.model?.stroke == model.stroke, self.model?.replicas == model.replicas,
                       self.palette.elementsEqual(request[3...4]), (self.bounds.width * self.contentsScale).rounded() == request[0] else { return }
-                if let image { self.contents = image }
-                else { self.unsupported("Metal render failed, check LOOM_GPUI_BUNDLE") }
+                guard let image else { return self.unsupported("Metal render failed, check LOOM_GPUI_BUNDLE") }
+                self.stagedImage = image
+                let needsFirstImage = self.contents == nil && self.animation(forKey: StoryRingLayer.fadeKey) == nil
+                if needsFirstImage || self.clock?.isRunning != true { self.present() }
             }
         }
     }
 
-    private static func image(_ request: [Double], side: Int) -> CGImage? {
-        if let lastFrame, lastFrame.0 == request { return lastFrame.1 }
-        guard let data = renderer?.transformedValue(request) as? Data, data.count == side * side * 4,
-              let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+    private static func image(_ request: [Double], side: Int, sRGB: Bool) -> CGImage? {
+        let bgra = sRGB && supportsBGRA
+        let format = bgra ? LoomBitmap.bgra : CGImageAlphaInfo.last.rawValue
+        if let lastFrame, lastFrame.1.bitmapInfo.rawValue == format, lastFrame.0 == request { return lastFrame.1 }
+        let input: Any = bgra ? [bgraOperation, request] : request
+        guard let data = renderer?.transformedValue(input) as? Data, data.count == side * side * 4,
+              let provider = CGDataProvider(data: data as CFData),
               let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
-                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                  space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: format),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         lastFrame = (request, image)
         return image
