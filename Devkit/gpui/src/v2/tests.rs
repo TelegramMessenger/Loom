@@ -1153,6 +1153,116 @@ fn overflowing_short_groups_keep_short_scratch_pages() {
 }
 
 #[test]
+fn overflowing_medium_groups_keep_medium_scratch_pages() {
+    let frame = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 2400., 600.], WHITE);
+        for i in 0..6 {
+            list.push(9, &[F(0.45 + step as f32 * 0.01)]);
+            let x = i as f32 * 400.;
+            list.quad([x, 10., 390., 580.], RED);
+            list.quad([x + step as f32, 20., 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        list.finish()
+    };
+    let mut warm = surface(2400, 600);
+    for step in 0..4 {
+        let pixels = warm.read(&frame(step)).unwrap();
+        assert!(pixels == surface(2400, 600).read(&frame(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(1024), 2);
+        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        assert_eq!(
+            warm.cache.target_bytes().1,
+            crate::budget::scratch_page_bytes(1024) * 2
+        );
+    }
+}
+
+#[test]
+fn short_groups_release_tall_scratch_pages_after_resize() {
+    let tall = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 128., 1200.], WHITE);
+        list.push(9, &[F(0.4 + step as f32 * 0.01)]);
+        list.quad([8., 8., 96., 1100.], RED);
+        list.quad([16. + step as f32, 24., 20., 20.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let short = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 128., 200.], WHITE);
+        list.push(9, &[F(0.4 + step as f32 * 0.01)]);
+        list.quad([8., 8., 96., 80.], RED);
+        list.quad([16. + step as f32, 24., 20., 20.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut warm = surface(128, 1200);
+    for step in 0..3 {
+        let pixels = warm.read(&tall(step)).unwrap();
+        assert!(pixels == surface(128, 1200).read(&tall(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(2048), 1);
+        assert_eq!(
+            warm.cache.target_bytes().1,
+            crate::budget::scratch_page_bytes(2048)
+        );
+    }
+    warm.resize(128, 200, 1.).unwrap();
+    for step in 3..7 {
+        let pixels = warm.read(&short(step)).unwrap();
+        assert!(pixels == surface(128, 200).read(&short(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        if step > 3 {
+            assert_eq!(warm.cache.pooled_pages(256), 1);
+            assert_eq!(
+                warm.cache.target_bytes().1,
+                crate::budget::scratch_page_bytes(256)
+            );
+        }
+    }
+}
+
+#[test]
+fn shadowed_offscreen_groups_stay_pixel_identical_across_frames() {
+    let frame = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 160., 120.], WHITE);
+        list.push(9, &[F(0.55 + step as f32 * 0.01)]);
+        list.push(
+            3,
+            &[
+                F(20.),
+                F(16.),
+                F(80.),
+                F(48.),
+                F(8.),
+                F(8.),
+                F(8.),
+                F(8.),
+                RED,
+                0,
+                0,
+                F(2.),
+                F(4.),
+                F(6.),
+                F(1.),
+                0x000000cc,
+            ],
+        );
+        list.quad([28. + step as f32, 24., 24., 16.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut warm = surface(160, 120);
+    for step in 0..6 {
+        let pixels = warm.read(&frame(step)).unwrap();
+        assert!(pixels == surface(160, 120).read(&frame(step)).unwrap());
+    }
+}
+
+#[test]
 fn tall_group_after_short_group_keeps_its_bottom_edge() {
     let mut surface = surface(128, 600);
     for step in 0..6 {
