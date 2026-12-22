@@ -66,10 +66,11 @@ extension LoomView {
         switch request.target {
         case let .offset(offset):
             guard target.kind.isScroll else { return }
-            scrollAxis(target, to: offset, animated: request.animated)
+            scrollAxis(target, to: target.leadingScrollOffset(offset), animated: request.animated)
         case let .by(delta):
             guard target.kind.isScroll else { return }
-            scrollAxis(target, to: (target.kind == .hscroll ? target.scrollOffset.x : target.scrollOffset.y) + delta, animated: request.animated)
+            let current = target.kind == .hscroll ? target.leadingScrollOffset(target.scrollOffset.x) : target.scrollOffset.y
+            scrollAxis(target, to: target.leadingScrollOffset(current + delta), animated: request.animated)
         case let .reveal(gap): revealRow(target, gap: gap, animated: request.animated)
         case let .anchor(anchor, offset):
             if target.kind.isScroll {
@@ -113,7 +114,7 @@ extension LoomView {
         default: end = false
         }
         if scroll.kind == .hscroll {
-            scrollAxis(scroll, to: end ? max(0, scroll.contentSize.width - scroll.frame.width) : 0, animated: animated)
+            scrollAxis(scroll, to: scroll.leadingScrollOffset(end ? max(0, scroll.contentSize.width - scroll.frame.width) : 0), animated: animated)
         } else {
             scrollAxis(scroll, to: end ? scroll.maxScrollOffset : 0, animated: animated)
             if end { scroll.sticksToBottom = true }
@@ -131,16 +132,17 @@ extension LoomView {
         let length = horizontal ? frame.width : frame.height
         let visible = horizontal ? scroll.frame.width : scroll.frame.height
         let current = horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y
+        let mirrored = horizontal && scroll.rightToLeft && !scroll.isPager
         let target: CGFloat
         switch anchor {
-        case "top", "leading", "start": target = start
+        case "top", "leading", "start": target = mirrored ? start + length - visible : start
         case "center": target = start - (visible - length) / 2
-        case "bottom", "trailing", "end": target = start + length - visible
+        case "bottom", "trailing", "end": target = mirrored ? start : start + length - visible
         default:
             if start < current { target = start }
             else if start + length > current + visible { target = min(start, start + length - visible) }
             else { return }
         }
-        scrollAxis(scroll, to: target + offset, animated: animated)
+        scrollAxis(scroll, to: target + (mirrored ? -offset : offset), animated: animated)
     }
 }

@@ -1,6 +1,13 @@
 import AppKit
 import LoomCore
 
+extension Element {
+    func leadingScrollOffset(_ x: CGFloat) -> CGFloat {
+        guard kind == .hscroll, rightToLeft, !isPager else { return x }
+        return max(0, contentSize.width - frame.width) - x
+    }
+}
+
 extension LoomView {
     static let geometryOscillationWindow: CFTimeInterval = 0.25
 
@@ -29,16 +36,17 @@ extension LoomView {
         guard e.kind.isScroll else {
             return .record(LoomRecord(shape: LoomShape.of(sorted: geometryKeys), values: [height, rootX, rootY, width]))
         }
+        let x = e.leadingScrollOffset(e.scrollOffset.x)
         return .record(LoomRecord(shape: LoomShape.of(sorted: scrollGeometryKeys), values: [
             number(e.contentSize.height), number(e.contentSize.width),
             number(max(0, e.maxScrollOffset - e.scrollOffset.y)),
-            number(max(0, e.contentSize.width - e.frame.width - e.scrollOffset.x)),
-            height, rootX, rootY, width, number(e.scrollOffset.x), number(e.scrollOffset.y)
+            number(max(0, e.contentSize.width - e.frame.width - x)),
+            height, rootX, rootY, width, number(x), number(e.scrollOffset.y)
         ]))
     }
 
     static func offsetValue(_ e: Element) -> Value {
-        number(e.kind == .hscroll ? e.scrollOffset.x : e.scrollOffset.y)
+        number(e.kind == .hscroll ? e.leadingScrollOffset(e.scrollOffset.x) : e.scrollOffset.y)
     }
 
     @discardableResult
