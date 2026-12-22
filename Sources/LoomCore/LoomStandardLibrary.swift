@@ -246,7 +246,7 @@ public enum LoomStandardLibrary {
 
     public static var reduceMotionOverride: Bool?
 
-    static var reduceMotion: Bool {
+    public static var reduceMotion: Bool {
         if let o = reduceMotionOverride { return o }
         #if canImport(AppKit)
         return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

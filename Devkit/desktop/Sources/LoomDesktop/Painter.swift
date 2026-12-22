@@ -28,6 +28,7 @@ final class Painter {
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
     private var stands: [String: Stand] = [:]
+    var voiceBlobs: UInt64 = 0
 
     init(type: Typesetter, images: Images) {
         self.type = type
@@ -123,7 +124,7 @@ final class Painter {
         case let .plain(ink, border, line): c.fill(bounds, radii, ink, border: border, borderInk: line)
         case .custom: box(e, c, bounds, radii)
         }
-        if look.draws { content(e, look, c, bounds, radii) }
+        if look.draws { content(e, look, c, bounds, radii, visible) }
         guard !leaf else { return }
         guard look.clips else { return drawChildren(e, c, visible) }
         let scrolls = e.kind.isScroll
@@ -280,7 +281,7 @@ final class Painter {
         loom_path_stroke(palette.ink(s.borderColor, "separator").faded(c.alpha).packed, Float(Double(s.borderWidth) * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
 
-    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
+    private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
         let s = e.style, padding = look.padding
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
@@ -305,7 +306,8 @@ final class Painter {
         case .chart: chart(e, c, bounds)
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
-        case .timePicker, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .voiceBlob: voiceBlob(e, c, bounds, visible)
+        case .timePicker, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
