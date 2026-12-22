@@ -6,14 +6,16 @@ use std::{
     thread,
 };
 use zbus::{
-    blocking::{Connection, MessageIterator, fdo::DBusProxy},
+    blocking::{Connection, MessageIterator, connection::Builder, fdo::DBusProxy},
     message::{Message, Type},
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
+    zvariant::{Fd, OwnedObjectPath, OwnedValue, Value},
 };
 
 const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
+const OPEN: &str = "org.freedesktop.portal.OpenURI";
+const MANAGER: &str = "org.freedesktop.FileManager1";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const BODY_LIMIT: usize = 4 << 20;
 const URI_LIMIT: usize = 32 << 10;
@@ -140,7 +142,39 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
 
 #[ffi_export]
 pub fn loom_portal_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw)) -> bool {
-    lock().is_none() && Connection::session().and_then(|connection| connect(connection, event)).is_ok()
+    lock().is_none()
+        && Builder::session()
+            .and_then(|builder| builder.method_timeout(std::time::Duration::from_secs(3)).build())
+            .and_then(|connection| connect(connection, event))
+            .is_ok()
+}
+
+fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type) -> bool {
+    let Some(connection) = portal(|p| p.connection.clone()) else { return false };
+    let options = HashMap::<&str, Value>::new();
+    connection
+        .call_method(Some(SERVICE), PATH, Some(OPEN), member, &("", target, options))
+        .is_ok_and(|reply| reply.body().deserialize::<OwnedObjectPath>().is_ok())
+}
+
+#[ffi_export]
+pub fn loom_portal_open_uri(uri: char_p::Ref<'_>) -> bool {
+    open("OpenURI", uri.to_str())
+}
+
+#[ffi_export]
+pub fn loom_portal_open_file(path: char_p::Ref<'_>, reveal: bool) -> bool {
+    let Ok(file) = std::fs::File::open(path.to_str()) else { return false };
+    open(if reveal { "OpenDirectory" } else { "OpenFile" }, Fd::from(&file))
+}
+
+#[ffi_export]
+pub fn loom_portal_show_items(uris: char_p::Ref<'_>) -> bool {
+    let Some(connection) = portal(|p| p.connection.clone()) else { return false };
+    let items: Vec<_> = uris.to_str().lines().collect();
+    connection
+        .call_method(Some(MANAGER), "/org/freedesktop/FileManager1", Some(MANAGER), "ShowItems", &(items, ""))
+        .is_ok()
 }
 
 #[ffi_export]

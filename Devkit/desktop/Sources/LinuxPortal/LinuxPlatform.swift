@@ -6,7 +6,7 @@ public final class LinuxPlatform: PlatformServicing {
     private let base: PlatformServicing
     public let filePanels: PlatformFilePanels
     public let notifications: PlatformNotifications
-    public var workspace: PlatformWorkspace { base.workspace }
+    public let workspace: PlatformWorkspace
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public var screens: PlatformScreens { base.screens }
@@ -18,8 +18,9 @@ public final class LinuxPlatform: PlatformServicing {
     public var input: PlatformInput { base.input }
     public var glass: PlatformGlassFactory { base.glass }
 
-    init(portal: PortalBus?, notifications: DesktopNotificationBus?) {
+    init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?) {
         base = Platform.current
+        workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
     }

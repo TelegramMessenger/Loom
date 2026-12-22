@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus {
     private static let lock = NSLock()
     private static var connected: HostPortalBus?
 
@@ -78,6 +78,11 @@ public final class HostPortalBus: PortalBus {
     }
 
     public func close(handle: String) { loom_portal_close(handle) }
+
+    public func openURI(_ uri: String) -> Bool { loom_portal_open_uri(uri) }
+    public func openFile(_ path: String) -> Bool { loom_portal_open_file(path, false) }
+    public func openDirectory(containing path: String) { _ = loom_portal_open_file(path, true) }
+    public func showItems(_ uris: [String]) -> Bool { loom_portal_show_items(uris.joined(separator: "\n")) }
 
     private func add(_ filter: PortalFileFilter) {
         loom_portal_filter(filter.name)
