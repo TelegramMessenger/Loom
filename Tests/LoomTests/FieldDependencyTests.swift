@@ -454,6 +454,64 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertEqual(element(rt, "both")?.style.text, "z/")
     }
 
+    func testRowFieldPatchesMatchReplacementThroughBindingsAndNestedRows() throws {
+        let document = try LoomCompiler.compile(#"""
+        state rows = [["id": 1, "title": "Song", "progress": 0, "show": true, "tags": ["one", "two"]]]
+        state prefix = "play"
+        func shownProgress(entry) = entry.progress
+        component Voice(entry) {
+            let name = entry.title
+            VStack {
+                HStack { Text(prefix).id("global") }
+                VStack {
+                    Text(name).id("title")
+                    Text("\(prefix) \(shownProgress(entry))").id("progress")
+                }
+                if entry.show {
+                    HStack {
+                        for tag in entry.tags key tag {
+                            VStack { Text(tag + " " + str(entry.progress)).id(tag) }
+                        }
+                    }
+                }
+            }
+        }
+        VStack { for row in rows key row.id { Voice(entry: row) } }
+        """#)
+        let patched = LoomRuntime(document: document, trust: .app)
+        let replaced = LoomRuntime(document: document, trust: .app)
+        _ = patched.flush()
+        _ = replaced.flush()
+
+        func texts(_ runtime: LoomRuntime) -> [String: String] {
+            var result: [String: String] = [:]
+            runtime.root.forEachDescendant { element in
+                let id = element.style.id
+                if !id.isEmpty, element.kind == .text { result[id] = element.style.text }
+            }
+            return result
+        }
+        let changes: [([String: Value], String?)] = [
+            (["progress": .int(1)], nil),
+            (["progress": .int(2)], "pause"),
+            (["title": .string("New song")], nil),
+            (["show": .bool(false)], nil),
+            (["progress": .int(3), "show": .bool(true)], nil),
+        ]
+        for (fields, prefix) in changes {
+            XCTAssertTrue(patched.applyListOps("rows", [.patch(key: .int(1), fields: fields, at: 0)]))
+            replaced.set("rows", try XCTUnwrap(patched.value(of: "rows")))
+            if let prefix {
+                patched.set("prefix", .string(prefix))
+                replaced.set("prefix", .string(prefix))
+            }
+            _ = patched.flush()
+            _ = replaced.flush()
+            XCTAssertEqual(texts(patched), texts(replaced))
+        }
+        XCTAssertEqual(texts(patched), ["global": "pause", "title": "New song", "progress": "pause 3", "one": "one 3", "two": "two 3"])
+    }
+
     func testTogglingRepeatedDetailsAddsAndDropsTheirDependencies() throws {
         let doc = try LoomCompiler.compile("""
         state expanded = false

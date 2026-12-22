@@ -1434,6 +1434,7 @@ public final class LoomRuntime {
     private var localPatchWhole = SlotSet()
     private var localPatchRecords: [LocalRecordChange] = []
     private var localReadSummaries: [LocalReadSummary?] = []
+    private var subtreeLocalReads: [Int32: LocalReadSummary] = [:]
     private lazy var argumentReads = LoomArgumentReads(exprs)
     private var refinedDeps: [ExprFieldDeps?] = []
     private var hasFlushListOps = false
@@ -3381,7 +3382,11 @@ public final class LoomRuntime {
     }
 
     private func recordPatchMatches(_ x: Int32) -> Bool {
-        guard let reads = localReads(x).reads else { return true }
+        patchTouches(localReads(x))
+    }
+
+    private func patchTouches(_ summary: LocalReadSummary) -> Bool {
+        guard let reads = summary.reads else { return true }
         for (local, read) in reads {
             if localPatchWhole.contains(local) { return true }
             if local == localPatchLocal {
@@ -3393,6 +3398,42 @@ public final class LoomRuntime {
             }
         }
         return false
+    }
+
+    private func localReadsInSubtree(_ index: Int32, depth: Int = 0) -> LocalReadSummary {
+        if let cached = subtreeLocalReads[index] { return cached }
+        let unknown = LocalReadSummary(reads: nil)
+        guard depth < 64, index >= 0, nodes.indices.contains(Int(index)) else { return unknown }
+        let node = nodes[Int(index)]
+        guard node.kind != .bind && node.kind != .forEach else {
+            subtreeLocalReads[index] = unknown
+            return unknown
+        }
+        var reads: [Int: LoomReads] = [:]
+        func include(_ summary: LocalReadSummary) -> Bool {
+            guard let entries = summary.reads else { return false }
+            for (slot, entry) in entries {
+                reads[slot, default: LoomReads()].formUnion(entry)
+                if reads.count > 16 { return false }
+            }
+            return true
+        }
+        for prop in node.props {
+            guard case let .expr(expression) = prop.value else { continue }
+            if !include(localReads(expression)) {
+                subtreeLocalReads[index] = unknown
+                return unknown
+            }
+        }
+        for child in node.children {
+            if !include(localReadsInSubtree(child, depth: depth + 1)) {
+                subtreeLocalReads[index] = unknown
+                return unknown
+            }
+        }
+        let summary = LocalReadSummary(reads: reads.map { (local: $0.key, reads: $0.value) })
+        subtreeLocalReads[index] = summary
+        return summary
     }
 
     private func notePatchedLocal(_ local: Int, old: Value, new: Value) {
@@ -5618,6 +5659,11 @@ public final class LoomRuntime {
     }
 
     private func updateElement(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool) {
+        if localsChanged, localPatchLocal >= 0, !localPatchRecords.isEmpty, trust == .app,
+           !refreshing, !force, !e.children.isEmpty,
+           !e.subtreeDeps.intersects(changed), !patchTouches(localReadsInSubtree(e.node)) {
+            return
+        }
         let own = refreshing || force || e.deps.intersects(changed) || (localsChanged && e.usesLocals)
         if e.kind == .bind {
             let activePatch = localPatchLocal >= 0
