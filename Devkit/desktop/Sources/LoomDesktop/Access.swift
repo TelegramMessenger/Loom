@@ -77,7 +77,9 @@ struct Access {
             for name in names { loom_access_action(Self.clean(name)) }
         }
 
-        private static func clean(_ text: String) -> String { text.replacingOccurrences(of: "\0", with: "") }
+        private static func clean(_ text: String) -> String {
+            text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: "") : text
+        }
     }
 
     let screen: Screen
@@ -158,8 +160,12 @@ struct Access {
         }
     }
 
+    private func isPlainText(_ e: Element) -> Bool {
+        e.style.markdown.isEmpty && e.style.spans.isNull
+    }
+
     private func words(_ e: Element) -> String {
-        let text = e.textRuns.string
+        let text = isPlainText(e) ? e.style.rawText : e.textRuns.string
         return (text.isEmpty ? e.style.counter + (e.style.counterCount ?? "") : text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -252,7 +258,7 @@ struct Access {
     }
 
     private func single(_ e: Element) -> String? {
-        guard e.style.onTap == nil else { return nil }
+        guard e.style.onTap == nil, !isPlainText(e) else { return nil }
         let runs = e.textRuns.rich.runs.filter { $0.link != nil }
         guard runs.count == 1, let run = runs.first else { return nil }
         let text = e.textRuns.string as NSString
@@ -262,6 +268,7 @@ struct Access {
     }
 
     private func links(_ e: Element) -> [Node] {
+        guard !isPlainText(e) else { return [] }
         let pose = place(e)
         return type.links(e).enumerated().map { index, link in
             Node(element: e, screen: screen, part: UInt32(index + 1), role: .link, frame: pose.bounds(link.frame), label: link.text,

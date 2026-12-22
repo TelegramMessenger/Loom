@@ -34,6 +34,8 @@ pub(super) struct Run {
 pub(super) struct List {
     pub sequence: u64,
     pub items: Vec<Item>,
+    pub casts: bool,
+    pub reads_below: bool,
     bytes: Vec<u8>,
 }
 
@@ -85,6 +87,10 @@ fn union(a: Option<Area>, b: Option<Area>) -> Option<Area> {
 
 pub(super) fn dilate([x, y, w, h]: Area, by: f32) -> Area {
     [x - by, y - by, w + 2. * by, h + 2. * by]
+}
+
+fn stretch(m: Transform) -> f32 {
+    (m.sx.abs() + m.kx.abs()).max(m.ky.abs() + m.sy.abs())
 }
 
 fn path_area(p: &[u8], commands: &[u8]) -> Option<Area> {
@@ -206,6 +212,7 @@ impl List {
             clip: Some([0., 0., viewport.width.0 as f32, viewport.height.0 as f32]),
         };
         let mut stack = Vec::<Open>::new();
+        (self.casts, self.reads_below) = (false, false);
         for n in 0..self.items.len() {
             let op = self.items[n].op;
             let m = space.matrix;
@@ -226,6 +233,13 @@ impl List {
                         let [a, b, c, d, x, y] = floats(p, 0);
                         space.matrix = m.pre_concat(Transform::from_row(a, b, c, d, x, y));
                     }
+                    70 => {
+                        let [dx, dy, blur] = floats::<3>(p, 0);
+                        let reach = (3. * blur + dx.abs().max(dy.abs())) * stretch(m);
+                        space.clip = space.clip.map(|clip| dilate(clip, reach.ceil() + 4.));
+                        self.casts = true;
+                    }
+                    72 => self.reads_below = true,
                     _ => {}
                 }
                 self.items[n].split = 0;
@@ -250,7 +264,22 @@ impl List {
                     },
                     "unbalanced group"
                 );
-                let bounds = open.bounds;
+                let mut bounds = open.bounds;
+                if op == 71
+                    && let Some(content) = bounds
+                {
+                    let [dx, dy, blur] = floats::<3>(self.payload(open.start), 0);
+                    let o = open.outer.matrix;
+                    let by = [o.sx * dx + o.kx * dy, o.ky * dx + o.sy * dy];
+                    let [x, y, w, h] = content;
+                    let shadow = dilate(
+                        [x + by[0], y + by[1], w, h],
+                        (3. * blur * stretch(o)).ceil() + 4.,
+                    );
+                    bounds = union(bounds, Some(shadow))
+                        .zip(open.outer.clip)
+                        .and_then(|(a, b)| intersection(a, b));
+                }
                 let split = self.items[open.start].split;
                 if op == 68 {
                     self.items[split].world = bounds;
@@ -265,6 +294,7 @@ impl List {
                 space = open.outer;
                 continue;
             }
+            self.reads_below |= op == 69;
             let item = &mut self.items[n];
             item.end = n;
             item.world = item

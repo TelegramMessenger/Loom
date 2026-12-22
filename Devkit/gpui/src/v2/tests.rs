@@ -1855,6 +1855,13 @@ fn random_deltas_match_a_full_redraw() {
                     7 => vec![at(), at(), F(60.), F(50.), 0, 0, 0, 0],
                     9 => vec![F(0.25 + random(3) as f32 / 4.)],
                     11 => vec![F(1.), 0, 0, F(1.), F(random(30) as f32), F(random(20) as f32)],
+                    70 => vec![
+                        F(random(12) as f32 - 6.),
+                        F(random(12) as f32 - 6.),
+                        F(random(6) as f32),
+                        0x000000a0,
+                        random(2),
+                    ],
                     _ => vec![],
                 };
                 let pick = random(nodes.len() as u64) as usize;
@@ -1869,7 +1876,7 @@ fn random_deltas_match_a_full_redraw() {
                     }
                     2 if frame > 1 && nodes[pick].2.len() > 1 => nodes[pick].2.rotate_left(1),
                     _ => {
-                        let op = [3, 3, 3, 3, 7, 9, 11][random(7) as usize];
+                        let op = [3, 3, 3, 3, 3, 7, 9, 11, 70][random(9) as usize];
                         let parent = if nodes[pick].0 == 3 { 0 } else { pick };
                         nodes.push((op, payload(op), Vec::new()));
                         let child = nodes.len() - 1;

@@ -43,6 +43,21 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes()[1].on, false)
     }
 
+    func testPlainLabelsAndFormattedLinks() throws {
+        let screen = try open("""
+        VStack {
+            Text("  [Hello](url) 👋  ")
+            Text("   ")
+            Text("[Rules](https://example.com/rules)").markdown()
+            Text(spans: [["text": "Help", "link": "https://example.com/help"]])
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["[Hello](url) 👋", "Rules", "Help"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
+        XCTAssertEqual(nodes.map(\.link), [nil, "https://example.com/rules", "https://example.com/help"])
+    }
+
     func testControlsReportAndTakeValues() throws {
         let screen = try open("""
         state volume = 40

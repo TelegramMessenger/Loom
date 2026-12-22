@@ -12,7 +12,7 @@ final class Screen: LoomRuntimeDelegate {
     let clock: Clock
     private let mock: Mock
     private let environment: Environment
-    private let type: Typesetter
+    let type: Typesetter
     private let images: Images
     private let painter: Painter
     private var background: Ink
@@ -20,6 +20,7 @@ final class Screen: LoomRuntimeDelegate {
     private var size: CGSize
     private var pointer: CGPoint?
     private var hoverTarget: Element?
+    private weak var pressedSpoiler: Element?
     var files: [String] = []
     private var dropTargets: [Element] = []
     private var pressStart = CGPoint.zero
@@ -160,6 +161,7 @@ final class Screen: LoomRuntimeDelegate {
             return true
         } }
         clock.advance(to: time)
+        type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
@@ -294,16 +296,25 @@ final class Screen: LoomRuntimeDelegate {
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
     private func link(_ e: Element, at local: CGPoint) -> String? {
-        let content = type.content(e)
-        guard content.marks.contains(where: { $0.link != nil }) else { return nil }
-        let s = e.style
-        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
-        let block = type.block(e, content: content, width: width)
-        let point = CGPoint(x: local.x - s.padding.leading, y: local.y - s.padding.top - max(0, ((height - block.size.height) / 2).rounded()))
-        for mark in content.marks {
-            if let link = mark.link, block.rects(mark.start, mark.end).contains(where: { $0.insetBy(dx: 0, dy: -1).contains(point) }) { return link }
+        type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+    }
+
+    private func spoiler(at p: CGPoint) -> Element? {
+        guard let (e, local) = hit(p, { Self.enabledText($0) || Self.interactive($0) }), e.kind == .text,
+              type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
+        return e
+    }
+
+    private func uncover(_ e: Element) {
+        type.spoilers.reveal(e, e.textRuns.string)
+        var p: Element? = e
+        while let x = p {
+            if let action = x.style.onTextAction {
+                return runtime.perform(action: action, on: x, arguments: [.string("reveal"), .string("spoiler"), .null, .double(0), .double(0),
+                                                                          .double(Double(e.frame.width)), .double(Double(e.frame.height))])
+            }
+            p = x.parent
         }
-        return nil
     }
 
     private func open(_ e: Element, _ link: String) {
@@ -328,6 +339,7 @@ final class Screen: LoomRuntimeDelegate {
             return false
         }
         if field != nil { return loom_cursor(2) }
+        if spoiler(at: p) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.placed(e).covers(local) { return loom_cursor(2) }
         let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
@@ -486,6 +498,11 @@ final class Screen: LoomRuntimeDelegate {
         pressedPoint = p
         pressStart = p
         if let held = gesture?.last { drop(at: held, modifiers: modifiers) }
+        pressedSpoiler = spoiler(at: p)
+        if pressedSpoiler != nil {
+            painter.selection = nil
+            return focus(nil)
+        }
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
         if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
@@ -559,6 +576,11 @@ final class Screen: LoomRuntimeDelegate {
         drag = nil
         loom_host_redraw()
         guard button == 0 else { return }
+        if let e = pressedSpoiler {
+            pressedSpoiler = nil
+            if spoiler(at: p) === e { uncover(e) }
+            return
+        }
         let pressed = painter.pressed
         painter.pressed = nil
         release(at: p)
