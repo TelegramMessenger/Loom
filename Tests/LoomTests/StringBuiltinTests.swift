@@ -328,4 +328,13 @@ final class StringBuiltinTests: XCTestCase {
             }
         }
     }
+
+    func testDetectedTextLinksSingleCharTailAndDisabledFlags() {
+        XCTAssertEqual(detectedTextLinks(in: "@a", mentions: true).map(\.text), ["@a"])
+        XCTAssertEqual(detectedTextLinks(in: "hi @a", mentions: true).map(\.text), ["@a"])
+        XCTAssertEqual(detectedTextLinks(in: "#a", hashtags: true).map(\.text), ["#a"])
+        XCTAssertEqual(detectedTextLinks(in: "@alice #tag", mentions: false, hashtags: true).map(\.text), ["#tag"])
+        XCTAssertEqual(detectedTextLinks(in: "@alice #tag", mentions: true, hashtags: false).map(\.text), ["@alice"])
+        XCTAssertEqual(detectedTextLinks(in: "#tag /cmd", mentions: true, hashtags: false, commands: true).map(\.text), ["/cmd"])
+    }
 }

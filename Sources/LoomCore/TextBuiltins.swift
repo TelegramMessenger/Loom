@@ -380,8 +380,8 @@ private enum LoomLinkDetector {
                             hashtagStart = -1
                         }
                     }
-                    if c == 64 { mentionStart = i }
-                    else if c == 35 { hashtagStart = i }
+                    if mentions && c == 64 { mentionStart = i }
+                    else if hashtags && c == 35 { hashtagStart = i }
                 }
                 if commands && mentionStart == -1 && hashtagStart == -1 {
                     if commandStart != -1 && !isAlnum(c) && c != 64 && c != 95 {
@@ -395,13 +395,13 @@ private enum LoomLinkDetector {
                 }
                 previous = c
             }
-            if mentionStart != -1 && mentionStart + 1 < length - 1 {
+            if mentionStart != -1 && mentionStart + 1 < length {
                 let startChar = utf16[mentionStart + 1]
                 if length - mentionStart > 1 && !(startChar >= 48 && startChar <= 57) {
                     results.append(NSRange(location: mentionStart, length: length - mentionStart))
                 }
             }
-            if hashtagStart != -1 && hashtagStart + 1 < length - 1 {
+            if hashtagStart != -1 && hashtagStart + 1 < length {
                 results.append(NSRange(location: hashtagStart, length: length - hashtagStart))
             }
             if commandStart != -1 && commandStart + 1 < length {
