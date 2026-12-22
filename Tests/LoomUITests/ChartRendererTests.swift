@@ -408,6 +408,22 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.continueDrag(to: grabPoint))
     }
 
+    func testPreviewNarrowRangeCanBePannedByItsMiddle() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        ChartPreview(series: series, x: x, range: [0.4, 0.45]).id("preview")
+        """, state: ["x": sample.x, "series": sample.series])
+        let layer = try XCTUnwrap(view.element(id: "preview")?.renderObject as? ChartPreviewLayer)
+        let availableWidth = layer.bounds.width - 32
+        let middle = CGPoint(x: 16 + 0.425 * availableWidth, y: 24)
+        XCTAssertNil(layer.beginDrag(at: middle, clickCount: 1))
+        let moved = try XCTUnwrap(layer.continueDrag(to: CGPoint(x: middle.x + availableWidth * 0.2, y: 24)))
+        XCTAssertEqual(moved.lowerBound, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(moved.upperBound, 0.65, accuracy: 1e-9)
+    }
+
     func testDragKeepsPreviousPlotAndPresentsLatestBoundRange() throws {
         let sample = sampleData(count: 10_000)
         let view = try mount("""
