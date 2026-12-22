@@ -1,12 +1,15 @@
 #ifndef LOOM_HOST_H
 #define LOOM_HOST_H
 
-#ifdef __ANDROID__
-void loom_android_log(const char *_Nonnull text);
-#endif
-
 #include <stdbool.h>
 #include <stdint.h>
+
+#ifdef __ANDROID__
+void loom_android_log(const char *_Nonnull text);
+void loom_android_ime_state(uint64_t session, uint32_t flags, int32_t limit, const char *_Nonnull text, int32_t sel_start, int32_t sel_end, int32_t comp_start, int32_t comp_end, uint64_t commits, uint64_t ack_seq, bool restart);
+uint32_t loom_android_ime_text_len(void);
+uint8_t loom_android_ime_text_byte(uint32_t index);
+#endif
 
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
@@ -63,6 +66,21 @@ void loom_host_send_scroll(float x, float y, float dx, float dy);
 bool loom_host_send_key(const char *_Nonnull text, bool typed);
 void loom_host_redraw(void);
 void loom_host_wake(double seconds);
+#ifdef _WIN32
+#include <stddef.h>
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;
+typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomClipboardBytes;
+size_t loom_clipboard_size(uint32_t kind);
+bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
+bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
+static inline bool loom_read_bytes(uint32_t kind, uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_read(kind, (LoomClipboardBuffer){data, length});
+}
+static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_write(kind, (LoomClipboardBytes){data, length});
+}
+#endif
+void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);

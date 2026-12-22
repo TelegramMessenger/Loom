@@ -1,0 +1,234 @@
+public struct LoomTextEdit {
+    private struct Snapshot {
+        let text: String
+        let anchor: Int
+        let caret: Int
+    }
+
+    public static let undoLimit = 200
+
+    public private(set) var text: String
+    public private(set) var anchor: Int
+    public private(set) var caret: Int
+    public private(set) var marked: Range<Int>?
+    public var limit: Int
+    public var multiline: Bool
+    private var origin: Snapshot?
+    private var undo: [Snapshot] = []
+
+    public init(_ text: String = "", limit: Int = 0, multiline: Bool = false) {
+        self.text = text
+        self.limit = limit
+        self.multiline = multiline
+        caret = text.utf16.count
+        anchor = caret
+    }
+
+    public var length: Int { text.utf16.count }
+    public var selection: Range<Int> { min(anchor, caret)..<max(anchor, caret) }
+    public var selected: String { self[selection] }
+    public var undoDepth: Int { undo.count }
+
+    public subscript(range: Range<Int>) -> String {
+        let range = snapped(range)
+        return String(text[index(range.lowerBound)..<index(range.upperBound)])
+    }
+
+    private func index(_ offset: Int) -> String.Index {
+        let at = text.utf16.index(text.startIndex, offsetBy: max(0, min(length, offset)))
+        return at.samePosition(in: text.unicodeScalars) ?? text.unicodeScalars.index(before: text.unicodeScalars.index(after: at))
+    }
+
+    public func snapped(_ offset: Int) -> Int { index(offset).utf16Offset(in: text) }
+
+    public func snapped(_ range: Range<Int>) -> Range<Int> {
+        let start = snapped(range.lowerBound)
+        return start..<max(start, snapped(range.upperBound))
+    }
+
+    public func bytes(before offset: Int) -> Int { text[..<index(offset)].utf8.count }
+
+    public func offset(byte: Int) -> Int {
+        var units = 0, seen = 0
+        for scalar in text.unicodeScalars {
+            seen += UTF8.width(scalar)
+            if seen > byte { break }
+            units += UTF16.width(scalar)
+        }
+        return units
+    }
+
+    public func characters(before offset: Int) -> Int {
+        let offset = snapped(offset)
+        var units = 0, count = 0
+        for character in text {
+            units += character.utf16.count
+            if units > offset { break }
+            count += 1
+        }
+        return count
+    }
+
+    public func offset(character: Int) -> Int { text.prefix(max(0, character)).utf16.count }
+    public func character(at offset: Int) -> Int { self.offset(character: characters(before: offset)) }
+
+    public func before(_ offset: Int) -> Int {
+        let offset = snapped(offset), start = character(at: offset)
+        return start < offset ? start : self.offset(character: characters(before: offset) - 1)
+    }
+
+    public func after(_ offset: Int) -> Int { self.offset(character: characters(before: offset) + 1) }
+
+    public func word(from offset: Int, forward: Bool) -> Int {
+        let characters = Array(text)
+        var at = self.characters(before: offset)
+        func skip(_ letters: Bool) {
+            while forward ? at < characters.count : at > 0 {
+                let c = characters[forward ? at : at - 1]
+                guard (c.isLetter || c.isNumber) == letters else { return }
+                at += forward ? 1 : -1
+            }
+        }
+        skip(false)
+        skip(true)
+        return self.offset(character: at)
+    }
+
+    public mutating func place(_ offset: Int, extending: Bool = false) {
+        caret = snapped(offset)
+        if !extending { anchor = caret }
+    }
+
+    public mutating func select(_ range: Range<Int>, reversed: Bool = false) {
+        let range = snapped(range)
+        anchor = reversed ? range.upperBound : range.lowerBound
+        caret = reversed ? range.lowerBound : range.upperBound
+    }
+
+    public mutating func reset(_ value: String) {
+        guard value != text else { return }
+        text = value
+        marked = nil
+        origin = nil
+        undo = []
+        caret = snapped(caret)
+        anchor = snapped(anchor)
+    }
+
+    private func clean(_ insert: String) -> String {
+        var made = String.UnicodeScalarView()
+        var returned = false
+        for scalar in insert.unicodeScalars {
+            let line = scalar == "\r" || (scalar == "\n" && !returned)
+            returned = scalar == "\r"
+            if line {
+                if multiline { made.append("\n") }
+            } else if scalar == "\t" || (scalar.value >= 0x20 && scalar.value != 0x7f) {
+                made.append(scalar)
+            }
+        }
+        return String(made)
+    }
+
+    private func fitted(_ insert: String, _ range: Range<Int>) -> String {
+        guard limit > 0 else { return insert }
+        let head = text[..<index(range.lowerBound)], tail = text[index(range.upperBound)...]
+        let kept = (String(head) + tail).count
+        guard kept < limit || insert.count == 1 else { return "" }
+        var made = String(insert.prefix(max(1, limit - kept + 1)))
+        while !made.isEmpty, (head + made + tail).count > limit { made.removeLast() }
+        return made
+    }
+
+    private mutating func splice(_ range: Range<Int>, _ insert: String) {
+        text = String(text[..<index(range.lowerBound)]) + insert + text[index(range.upperBound)...]
+    }
+
+    private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
+
+    private mutating func record(_ old: Snapshot) {
+        guard old.text != text else { return }
+        undo.append(old)
+        if undo.count > Self.undoLimit { undo.removeFirst() }
+    }
+
+    private mutating func finish() {
+        marked = nil
+        if let old = origin { record(old) }
+        origin = nil
+    }
+
+    public mutating func replace(_ range: Range<Int>? = nil, with insert: String) {
+        let target = range.map(snapped) ?? marked ?? selection
+        let insert = clean(insert), old = snapshot
+        if let range, let kept = marked, !range.isEmpty || !insert.isEmpty, target.upperBound <= kept.lowerBound || target.lowerBound >= kept.upperBound {
+            let made = fitted(insert, target)
+            splice(target, made)
+            let shift = made.utf16.count - target.count
+            func moved(_ offset: Int) -> Int { offset >= target.upperBound ? offset + shift : min(offset, target.lowerBound) }
+            if target.upperBound <= kept.lowerBound { marked = kept.lowerBound + shift..<kept.upperBound + shift }
+            anchor = snapped(moved(anchor))
+            caret = snapped(moved(caret))
+            return
+        }
+        let made = fitted(insert, target)
+        guard marked != nil || !made.isEmpty || insert.isEmpty else { return }
+        let far = made.isEmpty && range != nil && !target.contains(caret)
+        let shift = caret >= target.upperBound ? target.count : 0
+        splice(target, made)
+        caret = snapped(far ? caret - shift : target.lowerBound + made.utf16.count)
+        anchor = caret
+        if marked != nil { finish() } else { record(old) }
+    }
+
+    public mutating func mark(_ range: Range<Int>? = nil, with insert: String, selected: Range<Int>? = nil) {
+        let insert = clean(insert)
+        guard marked != nil || !insert.isEmpty else { return }
+        if origin == nil { origin = snapshot }
+        let target = range.map(snapped) ?? marked ?? selection
+        splice(target, insert)
+        let start = target.lowerBound, end = start + insert.utf16.count
+        marked = start..<end
+        if let selected {
+            let from = snapped(min(end, start + max(0, selected.lowerBound)))
+            anchor = max(start, from)
+            caret = max(anchor, snapped(min(end, start + max(0, selected.upperBound))))
+        } else {
+            anchor = end
+            caret = end
+        }
+        if insert.isEmpty { finish() }
+    }
+
+    public mutating func compose(_ range: Range<Int>) {
+        let range = snapped(range)
+        guard !range.isEmpty else { return unmark() }
+        if origin == nil { origin = snapshot }
+        marked = range
+    }
+
+    public mutating func unmark() {
+        guard let range = marked else { return }
+        let made = fitted(self[range], range)
+        if made.utf16.count < range.count {
+            splice(range, made)
+            caret = snapped(min(caret, range.lowerBound + made.utf16.count))
+            anchor = caret
+        }
+        finish()
+    }
+
+    public mutating func cancel() {
+        guard marked != nil else { return }
+        mark(with: "")
+    }
+
+    public mutating func revert() {
+        guard let old = origin ?? undo.popLast() else { return }
+        text = old.text
+        anchor = old.anchor
+        caret = old.caret
+        marked = nil
+        origin = nil
+    }
+}

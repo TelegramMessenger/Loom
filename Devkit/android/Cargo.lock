@@ -698,6 +698,7 @@ dependencies = [
  "android_logger",
  "bytemuck",
  "cosmic-text",
+ "jni",
  "log",
  "ndk",
  "pollster",

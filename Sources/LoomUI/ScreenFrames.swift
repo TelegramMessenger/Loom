@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 
 public final class LoomFrameLink {
     fileprivate weak var frames: LoomScreenFrames?

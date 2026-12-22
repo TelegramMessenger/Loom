@@ -1,4 +1,4 @@
-use crate::gpu::{Gpu, InstanceData, SIDE};
+use crate::gpu::{DrawTiming, Gpu, InstanceData, SIDE};
 use std::cell::RefCell;
 use tiny_skia::{FillRule, LineCap, LineJoin, Mask, PathBuilder, Stroke, StrokeDash, Transform};
 
@@ -38,7 +38,7 @@ impl Stage {
         self.cursor = [0; 3];
         self.stops.clear();
     }
-    pub fn draw(&self, gpu: &mut Gpu) -> bool {
+    pub fn draw(&self, gpu: &mut Gpu) -> Option<DrawTiming> {
         gpu.draw(self.size, &self.items, &self.atlas[..self.cursor[2] * SIDE])
     }
     fn clip(&self) -> Rect {

@@ -1,6 +1,12 @@
+mod fling;
 mod gpu;
+mod ime;
 mod stage;
 mod text;
+mod touch;
+
+use fling::FlingState;
+use touch::{TouchAction, TouchOutcome, TouchSample, TouchTracker};
 
 use android_activity::{
     AndroidApp, InputStatus, MainEvent, PollEvent,
@@ -18,12 +24,26 @@ unsafe extern "C" {
     fn loom_android_tap(x: f32, y: f32);
     fn loom_android_scroll(x: f32, y: f32, dy: f32);
     fn loom_android_back(release: bool) -> bool;
+    fn loom_android_ime_batch(session: u64, begin: bool, seq: u64) -> bool;
+    fn loom_android_ime_compose(session: u64, cursor: i32, seq: u64) -> bool;
+    fn loom_android_ime_commit(session: u64, cursor: i32, seq: u64) -> bool;
+    fn loom_android_ime_compose_region(session: u64, start: i32, end: i32, seq: u64) -> bool;
+    fn loom_android_ime_finish_compose(session: u64, seq: u64) -> bool;
+    fn loom_android_ime_selection(session: u64, start: i32, end: i32, seq: u64) -> bool;
+    fn loom_android_ime_replace(session: u64, start: i32, end: i32, cursor: i32, seq: u64) -> bool;
+    fn loom_android_ime_delete(session: u64, before: i32, after: i32, code_points: bool, seq: u64) -> bool;
+    fn loom_android_ime_action(session: u64, action: u32, seq: u64) -> bool;
+    fn loom_android_ime_dismiss(session: u64, seq: u64);
     fn loom_android_stop();
 }
 
 #[ffi_export]
 pub fn loom_android_log(text: char_p::Ref<'_>) {
-    log::info!("Swift {}", text.to_str());
+    let message = text.to_str();
+    log::info!("Swift {message}");
+    if message.starts_with("submit ") {
+        ime::notify_action(message);
+    }
 }
 
 thread_local! {static WAKE:Cell<Option<Instant>>=const{Cell::new(None)};}
@@ -38,76 +58,160 @@ pub extern "C" fn loom_host_redraw() {
 }
 
 fn prepare(app: &AndroidApp) -> std::io::Result<()> {
+    let assets = app.asset_manager();
+    let (archive, folder) = if let Some(asset) = assets.open(c"demo.tar") {
+        (asset, "demo")
+    } else if let Some(asset) = assets.open(c"settings.tar") {
+        (asset, "settings")
+    } else {
+        return Err(std::io::Error::other("missing demo.tar or settings.tar"));
+    };
     let root = app
         .internal_data_path()
         .ok_or_else(|| std::io::Error::other("no internal storage"))?
-        .join("settings");
-    let assets = app.asset_manager();
-    let asset = assets
-        .open(c"settings.tar")
-        .ok_or_else(|| std::io::Error::other("missing settings.tar"))?;
-    tar::Archive::new(asset).unpack(&root)?;
+        .join(folder);
+    tar::Archive::new(archive).unpack(&root)?;
     std::env::set_current_dir(root)
 }
 
-struct Touch {
-    x: f32,
-    y: f32,
-    last: f32,
-    drag: bool,
-}
-fn input(app: &AndroidApp, scale: f32, touch: &mut Option<Touch>) {
+fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker, fling: &mut FlingState) {
     let Ok(mut events) = app.input_events_iter() else {
         return;
     };
     while events.next(|event| {
-        if let InputEvent::KeyEvent(key) = event
-            && key.key_code() == Keycode::Back
-            && unsafe { loom_android_back(key.action() == KeyAction::Up) }
-        {
-            loom_host_redraw();
-            return InputStatus::Handled;
+        if let InputEvent::KeyEvent(key) = event {
+            if key.key_code() == Keycode::Back
+                && unsafe { loom_android_back(key.action() == KeyAction::Up) }
+            {
+                loom_host_redraw();
+                return InputStatus::Handled;
+            }
+            if key.action() == KeyAction::Down {
+                let action = match key.key_code() {
+                    Keycode::Enter | Keycode::NumpadEnter => Some(100),
+                    Keycode::Del => Some(101),
+                    Keycode::ForwardDel => Some(102),
+                    Keycode::DpadLeft => Some(103),
+                    Keycode::DpadRight => Some(104),
+                    Keycode::MoveHome => Some(105),
+                    Keycode::MoveEnd => Some(106),
+                    Keycode::Tab => Some(107),
+                    Keycode::Escape => Some(109),
+                    _ => None,
+                };
+                if let Some(code) = action && ime::enqueue_hardware_action(code) {
+                    loom_host_redraw();
+                    return InputStatus::Handled;
+                }
+            }
         }
         let InputEvent::MotionEvent(event) = event else {
             return InputStatus::Unhandled;
         };
-        if event.pointer_count() != 1 {
-            *touch = None;
+        let action = match event.action() {
+            MotionAction::Down => TouchAction::Down,
+            MotionAction::Move => TouchAction::Move,
+            MotionAction::Up => TouchAction::Up,
+            _ => TouchAction::Cancel,
+        };
+        let pointer_count = event.pointer_count();
+        if pointer_count == 0 {
+            touch.reset();
+            fling.stop();
             return InputStatus::Handled;
         }
         let p = event.pointer_at_index(0);
-        let (x, y) = (p.x() / scale, p.y() / scale);
-        match event.action() {
-            MotionAction::Down => {
-                *touch = Some(Touch {
-                    x,
-                    y,
-                    last: y,
-                    drag: false,
-                })
+        let sample = TouchSample {
+            action,
+            pointer_id: p.pointer_id(),
+            pointer_count,
+            x: p.x() / scale,
+            y: p.y() / scale,
+            time_s: event.event_time() as f64 * 1e-9,
+        };
+        match touch.process(sample) {
+            TouchOutcome::Down { .. } => {
+                fling.stop();
             }
-            MotionAction::Move | MotionAction::Up => {
-                if let Some(t) = touch {
-                    t.drag |= (x - t.x).hypot(y - t.y) > 6.;
-                    if t.drag && y != t.last {
-                        unsafe { loom_android_scroll(t.x, t.y, y - t.last) }
-                        t.last = y;
-                        loom_host_redraw();
-                    }
-                    if event.action() == MotionAction::Up {
-                        if !t.drag {
-                            log::info!("tap {x:.1} {y:.1}");
-                            unsafe { loom_android_tap(x, y) }
-                            loom_host_redraw();
-                        }
-                        *touch = None;
-                    }
+            TouchOutcome::Scroll { origin_x, origin_y, dy, .. } => {
+                fling.stop();
+                fling.record_scroll(dy);
+                unsafe { loom_android_scroll(origin_x, origin_y, dy) }
+                loom_host_redraw();
+            }
+            TouchOutcome::Release { origin_x, origin_y, final_dy, velocity_y, .. } => {
+                if final_dy != 0.0 {
+                    fling.record_scroll(final_dy);
+                    unsafe { loom_android_scroll(origin_x, origin_y, final_dy) }
+                    loom_host_redraw();
+                }
+                if fling.start(origin_x, origin_y, velocity_y, start.elapsed().as_secs_f64()) {
+                    loom_host_wake(1.0 / 60.0);
                 }
             }
-            _ => *touch = None,
+            TouchOutcome::Tap { x, y } => {
+                fling.stop();
+                log::info!("tap {x:.1} {y:.1}");
+                unsafe { loom_android_tap(x, y) }
+                loom_host_redraw();
+            }
+            TouchOutcome::Cancelled => {
+                fling.stop();
+            }
+            TouchOutcome::Ignored => {}
         }
         InputStatus::Handled
     }) {}
+}
+
+fn dispatch_ime(pending_at: &mut Option<Instant>, pending_seq: &mut u64) {
+    let commands = ime::drain();
+    if commands.is_empty() {
+        return;
+    }
+    for cmd in commands {
+        let (applied, seq, at) = match cmd {
+            ime::ImeCommand::Batch { session, begin, seq, at } => {
+                (unsafe { loom_android_ime_batch(session, begin, seq) }, seq, at)
+            }
+            ime::ImeCommand::Compose { session, text, cursor, seq, at } => {
+                ime::set_dispatch_text(&text);
+                (unsafe { loom_android_ime_compose(session, cursor, seq) }, seq, at)
+            }
+            ime::ImeCommand::Commit { session, text, cursor, seq, at } => {
+                ime::set_dispatch_text(&text);
+                (unsafe { loom_android_ime_commit(session, cursor, seq) }, seq, at)
+            }
+            ime::ImeCommand::ComposeRegion { session, start, end, seq, at } => {
+                (unsafe { loom_android_ime_compose_region(session, start, end, seq) }, seq, at)
+            }
+            ime::ImeCommand::FinishCompose { session, seq, at } => {
+                (unsafe { loom_android_ime_finish_compose(session, seq) }, seq, at)
+            }
+            ime::ImeCommand::Selection { session, start, end, seq, at } => {
+                (unsafe { loom_android_ime_selection(session, start, end, seq) }, seq, at)
+            }
+            ime::ImeCommand::Replace { session, start, end, text, cursor, seq, at } => {
+                ime::set_dispatch_text(&text);
+                (unsafe { loom_android_ime_replace(session, start, end, cursor, seq) }, seq, at)
+            }
+            ime::ImeCommand::Delete { session, before, after, code_points, seq, at } => {
+                (unsafe { loom_android_ime_delete(session, before, after, code_points, seq) }, seq, at)
+            }
+            ime::ImeCommand::Action { session, action, seq, at } => {
+                (unsafe { loom_android_ime_action(session, action, seq) }, seq, at)
+            }
+            ime::ImeCommand::Dismiss { session, seq, at } => {
+                unsafe { loom_android_ime_dismiss(session, seq) };
+                (true, seq, at)
+            }
+        };
+        if applied {
+            *pending_at = Some(pending_at.map_or(at, |old| old.min(at)));
+            *pending_seq = (*pending_seq).max(seq);
+            loom_host_redraw();
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -119,6 +223,7 @@ fn android_main(app: AndroidApp) {
     );
     let start = Instant::now();
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    ime::init(&app);
     if let Err(e) = prepare(&app) {
         log::error!("assets: {e}");
         return;
@@ -126,13 +231,17 @@ fn android_main(app: AndroidApp) {
     if !unsafe { loom_android_start() } {
         return;
     }
-    log::info!("settings.root loaded {:?}", start.elapsed());
+    log::info!("screen loaded {:?}", start.elapsed());
     let mut gpu = None;
-    let mut touch = None;
+    let mut touch = TouchTracker::default();
+    let mut fling = FlingState::default();
     let mut running = true;
     let mut first = true;
     let mut active = false;
+    let mut pending_ime_at: Option<Instant> = None;
+    let mut pending_ime_seq: u64 = 0;
     while running {
+        dispatch_ime(&mut pending_ime_at, &mut pending_ime_seq);
         let timeout = if active && gpu.is_some() {
             WAKE.get()
                 .map(|t| t.saturating_duration_since(Instant::now()))
@@ -156,7 +265,8 @@ fn android_main(app: AndroidApp) {
                 }
                 MainEvent::TerminateWindow { .. } => {
                     gpu = None;
-                    touch = None;
+                    touch.reset();
+                    fling.on_surface_changed();
                 }
                 MainEvent::WindowResized { .. }
                 | MainEvent::RedrawNeeded { .. }
@@ -168,13 +278,15 @@ fn android_main(app: AndroidApp) {
                 }
                 MainEvent::Pause => {
                     active = false;
-                    touch = None;
+                    touch.reset();
+                    fling.stop();
                 }
                 MainEvent::Destroy => running = false,
-                MainEvent::InputAvailable => input(&app, scale, &mut touch),
+                MainEvent::InputAvailable => input(&app, scale, start, &mut touch, &mut fling),
                 _ => {}
             }
         });
+        dispatch_ime(&mut pending_ime_at, &mut pending_ime_seq);
         if !active || !running || WAKE.get().is_none_or(|t| t > Instant::now()) {
             continue;
         }
@@ -187,6 +299,16 @@ fn android_main(app: AndroidApp) {
             continue;
         }
         let begin = Instant::now();
+        let wake_gen = fling.generation();
+        if let Some((ox, oy)) = fling.origin() {
+            let step = fling.advance(start.elapsed().as_secs_f64(), wake_gen);
+            if step.delta_y != 0.0 {
+                unsafe { loom_android_scroll(ox, oy, step.delta_y) }
+            }
+            if let Some(next_s) = step.next_wake_s {
+                loom_host_wake(next_s);
+            }
+        }
         stage::stage(|s| s.begin(size, scale));
         unsafe {
             loom_android_frame(
@@ -197,11 +319,21 @@ fn android_main(app: AndroidApp) {
             )
         }
         let layout = begin.elapsed().as_micros();
-        if stage::stage(|s| s.draw(renderer)) {
-            log::info!(
-                "frame_us={} layout_paint_us={layout}",
-                begin.elapsed().as_micros()
-            );
+        if let Some(timing) = stage::stage(|s| s.draw(renderer)) {
+            if let Some(edit_at) = pending_ime_at.take() {
+                let edit_us = timing.present_at.saturating_duration_since(edit_at).as_micros() as u64;
+                let submit_us = timing.submit_at.saturating_duration_since(edit_at).as_micros() as u64;
+                ime::record_presented(pending_ime_seq, edit_us, submit_us);
+                log::info!(
+                    "ime_edit_us={edit_us} ime_submit_us={submit_us} frame_us={} layout_paint_us={layout}",
+                    begin.elapsed().as_micros()
+                );
+            } else {
+                log::info!(
+                    "frame_us={} layout_paint_us={layout}",
+                    begin.elapsed().as_micros()
+                );
+            }
             if first {
                 log::info!(
                     "first_present_us={} size={size:?} scale={scale}",

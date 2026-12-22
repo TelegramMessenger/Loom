@@ -35,6 +35,7 @@ struct Pending {
 }
 
 thread_local! {
+    static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
     static START: Instant = Instant::now();
@@ -143,8 +144,11 @@ impl Render for Screen {
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 if secondary(stroke.modifiers) && stroke.key == "v" {
-                    let pasted = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
-                    send_text(&pasted, stroke.modifiers);
+                    if let Some(paste) = PASTE.get() {
+                        paste();
+                    } else if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        send_text(&pasted, stroke.modifiers);
+                    }
                 } else {
                     send_key(&stroke.key, stroke.key_char.as_deref(), stroke.modifiers);
                 }
@@ -201,12 +205,15 @@ fn listen(window: &mut Window) {
     });
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
-            let (dx, dy, precise) = match e.delta {
-                ScrollDelta::Pixels(d) => (d.x.into(), d.y.into(), true),
-                ScrollDelta::Lines(d) => (d.x * 40., d.y * 40., false),
+            let unit = match e.delta {
+                ScrollDelta::Pixels(d) => super::scroll::ScrollUnit::Pixels { dx: d.x.into(), dy: d.y.into() },
+                ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
             };
-            input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), dx, dy, precise));
-            settle(window, cx);
+            let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
+            if !normalized.is_zero() {
+                input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
+                settle(window, cx);
+            }
         }
     });
 }
@@ -391,6 +398,11 @@ pub fn loom_host_wake(seconds: f64) {
     if seconds.is_finite() {
         PENDING.with_borrow_mut(|p| p.wake = Some(p.wake.map_or(seconds, |w| w.min(seconds)).max(0.)));
     }
+}
+
+#[ffi_export]
+pub fn loom_host_on_paste(paste: extern "C" fn()) {
+    PASTE.set(Some(paste));
 }
 
 #[ffi_export]
