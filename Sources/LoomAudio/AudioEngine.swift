@@ -554,20 +554,19 @@ public final class LoomAudioSession {
                 free = v
             }
         }
+        let maxVoices = min(settings.maxVoices, Self.voiceLimit)
         if same >= max(1, limit), let victim = oldestSame {
             stats.steals += 1
             if victim.spatial == spatial { return victim }
             victim.halt()
             victim.active = false
+            active -= 1
         }
-        if let free { return free }
-        let maxVoices = min(settings.maxVoices, Self.voiceLimit)
+        if let free, active < maxVoices { return free }
         if voices.count < maxVoices { return makeVoice(spatial: spatial) }
-        if active >= maxVoices || free == nil {
-            if let victim = oldestOneShot {
-                stats.steals += 1
-                return victim
-            }
+        if let victim = oldestOneShot {
+            stats.steals += 1
+            return victim
         }
         stats.drops += 1
         return nil
