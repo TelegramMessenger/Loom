@@ -741,7 +741,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func chip(_ e: Element, _ p: CGPoint) -> Int? {
-        type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames.firstIndex { $0.contains(p) }
+        ChartLegendLayout.hit(at: p, frames: type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames)
     }
 
     private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {

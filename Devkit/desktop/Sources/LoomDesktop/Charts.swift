@@ -267,11 +267,8 @@ final class ChartState {
     }
 
     func toggled(_ index: Int, alone: Bool) -> [String]? {
-        guard mask.indices.contains(index) else { return nil }
-        let only = mask[index] && mask.filter { $0 }.count == 1
-        if only, !alone { return nil }
-        let next = mask.indices.map { alone ? only || $0 == index : mask[$0] != ($0 == index) }
-        return ChartVisibility.visibleIds(series: data.series, mask: next)
+        guard case let .selected(_, ids) = ChartVisibility.legendChange(index: index, solo: alone, series: data.series, mask: mask) else { return nil }
+        return ids
     }
 
     static func preview(_ size: CGSize) -> CGRect { CGRect(x: 16, y: 1, width: max(1, size.width - 32), height: max(1, size.height - 2)) }

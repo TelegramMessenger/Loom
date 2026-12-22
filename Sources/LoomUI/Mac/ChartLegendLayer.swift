@@ -1,7 +1,7 @@
 import AppKit
 import LoomCore
 
-final class ChartLegendLayer: LoomLayer {
+final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
     private final class ChipLayer: CALayer {
         let sheen = CAGradientLayer()
         let label = CALayer()
@@ -26,13 +26,12 @@ final class ChartLegendLayer: LoomLayer {
         required init?(coder: NSCoder) { nil }
     }
 
-    private let dataCache = ChartDataCache(includeValues: false)
-    private(set) var series: [ChartSeries] = []
-    private(set) var visibleMask: [Bool] = []
-    private var options = ChartOptions()
+    private let state = ChartLegendState()
+    var series: [ChartSeries] { state.series }
+    var visibleMask: [Bool] { state.visibleMask }
+    private var options: ChartOptions { state.options }
     private var theme: LoomTheme = .light
     private var palette = ChartPalette(theme: .light)
-    private var interactiveVisibleOverride: [String]?
     private var chips: [ChipLayer] = []
     private(set) var chipFrames: [CGRect] = []
 
@@ -42,65 +41,40 @@ final class ChartLegendLayer: LoomLayer {
     }
 
     func reset() {
-        dataCache.clear()
-        series = []
-        visibleMask = []
-        options = ChartOptions()
-        interactiveVisibleOverride = nil
+        state.reset()
         chipFrames = []
         for c in chips { c.removeFromSuperlayer() }
         chips.removeAll()
     }
 
     static func measure(_ element: Element, maxWidth: CGFloat) -> CGSize {
-        let w = maxWidth.isFinite ? maxWidth : 320
-        let titles = ChartLegendLayout.titles(from: element.style.series)
-        let h = ChartLegendLayout.frames(width: w, titles: titles) { title in
-            ChartTextCache.measureWidth(title, size: 14, weight: .medium)
-        }.height
-        return CGSize(width: w, height: h)
+        ChartLegendState.measure(series: element.style.series, maxWidth: maxWidth, textWidth: measureTitle)
     }
 
     static func measureChart(_ element: Element, maxWidth: CGFloat) -> CGSize? {
-        guard element.style.chartOptions != .null else { return nil }
-        let opts = ChartOptions.parse(element.style.chartOptions)
-        let w = maxWidth.isFinite ? maxWidth : 320
-        if !opts.error.isEmpty { return CGSize(width: w, height: 338) }
-        if opts.loading {
-            let h = ChartLegendLayout.skeletonHeight(width: w, seriesCount: opts.skeletonSeries) { title in
-                ChartTextCache.measureWidth(title, size: 14, weight: .medium)
-            }
-            return CGSize(width: w, height: h)
-        }
-        return nil
+        ChartLegendState.measureChart(options: element.style.chartOptions, maxWidth: maxWidth, textWidth: measureTitle)
+    }
+
+    private static func measureTitle(_ title: String) -> CGFloat {
+        ChartTextCache.measureWidth(title, size: 14, weight: .medium)
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let s = e.style
         self.theme = theme
         self.palette = ChartPalette(theme: theme)
-        let parsed = dataCache.resolve(x: .null, series: s.series)
-        if parsed.series.map(\.id) != series.map(\.id) {
-            interactiveVisibleOverride = nil
-        }
-        self.series = parsed.series
-        self.options = ChartOptions.parse(s.chartOptions)
-        if let overrideIds = interactiveVisibleOverride, s.chartVisible == .null {
-            self.visibleMask = ChartVisibility.parse(.list(overrideIds.map { .string($0) }), series: series)
-        } else {
-            self.visibleMask = ChartVisibility.parse(s.chartVisible, series: series)
-        }
-        autoreleasepool { renderNow() }
+        state.configure(series: s.series, visible: s.chartVisible, options: s.chartOptions)
+        autoreleasepool { renderLegend() }
     }
 
     override func layoutSublayers() {
         super.layoutSublayers()
         if bounds.width > 0 {
-            renderNow()
+            renderLegend()
         }
     }
 
-    private func renderNow() {
+    func renderLegend() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -112,9 +86,7 @@ final class ChartLegendLayer: LoomLayer {
         }
 
         let titles = series.map(\.name)
-        let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles) { title in
-            ChartTextCache.measureWidth(title, size: 14, weight: .medium)
-        }
+        let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles, measureTextWidth: Self.measureTitle)
         chipFrames = layout.frames
         while chips.count < series.count {
             let c = ChipLayer()
@@ -156,41 +128,13 @@ final class ChartLegendLayer: LoomLayer {
     }
 
     func hitChip(at point: CGPoint) -> Int? {
-        for (i, f) in chipFrames.enumerated() where f.contains(point) {
-            return i
-        }
-        return nil
+        ChartLegendLayout.hit(at: point, frames: chipFrames)
     }
 
-    func toggle(index: Int) -> [String]? {
-        guard index >= 0 && index < series.count && index < visibleMask.count else { return nil }
-        let visibleCount = visibleMask.reduce(0) { $0 + ($1 ? 1 : 0) }
-        if visibleMask[index] && visibleCount <= 1 {
-            shakeChip(at: index)
-            return nil
-        }
-        visibleMask[index].toggle()
-        let ids = ChartVisibility.visibleIds(series: series, mask: visibleMask)
-        interactiveVisibleOverride = ids
-        renderNow()
-        return ids
-    }
+    func toggle(index: Int) -> [String]? { state.change(index, solo: false, display: self) }
+    func solo(index: Int) -> [String]? { state.change(index, solo: true, display: self) }
 
-    func solo(index: Int) -> [String]? {
-        guard index >= 0 && index < series.count && index < visibleMask.count else { return nil }
-        let visibleCount = visibleMask.reduce(0) { $0 + ($1 ? 1 : 0) }
-        if visibleMask[index] && visibleCount == 1 {
-            visibleMask = [Bool](repeating: true, count: series.count)
-        } else {
-            visibleMask = series.indices.map { $0 == index }
-        }
-        let ids = ChartVisibility.visibleIds(series: series, mask: visibleMask)
-        interactiveVisibleOverride = ids
-        renderNow()
-        return ids
-    }
-
-    private func shakeChip(at index: Int) {
+    func shakeChip(at index: Int) {
         guard index >= 0 && index < chips.count else { return }
         let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
         anim.values = [0, -5, 5, -3.5, 3.5, -1.5, 0]
