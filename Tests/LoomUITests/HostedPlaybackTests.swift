@@ -445,6 +445,35 @@ final class HostedPlaybackTests: XCTestCase {
         XCTAssertEqual(playing(y: 20, height: 15), ["inner"])
     }
 
+    func testRemovedHostsLeaveTheListAndAreReleased() throws {
+        func settle() {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end, TestPlayer.live > 0 { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+            XCTAssertEqual(TestPlayer.live, 0)
+        }
+        settle()
+        try autoreleasepool {
+            let doc = try Document(data: LoomCompiler.compile("""
+            state rows = [1, 2, 3]
+            VStack(spacing: 0) { for r in rows key r { Media("p\\(r)").frame(width: 16, height: 16) } }
+            """).encoded())
+            let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 400), rendersInitially: false)
+            view.hostedLayers = { TestPlayer(key: $0.style.image) }
+            for rows in [[1, 2, 3], [2, 3], [3, 2, 4, 5], [5], [], [6, 1], [1, 7, 6, 8], [8, 1]] {
+                autoreleasepool {
+                    view.runtime.set("rows", .list(rows.map { .int($0) }))
+                    view.updateNow()
+                    view.renderer.updateInlinePlayback(visible: view.bounds)
+                }
+                let hosts = view.renderer.playingHosts
+                XCTAssertEqual(hosts.compactMap { ($0.hosted as? TestPlayer)?.key }.sorted(), rows.map { "p\($0)" }.sorted())
+                XCTAssertEqual(hosts.map(\.playingHostIndex), Array(hosts.indices))
+                XCTAssertEqual(TestPlayer.live, rows.count)
+            }
+        }
+        settle()
+    }
+
     func testHostedPlayersFollowRowEditsAndMovedContainers() throws {
         var made: [String: TestPlayer] = [:]
         let doc = try Document(data: LoomCompiler.compile("""

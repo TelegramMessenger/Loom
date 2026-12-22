@@ -365,7 +365,7 @@ final class Renderer {
     let spoilerLayers = NSHashTable<TextLayer>.weakObjects()
     let emojiLayers = NSHashTable<TextLayer>.weakObjects()
     let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
-    let playingHosts = NSHashTable<LoomLayer>.weakObjects()
+    private(set) var playingHosts: [LoomLayer] = []
     let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
     let activeHosts = NSHashTable<LoomLayer>.weakObjects()
     let motionHosts = NSHashTable<LoomLayer>.weakObjects()
@@ -400,6 +400,21 @@ final class Renderer {
     }
 
     static let hostedStartMinimumRemaining: CGFloat = 0.25
+
+    func addPlayingHost(_ l: LoomLayer) {
+        guard l.playingHostIndex == nil else { return }
+        l.playingHostIndex = playingHosts.count
+        playingHosts.append(l)
+    }
+
+    func removePlayingHost(_ l: LoomLayer) {
+        guard let i = l.playingHostIndex else { return }
+        l.playingHostIndex = nil
+        let last = playingHosts.removeLast()
+        guard last !== l else { return }
+        playingHosts[i] = last
+        last.playingHostIndex = i
+    }
 
     func updateInlinePlayback(visible: CGRect?, attachedViewport: CGRect? = nil) {
         if viewportPlaybackHosts.count > 0 { updateViewportHostedPlayback(visible: attachedViewport) }

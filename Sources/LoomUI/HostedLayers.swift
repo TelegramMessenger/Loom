@@ -134,7 +134,7 @@ extension Renderer {
                         viewportPlaybackHosts.add(l)
                     } else {
                         l.hostedGeneration = -1
-                        playingHosts.add(l)
+                        addPlayingHost(l)
                     }
                     inlineMediaAdded()
                 }
@@ -219,8 +219,8 @@ extension Renderer {
                 if motion.layer.superlayer === l { motion.setShown(false) }
             }
         }
+        removePlayingHost(l)
         guard let h = l.hosted, h.playsMedia else { return }
-        playingHosts.remove(l)
         activeHosts.remove(l)
         viewportPlaybackHosts.remove(l)
         l.hostedPlaybackAncestor = nil
@@ -251,9 +251,9 @@ extension Renderer {
             scansIdle = budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
-        for l in scansIdle ? playingHosts.allObjects : activeHosts.allObjects {
+        for l in scansIdle ? playingHosts : activeHosts.allObjects {
             guard let h = l.hosted, h.playsMedia else {
-                playingHosts.remove(l)
+                removePlayingHost(l)
                 activeHosts.remove(l)
                 continue
             }
@@ -267,33 +267,36 @@ extension Renderer {
                 if l.hostedGeneration != LoomLayer.geometryGeneration {
                     l.hostedGeneration = LoomLayer.geometryGeneration
                     l.hostedScrollContent = nil
+                    l.hostedScrollID = nil
                     if let content = Renderer.attachedScrollContent(l, to: root) {
                         if content === root {
                             l.hostedRect = l.convert(l.bounds, to: root)
                         } else {
                             l.hostedRect = l.convert(l.bounds, to: content)
                             l.hostedScrollContent = content
+                            l.hostedScrollID = ObjectIdentifier(content)
                         }
                     } else {
                         l.hostedRect = raisedFrame(l, frame: l.bounds) ?? .null
                     }
                 }
                 var rect = l.hostedRect
-                if let content = l.hostedScrollContent, !rect.isNull {
-                    let id = ObjectIdentifier(content)
+                if let id = l.hostedScrollID, !rect.isNull {
                     let origin: CGPoint?
                     if let o = scrollOrigins[id] {
                         origin = o
-                    } else {
+                    } else if let content = l.hostedScrollContent {
                         let zero = content.convert(CGPoint.zero, to: root)
                         let unit = content.convert(CGPoint(x: 1, y: 1), to: root)
                         origin = abs(unit.x - zero.x - 1) < 0.0001 && abs(unit.y - zero.y - 1) < 0.0001 ? zero : nil
                         scrollOrigins[id] = .some(origin)
+                    } else {
+                        origin = nil
                     }
                     if let origin {
                         rect = rect.offsetBy(dx: origin.x, dy: origin.y)
                     } else {
-                        rect = content.convert(rect, to: root)
+                        rect = l.hostedScrollContent?.convert(rect, to: root) ?? .null
                     }
                 }
                 let area = l.hostedPlaying && dwell == 0 ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
@@ -340,7 +343,7 @@ extension Renderer {
     }
 
     private func playbackPresentation(for layer: LoomLayer) -> CALayer? {
-        guard let element = layer.owner, let host = presentationHost(for: element),
+        guard !presentations.isEmpty, let element = layer.owner, let host = presentationHost(for: element),
               let window = (hostView as? NSView)?.window, host.window === window else { return nil }
         return host.layer
     }
