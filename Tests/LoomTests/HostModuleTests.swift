@@ -66,4 +66,12 @@ final class HostModuleTests: XCTestCase {
         XCTAssertEqual(changed.referencePrelude?(), "component Reference() { Text(\"r\") }")
         XCTAssertEqual(changed.previewSkins.keys.sorted(), ["night"])
     }
+
+    func testGrantedLibrariesKeepRefusingSensitiveFunctions() {
+        let function = LoomFunction("signOut", [], kind: .action, sensitive: .sessions, summary: "Signs out.")
+        let host = LoomLibraries([LoomLibrary(name: "account", summary: "Account", functions: [function])]).refusingSensitive()
+        let granted = host.granted(["account.signOut"])
+        XCTAssertTrue(granted.refusesSensitive)
+        XCTAssertNotNil(granted.refusal("account.signOut", function))
+    }
 }
