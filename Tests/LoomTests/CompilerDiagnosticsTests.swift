@@ -579,4 +579,24 @@ final class CompilerDiagnosticsTests: XCTestCase {
         """)
         XCTAssertEqual(error?.message, "expected string, got nil")
     }
+
+    func testErrorsInImportedDeclarationsNameTheModuleFile() {
+        func location(_ module: String, _ screen: String) -> String {
+            var found = ""
+            XCTAssertThrowsError(try LoomCompiler.compile("import \"./n.loom\"\n" + screen, modules: { _, _ in
+                LoomModuleSource(id: "/modules/n.loom", text: module)
+            })) { error in
+                let failure = error as? CompileError
+                found = "\(failure?.file ?? "screen"):\(failure?.line ?? 0)"
+            }
+            return found
+        }
+        XCTAssertEqual(location("component Head {\n  Text(missingName)\n}", "VStack { Head() }"), "/modules/n.loom:2")
+        XCTAssertEqual(location("component Head {\n  let n: number = \"a\"\n  Text(n)\n}", "VStack { Head() }"), "/modules/n.loom:2")
+        XCTAssertEqual(location("component Head(n: number = \"a\") {\n  Text(n)\n}", "VStack { Head() }"), "screen:2")
+        XCTAssertEqual(location("func label(x) =\n  x + missingName", "Text(label(1))"), "/modules/n.loom:2")
+        XCTAssertEqual(location("let title =\n  missingName", "Text(title)"), "/modules/n.loom:2")
+        XCTAssertEqual(location("component Head(title) { Text(title) }", "Head(title: missingName)"), "screen:2")
+        XCTAssertEqual(location("component Card { VStack { content } }", "Card {\n  Text(missingName)\n}"), "screen:3")
+    }
 }

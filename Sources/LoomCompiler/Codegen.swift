@@ -477,6 +477,14 @@ struct Codegen {
         CompileError(message: m, line: l?.line ?? 0, column: l?.column ?? 0)
     }
 
+    func located(_ error: CompileError, in module: Int) -> CompileError {
+        guard !error.isLocated else { return error }
+        var error = error
+        error.isLocated = true
+        if module != 0, error.file == nil { error.file = modules?.sources[module] }
+        return error
+    }
+
     private static func isLiteralData(_ expression: ExprAST, budget: inout Int) -> Bool {
         switch expression {
         case .literal, .enumCase: return true
@@ -505,8 +513,9 @@ struct Codegen {
             var recompileFunctions = false
             for name in modules.orderedConstants {
                 guard let (expression, loc) = modules.constants[name] else { continue }
-                guard let value = try constant(expression, Scope(parent: nil, module: modules.origins[name] ?? 0)) else {
-                    throw error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc)
+                let module = modules.origins[name] ?? 0
+                guard let value = try constant(expression, Scope(parent: nil, module: module)) else {
+                    throw located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module)
                 }
                 moduleValues[name] = value
                 if recompileFunctions { continue }
@@ -641,7 +650,7 @@ struct Codegen {
         for f in pureFunctions where file.functionTypes[f.name]?.isHigherOrder != true {
             let builtin = Builtin.named(f.name)
             let each = EachOp.named(f.name)
-            guard builtin.map({ $0.rawValue < Builtin.unique.rawValue }) != true, each == nil || each == .groupBy else { throw error("func \(f.name) has the name of a built-in function", f.loc) }
+            guard builtin.map({ $0.rawValue < Builtin.unique.rawValue }) != true, each == nil || each == .groupBy else { throw located(error("func \(f.name) has the name of a built-in function", f.loc), in: modules?.origins[f.name] ?? 0) }
             userFunctions[f.name] = (Int32(exprs.count), f.params.count)
             exprs.append(Expr(code: [.push(.null)]))
         }
@@ -653,11 +662,15 @@ struct Codegen {
             guard let slot = userFunctions[f.name] else { continue }
             let index = Int(slot.index)
             noteFunction(f.name, slot.index, f.loc)
-            exprs[index] = Expr(code: try functionCode(f))
-            if exprs[index].code.count > 4096 {
-                inlineEnabled = false
-                defer { inlineEnabled = true }
+            do {
                 exprs[index] = Expr(code: try functionCode(f))
+                if exprs[index].code.count > 4096 {
+                    inlineEnabled = false
+                    defer { inlineEnabled = true }
+                    exprs[index] = Expr(code: try functionCode(f))
+                }
+            } catch let error as CompileError {
+                throw located(error, in: modules?.origins[f.name] ?? 0)
             }
         }
         recorder.function = nil
@@ -779,6 +792,14 @@ struct Codegen {
     static let maxLocals = Int32(LoomRuntimeLimits.actionLocals)
 
     mutating func views(_ list: [ViewAST], _ scope: Scope) throws -> [Int32] {
+        do {
+            return try viewNodes(list, scope)
+        } catch let error as CompileError {
+            throw located(error, in: scope.module)
+        }
+    }
+
+    private mutating func viewNodes(_ list: [ViewAST], _ scope: Scope) throws -> [Int32] {
         var out: [Int32] = []
         var i = 0
         while i < list.count {
@@ -2687,6 +2708,14 @@ struct Codegen {
     }
 
     mutating func emit(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
+        do {
+            try emitExpression(e, scope, &code)
+        } catch let error as CompileError {
+            throw located(error, in: scope.module)
+        }
+    }
+
+    private mutating func emitExpression(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
         if unrolling > 0, try emitUnrolled(e, scope, &code) { return }
         switch e {
         case let .literal(v): code.append(.push(v))
