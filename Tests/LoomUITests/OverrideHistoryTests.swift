@@ -41,6 +41,16 @@ final class OverrideHistoryTests: XCTestCase {
         return url
     }
 
+    func testRedoByMoreStepsThanAnyHistoryStopsAtTheNewestVersion() throws {
+        var history = LoomOverrideHistory(id: "s", created: Date())
+        for source in ["Text(\"a\")", "Text(\"b\")"] {
+            history.append(request: "", summary: "", source: source, date: Date(), base: nil, baseSource: "", diff: "")
+        }
+        history.current = 1
+        XCTAssertEqual(try history.target(.redo(Int.max)), 2)
+        XCTAssertEqual(try history.target(.undo(Int.max)), 0)
+    }
+
     func testCompilerLocationsEnvelope() throws {
         let doc = try LoomCompiler.compile("component Badge() { Text(\"a\") }\nBadge()")
         let ranges = Data([0, 1, 2])
