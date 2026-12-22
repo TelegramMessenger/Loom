@@ -179,7 +179,8 @@ extension LoomElementSource {
             guard matches.count == 1, let match = matches.first else { throw problem("Expected a unique modifier " + modifier) }
             start = match.loc.offset
         }
-        guard let index = tokens.firstIndex(where: { $0.loc.offset == start }), index + 1 < tokens.count else { throw problem("No call") }
+        let qualifier = modifier == nil && target.name.contains(".") ? 2 : 0
+        guard let index = tokens.firstIndex(where: { $0.loc.offset == start }).map({ $0 + qualifier }), index + 1 < tokens.count else { throw problem("No call") }
         let positional = Int(label)
         let addition = try positional == nil ? identifier(label) + ": " + (value ?? "") : value ?? ""
         let open = index + 1

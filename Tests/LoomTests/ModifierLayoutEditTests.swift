@@ -131,6 +131,19 @@ final class ModifierLayoutEditTests: XCTestCase {
         XCTAssertEqual(try edit(comment, "removeModifier", "padding"), "VStack { Text(\"a\").id(\"t\")\r\n    .font(.title) // big\r\n }")
     }
 
+    func testArgumentsOfAnImportedComponentAreEditedInItsOwnList() throws {
+        func change(_ call: String, _ fields: [String: String]) throws -> String {
+            let header = "import kit from \"./kit.loom\"\n"
+            let result = try LoomElementSource.edit(header + "VStack { \(call) }", fields.merging(["element": "@kit.Tile"]) { $1 })
+            XCTAssertTrue(result.hasPrefix(header + "VStack { "), result)
+            return String(result.dropFirst((header + "VStack { ").count).dropLast(2))
+        }
+        XCTAssertEqual(try change("kit.Tile(text: \"a\", size: 2)", ["op": "set", "parameter": "text", "value": "\"b\""]), "kit.Tile(text: \"b\", size: 2)")
+        XCTAssertEqual(try change("kit.Tile(text: \"a\", size: 2)", ["op": "remove", "parameter": "text"]), "kit.Tile(size: 2)")
+        XCTAssertEqual(try change("kit.Tile", ["op": "set", "parameter": "text", "value": "\"b\""]), "kit.Tile(text: \"b\")")
+        XCTAssertEqual(try change("kit.Tile().padding(4)", ["op": "set", "parameter": "0", "modifier": "padding", "value": "8"]), "kit.Tile().padding(8)")
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))
