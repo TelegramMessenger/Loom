@@ -60,6 +60,21 @@ final class OptionsParserTests: XCTestCase {
         XCTAssertEqual([x, y, scale], [15, 20, 1.25])
     }
 
+    func testDragAndDropRejectMissingAndUnrepresentablePaths() {
+        for option in ["--drag", "--drop"] {
+            for value in ["12,34,,", "12,34,,first.txt", "12,34,first.txt,", "12,34,first.txt,,second.txt"] {
+                XCTAssertThrowsError(try parse(option, value), "\(option) \(value)") { error in
+                    XCTAssertEqual((error as? Failure)?.description, "\(option) needs x,y,path")
+                }
+            }
+            for separator in ["\n", "\r\n"] {
+                XCTAssertThrowsError(try parse(option, "12,34,first\(separator)second.txt")) { error in
+                    XCTAssertEqual((error as? Failure)?.description, "\(option) paths cannot contain newlines")
+                }
+            }
+        }
+    }
+
     func testDragAndDropKeepPathsAndReleaseState() throws {
         for option in ["--drag", "--drop"] {
             let options = try parse(option, "-12.5,+34,first x file.txt,second.txt")
