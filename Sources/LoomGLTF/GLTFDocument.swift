@@ -51,6 +51,7 @@ struct GLTFDocument {
     var skinJointMap: [[UInt16]] = []
     var textures: [ModelPreviewPayload.Texture] = []
     var textureForImage: [Int: Int32] = [:]
+    private var baseColorUV: [Int: GLTFTextureCoordinates] = [:]
     private var metalRoughAverages: [Int: (Float, Float)] = [:]
     var textureBytes = 0
     var vertexTotal = 0
@@ -322,16 +323,9 @@ struct GLTFDocument {
             guard store.count(ni) == vc else { throw GLTFError.malformed("\(what) NORMAL count differs from POSITION") }
             normals = try store.floats(ni, [.vec3], what: "\(what) NORMAL")
         }
-        var uvs: [Float] = []
-        if let ti = try J.optionalIndex(attributes, "TEXCOORD_0", below: accessorCount, what: what) {
-            guard store.count(ti) == vc else { throw GLTFError.malformed("\(what) TEXCOORD_0 count differs from POSITION") }
-            uvs = try store.floats(ti, [.vec2], what: "\(what) TEXCOORD_0")
-            var k = 1
-            while k < uvs.count {
-                uvs[k] = 1 - uvs[k]
-                k += 2
-            }
-        }
+        let material = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what)
+        let mapping = material.flatMap { baseColorUV[$0] }
+        let uvs = try GLTFTextureCoordinates.read(mapping, attributes: attributes, store: store, vertexCount: vc, what: what)
         var cards: [Float] = []
         if let ci = try J.optionalIndex(attributes, "_CARD", below: accessorCount, what: what) {
             guard store.count(ci) == vc else { throw GLTFError.malformed("\(what) _CARD count differs from POSITION") }
@@ -379,8 +373,7 @@ struct GLTFDocument {
                 }
             }
         }
-        var materialIndex: Int32 = -1
-        if let mi = try J.optionalIndex(p, "material", below: materialsJSON.count, what: what) { materialIndex = Int32(mi) }
+        let materialIndex = Int32(material ?? -1)
         var mesh = ModelPreviewPayload.Mesh(positions: positions, normals: normals, texcoords: uvs, indices: indices, material: materialIndex, jointIndices: jointIndices, jointWeights: jointWeights, name: nodes[node].name, cards: cards)
         if nodes[node].instances == nil {
             try bake(&mesh, transform: transform, what: what)
@@ -490,7 +483,11 @@ struct GLTFDocument {
         var metal = Float(J.number(pbr["metallicFactor"]) ?? 1)
         var rough = Float(J.number(pbr["roughnessFactor"]) ?? 1)
         var texture: Int32 = -1
-        if let info = J.object(pbr["baseColorTexture"]), let ti = J.index(info["index"]), ti < texturesJSON.count {
+        if let raw = pbr["baseColorTexture"] {
+            let what = "material \(index) baseColorTexture"
+            guard let info = J.object(raw) else { throw GLTFError.malformed("\(what) is invalid") }
+            let ti = try J.requiredIndex(info, "index", below: texturesJSON.count, what: what)
+            baseColorUV[index] = try GLTFTextureCoordinates(info: info, material: index)
             texture = try loadTexture(ti)
         }
         if let info = J.object(pbr["metallicRoughnessTexture"]), let ti = J.index(info["index"]), ti < texturesJSON.count,
