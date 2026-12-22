@@ -5988,6 +5988,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         for fe in lists {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
+            if layoutEngine.holdsHiddenPages, fe.hiddenPage != nil { continue }
             let horizontal = list.kind == .hlist
             var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
             var node = list
