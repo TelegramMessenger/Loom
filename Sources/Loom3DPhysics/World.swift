@@ -466,12 +466,15 @@ public final class P3World {
 
     public func setLinearVelocity(_ body: Int32, _ v: V3) {
         guard isValid(body), sims[body].type != .static, p3Valid(v) else { return }
-        states[body].v = clampSpeed(v)
+        let velocity = clampSpeed(v)
+        wakeOnMotion(body, velocity)
+        states[body].v = velocity
         wake(body)
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: V3) {
         guard isValid(body), sims[body].type != .static, p3Valid(w) else { return }
+        wakeOnMotion(body, w)
         states[body].w = w
         wake(body)
     }
@@ -516,12 +519,43 @@ public final class P3World {
         guard isValid(body), p3Valid(position), p3Valid(rotation) else { return }
         let q = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
         let c = position + rotate(q, sims[body].localCenter)
+        let moved = sims[body].c != c || sims[body].q.vector != q.vector
+        if moved { wakeDependents(of: body) }
         sims[body].c = c
         sims[body].q = q
         sims[body].c0 = c
         sims[body].q0 = q
         updateBodyAABBs(body, force: true)
+        if moved { wakeDependents(of: body) }
         if sims[body].type != .static { wake(body) }
+    }
+
+    private func wakeOnMotion(_ body: Int32, _ velocity: V3) {
+        guard sims[body].type == .kinematic, velocity != .zero,
+              states[body].v == .zero, states[body].w == .zero else { return }
+        wakeDependents(of: body)
+    }
+
+    private func wakeDependents(of body: Int32) {
+        var joint = sims[body].firstJoint
+        while joint != -1 {
+            let link = joints[joint]
+            wake(link.bodyA == body ? link.bodyB : link.bodyA)
+            joint = link.bodyA == body ? link.nextA : link.nextB
+        }
+        var shape = sims[body].firstShape
+        while shape != -1 {
+            let support = shapes[shape]
+            if support.flags & P3ShapeFlags.sensor == 0 {
+                let box = support.tight.inflated(p3SpeculativeDistance)
+                dynamicTree.visit(box, stack: &workerScratch[0].stack) { id in
+                    let other = shapes[id]
+                    guard other.flags & P3ShapeFlags.sensor == 0, box.overlaps(other.tight), shouldCollide(shape, id) else { return }
+                    wake(other.body)
+                }
+            }
+            shape = support.next
+        }
     }
 
     public func wake(_ body: Int32) {
@@ -1476,10 +1510,7 @@ public final class P3World {
                 if ra < rb { parent[Int(rb)] = ra } else { parent[Int(ra)] = rb }
             }
         }
-        for i in 0..<contacts.count {
-            let c = contacts[i]
-            guard c.flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching else { continue }
-            let a = c.bodyA, b = c.bodyB
+        @inline(__always) func connect(_ a: Int32, _ b: Int32) {
             let fa = st[Int(a)].flags, fb = st[Int(b)].flags
             if fa & P3BodyFlags.dynamic != 0 && fb & P3BodyFlags.dynamic != 0 {
                 union(a, b)
@@ -1489,10 +1520,15 @@ public final class P3World {
                 if lenSq3(st[Int(b)].v) > 0 || lenSq3(st[Int(b)].w) > 0 { sm[Int(a)].sleepTime = 0 }
             }
         }
+        for i in 0..<contacts.count {
+            let c = contacts[i]
+            guard c.flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching else { continue }
+            connect(c.bodyA, c.bodyB)
+        }
         for j in 0..<joints.count {
             let jt = joints[j]
             guard jt.alive else { continue }
-            if st[Int(jt.bodyA)].flags & P3BodyFlags.dynamic != 0 && st[Int(jt.bodyB)].flags & P3BodyFlags.dynamic != 0 { union(jt.bodyA, jt.bodyB) }
+            connect(jt.bodyA, jt.bodyB)
             if jt.motorEnabled && jt.maxMotorForce > 0 && jt.motorSpeed != 0 {
                 if st[Int(jt.bodyA)].flags & P3BodyFlags.dynamic != 0 { sm[Int(jt.bodyA)].sleepTime = 0 }
                 if st[Int(jt.bodyB)].flags & P3BodyFlags.dynamic != 0 { sm[Int(jt.bodyB)].sleepTime = 0 }

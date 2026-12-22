@@ -69,7 +69,7 @@ Each world tracks the most recently prepared box hull and reuses it for matching
 3. **Solve** (soft step). See [Solver](#solver).
 4. **Finalize.** Positions and rotations are written back from the solver's deltas. Sleep timers are updated. A body that left its fat box enlarges its tree leaf, or is marked fast for continuous collision.
 5. **Continuous.** Fast bodies are swept against static shapes (and bullets against dynamic ones too) by conservative advancement on GJK distance. A hit moves the body back to the time of impact.
-6. **Sleep.** Union-find islands over touching contacts and joints. An island sleeps when every body in it has been slower than 0.05 m/s for 0.5 s. A running motor keeps its island awake.
+6. **Sleep.** Union-find islands over touching contacts and joints. An island sleeps when every body in it has been slower than 0.05 m/s for 0.5 s. A running motor keeps its island awake, and so does a moving kinematic body that touches it or is joined to it. A kinematic body that starts to move, or any body that `setTransform` moves, wakes the bodies that touch it or are joined to it.
 
 A step with nothing awake returns after the pair update.
 

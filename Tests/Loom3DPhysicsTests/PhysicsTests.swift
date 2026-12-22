@@ -766,6 +766,80 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(sensorEnds, 1)
     }
 
+    func testMovingPlatformWakesItsSleepingRider() {
+        let w = world()
+        let platform = w.createBody(.init(type: .kinematic))
+        w.addShape(platform, .box(halfExtents: V3(2, 0.5, 2)))
+        let rider = w.createBody(.init(position: V3(0, 1, 0)))
+        w.addShape(rider, .sphere(radius: 0.5))
+        run(w, 120)
+        XCTAssertFalse(w.isAwake(rider))
+        w.setLinearVelocity(platform, .zero)
+        XCTAssertFalse(w.isAwake(rider))
+        w.setLinearVelocity(platform, V3(0, 1, 0))
+        run(w, 12)
+        XCTAssertTrue(w.isAwake(rider))
+        XCTAssertEqual(w.position(rider).y, w.position(platform).y + 1, accuracy: 0.03)
+    }
+
+    func testRotatingSupportWakesItsJointPartnerButNotSensors() {
+        let w = world()
+        let support = w.createBody(.init(type: .kinematic))
+        w.addShape(support, .box(halfExtents: V3(1, 1, 1)))
+        let partner = w.createBody(.init(position: V3(3, 0, 0)))
+        w.addShape(partner, .sphere(radius: 0.5))
+        _ = w.createJoint(.init(type: .ball, bodyA: support, bodyB: partner))
+        let sensor = w.createBody(.init())
+        w.addShape(sensor, .sphere(radius: 0.5), P3ShapeDef(isSensor: true))
+        w.sleep(partner)
+        w.sleep(sensor)
+        w.setAngularVelocity(support, V3(0, 1, 0))
+        XCTAssertTrue(w.isAwake(partner))
+        XCTAssertFalse(w.isAwake(sensor))
+    }
+
+    func testMovedFloorWakesOldAndNewContactsButNotBodiesInBetween() {
+        let w = world()
+        let floor = w.createBody(.init(type: .static))
+        w.addShape(floor, .box(halfExtents: V3(1, 0.5, 1)))
+        let balls = [0, 5, 10].map { x in
+            let body = w.createBody(.init(position: V3(Float(x), 1, 0)))
+            w.addShape(body, .sphere(radius: 0.5))
+            w.sleep(body)
+            return body
+        }
+        w.setTransform(floor, position: V3(10, 0, 0), rotation: p3Identity)
+        XCTAssertTrue(w.isAwake(balls[0]))
+        XCTAssertFalse(w.isAwake(balls[1]))
+        XCTAssertTrue(w.isAwake(balls[2]))
+    }
+
+    func testCrateMovedFromUnderASleepingCrateLetsItFall() {
+        let w = world()
+        P3Scenes.ground(w)
+        let crates = P3Scenes.tower(w, height: 2)
+        run(w, 120)
+        XCTAssertFalse(w.isAwake(crates[1]))
+        w.setTransform(crates[0], position: V3(5, 0.5, 0), rotation: p3Identity)
+        run(w, 60)
+        XCTAssertEqual(w.position(crates[1]).y, 0.5, accuracy: 0.03)
+    }
+
+    func testMovingHookPullsARestingCrateWhenItsSlackRopeTightens() {
+        let w = world()
+        P3Scenes.ground(w)
+        let crate = w.createBody(.init(position: V3(0, 0.5, 0)))
+        w.addShape(crate, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        let hook = w.createBody(.init(type: .kinematic, position: V3(2, 0.5, 0)))
+        var rope = P3JointDef(type: .distance, bodyA: hook, bodyB: crate)
+        rope.enableLimit = true
+        rope.upper = 4
+        w.createJoint(rope)
+        w.setLinearVelocity(hook, V3(1, 0, 0))
+        run(w, 180)
+        XCTAssertEqual(w.position(crate).x, w.position(hook).x - 4, accuracy: 0.05)
+    }
+
     func testIslandsSleepAndWake() {
         let w = world()
         P3Scenes.ground(w)
