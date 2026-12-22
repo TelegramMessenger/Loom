@@ -161,6 +161,7 @@ final class Physics3DFlowTests: XCTestCase {
             Mesh(.box).size(0.5).position([-3, 0, 0]).body3d(.dynamic).joint3d(to: "rail", kind: .slider, axis: [0, 1, 0], lower: -0.5, upper: 1.5, motor: 1, force: 500).id("lift")
             Mesh(.box).size(0.5).position([0, 0, 0]).body3d(.dynamic).joint3d(kind: .slider, axis: [1, 0, 0], motor: 1, force: 500).id("cart")
             Mesh(.box).size([3, 0.2, 0.5]).position([3, 0, 0]).body3d(.dynamic).joint3d(kind: .hinge, axis: [0, 0, 1], lower: -30, upper: 45, motor: 90, force: 500).id("arm")
+            Mesh(.box).size([3, 0.2, 0.5]).position([3, 4, 0]).body3d(.dynamic).joint3d(kind: .motor, axis: [0, 0, 1], lower: -30, upper: 45, motor: 90, force: 500).id("motorArm")
         }.frame(height: 300)
         """)
         run(p, seconds: 0.5)
@@ -168,16 +169,23 @@ final class Physics3DFlowTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(p.scene.node("cart")).worldPosition.x, 0.5, accuracy: 0.05)
         let turning = try XCTUnwrap(p.scene.node("arm")).bodyRot
         XCTAssertGreaterThan(turning.imag.z * turning.real, 0, "a positive hinge motor turns the body counterclockwise about its axis")
+        let motorTurning = try XCTUnwrap(p.scene.node("motorArm")).bodyRot
+        XCTAssertGreaterThan(motorTurning.imag.z * motorTurning.real, 0, "a motor joint turns the body the same way as a hinge")
         run(p, seconds: 2)
         XCTAssertEqual(try XCTUnwrap(p.scene.node("lift")).worldPosition.y, 1.5, accuracy: 0.05, "upper is the furthest the body goes along its axis")
         let arm = try XCTUnwrap(p.scene.node("arm")).bodyRot
         XCTAssertEqual(2 * atan2(arm.imag.z, arm.real), .pi / 4, accuracy: 0.05, "upper is the hinge's furthest angle")
+        let motorArm = try XCTUnwrap(p.scene.node("motorArm")).bodyRot
+        XCTAssertEqual(2 * atan2(motorArm.imag.z, motorArm.real), .pi / 4, accuracy: 0.05, "upper is the motor joint's furthest angle")
         p.perform("g3d.motor", [.string("lift"), .int(-1)])
         p.perform("g3d.motor", [.string("arm"), .int(-90)])
+        p.perform("g3d.motor", [.string("motorArm"), .int(-90)])
         run(p, seconds: 3)
         XCTAssertEqual(try XCTUnwrap(p.scene.node("lift")).worldPosition.y, -0.5, accuracy: 0.05, "lower stops it going back")
         let back = try XCTUnwrap(p.scene.node("arm")).bodyRot
         XCTAssertEqual(2 * atan2(back.imag.z, back.real), -.pi / 6, accuracy: 0.05)
+        let motorBack = try XCTUnwrap(p.scene.node("motorArm")).bodyRot
+        XCTAssertEqual(2 * atan2(motorBack.imag.z, motorBack.real), -.pi / 6, accuracy: 0.05)
     }
 
     func testHingeMotorTurnsAndJointsWaitForTheirTarget() throws {

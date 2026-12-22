@@ -497,7 +497,7 @@ final class ScenePhysics {
     }
 
     static func ownerSign(_ kind: String?) -> Float {
-        ["hinge", "slider", "prismatic", "revolute", "wheel"].contains(kind ?? "") ? -1 : 1
+        ["hinge", "slider", "prismatic", "revolute", "motor", "wheel"].contains(kind ?? "") ? -1 : 1
     }
 
     var jointBodies: [Int32: JointInfo] = [:]
