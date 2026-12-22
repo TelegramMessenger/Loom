@@ -574,10 +574,12 @@ public enum LoomSpans {
         guard !markdown.isEmpty else { return parsed }
         let rich = markdown == LoomRichMarkdown.mode
         let bold = markdown != LoomMarkdown.linksOnly
+        guard LoomMarkdown.mayHoldMarkers(parsed.string, rich: rich, bold: bold) else { return parsed }
         let ns = parsed.string as NSString
         guard parsed.runs.contains(where: { r in
             let t = ns.substring(with: r.range)
-            return rich ? t.contains("*") || t.contains("[") || t.contains("`") || t.contains("~~") || t.contains("||") || t.contains("\\") : LoomMarkdown.needsParsing(t, bold: bold)
+            guard rich else { return LoomMarkdown.needsParsing(t, bold: bold) }
+            return LoomMarkdown.mayHoldMarkers(t, rich: true) && (t.contains("*") || t.contains("[") || t.contains("`") || t.contains("~~") || t.contains("||") || t.contains("\\"))
         }) else { return parsed }
         var string = ""
         var runs: [LoomRun] = []

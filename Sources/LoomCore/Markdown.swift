@@ -8,7 +8,23 @@ public struct LoomMarkdown {
     public static let linksOnly = "links"
 
     public static func needsParsing(_ text: String, bold: Bool = true) -> Bool {
-        text.contains("[") || (bold && text.contains("**"))
+        mayHoldMarkers(text, rich: false, bold: bold) && (text.contains("[") || (bold && text.contains("**")))
+    }
+
+    static func mayHoldMarkers(_ text: String, rich: Bool, bold: Bool = true) -> Bool {
+        var second: UInt8 = 0, first: UInt8 = 0
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "["): return true
+            case UInt8(ascii: "*"): if rich || bold { return true }
+            case UInt8(ascii: "`"), UInt8(ascii: "~"), UInt8(ascii: "|"), UInt8(ascii: "\\"): if rich { return true }
+            case 0xAF: if rich, second == 0xE1, first == 0xBF { return true }
+            default: break
+            }
+            second = first
+            first = byte
+        }
+        return false
     }
 
     private static func parseBold(_ text: String, links: [(range: NSRange, target: String)] = []) -> LoomMarkdown {
