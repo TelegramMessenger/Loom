@@ -375,7 +375,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
             return true
         }
         switch event.keyCode {
-        case 48, 124: move(right: true)
+        case 48: move(right: !event.modifierFlags.contains(.shift))
+        case 124: move(right: true)
         case 123: move(right: false)
         case 53: view?.window?.makeFirstResponder(nil)
         default: break

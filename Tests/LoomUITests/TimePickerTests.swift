@@ -186,6 +186,13 @@ final class TimePickerTests: XCTestCase {
         digit(4, p)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 4, 3))
+        let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+        _ = p.keyDown(shiftTab)
+        XCTAssertEqual(p.focusedField, 0)
+        _ = p.keyDown(shiftTab)
+        XCTAssertEqual(p.focusedField, 2)
+        _ = p.keyDown(shiftTab)
+        XCTAssertEqual(p.focusedField, 1)
         w.close()
     }
 
