@@ -1426,6 +1426,18 @@ public final class P2World {
         let d = b - a
         let v = polygons[Int(s)].v, nrm = polygons[Int(s)].n
         let r = sh.radius
+        if sh.count > 1 && r > 0 {
+            let c = Int(sh.count)
+            var inside = c > 2
+            for i in 0..<c {
+                let edge = v[(i + 1) % c] - v[i]
+                let toStart = a - v[i]
+                if dot(nrm[i], toStart) > 0 { inside = false }
+                let offset = toStart - max(0, min(1, dot(toStart, edge) / dot(edge, edge))) * edge
+                if dot(offset, offset) < r * r { return nil }
+            }
+            if inside { return nil }
+        }
         var bestT = maxF
         var bestN = V2.zero
         var hit = false

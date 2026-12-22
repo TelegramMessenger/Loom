@@ -346,6 +346,17 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(w.queryPoint(V2(0, 3.2)), b)
     }
 
+    func testRayStartingInsideARoundedShapeSkipsIt() {
+        let w = P2World()
+        let capsule = w.createBody(P2BodyDef(type: .static))
+        w.addShape(capsule, .capsule(V2(0, 1), V2(0, 3), radius: 0.5))
+        XCTAssertNil(w.rayCastClosest(from: V2(0, 2), to: V2(0, 10)))
+        let rounded = w.createBody(P2BodyDef(type: .static, position: V2(10, 0)))
+        w.addShape(rounded, .box(halfWidth: 1, halfHeight: 1, center: .zero, angle: 0, radius: 0.2))
+        XCTAssertNil(w.rayCastClosest(from: V2(10, 0), to: V2(15, 5)))
+        XCTAssertEqual(w.rayCastClosest(from: V2(10, 5), to: V2(10, 0))?.body, rounded)
+    }
+
     func testShapeCast() {
         let w = P2World()
         _ = ground(w)
