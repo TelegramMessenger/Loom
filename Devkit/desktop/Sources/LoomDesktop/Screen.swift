@@ -24,6 +24,8 @@ final class Screen: LoomRuntimeDelegate {
     var files: [String] = []
     private var dropTargets: [Element] = []
     private var pressStart = CGPoint.zero
+    private weak var pinched: Element?
+    private weak var pinchedChild: Screen?
     private(set) var pressedAt = CGPoint.zero
     private var drag: Element?
     private var pressing: Element?
@@ -162,7 +164,7 @@ final class Screen: LoomRuntimeDelegate {
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
         let rowGeneration = session.rowGeneration
-        session.keptElements = [painter.field?.element, painter.selection?.element, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
+        session.keptElements = [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
         for _ in 0..<4 {
             let appeared = appear(root), measured = measure()
@@ -664,6 +666,32 @@ final class Screen: LoomRuntimeDelegate {
             }
         }
         hover(p)
+    }
+
+    enum Pinch: UInt32 { case began, changed, ended, cancelled }
+
+    func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) {
+        if phase == .began {
+            pinchedChild = child(p)
+            pinched = pinchedChild == nil && runtime.pinchHandlers ? magnified(at: p) : nil
+        }
+        let over = phase == .ended || phase == .cancelled
+        defer { if over { (pinched, pinchedChild) = (nil, nil) } }
+        if let child = pinchedChild { return child.pinch(child.local(p), by: magnification, phase) }
+        guard let e = pinched, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return }
+        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(over), .double(Double(local.x)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        loom_host_redraw()
+    }
+
+    private func magnified(at p: CGPoint) -> Element? {
+        if let pressing, pressing.style.onMagnify != nil { return pressing }
+        guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element else { return nil }
+        if e.style.yieldsToControls, let control = hit(p, Self.interactive)?.element, control !== e {
+            var parent: Element? = e
+            while let x = parent, x !== control { parent = x.parent }
+            if parent == nil { return nil }
+        }
+        return e
     }
 
     private func more(_ scroll: Element) {
