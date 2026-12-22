@@ -23,6 +23,7 @@ enum MeasureWidthRange: UInt8 {
 public final class LayoutEngine {
     public let measurer: TextMeasurer
     private var storedMeasureCount = 0
+    package private(set) var alternativeSwitchCount = 0
     public private(set) var measureCount: Int {
         get { storedMeasureCount }
         set { storedMeasureCount = newValue }
@@ -728,7 +729,10 @@ public final class LayoutEngine {
             guard !children.isEmpty else { return .zero }
             let (choice, chosen) = measureFit(e, children, inner)
             if place {
-                if e.fitsChoice != choice { e.fitsChoice = choice }
+                if e.fitsChoice != choice {
+                    e.fitsChoice = choice
+                    alternativeSwitchCount &+= 1
+                }
                 for (i, c) in children.enumerated() {
                     if i == choice {
                         let w = c.storedStyle.maxWidth == .infinity && inner.width.isFinite ? inner.width : min(chosen.width, inner.width.isFinite ? inner.width : chosen.width)
@@ -774,10 +778,11 @@ public final class LayoutEngine {
                 y += h
                 w = max(w, cs.width)
             }
+            let contentHeight = y + e.contentInsetBottom
             if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
                 let over = e.elasticOffsets ? (priorOffset < 0 ? priorOffset : max(0, priorOffset - oldMax)) : 0
-                e.contentSize = CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical)
+                e.contentSize = CGSize(width: w, height: contentHeight + padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
                 if over < 0 {
                     e.scrollOffset.y = over
@@ -790,7 +795,7 @@ public final class LayoutEngine {
                     if bottom && e.scrollOffset.y >= maxY - 0.5 { e.sticksToBottom = true }
                 }
             }
-            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : y)
+            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : contentHeight)
         case .hscroll where e.storedStyle.pager:
             return pager(e, inner, place: place, origin: origin)
         case .hscroll:
@@ -819,7 +824,10 @@ public final class LayoutEngine {
             if place {
                 e.contentSize = CGSize(width: x + e.storedStyle.padding.horizontal, height: (inner.height.isFinite ? inner.height : h) + e.storedStyle.padding.vertical)
                 let maxX = max(0, e.contentSize.width - e.frame.width)
-                if mirrored { e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + e.contentSize.width - oldContentWidth }
+                if mirrored {
+                    let oldMaxX = max(0, oldContentWidth - previousWidth)
+                    e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + (maxX - oldMaxX)
+                }
                 reveal(e, maxX: maxX, keeping: keep)
                 e.scrollOffset.x = min(max(0, e.scrollOffset.x), maxX)
                 e.scrollOffset.y = 0
@@ -909,7 +917,10 @@ public final class LayoutEngine {
         case .rect, .circle, .particles:
             let w = inner.width.isFinite ? inner.width : 0
             let h = inner.height.isFinite ? inner.height : 0
-            if e.kind == .circle, e.storedStyle.width == nil || e.storedStyle.height == nil { let d = min(w, h == 0 ? w : h); return CGSize(width: d, height: d) }
+            if e.kind == .circle, e.storedStyle.width == nil || e.storedStyle.height == nil {
+                let diameter = inner.width.isFinite ? min(w, h == 0 ? w : h) : h
+                return CGSize(width: diameter, height: diameter)
+            }
             return CGSize(width: w, height: h)
         }
     }
@@ -1393,9 +1404,35 @@ public final class LayoutEngine {
 
         if mainAvail.isFinite && flexCount > 0 {
             func weight(_ c: Element) -> CGFloat { max(c.storedStyle.grow, c.kind == .spacer || c.storedStyle.grow == 0 ? 1 : 0) }
+            func limit(_ c: Element) -> CGFloat {
+                guard let cap = vertical ? c.storedStyle.maxHeight : c.storedStyle.maxWidth else { return .infinity }
+                let margin = c.storedStyle.margin
+                return cap + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0)
+            }
             var total: CGFloat = 0
             for k in 0..<flexCount { total += weight(children[indices[k]]) }
             var free = max(0, mainAvail - used)
+            var checked = 0
+            while checked != flexCount {
+                checked = flexCount
+                var open = 0
+                for k in 0..<checked {
+                    let i = indices[k]
+                    let c = children[i]
+                    let w = weight(c)
+                    let length = limit(c)
+                    if length <= free * w / total {
+                        let s = size(c, proposal(main: length))
+                        sizes[i] = vertical ? CGSize(width: s.width, height: length) : CGSize(width: length, height: s.height)
+                        free -= length
+                        total -= w
+                        continue
+                    }
+                    indices[open] = i
+                    open += 1
+                }
+                flexCount = open
+            }
             let ceilShares = e.storedStyle.ceilShares
             let unit: CGFloat = e.storedStyle.pixelShares || interfaceScale != 1 ? max(1, scale) : 1
             let free0 = free, total0 = total
@@ -1404,7 +1441,7 @@ public final class LayoutEngine {
                 let w = weight(children[i])
                 let share = ceilShares ? (free0 * w / total0).rounded(.up) : (free * w / total * unit).rounded(.down) / unit
                 let s = size(children[i], proposal(main: share))
-                let m = children[i].kind == .spacer ? share : max(main(s), share)
+                let m = min(limit(children[i]), children[i].kind == .spacer ? share : max(main(s), share))
                 sizes[i] = vertical ? CGSize(width: s.width, height: m) : CGSize(width: m, height: s.height)
                 free = max(0, free - m)
                 total -= w
@@ -1702,7 +1739,8 @@ public final class LayoutEngine {
 
     private func fastLazy(_ c: Element, spacing: CGFloat, proposal: CGSize, width: CGFloat, place: Bool, origin: CGPoint, horizontal: Bool, band: (lo: CGFloat, hi: CGFloat)? = nil) -> Bool {
         let s = c.lazyState
-        let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != width))
+        let extent = c.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil } ?? width
+        let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != extent))
         let count = s.lazyRows?.count ?? 0
         guard s.rowHeights.count == count, s.rowOffsets.count == count else { return false }
         if full { s.invalidateCreatedRange() }
@@ -1756,7 +1794,7 @@ public final class LayoutEngine {
                 if place {
                     let offsets = s.rowOffsets
                     for (rc, i, y, h) in placements { self.place(rc, LayoutEngine.listRect(origin, main: offsets[i] + y, length: h, cross: width.isFinite ? width : (horizontal ? rc.measured.height : rc.measured.width), horizontal: horizontal)) }
-                    finishPlacement(s, processed, origin: origin, width: width, proposal: proposal)
+                    finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
                 } else {
                     s.rowsPlaced = false
                 }
@@ -1814,7 +1852,7 @@ public final class LayoutEngine {
                     }
                 }
             }
-            finishPlacement(s, processed, origin: origin, width: width, proposal: proposal)
+            finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
         }
         return true
     }

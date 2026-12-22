@@ -1242,6 +1242,7 @@ struct Codegen {
             for (i, a) in plain.enumerated() {
                 try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: loc, exclusive: buttonExclusive)
             }
+            if kind == .waveform, !plain.contains(where: { $0.label == "to" }) { props.append(Prop(.maxValue, .constant(.double(.greatestFiniteMagnitude)))) }
             if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope, exclusive: buttonExclusive)))) }
             if kind == .text, let c = children {
                 props.append(Prop(.spans, try propValue(try spans(c), scope)))
@@ -1633,7 +1634,7 @@ struct Codegen {
             }
         }
         if case .binding = e {
-            props.append(Prop(.binding, try bindingSlot(e, loc)))
+            props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
             return
         }
         switch kind {
@@ -1677,7 +1678,11 @@ struct Codegen {
         } catch let e as SVGError {
             throw error("\(e)", loc)
         }
-        for w in compiled.warnings { warnings.append(error("svg: \(w)", loc)) }
+        for w in compiled.warnings {
+            var warning = error("svg: \(w)", loc)
+            warning.file = scope.module == 0 ? nil : modules?.sources[scope.module]
+            warnings.append(warning)
+        }
         if let i = vectorIndex[compiled.vector.digest], vectors[i] == compiled.vector { return i }
         guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
         vectors.append(compiled.vector)
@@ -1734,7 +1739,10 @@ struct Codegen {
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
         guard case let .binding(name, l) = e else { throw error("expected a $binding: " + rule, Codegen.location(of: e) ?? loc) }
-        guard let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
+        if let (ast, s) = scope?.lookupParam(name) {
+            return try bindingSlot(ast, l, s, advice: advice)
+        }
+        guard scope?.declaresOwn(name) != true, let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
         return .binding(s)
     }
 
@@ -2645,7 +2653,7 @@ struct Codegen {
         }
     }
 
-    private mutating func internExpr(_ code: [Instr]) -> Int32 {
+    mutating func internExpr(_ code: [Instr]) -> Int32 {
         let entry = IndexedExpression(code: code, index: Int32(exprs.count))
         let (inserted, expression) = exprIndex.insert(entry)
         if inserted { exprs.append(Expr(code: code)) }
@@ -2708,8 +2716,8 @@ struct Codegen {
     private func checkEnumComparison(_ a: ExprAST, _ b: ExprAST, scope: Scope) throws {
         let left = typeOf(a, scope).unwrapped
         let right = typeOf(b, scope).unwrapped
-        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: nil) }
-        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: nil) }
+        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: Self.location(of: a)) }
+        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: Self.location(of: b)) }
     }
 
     mutating func emit(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
@@ -2763,7 +2771,7 @@ struct Codegen {
     }
 
     private mutating func emitBinding(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
-        guard scope.module == 0, let slot = slots[name] else { throw Self.compileError("unknown state \(name)", l) }
+        guard scope.module == 0 || scope.declaresOwn(name), case let .binding(slot) = try bindingSlot(.binding(name, l), l, scope) else { throw Self.compileError("unknown state \(name)", l) }
         code.append(.slot(slot))
     }
 

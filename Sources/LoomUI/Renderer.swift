@@ -134,12 +134,13 @@ final class Renderer {
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
-    let infiniteProgressLayers = NSHashTable<CALayer>.weakObjects()
+    let revivableLayers = NSHashTable<CALayer>.weakObjects()
     var gradientSpaces = LoomGradientSpaces()
 
     func reviveAnimations() {
-        for case let layer as InfiniteProgressLayer in infiniteProgressLayers.allObjects {
-            layer.revive()
+        for layer in revivableLayers.allObjects {
+            (layer as? InfiniteProgressLayer)?.revive()
+            (layer as? BarLayer)?.linear?.revive()
         }
     }
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
@@ -663,11 +664,11 @@ final class Renderer {
         case ObjectIdentifier(CounterLayer.self): l = CounterLayer()
         case ObjectIdentifier(ToggleLayer.self): l = ToggleLayer()
         case ObjectIdentifier(CheckboxLayer.self): l = CheckboxLayer()
-        case ObjectIdentifier(BarLayer.self): l = BarLayer()
+        case ObjectIdentifier(BarLayer.self): l = BarLayer(); revivableLayers.add(l)
         case ObjectIdentifier(StepSliderLayer.self): l = StepSliderLayer()
         case ObjectIdentifier(SpinnerLayer.self): l = SpinnerLayer()
         case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer()
-        case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); infiniteProgressLayers.add(l)
+        case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
         case ObjectIdentifier(WaveformLayer.self): l = WaveformLayer()
         case ObjectIdentifier(StoryRingLayer.self):
@@ -832,7 +833,7 @@ final class Renderer {
         }
         l.removeAllAnimations()
         l.mayMove = false
-        if l.zPosition != 0 { l.zPosition = 0 }
+        if l.modelZPosition != 0 { l.zPosition = 0 }
         if !CATransform3DIsIdentity(l.transform) { l.transform = CATransform3DIdentity }
         l.pressTransform = nil
         if l.modelOpacity != 1 { l.opacity = 1 }
@@ -1107,8 +1108,11 @@ final class Renderer {
     }
 
     static func motionTiming(_ e: Element) -> CAMediaTimingFunction {
-        if let curve = e.style.animationCurve, case let .timing(name) = curve.kind { return curve.timingFunction(name) }
-        return CAMediaTimingFunction(name: .easeInEaseOut)
+        switch e.style.animationCurve?.kind {
+        case let .timing(name)?: return LoomCurve.standard.timingFunction(name)
+        case let .bezier(a, b, c, d)?: return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        default: return CAMediaTimingFunction(name: .easeInEaseOut)
+        }
     }
 
     static func isSoft(_ kind: Substring) -> Bool {
@@ -2058,9 +2062,12 @@ final class Renderer {
             }
             return a
         }
-        var lo = max(0, lower((horizontal ? v.minX : v.minY) - margin - pad) - 1)
+        let mirrored = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil }
+        let near = mirrored.map { $0 - v.maxX } ?? (horizontal ? v.minX : v.minY)
+        let far = mirrored.map { $0 - v.minX } ?? (horizontal ? v.maxX : v.maxY)
+        var lo = max(0, lower(near - margin - pad) - 1)
         if e.isLazyGrid, lo < offsets.count { lo = e.gridRowStart(lo) }
-        let hi = min(offsets.count, lower((horizontal ? v.maxX : v.maxY) + margin - pad) + 1)
+        let hi = min(offsets.count, lower(far + margin - pad) + 1)
         return lo..<max(lo, hi)
     }
 
@@ -2121,7 +2128,7 @@ final class Renderer {
     private func applyZIndex(_ s: ElementStyle, _ l: LoomLayer) {
         let z = CGFloat(s.zIndex)
         l.zIndexed = z != 0
-        if l.zPosition != z { l.zPosition = z }
+        if l.modelZPosition != z { l.zPosition = z }
     }
 
     private func setPinnedZ(_ e: Element, _ z: CGFloat) {
@@ -2612,7 +2619,7 @@ final class Renderer {
             let slide = structural && slideCurve != nil
             let compensating = compensateShifts && !suppressesLayoutAnimations && animation == 0 && rowLevel && moved && !created && !(pinning && navigating) && (shift != 0 || contentMoving || Renderer.moving(l))
             let rowMotion = structural && !slide && rowLevel && !animatesEverything
-            let implicit = rowMotion && shift == 0 && !compensating && !walkingPin && l.zPosition == 0 && !Renderer.moving(l)
+            let implicit = rowMotion && shift == 0 && !compensating && !walkingPin && l.modelZPosition == 0 && !Renderer.moving(l)
             let additive = (rowMotion && !implicit) || compensating
             if implicit { l.mayMove = true } else if !animate && l.mayMove { Renderer.convertImplicit(l) }
             l.curve = animate ? (s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(s.animation, limits.duration), delay: 0)) : (structural && !slide && !additive && !implicit ? structuralCurve : nil)
@@ -3060,7 +3067,7 @@ final class Renderer {
         }
         let structural = moved && animation > 0 && !tracking && !still && !holdsRowContent
         let compensating = compensateShifts && !suppressesLayoutAnimations && animation == 0 && rowLevel && moved && !(pinning && navigating) && (shift != 0 || contentMoving || Renderer.moving(l))
-        let implicit = structural && rowLevel && shift == 0 && !compensating && !walkingPin && l.zPosition == 0 && !Renderer.moving(l)
+        let implicit = structural && rowLevel && shift == 0 && !compensating && !walkingPin && l.modelZPosition == 0 && !Renderer.moving(l)
         let additive = (structural && rowLevel && !implicit) || compensating
         if implicit { l.mayMove = true } else if l.mayMove { Renderer.convertImplicit(l) }
         l.curve = structural && !additive && !implicit ? structuralCurve : nil

@@ -6,13 +6,59 @@ import XCTest
 final class HostTests: XCTestCase {
     private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 50, y: 50)
 
-    private func open(_ source: String) throws -> Screen {
-        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
     }
 
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
+        let screen = try open("""
+        ViewThatFits {
+            HStack { Text("wide").onAppear { emit("wide") } }.frame(minWidth: 500)
+            Text("narrow").onAppear { emit("narrow") }
+        }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(events, ["narrow"])
+        let wide = CGSize(width: 600, height: 100)
+        screen.frame(wide, scale: 1, time: 1)
+        screen.frame(wide, scale: 1, time: 2)
+        XCTAssertEqual(events, ["narrow", "wide"])
+        screen.frame(size, scale: 1, time: 3)
+        XCTAssertEqual(events, ["narrow", "wide", "narrow"])
+    }
+
+    func testControlClickUsesThePlatformContextMenuGesture() throws {
+        let screen = try open("""
+        Rect().fillWidth().fillHeight()
+            .onTap { emit("tap", contains(modifiers, "ctrl")) }
+            .onMenu { emit("menu") }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(name + (args.first.map { " " + $0.text } ?? ""))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        screen.down(point, button: 0, clicks: 1, modifiers: 2)
+        screen.up(point, button: 0, clicks: 1, modifiers: 2)
+        screen.down(point, button: 1, clicks: 1, modifiers: 2)
+        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        #if os(macOS)
+        XCTAssertEqual(events, ["tap false", "menu", "menu"])
+        #else
+        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
+        #endif
     }
 
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
@@ -60,6 +106,18 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(value, "now true")
     }
 
+    func testTheDocumentStartsWithTheDirection() throws {
+        for rightToLeft in [false, true] {
+            let screen = try open("""
+            VStack { Rect().onAppear { emit("appeared", env.rtl) }.onChange(of: env.rtl) { emit("changed", env.rtl) } }
+            """, rightToLeft: rightToLeft)
+            var events: [String] = []
+            screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(events, ["appeared \(rightToLeft)"])
+        }
+    }
+
     func testAnEmbeddedScreenTakesThePress() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
         var events: [String] = []
@@ -94,6 +152,38 @@ final class HostTests: XCTestCase {
         screen.change(0) { XCTAssertEqual($0.userActions, 2) }
     }
 
+    func testRepeatedInputAfterTheHandlerClearsTheField() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        _ = try focus(screen)
+        screen.type("a")
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        XCTAssertEqual(edits, ["a", "a", "a"])
+    }
+
+    func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "x" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeBatch(begin: true, session: session))
+        XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("本", cursor: 1, session: session))
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertTrue(screen.imeBatch(begin: false, session: session))
+        XCTAssertTrue(screen.imeCommitText("!", cursor: 1, session: session))
+        XCTAssertEqual(edits, ["日本", "x!"])
+    }
+
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
         let screen = try open("""
         state code = ""
@@ -118,10 +208,13 @@ final class HostTests: XCTestCase {
         screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
         screen.frame(size, scale: 1, time: 0)
         let end = CGPoint(x: 150, y: 50)
+        let start = CGPoint(x: 8, y: 50)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.move(end, held: true)
-        screen.up(end, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(edits, [["1", "1"], ["3", "3"]])
+        screen.move(end, held: true)
+        screen.move(start, held: true)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
@@ -134,7 +227,21 @@ final class HostTests: XCTestCase {
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         screen.frame(size, scale: 1, time: 0)
         click(screen)
-        XCTAssertEqual(events, ["changed 0 0", "tap"])
+        click(screen)
+        XCTAssertEqual(events, ["changed 0 0", "tap", "tap"])
+    }
+
+    func testBoundToggleTakesBothClicksBeforeRedraw() throws {
+        let screen = try open("""
+        state enabled = false
+        Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
+        """)
+        var events: [String] = []
+        screen.emitted = { _, args in events.append(args.first?.text ?? ""); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        click(screen)
+        XCTAssertEqual(events, ["true", "false"])
     }
 
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
@@ -209,5 +316,23 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(screen.focus(on: "name"))
         screen.key("tab", modifiers: 0)
         XCTAssertFalse(screen.editing)
+    }
+
+    func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
+        let screen = try open("""
+        VStack {
+            for side in ["start", "center", "end"] {
+                Text(spans: [["text": "A longer first line\\n"], ["image": side, "text": "*"]]).textAlign(side).fillWidth()
+            }
+        }
+        """)
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, _, rect in pictures[name] = rect; return true }
+        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: shot) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
+        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
+        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
     }
 }

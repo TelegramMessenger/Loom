@@ -96,6 +96,22 @@ public struct LoomTextEdit: Equatable, Sendable {
         return self.offset(character: at)
     }
 
+    public func word(at offset: Int) -> Range<Int> {
+        let characters = Array(text), empty = snapped(offset)..<snapped(offset)
+        func kind(_ at: Int) -> Int {
+            let c = characters[at]
+            return c.isNewline ? 0 : c.isLetter || c.isNumber ? 1 : c.isWhitespace ? 2 : 3
+        }
+        var start = self.characters(before: offset)
+        if start == characters.count || kind(start) == 0 { start -= 1 }
+        guard start >= 0, kind(start) != 0 else { return empty }
+        let found = kind(start)
+        var end = start + 1
+        while start > 0, kind(start - 1) == found { start -= 1 }
+        while end < characters.count, kind(end) == found { end += 1 }
+        return self.offset(character: start)..<self.offset(character: end)
+    }
+
     public mutating func place(_ offset: Int, extending: Bool = false) {
         caret = snapped(offset)
         if !extending { anchor = caret }
@@ -133,6 +149,11 @@ public struct LoomTextEdit: Equatable, Sendable {
             }
         }
         return String(made)
+    }
+
+    func normalizedInput(_ raw: String) -> String? {
+        let insert = clean(raw)
+        return raw.isEmpty || !insert.isEmpty ? insert : nil
     }
 
     func fitted(_ insert: String, _ range: Range<Int>) -> String {
@@ -187,9 +208,10 @@ public struct LoomTextEdit: Equatable, Sendable {
         origin = nil
     }
 
-    public mutating func replace(_ range: Range<Int>? = nil, with insert: String) {
+    public mutating func replace(_ range: Range<Int>? = nil, with raw: String) {
+        guard let insert = normalizedInput(raw) else { return }
         let target = range.map(snapped) ?? marked ?? selection
-        let insert = clean(insert), old = snapshot
+        let old = snapshot
         if let range, let kept = marked, !range.isEmpty || !insert.isEmpty, target.upperBound <= kept.lowerBound || target.lowerBound >= kept.upperBound {
             let made = fitted(insert, target)
             splice(target, made)
@@ -210,8 +232,8 @@ public struct LoomTextEdit: Equatable, Sendable {
         if marked != nil { finish() } else { record(old) }
     }
 
-    public mutating func mark(_ range: Range<Int>? = nil, with insert: String, selected: Range<Int>? = nil) {
-        let insert = clean(insert)
+    public mutating func mark(_ range: Range<Int>? = nil, with raw: String, selected: Range<Int>? = nil) {
+        guard let insert = normalizedInput(raw) else { return }
         guard marked != nil || !insert.isEmpty else { return }
         if origin == nil { origin = snapshot }
         let target = range.map(snapped) ?? marked ?? selection

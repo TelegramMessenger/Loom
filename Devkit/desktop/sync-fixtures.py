@@ -72,11 +72,14 @@ def recipes(source):
 
 
 def mapping(root):
-    themed = recipes((root / APPEARANCE).read_text())
-    assets = dict(re.findall(r'case (\w+) = "([^"]+)"', (root / HOOKS).read_text()))
-    source = (root / INSTALL).read_text()
+    themed = recipes((root / APPEARANCE).read_text(encoding="utf-8"))
+    assets = dict(re.findall(r'case (\w+) = "([^"]+)"', (root / HOOKS).read_text(encoding="utf-8")))
+    source = (root / INSTALL).read_text(encoding="utf-8")
     source = source[source.index("private let loomBaseDirectIcons"):source.index("private var bundledIconsTheme")]
     upright = source[source.index("loomBaseUprightIcons"):source.index("private let loomBaseAssets")]
+    icon_key = r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])'
+    inline_upright = re.findall(r'\bin\s*\[([^]]*)\]\s*\{\s*table\[name\]\s*=\s*\.uprightIcon\(key\)', source)
+    upright_keys = set(re.findall(icon_key, "\n".join([upright, *inline_upright])))
     icons = {}
 
     def add(name, recipe, turned):
@@ -93,12 +96,12 @@ def mapping(root):
             entry["flip"] = True
         icons[name] = entry
 
-    for name, key in re.findall(r'\("(icon\.[\w.]+)", (?:TelegramIconsTheme\.Key)?\.(\w+)(?=[,)])', source):
+    for name, key in re.findall(icon_key, source):
         if key in themed:
-            add(name, themed[key], f'("{name}", .{key})' in upright or "Key.callOutgoing" in name)
+            add(name, themed[key], (name, key) in upright_keys)
         elif key in assets:
             add(name, {"image": key}, False)
-    rows = (root / ROWS).read_text()
+    rows = (root / ROWS).read_text(encoding="utf-8")
     for name, key, turned in re.findall(r'\("(\w+)", \.(\w+), (true|false)\)', rows[rows.index("func namedImages(icons"):]):
         if key in themed:
             add("icon.chatList" + name, themed[key], turned == "true")
@@ -117,29 +120,46 @@ def mapping(root):
     return icons
 
 
+def peer_preview(text):
+    mock = json.loads(text)
+    for scenario in mock.get("scenarios", {}).values():
+        for row in scenario.get("state", {}).get("rows", []):
+            card = row.get("card")
+            if card and card.get("icon") == "" and card.get("fill") == "#ffffffff":
+                card["fill"] = "card"
+                if card.get("separator") == "#e0e0e0ff":
+                    card["separator"] = "separator"
+    return json.dumps(mock, ensure_ascii=False, indent=1) + "\n"
+
+
 def closure(root, screens):
-    found, queue = {}, [root / folder / f"{name}.loom" for name, folder in screens.items()]
+    found = {}
+    queue = [(root / folder, pathlib.PurePosixPath(f"{name}.loom")) for name, folder in screens.items()]
     while queue:
-        file = queue.pop()
-        if file.name in found:
+        folder, path = queue.pop()
+        name = path.as_posix()
+        if name in found:
             continue
-        text = file.read_text()
-        found[file.name] = text
-        queue += [file.parent / part for part in re.findall(r'^import .*?"\./([\w.-]+)"', text, re.M)]
+        text = (folder / path).read_text(encoding="utf-8")
+        found[name] = text
+        for value in re.findall(r'^import .*?"\./([\w.-]+(?:/[\w.-]+)*)"', text, re.M):
+            module = pathlib.PurePosixPath(value)
+            if module.name and ".." not in module.parts:
+                queue.append((folder, path.parent / module))
     for name, folder in screens.items():
         mock = root / folder / f"{name}.mock.json"
         if mock.exists():
-            found[mock.name] = mock.read_text()
+            found[mock.name] = mock.read_text(encoding="utf-8")
     return found
 
 
 def themes(root):
-    base = json.loads((root / THEME).read_text())
-    source = (root / CONTEXT).read_text()
+    base = json.loads((root / THEME).read_text(encoding="utf-8"))
+    source = (root / CONTEXT).read_text(encoding="utf-8")
     source = source[source.index("static func telegramColors"):]
     source = source[:source.index("\n    }\n")]
     for name, file in THEMES.items():
-        palette = json.loads((root / PALETTES / f"{file}.json").read_text())["colors"]
+        palette = json.loads((root / PALETTES / f"{file}.json").read_text(encoding="utf-8"))["colors"]
 
         def code(value):
             value = value[0] if isinstance(value, list) else value
@@ -227,11 +247,17 @@ def main():
         sys.exit("usage: sync-fixtures.py <telegram repository> [output folder [screen=folder ...]]")
     root = pathlib.Path(sys.argv[1]).resolve()
     output = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE
-    screens = closure(root, dict(item.split("=", 1) for item in sys.argv[3:]) or SCREENS)
+    custom = dict(item.split("=", 1) for item in sys.argv[3:])
+    screens = closure(root, custom or SCREENS)
+    peer = "peer.info.page.mock.json"
+    if not custom and peer in screens:
+        screens[peer] = peer_preview(screens[peer])
     fixtures = output / "fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     for name, text in screens.items():
-        (fixtures / name).write_text(text)
+        target = fixtures / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     assets = output / "assets"
     prelude = fresh(assets / "prelude")
     resources = root / RESOURCES
@@ -241,8 +267,8 @@ def main():
         target = prelude / file.relative_to(resources)
         target.parent.mkdir(exist_ok=True)
         shutil.copy(file, target)
-    text = "\n".join([*screens.values(), *(f.read_text() for f in prelude.rglob("*.loom")), *(f.read_text() for f in fixtures.glob("*.json"))])
-    (fresh(assets / "theme") / "themes.json").write_text(json.dumps(themes(root), indent=1))
+    text = "\n".join([*screens.values(), *(f.read_text(encoding="utf-8") for f in prelude.rglob("*.loom")), *(f.read_text(encoding="utf-8") for f in fixtures.glob("*.json"))])
+    (fresh(assets / "theme") / "themes.json").write_text(json.dumps(themes(root), indent=1), encoding="utf-8")
 
     icons = fresh(assets / "icons")
     index = mapping(root)
@@ -252,14 +278,14 @@ def main():
     for name in files - set(missing):
         shutil.copy(root / ICONS / name, icons / name)
     index = {name: entry for name, entry in sorted(index.items()) if entry["file"] not in missing}
-    (icons / "icons.json").write_text(json.dumps(index, indent=0, sort_keys=True))
+    (icons / "icons.json").write_text(json.dumps(index, indent=0, sort_keys=True), encoding="utf-8")
 
     raw = (root / STRINGS).read_bytes()
     lines = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8").splitlines()
     words = set(re.findall(r"[\w.]+", text))
     kept = [line.strip() for line in lines if (m := re.match(r'\s*"([^"]+)"\s*=\s*"', line)) and re.sub(r"_(countable|zero|one|two|few|many|other|\d)$", "", m[1]) in words]
     kept = [re.sub(r'"\s*=\s*"', '" = "', line, count=1) for line in kept if line.endswith(";")]
-    (assets / "Localizable.strings").write_text("\n".join(kept) + "\n")
+    (assets / "Localizable.strings").write_text("\n".join(kept) + "\n", encoding="utf-8")
 
     media = fresh(assets / "media")
     for file in set(MEDIA.values()):
@@ -267,8 +293,9 @@ def main():
     landscape(media / "landscape.png")
     bubble(media / "bubble.in.png", False)
     bubble(media / "bubble.out.png", True)
-    (media / "media.json").write_text(json.dumps({**MEDIA, "photo:sample": "landscape.png", "bubble.in": "bubble.in.png", "bubble.out": "bubble.out.png"}, indent=2))
+    (media / "media.json").write_text(json.dumps({**MEDIA, "photo:sample": "landscape.png", "bubble.in": "bubble.in.png", "bubble.out": "bubble.out.png"}, indent=2), encoding="utf-8")
     print(f"{len(screens)} screen files, {len(index)} icons, {len(kept)} strings; no drawing for: {', '.join(missing) or 'none'}")
 
 
-main()
+if __name__ == "__main__":
+    main()
