@@ -322,6 +322,7 @@ final class TextBox {
     var hostGlyphInk: CGRect?
     private static let inkLock = NSLock()
     private var cachedInk: CGRect?
+    private var lineInk: [(top: CGFloat, bottom: CGFloat)]?
     private var servingLimit = CGFloat.nan
     private var pickerRun: PickerEmojiRaster.Run?
 
@@ -473,7 +474,7 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false) {
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, below top: CGFloat = -.infinity) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
@@ -505,7 +506,9 @@ final class TextBox {
             if restore { ctx.restoreGState() }
             return
         }
-        for (line, o) in zip(lines, origins) {
+        let spans = top > -.infinity ? inkSpans() : []
+        for (i, (line, o)) in zip(lines, origins).enumerated() {
+            if i < spans.count, spans[i].bottom < top { continue }
             ctx.textPosition = o
             if recolored {
                 drawRuns(line, at: o, color: color, in: ctx)
@@ -526,6 +529,64 @@ final class TextBox {
         }
         if restore { ctx.restoreGState() }
         if !images.isEmpty { drawImages(in: ctx, spoiler: spoiler) }
+    }
+
+    private var drawsLineByLine: Bool {
+        key.host == nil && piece == nil && inkColors == nil && spoilers.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty
+            && !underlined && !backgrounds.contains { $0.badge }
+    }
+
+    private func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {
+        if let cached = Self.inkLock.withLock({ lineInk }) { return cached }
+        let spans = Array(known) + zip(lines, origins).dropFirst(known.count).map { inkSpan($0, at: $1) }
+        Self.inkLock.withLock { lineInk = spans }
+        return spans
+    }
+
+    private func inkSpan(_ line: CTLine, at origin: CGPoint) -> (top: CGFloat, bottom: CGFloat) {
+        var ink = (minX: CGFloat.infinity, minY: CGFloat.infinity, maxX: -CGFloat.infinity, maxY: -CGFloat.infinity)
+        guard LoomGlyphInk.shared.bounds(line, into: &ink) else {
+            let bounds = TextBox.inkBounds(lines: [line], origins: [origin])
+            return bounds.isNull ? (origin.y, origin.y) : (bounds.minY - CGFloat(TextBox.inkPad), bounds.maxY + CGFloat(TextBox.inkPad))
+        }
+        let typographic = CTLineGetBoundsWithOptions(line, [])
+        return (origin.y - max(ink.maxY, typographic.maxY) - CGFloat(TextBox.inkPad), origin.y - min(ink.minY, typographic.minY) + CGFloat(TextBox.inkPad))
+    }
+
+    private typealias Background = (range: NSRange, color: CGColor, ascent: CGFloat, descent: CGFloat, badge: Bool, block: Bool, pad: CGFloat, pill: Bool)
+
+    private func sameBackground(_ a: Background, _ b: Background) -> Bool {
+        a.range == b.range && a.color == b.color && a.ascent == b.ascent && a.descent == b.descent && a.block == b.block && a.pad == b.pad && a.pill == b.pill
+    }
+
+    func continues(_ old: TextBox) -> Bool {
+        lines.count > 2 && old.lines.count > 2 && lines[0] === old.lines[0]
+    }
+
+    func unchangedHeight(since old: TextBox) -> CGFloat? {
+        guard drawsLineByLine, old.drawsLineByLine, usesNativeFont == old.usesNativeFont, key.smooth == old.key.smooth,
+              key.font == old.key.font, lineHeight == old.lineHeight else { return nil }
+        var kept = 0
+        while kept < min(lines.count, old.lines.count), lines[kept] === old.lines[kept], origins[kept] == old.origins[kept] { kept += 1 }
+        guard kept > 1, kept < lines.count else { return nil }
+        let oldSpans = old.inkSpans(), spans = inkSpans(reusing: oldSpans[..<kept])
+        var same = 0
+        while same < min(backgrounds.count, old.backgrounds.count), sameBackground(backgrounds[same], old.backgrounds[same]) { same += 1 }
+        let changed = backgrounds[same...] + old.backgrounds[same...]
+        let earliest = changed.map(\.range.location).min() ?? .max
+        func end(_ line: Int) -> Int {
+            let range = CTLineGetStringRange(lines[line])
+            return range.location + range.length
+        }
+        while kept > 0, end(kept - 1) > earliest { kept -= 1 }
+        for background in backgrounds[..<same].reversed() {
+            guard kept > 0, NSMaxRange(background.range) >= end(kept - 1) else { break }
+            while kept > 0, end(kept - 1) > background.range.location { kept -= 1 }
+        }
+        guard kept > 1 else { return nil }
+        let top = origins[kept - 1].y - lineHeight
+        guard (spans[kept...] + oldSpans[kept...]).allSatisfy({ $0.top > top }), changed.allSatisfy({ $0.ascent + TextBox.blockPad * 2 < lineHeight * 2 }) else { return nil }
+        return top
     }
 
     private func drawHost(in ctx: CGContext, color: CGColor, backingScale: CGFloat, selection: (range: NSRange, color: CGColor)?, spoiler: SpoilerMode) {
