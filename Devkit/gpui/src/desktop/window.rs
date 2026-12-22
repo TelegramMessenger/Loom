@@ -30,6 +30,7 @@ struct Input {
 struct Pending {
     redraw: bool,
     quit: bool,
+    paste: bool,
     wake: Option<f64>,
     copy: Option<String>,
     url: Option<String>,
@@ -154,7 +155,18 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
+fn paste(cx: &mut App) {
+    if let Some(paste) = PASTE.get() {
+        paste();
+    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        field::paste(&text);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
+        paste(cx);
+    }
     field::attend(window, cx);
     let pending = PENDING.take();
     if let Some(text) = pending.copy {
@@ -230,11 +242,7 @@ impl Render for Screen {
                     return;
                 }
                 if command && key == "v" {
-                    if let Some(paste) = PASTE.get() {
-                        paste();
-                    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        field::paste(&text);
-                    }
+                    paste(cx);
                 } else if let Some(at) = NAMED.iter().position(|n| *n == key).filter(|at| command || *at < 13) {
                     input(|h| (h.key)(0, at as u32, mask(modifiers)));
                 } else {
@@ -277,6 +285,7 @@ impl Render for Screen {
 }
 
 fn listen(window: &mut Window) {
+    super::pinch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() {
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
@@ -556,6 +565,18 @@ pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(event))));
 }
 
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32) {
+    let position = gpui::point(px(x), px(y));
+    let steps = [(gpui::TouchPhase::Started, 0.), (gpui::TouchPhase::Moved, scale - 1.), (gpui::TouchPhase::Ended, 0.)];
+    QUEUE.with_borrow_mut(|q| {
+        for (phase, delta) in steps {
+            q.push(Step::Input(gpui::PlatformInput::Pinch(gpui::PinchEvent { position, delta, phase, ..Default::default() })));
+        }
+    });
+}
+
 #[cfg(all(feature = "capture", target_os = "macos"))]
 const HOST: gpui::OperatingSystem = gpui::OperatingSystem::Mac;
 #[cfg(all(feature = "capture", target_os = "windows"))]
@@ -649,6 +670,11 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_on_paste(paste: extern "C" fn()) {
     PASTE.set(Some(paste));
+}
+
+#[ffi_export]
+pub fn loom_host_paste() {
+    PENDING.with_borrow_mut(|p| p.paste = true);
 }
 
 #[ffi_export]

@@ -23,6 +23,18 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testUseOpacityMultipliesTheSymbolOpacity() throws {
+        for declared in ["opacity=\".5\"", "style=\"opacity: .5\""] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 10 10">
+              <defs><symbol id="s" \(declared)><rect width="10" height="10"/></symbol></defs>
+              <use href="#s" opacity=".5"/>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.map(\.opacity).reduce(1, *), 0.25, declared)
+        }
+    }
+
     func testClipPathOnUseMovesWithTheUse() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 100 20">
@@ -85,6 +97,19 @@ final class SVGTests: XCTestCase {
         """)
         XCTAssertEqual(c.nodes.map(\.fill), [.color(0x0000_ffff), .color(0xff00_00ff), .color(0x00ff_00ff)])
         XCTAssertEqual(c.nodes.prefix(2).map(\.stroke), [.color(0x0000_ffff), .color(0xff00_00ff)])
+    }
+
+    func testBoundingBoxClipPercentagesAreFractionsOfTheBox() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><clipPath id="half" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath></defs>
+          <rect width="48" height="48" clip-path="url(#half)"/>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        let start = Int(try XCTUnwrap(c.clipNodes.first).pointStart)
+        XCTAssertEqual(Array(c.points[start..<start + 8]), [0, 0, 0.5, 0, 0.5, 1, 0, 1])
+        XCTAssertEqual(c.points.last, 48)
     }
 
     func testInlineSvgCompilesIntoTheDocument() throws {
@@ -426,6 +451,12 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try vector("<svg><rect width=\"4/></svg>"))
         XCTAssertThrowsError(try vector("<svg><g><rect width=\"1\" height=\"1\"/></svg>"))
         XCTAssertThrowsError(try vector("   "))
+    }
+
+    func testTransformFunctionsSplitByCRLF() {
+        let expected = SVGBuilder.transform("translate(10 0) scale(2)")
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\nscale(2)"), expected)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
     }
 
     func testColorLengthAspectTransformAndShapeEdgeCases() throws {
