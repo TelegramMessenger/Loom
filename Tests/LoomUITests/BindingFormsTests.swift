@@ -42,6 +42,28 @@ final class BindingFormsTests: XCTestCase {
         XCTAssertNil(compileError("state on = false\ncomponent Row(bound) { Toggle(isOn: bound) }\nRow(bound: $on)"))
     }
 
+    func testADollarBindingOfAParameterWritesTheSlotItWasGiven() throws {
+        let screen = """
+        state draft = false
+        state flag = false
+        component Row(flag) { Toggle(isOn: $flag).id("row") }
+        component Outer(flag) { Row(flag: $flag) }
+        Outer(flag: $draft)
+        """
+        let tests = """
+        test "bound" {
+            tap("row")
+            expect(state("draft") == true && state("flag") == false)
+        }
+        """
+        let report = try run(screen, tests: tests)
+        XCTAssertEqual(report.failed, 0, "\(report.tests.compactMap(\.error))")
+        XCTAssertEqual(report.passed, 1)
+        XCTAssertNil(compileError("state value = false\ncomponent Row(bound) { Toggle(isOn: $bound) }\nRow(bound: $value)"))
+        let loop = compileError("state flag = false\nVStack {\n    for flag in [true] { Toggle(isOn: $flag) }\n}")
+        XCTAssertEqual(loop?.message.hasPrefix("unknown state flag: isOn: takes $slot"), true, loop?.message ?? "")
+    }
+
     func testPlainValueToggleRunsOnChangeWithTheNewValueAtEveryTrust() throws {
         let screen = """
         state packs = [["id": 1, "archived": false], ["id": 2, "archived": true]]
