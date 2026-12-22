@@ -56,6 +56,40 @@ final class TextKitEditorHostHookTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 2, length: 0))
     }
 
+    func testASelectionFilterSnapsDraggedSelections() throws {
+        let (editor, view, window) = makeEditor()
+        view.insertText("ab[token]cd", replacementRange: notFound)
+        let token = NSRange(location: 2, length: 7)
+        editor.selectionFilter = { proposed, current in
+            if NSIntersectionRange(proposed, token).length > 0 { return NSUnionRange(proposed, token) }
+            guard proposed.length == 0, proposed.location > token.location, proposed.location < NSMaxRange(token) else { return proposed }
+            return NSRange(location: proposed.location > current.location ? NSMaxRange(token) : token.location, length: 0)
+        }
+        func event(_ type: NSEvent.EventType, _ index: Int) throws -> NSEvent {
+            let caret = editor.caretRect(at: index)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(NSPoint(x: caret.minX + 0.5, y: caret.midY), to: nil), modifierFlags: [], timestamp: 0,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, 5))
+        for _ in 0..<2 {
+            view.mouseDragged(with: try event(.leftMouseDragged, 5))
+            XCTAssertEqual(editor.selection, NSRange(location: 2, length: 0))
+        }
+        view.mouseUp(with: try event(.leftMouseUp, 5))
+
+        view.mouseDown(with: try event(.leftMouseDown, 0))
+        view.mouseDragged(with: try event(.leftMouseDragged, 5))
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 9))
+        view.mouseDragged(with: try event(.leftMouseDragged, 1))
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 1))
+        view.mouseUp(with: try event(.leftMouseUp, 1))
+
+        view.mouseDown(with: try event(.leftMouseDown, 11))
+        view.mouseDragged(with: try event(.leftMouseDragged, 5))
+        XCTAssertEqual(editor.selection, NSRange(location: 2, length: 9))
+        view.mouseUp(with: try event(.leftMouseUp, 5))
+    }
+
     func testInsertionHandlerWrapsTypingAndInputChangesCanBeRefused() {
         let (editor, view, _) = makeEditor()
         var wrapped: [String] = []

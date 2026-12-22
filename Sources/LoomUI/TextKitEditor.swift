@@ -537,6 +537,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
                 anchor = start
                 head = end
             }
+            applySelectionFilter(from: origin)
             goalX = nil
             closeUndoGroup()
             selectionDidChange()
