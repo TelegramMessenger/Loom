@@ -83,4 +83,23 @@ final class CodegenSafetyTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("async"), "\(error)")
         }
     }
+
+    func testModuleTypeRemappingIncludesModifierViews() throws {
+        let modules: LoomModuleResolver = { path, _ in
+            LoomModuleSource(id: path, text: """
+            type Box { x: int }
+            component MaskedBox() {
+                Rectangle().frame(width: 20, height: 20).mask {
+                    let b: Box = ["x": 1]
+                    Rectangle().frame(width: b.x, height: 10)
+                }
+            }
+            """)
+        }
+        let source = """
+        import m from "./box.loom"
+        m.MaskedBox()
+        """
+        XCTAssertNoThrow(try LoomCompiler.compile(source, modules: modules))
+    }
 }

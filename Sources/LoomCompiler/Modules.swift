@@ -157,7 +157,12 @@ struct ModuleGraph {
             case let .inlineFor(item, index, items, body, loc):
                 return .inlineFor(item: item, index: index, items: items, body: body.map { remap($0, table: table) }, loc: loc)
             case let .call(name, args, children, trailing, modifiers, loc):
-                return .call(name: name, args: args, children: children?.map { remap($0, table: table) }, trailingAction: trailing, modifiers: modifiers, loc: loc)
+                let remappedModifiers = modifiers.map { modifier in
+                    var copy = modifier
+                    copy.views = modifier.views?.map { remap($0, table: table) }
+                    return copy
+                }
+                return .call(name: name, args: args, children: children?.map { remap($0, table: table) }, trailingAction: trailing, modifiers: remappedModifiers, loc: loc)
             case let .slot(name, args, fallback, loc):
                 return .slot(name, args, fallback?.map { remap($0, table: table) }, loc)
             case .content:
