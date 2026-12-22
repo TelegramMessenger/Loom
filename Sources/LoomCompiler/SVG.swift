@@ -454,7 +454,7 @@ struct SVGBuilder {
                 s.dash = []
             } else {
                 var parsed: [Float] = []
-                var valid = true
+                var valid = !SVGBuilder.hasEmptyCommaComponent(v)
                 var hasNonZero = false
                 for token in v.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
                     guard let len = length(String(token), axis: 2), len >= 0 else {
@@ -464,15 +464,18 @@ struct SVGBuilder {
                     if len != 0 { hasNonZero = true }
                     parsed.append(Float(len))
                 }
-                if !valid || !hasNonZero {
-                    s.dash = []
-                } else {
-                    if parsed.count % 2 == 1 { parsed += parsed }
-                    if parsed.count > limits.maxDash {
-                        warn("stroke-dasharray longer than \(limits.maxDash) is cut")
-                        parsed = Array(parsed.prefix(limits.maxDash - limits.maxDash % 2))
+                if parsed.isEmpty { valid = false }
+                if valid {
+                    if !hasNonZero {
+                        s.dash = []
+                    } else {
+                        if parsed.count % 2 == 1 { parsed += parsed }
+                        if parsed.count > limits.maxDash {
+                            warn("stroke-dasharray longer than \(limits.maxDash) is cut")
+                            parsed = Array(parsed.prefix(limits.maxDash - limits.maxDash % 2))
+                        }
+                        s.dash = parsed
                     }
-                    s.dash = parsed
                 }
             }
         }
@@ -540,6 +543,21 @@ struct SVGBuilder {
         }
         guard let n = Double(v), n.isFinite else { return nil }
         return n
+    }
+
+    static func hasEmptyCommaComponent(_ raw: String) -> Bool {
+        var sawComma = false
+        var hasValue = false
+        for character in raw {
+            if character == "," {
+                guard hasValue else { return true }
+                hasValue = false
+                sawComma = true
+            } else if !(character == " " || character == "\t" || character == "\n" || character == "\r" || character == "\u{000C}") {
+                hasValue = true
+            }
+        }
+        return sawComma && !hasValue
     }
 
     static func fraction(_ raw: String) -> Float? {
