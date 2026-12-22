@@ -396,7 +396,7 @@ struct SVGStyleSheet {
         return range.upperBound
     }
 
-    private static func withoutComments(_ css: [UInt8]) -> [UInt8] {
+    static func withoutComments(_ css: [UInt8]) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(css.count)
         var i = 0

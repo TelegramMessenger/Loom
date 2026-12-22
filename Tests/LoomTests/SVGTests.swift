@@ -516,6 +516,18 @@ final class SVGTests: XCTestCase {
         XCTAssertFalse(aspect.1)
     }
 
+    func testInlineStylesAcceptCSSComments() throws {
+        let (content, warnings) = try vector("""
+        <svg width="10" height="10">
+          <rect width="10" height="10" style="fill: /* before */ rgb(255/**/0 0); fill-opacity: 50% /* after */"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.count, 1)
+        XCTAssertEqual(content.nodes[0].fill, .color(0xff00_00ff))
+        XCTAssertEqual(content.nodes[0].fillOpacity, 0.5, accuracy: 0.0001)
+    }
+
     func testNestedViewportAppliesDeferredAspectRatioAcrossXMLWhitespace() throws {
         let (content, _) = try vector("""
         <svg width="100" height="50">
