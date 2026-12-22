@@ -710,7 +710,9 @@ struct SVGBuilder {
                 guard items.count == 3 else { return nil }
                 parts = items
             }
+            let legacyColor = body.contains(",")
             func channel(_ s: String, _ scale: Double) -> Double? {
+                if !legacyColor && s == "none" { return 0 }
                 if s.hasSuffix("%") {
                     guard let value = Double(s.dropLast()), value.isFinite else { return nil }
                     return value / 100 * scale
@@ -725,14 +727,15 @@ struct SVGBuilder {
             } else {
                 alpha = 1
             }
-            let legacyColor = body.contains(",")
             func hslComponent(_ s: String) -> Double? {
+                if !legacyColor && s == "none" { return 0 }
                 if legacyColor, !s.hasSuffix("%") { return nil }
                 let digits = s.hasSuffix("%") ? String(s.dropLast()) : s
                 guard let value = Double(digits), value.isFinite else { return nil }
                 return value / 100
             }
             func hue(_ s: String) -> Double? {
+                if !legacyColor && s == "none" { return 0 }
                 for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
                     guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
                     return value.truncatingRemainder(dividingBy: period) * (360 / period)
