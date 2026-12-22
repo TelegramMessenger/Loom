@@ -3,7 +3,7 @@ import XCTest
 
 final class AffineBoundsTests: XCTestCase {
     private func cornerBounds(_ transform: Affine, _ rect: CGRect) -> CGRect {
-        let corners = [rect.origin, CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)].map { transform.apply($0) }
+        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)].map { transform.apply($0) }
         let x = corners.map(\.x), y = corners.map(\.y)
         let left = x.min()!, top = y.min()!
         return CGRect(x: left, y: top, width: x.max()! - left, height: y.max()! - top)
@@ -20,6 +20,16 @@ final class AffineBoundsTests: XCTestCase {
         for transform in transforms {
             for rect in rects {
                 XCTAssertEqual(transform.bounds(rect), cornerBounds(transform, rect))
+            }
+        }
+    }
+
+    func testSignedDimensionsCoverTheSameCornersUnderShear() {
+        let transform = Affine(a: 1, b: 0, c: 1, d: 1)
+        let expected = CGRect(x: 15, y: 11, width: 15, height: 9)
+        for (x, width) in [(4, 6), (10, -6)] {
+            for (y, height) in [(11, 9), (20, -9)] {
+                XCTAssertEqual(transform.bounds(CGRect(x: x, y: y, width: width, height: height)), expected)
             }
         }
     }
