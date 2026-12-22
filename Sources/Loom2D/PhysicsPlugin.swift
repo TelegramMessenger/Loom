@@ -421,6 +421,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         movesHostedViews = view.pluginHasHostedViews(in: c)
         if c.frame.size != containerSize {
             containerSize = c.frame.size
+            resizeCamera()
             wakeDeformables()
             rebuildBounds()
         }

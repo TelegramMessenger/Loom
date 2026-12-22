@@ -36,6 +36,16 @@ public struct LoomCameraRig: Equatable {
         started = true
     }
 
+    public mutating func aim(at target: SIMD3<Float>) {
+        anchor = target
+    }
+
+    public mutating func fit(viewHalf: SIMD3<Float>) {
+        self.viewHalf = viewHalf
+        position = clamp(position)
+        previous = clamp(previous)
+    }
+
     public mutating func seed(_ value: UInt64) {
         var x = value &* 0x9E37_79B9_7F4A_7C15 | 1
         func next() -> Float {

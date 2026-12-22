@@ -88,6 +88,7 @@ final class LoomGame2D {
     var rig = LoomCameraRig()
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
     var cameraZoomShown: CGFloat = 1
+    var cameraSizeShown = CGSize.zero
     var controllers: [Controller] = []
     private var controllerIndices: [Int32: Int] = [:]
     var sprites: [Sprite] = []
@@ -213,9 +214,28 @@ extension LoomPhysicsPlugin {
         rig.seed(config.seed)
         if g.camera?.target != cam.target || g.camera?.fixed != cam.fixed { g.cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan) }
         let restart = g.camera == nil || g.camera?.target != cam.target
+        let moved = g.camera?.fixed != cam.fixed
         g.camera = cam
         g.rig = rig
-        if restart, let p = cameraTargetPoint() { g.rig.reset(to: SIMD3(Float(p.x), Float(p.y), 0)) }
+        placeCamera(snap: restart || moved && config.paused, aim: moved)
+    }
+
+    func placeCamera(snap: Bool, aim: Bool) {
+        guard let cam = game.camera else { return }
+        game.rig.fit(viewHalf: cameraViewHalf(cam))
+        guard snap || aim, let p = cameraTargetPoint() else { return }
+        let target = SIMD3(Float(p.x), Float(p.y), 0)
+        if snap { game.rig.reset(to: target) } else { game.rig.aim(at: target) }
+    }
+
+    func resizeCamera() {
+        guard let cam = game.camera else { return }
+        let centred = cam.target.isEmpty
+        placeCamera(snap: game.rig.viewHalf == .zero || centred && config.paused, aim: centred)
+    }
+
+    func cameraViewHalf(_ cam: LoomGame2D.Camera) -> SIMD3<Float> {
+        SIMD3(Float(containerSize.width) / (2 * cam.zoom), Float(containerSize.height) / (2 * cam.zoom), 0)
     }
 
     var boundsSize: CGSize { game.worldSize ?? containerSize }
@@ -239,8 +259,7 @@ extension LoomPhysicsPlugin {
 
     func stepCamera(_ h: Float) {
         guard let cam = game.camera else { return }
-        let z = max(0.1, cam.zoom)
-        game.rig.viewHalf = SIMD3(Float(containerSize.width) / (2 * z), Float(containerSize.height) / (2 * z), 0)
+        game.rig.viewHalf = cameraViewHalf(cam)
         guard let p = cameraTargetPoint() else { return }
         var v = SIMD3<Float>(0, 0, 0)
         if !cam.target.isEmpty, let i = body(named: cam.target) {
@@ -259,15 +278,16 @@ extension LoomPhysicsPlugin {
     func applyCamera(_ alpha: Float) {
         guard let cam = game.camera, let c = container, let layer = c.renderObject as? CALayer else { return }
         if !game.rig.started, let p = cameraTargetPoint() {
-            game.rig.viewHalf = SIMD3(Float(containerSize.width) / (2 * cam.zoom), Float(containerSize.height) / (2 * cam.zoom), 0)
+            game.rig.viewHalf = cameraViewHalf(cam)
             game.rig.reset(to: SIMD3(Float(p.x), Float(p.y), 0))
         }
         guard let center = cameraCenter(alpha) else { return }
         let z = CGFloat(cam.zoom)
         let scale = view?.window?.backingScaleFactor ?? 2
         let snapped = CGPoint(x: (center.x * z * scale).rounded() / (z * scale), y: (center.y * z * scale).rounded() / (z * scale))
-        guard snapped != game.cameraShown || z != game.cameraZoomShown else { return }
+        guard snapped != game.cameraShown || z != game.cameraZoomShown || containerSize != game.cameraSizeShown else { return }
         game.cameraShown = snapped
+        game.cameraSizeShown = containerSize
         game.cameraZoomShown = z
         let w = containerSize.width, h = containerSize.height
         var t = CATransform3DMakeScale(z, z, 1)

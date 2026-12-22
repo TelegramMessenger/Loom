@@ -485,6 +485,52 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(Double(p.game.cameraShown.x), 900, accuracy: 0.6)
     }
 
+    func testCameraFollowsAResizeWithoutMoving() throws {
+        for paused in [true, false] {
+            let (view, p) = try view("""
+            state w = 200
+            HStack {
+                Physics(paused: \(paused), bounds: false, camera: .fixed(at: [600, 50])) {
+                    Rectangle().frame(width: 10, height: 10).offset(x: 595, y: 45).body(.static)
+                }.frame(width: w, height: 100)
+            }
+            """, size: CGSize(width: 400, height: 100))
+            for width in [200.0, 400, 120] {
+                view.runtime.set("w", .double(width))
+                view.updateNow()
+                run(p, frames: 2, hz: 60)
+                let container = try XCTUnwrap(p.container)
+                XCTAssertEqual(container.frame.width, width)
+                let layer = try XCTUnwrap(container.renderObject as? CALayer)
+                XCTAssertEqual(layer.sublayerTransform.m41, width / 2 - 600, accuracy: 0.6, "\(paused) \(width)")
+                let mapped = try CGPoint(x: width / 2, y: 50).applying(XCTUnwrap(p.contentTransform(for: container)))
+                XCTAssertEqual(mapped.x, 600, accuracy: 0.6, "\(paused) \(width)")
+            }
+        }
+    }
+
+    func testIdleCameraMovesToANewPointAndStaysInsideItsBounds() throws {
+        for paused in [true, false] {
+            let (view, p) = try view("""
+            state x = 0
+            Physics(paused: \(paused), bounds: false, world: [1000, 1000], camera: .fixed(at: [x, 500])) {
+                Rectangle().frame(width: 10, height: 10).offset(x: 595, y: 45).body(.static)
+            }.frame(width: 200, height: 200)
+            """, size: CGSize(width: 200, height: 200))
+            run(p, frames: 2, hz: 60)
+            XCTAssertEqual(p.game.cameraShown, CGPoint(x: 100, y: 500), "\(paused)")
+            for (x, shown) in [(600.0, 600.0), (2000, 900), (-50, 100)] {
+                view.runtime.set("x", .double(x))
+                view.updateNow()
+                if !paused {
+                    XCTAssertNotNil(p.stopFrames)
+                    run(p, frames: 180, hz: 60)
+                }
+                XCTAssertEqual(p.game.cameraShown.x, shown, accuracy: 0.6, "\(paused) \(x)")
+            }
+        }
+    }
+
     func testTurningOffTheCameraRestoresTheUntransformedView() throws {
         let (view, physics) = try view("""
         import p2d
