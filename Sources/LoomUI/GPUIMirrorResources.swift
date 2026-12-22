@@ -31,6 +31,13 @@ final class GPUIMirrorResources {
         }
     }
 
+    private struct Latest {
+        let layer: CALayer
+        var shown: Entry?
+        var pending: Entry?
+        var frame: UInt64 = 0
+    }
+
     private final class Conversion {
         let entry: Entry
         let resource: GPUIResource
@@ -60,6 +67,7 @@ final class GPUIMirrorResources {
     private var epoch = 0
     private var images: [Key: Entry] = [:]
     private var paths: [Key: Entry] = [:]
+    private var latest: [ObjectIdentifier: Latest] = [:]
     private var conversions: [Conversion] = []
     private var ready: [(Entry, GPUIImageUpload)] = []
     private var levels: [ObjectIdentifier: (CGImage, Float)] = [:]
@@ -78,6 +86,7 @@ final class GPUIMirrorResources {
         epoch += 1
         images.removeAll()
         paths.removeAll()
+        latest.removeAll()
         levels.removeAll()
         conversions.removeAll()
         ready.removeAll()
@@ -88,16 +97,28 @@ final class GPUIMirrorResources {
 
     func contents(_ contents: Any, of layer: CALayer) -> Shown? {
         let object = contents as AnyObject
-        if CFGetTypeID(object) == CGImage.typeID { return image(object as! CGImage) }
+        if CFGetTypeID(object) == CGImage.typeID { return image(object as! CGImage, of: layer) }
         return raster(object, of: layer)
     }
 
-    func image(_ image: CGImage) -> Shown? {
+    private func image(_ image: CGImage, of layer: CALayer) -> Shown? {
+        var last = latest[ObjectIdentifier(layer)] ?? Latest(layer: layer)
+        if let pending = last.pending, !pending.converting { (last.shown, last.pending) = (pending, nil) }
         let key = Key.object(ObjectIdentifier(image))
-        if let entry = images[key] {
+        let waits = last.pending != nil && image.width * image.height > asynchronousPixels
+        let entry = images[key] ?? (waits ? nil : added(image, as: key))
+        if let entry {
             entry.lastFrame = frame
-            return shown(entry)
+            if entry.converting { last.pending = entry } else { (last.shown, last.pending) = (entry, nil) }
         }
+        last.shown?.lastFrame = frame
+        last.pending?.lastFrame = frame
+        last.frame = frame
+        latest[ObjectIdentifier(layer)] = last
+        return last.shown.flatMap(shown)
+    }
+
+    private func added(_ image: CGImage, as key: Key) -> Entry? {
         guard image.width > 0, image.height > 0 else { return nil }
         let opaque: Bool
         switch image.alphaInfo {
@@ -105,10 +126,9 @@ final class GPUIMirrorResources {
         default: opaque = false
         }
         let entry = Entry(owner: image, resource: Self.makeHandle(), size: CGSize(width: image.width, height: image.height), opaque: opaque)
-        entry.lastFrame = frame
         images[key] = entry
         convertLater(entry, image)
-        return shown(entry)
+        return entry
     }
 
     func made(_ key: AnyHashable, owner: AnyObject? = nil, width: Int, height: Int, bgra: () -> Data?) -> Shown? {
@@ -295,6 +315,7 @@ final class GPUIMirrorResources {
 
     func release(in sink: GPUIDisplaySink) {
         var waiting = false
+        for (key, last) in latest where last.frame != frame { latest[key] = nil }
         for (key, entry) in images where entry.lastFrame != frame {
             if frame - entry.lastFrame < Self.retainedFrames {
                 waiting = true

@@ -396,6 +396,32 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertFalse(record().animates)
     }
 
+    func testALayerKeepsItsImageWhileALargeReplacementConverts() throws {
+        mirror.resources.asynchronousPixels = 100
+        let layer = box(0, 0, 40, 40)
+        layer.contents = try image(10, 10)
+        record()
+        let first = try XCTUnwrap(sink.images.first?.resource)
+        layer.contents = try image(20, 20)
+        record()
+        XCTAssertEqual(sink.images.map(\.resource), [first])
+        layer.contents = try image(30, 30)
+        record()
+        record()
+        XCTAssertEqual(sink.images.map(\.resource), [first])
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while sink.uploads.isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            record()
+        }
+        XCTAssertEqual(sink.uploads.map(\.width), [20])
+        XCTAssertEqual(sink.images.map(\.resource), sink.uploads.map(\.resource))
+        layer.contents = try image(5, 5)
+        record()
+        XCTAssertEqual(sink.uploads.map(\.width), [5])
+        XCTAssertEqual(sink.images.map(\.resource), sink.uploads.map(\.resource))
+    }
+
     func testDrawnLayersAreRasterizedAndRefreshed() throws {
         final class Drawn: CALayer {
             var fill = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
