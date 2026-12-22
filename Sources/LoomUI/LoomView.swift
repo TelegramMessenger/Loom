@@ -3289,8 +3289,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let event = ownKeyEvent(NSApp.currentEvent)
         if routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
            let name = LoomView.fieldKeyName(selector, event: event),
-           handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])],
-                        directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true) {
+           refreshingEditor(id, e, control, textView, {
+               handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])],
+                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
+           }) {
             return true
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
@@ -3299,18 +3301,28 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return true
         }
         if let a = e.style.onTap {
-            let source = runtime
-            let slot = e.style.binding.map(Int.init)
-            let previous = slot.map { source.slots[$0].text }
-            runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
-                            directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
-            if let slot, runtime === source, fields[id] === control,
-               control.currentEditor() === textView, !textView.hasMarkedText() {
-                let updated = source.slots[slot].text
-                if updated != previous && updated != textView.string { control.stringValue = updated }
+            refreshingEditor(id, e, control, textView) {
+                runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
+                                directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
             }
         }
         return true
+    }
+
+    private func refreshingEditor<T>(_ id: ObjectIdentifier, _ e: Element, _ control: NSControl, _ textView: NSTextView, _ edit: () -> T) -> T {
+        let source = runtime
+        let slot = e.style.binding.map(Int.init)
+        let previous = slot.map { source.slots[$0].text }
+        let result = edit()
+        if let slot, runtime === source, fields[id] === control,
+           control.currentEditor() === textView, !textView.hasMarkedText() {
+            let updated = source.slots[slot].text
+            if updated != previous && updated != textView.string {
+                control.stringValue = updated
+                textView.setSelectedRange(NSRange(location: (updated as NSString).length, length: 0))
+            }
+        }
+        return result
     }
 
     func isInteractive(_ e: Element) -> Bool {

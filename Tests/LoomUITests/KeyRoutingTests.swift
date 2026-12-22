@@ -229,6 +229,25 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         XCTAssertEqual(marks, [false, false, false, false, false, false], "commands without a real key event are not direct input")
     }
 
+    func testFieldKeyEditsShowInTheFocusedField() throws {
+        let (window, view) = try make("""
+        state line = "li"
+        VStack { TextField("Command", text: $line).frame(width: 200, height: 22).id("prompt") }
+        on fieldKey(name, id) { if name == "up" { line = "history" } else { line = line + " status" } }
+        """)
+        view.routesShortcutKeys = true
+        let input = try field(view, "prompt")
+        XCTAssertTrue(window.makeFirstResponder(input))
+        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
+        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(editor.string, "history")
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(editor.string, "history status")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 14, length: 0))
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        XCTAssertEqual(slot(view, "line"), .string("history status!"))
+    }
+
     func testShortcutNamesComeFromTheKeyEvent() throws {
         func event(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 40) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
