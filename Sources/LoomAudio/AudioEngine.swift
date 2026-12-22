@@ -649,8 +649,15 @@ public final class LoomAudioSession {
         for v in voices where v.active && v.key == key {
             if let volume { v.volume = clamp(volume, 0, 1) }
             if let pitch {
+                let old = v.pitch
                 v.pitch = clamp(pitch, 0.25, 4)
-                if v.spatial { v.player.rate = v.pitch }
+                if v.spatial {
+                    v.player.rate = v.pitch
+                    let now = timelineNow
+                    if !v.loop, !v.fading, v.ends > now {
+                        v.ends = now + max(0, v.ends - 0.05 - now) * Double(old) / Double(v.pitch) + 0.05
+                    }
+                }
             }
             place(v)
         }

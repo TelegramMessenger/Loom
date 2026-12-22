@@ -220,6 +220,15 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(session.hasActivity)
     }
 
+    func testPitchChangeMovesTheEndOfAOneShot() {
+        session.play(tone(0.4), key: "shot", pitched: true)
+        session.set(key: "shot", volume: nil, pitch: 0.5)
+        XCTAssertEqual(session.voices[0].ends - engine.now, 0.85, accuracy: 0.001)
+        _ = render(0.6)
+        session.reapIdle()
+        XCTAssertEqual(session.activeVoices, 1)
+    }
+
     func testPolyphonyLimitStealsOldestCopy() {
         let clip = tone(1)
         for _ in 0..<10 { session.play(clip, limit: 3) }
