@@ -862,7 +862,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
-        let result = pipeline.recolor(appliedTheme)
+        let result = pipeline.recolor(appliedTheme, root: runtime.root)
         let press = renderer.pressTarget
         if let hovered {
             applyStateBackground(hovered, pressed: press === hovered, animated: false)

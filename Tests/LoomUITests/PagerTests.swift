@@ -685,6 +685,31 @@ final class PagerTests: XCTestCase {
         }
     }
 
+    func testAHiddenPageShowsTheColorsOfAThemeSetWhileHidden() throws {
+        let source = """
+        state page = 0
+        Pager(selection: $page) {
+            Text("first").id("p0")
+            VStack { Text(spans: [["text": "Name: ", "color": "text"], ["text": "message"]]) }.id("p1")
+        }
+        """
+        func pixels(_ prepare: (LoomView) -> Void) throws -> Data {
+            let view = try make(source: source)
+            prepare(view)
+            view.updateNow()
+            CATransaction.flush()
+            let context = try XCTUnwrap(CGContext(data: nil, width: 800, height: 660, bitsPerComponent: 8, bytesPerRow: 3200, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue))
+            context.scaleBy(x: 2, y: 2)
+            view.layer?.render(in: context)
+            return Data(bytes: try XCTUnwrap(context.data), count: 3200 * 660)
+        }
+        let dark = try pixels { $0.theme = .dark; $0.updateNow(); $0.runtime.set("page", .int(1)) }
+        let expected = try pixels { $0.runtime.set("page", .int(1)); $0.updateNow(); $0.theme = .dark }
+        let light = try pixels { $0.runtime.set("page", .int(1)) }
+        XCTAssertNotEqual(expected, light)
+        XCTAssertEqual(dark, expected)
+    }
+
     func testScrollingAHiddenPageUsesItsChangedLayout() throws {
         let view = try listsView()
         let p1 = try element(view, "p1")
