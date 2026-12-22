@@ -124,6 +124,12 @@ public class ImeInstrumentation extends Instrumentation {
         waitPresented(activity);
         assertEquals("", activity.getCurrentText(), "cleared search");
 
+        sendKeyDownUpSync(KeyEvent.KEYCODE_A);
+        waitCondition(() -> "a".equals(activity.getCurrentText()), 2000, "hardware key types text");
+        assertTrue(onUi(activity, () -> searchIc.setSelection(0, 100)), "select typed key");
+        assertTrue(onUi(activity, () -> searchIc.commitText("", 1)), "clear typed key");
+        waitPresented(activity);
+
         long commitsBeforeLatin = activity.getCommitCount();
         for (String step : new String[]{"t", "te", "teh"}) {
             assertTrue(onUi(activity, () -> searchIc.setComposingText(step, 1)), "latin compose " + step);
