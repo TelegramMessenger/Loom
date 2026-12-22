@@ -9,6 +9,7 @@ import PlatformServices
 
 public final class WindowsPlatform: PlatformServicing {
     private let base: PlatformServicing
+    public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
     public let workspace: PlatformWorkspace
@@ -18,7 +19,6 @@ public final class WindowsPlatform: PlatformServicing {
     public var cursor: PlatformCursor { base.cursor }
     public var haptics: PlatformHaptics { base.haptics }
     public var sounds: PlatformSounds { base.sounds }
-    public var notifications: PlatformNotifications { base.notifications }
     public var sharing: PlatformSharing { base.sharing }
     public var application: PlatformApplication { base.application }
     public var input: PlatformInput { base.input }
@@ -33,8 +33,9 @@ public final class WindowsPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(_ owner: ClipboardOwner) {
+    init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil) {
         base = Platform.current
+        self.notifications = notifications ?? base.notifications
         pasteboard = WindowsPasteboard(Clipboard(owner))
         workspace = WindowsWorkspace(base: base.workspace)
         #if os(Windows)
@@ -66,9 +67,10 @@ public final class WindowsPlatform: PlatformServicing {
     }
 
     #if os(Windows)
-    public static func install() {
+    public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop") {
         ProcessIsolatedBackend.install()
-        let platform = WindowsPlatform(NativeOwner())
+        let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
+        let platform = WindowsPlatform(NativeOwner(), notifications: notifications)
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

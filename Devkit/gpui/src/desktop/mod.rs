@@ -23,6 +23,8 @@ mod stage;
 mod surface;
 mod text;
 #[cfg(target_os = "windows")]
+mod toasts;
+#[cfg(target_os = "windows")]
 mod trace;
 #[cfg(target_os = "windows")]
 mod transport;
