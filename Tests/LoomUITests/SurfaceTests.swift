@@ -551,4 +551,23 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(paths[6].isEmpty)
         _ = window
     }
+
+    func testTextRevealShowsRightToLeftTextFromTheRight() throws {
+        let (view, window) = try render("""
+        Text("שלום עולם").frame(width: 180).id("copy")
+            .keyframes(reveal: [0, 9], duration: 1)
+        """)
+        let text = try XCTUnwrap(try layer(view, "copy") as? TextLayer)
+        let box = try XCTUnwrap(text.box)
+        let origin = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
+        let path = box.revealPaths([1], origin: origin, bounds: text.bounds)[0]
+        func letter(_ index: Int) -> CGPoint {
+            let middle = (CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + CTLineGetOffsetForStringIndex(box.lines[0], index + 1, nil)) / 2
+            return CGPoint(x: origin.x + box.origins[0].x + middle, y: text.bounds.midY)
+        }
+        XCTAssertTrue(path.contains(letter(0)))
+        XCTAssertFalse(path.contains(letter(1)))
+        XCTAssertFalse(path.contains(letter(8)))
+        _ = window
+    }
 }
