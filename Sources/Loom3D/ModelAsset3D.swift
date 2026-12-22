@@ -785,7 +785,7 @@ public final class AnimationPlayer3D {
         let clampedBlend = blend.isFinite ? max(0, min(10, blend)) : 0
         if clampedBlend > 1e-4 && clipIndex >= 0 {
             if isBlending {
-                evaluateLocalPose()
+                evaluateBasePose()
                 snapT = localT
                 snapR = localR
                 snapS = localS
@@ -976,7 +976,7 @@ public final class AnimationPlayer3D {
         evaluatePose()
     }
 
-    private func evaluateLocalPose() {
+    private func evaluateBasePose() {
         guard let skel = asset.skeleton else { return }
         let count = skel.joints.count
         let targetClip: AnimationClip3D? = clipIndex >= 0 ? asset.clips[clipIndex] : nil
@@ -1021,6 +1021,13 @@ public final class AnimationPlayer3D {
                 localS[j] = s1
             }
         }
+    }
+
+    private func evaluateLocalPose() {
+        guard let skel = asset.skeleton else { return }
+        evaluateBasePose()
+        let count = skel.joints.count
+        let targetClip: AnimationClip3D? = clipIndex >= 0 ? asset.clips[clipIndex] : nil
         let phase: Float
         if let targetClip, targetClip.duration > 1e-6 {
             phase = max(0, min(1, time / targetClip.duration))

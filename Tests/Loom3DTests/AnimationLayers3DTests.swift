@@ -56,6 +56,20 @@ final class AnimationLayers3DTests: XCTestCase {
         XCTAssertEqual(p.layerCount, 1)
     }
 
+    func testInterruptedBlendAppliesLayersOnce() throws {
+        let p = AnimationPlayer3D(asset: try rig())
+        p.play(clip: "bend", loop: false)
+        p.setLayers([AnimationLayer3D(clip: "lift", weight: 1, sync: false, additive: true)])
+        p.advance(dt: 1)
+        p.play(clip: "twist", blend: 1)
+        p.advance(dt: 0.5)
+        p.evaluatePose()
+        XCTAssertEqual(y(p, 0), 3, accuracy: 1e-4)
+        p.play(clip: "bend", blend: 1)
+        p.evaluatePose()
+        XCTAssertEqual(y(p, 0), 3, accuracy: 1e-4)
+    }
+
     func testSyncedLayerFollowsBasePhase() throws {
         let p = AnimationPlayer3D(asset: try rig())
         p.play(clip: "bend")
