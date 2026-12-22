@@ -51,6 +51,36 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(hit.point.y, 0, accuracy: 1e-6)
     }
 
+    func testDestroyedHullGeometryIsReusedOnceNoShapeUsesIt() throws {
+        let w = world()
+        let shared = P3Geometry.box(halfExtents: V3(repeating: 0.5))
+        let removed = w.createBody(.init(position: V3(0, 0, 0)))
+        let kept = w.createBody(.init(position: V3(4, 0, 0)))
+        w.addShape(removed, shared)
+        w.addShape(kept, shared)
+        w.destroyBody(removed)
+
+        func top(_ x: Float) throws -> Float {
+            try XCTUnwrap(w.rayCastClosest(from: V3(x, 10, 0), to: V3(x, -10, 0))).point.y
+        }
+        func respawn(_ h: Float) throws {
+            let box = w.createBody(.init(position: V3(8, 0, 0)))
+            let prism = w.createBody(.init(position: V3(16, 0, 0)))
+            XCTAssertGreaterThanOrEqual(w.addShape(box, .box(halfExtents: V3(repeating: h))), 0)
+            let corners = [V3(-h, -h, -h), V3(h, -h, -h), V3(0, -h, h)]
+            XCTAssertGreaterThanOrEqual(w.addShape(prism, .hull(points: corners + corners.map { V3($0.x, h, $0.z) })), 0)
+            XCTAssertEqual(try top(4), 0.5, accuracy: 1e-4)
+            XCTAssertEqual(try top(8), h, accuracy: 1e-4)
+            XCTAssertEqual(try top(16), h, accuracy: 1e-4)
+            w.destroyBody(box)
+            w.destroyBody(prism)
+        }
+        try respawn(1)
+        let geometryBytes = try XCTUnwrap(w.memoryReport.first { $0.0 == "polys" }?.1)
+        for i in 0..<64 { try respawn(i % 2 == 0 ? 2 : 1) }
+        XCTAssertEqual(w.memoryReport.first { $0.0 == "polys" }?.1, geometryBytes)
+    }
+
     func testFallingSphereRestsOnGround() {
         let w = world()
         P3Scenes.ground(w)
