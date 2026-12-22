@@ -115,6 +115,26 @@ final class VectorTests: XCTestCase {
         _ = window
     }
 
+    func testGradientStrokeCoversOverriddenCapsAndJoins() throws {
+        let gradient = ##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="20" y2="20"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs>"##
+        let line = ##"<svg viewBox="0 0 24 24">\##(gradient)<path d="M4 12H20" fill="none" stroke="url(#g)" stroke-width="4"/></svg>"##
+        let corner = ##"<svg viewBox="0 0 24 24">\##(gradient)<path d="M10 20L12 10L14 20" fill="none" stroke="url(#g)" stroke-width="2" stroke-linejoin="bevel" stroke-miterlimit="10"/></svg>"##
+        let drawings: [(svg: String, modifier: String, stroke: CGRect)] = [
+            (line, "lineCap(\"round\")", CGRect(x: 20, y: 100, width: 200, height: 40)),
+            (line, "lineCap(\"square\")", CGRect(x: 20, y: 100, width: 200, height: 40)),
+            (corner, "lineJoin(\"miter\")", CGRect(x: 100, y: 50, width: 40, height: 150))
+        ]
+        for drawing in drawings {
+            let (view, window) = try render("VStack { Svg(\"\"\"\(drawing.svg)\"\"\").frame(width: 240, height: 240).\(drawing.modifier).id(\"stroke\") }")
+            let h = try host(view, id: "stroke")
+            XCTAssertTrue(h.builtLayers)
+            let paint = try XCTUnwrap(h.sublayers?.first?.sublayers?.first as? VectorGradientLayer)
+            let covered = paint.convert(paint.bounds, to: h)
+            XCTAssertTrue(covered.contains(drawing.stroke), "\(drawing.modifier) paints \(covered)")
+            _ = window
+        }
+    }
+
     func testRasterModeIsExactAndShared() throws {
         LoomVectorRender.cache.removeAll()
         let svg = ##"<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>"##

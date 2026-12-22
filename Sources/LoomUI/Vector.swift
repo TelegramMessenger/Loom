@@ -538,7 +538,9 @@ struct VectorLayerBuilder {
                 count += 1
             } else if case let .gradient(g) = n.stroke {
                 l.strokeColor = LoomTheme.rgb(0)
-                let extent = path.copy(strokingWithWidth: l.lineWidth, lineCap: n.cap == 0 ? .butt : (n.cap == 1 ? .round : .square), lineJoin: n.join == 0 ? .miter : (n.join == 1 ? .round : .bevel), miterLimit: l.miterLimit).boundingBoxOfPath
+                let cap: CGLineCap = l.lineCap == .round ? .round : l.lineCap == .square ? .square : .butt
+                let join: CGLineJoin = l.lineJoin == .round ? .round : l.lineJoin == .bevel ? .bevel : .miter
+                let extent = path.copy(strokingWithWidth: l.lineWidth, lineCap: cap, lineJoin: join, miterLimit: l.miterLimit).boundingBoxOfPath
                 gradient(Int(g), user: box, t: t, extent: extent, mask: l, alpha: a, into: target)
             }
         }
