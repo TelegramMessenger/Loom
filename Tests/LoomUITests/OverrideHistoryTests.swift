@@ -112,6 +112,16 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(try trace.replay(direction: "forward")["matched"] as? Bool, true)
     }
 
+    func testToolRejectsBrokenArguments() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tools = LoomAgentTools(host: try host(root))
+        for arguments in ["{\"id\": ", "[1]", ""] {
+            XCTAssertTrue(tools.callJSON("loom_version", arguments).contains("\"ok\" : false"), arguments)
+        }
+        XCTAssertTrue(tools.callJSON("loom_version", "{}").contains("\"ok\" : true"))
+    }
+
     func testStructuralEditing() throws {
         let source = """
         state title = "🍓"

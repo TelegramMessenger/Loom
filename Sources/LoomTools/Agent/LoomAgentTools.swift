@@ -128,8 +128,8 @@ public final class LoomAgentTools {
     static let editsDescription = "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
 
     public func callJSON(_ name: String, _ arguments: String) -> String {
-        let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any] ?? [:]
-        let result = call(name, args)
+        let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any]
+        let result = args.map { call(name, $0) } ?? ["ok": false, "error": "arguments must be a JSON object"]
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
