@@ -406,12 +406,10 @@ final class GPUIMirrorReuseTests: XCTestCase {
 
     func testADirtyPaneSplicesCleanSiblingsAndReusesCachedGrandchildren() {
         let root = makeRoot()
-        var rows: [CALayer] = []
         var marks: [CALayer] = []
         let dirtyPane = box(CGRect(x: 0, y: 0, width: 96, height: 160), color(0.95, 0.95, 0.95), in: root)
         for row in 0 ..< 6 {
             let group = box(CGRect(x: 4, y: CGFloat(row) * 26, width: 88, height: 24), color(0.9, 0.9, 1), in: dirtyPane)
-            rows.append(group)
             marks.append(box(CGRect(x: 2, y: 2, width: 20, height: 20), color(0, 0, 1), in: group))
         }
         let cleanPane = box(CGRect(x: 104, y: 0, width: 96, height: 160), color(0.95, 0.95, 0.95), in: root)
