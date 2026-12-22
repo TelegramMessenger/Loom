@@ -404,6 +404,20 @@ pub fn loom_image_duration(id: u32) -> f64 {
     read(id, |m| m.duration)
 }
 
+fn playback_tick(time: f64, duration: f64) -> i64 {
+    if !time.is_finite() || time <= 0. || duration <= 0. {
+        return 0;
+    }
+    if time == (time / duration).round() * duration {
+        return 0;
+    }
+    let position = time % duration;
+    let loop_start = time - position;
+    let nearest = (position / TICK).round();
+    let boundary = nearest * TICK;
+    nearest as i64 - i64::from(boundary >= duration || time < loop_start + boundary)
+}
+
 #[ffi_export]
 pub fn loom_image_paint(
     id: u32,
@@ -429,8 +443,7 @@ pub fn loom_image_paint(
         if media.handle == 0 {
             return None;
         }
-        let time = if media.duration > 0. && time.is_finite() { time.max(0.) % media.duration } else { 0. };
-        let tick = (time / TICK).floor() as i64;
+        let tick = playback_tick(time, media.duration);
         if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick) {
             media.wanted = Some(tick);
             submit(Job::Frame(s.generation, index, media.handle, tick));
@@ -478,9 +491,10 @@ pub mod tests {
         TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn fixture() -> String {
+    fn fixture(name: &str) -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../media/fixtures/sample.png")
+            .join("../media/fixtures")
+            .join(name)
             .to_string_lossy()
             .into_owned()
     }
@@ -581,10 +595,51 @@ pub mod tests {
     }
 
     #[test]
+    fn playback_ticks_do_not_advance_before_the_boundary() {
+        for start in [0., 1., 2., 60.] {
+            for tick in 1..60 {
+                let time = start + tick as f64 * TICK;
+                assert_eq!(playback_tick(time.next_down(), 1.), tick - 1);
+                assert_eq!(playback_tick(time, 1.), tick);
+            }
+        }
+        assert_eq!(playback_tick(4.5_f64.next_down(), 0.9), 53);
+        assert_eq!(playback_tick(4.5, 0.9), 0);
+        assert_eq!(playback_tick(1., 0.), 0);
+        for time in [-1., 0., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(playback_tick(time, 1.), 0);
+        }
+    }
+
+    #[test]
+    fn looping_gif_changes_frames_at_the_same_tick_on_each_pass() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture("sample.gif"));
+        wait_until(|| loom_image_state(id) == 1);
+        let handle = read(id, |media| media.handle);
+        for (time, expected_tick) in [(0.3, 18), (2.299999, 17), (2.3, 18), (3., 0)] {
+            loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.);
+            wait_until(|| read(id, |media| media.wanted.is_none()));
+            let expected = frame(handle, loom_media::loom_media_clock(handle, time, true)).unwrap();
+            let actual = read(id, |media| {
+                let same_frame = matches!(
+                    (media.pixels.as_ref().map(|pixels| &pixels.data), &expected.data),
+                    (Some(PixmapData::Rgba { bytes: actual, .. }), PixmapData::Rgba { bytes, .. }) if actual == bytes
+                );
+                (media.tick, same_frame)
+            });
+            assert_eq!(actual, (expected_tick, true), "time {time}");
+        }
+        reset();
+        stage::reset();
+    }
+
+    #[test]
     fn reset_closes_decoded_media_and_releases_cpu_copies() {
         let _guard = exclusive();
         reset();
-        let id = open_path(&fixture());
+        let id = open_path(&fixture("sample.png"));
         assert_ne!(id, 0);
         wait_until(|| loom_image_state(id) == 1);
         STORE.with_borrow_mut(|s| {
@@ -687,7 +742,7 @@ pub mod tests {
     fn fading_image_keeps_prepared_copies_bounded_across_frames() {
         let _guard = exclusive();
         reset();
-        let id = open_path(&fixture());
+        let id = open_path(&fixture("sample.png"));
         assert_ne!(id, 0);
         wait_until(|| loom_image_state(id) == 1);
         let width = 512;

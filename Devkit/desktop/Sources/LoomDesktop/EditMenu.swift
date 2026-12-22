@@ -28,6 +28,7 @@ struct EditMenu {
     let frame: CGRect
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
+    var pressedInside = false
 
     init(at p: CGPoint, enabled: Set<Command>, in size: CGSize) {
         self.enabled = enabled

@@ -101,9 +101,22 @@ typedef struct {
     uint32_t dpi, refresh;
     bool primary, active;
 } LoomDisplay;
+typedef struct {
+    int32_t status, kind;
+    double rate;
+    int64_t position, end, minimum_seek, maximum_seek;
+    bool next, previous;
+} LoomTransport;
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
+bool loom_dialog_show(uint32_t id, bool save, uint64_t owner, uint32_t options, const char *_Nonnull title, const char *_Nonnull button,
+                      const char *_Nonnull folder, const char *_Nonnull name, const char *_Nonnull extension, const char *_Nonnull filters,
+                      void (*_Nonnull event)(uint32_t id, uint32_t kind, const char *_Nonnull text));
+void loom_dialog_cancel(uint32_t id);
+void loom_transport_observe(void (*_Nonnull event)(uint32_t kind, int64_t value));
+bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Nonnull title, const char *_Nonnull artist);
+void loom_transport_clear(void);
 size_t loom_clipboard_size(uint32_t kind);
 bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);

@@ -121,6 +121,18 @@ LoomDesktop also installs the Windows monitors as `Platform.current.screens`. Th
 
 `observeParameters` reports monitors that are connected, disconnected, moved, resized or change their refresh rate. A burst of changes is reported once, after 100 ms without a new one, and only if the screens differ. A change of the work area alone, such as a moved taskbar, is not reported. `--verbose` prints the screens at startup and after each change.
 
+## Windows file panels
+
+LoomDesktop installs the native open and save dialogs as `Platform.current.filePanels`. Each dialog runs on its own thread, so the window keeps drawing, and the result arrives on the main thread. A sheet is modal if its window is a `WindowsParentWindow`, and fails if that window is gone or belongs to another process. Other dialogs have no owner and leave the window usable. `cancel()` also closes a question on top of the dialog, such as the one about replacing a file. A `%` in the suggested name becomes `_`, because Windows expands variables such as `%TEMP%` there.
+
+Set `LOOM_DIALOG_SMOKE=1` to run `FileDialogTests` against real dialogs. They open and close by themselves on an unlocked desktop, so leave it alone until the tests finish.
+
+## Windows media keys
+
+LoomDesktop installs the system media transport controls as `Platform.current.mediaControls`. The media panel shows the published track, and media keys, panel buttons and seeking arrive on the main thread. The Rust host opens the controls on its own thread with the first track, so that track appears a moment later. There is no artwork. If Windows can't open the controls, the panel stays empty until the next start.
+
+`cargo test --manifest-path ../gpui/Cargo.toml --features capture --locked transport -- --ignored` reads the panel back from Windows and presses its buttons. `LOOM_MEDIA_SMOKE=1` lets `MediaControlsTests` press real media keys, so stop other players first.
+
 ## Linux file panels and notifications
 
 With the same PlatformServices package, LoomDesktop on Linux installs file panels backed by the FileChooser portal. The Rust host owns the D-Bus connection and checks every reply: the sender must own the portal's name, and a selection holds at most 4,096 `file://` URIs of up to 32 KiB each. Swift receives only the result. Without a session bus the installed panels stay in place.

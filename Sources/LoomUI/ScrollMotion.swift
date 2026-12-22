@@ -5,9 +5,9 @@ extension LoomView {
     public static let scrollTimingFunction = CAMediaTimingFunction(controlPoints: 0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0)
 
     public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timingFunction explicitTiming: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
-        let maxY = max(0, e.contentSize.height - e.frame.height)
-        let target = min(max(0, y), maxY)
-        if !animated, e.overscrollY != 0, abs(target - min(max(0, e.scrollOffset.y), maxY)) <= 0.5 {
+        let maxY = LoomScrollNavigationPlan.maxOffset(contentHeight: e.contentSize.height, viewportHeight: e.frame.height)
+        let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: maxY)
+        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(animated: animated, overscrollY: e.overscrollY, currentOffset: e.scrollOffset.y, target: target, maxOffset: maxY) {
             completion?(true)
             return
         }
@@ -17,7 +17,7 @@ extension LoomView {
         func finish(after interval: Double) {
             guard let completion else { return }
             scheduleScrollCompletion(interval) { [weak e] in
-                completion(e.map { abs($0.scrollOffset.y - target) <= 0.5 } ?? false)
+                completion(e.map { LoomScrollNavigationPlan.isSettled($0.scrollOffset.y, target: target) } ?? false)
             }
         }
         if animated, duration > 0, target == old, let flight = scrollFlight(of: e) {
@@ -35,38 +35,39 @@ extension LoomView {
         }
         let viewport = e.frame.height
         let presented = old + layer.residualOffsetY()
-        let distance = abs(presented - target)
-        let replacing = layer.activeNavigation != nil
-        let origin = replacing ? presented : old
-        var far = distance > viewport
-        let settleMayNear = far && target >= maxY - 0.5 && distance <= 2 * viewport
-        if replacing || (far && !settleMayNear) {
+        let plan = LoomScrollNavigationPlan.plan(
+            oldOffset: old,
+            presentedOffset: presented,
+            target: target,
+            viewportHeight: viewport,
+            maxOffset: maxY,
+            replacing: layer.activeNavigation != nil,
+            contentPositionY: layer.content.position.y,
+            duration: duration,
+            now: layer.localTime
+        )
+        if plan.resetsResiduals {
             layer.cancelReveal()
             layer.dropResiduals()
         }
-        let farFrom = min(max(0, presented < target ? target - viewport : target + viewport), maxY)
-        layer.extendTrail(far && !settleMayNear ? farFrom : origin, target, until: layer.localTime + duration + 0.05)
-        let nearP0 = replacing ? -presented : layer.content.position.y
+        layer.extendTrail(plan.trailFrom, target, until: plan.trailUntil)
         navigateScroll(e, by: target - old)
-        if settleMayNear {
-            far = abs(presented - e.scrollOffset.y) > viewport
-            if far {
-                layer.cancelReveal()
-                layer.dropResiduals()
-                layer.extendTrail(farFrom, target, until: layer.localTime + duration + 0.05)
-            }
+        let far = plan.resolvedAfterSettle(presentedOffset: presented, settledOffset: e.scrollOffset.y, viewportHeight: viewport)
+        if plan.settleMayNear && far {
+            layer.cancelReveal()
+            layer.dropResiduals()
+            layer.extendTrail(plan.farFrom, target, until: layer.localTime + duration + LoomScrollNavigationPlan.trailPadding)
         }
-        installScrollFlight(layer, bottom: target >= maxY - 0.5, target: e.scrollOffset.y, from: far ? -farFrom : nearP0,
+        installScrollFlight(layer, bottom: plan.isBottomTarget, target: e.scrollOffset.y, from: plan.startPosition(far: far),
                             to: -target, duration: duration, timing: explicitTiming)
         finish(after: duration)
     }
 
     func installScrollFlight(_ layer: ScrollLayer, bottom: Bool, target: CGFloat, from: CGFloat, to: CGFloat,
                              duration: Double, timing: CAMediaTimingFunction?, deadline: CFTimeInterval? = nil) {
-        let scale = max(1, layer.contentsScale)
-        let displacement = ((from * scale).rounded() - (to * scale).rounded()) / scale
+        let displacement = LoomScrollNavigationPlan.displacement(from: from, to: to, contentsScale: layer.contentsScale)
         let now = layer.localTime
-        let remaining = deadline.map { $0 - now } ?? duration
+        let remaining = LoomScrollNavigationPlan.remainingDuration(deadline: deadline, now: now, fallbackDuration: duration)
         guard displacement != 0, remaining > 0 else { return }
         let a = timing == nil ? LoomLayerScrolling.scrollAnimation(duration: remaining) : CABasicAnimation(keyPath: "position")
         a.fromValue = NSValue(point: CGPoint(x: 0, y: displacement))
@@ -81,7 +82,7 @@ extension LoomView {
 
     public func scrollFlight(of e: Element) -> (from: CGFloat, remaining: Double)? {
         guard let layer = e.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
-        return (e.scrollOffset.y + layer.residualOffsetY(), max(0, flight.end - layer.localTime))
+        return (e.scrollOffset.y + layer.residualOffsetY(), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
     }
 
     func catchNavigation(_ e: Element) {

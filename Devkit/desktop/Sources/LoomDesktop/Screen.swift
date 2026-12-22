@@ -552,7 +552,8 @@ final class Screen: LoomRuntimeDelegate {
         tooltips.dismiss()
         if let menu = painter.menu {
             pressStart = p
-            if !menu.frame.contains(p) { painter.menu = nil }
+            if menu.frame.contains(p) { painter.menu?.pressedInside = true }
+            else { painter.menu = nil }
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
@@ -658,7 +659,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         if let menu = painter.menu {
-            if menu.frame.contains(pressStart) || hypot(p.x - pressStart.x, p.y - pressStart.y) > 4, let command = menu.command(at: p) { choose(command) }
+            if menu.pressedInside || hypot(p.x - pressStart.x, p.y - pressStart.y) > 4, let command = menu.command(at: p) { choose(command) }
             return
         }
         if let child = pressedChild {
@@ -1039,8 +1040,13 @@ final class Screen: LoomRuntimeDelegate {
 
     func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) {
         if phase == .began {
-            pinchedChild = child(p)
-            pinched = pinchedChild == nil && runtime.pinchHandlers ? magnified(at: p) : nil
+            if let target = pointerMagnifier {
+                pinchedChild = pressedChild
+                pinched = pinchedChild == nil ? target : nil
+            } else {
+                pinchedChild = child(p)
+                pinched = pinchedChild == nil && runtime.pinchHandlers ? magnified(at: p) : nil
+            }
         }
         let over = phase == .ended || phase == .cancelled
         defer { if over { (pinched, pinchedChild) = (nil, nil) } }
@@ -1050,8 +1056,15 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
+    private var pointerMagnifier: Element? {
+        if let pressedChild { return pressedChild.pointerMagnifier }
+        for case let e? in [gesture?.element, pressing] where !e.style.disabled && !isBusy(e) && e.style.onMagnify != nil {
+            return e
+        }
+        return nil
+    }
+
     private func magnified(at p: CGPoint) -> Element? {
-        if let pressing, pressing.style.onMagnify != nil { return pressing }
         guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
         return e
     }

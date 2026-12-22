@@ -33,6 +33,8 @@ public struct LoomCameraRig: Equatable {
         previous = position
         shakeOffset = .zero
         previousShake = .zero
+        trauma = 0
+        shakeTime = 0
         started = true
     }
 

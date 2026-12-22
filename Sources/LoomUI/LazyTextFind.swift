@@ -27,30 +27,16 @@ public struct LoomLazyTextMatch: Hashable {
 }
 
 public final class LoomLazyTextSearch {
-    public enum Status: Equatable {
-        case searching
-        case complete
-        case incomplete
-        case invalidated
-        case cancelled
-    }
+    public typealias Status = LoomLazyTextFindStatus
 
-    public private(set) var status: Status = .searching
+    public var status: Status { buffer.status }
     public private(set) var matches: [LoomLazyTextMatch] = []
-    public private(set) var processedRows = 0
+    public var processedRows: Int { buffer.processedRows }
     public var isCurrent: Bool {
         precondition(Thread.isMainThread)
         return validate()
     }
-    public let totalRows: Int
-
-    private struct Result {
-        let key: Value
-        let row: Int
-        let path: [Int]
-        let range: NSRange
-        let text: String
-    }
+    public var totalRows: Int { buffer.totalRows }
 
     private let id = UUID()
     private weak var view: LoomView?
@@ -65,11 +51,8 @@ public final class LoomLazyTextSearch {
     private let viewSize: CGSize
     private let query: String
     private let projection: LoomTextFindProjection
-    private var results: [Result] = []
-    private var omitted = false
+    private var buffer: LoomLazyTextFindBuffer
     private var retainsSelection = true
-    private var remainingGlyphs = 1_048_576
-    private let maximumResults = 16_384
 
     fileprivate init(view: LoomView, list: Element, query: String, projection: LoomTextFindProjection) {
         self.view = view
@@ -82,54 +65,50 @@ public final class LoomLazyTextSearch {
         self.displayOrder = list.displayOrder
         self.visibilityGeneration = view.textVisibilityGeneration
         self.viewSize = view.bounds.size
-        self.totalRows = list.rowCount
         self.query = query
         self.projection = projection
+        self.buffer = LoomLazyTextFindBuffer(totalRows: list.rowCount, emptyQuery: query.isEmpty)
         view.activeTextSearches += 1
-        if query.isEmpty { status = .complete }
     }
 
     public func location(of match: LoomLazyTextMatch) -> LoomTextFindLocation? {
         precondition(Thread.isMainThread)
-        guard match.search == id, results.indices.contains(match.index), let list else { return nil }
-        let result = results[match.index]
-        return LoomTextFindLocation(list: ObjectIdentifier(list), key: result.key, path: result.path, range: result.range, text: result.text)
+        guard match.search == id, let result = buffer.record(at: match.index), let list else { return nil }
+        return LoomTextFindLocation(list: ObjectIdentifier(list), key: result.key, path: result.path, range: NSRange(location: result.location, length: result.length), text: result.text)
     }
 
     public func match(at location: LoomTextFindLocation) -> LoomLazyTextMatch? {
         precondition(Thread.isMainThread)
         guard validate(), let list, ObjectIdentifier(list) == location.list,
-              let index = results.firstIndex(where: { $0.key == location.key && $0.path == location.path && $0.range == location.range && $0.text == location.text }) else { return nil }
+              let index = buffer.matchIndex(key: location.key, path: location.path, location: location.range.location, length: location.range.length, text: location.text) else { return nil }
         return matches[index]
     }
 
     public func cancel() {
         precondition(Thread.isMainThread)
-        status = .cancelled
+        buffer.cancel()
         releaseSelection()
-        results.removeAll()
         matches.removeAll()
     }
 
     public func advance(maximumRows: Int = 8) {
         precondition(Thread.isMainThread)
         guard status == .searching, validate(), let view, let list, let runtime else { return }
-        let end = min(totalRows, processedRows + min(max(1, maximumRows), 64))
+        let end = buffer.batchEnd(maximumRows: maximumRows)
         let first = processedRows
         let deadline = CACurrentMediaTime() + 0.008
         let batch = LoomRuntime.TextProjectionBatch(runtime)
         while processedRows < end {
             if processedRows > first, CACurrentMediaTime() >= deadline { return }
-            let index = processedRows
-            processedRows += 1
-            guard remainingGlyphs > 0, results.count < maximumResults else { omitted = true; status = .incomplete; return }
+            let index = buffer.advanceRow()
+            guard buffer.canScanNextRow else { buffer.markOmittedAndIncomplete(); return }
             let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection, live: runtime.environment)
             guard let projected = runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: 2048, batch: batch), !environment.unsupported else {
-                omitted = true
+                buffer.markOmitted()
                 continue
             }
             let root = projected.runtime.root!
-            guard supports(root) else { omitted = true; continue }
+            guard supports(root) else { buffer.markOmitted(); continue }
             var projectionTheme = view.theme
             projectionTheme.images = projection.image
             projectionTheme.prefetchImages = nil
@@ -140,7 +119,7 @@ public final class LoomLazyTextSearch {
             textSystem.scale = view.renderer.scale
             let layout = LayoutEngine(measurer: textSystem)
             let size = layout.size(root, CGSize(width: width, height: .infinity))
-            guard size.width.isFinite, size.height.isFinite, size.height > 0, size.height <= 32_768 else { omitted = true; continue }
+            guard size.width.isFinite, size.height.isFinite, size.height > 0, size.height <= 32_768 else { buffer.markOmitted(); continue }
             layout.place(root, CGRect(x: 0, y: 0, width: width, height: size.height))
             let layer = CALayer()
             layer.bounds = CGRect(x: 0, y: 0, width: width, height: size.height)
@@ -156,28 +135,28 @@ public final class LoomLazyTextSearch {
                 copyReveals(from: live, to: projected.row)
             }
             let snapshotState = LoomRenderedTextState()
-            let snapshot = LoomView.collectRenderedText(root, rootLayer: layer, state: snapshotState, budget: &remainingGlyphs, hidden: false, theme: view.theme)
-            omitted = omitted || !snapshot.isComplete
+            let snapshot = LoomView.collectRenderedText(root, rootLayer: layer, state: snapshotState, budget: &buffer.remainingGlyphs, hidden: false, theme: view.theme)
+            if !snapshot.isComplete { buffer.markOmitted() }
             for match in snapshot.matches(query) {
-                guard results.count < maximumResults else { omitted = true; break }
+                guard buffer.records.count < LoomLazyTextFindBuffer.maximumResults else { buffer.markOmitted(); break }
                 let entry = snapshotState.entries[match.segmentID.index]
-                guard let element = entry.element, let path = path(of: element, within: projected.row) else { omitted = true; continue }
+                guard let element = entry.element, let path = path(of: element, within: projected.row) else { buffer.markOmitted(); continue }
                 let range = NSRange(location: entry.sourceRange.location + match.range.location, length: match.range.length)
                 guard let box = entry.box else { continue }
-                results.append(Result(key: projected.row.key, row: index, path: path, range: range, text: box.string.substring(with: range)))
-                matches.append(LoomLazyTextMatch(search: id, index: results.count - 1))
+                guard let matchIndex = buffer.append(key: projected.row.key, row: index, path: path, location: range.location, length: range.length, text: box.string.substring(with: range)) else { break }
+                matches.append(LoomLazyTextMatch(search: id, index: matchIndex))
             }
             renderer.detach(root)
             if !validate() { return }
         }
-        if processedRows == totalRows { status = omitted ? .incomplete : .complete }
+        buffer.finishBatchIfComplete()
     }
 
     @discardableResult
     public func reveal(_ match: LoomLazyTextMatch) -> LoomRenderedTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), match.search == id, results.indices.contains(match.index), let view, let list, let runtime else { return nil }
-        let result = results[match.index]
+        guard validate(), match.search == id, let result = buffer.record(at: match.index), let view, let list, let runtime else { return nil }
+        let resultRange = NSRange(location: result.location, length: result.length)
         guard let index = runtime.lazyIndex(of: result.key, in: list, hint: result.row),
               let row = runtime.realize(list, row: index) else { return nil }
         view.updateNow()
@@ -190,7 +169,7 @@ public final class LoomLazyTextSearch {
         view.scroll(scroll, toOffset: frame.minY - scrollFrame.minY + scroll.scrollOffset.y - scroll.frame.height / 2, animated: false)
         view.updateNow()
         guard let element = element(at: result.path, within: row, realizing: true), let box = element.textLayout as? TextBox,
-              result.range.upperBound <= box.string.length, box.string.substring(with: result.range) == result.text else { return nil }
+              resultRange.upperBound <= box.string.length, box.string.substring(with: resultRange) == result.text else { return nil }
         var ancestor = element.parent
         while let parent = ancestor {
             if parent.kind == .hscroll {
@@ -208,15 +187,15 @@ public final class LoomLazyTextSearch {
 
     public func renderedMatch(_ match: LoomLazyTextMatch, in snapshot: LoomRenderedTextSnapshot) -> LoomRenderedTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), match.search == id, results.indices.contains(match.index), let view, let list,
+        guard validate(), match.search == id, let result = buffer.record(at: match.index), let view, let list,
               view.isCurrent(snapshot), let state = view.renderedTextState else { return nil }
-        let result = results[match.index]
+        let resultRange = NSRange(location: result.location, length: result.length)
         guard let row = list.lazyRows?[result.row], row.key == result.key,
               let element = element(at: result.path, within: row) else { return nil }
         for (index, entry) in state.entries.enumerated() where entry.element === element {
-            if NSIntersectionRange(entry.sourceRange, result.range) == result.range,
-               entry.box?.string.substring(with: result.range) == result.text {
-                return LoomRenderedTextMatch(segmentID: LoomRenderedTextID(generation: snapshot.generation, index: index), range: NSRange(location: result.range.location - entry.sourceRange.location, length: result.range.length))
+            if NSIntersectionRange(entry.sourceRange, resultRange) == resultRange,
+               entry.box?.string.substring(with: resultRange) == result.text {
+                return LoomRenderedTextMatch(segmentID: LoomRenderedTextID(generation: snapshot.generation, index: index), range: NSRange(location: resultRange.location - entry.sourceRange.location, length: resultRange.length))
             }
         }
         return nil
@@ -244,28 +223,25 @@ public final class LoomLazyTextSearch {
               !list.isInactiveAlternative, list.rowCount == totalRows, list.displayOrder == displayOrder, let parent = list.layoutParent,
               parent.frame.width - parent.style.padding.horizontal == width,
               stateNames.map({ runtime.value(of: $0) ?? .null }) == state else {
-            status = .invalidated
+            buffer.invalidate()
             releaseSelection()
             matches.removeAll()
-            results.removeAll()
             return false
         }
         var ancestor: Element? = list
         while let element = ancestor {
             guard !element.style.hidden, element.style.opacity > 0, !element.isPager else {
-                status = .invalidated
+                buffer.invalidate()
                 releaseSelection()
                 matches.removeAll()
-                results.removeAll()
                 return false
             }
             if element === runtime.root { return true }
             ancestor = element.parent
         }
-        status = .invalidated
+        buffer.invalidate()
         releaseSelection()
         matches.removeAll()
-        results.removeAll()
         return false
     }
 

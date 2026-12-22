@@ -65,6 +65,10 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LoomPixelArt.decode("A1B2CBA", width: 3, height: 2, colors: 3), [0, 1, 2, 2, 1, 0])
         XCTAssertNil(LoomPixelArt.decode("A1B2CBD", width: 3, height: 2, colors: 3))
         XCTAssertNil(LoomPixelArt.decode("A1B2CBAA", width: 3, height: 2, colors: 3))
+        XCTAssertNil(LoomPixelArt.decode("0A", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("00A", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("A0", width: 1, height: 1, colors: 2))
+        XCTAssertNil(LoomPixelArt.decode("2A00", width: 2, height: 1, colors: 2))
     }
 
     func testPixelArtPremultipliesPaletteChannelsIndependently() {
@@ -167,6 +171,26 @@ final class CoreTests: XCTestCase {
         rig.step(target: .zero, velocity: .zero, dt: 1 / 60)
         XCTAssertEqual(rig.interpolated(0.5), .zero)
         XCTAssertTrue(rig.settled)
+    }
+
+    func testCameraResetClearsActiveShakeTrauma() {
+        var rig = LoomCameraRig()
+        rig.smoothing = 0
+        rig.seed(7)
+        rig.reset(to: .zero)
+        rig.shake(0.9)
+        rig.step(target: .zero, velocity: .zero, dt: 1 / 60)
+        XCTAssertGreaterThan(rig.trauma, 0)
+
+        let spawn = SIMD3<Float>(100, 50, 0)
+        rig.reset(to: spawn)
+        XCTAssertEqual(rig.trauma, 0)
+        XCTAssertEqual(rig.shakeOffset, .zero)
+        XCTAssertTrue(rig.settled)
+
+        rig.step(target: spawn, velocity: .zero, dt: 1 / 60)
+        XCTAssertEqual(rig.shakeOffset, .zero)
+        XCTAssertEqual(rig.interpolated(0.5), spawn)
     }
 
     func testCameraDeadZoneBoundsLookAheadAndShake() {

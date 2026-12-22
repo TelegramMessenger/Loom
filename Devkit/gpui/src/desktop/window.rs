@@ -50,6 +50,7 @@ thread_local! {
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
     static GLIDE: RefCell<Glide> = RefCell::default();
+    static GLIDE_POSITION: Cell<Option<gpui::Point<Pixels>>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -113,6 +114,8 @@ fn advance(window: &mut Window, cx: &mut App) {
 
 pub fn forget() {
     PENDING.take();
+    GLIDE.with_borrow_mut(Glide::stop);
+    GLIDE_POSITION.take();
     GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
     NEXT.set(None);
@@ -294,8 +297,12 @@ impl Render for Screen {
     }
 }
 
-fn glide(position: gpui::Point<gpui::Pixels>, window: &mut Window) {
-    window.on_next_frame(move |window, cx| {
+fn glide(position: gpui::Point<Pixels>, window: &mut Window) {
+    if GLIDE_POSITION.replace(Some(position)).is_some() {
+        return;
+    }
+    window.on_next_frame(|window, cx| {
+        let Some(position) = GLIDE_POSITION.take() else { return };
         let Some((dx, dy)) = GLIDE.with_borrow_mut(|g| g.step(now())) else { return };
         input(|h| (h.scroll)(position.x.into(), position.y.into(), dx, dy, true));
         settle(window, cx);
@@ -780,6 +787,38 @@ mod tests {
                 RECEIVED.take()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_second_flick_before_the_next_frame_scrolls_only_at_its_own_position() {
+        thread_local! {
+            static SCROLLS: RefCell<Vec<(f32, bool)>> = RefCell::default();
+        }
+        extern "C" fn scrolled(x: f32, _: f32, _: f32, dy: f32, _: bool) {
+            SCROLLS.with_borrow_mut(|events| events.push((x, dy > 0.)));
+        }
+
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scrolled, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| {
+            let time = now();
+            for (x, dy, lift) in [(30., -10., time - 0.032), (350., 10., time - 0.016)] {
+                GLIDE.with_borrow_mut(|g| {
+                    g.track(0., dy, lift - 0.01);
+                    g.track(0., dy, lift);
+                    assert!(g.lift(lift));
+                });
+                glide(gpui::point(px(x), px(40.)), window);
+            }
+            window.simulate_next_frame(cx);
+            assert_eq!(SCROLLS.take(), [(350., true)]);
+            forget();
+            window.simulate_next_frame(cx);
+            assert!(SCROLLS.take().is_empty());
+        })
+        .unwrap();
     }
 
     #[cfg(not(target_os = "macos"))]

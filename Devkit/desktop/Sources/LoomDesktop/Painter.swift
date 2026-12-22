@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 final class Painter {
     let type: Typesetter
@@ -143,7 +144,7 @@ final class Painter {
         case .circle, .rect: return palette.ink(s.background ?? s.foreground)
         case .textField: return palette.ink(s.background, "surface")
         case .searchField: return palette.ink(s.background, "searchField")
-        case .divider, .slider, .progress, .toggle, .segments, .stepSlider: return nil
+        case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: return nil
         default: return palette.ink(s.background)
         }
     }
@@ -295,7 +296,8 @@ final class Painter {
         case .slider, .stepSlider: slider(e, c, inner)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
-        case .radialProgress, .pieChart, .fireTimer: ring(e, c, inner)
+        case .radialProgress: radial(e, c, bounds)
+        case .pieChart, .fireTimer: ring(e, c, inner)
         case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
@@ -494,13 +496,13 @@ final class Painter {
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let on = e.style.value != 0
         let k = max(0, min(bounds.width / 44, bounds.height / 24))
-        var c = c
-        if e.style.disabled { c.alpha *= 0.5 }
+        let disabled = e.style.disabled
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
-        c.fill(track, Radii(Double(track.height) / 2), on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff"))
+        let ink = disabled ? palette.ink(e.style.disabledTint, "disabledTrack") : on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff")
+        c.fill(track, Radii(Double(track.height) / 2), ink)
         let knob = CGRect(x: track.minX + (on ? 16 : 2) * k, y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
         c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))
-        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1))
+        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, disabled ? 0.6 : 1))
     }
 
     static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
@@ -630,6 +632,66 @@ final class Painter {
         let ink = palette.ink(e.style.tint ?? e.effectiveForeground, "accent")
         c.arc(center, side / 2 - width / 2, 0, 2 * .pi, width: width, ink.faded(0.2))
         c.arc(center, side / 2 - width / 2, -.pi / 2, -.pi / 2 + 2 * .pi * max(0.02, f), width: width, ink)
+    }
+
+    private func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+        let s = e.style, d = bounds.width, half = Double(d) / 2
+        let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
+        c.fill(CGRect(x: 0, y: 0, width: d, height: d), Radii(half), palette.ink(s.background))
+        func stroke(_ points: [CGPoint], _ width: CGFloat) {
+            loom_path_begin()
+            c.move(Double(points[0].x), Double(points[0].y))
+            for p in points.dropFirst() { c.line(Double(p.x), Double(p.y)) }
+            loom_path_stroke(ink.faded(c.alpha).packed, Float(Double(width) * c.t.magnitude), 1, 1)
+        }
+        func lines(_ g: RadialProgressGlyphGeometry, stem: Bool) {
+            for part in stem ? [g.stem, g.first, g.second] : [g.first, g.second] {
+                stroke([part.from, part.to].map { CGPoint(x: $0.x, y: $0.y) }, g.lineWidth)
+            }
+        }
+        func icon(_ name: String) {
+            guard let size = images.size(name) else { return }
+            let x = ((d - size.width) / 2).rounded() + s.iconOffset.x, y = ((d - size.height) / 2).rounded() + s.iconOffset.y
+            image(e, name, c, CGRect(origin: CGPoint(x: x, y: y), size: size), Radii())
+        }
+        func ring() {
+            let progress = max(0, min(1, Double(s.progress ?? s.value))), shown = s.twist ? max(progress, 0.05) : progress
+            let radius = RadialProgressGlyphGeometry.ringPathDiameter(diameter: d, lineWidth: lineWidth, twist: s.twist) / 2
+            let turn = s.twist ? time.truncatingRemainder(dividingBy: 2) * .pi : 0
+            let end = shown * 2 * .pi
+            if shown > 0 { c.arc(CGPoint(x: half, y: half), Double(radius), turn - .pi / 2 + (s.clockwise ? 0 : end), turn - .pi / 2 + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink) }
+            if s.twist { again(1.0 / 60) }
+        }
+        switch s.text {
+        case "remote", "download": lines(.arrow(diameter: d), stem: true)
+        case "fetching", "loading", "cancel":
+            if s.cancelIcon.isEmpty {
+                lines(.cross(diameter: d, ringInnerRadius: RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: lineWidth, twist: s.twist)), stem: false)
+            } else {
+                icon(s.cancelIcon)
+            }
+            ring()
+        case "impossible", "impossibleFetching": ring()
+        case "success", "done", "check":
+            let small = d < 36, x = d / 2 - (small ? 7 : 10), y = d / 2 + 1
+            let low = small ? CGPoint(x: x + 4.5, y: y + 4.5) : CGPoint(x: x + 7, y: y + 7)
+            stroke([CGPoint(x: x, y: y), low, small ? CGPoint(x: low.x + 10.05, y: low.y - 11.055) : CGPoint(x: low.x + 15.075, y: low.y - 16.08)], abs(d - 32) < 0.1 ? 2 : 2.5)
+        case "play":
+            var inner = c
+            let k = d < 40 ? Double(d) / 50 : 1
+            inner.t = Affine.translation(-7.5, -9).then(.scale(k, k)).then(.translation(half + 1.5, half)).then(c.t)
+            loom_path_begin()
+            inner.move(1.719, 0.209)
+            inner.cubic(0.77, -0.351, 0, 0.091, 0, 1.188)
+            inner.line(0, 16.856)
+            inner.cubic(0, 17.957, 0.751, 18.357, 1.674, 17.752)
+            inner.line(14.107, 9.602)
+            inner.cubic(15.032, 8.996, 15.009, 8.05, 14.062, 7.491)
+            loom_path_close()
+            loom_path_fill(ink.faded(c.alpha).packed, false)
+        case "icon": icon(s.image)
+        default: break
+        }
     }
 
     private func waveform(_ e: Element, _ c: Canvas, _ rect: CGRect) {

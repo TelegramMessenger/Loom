@@ -731,6 +731,23 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["true", "false"])
     }
 
+    func testOpeningAnEditMenuOverUndoDoesNotUndoTheEdit() throws {
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "input"))
+        screen.type("a")
+        let point = CGPoint(x: 120, y: 48)
+        screen.down(point, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertEqual(screen.openMenu?.command(at: point), .undo)
+        screen.up(point, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertEqual(screen.text("input"), "a")
+        XCTAssertNotNil(screen.openMenu)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(screen.text("input"), "")
+        XCTAssertNil(screen.openMenu)
+    }
+
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
         let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
         let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
@@ -941,5 +958,29 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
         XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
         XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
+    }
+
+    func testAFirstLineIndentMovesOnlyTheFirstLine() throws {
+        let screen = try open("""
+        VStack {
+            for side in ["start", "center", "end"] {
+                Text(spans: [["image": side + "1", "text": "*"], ["text": "\\n"], ["image": side + "2", "text": "*"]])
+                    .firstLineIndent(40).textAlign(side).fillWidth()
+            }
+            HStack { Text(spans: [["image": "fit", "text": "*"]]).firstLineIndent(40); Text(spans: [["image": "next", "text": "*"]]); Spacer() }.spacing(0)
+        }
+        """)
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, canvas, rect in pictures[name] = canvas.t.bounds(rect); return true }
+        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: shot) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
+        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 0)
+        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 20 + size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["next"]).minX, try XCTUnwrap(pictures["fit"]).maxX, accuracy: 1)
     }
 }

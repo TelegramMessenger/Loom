@@ -183,8 +183,8 @@ public struct LoomFieldEditor: Equatable, Sendable {
     @discardableResult
     public mutating func replaceText(utf16Start: Int, utf16End: Int, text raw: String, newCursorPosition: Int, session: UInt64? = nil) -> LoomFieldEditResult {
         applyInput(raw, session: session, commits: true) { editor, insert in
-            editor.edit.unmark()
-            editor.insert(insert, over: editor.span(utf16Start, utf16End), cursor: newCursorPosition) { edit, made, range in edit.replace(range, with: made) }
+            let range = editor.edit.unmark(moving: editor.span(utf16Start, utf16End))
+            editor.insert(insert, over: range, cursor: newCursorPosition) { edit, made, range in edit.replace(range, with: made) }
         }
     }
 

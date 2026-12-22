@@ -1,4 +1,5 @@
 import AppKit
+import LoomCore
 import LoomNavigation
 
 public final class LoomModalMorph {
@@ -72,8 +73,7 @@ public final class LoomModalMorph {
         let ns = window.convertToScreen(view.convert(rect, to: nil))
         guard let id = UInt32(exactly: window.windowNumber) else { return nil }
         if let captureScreenRect { return captureScreenRect(ns, id) }
-        let primaryHeight = primaryScreenHeight() ?? ns.maxY
-        let cg = CGRect(x: ns.minX, y: primaryHeight - ns.maxY, width: ns.width, height: ns.height)
+        let cg = LoomModalMorphGeometry.cgScreenRect(nsRect: ns, primaryScreenHeight: primaryScreenHeight())
         return capture(cg, window: id)
     }
 
@@ -108,9 +108,8 @@ public final class LoomModalMorph {
             return nil
         }
         let scale = view.window?.loomRasterScale ?? 2
-        let width = Int((view.bounds.width * scale).rounded())
-        let height = Int((view.bounds.height * scale).rounded())
-        guard width > 0, height > 0, let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        guard let (width, height) = LoomModalMorphGeometry.snapshotPixelSize(boundsSize: view.bounds.size, scale: scale),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return nil
         }
         forceLayerDisplay(view)
@@ -129,46 +128,26 @@ public final class LoomModalMorph {
     }
 
     private static func isMostlyBlank(_ image: CGImage) -> Bool {
-        let side = 8
+        let side = LoomModalMorphGeometry.blankSampleSide
         guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return false
         }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let sample = ctx.makeImage(), let data = sample.dataProvider?.data else { return false }
-        let pixels = data as Data
-        for row in 0..<side {
-            let start = row * sample.bytesPerRow
-            for col in 0..<side where pixels[start + col * 4 + 3] >= 8 { return false }
-        }
-        return true
+        return LoomModalMorphGeometry.isMostlyBlank(pixels: data as Data, width: side, height: side, bytesPerRow: sample.bytesPerRow)
     }
 
     public static func controlShape(_ view: NSView, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: CACornerMask) {
-        let circle = min(view.bounds.width, view.bounds.height) / 2
-        guard circle > 0 else {
-            return (0, allCorners)
-        }
-        let threshold = min(view.bounds.width, view.bounds.height) * coverageRatio
-        func scan(_ v: NSView) -> (CGFloat, CACornerMask) {
-            if let radius = roundedCornerRadius?(v) {
-                return (max(0, min(radius, min(v.bounds.width, v.bounds.height) / 2)), allCorners)
-            }
-            if let provider = v as? LoomMorphCornerProviding {
-                return (provider.morphCornerRadius, provider.morphCorners)
-            }
-            var radius = v.layer?.cornerRadius ?? 0
-            var corners = allCorners
-            for sub in v.subviews where min(sub.bounds.width, sub.bounds.height) >= threshold {
-                let hit = scan(sub)
-                if hit.0 > radius {
-                    radius = hit.0
-                    corners = hit.1
-                }
-            }
-            return (radius, corners)
-        }
-        let hit = scan(view)
-        return (min(circle, hit.0), hit.1)
+        LoomModalMorphGeometry.controlShape(
+            root: view,
+            allCorners: allCorners,
+            coverageRatio: coverageRatio,
+            boundsSize: { $0.bounds.size },
+            overrideRadius: { roundedCornerRadius?($0) },
+            providedShape: { ($0 as? LoomMorphCornerProviding).map { ($0.morphCornerRadius, $0.morphCorners) } },
+            layerCornerRadius: { $0.layer?.cornerRadius ?? 0 },
+            children: { $0.subviews }
+        )
     }
 
     public func cancel() {

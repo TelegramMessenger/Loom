@@ -4,46 +4,32 @@ import LoomCoreAnimationCA
 
 enum LoomFrameCommit {
     static var transaction = LoomAnimationTransaction()
-    private static var deliveries: [() -> Void] = []
-    private static var hostWork: [() -> Void] = []
-    private static var refreshesShaders = false
-    private static var frameWork: [() -> Void] = []
-    private static var timedWork: [(due: CFTimeInterval, work: () -> Void)] = []
+    private static var scheduler = LoomFrameCommitScheduler()
     private static var retiredLayers: [CALayer] = []
-    private static var frames = 0
-    private static var drainScheduled = false
-    private static var steppedSinceTick = false
-    private static var depth = 0
 
-    static var defers: Bool { frames > 0 }
-    static var hasPending: Bool { !deliveries.isEmpty || !frameWork.isEmpty || !hostWork.isEmpty }
-    static var queuesHostWork: Bool { Thread.isMainThread && ((frames > 0 && depth == 0) || !hostWork.isEmpty) }
+    static var defers: Bool { scheduler.defers }
+    static var hasPending: Bool { scheduler.hasPending }
+    static var queuesHostWork: Bool { scheduler.queuesHostWork(isMainThread: Thread.isMainThread) }
 
     static func beginFrames() {
-        frames += 1
+        scheduler.beginFrames()
     }
 
     static func endFrames() {
-        frames -= 1
-        if frames == 0 {
+        let result = scheduler.endFrames()
+        if result.releaseRetired {
             LoomRetiredContents.releaseLater()
-            scheduleTimedWork()
+            scheduleTimedWork(result.timedWork)
         }
-        guard frames == 0, hasPending, !drainScheduled else { return }
-        drainScheduled = true
+        guard result.shouldScheduleDrain else { return }
         DispatchQueue.main.async {
-            drainScheduled = false
-            guard frames == 0 else { return }
+            guard scheduler.finishScheduledDrain() else { return }
             drainOwnTransaction()
         }
     }
 
     static func deliver(refreshingShaders: Bool = false, _ action: @escaping () -> Void) {
-        if frames > 0 || !deliveries.isEmpty {
-            deliveries.append(action)
-            if refreshingShaders { refreshesShaders = true }
-            return
-        }
+        if scheduler.enqueueDelivery(refreshingShaders: refreshingShaders, action) { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         action()
@@ -53,17 +39,14 @@ enum LoomFrameCommit {
     }
 
     static func perform(_ action: @escaping () -> Void) {
-        guard queuesHostWork else {
-            action()
-            return
-        }
-        hostWork.append(action)
+        if scheduler.enqueueHostWork(isMainThread: Thread.isMainThread, action) { return }
+        action()
     }
 
     static func retire(_ layer: CALayer) {
-        guard frames > 0 else { return }
+        guard defers else { return }
         if retiredLayers.isEmpty {
-            frameWork.append {
+            _ = scheduler.deferWork {
                 var releasing: [CALayer] = []
                 swap(&releasing, &retiredLayers)
             }
@@ -72,73 +55,61 @@ enum LoomFrameCommit {
     }
 
     static func deferWork(_ work: @escaping () -> Void) -> Bool {
-        guard frames > 0 else { return false }
-        frameWork.append(work)
-        return true
+        scheduler.deferWork(work)
     }
 
     static func afterAnimations(on layer: CALayer, keys: [String], _ work: @escaping () -> Void) -> Bool {
-        guard frames > 0 else { return false }
+        guard defers else { return false }
         let now = CACurrentMediaTime()
-        var due = now
+        var tracks: [LoomAnimationTimingTrack] = []
         for key in keys {
             guard let animation = layer.animation(forKey: key) else { continue }
             guard animation.repeatCount == 0, animation.repeatDuration == 0, !animation.autoreverses, animation.speed > 0 else { return false }
-            let start = animation.beginTime == 0 ? now : layer.convertTime(animation.beginTime, to: nil)
-            due = max(due, start + animation.duration / Double(animation.speed))
+            let start = animation.beginTime == 0 ? nil : layer.convertTime(animation.beginTime, to: nil)
+            tracks.append(LoomAnimationTimingTrack(
+                repeatCount: Double(animation.repeatCount),
+                repeatDuration: animation.repeatDuration,
+                autoreverses: animation.autoreverses,
+                speed: Double(animation.speed),
+                startTime: start,
+                duration: animation.duration
+            ))
         }
-        timedWork.append((due, work))
-        return true
+        return scheduler.scheduleAfterAnimations(now: now, tracks: tracks, work)
     }
 
     static func inNextFrame(_ work: @escaping () -> Void) -> Bool {
-        guard frames > 0 else { return false }
-        let now = CACurrentMediaTime()
-        var index = timedWork.endIndex
-        while index > timedWork.startIndex, timedWork[index - 1].due > now { index -= 1 }
-        timedWork.insert((now, work), at: index)
-        return true
+        guard defers else { return false }
+        return scheduler.scheduleInNextFrame(now: CACurrentMediaTime(), work)
     }
 
     static func runDueWork() {
-        guard !timedWork.isEmpty else { return }
-        let now = CACurrentMediaTime()
-        var due: [() -> Void] = []
-        timedWork.removeAll { item in
-            guard item.due <= now else { return false }
-            due.append(item.work)
-            return true
-        }
-        for work in due { work() }
+        for work in scheduler.takeDueWork(now: CACurrentMediaTime()) { work() }
     }
 
-    private static func scheduleTimedWork() {
-        let pending = timedWork
-        timedWork = []
+    private static func scheduleTimedWork(_ pending: [LoomFrameCommitScheduler.TimedWork]) {
         for item in pending {
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, item.due - CACurrentMediaTime()), execute: item.work)
         }
     }
 
     static func frame(bracket: Bool = false, drains: Bool = true, _ step: () -> Void) {
-        guard depth == 0, drains else {
-            depth += 1
+        let decision = scheduler.enterFrame(bracket: bracket, drains: drains)
+        defer { scheduler.exitFrame() }
+        switch decision {
+        case .nested:
             step()
-            depth -= 1
-            return
-        }
-        LoomRetiredContents.release()
-        steppedSinceTick = true
-        depth += 1
-        defer { depth -= 1 }
-        joinRunLoopCommit()
-        guard bracket || hasPending else {
-            step()
-            return
-        }
-        transaction.commit {
-            drain()
-            step()
+        case let .topLevel(shouldBracket):
+            LoomRetiredContents.release()
+            joinRunLoopCommit()
+            guard shouldBracket else {
+                step()
+                return
+            }
+            transaction.commit {
+                drain()
+                step()
+            }
         }
     }
 
@@ -147,8 +118,8 @@ enum LoomFrameCommit {
     }
 
     static func tick(active: Bool, _ step: () -> Void) {
-        defer { steppedSinceTick = false }
-        if active || (!steppedSinceTick && hasPending) {
+        defer { scheduler.finishTick() }
+        if scheduler.shouldBracketTick(active: active) {
             frame(bracket: true, step)
         } else {
             step()
@@ -162,27 +133,16 @@ enum LoomFrameCommit {
 
     private static func drain() {
         runDueWork()
-        if !frameWork.isEmpty {
-            var work: [() -> Void] = []
-            swap(&work, &frameWork)
-            for w in work { w() }
-        }
-        if !hostWork.isEmpty {
-            var work: [() -> Void] = []
-            swap(&work, &hostWork)
-            for w in work { w() }
-        }
-        guard !deliveries.isEmpty else { return }
-        var taken: [() -> Void] = []
-        swap(&taken, &deliveries)
-        let shaders = refreshesShaders
-        refreshesShaders = false
+        for work in scheduler.takeFrameWork() { work() }
+        for work in scheduler.takeHostWork() { work() }
+        let batch = scheduler.takeDeliveries()
+        guard !batch.deliveries.isEmpty else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for a in taken { a() }
+        for action in batch.deliveries { action() }
         CATransaction.commit()
-        if shaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
-        if shaders { LoomPanelContents.contentsChanged() }
+        if batch.refreshesShaders, LoomShaders.live > 0 { LoomShaders.contentsChanged() }
+        if batch.refreshesShaders { LoomPanelContents.contentsChanged() }
     }
 }
 

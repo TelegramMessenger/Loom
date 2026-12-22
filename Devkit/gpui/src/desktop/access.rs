@@ -111,6 +111,14 @@ pub fn changed() -> bool {
     TREE.with_borrow(|tree| tree.active && tree.items != tree.shown)
 }
 
+fn supported_actions(flags: u32, named: bool) -> impl Iterator<Item = (u32, AccessibleAction)> {
+    ACTIONS.into_iter().enumerate().filter_map(move |(code, (flag, action))| {
+        let requested = flags & flag != 0 || (named && action == AccessibleAction::CustomAction);
+        let allowed = flags & DISABLED == 0 || matches!(action, AccessibleAction::Focus | AccessibleAction::ScrollIntoView);
+        (requested && allowed).then_some((code as u32, action))
+    })
+}
+
 fn node(item: &Item, scale: f64) -> Node {
     let info = item.info;
     let has = |flag: u32| info.flags & flag != 0;
@@ -144,16 +152,13 @@ fn node(item: &Item, scale: f64) -> Node {
         node.set_min_numeric_value(info.low);
         node.set_max_numeric_value(info.high);
     }
-    for (flag, action) in ACTIONS {
-        if has(flag) {
-            node.add_action(action);
+    for (_, action) in supported_actions(info.flags, !item.actions.is_empty()) {
+        node.add_action(action);
+        if action == AccessibleAction::CustomAction {
+            node.set_custom_actions(
+                item.actions.iter().enumerate().map(|(id, name)| CustomAction { id: id as i32, description: name.clone() }).collect::<Vec<_>>(),
+            );
         }
-    }
-    if !item.actions.is_empty() {
-        node.add_action(AccessibleAction::CustomAction);
-        node.set_custom_actions(
-            item.actions.iter().enumerate().map(|(id, name)| CustomAction { id: id as i32, description: name.clone() }).collect::<Vec<_>>(),
-        );
     }
     node
 }
@@ -184,10 +189,7 @@ fn listen(window: &mut Window) {
         tree.ids.iter().zip(&tree.items).map(|(id, item)| (*id, item.key, item.info.flags, !item.actions.is_empty())).collect()
     });
     for (id, key, flags, named) in targets {
-        for (code, (flag, action)) in ACTIONS.into_iter().enumerate() {
-            if flags & flag == 0 && !(named && action == AccessibleAction::CustomAction) {
-                continue;
-            }
+        for (code, action) in supported_actions(flags, named) {
             window.on_a11y_action(id, action, move |data, window, cx| {
                 let (value, text) = match data {
                     Some(ActionData::NumericValue(value)) => (*value, ""),
@@ -195,7 +197,7 @@ fn listen(window: &mut Window) {
                     Some(ActionData::Value(text)) => (f64::NAN, &**text),
                     _ => (f64::NAN, ""),
                 };
-                perform(key, code as u32, value, text);
+                perform(key, code, value, text);
                 settle(window, cx);
             });
         }
@@ -301,6 +303,42 @@ mod tests {
             help: String::new(),
             actions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn disabled_controls_keep_navigation_without_activation() {
+        let mut item = sample_item();
+        item.info.flags |= DISABLED | MENU | FOCUS | REVEAL;
+        item.actions.push("Send silently".into());
+        let button = node(&item, 1.);
+        assert!(button.is_disabled());
+        assert!(button.supports_action(AccessibleAction::Focus));
+        assert!(button.supports_action(AccessibleAction::ScrollIntoView));
+        assert!(!button.supports_action(AccessibleAction::Click));
+        assert!(!button.supports_action(AccessibleAction::ShowContextMenu));
+        assert!(!button.supports_action(AccessibleAction::CustomAction));
+        assert!(button.custom_actions().is_empty());
+        assert_eq!(
+            supported_actions(item.info.flags, true).collect::<Vec<_>>(),
+            [(4, AccessibleAction::Focus), (6, AccessibleAction::ScrollIntoView)]
+        );
+
+        item.info.flags &= !DISABLED;
+        let enabled = node(&item, 1.);
+        assert!(enabled.supports_action(AccessibleAction::Click));
+        assert!(enabled.supports_action(AccessibleAction::ShowContextMenu));
+        assert!(enabled.supports_action(AccessibleAction::CustomAction));
+        assert_eq!(enabled.custom_actions()[0].description, "Send silently");
+
+        item.actions.clear();
+        item.info.role = 7;
+        item.info.flags = DISABLED | RANGE | ADJUST | EDIT;
+        let slider = node(&item, 1.);
+        assert!(!slider.supports_action(AccessibleAction::Increment));
+        assert!(!slider.supports_action(AccessibleAction::Decrement));
+        assert!(!slider.supports_action(AccessibleAction::SetValue));
+        assert_eq!(slider.numeric_value(), Some(item.info.value));
+        assert_eq!(supported_actions(item.info.flags, false).count(), 0);
     }
 
     #[test]

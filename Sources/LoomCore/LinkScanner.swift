@@ -46,7 +46,9 @@ enum LoomLinkScanner {
                     continue
                 }
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 58,
-                      atom.count >= 6, text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
+                      atom.count >= 6,
+                      atom.upperBound - 6 == atom.lowerBound || !isASCIIAlphanumeric(units[atom.upperBound - 7]),
+                      text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
                 link = mailtoLink(units, at: atom.upperBound, before: word.upperBound)
                 if link == nil {
                     cursor = atom.upperBound + 1

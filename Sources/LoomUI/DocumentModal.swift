@@ -1,6 +1,5 @@
 import AppKit
 import LoomCore
-import LoomLayoutPlans
 
 public protocol LoomDocumentModalMorphing: AnyObject {
     var isOpening: Bool { get }
@@ -34,29 +33,6 @@ public protocol LoomDocumentModalContent: AnyObject {
 }
 
 public final class LoomDocumentModal: NSObject {
-    public enum KeyResult {
-        case invoked
-        case rejected
-        case invokeNext
-    }
-
-    public struct Traits {
-        public var handlesEvents = true
-        public var handlesAllEvents = true
-        public var redirectsMouse = false
-        public var closable = true
-        public var fullScreen = false
-        public var contentBelow = false
-        public var dynamicSize = false
-        public var placed = false
-        public var visualEffect = false
-        public var accepts = false
-        public var cancels = false
-        public var focus: Bool? = true
-
-        public init() {}
-    }
-
     public struct Chrome {
         public var document: Document
         public var state: [String: Value]
@@ -180,35 +156,6 @@ public final class LoomDocumentModal: NSObject {
 
     public static var presented: [LoomDocumentModal] { registry.compactMap(\.modal) }
 
-    private static let planLock = NSLock()
-    private static var planner = LoomLayoutPlan(document: LoomPlans.modal)
-    private static var style = planner.evaluate("metrics", [])
-
-    public static func installLayoutTokens(_ tokens: [String: Int]) {
-        let plan = LoomLayoutPlan(document: LoomPlans.modal, tokens: .record(tokens.mapValues(Value.int)))
-        let metrics = plan.evaluate("metrics", [])
-        planLock.lock()
-        planner = plan
-        style = metrics
-        planLock.unlock()
-    }
-
-    public static var metrics: LoomRecord {
-        planLock.lock()
-        defer { planLock.unlock() }
-        return style
-    }
-
-    static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        planLock.lock()
-        defer { planLock.unlock() }
-        return planner.evaluate(name, arguments)
-    }
-
-    static func styled(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        evaluate(name, arguments + [.record(metrics)])
-    }
-
     public private(set) var content: LoomDocumentModalContent?
     public let rootView: LoomDocumentModalView
     public let presentingWindow: NSWindow
@@ -252,8 +199,7 @@ public final class LoomDocumentModal: NSObject {
         self.animated = animated
         self.isOverlay = isOverlay
         let traits = content.modalTraits
-        let bindings = Self.evaluate("modalBindings", [.bool(traits.handlesEvents), .bool(traits.handlesAllEvents),
-            .bool(traits.redirectsMouse), .bool(isOverlay), traits.focus.map(Value.bool) ?? .null, .bool(traits.contentBelow)])
+        let bindings = Self.bindings(traits, overlay: isOverlay)
         blocksContentInteraction = bindings["blocks"] == .bool(true)
         let parentBounds = (parentView ?? window.contentView)?.bounds ?? content.modalFrame
         let root = Self.root(parentBounds, window, content)
@@ -308,29 +254,23 @@ public final class LoomDocumentModal: NSObject {
         let subviews = view.subviews
         for modal in presented.reversed() where modal.parentView == nil && modal.presentingWindow.contentView === view {
             let root = modal.rootView
-            guard !root.isPassivePreview, let index = subviews.firstIndex(of: root.view), !root.view.isHidden else { continue }
-            var visible = Array(subviews[index...])
-            if let contentView = modal.content?.view, let below = subviews.firstIndex(of: contentView), below < index {
-                visible.insert(contentView, at: 0)
+            if let visible = accessibilityChildren(in: subviews, root: root.view, passive: root.isPassivePreview,
+                                                   hidden: root.view.isHidden, content: modal.content?.view) {
+                return visible
             }
-            return visible
         }
         return nil
     }
 
     public func route(_ event: String, _ args: [Value] = []) -> KeyResult {
         guard let content else { return .invokeNext }
-        let traits = content.modalTraits
-        let input = Self.evaluate("modalInput", [.string(event), .bool(traits.handlesEvents), .bool(traits.redirectsMouse), .bool(isClosing),
-            .bool(traits.closable), .bool(traits.accepts), .bool(traits.cancels), rootView.value("footer") ?? .null])
-        let action = input.layoutName("action")
-        let result = action == "ignore" ? nil : content.modalPerform(action, args, in: self)
-        if let result { return result }
-        return input["consume"] == .bool(true) ? .invoked : .rejected
+        return Self.route(event, traits: content.modalTraits, isClosing: isClosing, footer: rootView.value("footer")) {
+            content.modalPerform($0, args, in: self)
+        }
     }
 
     private static func root(_ bounds: NSRect, _ window: NSWindow, _ content: LoomDocumentModalContent) -> LoomRecord {
-        evaluate("modalRoot", [rectValue(bounds), .double(host.inset(window)), .bool(content.modalTraits.fullScreen), rectValue(content.modalFrame)])
+        root(bounds, inset: host.inset(window), fullScreen: content.modalTraits.fullScreen, initial: content.modalFrame)
     }
 
     private var topView: NSView { parentView ?? presentingWindow.contentView! }
@@ -369,10 +309,6 @@ public final class LoomDocumentModal: NSObject {
             content.modalLayout(CGRect(origin: .zero, size: page), duration: animate ? duration : nil, curve: curveName)
             rootView.refreshContent()
         }
-    }
-
-    public static func requested(_ size: NSSize) -> Value {
-        .list([.double(size.width), .double(size.height)])
     }
 
     public func show() {
@@ -566,14 +502,6 @@ public final class LoomDocumentModal: NSObject {
         return region
     }
 
-    private static func rectValue(_ rect: NSRect) -> Value {
-        .list([.double(Double(rect.minX)), .double(Double(rect.minY)), .double(Double(rect.width)), .double(Double(rect.height))])
-    }
-
-    private static func flight(_ from: CGRect, _ to: CGRect) -> [Value] {
-        [styled("exitSheet", [rectValue(from), rectValue(to)])["body"]!]
-    }
-
     private static func kindName(_ appear: LoomModalView.Appear) -> String {
         switch appear {
         case .bottomToCenter: return "bottom"
@@ -739,13 +667,9 @@ public final class LoomDocumentModal: NSObject {
             .record(["attached": .bool(modal.rootView.view.superview != nil), "full": modal.rootView.value("full") ?? .null,
                      "blur": modal.rootView.value("blur") ?? .null, "alpha": modal.rootView.value("dimAlpha") ?? .null])
         }
-        let plan = styled("modalStack", [.list(items), stack.firstIndex(where: { $0 === changing }).map(Value.int) ?? .null,
-            .bool(closing), .bool(animated)])
-        for item in plan["blur"]?.asList ?? [] {
-            guard case let .record(entry) = item, let index = entry["index"]?.asInt, stack.indices.contains(index) else { continue }
-            stack[index].rootView.set(["blurShown": entry["visible"]!])
-        }
-        if let index = plan["target"]?.asInt, stack.indices.contains(index), let args = plan["handover"]?.asList {
+        syncBackdrops(items, changing: stack.firstIndex(where: { $0 === changing }), closing: closing, animated: animated) { index, visible in
+            stack[index].rootView.set(["blurShown": visible])
+        } handOver: { index, args in
             stack[index].rootView.play("handOver", args)
         }
     }

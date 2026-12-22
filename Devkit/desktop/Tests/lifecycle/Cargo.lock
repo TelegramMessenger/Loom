@@ -3030,6 +3030,7 @@ dependencies = [
  "tiny-skia-path",
  "wayland-client",
  "wayland-protocols",
+ "windows",
  "winsafe",
  "x11rb",
  "zbus 5.19.0",

@@ -2,6 +2,8 @@ mod access;
 #[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
+mod dialogs;
+#[cfg(target_os = "windows")]
 mod displays;
 mod drops;
 mod field;
@@ -22,6 +24,8 @@ mod surface;
 mod text;
 #[cfg(target_os = "windows")]
 mod trace;
+#[cfg(target_os = "windows")]
+mod transport;
 mod window;
 #[cfg(target_os = "windows")]
 mod workspace;

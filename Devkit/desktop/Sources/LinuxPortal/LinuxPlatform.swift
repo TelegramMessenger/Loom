@@ -22,6 +22,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var location: PlatformLocation { base.location }
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
+    public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
     public var geocoder: PlatformGeocoder { base.geocoder }
     public var biometricsAvailable: Bool { base.biometricsAvailable }

@@ -33,10 +33,10 @@ final class PlatformTests: XCTestCase {
     func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
         let base = Platform.current
         let platform = WindowsPlatform(FakeOwner())
-        XCTAssertTrue(platform.mediaControls === base.mediaControls)
         XCTAssertTrue(platform.location === base.location)
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
+        XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
         XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
     }
