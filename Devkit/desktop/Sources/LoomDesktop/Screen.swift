@@ -42,7 +42,7 @@ final class Screen: LoomRuntimeDelegate {
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
-    private var requestedMore = Set<ObjectIdentifier>()
+    private let loadMore = LoomLoadMoreTracker()
     private var nested: [String: Screen] = [:]
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
@@ -197,6 +197,7 @@ final class Screen: LoomRuntimeDelegate {
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
         if parent == nil { describe() }
+        loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
@@ -801,7 +802,6 @@ final class Screen: LoomRuntimeDelegate {
                 e.scrollOffset.y = CGFloat(step.newOffset)
                 e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
                 painter.scrolled = (e, painter.time)
-                more(e)
             } else {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
@@ -828,29 +828,6 @@ final class Screen: LoomRuntimeDelegate {
         if let pressing, pressing.style.onMagnify != nil { return pressing }
         guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
         return e
-    }
-
-    private func more(_ scroll: Element) {
-        let withinThreshold = scroll.maxScrollOffset - scroll.scrollOffset.y < 400
-        scroll.forEachDescendant { e in
-            guard let fields = e.style.loadMore.fields else { return }
-            let id = ObjectIdentifier(e)
-            let loading = fields["loading"]?.isTruthy == true
-            let enabled = fields["enabled"]?.isTruthy != false
-            if !withinThreshold || !enabled {
-                self.requestedMore.remove(id)
-                return
-            }
-            guard ScrollRouter.loadMoreNeeded(
-                offset: Double(scroll.scrollOffset.y),
-                maxOffset: Double(scroll.maxScrollOffset),
-                threshold: 400,
-                alreadyRequested: self.requestedMore.contains(id),
-                loading: loading
-            ) else { return }
-            self.requestedMore.insert(id)
-            _ = self.runtime.handle("loadMore", [fields["id"] ?? .string("list")])
-        }
     }
 
     private func window(_ e: Element) -> Affine {
