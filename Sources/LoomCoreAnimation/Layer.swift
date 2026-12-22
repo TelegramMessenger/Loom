@@ -42,7 +42,7 @@ public final class LoomAnimationLayer {
     public var isAttached: Bool { timeline != nil }
 
     package func synchronizeRenderer(_ body: () -> Void) {
-        timeline?.performRender(body)
+        timeline?.performDelivery(body)
     }
 
     init(_ state: LoomLayerState, timeline: LoomAnimationTimeline) {

@@ -44,10 +44,19 @@ state to its renderer. Frame batches contain only changed presentation values.
   samples the previous track at commit time, even after skipped frames.
   Omit timing for an immediate update, including reduced motion.
 - Completion receives `true` on success and `false` on cancellation, invalid
-  input or supersession. Callbacks run after presentation updates and can
-  commit another transaction. Commits made by a synchronous layer observer
-  during rendering run after the current batch returns. Release captures that would keep an active
-  timeline alive indefinitely.
+  input or supersession. Each transaction delivers its changed values, then
+  its completions, before starting the next transaction. This also applies
+  to rejected transactions and changes that need no rendering.
+- A renderer, binding observer or completion can call `commit` or `advance`.
+  The transaction builder runs immediately, but the timeline applies the work
+  in submission order after the current delivery. For example, if rendering
+  queues B and the first completion queues C, the remaining completions still
+  see A's presentation, then B runs before C. The outermost call drains the
+  queue before returning. Do not rely on a nested call updating state inline.
+- `remove` detaches the handle and stops its active tracks immediately, even
+  inside a renderer. Their cancellation callbacks join the same queue as a
+  group. Writes still waiting for that handle fail when applied. Release
+  captures that would keep an active timeline alive indefinitely.
 - Use named timing, cubic Bézier or the same spring curves available through
   `LoomCore.LoomCurve`. Optional keyframes give intermediate scalar values at
   strictly increasing fractions between zero and one. The timing function

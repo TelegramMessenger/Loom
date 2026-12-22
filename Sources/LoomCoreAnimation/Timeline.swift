@@ -87,8 +87,14 @@ public final class LoomAnimationTimeline {
     private let render: ([LoomAnimationUpdate]) -> Void
     private var time = 0.0
     private var active: [Track] = []
-    private var rendering = false
-    private var pending: [(Transaction, Double)] = []
+
+    private enum Delivery {
+        case transaction(Transaction, Double)
+        case cancellation([(Bool) -> Void])
+    }
+
+    private var delivering = false
+    private var pending: [Delivery] = []
 
     public init(render: @escaping ([LoomAnimationUpdate]) -> Void = { _ in }) {
         self.render = render
@@ -109,42 +115,50 @@ public final class LoomAnimationTimeline {
             if let callback = track.change.completion { cancelled.append(callback) }
             return true
         }
-        for callback in cancelled { callback(false) }
+        if !cancelled.isEmpty { submit(.cancellation(cancelled)) }
     }
 
     public func commit(at time: Double, _ changes: (inout Transaction) -> Void) {
         var transaction = Transaction()
         changes(&transaction)
-        apply(transaction, at: time)
+        submit(.transaction(transaction, time))
     }
 
     public func advance(to time: Double) {
-        apply(Transaction(), at: time)
+        submit(.transaction(Transaction(), time))
     }
 
-    private func apply(_ transaction: Transaction, at timestamp: Double) {
-        if rendering {
-            pending.append((transaction, timestamp))
-            return
+    private func submit(_ delivery: Delivery) {
+        if delivering {
+            pending.append(delivery)
+        } else {
+            performDelivery { deliver(delivery) }
         }
-        applyNow(transaction, at: timestamp)
     }
 
-    func performRender(_ body: () -> Void) {
-        if rendering {
+    private func deliver(_ delivery: Delivery) {
+        switch delivery {
+        case let .transaction(transaction, timestamp):
+            applyNow(transaction, at: timestamp)
+        case let .cancellation(callbacks):
+            for callback in callbacks { callback(false) }
+        }
+    }
+
+    func performDelivery(_ body: () -> Void) {
+        if delivering {
             body()
             return
         }
-        rendering = true
+        delivering = true
         body()
-        var index = 0
-        while index < pending.count {
-            let (batch, timestamp) = pending[index]
-            index += 1
-            applyNow(batch, at: timestamp)
+        var batch: [Delivery] = []
+        while !pending.isEmpty {
+            swap(&batch, &pending)
+            batch.reverse()
+            while let next = batch.popLast() { deliver(next) }
         }
-        if index > 0 { pending.removeAll() }
-        rendering = false
+        delivering = false
     }
 
     private func applyNow(_ transaction: Transaction, at timestamp: Double) {
@@ -201,7 +215,7 @@ public final class LoomAnimationTimeline {
             }
         }
 
-        if !updates.isEmpty { performRender { render(updates) } }
+        if !updates.isEmpty { render(updates) }
         for (callback, success) in callbacks { callback(success) }
     }
 }
