@@ -506,6 +506,8 @@ def markdown(result):
 
 
 def duel(options):
+    if options.backend == "desktop" and os.environ.get("LOOM_DESKTOP"):
+        fail("LOOM_DESKTOP runs one binary for both checkouts; unset it and run Devkit/desktop/package.sh in each")
     base, head = Suite(options.base), Suite(options.head)
     shared = [n for n in head.names() if n in base.names()]
     names = [n for n in pick(head, options.benches) if n in shared]

@@ -6,6 +6,7 @@ import pathlib
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 HOME = pathlib.Path(__file__).resolve().parent
 loader = importlib.machinery.SourceFileLoader("arena", str(HOME / "arena"))
@@ -196,6 +197,12 @@ class Records(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_desktop_duel_rejects_a_shared_executable(self):
+        options = types.SimpleNamespace(backend="desktop", base="base", head="head")
+        with patch.dict(arena.os.environ, LOOM_DESKTOP="/shared/LoomDesktop"):
+            with self.assertRaisesRegex(SystemExit, "one binary"):
+                arena.duel(options)
+
     def test_a_screen_can_name_its_scenario(self):
         with tempfile.TemporaryDirectory() as root:
             folder = pathlib.Path(root).resolve() / "packages/A/Sources/A/Loom"
