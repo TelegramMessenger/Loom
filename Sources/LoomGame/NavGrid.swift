@@ -707,7 +707,7 @@ public final class LoomNavGrid {
         guard from.x.isFinite, from.y.isFinite, to.x.isFinite, to.y.isFinite else { return false }
         let r = self.radius(radius)
         let a = clamp(from), b = clamp(to)
-        guard let start = visibleCells(a, r).first ?? nearestWalkable(a, r) else { return false }
+        guard b == to, let start = visibleCells(a, r).first ?? nearestWalkable(a, r) else { return false }
         let exits = visibleCells(b, r)
         guard !exits.isEmpty else { return false }
         ensureComponents(r)
