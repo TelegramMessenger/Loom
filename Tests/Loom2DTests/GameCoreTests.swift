@@ -886,6 +886,21 @@ final class GameCoreTests: XCTestCase {
         run(p, frames: 180, hz: 60)
         XCTAssertEqual(Double(position(p, "box").y), 56, accuracy: 2)
     }
+
+    func testTilemapCollidesMustNameItsLayers() {
+        func source(_ collides: String) -> String {
+            GameCoreTests.art + """
+
+            tilemap floor(tileset: "tiles", tile: 8, legend: ["#": 0], layers: ["back": "#", "ground": "#"], collides: \(collides))
+            import p2d
+            Physics { Tilemap("floor") }
+            """
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source("[\"ground\"]")))
+        for wrong in ["\"ground\"", "[\"grund\"]", "[1]"] {
+            XCTAssertThrowsError(try LoomCompiler.compile(source(wrong)), wrong)
+        }
+    }
 }
 
 private extension Value {
