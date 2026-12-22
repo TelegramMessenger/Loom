@@ -203,8 +203,11 @@ final class Screen: LoomRuntimeDelegate {
         return p
     }
 
+    private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+
     func hit(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-        hit(runtime.root, p) { e, _ in match(e) }
+        guard let found = hit(runtime.root, p, { e, _ in match(e) }), !isBusy(found.element) else { return nil }
+        return found
     }
 
     private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
@@ -439,12 +442,12 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
-        if let (e, local) = hit(p, { $0.style.onScroll != nil && !$0.style.disabled }), let action = e.style.onScroll {
+        if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
         }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
-        var node = hit(p) { $0.kind == .scroll || $0.kind == .hscroll }?.element
+        var node = hit(runtime.root, p) { e, _ in e.kind == .scroll || e.kind == .hscroll }?.element
         while let e = node {
             if e.kind == .scroll {
                 let id = String(describing: ObjectIdentifier(e))
@@ -634,7 +637,7 @@ final class Screen: LoomRuntimeDelegate {
         case 2, 3, 4, 6, 100:
             if field.editor.finishComposingText(session: session).committed { save(field) }
             if let tap = e.style.onTap {
-                runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true)
+                if !isBusy(e) { runtime.perform(action: tap, on: e, arguments: [.string(field.edit.text)], directInput: true) }
             } else if action == 100, Field.multiline(e) {
                 return finishImeEdit(field, field.editor.commitText("\n", newCursorPosition: 1, session: session))
             }
@@ -736,7 +739,10 @@ final class Screen: LoomRuntimeDelegate {
         let steps = selection.isEmpty || extending || word || far
         switch name {
         case "enter":
-            if let action = e.style.onTap { return runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
+            if let action = e.style.onTap {
+                if !isBusy(e) { runtime.perform(action: action, on: e, arguments: [.string(edit.text)], directInput: true) }
+                return
+            }
             if e.style.lineLimit > 1 { edited(field) { $0.replace(with: "\n") } }
         case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
@@ -767,7 +773,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func page(_ name: String) {
-        guard let (e, _) = hit(pointer ?? CGPoint(x: size.width / 2, y: size.height / 2), { $0.kind == .scroll && $0.maxScrollOffset > 0 }) else { return }
+        guard let (e, _) = hit(runtime.root, pointer ?? CGPoint(x: size.width / 2, y: size.height / 2), { e, _ in e.kind == .scroll && e.maxScrollOffset > 0 }) else { return }
         let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -e.frame.height * 0.9, "pagedown": e.frame.height * 0.9, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
         guard let step = steps[name] else { return }
         e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
