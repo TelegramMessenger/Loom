@@ -87,13 +87,8 @@ public struct ScrollRouter: Equatable, Sendable {
             axis = locked
         } else {
             axis = redirect || abs(safeDX) > abs(safeDY) ? .horizontal : .vertical
-            if precise {
-                lockedAxis = axis
-                ownerID = nil
-            } else {
-                lockedAxis = nil
-                ownerID = nil
-            }
+            lockedAxis = precise && chain.contains(where: { $0.axis == axis && $0.maxOffset > 0 }) ? axis : nil
+            ownerID = nil
         }
 
         if time.isFinite {

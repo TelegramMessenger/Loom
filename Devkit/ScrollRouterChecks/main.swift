@@ -48,6 +48,28 @@ private func checkAxisLockAndDiagonal() -> CaseResult {
     return r
 }
 
+private func checkGestureStartsWithoutOverflow() -> CaseResult {
+    var r = CaseResult(name: "gesture_starts_without_overflow")
+    var router = ScrollRouter()
+    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
+    let list = ScrollTarget(id: "list", axis: .vertical, offset: 30, maxOffset: 500)
+    let across = router.route(chain: [tabs, list], dx: -8, dy: 0, precise: true, time: 0)
+    r.check(across.steps.isEmpty && across.unconsumed == 8, "fitting tabs leave horizontal movement unused")
+    r.check(router.lockedAxis == nil && router.ownerID == nil, "fitting tabs cannot capture a gesture")
+    let down = router.route(chain: [tabs, list], dx: -1, dy: -12, precise: true, time: 0.016)
+    r.check(router.ownerID == "list" && down.steps.first?.newOffset == 42, "the list takes the first vertical movement")
+
+    let strip = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 150)
+    _ = router.route(chain: [strip], dx: 0, dy: -6, precise: true, time: 1)
+    let sideways = router.route(chain: [strip], dx: -9, dy: 0, precise: true, time: 1.016)
+    r.check(router.ownerID == "tabs" && sideways.steps.first?.newOffset == 9, "a missing vertical target cannot block the strip")
+
+    _ = router.route(chain: [strip, list], dx: 8, dy: 0, precise: true, time: 2)
+    let reverse = router.route(chain: [strip, list], dx: -5, dy: -20, precise: true, time: 2.016)
+    r.check(router.ownerID == "tabs" && reverse.steps.first?.newOffset == 5, "an overflowing strip at its edge keeps the axis")
+    return r
+}
+
 private func checkDefaultStripWheel() -> CaseResult {
     var r = CaseResult(name: "default_strip_wheel")
     var router = ScrollRouter()
@@ -186,6 +208,7 @@ private func checkHighVolumeReplayLatency() -> CaseResult {
 
 private let results = [
     checkAxisLockAndDiagonal(),
+    checkGestureStartsWithoutOverflow(),
     checkDefaultStripWheel(),
     checkParentHandoffNoDoubling(),
     checkShrunkTargetHandoff(),
