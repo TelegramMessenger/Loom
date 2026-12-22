@@ -1,4 +1,4 @@
-use super::{field, media, stage, surface, text};
+use super::{drops, field, media, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
@@ -137,7 +137,7 @@ const NAMED: [&str; 17] = [
 
 impl Render for Screen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        drops::accept(div())
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
@@ -181,6 +181,7 @@ impl Render for Screen {
                     |_, scene, window, cx| {
                         scene.paint(window);
                         listen(window);
+                        drops::listen(window);
                         field::install(window, cx);
                         window.defer(cx, settle);
                     },
@@ -193,7 +194,7 @@ impl Render for Screen {
 
 fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-        if phase.bubble() {
+        if phase.bubble() && !cx.has_active_drag() {
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
             settle(window, cx);
@@ -208,7 +209,7 @@ fn listen(window: &mut Window) {
         }
     });
     window.on_mouse_event(|e: &MouseUpEvent, phase, window, cx| {
-        if phase.bubble() {
+        if phase.bubble() && !cx.has_active_drag() {
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
@@ -404,6 +405,19 @@ pub fn loom_host_send_mouse(kind: u32, x: f32, y: f32, secondary: bool) {
         _ => gpui::PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }),
     };
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(event)));
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_files(x: f32, y: f32, paths: char_p::Ref<'_>, released: bool) {
+    let position = gpui::point(px(x), px(y));
+    let paths = gpui::ExternalPaths(paths.to_str().split('\n').map(Into::into).collect());
+    let last = if released { gpui::FileDropEvent::Submit { position } } else { gpui::FileDropEvent::Exited };
+    QUEUE.with_borrow_mut(|q| {
+        for event in [gpui::FileDropEvent::Entered { position, paths }, gpui::FileDropEvent::Pending { position }, last] {
+            q.push(Step::Input(gpui::PlatformInput::FileDrop(event)));
+        }
+    });
 }
 
 #[cfg(feature = "capture")]

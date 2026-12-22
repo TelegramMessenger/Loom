@@ -42,6 +42,12 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 `--preedit text@start,end` sets marked text the way an input method does and `--commit text` commits it. The range is the selection inside the marked text in UTF-16 units.
 
+`--drop x,y,path[,path]` drags files over a point and drops them, `--drag` leaves without dropping. The view under the pointer gets them through `onDropHover` and `onDrop`:
+
+```sh
+python3 Tests/drop/check.py dist/LoomDesktop
+```
+
 `--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
 
 ```sh

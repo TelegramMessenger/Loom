@@ -21,6 +21,8 @@ final class Screen: LoomRuntimeDelegate {
     private var size: CGSize
     private var pointer: CGPoint?
     private var hoverTarget: Element?
+    var files: [String] = []
+    private var dropTargets: [Element] = []
     private var pressStart = CGPoint.zero
     private var drag: Element?
     private var pressing: Element?
@@ -125,7 +127,7 @@ final class Screen: LoomRuntimeDelegate {
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
         let rowGeneration = session.rowGeneration
-        session.keptElements = [painter.field?.element, painter.pressed, drag, hoverTarget].compactMap { $0 }
+        session.keptElements = [painter.field?.element, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
         for _ in 0..<4 {
             let appeared = appear(root), measured = measure()
@@ -445,6 +447,37 @@ final class Screen: LoomRuntimeDelegate {
             if value != s.value { change(e, .double(value)) }
         }
     }
+    private static func takesFiles(_ e: Element) -> Bool {
+        let s = e.style
+        return (s.onDrop != nil || s.onDropHover != nil) && !s.disabled && s.dropKinds & DropKinds.files != 0
+    }
+
+    func dragFiles(to p: CGPoint?) {
+        var chain: [Element] = [], next = p.flatMap { hit($0, Self.takesFiles)?.element }
+        while let e = next {
+            if Self.takesFiles(e) { chain.append(e) }
+            next = e.parent
+        }
+        let old = dropTargets
+        dropTargets = chain
+        let content: [Value] = [DropKinds.list(DropKinds.files), .list(files.map { .string($0) }), .string("")]
+        func report(_ e: Element, _ inside: Bool) {
+            if let action = e.style.onDropHover { runtime.perform(action: action, on: e, arguments: [.bool(inside)] + content) }
+        }
+        for e in old where !chain.contains(where: { $0 === e }) { report(e, false) }
+        for e in chain.reversed() where !old.contains(where: { $0 === e }) { report(e, true) }
+        if p == nil { files = [] }
+        loom_host_redraw()
+    }
+
+    func dropFiles(at p: CGPoint) {
+        dragFiles(to: p)
+        if let e = hit(p, { Self.takesFiles($0) && $0.style.onDrop != nil })?.element, let action = e.style.onDrop {
+            runtime.perform(action: action, on: e, arguments: [DropKinds.list(DropKinds.files), .list(files.map { .string($0) }), .string(""), .string("")])
+        }
+        dragFiles(to: nil)
+    }
+
 
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil }), let action = e.style.onMenu else { return }

@@ -2,6 +2,7 @@
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod displays;
+mod drops;
 mod field;
 #[cfg(feature = "capture")]
 mod lifecycle;
