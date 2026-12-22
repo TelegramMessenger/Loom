@@ -49,8 +49,9 @@ final class Painter {
         let frame = Affine.translation(Double(e.frame.minX), Double(e.frame.minY))
         let sx = Double(s.scale * s.scaleX) * (s.flipsForRightToLeft ? -1 : 1), sy = Double(s.scale * s.scaleY)
         guard sx != 1 || sy != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 else { return frame }
-        let w = Double(e.frame.width) / 2, h = Double(e.frame.height) / 2
-        return Affine.translation(-w, -h).then(.rotation(Double(s.rotation) * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + Double(s.offsetX), h + Double(s.offsetY))).then(frame)
+        let anchor = s.transformAnchor
+        let x = Double(e.frame.width * anchor.x), y = Double(e.frame.height * anchor.y)
+        return Affine.translation(-x, -y).then(.rotation(Double(s.rotation) * .pi / 180)).then(.scale(sx, sy)).then(.translation(x + Double(s.offsetX), y + Double(s.offsetY))).then(frame)
     }
 
     static func children(_ e: Element) -> [Element] {
