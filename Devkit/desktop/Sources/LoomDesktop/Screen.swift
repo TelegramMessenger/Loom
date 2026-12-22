@@ -1211,7 +1211,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func accessNodes() -> [Access.Node] {
         Access(screen: self, type: type, field: painter.field, texts: painter.texts, place: { self.window($0).then(self.placement) },
-               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }, busy: isBusy).nodes(runtime.root)
+               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
     }
 
     func release(except screen: Screen) {

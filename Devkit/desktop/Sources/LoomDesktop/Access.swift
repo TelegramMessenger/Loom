@@ -86,7 +86,6 @@ struct Access {
     let texts: FieldTexts
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
-    let busy: (Element) -> Bool
 
     func nodes(_ root: Element) -> [Node] {
         var found: [Node] = []
@@ -98,7 +97,13 @@ struct Access {
     private func visit(_ e: Element, _ found: inout [Node]) {
         let s = e.style
         if s.hidden || s.accessibilityRole == "none" || s.accessibilityRole == "sensitive" { return }
-        if let inner = embedded(e) { return found.append(contentsOf: busy(e) ? inner.accessNodes().map(\.waiting) : inner.accessNodes()) }
+        let start = found.count
+        defer {
+            if s.busy {
+                for i in start..<found.count { found[i] = found[i].waiting }
+            }
+        }
+        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if let role = role(e) {
             var node = describe(e, role)

@@ -151,6 +151,35 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(node.value, "")
     }
 
+    func testBusyControlsReportOnlyAvailableActions() throws {
+        let screen = try open("""
+        state waiting = true
+        state tab = 0
+        VStack {
+            VStack {
+                Button("Send").onTap { emit("sent") }.accessibilityAction("Later") { emit("later") }
+                Segments(titles: ["Day", "Night"], binding: $tab)
+            }.busy(waiting)
+            Button("Stop").onTap { waiting = false }
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Send", "Day", "Night", "Stop"])
+        for node in nodes.prefix(3) {
+            XCTAssertFalse(node.enabled, node.label)
+            XCTAssertTrue(node.allowed.isEmpty, node.label)
+            XCTAssertTrue(node.names.isEmpty, node.label)
+        }
+        try perform(screen, "Send", .press)
+        XCTAssertTrue(events.isEmpty)
+        try perform(screen, "Stop", .press)
+        let ready = screen.accessNodes()
+        XCTAssertEqual(ready.first?.names, ["Later"])
+        XCTAssertTrue(ready.prefix(3).allSatisfy { $0.enabled && $0.allowed.contains(.press) })
+        try perform(screen, "Send", .press)
+        XCTAssertEqual(events, ["sent"])
+    }
+
     func testABusyViewBlocksTheScreenEmbeddedInIt() throws {
         let window = try open("state waiting = true\nVStack { VStack { Media(\"screen:child\").frame(width: 200, height: 100) }.busy(waiting); Button(\"Stop\").onTap { waiting = false } }")
         let child = try open("VStack { Button(\"Send\").frame(width: 200, height: 40).onTap { emit(\"send\") }.accessibilityAction(\"Later\") { emit(\"later\") } }")
