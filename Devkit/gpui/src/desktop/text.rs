@@ -406,10 +406,13 @@ impl Block {
                     let gx = s.x + f32::from(glyph.position.x) + kern * painted as f32;
                     let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
                     let side = px(style.size * scale);
-                    let result = if glyph.is_emoji {
+                    let color = ink.unwrap_or(style.color).opacity(opacity);
+                    let result = if !glyph.is_emoji {
+                        window.paint_glyph(origin, run.font_id, glyph.id, side, color)
+                    } else if color.a > 0. {
                         window.paint_emoji(origin, run.font_id, glyph.id, side)
                     } else {
-                        window.paint_glyph(origin, run.font_id, glyph.id, side, ink.unwrap_or(style.color).opacity(opacity))
+                        Ok(())
                     };
                     if let Err(e) = result {
                         eprintln!("Loom text: {e}");
@@ -656,5 +659,55 @@ mod tests {
             }
             assert_eq!(from, text.len());
         }
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod painted_emoji_tests {
+    use super::*;
+    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas};
+    use std::ffi::CStr;
+
+    struct Label {
+        text: &'static CStr,
+        color: u32,
+        opacity: f32,
+    }
+
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let Label { text, color, opacity } = *self;
+            let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
+                install(window.text_system().clone());
+                loom_text_begin();
+                loom_text_span(text.into(), c".SystemUIFont".into(), 20., 400., 0, color, 0, 0.);
+                let id = loom_text_end(80., 1, 0, 0.);
+                if let Some(block) = block(id) {
+                    block.paint(0, 4., 28., 1., opacity, None, window);
+                }
+                loom_text_free(id);
+            };
+            canvas(|_, _, _| {}, paint).size_full()
+        }
+    }
+
+    fn pixels(text: &'static CStr, color: u32, opacity: f32) -> Vec<u8> {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let label = Label { text, color, opacity };
+        let window = cx.open_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn transparent_emoji_are_not_painted() {
+        let blank = pixels(c" ", 0xff, 1.);
+        assert_ne!(pixels(c"👋", 0xff, 1.), blank);
+        let hidden = [pixels(c"👋", 0, 1.), pixels(c"👋", 0xff, 0.)];
+        assert_eq!(hidden.map(|shown| shown != blank), [false, false]);
     }
 }
