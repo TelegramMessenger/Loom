@@ -37,6 +37,64 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["narrow", "wide", "narrow"])
     }
 
+    private func geometryWidths(_ screen: Screen, _ frames: () -> Void) -> [Int] {
+        screen.clock.uptime = { 0 }
+        var widths: [Int] = []
+        screen.emitted = { _, args in
+            if let width = args.first?.asInt { widths.append(width) }
+            return true
+        }
+        frames()
+        return widths
+    }
+
+    func testGeometryReturnsToAnEarlierWindowSize() throws {
+        let screen = try open("""
+        state bounds = nil
+        Rect().fillWidth().fillHeight().geometry($bounds).onChange { emit("width", newValue.width) }
+        """)
+        let widths = geometryWidths(screen) {
+            for (frame, width) in [200, 400, 200, 200].enumerated() {
+                screen.frame(CGSize(width: width, height: 100), scale: 1, time: Double(frame) / 60)
+            }
+        }
+        XCTAssertEqual(widths, [200, 400, 200])
+    }
+
+    func testGeometryAcceptsALaterReturnWithoutResizingTheWindow() throws {
+        let screen = try open("""
+        state width = 50
+        state bounds = nil
+        HStack {
+            Rect().frame(width: width, height: 10).geometry($bounds).onChange { emit("width", newValue.width) }
+            Spacer()
+        }
+        """)
+        let widths = geometryWidths(screen) {
+            screen.frame(size, scale: 1, time: 0)
+            screen.show(["width": .int(100)])
+            screen.frame(size, scale: 1, time: 1)
+            screen.show(["width": .int(50)])
+            screen.frame(size, scale: 1, time: 2)
+        }
+        XCTAssertEqual(widths, [50, 100, 50])
+    }
+
+    func testGeometryFeedbackDoesNotOscillateDuringLayout() throws {
+        let screen = try open("""
+        state bounds = nil
+        HStack {
+            Rect().frame(width: bounds.width == 50 ? 100 : 50, height: 10).geometry($bounds).onChange { emit("width", newValue.width) }
+            Spacer()
+        }
+        """)
+        let widths = geometryWidths(screen) {
+            screen.frame(size, scale: 1, time: 0)
+            for time in [0.1, 0.5, 1, 2] { screen.frame(size, scale: 1, time: time) }
+        }
+        XCTAssertEqual(widths, [50, 100])
+    }
+
     func testControlClickUsesThePlatformContextMenuGesture() throws {
         let screen = try open("""
         Rect().fillWidth().fillHeight()

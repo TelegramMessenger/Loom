@@ -229,7 +229,9 @@ final class Screen: LoomRuntimeDelegate {
                                   "fromTrailing": number(max(0, e.contentSize.width - e.frame.width - e.scrollOffset.x)), "x": number(e.scrollOffset.x), "y": number(e.scrollOffset.y)]) { $1 }
                 }
                 let value = Value.record(LoomRecord(fields))
-                if value != target.published, value != target.previous {
+                if value == target.published {
+                    target.previous = .null
+                } else if value != target.previous {
                     target.previous = target.published
                     target.published = value
                     wrote = runtime.set(slot: Int(slot), value) || wrote
