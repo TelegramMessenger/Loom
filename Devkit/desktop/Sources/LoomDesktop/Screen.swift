@@ -172,9 +172,11 @@ final class Screen: LoomRuntimeDelegate {
         return p
     }
 
-    func hit(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? { hit(runtime.root, p, match) }
+    func hit(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
+        hit(runtime.root, p) { e, _ in match(e) }
+    }
 
-    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
+    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         let s = e.style
         if s.hidden { return nil }
         if e.kind.isTransparent {
@@ -187,12 +189,12 @@ final class Screen: LoomRuntimeDelegate {
         if !inside && (e.kind.isScroll || s.clip) { return nil }
         let within = e.kind.isScroll ? CGPoint(x: local.x + e.scrollOffset.x, y: local.y + e.scrollOffset.y) : local
         for c in Painter.children(e).reversed() { if let found = hit(c, within, match) { return found } }
-        guard inside, match(e) else { return nil }
+        guard inside else { return nil }
         if s.roundHit {
             let radius = min(e.frame.width, e.frame.height) / 2
             guard hypot(local.x - e.frame.width / 2, local.y - e.frame.height / 2) <= radius else { return nil }
         }
-        return (e, local)
+        return match(e, local) ? (e, local) : nil
     }
 
     private static func interactive(_ e: Element) -> Bool {
@@ -210,8 +212,9 @@ final class Screen: LoomRuntimeDelegate {
         .record(LoomRecord(["shift": .bool(mask & 1 != 0), "control": .bool(mask & 2 != 0), "option": .bool(mask & 4 != 0), "command": .bool(mask & 8 != 0)]))
     }
 
-    private func link(_ p: CGPoint) -> (Element, String)? {
-        guard let (e, local) = hit(p, { $0.kind == .text && !$0.style.disabled }) else { return nil }
+    private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
+
+    private func link(_ e: Element, at local: CGPoint) -> String? {
         let content = type.content(e)
         guard content.marks.contains(where: { $0.link != nil }) else { return nil }
         let s = e.style
@@ -219,7 +222,7 @@ final class Screen: LoomRuntimeDelegate {
         let block = type.block(e, content: content, width: width)
         let point = CGPoint(x: local.x - s.padding.leading, y: local.y - s.padding.top - max(0, ((height - block.size.height) / 2).rounded()))
         for mark in content.marks {
-            if let link = mark.link, block.rects(mark.start, mark.end).contains(where: { $0.insetBy(dx: 0, dy: -1).contains(point) }) { return (e, link) }
+            if let link = mark.link, block.rects(mark.start, mark.end).contains(where: { $0.insetBy(dx: 0, dy: -1).contains(point) }) { return link }
         }
         return nil
     }
@@ -235,9 +238,16 @@ final class Screen: LoomRuntimeDelegate {
 
     private func cursor() {
         guard let p = pointer else { return }
-        if hit(p, { Field.takes($0) && !$0.style.disabled }) != nil { return loom_cursor(2) }
-        if link(p) != nil { return loom_cursor(1) }
-        let name = hit(p, { !$0.style.cursor.isEmpty })?.element.style.cursor ?? ""
+        var firstText: (Element, CGPoint)?
+        var name = ""
+        let field = hit(runtime.root, p) { e, local in
+            if Field.takes(e), !e.style.disabled { return true }
+            if firstText == nil, Self.enabledText(e) { firstText = (e, local) }
+            if name.isEmpty { name = e.style.cursor }
+            return false
+        }
+        if field != nil { return loom_cursor(2) }
+        if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
         let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
         loom_cursor(kinds[name] ?? 0)
     }
@@ -245,7 +255,9 @@ final class Screen: LoomRuntimeDelegate {
     private func hover(_ p: CGPoint?) {
         pointer = p
         painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
-        let found = p.flatMap { hit($0) { $0.style.onHover != nil && !$0.style.disabled } }
+        let found = p.flatMap { point in
+            runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
+        }
         func arguments(_ on: Bool, _ e: Element, _ at: CGPoint?) -> [Value] {
             guard e.style.hoverPoint else { return [.bool(on)] }
             return [.bool(on), .double(Double(at?.x ?? 0)), .double(Double(at?.y ?? 0))]
@@ -329,7 +341,10 @@ final class Screen: LoomRuntimeDelegate {
         guard button == 0 else { return }
         let pressed = painter.pressed
         painter.pressed = nil
-        if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4, let (e, target) = link(p) { return open(e, target) }
+        if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
+           let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
+            return open(e, target)
+        }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
         if let action = e.style.onPress { runtime.perform(action: action, on: e, arguments: [.bool(false)], directInput: true) }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }

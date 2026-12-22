@@ -89,7 +89,7 @@ final class Painter {
     private func fillInk(_ e: Element) -> Ink? {
         let s = e.style
         if pressed === e, let press = s.pressColor { return palette.ink(press, "highlight") }
-        if let hovered, below(e, hovered), !s.disabled, let hover = s.hoverColor, let ink = palette.ink(hover) { return ink }
+        if let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return ink }
         switch e.kind {
         case .circle, .rect: return palette.ink(s.background ?? s.foreground)
         case .textField: return palette.ink(s.background, "surface")
