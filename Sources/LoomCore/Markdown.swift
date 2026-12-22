@@ -129,7 +129,7 @@ public struct LoomMarkdown {
         var opens: [Int] = []
         var targets = LinkTargets()
         for i in units.indices where i >= start {
-            if units[i] == 91, opens.isEmpty || !isEscaped(i) {
+            if units[i] == 91, !isEscaped(i) {
                 opens.append(i)
                 continue
             }
