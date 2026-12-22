@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 
 public struct LoomMediaPayload: Equatable {
@@ -124,8 +124,4 @@ public enum LoomMediaPlaybackEvent {
     public static func loaded(frames: Int) -> Value {
         .record(["event": .string("load"), "frames": .int(frames)])
     }
-}
-
-public protocol LoomMediaPlaybackControl: LoomNativeControl {
-    var onPlaybackEvent: ((Value) -> Void)? { get set }
 }

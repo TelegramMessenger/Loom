@@ -30,6 +30,10 @@ public extension LoomNativeControl {
     var clipsToScrollViewport: Bool { false }
 }
 
+public protocol LoomMediaPlaybackControl: LoomNativeControl {
+    var onPlaybackEvent: ((Value) -> Void)? { get set }
+}
+
 public protocol LoomNativePlaybackControl: LoomNativeControl {
     func setPlayable(_ playable: Bool)
     var playsInBackgroundWindow: Bool { get }
