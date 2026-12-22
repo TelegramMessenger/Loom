@@ -535,6 +535,7 @@ extension Renderer {
             s.baked?.removeFromSuperlayer()
             if let g = s.glassGroup { recycleGlassGroup(g) }
             if let m = s.material { recycleMaterial(m) }
+            if s.morphology != nil { l.shouldRasterize = false }
             s.variableBlur?.layer.removeFromSuperlayer()
             l.surface = nil
         }
