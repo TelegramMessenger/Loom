@@ -6323,7 +6323,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func listScrollOffsets(_ scroll: Element) -> Range<CGFloat>? {
         let y = scroll.scrollOffset.y
         let bottom = y + scroll.frame.height
-        for list in lazyLists(in: scroll) where list.stickyRows == nil {
+        for list in lazyLists(in: scroll) where list.stickyRows == nil && !list.isLazyGrid {
             guard let (_, origin) = verticalListTop(list), let span = list.realizedSpan else { continue }
             let offsets = list.rowOffsets
             guard offsets.indices.contains(span.upperBound),

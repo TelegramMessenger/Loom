@@ -2245,9 +2245,11 @@ final class Renderer {
         CATransaction.commit()
     }
 
-    private func skipsUnchangedLazyCell(_ row: Element, keep: Range<Int>) -> Bool {
-        Renderer.skipsUnchangedRevisits && !row.touched && row.dirty.rawValue == 0 && Renderer.drawnRow(row)
-            && row.locals.last?.asInt.map({ keep.contains($0) }) == true
+    private func skipsUnchangedLazyCell(_ row: Element, rows: Element, keep: Range<Int>) -> Bool {
+        guard Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, Renderer.drawnRow(row),
+              let i = row.locals.last?.asInt, keep.contains(i),
+              let slots = rows.lazyRows, slots.indices.contains(i), slots[i] === row else { return false }
+        return true
     }
 
     static func topLayers(_ e: Element) -> [CALayer] {
@@ -2604,7 +2606,7 @@ final class Renderer {
                     if let fits, !c.kind.isTransparent, fits.chosenAlternative !== c {
                         if c.rendered || c.renderObject != nil { detach(c) }
                     } else if c !== pinned, !(pagers && skipsPage(c)) {
-                        if e.isLazy, revisit, !forced, visible != nil, skipsUnchangedLazyCell(c, keep: e.renderedRange) {
+                        if e.isLazy, revisit, !forced, visible != nil, skipsUnchangedLazyCell(c, rows: e, keep: e.renderedRange) {
                             counters.skippedRevisits &+= 1
                         } else {
                             walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
