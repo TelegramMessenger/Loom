@@ -342,6 +342,28 @@ final class SecretFieldTests: XCTestCase {
         window.close()
     }
 
+    func testTheEngineFieldKeepsTypedAndPastedTextWithinItsLimit() throws {
+        let (w, view) = try make("""
+        state pin = ""
+        VStack { TextField("PIN", text: $pin).limit(4).id("pin").frame(width: 200, height: 20) }
+        """, native: false)
+        let element = try XCTUnwrap(view.element(id: "pin"))
+        let field = try XCTUnwrap(view.textField(for: element))
+        XCTAssertTrue(w.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("123456", replacementRange: editor.selectedRange())
+        view.updateNow()
+        XCTAssertEqual(field.stringValue, "1234")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.insertText("9", replacementRange: editor.selectedRange())
+        view.updateNow()
+        XCTAssertEqual(field.stringValue, "1234")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+        w.close()
+    }
+
     func testTheModifierIsAStyleProperty() throws {
         let (w, view) = try make(codeSource, native: false)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "code")).style.secretField, "code")

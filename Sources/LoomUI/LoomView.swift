@@ -3310,11 +3310,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func controlTextDidChange(_ obj: Notification) {
         guard let f = obj.object as? NSTextField, let (id, _) = fields.first(where: { $0.value === f }), let e = renderer.controls[id] else { return }
+        guard enforceLimit(e, f) else { return }
         if !e.style.secretField.isEmpty {
             performSecretEdit(e, .string(f.stringValue))
             return
         }
         runtime.writeBinding(e, .string(f.stringValue))
+    }
+
+    private func enforceLimit(_ e: Element, _ field: NSTextField) -> Bool {
+        let limit = e.style.limit, text = field.stringValue
+        guard limit > 0, text.count > limit, let editor = field.currentEditor() as? NSTextView else { return true }
+        guard !editor.hasMarkedText() else { return false }
+        let excess = text.count - max(limit, e.style.secretField.isEmpty ? e.style.text.count : 0)
+        guard excess > 0 else { return true }
+        let caret = editor.selectedRange().location
+        let head = String((text as NSString).substring(to: caret).dropLast(excess))
+        field.stringValue = head + (text as NSString).substring(from: caret)
+        editor.setSelectedRange(NSRange(location: head.utf16.count, length: 0))
+        return true
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
