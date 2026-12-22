@@ -1,3 +1,4 @@
+mod damage;
 mod frame;
 mod paint;
 
@@ -31,6 +32,7 @@ struct Surface {
     cache: paint::Cache,
     scene: Scene,
     last: Option<Vec<u8>>,
+    last_damage: damage::Damage,
 }
 
 impl Surface {
@@ -44,6 +46,7 @@ impl Surface {
             cache: Default::default(),
             scene: Scene::default(),
             last: None,
+            last_damage: damage::Damage::Full,
         };
         surface.resize(w, h, scale)?;
         Ok(surface)
@@ -58,6 +61,7 @@ impl Surface {
         self.scale = scale;
         self.renderer.update_drawable_size(self.viewport);
         self.last = None;
+        self.last_damage = damage::Damage::Full;
         Ok(())
     }
 
@@ -74,6 +78,7 @@ impl Surface {
         if let Some(resources) = pending {
             self.resources = resources;
             self.last = None;
+            self.last_damage = damage::Damage::Full;
         }
         Ok(())
     }
@@ -81,8 +86,19 @@ impl Surface {
     fn prepare(&mut self, bytes: &[u8]) -> Result<()> {
         let body = frame::body(bytes)?;
         if self.last.as_deref() == Some(body) {
+            self.last_damage = damage::Damage::None;
             return Ok(());
         }
+        let computed_damage = match self.last.as_deref() {
+            Some(prev) => damage::diff(
+                prev,
+                body,
+                self.viewport.width.0,
+                self.viewport.height.0,
+                self.scale,
+            ),
+            None => damage::Damage::Full,
+        };
         let mut pending = None;
         let items = frame::parse(body, &self.renderer, &self.resources, &mut pending)?;
         self.scene.clear();
@@ -99,7 +115,9 @@ impl Surface {
         self.scene.finish();
         if let Some(resources) = pending {
             self.resources = resources;
+            self.last_damage = damage::Damage::Full;
         } else {
+            self.last_damage = computed_damage;
             last.clear();
             last.extend_from_slice(body);
             self.last = Some(last);
