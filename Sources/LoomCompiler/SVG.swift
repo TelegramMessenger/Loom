@@ -526,11 +526,11 @@ struct SVGBuilder {
     }
 
     private static let lengthUnits: [(String, Double)] = [
-        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
+        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("q", 96 / 101.6), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
     ]
 
     static func absoluteLength(_ raw: String) -> Double? {
-        let v = raw.trimmingCharacters(in: .whitespaces)
+        let v = raw.trimmingCharacters(in: .whitespaces).lowercased()
         if v.hasSuffix("%") { return nil }
         for (u, k) in lengthUnits where v.hasSuffix(u) {
             guard let n = Double(v.dropLast(u.count).trimmingCharacters(in: .whitespaces)), n.isFinite else { return nil }
