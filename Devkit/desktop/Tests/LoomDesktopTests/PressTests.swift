@@ -131,4 +131,27 @@ final class PressTests: XCTestCase {
         }
         XCTAssertEqual(taps, [["false", ""], ["true", "shift"], ["false", "option"], ["false", "cmd"], ["true", "shift+cmd+option"]])
     }
+
+    func testDoubleClickPassesThePointAndStillTaps() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            Rect().frame(width: 100, height: 100)
+                .onDoubleTap { emit("double", x, y) }
+                .onTap { emit("tap") }
+        }.padding(20)
+        """)
+        let size = CGSize(width: 140, height: 140), point = CGPoint(x: 50, y: 60)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        for clicks in 1...2 {
+            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+        }
+        XCTAssertEqual(events, ["tap", "double 30 40", "tap"])
+    }
 }

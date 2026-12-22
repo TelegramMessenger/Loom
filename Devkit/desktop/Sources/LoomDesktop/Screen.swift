@@ -604,7 +604,6 @@ final class Screen: LoomRuntimeDelegate {
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
-            return
         }
         activate(e, local, p, modifiers)
     }
