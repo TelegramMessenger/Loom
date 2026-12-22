@@ -16,42 +16,30 @@ extension P2World {
         dynamicTree.query(box, into: &queryResults)
         var best: LoomCastHit?
         var limit: Float = 1
-        let fallback = -d / move
+        var vertices = P2Vertices()
+        vertices[0] = -halfSize
+        let count: Int
+        if halfSize.x == 0 || halfSize.y == 0 {
+            vertices[1] = halfSize
+            count = halfSize == .zero ? 1 : 2
+        } else {
+            vertices[1] = V2(halfSize.x, -halfSize.y)
+            vertices[2] = halfSize
+            vertices[3] = V2(-halfSize.x, halfSize.y)
+            count = 4
+        }
+        let cast = P2ShapeCast(vertices, count: count, radius: radius, from: from, translation: d)
         for k in 0..<queryResults.count {
             let s = queryResults[k]
             let sh = shapes[s]
             guard sh.body != ignore, sh.flags & ShapeFlags.sensor == 0, sh.category & mask != 0, category & sh.mask != 0 else { continue }
             let isOneWay = sh.flags & ShapeFlags.oneWay != 0
             if isOneWay && !oneWay { continue }
-            let obstacle = worldPoly(s, sims[sh.body].transform)
-            let count = Int(sh.count)
-            var t: Float = 0
-            var found = false
-            var normal = fallback
-            for iteration in 0..<30 {
-                var cast = P2Vertices()
-                let c = from + d * t
-                cast[0] = c + V2(-halfSize.x, -halfSize.y)
-                cast[1] = c + V2(halfSize.x, -halfSize.y)
-                cast[2] = c + V2(halfSize.x, halfSize.y)
-                cast[3] = c + V2(-halfSize.x, halfSize.y)
-                let r = P2Distance.distance(cast, 4, obstacle, count)
-                let gap = r.distance - radius - sh.radius
-                if gap <= p2LinearSlop {
-                    if iteration == 0 && isOneWay { break }
-                    let sep = r.pA - r.pB
-                    let l = length(sep)
-                    if l > 1e-6 { normal = sep / l }
-                    found = true
-                    break
-                }
-                t += gap / move
-                if t >= limit { break }
-            }
-            guard found, t < limit else { continue }
-            if isOneWay && normal.y > -0.5 { continue }
-            limit = t
-            best = LoomCastHit(fraction: t, normal: normal, body: sh.body, velocity: sims[sh.body].type == .static ? .zero : states[sh.body].v, oneWay: isOneWay)
+            guard let hit = castHit(cast, against: s, limit: limit) else { continue }
+            if isOneWay && (hit.fraction == 0 || hit.normal.y > -0.5) { continue }
+            limit = hit.fraction
+            best = LoomCastHit(fraction: hit.fraction, normal: hit.normal, body: sh.body, velocity: sims[sh.body].type == .static ? .zero : states[sh.body].v, oneWay: isOneWay)
+            if limit == 0 { break }
         }
         return best
     }

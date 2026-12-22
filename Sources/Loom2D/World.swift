@@ -1514,40 +1514,35 @@ public final class P2World {
         return best
     }
 
+    func castHit(_ cast: P2ShapeCast, against shape: Int32, limit: Float) -> (fraction: Float, normal: V2)? {
+        cast.hit(polygons[Int(shape)], at: sims[shapes[shape].body].transform, limit: limit)
+    }
+
     public func shapeCast(_ geometry: P2Geometry, from xf: P2Transform, translation: V2, mask: UInt32 = 0xFFFF_FFFF) -> (body: Int32, fraction: Float)? {
         guard p2Valid(xf.p), p2Valid(xf.q), p2Valid(translation), let hull = P2GeometryBuilder.hull(geometry) else { return nil }
-        let end = P2Transform(p: xf.p + translation, q: xf.q)
+        guard lengthSquared(translation) > 0 else { return nil }
+        var vertices = P2Vertices()
         var lo = V2(Float.infinity, Float.infinity), hi = -lo
-        for p in hull.points {
-            lo = vmin(lo, vmin(xf.apply(p), end.apply(p)))
-            hi = vmax(hi, vmax(xf.apply(p), end.apply(p)))
+        for i in hull.points.indices {
+            let vertex = rotate(xf.q, hull.points[i])
+            vertices[i] = vertex
+            lo = vmin(lo, vertex)
+            hi = vmax(hi, vertex)
         }
-        let box = P2AABB(lower: lo, upper: hi).inflated(hull.radius)
+        let cast = P2ShapeCast(vertices, count: hull.points.count, radius: hull.radius, from: xf.p, translation: translation)
+        let box = P2AABB(lower: xf.p + lo + vmin(.zero, translation), upper: xf.p + hi + vmax(.zero, translation)).inflated(hull.radius)
         queryResults.removeAll()
         staticTree.query(box, into: &queryResults)
         dynamicTree.query(box, into: &queryResults)
         var best: (Int32, Float)?
-        let move = length(translation)
-        guard move > 0 else { return nil }
         for k in 0..<queryResults.count {
             let s = queryResults[k]
             guard shapes[s].category & mask != 0, shapes[s].flags & ShapeFlags.sensor == 0 else { continue }
-            let oxf = sims[shapes[s].body].transform
-            let ob = worldPoly(s, oxf)
-            let oc = Int(shapes[s].count)
-            var t: Float = 0
-            let limit = best?.1 ?? 1
-            var found = false
-            for _ in 0..<30 {
-                var cast = P2Vertices()
-                let cur = P2Transform(p: xf.p + translation * t, q: xf.q)
-                for i in hull.points.indices { cast[i] = cur.apply(hull.points[i]) }
-                let d = P2Distance.distance(cast, hull.points.count, ob, oc).distance - hull.radius - shapes[s].radius
-                if d <= p2LinearSlop { found = true; break }
-                t += d / move
-                if t >= limit { break }
+            let body = shapes[s].body
+            if let hit = castHit(cast, against: s, limit: best?.1 ?? 1) {
+                best = (body, hit.fraction)
+                if hit.fraction == 0 { break }
             }
-            if found && t < limit { best = (shapes[s].body, t) }
         }
         return best.map { (body: $0.0, fraction: $0.1) }
     }
