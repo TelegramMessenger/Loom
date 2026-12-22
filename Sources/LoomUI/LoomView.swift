@@ -1340,7 +1340,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func refresh(context: LoomUIContext) {
-        cancelReorder(revert: false)
+        if let r = reorder, r.landing { landReorder(r, emit: true) } else { cancelReorder(revert: true) }
         recycleNatives()
         renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
         renderer.glassFactory = context.makeGlass

@@ -45,6 +45,31 @@ final class ReorderActivityTests: XCTestCase {
         XCTAssertFalse(view.isReordering)
     }
 
+    func testContextRefreshRevertsAHeldDragAndCommitsAReleasedDrop() throws {
+        let view = try view()
+        var events: [String] = []
+        view.onEmit = { name, args in events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
+        var found: Element?
+        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
+        let list = try XCTUnwrap(found)
+        let context = LoomUIContext(theme: .dark, localize: { $0 })
+        view.reorderMouseDown(CGPoint(x: 20, y: 20))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 70)))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 85)))
+        view.update(context: context)
+        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(list.children.map { $0.key.text }, ["a", "b", "c"])
+        XCTAssertEqual(events, [])
+        view.updateNow()
+        view.reorderMouseDown(CGPoint(x: 20, y: 20))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 70)))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 85)))
+        XCTAssertTrue(view.reorderMouseUp())
+        view.update(context: context)
+        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(events, ["move:0,2"])
+    }
+
     func testRemovingActiveRowClearsActivity() throws {
         let view = try view()
         view.reorderMouseDown(CGPoint(x: 20, y: 20))
