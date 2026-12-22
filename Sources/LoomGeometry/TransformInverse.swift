@@ -39,7 +39,9 @@ extension LoomTransform3D {
     }
 
     private func entrySum(offsetUnit: CGFloat) -> CGFloat {
-        let axes = abs(m11) + abs(m12) + abs(m13) + abs(m21) + abs(m22) + abs(m23) + abs(m31) + abs(m32) + abs(m33)
+        let firstRow: CGFloat = abs(m11) + abs(m12) + abs(m13)
+        let firstTwoRows = firstRow + abs(m21) + abs(m22) + abs(m23)
+        let axes = firstTwoRows + abs(m31) + abs(m32) + abs(m33)
         let offset = (abs(m41) + abs(m42) + abs(m43)) / offsetUnit
         let perspective = (abs(m14) + abs(m24) + abs(m34)) * offsetUnit
         return axes + offset + perspective + abs(m44)
