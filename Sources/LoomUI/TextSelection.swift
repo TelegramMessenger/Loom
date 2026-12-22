@@ -127,7 +127,13 @@ extension TextBox {
             if nextValid && next < string.length - 1 { next += 1 }
             range.location = prevValid ? prev : prev + 1
             range.length = next - range.location
-            if prev == 0 { prevValid = false }
+            if prev == 0 {
+                prevValid = false
+                if range.location == 0, !valid(string.substring(with: NSRange(location: 0, length: 1))) {
+                    range.location = 1
+                    range.length -= 1
+                }
+            }
             if next == string.length - 1 {
                 nextValid = false
                 if valid(string.substring(with: NSRange(location: next, length: 1))) { range.length += 1 }
