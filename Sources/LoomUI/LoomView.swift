@@ -470,6 +470,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var frameClock: LoomFrameClock?
     private(set) var fields: [ObjectIdentifier: NSTextField] = [:]
     private var multilineFields: Set<ObjectIdentifier> = []
+    private var boundFieldTexts: [ObjectIdentifier: String] = [:]
     private(set) var pressed: Element?
     public internal(set) var focused: Element?
     let focusRing: CALayer = {
@@ -2637,7 +2638,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 let alignment: NSTextAlignment = !e.rightToLeft ? .natural : (e.style.textAlign == .center ? .center : (e.style.textAlign == .start ? .left : .right))
                 if field.alignment != alignment { field.alignment = alignment }
-                if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
+                if e.style.secretField.isEmpty { showBoundText(boundText(e), in: field, id: id) }
                 applyCaretColor(e, field)
             }
             let r: CGRect
@@ -2655,7 +2656,26 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             fallbackSecrets[id] = nil
             nativeStamps[id] = nil
             multilineFields.remove(id)
+            boundFieldTexts[id] = nil
         }
+    }
+
+    private func boundText(_ e: Element) -> String {
+        e.style.binding.map { runtime.slots[Int($0)].text } ?? e.style.text
+    }
+
+    private func showBoundText(_ text: String, in field: NSTextField, id: ObjectIdentifier) {
+        let changed = boundFieldTexts.updateValue(text, forKey: id) != text
+        guard let editor = field.currentEditor() as? NSTextView else {
+            if field.stringValue != text { field.stringValue = text }
+            return
+        }
+        if changed, !editor.hasMarkedText(), field.stringValue != text { replaceEditedText(text, in: field, editor: editor) }
+    }
+
+    private func replaceEditedText(_ text: String, in control: NSControl, editor: NSTextView) {
+        control.stringValue = text
+        editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
     }
 
     func textField(for e: Element) -> NSTextField? { fields[ObjectIdentifier(e)] }
@@ -3305,7 +3325,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             performSecretEdit(e, .string(f.stringValue))
             return
         }
-        runtime.writeBinding(e, .string(f.stringValue))
+        let source = runtime
+        source.writeBinding(e, .string(f.stringValue))
+        if runtime === source, fields[id] === f { boundFieldTexts[id] = boundText(e) }
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -3346,10 +3368,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let slot, runtime === source, fields[id] === control,
            control.currentEditor() === textView, !textView.hasMarkedText() {
             let updated = source.slots[slot].text
-            if updated != previous && updated != textView.string {
-                control.stringValue = updated
-                textView.setSelectedRange(NSRange(location: (updated as NSString).length, length: 0))
-            }
+            if updated != previous && updated != textView.string { replaceEditedText(updated, in: control, editor: textView) }
         }
         return result
     }
