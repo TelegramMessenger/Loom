@@ -34,7 +34,9 @@ public struct RadialProgressTrack {
     }
 
     @inlinable public func value(at time: Double) -> CGFloat {
-        let t = duration <= 0 ? 1 : min(1, max(0, CGFloat((time - start - delay) / duration)))
+        if time < start + delay { return from }
+        if duration <= 0 || isFinished(at: time) { return to }
+        let t = min(1, max(0, CGFloat((time - start - delay) / duration)))
         return from + (to - from) * curve(t)
     }
 
