@@ -196,6 +196,7 @@ public enum LoomCompiler {
         gen.collectsWarnings = warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
+        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document = try gen.run(sourceIsModule: sourceIsModule)
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
         document.symbols = gen.recorder.symbols
@@ -205,7 +206,6 @@ public enum LoomCompiler {
             }
         }
         if let warnings = warnings { gen.warnings.forEach(warnings) }
-        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
