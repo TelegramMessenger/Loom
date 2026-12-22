@@ -729,7 +729,7 @@ public enum LoomRichMarkdown {
         var unclosedLengths: Set<Int> = []
         let ticks = s.indices.filter { s[$0] == tick }
         let followingTicks = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
-        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s).map { ($0.open, $0) })
+        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s, codeEnd: codeEnd).map { ($0.open, $0) })
 
         func style() -> LoomRun {
             var r = LoomRun(location: out.count, length: 0)

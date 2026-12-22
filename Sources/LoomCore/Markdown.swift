@@ -120,7 +120,7 @@ public struct LoomMarkdown {
         plain(start..<bytes.count)
     }
 
-    static func links<Unit: BinaryInteger>(in units: [Unit]) -> [(open: Int, close: Int, end: Int)] {
+    static func links<Unit: BinaryInteger>(in units: [Unit], codeEnd: ((Int) -> Int?)? = nil) -> [(open: Int, close: Int, end: Int)] {
         func isEscaped(_ i: Int) -> Bool {
             escapedTerminator(in: units, at: i)
         }
@@ -129,6 +129,10 @@ public struct LoomMarkdown {
         var opens: [Int] = []
         var targets = LinkTargets()
         for i in units.indices where i >= start {
+            if units[i] == 96, let codeEnd, !isEscaped(i), let end = codeEnd(i) {
+                start = end + 1
+                continue
+            }
             if units[i] == 91, !isEscaped(i) {
                 opens.append(i)
                 continue
