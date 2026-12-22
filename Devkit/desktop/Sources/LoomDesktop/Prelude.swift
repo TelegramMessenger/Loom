@@ -103,7 +103,11 @@ struct Prelude {
                                     optional: f.optional ?? 0, kind: kind, access: access, returnType: f.returnType, summary: f.summary)
             }))
         }
-        return LoomLibraries.standard.merged(with: declared)
+        let registry = LoomLibraries.standard.merged(with: declared)
+        if registry.function("ui.pass", kind: .action) != nil {
+            registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
+        }
+        return registry
     }
 }
 

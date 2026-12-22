@@ -137,6 +137,10 @@ pub fn attend(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn active() -> bool {
+    FIELD.with_borrow(|f| f.session != 0)
+}
+
 pub fn moved() -> bool {
     FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session != n.seen.session || f.session != 0 && f.rect != n.placed))
 }

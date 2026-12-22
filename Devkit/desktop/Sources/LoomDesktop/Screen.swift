@@ -31,6 +31,7 @@ final class Screen: LoomRuntimeDelegate {
     private var drag: Element?
     private var gesture: DragGesture?
     private var pressing: Element?
+    private var passed = false
     private var selecting = false
     private var selectingText = false
     private var traced = ""
@@ -188,6 +189,10 @@ final class Screen: LoomRuntimeDelegate {
         painter.time = time
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
+        if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
+            child.exit()
+            hoveredChild = nil
+        }
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
         if parent == nil { describe() }
@@ -1168,7 +1173,9 @@ final class Screen: LoomRuntimeDelegate {
         return true
     }
 
-    static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z"]
+    static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
+    private static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
+                                     "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 
     var openMenu: EditMenu? { painter.menu }
     var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
@@ -1186,6 +1193,17 @@ final class Screen: LoomRuntimeDelegate {
     func ink(_ name: String) -> Ink { type.palette.ink(.token(name), "text") }
 
     func face(_ spec: FontSpec) -> Face { type.palette.face(spec) }
+
+    func passEvent() { passed = true }
+
+    func takes(_ name: String, modifiers: UInt32) -> Bool {
+        if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
+        guard let name = Self.documented[name] else { return false }
+        hideTooltips()
+        loom_host_redraw()
+        passed = false
+        return runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
+    }
 
     func key(_ name: String, modifiers: UInt32) {
         hideTooltips()
