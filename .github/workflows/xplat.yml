@@ -199,7 +199,9 @@ jobs:
           kill -0 "$app"
           kill "$app"
           SCRIPT
-          test "$(compare -metric AE shots/window.png shots/window-pressed.png null: 2>&1 | cut -d' ' -f1)" != 0
+          status=0
+          compare -metric AE shots/window.png shots/window-pressed.png null: || status=$?
+          test "$status" -eq 1
       - name: Open a window on Windows
         if: runner.os == 'Windows'
         shell: pwsh
