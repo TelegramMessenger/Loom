@@ -49,7 +49,7 @@ final class PinchFollowsPointerGestureTests: XCTestCase {
         let view = try makeView()
         view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 50, y: 80)))
         view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 250, y: 80)))
-        XCTAssertNotNil(view.pinchRoutingMonitor)
+        XCTAssertNotNil(view.gestures.pinchMonitor)
         let away = CGPoint(x: 250, y: 80)
         XCTAssertTrue(view.gestureMagnify(at: away, phase: .began, magnification: 1))
         XCTAssertTrue(view.gestureMagnify(at: away, phase: .ended, magnification: 0))
@@ -60,7 +60,7 @@ final class PinchFollowsPointerGestureTests: XCTestCase {
         XCTAssertEqual(double(view, "otherScale"), 1, accuracy: 0.0001)
         XCTAssertEqual(view.runtime.value(of: "ends")?.asInt, 2)
         view.mouseUp(with: event(view, .leftMouseUp, away))
-        XCTAssertNil(view.pinchRoutingMonitor)
+        XCTAssertNil(view.gestures.pinchMonitor)
     }
 
     func testAPressAlsoOwnsThePinch() throws {
@@ -76,6 +76,6 @@ final class PinchFollowsPointerGestureTests: XCTestCase {
         XCTAssertTrue(view.gestureMagnify(at: CGPoint(x: 250, y: 80), phase: .began, magnification: 1))
         XCTAssertEqual(double(view, "otherScale"), 2, accuracy: 0.0001)
         XCTAssertEqual(double(view, "scale"), 1, accuracy: 0.0001)
-        XCTAssertNil(view.pinchRoutingMonitor)
+        XCTAssertNil(view.gestures.pinchMonitor)
     }
 }

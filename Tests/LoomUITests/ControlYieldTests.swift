@@ -59,11 +59,11 @@ final class ControlYieldTests: XCTestCase {
     func testADragSurfaceYieldsToAControlAboveItWhenAskedTo() throws {
         let view = try surface(yields: true)
         view.gestureMouseDown(control)
-        XCTAssertNil(view.dragGesture)
+        XCTAssertNil(view.gestures.drag)
         view.gestureMouseDown(scrolling)
-        XCTAssertNil(view.dragGesture)
+        XCTAssertNil(view.gestures.drag)
         view.gestureMouseDown(empty)
-        XCTAssertNotNil(view.dragGesture)
+        XCTAssertNotNil(view.gestures.drag)
         XCTAssertTrue(view.gestureMouseDragged(CGPoint(x: 30, y: 250)))
         _ = view.gestureMouseUp(CGPoint(x: 30, y: 250))
     }
@@ -71,22 +71,22 @@ final class ControlYieldTests: XCTestCase {
     func testWithoutTheModifierTheSurfaceStillArmsOverControls() throws {
         let view = try surface(yields: false)
         view.gestureMouseDown(control)
-        XCTAssertNotNil(view.dragGesture)
+        XCTAssertNotNil(view.gestures.drag)
         view.gestureMouseDown(scrolling)
-        XCTAssertNotNil(view.dragGesture)
+        XCTAssertNotNil(view.gestures.drag)
     }
 
     func testAPressSurfaceYieldsToo() throws {
         let view = try surface(yields: true)
         view.pressBegin(at: control)
-        XCTAssertNil(view.pressElement)
+        XCTAssertNil(view.gestures.press)
         view.pressBegin(at: empty)
-        XCTAssertNotNil(view.pressElement)
+        XCTAssertNotNil(view.gestures.press)
         XCTAssertEqual(number(view, "presses"), 1, accuracy: 0.0001)
         view.pressEnd(at: empty)
         let plain = try surface(yields: false)
         plain.pressBegin(at: control)
-        XCTAssertNotNil(plain.pressElement)
+        XCTAssertNotNil(plain.gestures.press)
     }
 
     func testAScrollSurfaceYieldsOnlyToAScrollViewAbove() throws {

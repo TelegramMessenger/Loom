@@ -1,16 +1,8 @@
 import Foundation
+import LoomCore
 
 struct ScrollGestureVelocityModel {
-    struct Phase: OptionSet, Equatable {
-        let rawValue: UInt
-
-        static let began = Phase(rawValue: 0x1)
-        static let stationary = Phase(rawValue: 0x2)
-        static let changed = Phase(rawValue: 0x4)
-        static let ended = Phase(rawValue: 0x8)
-        static let cancelled = Phase(rawValue: 0x10)
-        static let mayBegin = Phase(rawValue: 0x20)
-    }
+    typealias Phase = LoomEventPhase
 
     enum PredominantAxisMode: Int {
         case passthrough = 0

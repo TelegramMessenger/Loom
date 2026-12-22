@@ -88,7 +88,7 @@ final class PressGestureTests: XCTestCase {
         plain.updateNow()
         XCTAssertFalse(plain.runtime.pressHandlers)
         plain.pressBegin(at: CGPoint(x: 5, y: 5))
-        XCTAssertNil(plain.pressElement)
+        XCTAssertNil(plain.gestures.press)
     }
 
     func testViewsWithoutTheHandlerAreNotPressed() throws {

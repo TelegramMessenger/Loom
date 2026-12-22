@@ -53,7 +53,7 @@ final class MagnifyRotateGestureTests: XCTestCase {
         XCTAssertTrue(view.gestureMagnify(at: inside, phase: .ended, magnification: 0))
         XCTAssertEqual(double(view, "scale"), 1.21, accuracy: 0.0001)
         XCTAssertEqual(int(view, "magnifyEnds"), 1)
-        XCTAssertNil(view.magnifyTarget)
+        XCTAssertNil(view.gestures.magnifyTarget)
     }
 
     func testRotateRunsWithDegreesAndAccumulates() throws {
@@ -64,7 +64,7 @@ final class MagnifyRotateGestureTests: XCTestCase {
         XCTAssertTrue(view.gestureRotate(at: inside, phase: .cancelled, degrees: 0))
         XCTAssertEqual(double(view, "angle"), 2, accuracy: 0.0001)
         XCTAssertEqual(int(view, "rotateEnds"), 1)
-        XCTAssertNil(view.rotateTarget)
+        XCTAssertNil(view.gestures.rotateTarget)
     }
 
     func testViewsWithoutTheHandlerLetTheEventPass() throws {
@@ -96,8 +96,8 @@ final class MagnifyRotateGestureTests: XCTestCase {
         XCTAssertFalse(view.runtime.pinchHandlers)
         XCTAssertFalse(view.gestureMagnify(at: CGPoint(x: 130, y: 70), phase: .began, magnification: 0.2))
         XCTAssertFalse(view.gestureRotate(at: CGPoint(x: 130, y: 70), phase: .began, degrees: 5))
-        XCTAssertFalse(view.magnifyResolved)
-        XCTAssertFalse(view.rotateResolved)
+        XCTAssertFalse(view.gestures.magnifyResolved)
+        XCTAssertFalse(view.gestures.rotateResolved)
     }
 
     func testThePointerIsPassedToMagnifyAndRotate() throws {

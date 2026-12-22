@@ -22,12 +22,7 @@ extension LoomView {
     }
 
     public static func keyModifiers(_ flags: NSEvent.ModifierFlags) -> Value {
-        var list: [Value] = []
-        if flags.contains(.shift) { list.append("shift") }
-        if flags.contains(.command) { list.append("cmd") }
-        if flags.contains(.option) { list.append("option") }
-        if flags.contains(.control) { list.append("ctrl") }
-        return .list(list)
+        LoomModifierFlags(flags).names
     }
 
     public static func shortcutKeyName(_ event: NSEvent) -> String? {

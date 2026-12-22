@@ -335,13 +335,12 @@ extension LoomView {
         let p = pointerLockState?.point ?? convert(event.locationInWindow, from: nil)
         switch event.type {
         case .scrollWheel:
-            if runtime.scrollHandlers, gestureScroll(at: p, phase: event.phase, momentum: event.momentumPhase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                                     timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.modifierFlags, inverted: event.isDirectionInvertedFromDevice) { return }
+            if runtime.scrollHandlers, gestureScroll(event, at: p) { return }
             _ = swipeScrollWheel(event, at: p)
         case .magnify:
-            _ = gestureMagnify(at: p, phase: event.phase, magnification: event.magnification)
+            _ = gestureMagnify(event, at: p)
         case .rotate:
-            _ = gestureRotate(at: p, phase: event.phase, degrees: CGFloat(event.rotation))
+            _ = gestureRotate(event, at: p)
         default:
             break
         }

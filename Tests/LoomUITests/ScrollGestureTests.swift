@@ -59,7 +59,7 @@ final class ScrollGestureTests: XCTestCase {
     private let inside = CGPoint(x: 130, y: 70)
     private let outside = CGPoint(x: 5, y: 5)
 
-    private func scroll(_ view: LoomView, _ p: CGPoint, _ phase: NSEvent.Phase, momentum: NSEvent.Phase = [], dy: CGFloat = 1, t: TimeInterval = 1) -> Bool {
+    private func scroll(_ view: LoomView, _ p: CGPoint, _ phase: LoomEventPhase, momentum: LoomEventPhase = [], dy: CGFloat = 1, t: TimeInterval = 1) -> Bool {
         view.gestureScroll(at: p, phase: phase, momentum: momentum, dx: 0, dy: dy, timestamp: t)
     }
 
@@ -71,7 +71,7 @@ final class ScrollGestureTests: XCTestCase {
         XCTAssertEqual(text(view, "phases"), "began,changed,ended,")
         XCTAssertEqual(number(view, "total"), 9, accuracy: 0.0001)
         XCTAssertEqual(number(view, "stamp"), 12, accuracy: 0.0001)
-        XCTAssertNil(view.scrollTarget)
+        XCTAssertNil(view.gestures.scrollTarget)
     }
 
     func testThePointerIsReportedInTheElement() throws {
@@ -182,7 +182,7 @@ final class ScrollGestureTests: XCTestCase {
         """)
         XCTAssertFalse(view.runtime.scrollHandlers)
         XCTAssertFalse(scroll(view, CGPoint(x: 100, y: 100), .began))
-        XCTAssertFalse(view.scrollResolved)
+        XCTAssertFalse(view.gestures.scrollResolved)
         func event(_ dy: Int32, phase: Int64) throws -> NSEvent {
             let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
             cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
@@ -213,21 +213,21 @@ final class ScrollGestureTests: XCTestCase {
         XCTAssertTrue(scroll(view, outside, [], momentum: .changed))
         XCTAssertTrue(scroll(view, outside, [], momentum: .ended))
         XCTAssertFalse(scroll(view, outside, [], momentum: .changed))
-        XCTAssertFalse(view.scrollMomentumClaimed)
+        XCTAssertFalse(view.gestures.scrollMomentumClaimed)
     }
 
     func testLeavingTheWindowCancelsALiveGestureAndResetsTheLatches() throws {
         let view = try handlerView()
         XCTAssertTrue(scroll(view, inside, .began))
-        view.magnifyResolved = true
-        view.rotateResolved = true
+        view.gestures.magnifyResolved = true
+        view.gestures.rotateResolved = true
         let window = try XCTUnwrap(view.window)
         window.contentView = nil
         XCTAssertEqual(text(view, "phases"), "began,cancelled,")
-        XCTAssertFalse(view.scrollResolved)
-        XCTAssertNil(view.scrollTarget)
-        XCTAssertFalse(view.magnifyResolved)
-        XCTAssertFalse(view.rotateResolved)
+        XCTAssertFalse(view.gestures.scrollResolved)
+        XCTAssertNil(view.gestures.scrollTarget)
+        XCTAssertFalse(view.gestures.magnifyResolved)
+        XCTAssertFalse(view.gestures.rotateResolved)
         window.contentView = view
         XCTAssertFalse(scroll(view, outside, [], momentum: .began))
     }
@@ -259,5 +259,17 @@ final class ScrollGestureTests: XCTestCase {
         view.scrollWheel(with: event, at: inside)
         XCTAssertEqual(text(view, "phases"), ",")
         XCTAssertNotEqual(number(view, "total"), 0)
+    }
+
+    func testNativePhasesAndModifiersKeepTheirMeaning() {
+        let phases: [(NSEvent.Phase, LoomEventPhase)] = [
+            ([], []), (.mayBegin, .mayBegin), (.began, .began), (.changed, .changed), (.stationary, .stationary), (.ended, .ended), (.cancelled, .cancelled),
+        ]
+        for (native, portable) in phases { XCTAssertEqual(LoomEventPhase(native), portable) }
+        let modifiers: [(NSEvent.ModifierFlags, LoomModifierFlags)] = [
+            ([], []), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command), ([.shift, .command], [.shift, .command]),
+        ]
+        for (native, portable) in modifiers { XCTAssertEqual(LoomModifierFlags(native), portable) }
+        XCTAssertEqual(LoomView.keyModifiers([.control, .option, .command, .shift, .capsLock]), ["shift", "cmd", "option", "ctrl"])
     }
 }
