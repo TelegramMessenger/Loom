@@ -6323,7 +6323,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func listScrollOffsets(_ scroll: Element) -> Range<CGFloat>? {
         let y = scroll.scrollOffset.y
         let bottom = y + scroll.frame.height
-        for list in lazyLists(in: scroll) where list.stickyRows == nil && !list.isLazyGrid {
+        for list in lazyLists(in: scroll) where list.stickyRows == nil {
             guard let (_, origin) = verticalListTop(list), let span = list.realizedSpan else { continue }
             let offsets = list.rowOffsets
             guard offsets.indices.contains(span.upperBound),
@@ -6347,7 +6347,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private var listWindowEligible: Bool {
-        !plugins.contains(where: \.blocksScrollFastPath) && !renderer.tracksHostedGlass && !renderer.hasPlayableMedia
+        !plugins.contains(where: \.blocksScrollFastPath) && !renderer.tracksHostedGlass
             && renderer.controls.isEmpty && tooltipTags.isEmpty && interactionHidden.isEmpty
     }
 
@@ -6405,6 +6405,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 scrollAppliedWithinListWindow = true
                 if hasTooltips { scrollMotionStep ? deferTooltipSync() : syncTooltips() }
                 if !scrollObservers.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
+                refreshInlinePlayback()
                 return
             }
             listScrollWindow = nil

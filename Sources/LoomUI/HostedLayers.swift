@@ -251,6 +251,8 @@ extension Renderer {
             scansIdle = budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
+        let previousVisible = lastHostedPlaybackVisible
+        let geometryStable = lastHostedPlaybackGeneration == LoomLayer.geometryGeneration && lastHostedPlaybackBackground == backgroundPlayback
         for l in scansIdle ? playingHosts : activeHosts.allObjects {
             guard let h = l.hosted, h.playsMedia else {
                 removePlayingHost(l)
@@ -299,7 +301,17 @@ extension Renderer {
                         rect = l.hostedScrollContent?.convert(rect, to: root) ?? .null
                     }
                 }
-                let area = l.hostedPlaying && dwell == 0 ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
+                if Renderer.skipsStableHostedPlayback, dwell == 0, geometryStable, let previousVisible, previousVisible.size == visible.size,
+                   l.hostedGeneration == LoomLayer.geometryGeneration, !rect.isNull {
+                    let oldArea = hostedPlaybackArea(previousVisible, playing: l.hostedPlaying)
+                    let newArea = hostedPlaybackArea(visible, playing: l.hostedPlaying)
+                    if rect.intersects(oldArea) == l.hostedPlaying, rect.intersects(newArea) == l.hostedPlaying {
+                        hostedPlaybackSkips &+= 1
+                        continue
+                    }
+                }
+                hostedPlaybackChecks &+= 1
+                let area = hostedPlaybackArea(visible, playing: l.hostedPlaying && dwell == 0)
                 playable = !rect.isNull && rect.intersects(area)
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             }
@@ -317,6 +329,13 @@ extension Renderer {
             if playable { activeHosts.add(l) } else { activeHosts.remove(l) }
             h.setPlayable(playable)
         }
+        lastHostedPlaybackVisible = visible
+        lastHostedPlaybackGeneration = LoomLayer.geometryGeneration
+        lastHostedPlaybackBackground = backgroundPlayback
+    }
+
+    private func hostedPlaybackArea(_ visible: CGRect, playing: Bool) -> CGRect {
+        playing ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
     }
 
     static let idleHostScanInterval = 3

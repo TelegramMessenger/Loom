@@ -112,8 +112,15 @@ final class Renderer {
     private var activeCreateMargin: CGFloat = 300
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
+    private(set) var hostedPlaybackChecks = 0
+    private(set) var hostedPlaybackSkips = 0
+    var lastHostedPlaybackVisible: CGRect?
+    var lastHostedPlaybackGeneration = -1
+    var lastHostedPlaybackBackground = false
     var counters = LoomRenderCounters()
     static var skipsUnchangedRevisits = true
+    static var skipsCoveredGridWalks = true
+    static var skipsStableHostedPlayback = true
     private var pool: [ObjectIdentifier: [LoomLayer]] = [:]
     var captureMasks: [LoomCaptureMask] = []
     var slicedMasks: [LoomSlicedImageMask] = []
@@ -1587,7 +1594,7 @@ final class Renderer {
 
     func moveCoveredList(_ scroll: Element, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
                          refill: CGFloat, layerOnly: Bool) -> (ScrollLayer, needsPrefetch: Bool)? {
-        guard !initial, scroll.dirty.isEmpty,
+        guard !initial, scroll.dirty.isEmpty, pinOffsets.isEmpty,
               let layer = scroll.renderObject as? ScrollLayer,
               layer.lastContentSize == scroll.contentSize, layer.bounds.size == snap(scroll.frame).size,
               layer.revealFrom == nil, layer.activeTrail == nil, !layer.hasResiduals,
@@ -1605,13 +1612,16 @@ final class Renderer {
             guard let needsPrefetch = coveredLayerOnlyList(list, viewport: viewport, reach: reach, padding: padding, margin: min(refill, margin), keep: lazyKeep) else { return nil }
             layer.lastOffset = scroll.scrollOffset
             layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
+            updateStickyPins(in: list, scroll: layer, visible: viewport)
             return (layer, needsPrefetch)
         }
         guard list.children.count == 1,
               let rows = list.children.first, rows.isLazy, rows.rowOffsets.count == rows.rowCount,
               rows.rowHeightList.count == rows.rowCount,
-              !rows.touched, rows.dirty.isEmpty, rows.stickyRows == nil, rows.pinnedRow == nil,
+              !rows.touched, rows.dirty.isEmpty,
               let span = rows.createdSpan, let realized = rows.realizedSpan, let slots = rows.lazyRows else { return nil }
+        if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
+        if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
         guard viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
         let offsets = rows.rowOffsets
         let heights = rows.rowHeightList
@@ -1647,6 +1657,7 @@ final class Renderer {
             || offsets[realized.upperBound] > bottom + retained || margin > padding
         layer.lastOffset = scroll.scrollOffset
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
+        updateStickyPins(in: list, scroll: layer, visible: viewport)
         return (layer, needsPrefetch)
     }
 
@@ -1759,8 +1770,9 @@ final class Renderer {
                 continue
             }
             guard !slots.isEmpty else { continue }
-            guard !rows.isLazyGrid, rows.stickyRows == nil, rows.pinnedRow == nil,
-                  let span = rows.createdSpan,
+            if !Renderer.skipsCoveredGridWalks, rows.isLazyGrid || rows.stickyRows != nil || rows.pinnedRow != nil { return nil }
+            if (rows.stickyRows != nil || rows.pinnedRow != nil), !stickyHeadersDrawn(rows, visible: viewport) { return nil }
+            guard let span = rows.createdSpan,
                   viewport.minY >= span.lowerBound, viewport.maxY <= span.upperBound else { return nil }
             let offsets = rows.rowOffsets
             let heights = rows.rowHeightList
@@ -2197,6 +2209,47 @@ final class Renderer {
         if let sl = scrollLayer, sl.content === host, !sl.counterKeys.isEmpty { sl.syncPinned(Renderer.topLayers(p.row), unpinned: []) }
     }
 
+    private func stickyHeadersDrawn(_ rows: Element, visible: CGRect) -> Bool {
+        guard let slots = rows.lazyRows else { return false }
+        if let pinned = rows.pinnedRow?.row, !Renderer.drawnRow(pinned) { return false }
+        let pad = rows.layoutParent?.style.padding.top ?? 0
+        guard let (i, _) = rows.stickyHeader(top: visible.minY - pad + rows.stickyTopInset) else { return true }
+        guard i >= 0, i < slots.count, let row = slots[i], Renderer.drawnRow(row) else { return false }
+        return true
+    }
+
+    private func updateStickyPins(in list: Element, scroll: ScrollLayer, visible: CGRect) {
+        let savedAnimation = animation
+        let savedLift = visibleLift
+        animation = 0
+        visibleLift = 0
+        defer {
+            animation = savedAnimation
+            visibleLift = savedLift
+        }
+        let host: CALayer
+        let offset: CGPoint
+        if let layer = list.renderObject as? LoomLayer {
+            host = layer.contentHost
+            offset = .zero
+        } else {
+            host = scroll.content
+            offset = list.frame.origin
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for rows in list.children where rows.isLazy && (rows.stickyRows != nil || rows.pinnedRow != nil) && rows.rowOffsets.count == rows.rowCount {
+            let pin = stickyPin(rows, visible)
+            applyPin(rows, pin, host: host, offset: offset, visible: visible)
+        }
+        CATransaction.commit()
+    }
+
+    private func skipsUnchangedLazyCell(_ row: Element, keep: Range<Int>) -> Bool {
+        Renderer.skipsUnchangedRevisits && !row.touched && row.dirty.rawValue == 0 && Renderer.drawnRow(row)
+            && row.locals.last?.asInt.map({ keep.contains($0) }) == true
+    }
+
     static func topLayers(_ e: Element) -> [CALayer] {
         var out: [CALayer] = []
         func visit(_ x: Element) {
@@ -2520,6 +2573,10 @@ final class Renderer {
                     for r in leaving {
                         for i in r where i < rows.count && !visited.contains(i) {
                             if let row = rows[i], row !== pin?.row {
+                                if Renderer.skipsUnchangedRevisits, !row.touched, row.dirty.rawValue == 0, keep.contains(i), Renderer.drawnRow(row) {
+                                    counters.skippedRevisits &+= 1
+                                    continue
+                                }
                                 walkedRows &+= 1
                                 walk(row, host: host, offset: offset, forced: false, visible: v, revisit: true)
                             }
@@ -2547,7 +2604,11 @@ final class Renderer {
                     if let fits, !c.kind.isTransparent, fits.chosenAlternative !== c {
                         if c.rendered || c.renderObject != nil { detach(c) }
                     } else if c !== pinned, !(pagers && skipsPage(c)) {
-                        walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                        if e.isLazy, revisit, !forced, visible != nil, skipsUnchangedLazyCell(c, keep: e.renderedRange) {
+                            counters.skippedRevisits &+= 1
+                        } else {
+                            walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                        }
                     }
                     i += 1
                 }
