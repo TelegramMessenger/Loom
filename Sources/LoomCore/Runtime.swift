@@ -6704,6 +6704,7 @@ public final class LoomRuntime {
     }
 
     private var stickyTemplates: [Int32: StickyTemplate] = [:]
+    private var headerlessConditionals: Set<Int32> = []
     private var headerBindings: [Int32: [Int]] = [:]
 
     private func stickyTemplate(_ id: Int32, _ node: Node) -> StickyTemplate {
@@ -6719,7 +6720,10 @@ public final class LoomRuntime {
                 let first = template.expressions.count
                 var hasHeaders = false
                 for branch in child.children where visit(branch) { hasHeaders = true }
-                guard hasHeaders else { return false }
+                guard hasHeaders else {
+                    if child.kind == .conditional { headerlessConditionals.insert(id) }
+                    return false
+                }
                 if child.kind == .conditional { note(child.prop(.condition)) }
                 if child.kind == .bind {
                     headerBindings[id] = requiredBindings(child, expressions: &template.expressions, from: first)
@@ -6979,6 +6983,7 @@ public final class LoomRuntime {
             let nd = nodes[Int(current)]
             switch nd.kind {
             case .conditional:
+                guard !headerlessConditionals.contains(current) else { return nil }
                 let branch = value(nd.prop(.condition)).isTruthy ? nd.children.first : (nd.children.count > 1 ? nd.children[1] : nil)
                 guard let branch else { return nil }
                 current = branch
