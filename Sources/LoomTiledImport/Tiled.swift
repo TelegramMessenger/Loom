@@ -15,6 +15,7 @@ public enum LoomTiled {
     static let maxPixelSize = 4096
     static let maxImageSize = 1 << 16
     static let maxCoordinate = 1e7
+    static let maxChunkPosition = 1 << 20
 
     public static func parse(_ data: Data) throws -> LoomTilemap {
         try parse(data, resources: nil)
@@ -69,13 +70,25 @@ struct LoomTiledParser {
     var explicitCollides: [Bool] = []
     var objects: [LoomMapObject] = []
     var totalCells = 0
+    var isInfinite = false
+    var origin = SIMD2(0, 0)
+    var chunkCells = 0
 
     mutating func parseMap(_ map: Object) throws -> LoomTilemap {
         let orientation = try Self.string(map, "orientation") ?? "orthogonal"
         guard orientation == "orthogonal" else { throw LoomTilemapError("orientation \(orientation) is not supported; only orthogonal maps are") }
-        if try Self.bool(map, "infinite") == true { throw LoomTilemapError("infinite maps are not supported; disable Infinite in the map properties") }
-        width = try Self.requiredInt(map, "width", 1...LoomTilemap.maxSide)
-        height = try Self.requiredInt(map, "height", 1...LoomTilemap.maxSide)
+        let layerEntries = try Self.array(map, "layers") ?? []
+        isInfinite = try Self.bool(map, "infinite") ?? false
+        if isInfinite, let extent = try TiledChunk.extent(of: layerEntries, depth: 1) {
+            origin = SIMD2(extent.x, extent.y)
+            (width, height) = (extent.width, extent.height)
+            guard width <= LoomTilemap.maxSide, height <= LoomTilemap.maxSide else {
+                throw LoomTilemapError("infinite map spans \(width) × \(height) tiles, limit \(LoomTilemap.maxSide) per side")
+            }
+        } else {
+            width = try Self.requiredInt(map, "width", 1...LoomTilemap.maxSide)
+            height = try Self.requiredInt(map, "height", 1...LoomTilemap.maxSide)
+        }
         guard width * height <= LoomTilemap.maxCells else { throw LoomTilemapError("map has \(width * height) cells, limit \(LoomTilemap.maxCells)") }
         tileWidth = try Self.requiredInt(map, "tilewidth", 1...LoomTiled.maxPixelSize)
         tileHeight = try Self.requiredInt(map, "tileheight", 1...LoomTiled.maxPixelSize)
@@ -90,7 +103,6 @@ struct LoomTiledParser {
             tilesets.append(tileset)
         }
 
-        let layerEntries = try Self.array(map, "layers") ?? []
         try parseLayers(layerEntries, depth: 1, prefix: "", offset: .zero, visible: true, opacity: 1, parallax: SIMD2(1, 1), inheritedCollides: nil)
         if !layers.contains(where: \.collides) {
             for index in layers.indices where !explicitCollides[index] { layers[index].collides = true }
@@ -123,14 +135,16 @@ struct LoomTiledParser {
             let collides = try Self.boolValue(properties["collides"], "collides") ?? inheritedCollides
             switch type {
             case "tilelayer":
-                if layer["chunks"] != nil { throw LoomTilemapError("infinite maps are not supported; disable Infinite in the map properties") }
+                guard isInfinite == (layer["chunks"] != nil) else {
+                    throw LoomTilemapError(isInfinite ? "tile layer \(fullName) of an infinite map has no chunks" : "tile layer \(fullName) has chunks, but the map is not infinite")
+                }
                 guard layers.count < LoomTilemap.maxLayers else { throw LoomTilemapError("map has more than \(LoomTilemap.maxLayers) tile layers") }
-                let layerWidth = try Self.int(layer, "width", 1...LoomTilemap.maxSide) ?? width
-                let layerHeight = try Self.int(layer, "height", 1...LoomTilemap.maxSide) ?? height
+                let layerWidth = try isInfinite ? width : Self.int(layer, "width", 1...LoomTilemap.maxSide) ?? width
+                let layerHeight = try isInfinite ? height : Self.int(layer, "height", 1...LoomTilemap.maxSide) ?? height
                 let cells = layerWidth * layerHeight
                 guard totalCells + cells <= LoomTilemap.maxCells else { throw LoomTilemapError("tile layers have more than \(LoomTilemap.maxCells) cells in total") }
                 totalCells += cells
-                let gids = try Self.gids(layer, count: cells)
+                let gids = try isInfinite ? chunkGids(layer) : Self.gids(layer, count: cells)
                 layers.append(LoomTileLayer(name: fullName, width: layerWidth, height: layerHeight, gids: gids, visible: layerVisible, opacity: layerOpacity, collides: collides ?? false, offset: layerOffset, parallax: layerParallax))
                 explicitCollides.append(collides != nil)
             case "group":
@@ -141,14 +155,33 @@ struct LoomTiledParser {
                     guard let object = item as? Object else { throw LoomTilemapError("object must be an object") }
                     guard objects.count < LoomTilemap.maxObjects else { throw LoomTilemapError("map has more than \(LoomTilemap.maxObjects) objects") }
                     var parsed = try Self.mapObject(object)
-                    parsed.x += layerOffset.x
-                    parsed.y += layerOffset.y
+                    parsed.x += layerOffset.x - Float(origin.x * tileWidth)
+                    parsed.y += layerOffset.y - Float(origin.y * tileHeight)
                     objects.append(parsed)
                 }
             default:
                 continue
             }
         }
+    }
+
+    mutating func chunkGids(_ layer: Object) throws -> [UInt32] {
+        var gids = [UInt32](repeating: 0, count: width * height)
+        for entry in try Self.array(layer, "chunks") ?? [] {
+            let chunk = try TiledChunk(entry)
+            chunkCells += chunk.width * chunk.height
+            guard chunkCells <= LoomTilemap.maxCells else { throw LoomTilemapError("chunks have more than \(LoomTilemap.maxCells) cells in total") }
+            var data = chunk.object
+            data["encoding"] = layer["encoding"]
+            data["compression"] = layer["compression"]
+            let cells = try Self.gids(data, count: chunk.width * chunk.height)
+            for row in 0..<chunk.height {
+                let source = row * chunk.width
+                let target = (chunk.y - origin.y + row) * width + chunk.x - origin.x
+                gids.replaceSubrange(target..<target + chunk.width, with: cells[source..<source + chunk.width])
+            }
+        }
+        return gids
     }
 
     mutating func parseTileset(_ entry: Object) throws -> LoomTileset {
