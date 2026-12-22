@@ -7,6 +7,7 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
+    var scale = 1.0
     var time = 0.0 {
         didSet {
             active = loom_host_active()
@@ -293,7 +294,8 @@ final class Painter {
         case .divider: divider(e, c, inner)
         case .toggle: toggle(e, c, bounds)
         case .segments: segments(e, c, bounds)
-        case .slider, .stepSlider: slider(e, c, inner)
+        case .slider: slider(e, c, inner)
+        case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
@@ -342,7 +344,7 @@ final class Painter {
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
-    private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
@@ -540,7 +542,6 @@ final class Painter {
 
     private static func fraction(_ e: Element) -> CGFloat {
         let s = e.style
-        if e.kind == .stepSlider { return s.stepCount > 1 ? CGFloat(s.value) / CGFloat(s.stepCount - 1) : 0 }
         let low = s.minValue, high = s.maxValue
         guard high > low else { return CGFloat(max(0, min(1, s.progress ?? s.value))) }
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
