@@ -501,7 +501,7 @@ struct SVGBuilder {
     }
 
     private static let lengthUnits: [(String, Double)] = [
-        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("em", 16), ("ex", 8), ("rem", 16),
+        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
     ]
 
     static func absoluteLength(_ raw: String) -> Double? {

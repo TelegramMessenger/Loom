@@ -168,6 +168,14 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.points[p + 2 + 11], 10, accuracy: 0.001)
     }
 
+    func testRemLengthsSizeTheRootAndShapes() throws {
+        let (content, _) = try vector("<svg width='2rem' height='1.5rem' viewBox='0 0 64 48'><rect x='0.5rem' width='2rem' height='1rem'/></svg>")
+        XCTAssertEqual(content.width, 32)
+        XCTAssertEqual(content.height, 24)
+        XCTAssertEqual(content.nodes.count, 1)
+        XCTAssertEqual(Array(content.points), [8, 0, 40, 0, 40, 16, 8, 16])
+    }
+
     func testStylesGradientsClipsAndUse() throws {
         let (c, w) = try vector("""
         <svg width="200" height="100" viewBox="0 0 100 50" preserveAspectRatio="xMinYMax slice" color="#00ff00">
@@ -383,7 +391,7 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.absoluteLength("1in") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2em") ?? -1, 32, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2ex") ?? -1, 16, accuracy: 0.0001)
-        XCTAssertNil(SVGBuilder.absoluteLength("1.5rem"))
+        XCTAssertEqual(SVGBuilder.absoluteLength("1.5rem") ?? -1, 24, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("42") ?? -1, 42, accuracy: 0.0001)
         XCTAssertNil(SVGBuilder.absoluteLength("50%"))
         XCTAssertNil(SVGBuilder.absoluteLength("badpx"))
