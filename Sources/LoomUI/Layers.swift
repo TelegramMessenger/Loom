@@ -846,7 +846,7 @@ final class TextLayer: LoomLayer {
         let origin = Self.origin(box, bounds: bounds, inset: inset, align: align)
         let path = CGMutablePath()
         if selectsOverTiles {
-            for rect in box.rects(for: [selection.range]) {
+            for rect in box.selectionRects(selection.range, overTiles: true) {
                 var line = rect.offsetBy(dx: origin.x, dy: origin.y)
                 line.size.width = max(2, line.width)
                 let clipped = line.intersection(bounds)
