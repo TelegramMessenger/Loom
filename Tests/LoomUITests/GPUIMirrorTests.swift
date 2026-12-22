@@ -319,6 +319,18 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(Set(sink.images.map(\.opacity)), [0.5])
     }
 
+    func testBackdropLevelDoesNotRetainSourceImage() throws {
+        let resources = GPUIMirrorResources()
+        weak var source: CGImage?
+        try autoreleasepool {
+            let backdrop = try image(64, 64)
+            source = backdrop
+            XCTAssertEqual(resources.level(backdrop), 1.0 / 3.0, accuracy: 0.01)
+            XCTAssertEqual(resources.level(backdrop), 1.0 / 3.0, accuracy: 0.01)
+        }
+        withExtendedLifetime(resources) { XCTAssertNil(source) }
+    }
+
     func testImagesUploadOnceAndReleaseAfterTwoFrames() throws {
         let layer = box(0, 0, 40, 40)
         layer.contents = try image(4, 4)
