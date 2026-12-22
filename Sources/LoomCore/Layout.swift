@@ -819,7 +819,10 @@ public final class LayoutEngine {
             if place {
                 e.contentSize = CGSize(width: x + e.storedStyle.padding.horizontal, height: (inner.height.isFinite ? inner.height : h) + e.storedStyle.padding.vertical)
                 let maxX = max(0, e.contentSize.width - e.frame.width)
-                if mirrored { e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + e.contentSize.width - oldContentWidth }
+                if mirrored {
+                    let oldMaxX = max(0, oldContentWidth - previousWidth)
+                    e.scrollOffset.x = oldContentWidth == 0 ? maxX : e.scrollOffset.x + (maxX - oldMaxX)
+                }
                 reveal(e, maxX: maxX, keeping: keep)
                 e.scrollOffset.x = min(max(0, e.scrollOffset.x), maxX)
                 e.scrollOffset.y = 0
