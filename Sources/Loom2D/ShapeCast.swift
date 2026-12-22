@@ -110,8 +110,11 @@ struct P2ShapeCast {
         } while a.remaining + b.remaining > 0
         let initialReach = r + Double(p2LinearSlop)
         if (inside && hasEdge) || distanceSquared <= initialReach * initialReach {
-            let n = (!inside || !hasEdge) && distanceSquared > 1e-12 ? -closest / distanceSquared.squareRoot() : -motion / speedSquared.squareRoot()
-            return (0, V2(n))
+            let separated = (!inside || !hasEdge) && distanceSquared > 1e-12
+            let distance = distanceSquared.squareRoot()
+            let n = separated ? -closest / distance : -motion / speedSquared.squareRoot()
+            let passes = separated && distance > r && -castDot(motion, n) < distance - r
+            if !passes { return (0, V2(n)) }
         }
         guard Float(best) < limit else { return nil }
         return (Float(best), V2(normal))
