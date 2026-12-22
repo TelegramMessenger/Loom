@@ -145,7 +145,17 @@ public struct LoomTransform: Hashable, Sendable {
 
     @inlinable public func inverted() -> LoomTransform {
         let determinant = a * d - b * c
-        if determinant == 0 { return self }
+        if !determinant.isNormal {
+            let scale = max(abs(a), abs(b), abs(c), abs(d)).binade
+            guard scale > 0, scale.isFinite else { return self }
+            let aa = a / scale, bb = b / scale, cc = c / scale, dd = d / scale
+            let det = aa * dd - bb * cc
+            guard det != 0, det.isFinite else { return self }
+            let ia = dd / det / scale, ib = -bb / det / scale
+            let ic = -cc / det / scale, id = aa / det / scale
+            return LoomTransform(a: ia, b: ib, c: ic, d: id,
+                                 tx: -(ia * tx + ic * ty), ty: -(ib * tx + id * ty))
+        }
         return LoomTransform(
             a: d / determinant,
             b: -b / determinant,
