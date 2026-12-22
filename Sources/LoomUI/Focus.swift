@@ -46,10 +46,11 @@ extension LoomView {
         return pages.isEmpty ? nil : pages[pager.selectedPage]
     }
 
-    func clearFocusOnUnselectedPage() {
-        guard runtime.hasPagers, var element = focused else { return }
+    func clearFocusOutsideSelection() {
+        guard var element = focused else { return }
         while let parent = element.layoutParent {
-            if parent.isPager, selectedFocusPage(in: parent) !== element {
+            if parent.kind == .fits && parent.chosenAlternative !== element ||
+                parent.isPager && selectedFocusPage(in: parent) !== element {
                 focus(nil)
                 return
             }

@@ -2188,7 +2188,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !renderer.presentations.isEmpty { syncPresentationHostFrames(animation: reorderAnimation == nil ? result.animation : 0, curve: result.animationCurve) }
         if runtime.dropTargets, dropShield != nil || !renderer.raised.isEmpty { syncDropShield() }
         if !keyframeMirrors.isEmpty { syncKeyframeMirrors() }
-        clearFocusOnUnselectedPage()
+        clearFocusOutsideSelection()
         if animation > 0 {
             if tracksListMoveRows { fadeInListMoves(crossfades, duration: animation) }
             if !crossfadesListMoves {
@@ -2234,6 +2234,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let relayout = first || size != contextInkSize || result.needsLayout
         if relayout || force {
             layoutEngine.layout(runtime.root, in: size)
+            clearFocusOutsideSelection()
             contextInkSize = size
         }
         if relayout || force || !result.changed.isEmpty || !result.removed.isEmpty {

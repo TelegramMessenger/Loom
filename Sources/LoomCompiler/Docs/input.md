@@ -337,9 +337,9 @@ Host only. `on swipe(direction)` runs on a three-finger swipe anywhere in the wi
 
 Tab and Shift-Tab move focus through buttons, tappable views, toggles, sliders and enabled text fields in document order, with a focus ring; Space or Return activates the focused control, the arrows move a focused slider, and Escape clears focus. A host can focus a field with `ui.focus(id)`; tests use `focus("id")`.
 
-In `ViewThatFits`, Tab and Shift-Tab visit only the chosen alternative's controls.
+Tab and Shift-Tab visit only the chosen `ViewThatFits` alternative or selected `Pager` page.
+Switching alternatives or pages clears focus from controls in the outgoing one.
 `focusable(false)` excludes the view and its contents, like native controls outside the key-view order. See `focusable`.
-Inside a `Pager`, they visit only the selected page, and changing pages clears focus from a control on the outgoing page.
 
 ## Text input
 

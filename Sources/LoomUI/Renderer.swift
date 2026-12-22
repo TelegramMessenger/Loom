@@ -2429,11 +2429,16 @@ final class Renderer {
                 e.walkStatic = false
                 let children = e.children
                 let pinned = pin?.row
+                let fits = e.layoutParentKind == .fits ? e.layoutParent : nil
                 let restack = !initial && !e.isLazy && e.kind == .forEach && e.dirty.contains(.children) && children.count > 1
                 var i = 0
                 while i < children.count {
                     let c = children[i]
-                    if c !== pinned, !(pagers && skipsPage(c)) { walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull) }
+                    if let fits, !c.kind.isTransparent, fits.chosenAlternative !== c {
+                        if c.rendered || c.renderObject != nil { detach(c) }
+                    } else if c !== pinned, !(pagers && skipsPage(c)) {
+                        walk(c, host: host, offset: offset, forced: forced || (pagers && createsPage(c)), visible: visible, revisit: revisit, shallow: shallow, cull: cull)
+                    }
                     i += 1
                 }
                 if restack { Renderer.restack(children, in: host) }

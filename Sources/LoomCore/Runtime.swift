@@ -788,7 +788,11 @@ public final class Element {
     }
 
     @inlinable public func hostsChosenAlternative(_ child: Element) -> Bool {
-        kind != .fits || hostsFitsChoice(child)
+        if kind == .fits { return hostsFitsChoice(child) }
+        if kind.isTransparent, layoutParentKind == .fits, let owner = layoutParent {
+            return owner.hostsFitsChoice(child)
+        }
+        return true
     }
 
     @usableFromInline func hostsFitsChoice(_ child: Element) -> Bool {
@@ -801,7 +805,7 @@ public final class Element {
         var child = self
         var p = parent
         while let q = p {
-            if q.kind == .fits, !q.hostsChosenAlternative(child) { return true }
+            if !q.hostsChosenAlternative(child) { return true }
             child = q
             p = q.parent
         }

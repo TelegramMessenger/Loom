@@ -118,6 +118,37 @@ final class KeyRoutingTests: XCTestCase {
         XCTAssertEqual(slot(view, "activated"), .list([.string("narrow"), .string("next"), .string("narrow")]))
     }
 
+    func testResizingReleasesFocusOnlyWhenTheAlternativeChanges() throws {
+        let document = try LoomCompiler.compile("""
+        state log = []
+        ViewThatFits {
+            Group {
+                HStack { Button("Wide") { log.append("wide") } }.frame(minWidth: 480)
+                Button("Narrow") { log.append("narrow") }
+            }
+        }
+        on key(name) { log.append(name) }
+        """)
+        for ink in [false, true] {
+            let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .app, usesContextInk: ink)
+            view.updateNow()
+            view.routesKeys = true
+            XCTAssertTrue(view.automationKey("tab"))
+            view.setFrameSize(CGSize(width: 520, height: 600))
+            view.updateNow()
+            XCTAssertTrue(view.automationKey("return"))
+
+            view.setFrameSize(CGSize(width: 400, height: 600))
+            view.updateNow()
+            XCTAssertNil(view.focused)
+            XCTAssertTrue(view.focusRing.isHidden)
+            for key in ["return", "tab", "space"] {
+                XCTAssertTrue(view.automationKey(key), key)
+            }
+            XCTAssertEqual(slot(view, "log"), .list([.string("wide"), .string("return"), .string("narrow")]))
+        }
+    }
+
     func testDismissingTheFocusedButtonReleasesFocus() throws {
         let view = try make("""
         state shown = true
