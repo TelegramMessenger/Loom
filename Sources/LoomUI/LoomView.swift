@@ -3492,37 +3492,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return hits
     }
 
-    struct PointerCensus: OptionSet {
-        let rawValue: UInt8
-        static let hoverColor = PointerCensus(rawValue: 1)
-        static let cursor = PointerCensus(rawValue: 2)
-        static let markupText = PointerCensus(rawValue: 4)
-        static let selectableText = PointerCensus(rawValue: 8)
-        static let textActions = PointerCensus(rawValue: 16)
-    }
-
-    private var pointerCensusCache: (renders: Int, marks: Int, elements: Int, census: PointerCensus)?
-
-    var pointerCensus: PointerCensus {
-        let renders = renderer.renders, marks = runtime.marks, elements = runtime.liveElements
-        if let cached = pointerCensusCache, cached.renders == renders, cached.marks == marks, cached.elements == elements { return cached.census }
-        var census: PointerCensus = []
-        func visit(_ e: Element) {
-            let style = e.style
-            if style.hoverColor != nil { census.insert(.hoverColor) }
-            if !style.cursor.isEmpty || e.kind == .stepSlider { census.insert(.cursor) }
-            if style.onTextAction != nil { census.insert(.textActions) }
-            if e.kind == .text {
-                if TextSystem.hasMarkup(e) { census.insert(.markupText) }
-                if style.selectable { census.insert(.selectableText) }
-            }
-            for c in e.children { visit(c) }
-            if let pin = e.pinnedRow { visit(pin.row) }
-        }
-        visit(runtime.root)
-        pointerCensusCache = (renders, marks, elements, census)
-        return census
-    }
+    var pointerCensus: PointerCensus { runtime.pointerCensus }
 
     static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? {
         let offsets = e.rowOffsets

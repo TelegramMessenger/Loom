@@ -979,6 +979,12 @@ public final class LoomRuntime {
         get { storedRealizedTooltipCount }
         set { storedRealizedTooltipCount = newValue }
     }
+    private var pointerCensusCounts = [Int](repeating: 0, count: 5)
+    package var pointerCensus: PointerCensus {
+        var census: PointerCensus = []
+        for i in pointerCensusCounts.indices where pointerCensusCounts[i] > 0 { census.insert(PointerCensus(rawValue: 1 << i)) }
+        return census
+    }
     private var isBuildingInitialTree = true
     package var traceInput: ((String, String, [Value]) -> Void)?
     public private(set) var slots: [Value]
@@ -1349,7 +1355,6 @@ public final class LoomRuntime {
         get { storedLiveElements }
         set { storedLiveElements = newValue }
     }
-    public private(set) var marks = 0
     var storedHoverHandlers = false
     var storedScrubHandlers = false
     var storedDropTargets = false
@@ -4157,7 +4162,6 @@ public final class LoomRuntime {
         e.dirty.formUnion(d)
         e.styleStamp &+= 1
         if e.styleStamp == .max { e.styleStamp = 0 }
-        marks &+= 1
         let layout = d.contains(.layout) || d.contains(.children)
         if layout {
             pending.needsLayout = true
@@ -4761,8 +4765,16 @@ public final class LoomRuntime {
         if wasEmpty != text.isEmpty { realizedTooltipCount += wasEmpty ? 1 : -1 }
     }
 
+    private func countPointerCensus(from old: PointerCensus, to census: PointerCensus) {
+        guard census != old else { return }
+        for i in pointerCensusCounts.indices {
+            let flag = PointerCensus(rawValue: 1 << i)
+            pointerCensusCounts[i] += (census.contains(flag) ? 1 : 0) - (old.contains(flag) ? 1 : 0)
+        }
+    }
+
     @inline(__always)
-    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange) {
+    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
             if !initial && e.values[i] == v { return }
             if !initial, key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
             if !e.values.isEmpty { e.setValue(i, v) }
@@ -4858,6 +4870,7 @@ public final class LoomRuntime {
                     inherited = true
                 }
             default:
+                if census == nil { census = PointerCensus(of: e) }
                 if !initial {
                     dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
                     parentChange.recordBeforeApplying(key, to: e)
@@ -4868,6 +4881,7 @@ public final class LoomRuntime {
 
     private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
         let plan = propPlan(Int(e.node)).dynamic
+        var censusBefore: PointerCensus? = nil
         var dirty = Dirty(rawValue: 0)
         var paint: UInt8 = 0
         var inherited = false
@@ -4895,12 +4909,13 @@ public final class LoomRuntime {
                 v = eval(x, e.locals)
             }
             var step = Dirty(rawValue: 0)
-            applyProp(e, i, d.key, v, initial: false, dirty: &step, inherited: &inherited, parentChange: &parentChange)
+            applyProp(e, i, d.key, v, initial: false, dirty: &step, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
             if step.contains(.paint) { paint |= d.key == .shader ? Element.shaderPaint : d.key == .background ? Element.backgroundPaint : d.key == .text && e.kind == .text ? Element.textPaint : Element.otherPaint }
             dirty.formUnion(step)
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange, paint: paint == 0 ? Element.otherPaint : paint)
+            if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
             if inherited && !e.children.isEmpty {
                 e.forEachDescendant { d in
                     if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .svg { mark(d, [.paint, .layout]) }
@@ -4920,6 +4935,7 @@ public final class LoomRuntime {
         #endif
         let initial = changed == nil
         let changed = changed ?? SlotSet()
+        var censusBefore: PointerCensus? = initial ? [] : nil
         var i = -1
         var slot = -1
         if initial && !node.props.isEmpty {
@@ -5101,6 +5117,7 @@ public final class LoomRuntime {
                     inherited = true
                 }
             default:
+                if censusBefore == nil { censusBefore = PointerCensus(of: e) }
                 if !initial {
                     dirty.formUnion(p.key.affectsLayout ? .paintLayout : .paint)
                     parentChange.recordBeforeApplying(p.key, to: e)
@@ -5116,6 +5133,7 @@ public final class LoomRuntime {
                 }
             }
         }
+        if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
     }
 
     @discardableResult
@@ -5219,6 +5237,7 @@ public final class LoomRuntime {
 
     private func unregisterSubtree(_ e: Element) -> Int {
         if realizedTooltipCount > 0 && !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
+        countPointerCensus(from: PointerCensus(of: e), to: [])
         if !e.selectorKeys.isEmpty {
             var keys: [(slot: Int, key: Value)] = []
             swap(&keys, &e.selectorKeys)
@@ -5582,6 +5601,7 @@ public final class LoomRuntime {
 
     private func updateForEachExtraProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
         let plan = propPlan(Int(e.node)).dynamic
+        var censusBefore: PointerCensus? = nil
         var dirty = Dirty(rawValue: 0)
         var inherited = false
         var parentChange = ParentLayoutChange.none
@@ -5604,10 +5624,11 @@ public final class LoomRuntime {
                 guard refreshing || (localsChanged && localAffected(ex, x)) || affected(ex, x, changed) else { continue }
                 v = eval(x, e.locals)
             }
-            applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, parentChange: &parentChange)
+            applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange)
+            if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
         }
     }
 
