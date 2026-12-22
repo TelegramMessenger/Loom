@@ -820,4 +820,37 @@ final class LazyGridLayoutTests: XCTestCase {
         engine.layout(rt.root, in: size)
         XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
+
+    func testSectionedGridFlingSkipsFillGridWalksAfterFirstHeader() throws {
+        var items: [Value] = []
+        for i in 0..<1_000 {
+            items.append(cell(i, h: 120, head: i % 50 == 0))
+        }
+        let rt = LoomRuntime(document: try LoomCompiler.compile(source))
+        rt.set("items", .list(items))
+        _ = rt.flush()
+        let grid = try forEach(rt)
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let size = CGSize(width: 320, height: 480)
+
+        // Realize the first section header and first row of tiles.
+        for i in 0..<12 { rt.realize(grid, row: i) }
+        _ = rt.flush()
+        engine.layout(rt.root, in: size)
+        let walksAfterFirstSection = engine.listWalks
+
+        // Fling across 10 subsequent sections (headers at 50, 100, ..., 500):
+        // every header matches estimatedHeaderHeight (24) and every tile matches
+        // estimatedRowHeight (120), so fillGrid should not re-walk the 1,000 items.
+        for section in 1...10 {
+            let start = section * 50
+            for i in start..<(start + 8) { rt.realize(grid, row: i) }
+            _ = rt.flush()
+            engine.layout(rt.root, in: size)
+        }
+        XCTAssertEqual(engine.listWalks, walksAfterFirstSection)
+        XCTAssertEqual(grid.gridCellRect(50)?.height, 24)
+        XCTAssertEqual(grid.gridCellRect(500)?.height, 24)
+        XCTAssertEqual(grid.gridCellRect(501)?.height, 120)
+    }
 }

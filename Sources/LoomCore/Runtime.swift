@@ -64,6 +64,7 @@ final class ScrollState {
         didSet { hasFullGridOffsets = false }
     }
     var estimatedRowHeight: CGFloat = 0
+    var estimatedHeaderHeight: CGFloat = 0
     var offsetsValid: Bool = false
     var offsetsPlaced: Bool = false
     var totalHeight: CGFloat = 0 {
@@ -390,6 +391,10 @@ public final class Element {
     var estimatedRowHeight: CGFloat {
         get { scroll?.estimatedRowHeight ?? 0 }
         set { scrollState.estimatedRowHeight = newValue }
+    }
+    var estimatedHeaderHeight: CGFloat {
+        get { scroll?.estimatedHeaderHeight ?? 0 }
+        set { scrollState.estimatedHeaderHeight = newValue }
     }
     public internal(set) var offsetsValid: Bool {
         get { scroll?.offsetsValid ?? false }
