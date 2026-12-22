@@ -186,9 +186,15 @@ impl Painter<'_, '_> {
         ];
         let mut uv = own_uv;
         let mut mask_offset = [0., 0.];
+        let placement = [
+            dest.origin.x.0,
+            dest.origin.y.0,
+            dest.size.width.0,
+            dest.size.height.0,
+        ];
         let cached = self
             .cache
-            .layer(&key)
+            .layer(&key, placement, self.level != 0 || self.immediate != 0)
             .map(|layer| (layer.content.clone(), layer.mask.clone()));
         let masked = item.op == 66;
         let wide = if masked { 2 * sw + 2 * GUTTER } else { sw };
@@ -198,6 +204,7 @@ impl Painter<'_, '_> {
             // Children that change every frame share a scratch page.
             None => self.cache.slot(self.renderer, self.level, wide, sh)?,
         };
+        let damage_start = self.cache.gradient_damage().len();
         let (content, mask) = if let Some(layer) = cached {
             layer
         } else if let Some((page, x, y)) = slot {
@@ -242,11 +249,17 @@ impl Painter<'_, '_> {
                 self.cache
                     .store_transient_layer(padded, content.clone(), mask.clone());
             } else {
-                self.cache
-                    .store_layer(key, padded, content.clone(), mask.clone());
+                self.cache.store_layer(
+                    key,
+                    padded,
+                    content.clone(),
+                    mask.clone(),
+                    self.cache.gradient_damage().len() > damage_start,
+                );
             }
             (content, mask)
         };
+        self.cache.project_gradient_damage(damage_start, placement);
         self.composite(scene, state, i, source, dest, projection, content, mask, uv, mask_offset)
     }
 

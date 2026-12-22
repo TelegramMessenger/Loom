@@ -1278,6 +1278,141 @@ fn partial_frame_matches_full_redraw_when_a_quad_moves_over_a_gradient() {
     assert_eq!(partial, redraw);
 }
 
+#[cfg(has_effects)]
+fn radial_swatch(list: &mut List, x: f32, y: f32) {
+    list.push(
+        65,
+        &[
+            F(x), F(y), F(63.), F(63.), 0, 0, 0, 0, F(0.5), F(0.5), F(1.), F(1.), 2, 0,
+            RED, F(1.), BLUE,
+        ],
+    );
+}
+
+#[cfg(has_effects)]
+#[test]
+fn partial_redraw_covers_all_placements_of_a_promoted_gradient() {
+    let repeated = |list: &mut List| {
+        radial_swatch(list, 16., 16.);
+        radial_swatch(list, 400., 300.);
+    };
+    let masked = |list: &mut List| {
+        list.push(66, &[]);
+        list.quad([400., 300., 63., 63.], WHITE);
+        list.push(67, &[]);
+        radial_swatch(list, 400., 300.);
+        list.push(68, &[]);
+    };
+    let rotated = |list: &mut List| {
+        for (x, y) in [(80., 80.), (463., 363.)] {
+            list.push(11, &[F(-1.), 0, 0, F(-1.), F(x), F(y)]);
+            radial_swatch(list, 0., 0.);
+            list.push(12, &[]);
+        }
+    };
+    let placements: [(&dyn Fn(&mut List), usize); 3] =
+        [(&repeated, 0), (&masked, 2), (&rotated, 1)];
+    for (draw, rasters) in placements {
+        let frame = |x| {
+            let mut list = List::new();
+            draw(&mut list);
+            list.quad([x, 8., 4., 4.], WHITE);
+            list.finish()
+        };
+        let first = frame(8.);
+        let second = frame(12.);
+        let mut warm = surface(768, 512);
+        warm.read(&first).unwrap();
+        let before = warm.cache.rasters;
+        let partial = warm.read(&second).unwrap();
+        assert_eq!(warm.cache.rasters - before, rasters);
+        let damage::Damage::Rect(area) = warm.last_damage else {
+            panic!("expected a partial redraw");
+        };
+        assert!(area.origin.x.0 <= 8 && area.origin.y.0 <= 8);
+        assert!(area.origin.x.0 + area.size.width.0 >= 463);
+        assert!(area.origin.y.0 + area.size.height.0 >= 363);
+        let mut full = surface(768, 512);
+        full.prepare(&first).unwrap();
+        assert_eq!(partial, full.read(&second).unwrap());
+        warm.read(&frame(16.)).unwrap();
+        assert!(warm.cache.gradient_damage().is_empty());
+        let damage::Damage::Rect(area) = warm.last_damage else {
+            panic!("expected a partial redraw");
+        };
+        assert!(area.origin.x.0 + area.size.width.0 < 400);
+    }
+}
+
+#[cfg(has_effects)]
+#[test]
+fn partial_redraw_covers_a_group_rebuilt_after_gradient_eviction() {
+    let grouped = |x, color| {
+        let mut list = List::new();
+        list.push(9, &[F(0.75)]);
+        radial_swatch(&mut list, 400., 300.);
+        list.quad([16., 16., 4., 4.], color);
+        list.push(10, &[]);
+        list.quad([x, 8., 4., 4.], WHITE);
+        list.finish()
+    };
+    let mut warm = surface(768, 512);
+    let mut full = surface(768, 512);
+    for x in [8., 12., 16.] {
+        let list = grouped(x, RED);
+        warm.read(&list).unwrap();
+        full.prepare(&list).unwrap();
+    }
+    assert_eq!(warm.cache.tile_count(), 0);
+    let changed = grouped(16., BLUE);
+    let partial = warm.read(&changed).unwrap();
+    let damage::Damage::Rect(area) = warm.last_damage else {
+        panic!("expected a partial redraw");
+    };
+    assert!(area.origin.x.0 + area.size.width.0 >= 463);
+    assert!(area.origin.y.0 + area.size.height.0 >= 363);
+    assert_eq!(partial, full.read(&changed).unwrap());
+}
+
+#[cfg(has_effects)]
+#[test]
+fn partial_redraw_covers_a_rebuilt_parent_with_a_retained_gradient_child() {
+    let child = |list: &mut List, y| {
+        list.push(11, &[F(-1.), 0, 0, F(-1.), F(2150.), F(y)]);
+        radial_swatch(list, 0., 0.);
+        list.quad([2132., 0., 8., 8.], WHITE);
+        list.push(12, &[]);
+    };
+    let frame = |color, second| {
+        let mut list = List::new();
+        list.push(9, &[F(0.75)]);
+        child(&mut list, 72.);
+        list.quad([20., 20., 4., 4.], color);
+        list.push(10, &[]);
+        if second {
+            child(&mut list, 184.);
+        }
+        list.finish()
+    };
+    let mut warm = surface(2200, 256);
+    let mut full = surface(2200, 256);
+    for list in [frame(RED, false), frame(RED, true)] {
+        warm.read(&list).unwrap();
+        full.prepare(&list).unwrap();
+    }
+    assert_eq!(warm.cache.layer_count(), 2);
+    let before = warm.cache.rasters;
+    let changed = frame(BLUE, true);
+    let partial = warm.read(&changed).unwrap();
+    assert_eq!(warm.cache.rasters - before, 1);
+    let damage::Damage::Rect(area) = warm.last_damage else {
+        panic!("expected a partial redraw");
+    };
+    assert!(area.origin.x.0 + area.size.width.0 >= 2150);
+    assert!(area.origin.y.0 + area.size.height.0 < 120);
+    assert_eq!(partial, full.read(&changed).unwrap());
+}
+
 #[test]
 fn resize_and_missing_previous_frame_match_a_full_redraw() {
     let mut list = List::new();

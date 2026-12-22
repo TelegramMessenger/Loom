@@ -245,9 +245,9 @@ impl Painter<'_, '_> {
         if let Some(tile) = self.cache.gradient(
             self.renderer,
             item,
-            raster_w,
-            raster_h,
+            (raster_w, raster_h),
             force,
+            self.level != 0 || self.immediate != 0,
             [
                 bounds.origin.x.0,
                 bounds.origin.y.0,

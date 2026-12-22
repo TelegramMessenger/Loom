@@ -102,7 +102,7 @@ impl Surface {
             return Ok(());
         }
         #[cfg(has_effects)]
-        self.cache.clear_promoted();
+        self.cache.clear_gradient_damage();
         let computed_damage = match self.last.as_deref() {
             Some(prev) => damage::diff(
                 prev,
@@ -137,7 +137,7 @@ impl Surface {
             {
                 self.last_damage = damage::include_logical_rects(
                     self.last_damage,
-                    self.cache.promoted(),
+                    self.cache.gradient_damage(),
                     self.viewport.width.0,
                     self.viewport.height.0,
                 );
@@ -198,7 +198,7 @@ impl Surface {
         {
             kind = damage::include_logical_rects(
                 kind,
-                self.cache.promoted(),
+                self.cache.gradient_damage(),
                 self.viewport.width.0,
                 self.viewport.height.0,
             );

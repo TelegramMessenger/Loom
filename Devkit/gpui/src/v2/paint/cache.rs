@@ -33,13 +33,41 @@ impl Hasher for Fast {
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 
+struct FrameUse {
+    used: bool,
+    has_gradient: bool,
+    created: bool,
+}
+
+impl FrameUse {
+    fn new(has_gradient: bool) -> Self {
+        Self {
+            used: true,
+            has_gradient,
+            created: true,
+        }
+    }
+
+    fn begin(&mut self) {
+        self.used = false;
+        self.created = false;
+    }
+
+    fn draw(&mut self, bounds: [f32; 4], isolated: bool, damage: &mut Vec<[f32; 4]>) {
+        self.used = true;
+        if self.has_gradient && (self.created || isolated) {
+            damage.push(bounds);
+        }
+    }
+}
+
 // Offscreen layers are kept while they are drawn every frame, and evicted
 // targets are recycled by size so steady animation allocates no textures.
 pub(super) struct Layer {
     pub content: GpuTexture,
     pub mask: Option<GpuTexture>,
     size: (u32, u32),
-    used: bool,
+    usage: FrameUse,
 }
 
 pub(super) const PAGE: u32 = 2048;
@@ -92,13 +120,12 @@ pub(in crate::v2) struct Cache {
     pub(super) uniforms: Vec<f32>,
     // Uncached gradients by the frame they first appeared in and their last.
     fresh: Map<Vec<u8>, (u64, u64)>,
-    #[cfg(has_effects)]
-    promoted: Vec<[f32; 4]>,
+    gradient_damage: Vec<[f32; 4]>,
     frame: u64,
     raster_budget: usize,
     /// Offscreen renders since creation, for tests.
     pub(in crate::v2) rasters: usize,
-    tiles: Map<Vec<u8>, (Rc<Texture>, bool)>,
+    tiles: Map<Vec<u8>, (Rc<Texture>, FrameUse)>,
     // Built paths by their commands, style, transform and clip. Entries own
     // their commands, so the address in a key cannot be reused while cached.
     #[cfg(has_paths)]
@@ -152,32 +179,37 @@ impl Cache {
             self.layer_seen.clear();
         }
         for layer in self.layers.values_mut() {
-            layer.used = false;
+            layer.usage.begin();
         }
-        for (_, used) in self.tiles.values_mut() {
-            *used = false;
+        for (_, usage) in self.tiles.values_mut() {
+            usage.begin();
         }
         self.frame += 1;
         self.raster_budget = RASTER_BUDGET;
-        #[cfg(has_effects)]
-        self.promoted.clear();
+        self.gradient_damage.clear();
+    }
+
+    pub(super) fn project_gradient_damage(&mut self, start: usize, bounds: [f32; 4]) {
+        if self.gradient_damage.len() > start {
+            self.gradient_damage.truncate(start);
+            self.gradient_damage.push(bounds);
+        }
+    }
+
+    pub(in crate::v2) fn gradient_damage(&self) -> &[[f32; 4]] {
+        &self.gradient_damage
     }
 
     #[cfg(has_effects)]
-    pub(in crate::v2) fn promoted(&self) -> &[[f32; 4]] {
-        &self.promoted
-    }
-
-    #[cfg(has_effects)]
-    pub(in crate::v2) fn clear_promoted(&mut self) {
-        self.promoted.clear();
+    pub(in crate::v2) fn clear_gradient_damage(&mut self) {
+        self.gradient_damage.clear();
     }
 
     pub(super) fn finish(&mut self) {
         let unused: Vec<_> = self
             .layers
             .iter()
-            .filter(|(_, layer)| !layer.used)
+            .filter(|(_, layer)| !layer.usage.used)
             .map(|(key, _)| key.clone())
             .collect();
         for key in unused {
@@ -189,7 +221,7 @@ impl Cache {
                 self.give(layer.size, texture);
             }
         }
-        self.tiles.retain(|_, (_, used)| *used);
+        self.tiles.retain(|_, (_, usage)| usage.used);
         #[cfg(has_paths)]
         self.paths.retain(|_, (_, _, used)| std::mem::take(used));
         let frame = self.frame;
@@ -322,9 +354,11 @@ impl Cache {
         Ok(Some((self.pages.len() - 1, x, y)))
     }
 
-    pub(super) fn layer(&mut self, key: &[u8]) -> Option<&Layer> {
+    pub(super) fn layer(&mut self, key: &[u8], bounds: [f32; 4], isolated: bool) -> Option<&Layer> {
         let layer = self.layers.get_mut(key)?;
-        layer.used = true;
+        layer
+            .usage
+            .draw(bounds, isolated, &mut self.gradient_damage);
         Some(layer)
     }
 
@@ -338,7 +372,7 @@ impl Cache {
             content,
             mask,
             size,
-            used: true,
+            usage: FrameUse::new(false),
         });
     }
 
@@ -350,12 +384,13 @@ impl Cache {
         size: (u32, u32),
         content: GpuTexture,
         mask: Option<GpuTexture>,
+        has_gradient: bool,
     ) {
         let layer = Layer {
             content,
             mask,
             size,
-            used: true,
+            usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
         if self.layer_bytes + bytes > LAYER_BUDGET {
@@ -410,9 +445,9 @@ impl Cache {
         &mut self,
         renderer: &MetalRenderer,
         item: &Record,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
         force: bool,
+        isolated: bool,
         bounds: [f32; 4],
     ) -> Result<Option<AtlasTile>> {
         // Only the output resolution and normalized gradient affect the bitmap.
@@ -423,17 +458,20 @@ impl Cache {
             key.extend(value.to_le_bytes());
         }
         key.extend_from_slice(&item.p[32..]);
-        if let Some((tex, used)) = self.tiles.get_mut(key.as_slice()) {
-            *used = true;
+        let pixels = w as usize * h as usize;
+        if let Some((tex, usage)) = self.tiles.get_mut(key.as_slice()) {
+            usage.draw(bounds, isolated, &mut self.gradient_damage);
             return Ok(Some(tex.tile));
         }
-        let pixels = w as usize * h as usize;
         let frame = self.frame;
         let stable = self
             .fresh
             .get(key.as_slice())
             .is_some_and(|(first, _)| *first < frame);
         if !force && !(stable && pixels <= MAX_GRADIENT_PIXELS && pixels <= self.raster_budget) {
+            if isolated && pixels <= MAX_GRADIENT_PIXELS {
+                self.gradient_damage.push(bounds);
+            }
             match self.fresh.get_mut(key.as_slice()) {
                 Some((_, last)) => *last = frame,
                 None => {
@@ -445,12 +483,12 @@ impl Cache {
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
         self.fresh.remove(key.as_slice());
         if stable {
-            self.promoted.push(bounds);
+            self.gradient_damage.push(bounds);
         }
         let data = crate::effects::gradient(item.op, item.p, w, h).context("gradient failed")?;
         let tex = Texture::bgra(renderer, w, h, w as usize * 4, &data)?;
         let tile = tex.tile;
-        self.tiles.insert(key.clone(), (tex, true));
+        self.tiles.insert(key.clone(), (tex, FrameUse::new(stable)));
         Ok(Some(tile))
     }
 }
