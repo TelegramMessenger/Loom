@@ -181,13 +181,14 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil ? fillInk(e) : nil
+        let ink = gradient == nil && ShaderFill(s.shader) == nil ? fillInk(e) : nil
         if s.backdrop != .null { surface(s.backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
+        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? Double(s.borderWidth) : 0
         c.fill(bounds, radii, ink, gradient: gradient, border: border, borderInk: border > 0 ? palette.ink(s.borderColor, "separator") : .clear)
