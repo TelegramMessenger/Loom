@@ -372,15 +372,13 @@ private enum LoomLinkDetector {
             if let match { results.append(match.range) }
         }
         if mentions || hashtags || commands {
-            func isAlnum(_ u: UInt16) -> Bool {
-                UnicodeScalar(u).map { alphanumeric.contains($0) } ?? false
-            }
             var mentionStart = -1
             var hashtagStart = -1
             var commandStart = -1
-            var previous: UInt16 = 0
-            for i in 0 ..< length {
-                let c = utf16[i]
+            var previous: UInt32 = 0
+            var i = 0
+            for scalar in text.unicodeScalars {
+                let c = scalar.value
                 if (mentions || hashtags) && commandStart == -1 {
                     if mentionStart != -1 {
                         let ok = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (dotInMention && c == 46)
@@ -394,7 +392,7 @@ private enum LoomLinkDetector {
                             mentionStart = -1
                         }
                     } else if hashtagStart != -1 {
-                        if c == 32 || (!isAlnum(c) && c != 95) {
+                        if c == 32 || (!alphanumeric.contains(scalar) && c != 95) {
                             if i > hashtagStart + 1 {
                                 results.append(NSRange(location: hashtagStart, length: i - hashtagStart))
                             }
@@ -405,7 +403,7 @@ private enum LoomLinkDetector {
                     else if hashtags && c == 35 { hashtagStart = i }
                 }
                 if commands && mentionStart == -1 && hashtagStart == -1 {
-                    if commandStart != -1 && !isAlnum(c) && c != 64 && c != 95 {
+                    if commandStart != -1 && !alphanumeric.contains(scalar) && c != 64 && c != 95 {
                         if i - commandStart > 1 {
                             results.append(NSRange(location: commandStart, length: i - commandStart))
                         }
@@ -415,6 +413,7 @@ private enum LoomLinkDetector {
                     }
                 }
                 previous = c
+                i += UTF16.width(scalar)
             }
             if mentionStart != -1 && mentionStart + 1 < length {
                 let startChar = utf16[mentionStart + 1]
