@@ -359,6 +359,23 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(simulate(), simulate())
     }
 
+    func testSmallBodiesRotateAndLandOnAFace() {
+        for size: Float in [0.05, 0.1, 0.2, 1] {
+            for density: Float in [1, 1200] {
+                let w = world()
+                P3Scenes.ground(w)
+                let tilt = simd_quatf(angle: 0.7, axis: simd_normalize(V3(1, 0.3, 0.6)))
+                let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, size * 1.5, 0), rotation: tilt))
+                w.addShape(b, .box(halfExtents: V3(repeating: size / 2)), P3ShapeDef(density: density))
+                XCTAssertGreaterThan(w.inverseAngularMass(b, along: V3(0, 1, 0)), 0, "size \(size) density \(density)")
+                run(w, 600)
+                let q = w.rotation(b)
+                let upright = max(abs(rotate(q, V3(1, 0, 0)).y), abs(rotate(q, V3(0, 1, 0)).y), abs(rotate(q, V3(0, 0, 1)).y))
+                XCTAssertGreaterThan(upright, 0.99, "size \(size) density \(density)")
+            }
+        }
+    }
+
     func testBoxTowerOf20Stands() {
         let w = world()
         P3Scenes.ground(w)

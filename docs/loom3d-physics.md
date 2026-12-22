@@ -178,6 +178,7 @@ The table reports avg, median, p95 and max ms, M instructions per step (whole pr
 
 ## Rules and pitfalls
 
+- Small bodies rotate, but the contact tolerances are fixed lengths (5 mm slop, 2 cm speculative distance) and do not scale with the body. In a stack of eight cubes, edges of 70 mm and more stood and edges of 60 mm and less fell over; a single cube under about 20 mm can fall asleep still tilted. These were measured with default gravity at 60 Hz and 4 sub-steps. Keep stacked cubes at 70 mm or more.
 - A dynamic body owns its position after creation: `.position` changes are ignored. Use `g3d.place`, `g3d.setVelocity` or `g3d.reset()`. Static bodies follow their node; kinematic bodies follow their node's position, `.animation` tweens and `.move`/`.spin` unless they have their own `velocity:`/`spin:`.
 - Bodies are stepped at a fixed 60 Hz with at most 4 steps per frame; a slow frame loses time instead of catching up. Game logic that must match the physics belongs in `on fixedTick` ([Game core](game-core.md)).
 - Heightfields and triangle meshes are for static bodies only; terrains with another body type get static collision and a compiler warning.
