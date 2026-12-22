@@ -80,10 +80,19 @@ public struct LoomAnimationTiming: Hashable {
         }
         var lo = 0.0, hi = 1.0, t = x
         for _ in 0..<24 {
-            let v = coord(t, x1, x2)
-            if v == x { break }
-            if v < x { lo = t } else { hi = t }
-            t = (lo + hi) / 2
+            let error = coord(t, x1, x2) - x
+            if error == 0 { break }
+            if error < 0 { lo = t } else { hi = t }
+            let u = 1 - t
+            let slope = 3 * u * u * x1 + 6 * u * t * (x2 - x1) + 3 * t * t * (1 - x2)
+            let next = t - error / slope
+            if next > lo && next < hi {
+                let step = abs(next - t)
+                t = next
+                if step < 1e-8 { break }
+            } else {
+                t = (lo + hi) / 2
+            }
         }
         return coord(t, y1, y2)
     }
