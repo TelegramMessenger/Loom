@@ -150,8 +150,32 @@ final class GPUIMirror {
     }
 
     func displayed(_ layer: CALayer) -> CALayer {
-        guard let keys = layer.animationKeys(), !keys.isEmpty else { return layer }
+        guard moves(layer) else { return layer }
+        return presented(layer)
+    }
+
+    private func moves(_ layer: CALayer) -> Bool {
+        let own = layer as? LoomMotionLayer
+        if let own, own.motionReach != .unknown {
+            if own.motionReach == .still { return false }
+            if own.animation(forKey: own.motionKey) != nil {
+                animates = true
+                return true
+            }
+        }
+        guard let keys = layer.animationKeys(), let first = keys.first else {
+            own?.motionReach = .still
+            return false
+        }
         animates = true
+        if let own {
+            own.motionReach = LoomMotionReach(own, keys: keys)
+            own.motionKey = first
+        }
+        return true
+    }
+
+    private func presented(_ layer: CALayer) -> CALayer {
         if delay != 0 || layer is CAShapeLayer, let delayed = hook?.shown(layer, delay: delay, in: self) { return delayed }
         return layer.presentation() ?? layer
     }
@@ -300,7 +324,16 @@ final class GPUIMirror {
                sublayerTransform: CATransform3D? = nil, sublayerTransformIsIdentity: Bool? = nil) {
         guard !layer.isHidden else { return }
         statistics.visited += 1
-        let shown = displayed(layer)
+        let shown: CALayer
+        if moves(layer) {
+            if delay == 0, sublayerTransformIsIdentity == true, let own = layer as? LoomMotionLayer, staysOutside(own, of: parent, in: space) {
+                statistics.skipped += 1
+                return
+            }
+            shown = presented(layer)
+        } else {
+            shown = layer
+        }
         let baseOpacity = shown.opacity
         guard baseOpacity > 0.001 else { return }
         let classifiedLayer = classify(layer)
@@ -351,6 +384,30 @@ final class GPUIMirror {
         scoped(.pushTransform(pushed.transform), .popTransform) {
             masked(node, opacity: opacity, sublayers: sublayers, masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: classifiedLayer.isGlassContainer)
         }
+    }
+
+    private func staysOutside(_ layer: LoomMotionLayer, of parent: CALayer, in space: GPUIMirrorSpace) -> Bool {
+        guard case let .bounded(scale, positions) = layer.motionReach, space.projection == nil, layer.shadowOpacity <= 0,
+              !layer.isGeometryFlipped, kind(of: layer) == .plain else { return false }
+        let masks = layer.masksToBounds
+        guard masks || layer.sublayers?.isEmpty ?? true else { return false }
+        let bounds = layer.bounds
+        var extent = bounds
+        if !masks, let contents = Self.overflow(of: layer, shown: layer, bounds: bounds) { extent = extent.union(contents) }
+        guard CATransform3DIsIdentity(layer.transform) else {
+            guard scale == nil, positions == nil else { return false }
+            return !space.child(layer, of: parent, bounds: bounds, isTransform: false, sublayerTransformIsIdentity: true).space.rect(extent).intersects(space.clip)
+        }
+        let anchor = layer.anchorPoint, position = layer.position
+        extent = extent.offsetBy(dx: -bounds.origin.x - anchor.x * bounds.size.width, dy: -bounds.origin.y - anchor.y * bounds.size.height)
+        if let scale {
+            let radius = scale * hypot(max(abs(extent.minX), abs(extent.maxX)), max(abs(extent.minY), abs(extent.maxY)))
+            extent = CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius)
+        }
+        var places = CGRect(origin: position, size: .zero)
+        if let positions { places = places.union(positions) }
+        let area = CGRect(x: places.minX + extent.minX, y: places.minY + extent.minY, width: places.width + extent.width, height: places.height + extent.height)
+        return !space.rect(area).intersects(space.clip)
     }
 
     private func blendOpacity(_ layer: CALayer) -> Float {
@@ -568,15 +625,19 @@ final class GPUIMirror {
     }
 
     private func contentsOverflow(_ node: GPUIMirrorNode) -> Bool {
-        let shown = node.shown
-        guard let contents = node.layer.contents else { return false }
+        guard let area = Self.overflow(of: node.layer, shown: node.shown, bounds: node.bounds) else { return false }
+        return node.space.rect(area).intersects(node.space.clip)
+    }
+
+    private static func overflow(of layer: CALayer, shown: CALayer, bounds: CGRect) -> CGRect? {
+        guard let contents = layer.contents else { return nil }
         let gravity = shown.contentsGravity.rawValue
-        guard gravity != "resize", CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return false }
+        guard gravity != "resize", CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
         let image = contents as! CGImage
         let part = shown.contentsRect, density = max(0.01, shown.contentsScale)
         let natural = CGSize(width: CGFloat(image.width) * part.width / density, height: CGFloat(image.height) * part.height / density)
-        guard natural.width > 0, natural.height > 0 else { return false }
-        return node.space.rect(Self.placed(natural, gravity, in: node.bounds)).intersects(node.space.clip)
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        return placed(natural, gravity, in: bounds)
     }
 
     private func contents(of node: GPUIMirrorNode) -> GPUIMirrorResources.Shown? {

@@ -2,6 +2,7 @@
 import AppKit
 import AVFoundation
 import XCTest
+@testable import LoomCore
 @testable import LoomUI
 
 final class GPUIRecordingSink: GPUIDisplaySink {
@@ -582,6 +583,135 @@ final class GPUIMirrorTests: XCTestCase {
         CATransaction.flush()
         XCTAssertFalse(record().animates)
         XCTAssertEqual(sink.quads.first?.rect.minX, 0)
+    }
+
+    private final class CountingLayer: LoomLayer {
+        private(set) var copies = 0
+
+        override func presentation() -> Self? {
+            copies += 1
+            return super.presentation()
+        }
+    }
+
+    private func attached() throws -> CARenderer {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
+        descriptor.usage = [.renderTarget]
+        let texture = try XCTUnwrap(MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: descriptor))
+        let renderer = CARenderer(mtlTexture: texture)
+        renderer.layer = root
+        return renderer
+    }
+
+    private func moving(_ frame: CGRect, _ animations: CAAnimation..., contents: CGImage? = nil) -> CountingLayer {
+        let layer = CountingLayer()
+        layer.frame = frame
+        layer.backgroundColor = color(red)
+        if let contents {
+            layer.contents = contents
+            layer.contentsGravity = .center
+        }
+        root.addSublayer(layer)
+        for (index, animation) in animations.enumerated() {
+            animation.duration = 1000
+            layer.add(animation, forKey: "a\(index)")
+        }
+        return layer
+    }
+
+    private func basic(_ path: String, _ from: Any?, _ to: Any?) -> CABasicAnimation {
+        let animation = CABasicAnimation(keyPath: path)
+        animation.fromValue = from
+        animation.toValue = to
+        return animation
+    }
+
+    private func frames(_ path: String, _ values: [Any], curve: CAMediaTimingFunction? = nil) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: path)
+        animation.values = values
+        animation.timingFunctions = curve.map { Array(repeating: $0, count: values.count - 1) }
+        return animation
+    }
+
+    func testAnimatedLayersThatStayOutsideAreNotCopied() throws {
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        let away = CGRect(x: 0, y: 300, width: 20, height: 20)
+        let layers = [
+            moving(away, basic("opacity", 0, 1)),
+            moving(away, frames("transform.scale", [1, 1.5, 0.9, 1]), frames("transform.rotation.z", [0, -0.3, 0.2, 0])),
+            moving(away, basic("transform.scale", 1, 3), basic("backgroundColor", color(red), color(green))),
+            moving(away, basic("opacity", 0, 1), contents: try image(80, 80)),
+            moving(away, basic("position", CGPoint(x: 10, y: 310), CGPoint(x: 90, y: 200))),
+        ]
+        let clipping = moving(away, basic("opacity", 0, 1))
+        clipping.masksToBounds = true
+        box(0, -300, 20, 20, blue, in: clipping)
+        let inside = moving(CGRect(x: 10, y: 10, width: 20, height: 20), basic("opacity", 1, 1))
+        CATransaction.flush()
+
+        XCTAssertTrue(record().animates)
+        XCTAssertEqual(layers.map(\.copies), [0, 0, 0, 0, 0])
+        XCTAssertEqual(clipping.copies, 0)
+        XCTAssertEqual(inside.copies, 1)
+        XCTAssertEqual(sink.quads.map(\.rect), [CGRect(x: 10, y: 10, width: 20, height: 20)])
+    }
+
+    func testAnimatedLayersThatMayComeIntoViewAreDrawn() throws {
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        let below = CGRect(x: 0, y: 110, width: 20, height: 20)
+        let overshoot = CAMediaTimingFunction(controlPoints: 0.3, 3, 0.6, 1)
+        let additive = frames("transform.scale", [2, 2])
+        additive.isAdditive = true
+        let shadowed = moving(below, basic("opacity", 1, 1))
+        shadowed.shadowOpacity = 1
+        let parent = moving(below, basic("opacity", 1, 1))
+        box(0, -50, 10, 10, blue, in: parent)
+        let layers = [
+            moving(below, basic("position", CGPoint(x: 50, y: 50), CGPoint(x: 50, y: 50))),
+            moving(below, basic("position", CGPoint(x: 10, y: 90), CGPoint(x: 10, y: 200)), basic("opacity", 1, 1)),
+            moving(below, frames("position", [CGPoint(x: 10, y: 120), CGPoint(x: 10, y: 200)], curve: overshoot)),
+            moving(below, basic("transform.translation.y", -60, -60)),
+            moving(below, basic("transform.scale", 4, 4)),
+            moving(below, frames("transform.scale", [1, 1.5], curve: overshoot)),
+            moving(below, additive),
+            moving(below, basic("transform.scale", nil, 1)),
+            moving(below, basic("opacity", 1, 1), contents: try image(100, 100)),
+            shadowed,
+            parent,
+        ]
+        CATransaction.flush()
+
+        record()
+        XCTAssertEqual(layers.map(\.copies), Array(repeating: 1, count: layers.count))
+        XCTAssertEqual(sink.images.count, 1)
+        XCTAssertTrue(sink.quads.contains { $0.fill == blue })
+        XCTAssertTrue(sink.quads.contains { $0.rect == CGRect(x: 40, y: 40, width: 20, height: 20) })
+        XCTAssertTrue(sink.quads.contains { $0.rect == CGRect(x: 0, y: 50, width: 20, height: 20) })
+        XCTAssertTrue(sink.quads.contains { $0.rect == CGRect(x: -30, y: 80, width: 80, height: 80) })
+    }
+
+    func testLayersAreCheckedAgainWhenAnimationsChange() throws {
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        let layer = moving(CGRect(x: 0, y: 300, width: 20, height: 20), basic("opacity", 0, 1))
+        CATransaction.flush()
+        XCTAssertTrue(record().animates)
+        XCTAssertEqual(layer.copies, 0)
+
+        layer.removeAllAnimations()
+        XCTAssertFalse(record().animates)
+        XCTAssertEqual(layer.motionReach, .still)
+
+        layer.animating = true
+        layer.curve = LoomCurve(kind: .timing("easeOut"), duration: 1000, delay: 0)
+        layer.position = CGPoint(x: 10, y: 400)
+        XCTAssertFalse(layer.animationKeys()?.isEmpty ?? true)
+        let copies = layer.copies
+        XCTAssertTrue(record().animates)
+        XCTAssertEqual(layer.motionReach, .anywhere)
+        XCTAssertEqual(layer.copies, copies + 1)
     }
 
     func testRandomTreesMatchCoreAnimationGeometry() throws {

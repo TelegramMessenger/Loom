@@ -16,7 +16,24 @@ func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
     return (value * s).rounded(.down) / s
 }
 
-class LoomLayer: CALayer {
+enum LoomMotionReach: Equatable {
+    case unknown
+    case still
+    case bounded(scale: CGFloat?, positions: CGRect?)
+    case anywhere
+}
+
+class LoomMotionLayer: CALayer {
+    final var motionReach = LoomMotionReach.unknown
+    final var motionKey = ""
+
+    override func add(_ anim: CAAnimation, forKey key: String?) {
+        super.add(anim, forKey: key)
+        motionReach = .unknown
+    }
+}
+
+class LoomLayer: LoomMotionLayer {
     private final var ownerLink: ElementLink?
     final var owner: Element? {
         get { ownerLink?.element }
@@ -650,7 +667,8 @@ final class TextRasterizer {
 
 final class TextLayer: LoomLayer {
     var box: TextBox?
-    var color: CGColor = LoomTheme.rgb(0)
+    private static let black = LoomTheme.rgb(0)
+    var color: CGColor = TextLayer.black
     var stateColor: CGColor?
     override var hasState: Bool { stateColor != nil }
     var inset = Insets()
