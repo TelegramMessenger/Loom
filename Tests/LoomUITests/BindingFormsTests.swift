@@ -121,4 +121,41 @@ final class BindingFormsTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "parent"), .int(1))
     }
+
+    func testSegmentsWithOnTapDoNotTapTheirParent() throws {
+        for isNative in [false, true] {
+            var made: Switch?
+            let document = try Document(data: LoomCompiler.compile("""
+            state own = 0
+            state parent = 0
+            VStack {
+                VStack { Segments(titles: ["A", "B"], selected: 0).onTap { own += 1 }.id("s") }.onTap { parent += 1 }
+            }
+            """).encoded())
+            var context = LoomUIContext(theme: .light, localize: { $0 })
+            if isNative {
+                context.nativeControls = [.segments]
+                context.makeNativeControl = { _, changed in
+                    let control = Switch()
+                    control.changed = changed
+                    made = control
+                    return control
+                }
+            }
+            let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            addTeardownBlock { window.close() }
+            view.updateNow()
+            if isNative {
+                try XCTUnwrap(made?.changed)(.int(1))
+            } else {
+                view.pickSegment(try XCTUnwrap(view.element(id: "s")), 1, changed: true)
+            }
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "own"), .int(1), "native: \(isNative)")
+            XCTAssertEqual(view.runtime.value(of: "parent"), .int(0), "native: \(isNative)")
+        }
+    }
 }

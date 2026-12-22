@@ -1166,8 +1166,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             runtime.perform(action: a, on: e, arguments: [value])
             return
         }
-        if e.kind == .toggle, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: tapPointArguments(e, nil))
+        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
+            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
             return
         }
         var p = e.parent
@@ -4592,7 +4592,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 layer.markAccessibilitySelection(options[index].id)
             }
         }
-        if changed { nativeChanged(e, .int(index)) }
+        if changed, e.style.binding != nil || e.style.onChange != nil || e.style.onTap == nil { nativeChanged(e, .int(index)) }
         if let a = e.style.onTap { runtime.perform(action: a, on: e, arguments: [.int(index)]) }
         onSegmentPick?(e, index)
     }
