@@ -5,52 +5,52 @@ import Metal
 import QuartzCore
 
 final class LoomLayerCopyLimit {
-    static let reach: CGFloat = 64
+    static let reach: CGFloat = LoomCaptureTraversal.reach
     let stop: CALayer
-    let skipped: Set<ObjectIdentifier>
-    let ancestors: Set<ObjectIdentifier>
-    var clip: CGRect?
-    var reached = false
-    var copied = 0
+    var state: LoomCaptureTraversal
+
+    var skipped: Set<ObjectIdentifier> { state.skipped }
+    var ancestors: Set<ObjectIdentifier> { state.ancestors }
+    var clip: CGRect? {
+        get { state.clip }
+        set { state.clip = newValue }
+    }
+    var reached: Bool {
+        get { state.reached }
+        set { state.reached = newValue }
+    }
+    var copied: Int {
+        get { state.copied }
+        set { state.copied = newValue }
+    }
 
     init(stop: CALayer, skipped: Set<ObjectIdentifier>, clip: CGRect? = nil) {
         self.stop = stop
-        self.skipped = skipped
-        self.clip = clip
         var up = stop.superlayer
         var chain = Set<ObjectIdentifier>()
         while let l = up {
             chain.insert(ObjectIdentifier(l))
             up = l.superlayer
         }
-        ancestors = chain
+        self.state = LoomCaptureTraversal(stop: ObjectIdentifier(stop), skipped: skipped, ancestors: chain, clip: clip)
     }
 
     func excludes(_ child: CALayer, in parent: CALayer, clip: CGRect?) -> (skip: Bool, clip: CGRect?) {
-        if child.isHidden || skipped.contains(ObjectIdentifier(child)) { return (true, nil) }
-        guard let clip else { return (false, nil) }
-        let local = child.convert(clip, from: parent)
-        if ancestors.contains(ObjectIdentifier(child)) { return (false, local) }
-        let outside = !child.bounds.insetBy(dx: -LoomLayerCopyLimit.reach, dy: -LoomLayerCopyLimit.reach).intersects(local)
-        return (outside && (child.masksToBounds || child.sublayers?.isEmpty != false), local)
+        let id = ObjectIdentifier(child)
+        let local = clip.map { child.convert($0, from: parent) }
+        return state.excludes(
+            id: id,
+            isHidden: child.isHidden,
+            bounds: child.bounds,
+            masksToBounds: child.masksToBounds,
+            hasSublayers: child.sublayers?.isEmpty == false,
+            localClip: local
+        )
     }
 }
 
 final class LoomLayerCopy {
-    private enum Kind {
-        case plain, shape, gradient
-    }
-
-    private static let plainKeys = [
-        "bounds", "position", "anchorPoint", "zPosition", "transform", "sublayerTransform", "contentsGravity", "contentsRect", "contentsCenter", "contentsScale",
-        "magnificationFilter", "minificationFilter", "backgroundColor", "borderColor", "borderWidth", "cornerRadius", "maskedCorners", "masksToBounds",
-        "opacity", "hidden", "doubleSided", "geometryFlipped", "shadowColor", "shadowOpacity", "shadowOffset", "shadowRadius", "shadowPath", "allowsGroupOpacity",
-        "shouldRasterize", "rasterizationScale"
-    ]
-    private static let shapeKeys = ["path", "fillColor", "fillRule", "strokeColor", "lineWidth", "lineCap", "lineJoin", "miterLimit", "strokeStart", "strokeEnd", "lineDashPattern", "lineDashPhase"]
-    private static let gradientKeys = ["colors", "locations", "startPoint", "endPoint", "type"]
-
-    private let kind: Kind
+    private let kind: LoomCaptureNodeKind
     private var values: [(String, Any)] = []
     private var contents: Any?
     private var filters: [Any]?
@@ -68,17 +68,21 @@ final class LoomLayerCopy {
     init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
         if layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer { return nil }
         let shown = presentation ? layer.presentation() ?? layer : layer
-        var keys = LoomLayerCopy.plainKeys
-        if #available(macOS 10.15, *) { keys.append("cornerCurve") }
+        let includeCornerCurve: Bool
+        if #available(macOS 10.15, *) {
+            includeCornerCurve = true
+        } else {
+            includeCornerCurve = false
+        }
         switch layer {
         case is CAShapeLayer:
             kind = .shape
-            keys += LoomLayerCopy.shapeKeys
         case is CAGradientLayer:
             kind = .gradient
-            keys += LoomLayerCopy.gradientKeys
-        default: kind = .plain
+        default:
+            kind = .plain
         }
+        let keys = LoomCaptureKeyPolicy.keys(for: kind, includeCornerCurve: includeCornerCurve)
         for key in keys { if let value = shown.value(forKey: key) { values.append((key, value)) } }
         if let held = shown.contents {
             let type = CFGetTypeID(held as AnyObject)
@@ -100,14 +104,10 @@ final class LoomLayerCopy {
             sublayers = (layer.sublayers ?? []).compactMap { $0.isHidden ? nil : LoomLayerCopy($0, presentation: presentation) }
             return
         }
-        limit.copied += 1
+        limit.state.recordCopied()
         let clip = limit.clip
         for child in layer.sublayers ?? [] {
-            if limit.reached { break }
-            if child === limit.stop {
-                limit.reached = true
-                break
-            }
+            if limit.state.shouldStop(at: ObjectIdentifier(child)) { break }
             let check = limit.excludes(child, in: layer, clip: clip)
             if check.skip { continue }
             limit.clip = check.clip
@@ -117,8 +117,8 @@ final class LoomLayerCopy {
     }
 
     private static func drawn(_ layer: CALayer) -> CGImage? {
-        let scale = layer.contentsScale, size = layer.bounds.size
-        let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale))
+        let scale = layer.contentsScale
+        let (width, height) = LoomCaptureCanvasGeometry.pixelSize(boundsSize: layer.bounds.size, scale: scale)
         guard LoomShaderTextureSpec.valid(width, height), let ctx = LoomShaderState.context(width, height) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: scale, y: -scale)
@@ -155,27 +155,24 @@ private final class LoomCapturedGradient: CAGradientLayer {
 }
 
 enum LoomElementCapture {
-    static let idle = 2.0
-    private static var kept: (renderer: CARenderer, device: MTLDevice)?
+    static let idle = LoomCaptureRendererCache<CARenderer>.idle
+    private static var cache = LoomCaptureRendererCache<CARenderer>()
     private static var release: DispatchWorkItem?
-    private(set) static var renderersMade = 0
+    static var renderersMade: Int { cache.renderersMade }
 
     private static func renderer(_ texture: MTLTexture, device: MTLDevice, queue: MTLCommandQueue) -> CARenderer {
         guard #available(macOS 10.14, *) else { return CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB]) }
-        if let kept, kept.device === device {
-            kept.renderer.setDestination(texture)
-            return kept.renderer
-        }
-        let made = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB, kCARendererMetalCommandQueue: queue])
-        renderersMade += 1
-        kept = (made, device)
-        return made
+        return cache.acquire(
+            device: ObjectIdentifier(device),
+            reuse: { $0.setDestination(texture) },
+            make: { CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB, kCARendererMetalCommandQueue: queue]) }
+        )
     }
 
     static func releaseRenderer(on worker: DispatchQueue, after delay: Double = idle) {
         release?.cancel()
         let item = DispatchWorkItem {
-            kept = nil
+            cache.clear()
             release = nil
         }
         release = item
@@ -215,7 +212,7 @@ enum LoomElementCapture {
         root.isHidden = false
         let holder = LoomShaderSource()
         holder.anchorPoint = .zero
-        holder.frame = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)
+        holder.frame = LoomCaptureCanvasGeometry.holderFrame(pixelWidth: width, pixelHeight: height, scale: scale)
         holder.isGeometryFlipped = true
         holder.addSublayer(root)
         canvas.addSublayer(holder)
