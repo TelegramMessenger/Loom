@@ -911,7 +911,14 @@ struct SVGBuilder {
         } else {
             g.children = [target]
         }
-        if opacity < 1 { g.attrs["opacity"] = String(opacity) }
+        var shown = g
+        if opacity < 1 {
+            if props(g)["opacity"] != nil {
+                shown = XMLElement(name: "g", attrs: [:])
+                shown.children = [g]
+            }
+            shown.attrs["opacity"] = String(opacity)
+        }
         if clip >= 0 {
             try spend()
             let index = c.nodes.count
@@ -920,10 +927,10 @@ struct SVGBuilder {
             n.transform = addTransform(placement.concatenating(pending))
             n.clip = clip
             c.nodes.append(n)
-            try element(g, style: style, pending: .identity, extra: content)
+            try element(shown, style: style, pending: .identity, extra: content)
             c.nodes[index].end = Int32(c.nodes.count)
         } else {
-            try element(g, style: style, pending: pending, extra: content.concatenating(placement))
+            try element(shown, style: style, pending: pending, extra: content.concatenating(placement))
         }
     }
 

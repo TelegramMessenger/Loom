@@ -23,6 +23,18 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testUseOpacityMultipliesTheSymbolOpacity() throws {
+        for declared in ["opacity=\".5\"", "style=\"opacity: .5\""] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 10 10">
+              <defs><symbol id="s" \(declared)><rect width="10" height="10"/></symbol></defs>
+              <use href="#s" opacity=".5"/>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.map(\.opacity).reduce(1, *), 0.25, declared)
+        }
+    }
+
     func testClipPathOnUseMovesWithTheUse() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 100 20">
