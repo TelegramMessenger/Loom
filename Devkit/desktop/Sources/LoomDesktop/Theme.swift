@@ -236,6 +236,7 @@ struct Palette {
 
 enum Log {
     static var verbose = false
+    static var record: ((String) -> Void)?
     private static var seen = Set<String>()
 
     static func missing(_ kind: String, _ name: String) {
@@ -247,5 +248,8 @@ enum Log {
         warn(text)
     }
 
-    static func warn(_ text: String) { FileHandle.standardError.write(Data(("LoomDesktop: " + text + "\n").utf8)) }
+    static func warn(_ text: String) {
+        record?(text)
+        try? FileHandle.standardError.write(contentsOf: Data(("LoomDesktop: " + text + "\n").utf8))
+    }
 }

@@ -403,7 +403,12 @@ public final class LoomLibraries {
     }
 
     public static var onLateImplementation: (String) -> Void = { name in
-        FileHandle.standardError.write(Data("Loom: \(name) was implemented after a document took its libraries, which goes on without it\n".utf8))
+        let text = Data("Loom: \(name) was implemented after a document took its libraries, which goes on without it\n".utf8)
+        if #available(macOS 10.15.4, iOS 13.4, tvOS 13.4, watchOS 6.2, *) {
+            try? FileHandle.standardError.write(contentsOf: text)
+        } else {
+            FileHandle.standardError.write(text)
+        }
     }
 
     private var missed: Set<String> = []
