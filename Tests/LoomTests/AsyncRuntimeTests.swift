@@ -284,6 +284,27 @@ final class AsyncRuntimeTests: XCTestCase {
         }))
     }
 
+    func testTimerHandlesCanShadowTheirDelayAndKey() throws {
+        let doc = try LoomCompiler.compile("""
+        state count = 0
+        exclusive on start(delay, key) {
+            let delay = after(delay) { count += 1 }
+            let key = debounce(key, 0.02) { count += 10 }
+        }
+        Text("ok")
+        """)
+        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        var ticks: [() -> Void] = []
+        rt.actionTimerClock = { _, _, fire in
+            ticks.append(fire)
+            return {}
+        }
+        XCTAssertTrue(rt.handle("start", [.double(0.05), .string("save")]))
+        XCTAssertEqual(ticks.count, 2)
+        for tick in ticks { tick() }
+        XCTAssertEqual(rt.value(of: "count"), .int(11))
+    }
+
     func testCancellingSuspendedAwaitsPreservesRunningExclusiveHandler() throws {
         var calls: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in calls.append(call) })

@@ -397,17 +397,13 @@ extension Codegen {
 
             case let .timer(kind, key, delay, binding, body, loc):
                 guard !containsAwait(delay), key.map(containsAwait) != true, !needsCPS(body) else { throw error("await is not allowed in a timer", loc) }
-                if case let .local(name, mutable) = binding {
-                    guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
-                    let slotIdx = scope.localCount
+                let slotIdx = scope.localCount
+                let timer = try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, inAsyncAction: true, loc: loc)
+                if case let .timer(timerKind, keyRef, delayRef, .bind, inner) = timer {
                     ops.append(.setLocal(index: slotIdx, expr: try exprRef(.literal(.null), scope)))
-                    let inner = Scope(parent: scope)
-                    inner.bindLocal(name, mutable: mutable)
-                    scope = inner
-                    guard case let .timer(timerKind, keyRef, delayRef, _, inner) = try timerOperation(kind, key: key, delay: delay, binding: .discard, body: body, scope: &scope, inAsyncAction: true, loc: loc) else { continue }
                     ops.append(.timer(kind: timerKind, key: keyRef, delay: delayRef, target: .local(slotIdx), ops: inner))
                 } else {
-                    ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, inAsyncAction: true, loc: loc))
+                    ops.append(timer)
                 }
 
             case let .cancelTimer(name, loc):
