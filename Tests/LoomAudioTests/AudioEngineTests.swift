@@ -155,6 +155,29 @@ final class AudioEngineTests: XCTestCase {
         }
     }
 
+    func testHugeVoiceCountsAreClampedToTheTrustLimit() throws {
+        let source = """
+        import audio
+        state many = pow(10, 30)
+        state hits = 0
+        on hit() { hits += 1 }
+        VStack {
+            Text("Settings").audio(voices: many)
+            Text("Room \\(hits)").sound("builtin:coin", trigger: hits, voices: many, spatial: false)
+        }
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+        let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+        defer { plugin.detach(view) }
+        view.updateNow()
+        plugin.didRender(view)
+        XCTAssertEqual(plugin.session.settings.maxVoices, LoomAudio.maxVoices[.app])
+        XCTAssertTrue(view.handle("hit"))
+        plugin.didRender(view)
+        XCTAssertEqual(plugin.session.stats.plays, 1)
+    }
+
     func testAudioConfigurationKeepsImperativeMusicUntilDeclaredTrackChanges() throws {
         let names = (0..<3).map { "track\($0)-\(UUID().uuidString)" }
         for name in names { LoomAudio.register(name: name, clip: .mono(name: name, samples: [Float](repeating: 0.25, count: 4800))) }

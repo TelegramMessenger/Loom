@@ -219,7 +219,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         s.music = clamp(num("musicVolume") ?? 1, 0, 1) * (overrides["music"] ?? 1)
         s.effects = clamp(num("effectsVolume") ?? 1, 0, 1) * (overrides["effects"] ?? 1)
         let trustMax = LoomAudio.maxVoices[trust] ?? 4
-        s.maxVoices = max(1, min(trustMax, Int(num("voices") ?? Float(trustMax))))
+        s.maxVoices = Int(max(1, min(Float(trustMax), num("voices") ?? Float(trustMax))))
         if let range = num("range") {
             s.range = max(0, range)
             config.rangeSet = true
@@ -316,7 +316,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         }
         let positional = r["spatial"].map { $0.isTruthy } ?? true
         let is3D = positional && spatial3D?.spatialContains(e) == true
-        let limit = max(1, min(LoomAudio.maxPerSound, Int(num("voices", 4))))
+        let limit = Int(max(1, min(Float(LoomAudio.maxPerSound), num("voices", 4))))
         return (num("volume", 1), num("pitch", 1), num("pan", 0), limit, positional, is3D, max(0, num("range", 0)), r["pitch"] != nil)
     }
 
