@@ -328,6 +328,26 @@ final class GameTests: XCTestCase {
         XCTAssertGreaterThan(v.runtime.value(of: "flung")?.asDouble ?? 0, 0)
     }
 
+    func testResetWhileDraggingKeepsTheJointsOfTheNewBody() throws {
+        let v = try view("""
+        import p2d
+        Physics(bounds: false) {
+            Rect().frame(width: 60, height: 60).offset(x: 170, y: 270).body(.dynamic, drag: true).joint(kind: .spring).id("box")
+        }.frame(width: 400, height: 600)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        XCTAssertTrue(p.mouseDown(v, at: CGPoint(x: 200, y: 300), event: down))
+        XCTAssertGreaterThanOrEqual(p.mouseJoint, 0)
+        p.perform("p2d.reset", [])
+        XCTAssertEqual(p.mouseJoint, -1)
+        _ = p.mouseDragged(v, at: CGPoint(x: 220, y: 300))
+        _ = p.mouseUp(v, at: CGPoint(x: 220, y: 300))
+        for _ in 0..<180 { p.tick(1 / 60) }
+        let body = try XCTUnwrap(p.body(named: "box"))
+        XCTAssertEqual(Double(p.world.position(p.bodies[body].id).y * p.config.scale), 300, accuracy: 60)
+    }
+
     func testClickOnABodyRunsTapWhenTheDocumentAlsoHandlesDrag() throws {
         let v = try view("""
         import p2d
