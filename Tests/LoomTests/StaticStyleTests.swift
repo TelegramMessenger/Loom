@@ -184,6 +184,52 @@ final class StaticStyleTests: XCTestCase {
         }
     }
 
+    func testDynamicTextSharesModifiersAndKeepsLaterValuesInOrder() throws {
+        let document = try Document(data: LoomCompiler.compile("""
+        state rows = ["one", "two", "three"]
+        state size = 80
+        VStack {
+            for row in rows {
+                Text(row).font(size: 12, weight: "medium").monospaced("digits").color(.white).contentTransition("pushNumeric").padding(size)
+            }
+        }
+        """).encoded())
+        let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
+        let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
+        func rows(_ runtime: LoomRuntime) -> [Element] { runtime.root.children[0].children.flatMap(\.children) }
+        let initial = rows(runtime)
+        XCTAssertEqual(initial.map { $0.storedStyle.text }, ["one", "two", "three"])
+        let shared = try XCTUnwrap(initial[1].storedStyle.rare)
+        XCTAssertTrue(initial[2].storedStyle.rare === shared)
+        for target in [reference, runtime] {
+            target.set("rows", .list(["", "два", "ثلاثة", "four"].map(Value.string)))
+            target.set("size", .int(120))
+            _ = target.flush()
+        }
+        XCTAssertEqual(rows(runtime).map { $0.storedStyle.text }, ["", "два", "ثلاثة", "four"])
+        for (actual, expected) in zip(rows(runtime), rows(reference)) {
+            XCTAssertEqual(actual.storedStyle, expected.storedStyle)
+            XCTAssertEqual(actual.values, expected.values)
+            XCTAssertEqual(actual.storedStyle.padding.top, 120)
+        }
+    }
+
+    func testDynamicTextKeepsTextAndSpanOverridesInOrder() {
+        for override in [Prop(.text, .constant(.string("fixed"))), Prop(.spans, .constant(.list([.record(["text": .string("span")])])))] {
+            let node = Node(kind: .text, props: [Prop(.text, .expr(0)), Prop(.lineLimit, .constant(.int(1))), override])
+            let document = Document(state: [StateSlot(name: "title", initial: .string("initial"))],
+                                    exprs: [Expr(code: [.slot(0)])], nodes: [node], root: 0)
+            let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
+            let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
+            XCTAssertEqual(runtime.root.storedStyle, reference.root.storedStyle)
+            for target in [reference, runtime] {
+                target.set("title", .string("changed"))
+                _ = target.flush()
+            }
+            XCTAssertEqual(runtime.root.storedStyle, reference.root.storedStyle)
+        }
+    }
+
     func testSharedAppearanceCopiesOnWrite() throws {
         let document = try Document(data: LoomCompiler.compile("""
         state rows = [1, 2, 3]

@@ -1864,8 +1864,15 @@ public final class LoomRuntime {
     private static func staticPrefix(_ node: Node) -> Int {
         guard node.kind != .bind else { return 0 }
         var count = 0, applied = 0
+        var dynamicText = false
         scan: for p in node.props {
+            if count == 0, node.kind == .text, p.key == .text, case .expr = p.value {
+                dynamicText = true
+                count += 1
+                continue
+            }
             guard case .constant = p.value else { break }
+            if dynamicText && (p.key == .text || p.key == .spans || p.key == .busy) { break }
             switch p.key {
             case .loadMore, .tooltip, .binding, .svg, .scrollBinding, .geometryBinding: break scan
             case .condition, .items, .key, .rowHeight: break
@@ -4980,6 +4987,7 @@ public final class LoomRuntime {
         let initial = changed == nil
         let changed = changed ?? SlotSet()
         var i = -1
+        var slot = -1
         if initial && !node.props.isEmpty {
             let plan = initialPropPlan(Int(e.node))
             if !plan.dynamic.isEmpty { e.values = [Value](repeating: .null, count: plan.dynamic.count) }
@@ -4989,14 +4997,21 @@ public final class LoomRuntime {
             for selector in plan.selectors {
                 register(e, slot: selector.slot, key: selector.key.value(slots, e.locals))
             }
-            if plan.staticStyle != nil { i = shareStaticStyle(e, plan) }
+            if plan.staticStyle != nil {
+                i = shareStaticStyle(e, plan)
+                if case let .expr(x) = node.props[0].value {
+                    let text = eval(x, e.locals)
+                    slot = 0
+                    e.setValue(slot, text)
+                    e.storedStyle.text = text.text
+                }
+            }
         }
         var dirty = Dirty(rawValue: 0)
         var inherited = false
         var parentChange = ParentLayoutChange.none
         let props = node.props
         var registeredGeometry = false
-        var slot = -1
         while i + 1 < props.count {
             i += 1
             let p = props[i]
