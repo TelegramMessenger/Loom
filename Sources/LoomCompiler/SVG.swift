@@ -634,10 +634,53 @@ struct SVGBuilder {
         if let open = lower.firstIndex(of: "("), lower.hasSuffix(")") {
             let fn = lower[..<open]
             let body = lower[lower.index(after: open)..<lower.index(before: lower.endIndex)]
-            let parts = body.unicodeScalars.split(whereSeparator: {
-                $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
-            }).map(String.init)
-            guard parts.count == 3 || parts.count == 4 else { return nil }
+            var items: [String] = []
+            var item = ""
+            func flushItem() {
+                guard !item.isEmpty else { return }
+                items.append(item)
+                item.removeAll(keepingCapacity: true)
+            }
+            for scalar in body.unicodeScalars {
+                switch scalar {
+                case ",", "/":
+                    flushItem()
+                    items.append(String(scalar))
+                case " ", "\t", "\n", "\r", "\u{000C}":
+                    flushItem()
+                default:
+                    item.unicodeScalars.append(scalar)
+                }
+            }
+            flushItem()
+            func colorValue(_ item: String) -> String? {
+                item == "," || item == "/" ? nil : item
+            }
+            let parts: [String]
+            if items.contains(",") {
+                guard items.count == 5 || items.count == 7 else { return nil }
+                var separated: [String] = []
+                for (index, item) in items.enumerated() {
+                    if index % 2 == 1 {
+                        guard item == "," else { return nil }
+                    } else {
+                        guard let value = colorValue(item) else { return nil }
+                        separated.append(value)
+                    }
+                }
+                parts = separated
+            } else if let slash = items.firstIndex(of: "/") {
+                guard slash == 3, items.count == 5 else { return nil }
+                var separated: [String] = []
+                for item in items[..<slash] + items[(slash + 1)...] {
+                    guard let value = colorValue(item) else { return nil }
+                    separated.append(value)
+                }
+                parts = separated
+            } else {
+                guard items.count == 3 else { return nil }
+                parts = items
+            }
             func channel(_ s: String, _ scale: Double) -> Double? {
                 let value = s.hasSuffix("%") ? Double(s.dropLast()).map { $0 / 100 * scale } : Double(s)
                 guard let value, value.isFinite else { return nil }
