@@ -81,7 +81,7 @@ final class RegexCountedTests: XCTestCase {
         for (pattern, expanded) in cases {
             let reference = try NSRegularExpression(pattern: pattern)
             for bits in 1..<128 {
-                let input = String(String(bits, radix: 2).dropFirst().map { $0 == "1" ? "a" : "b" })
+                let input = String(String(bits, radix: 2).dropFirst().map { $0 == "1" ? Character("a") : Character("b") })
                 let match = reference.firstMatch(in: input, range: NSRange(input.startIndex..., in: input))
                 let expected = match.map { (input as NSString).substring(with: $0.range) }
                 XCTAssertEqual(LoomRegex.extract(input, pattern: pattern), expected, "\(pattern) on \(input)")
