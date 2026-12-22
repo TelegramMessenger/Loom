@@ -425,7 +425,7 @@ public final class LoomAgentTools {
 
     public static func constants(in source: String?) -> [(name: String, value: String)] {
         var found: [(name: String, value: String)] = []
-        for line in (source ?? "").split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("let ") {
+        for line in (source ?? "").split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) where line.hasPrefix("let ") {
             let declaration = line.dropFirst(4)
             guard let equals = declaration.firstIndex(of: "=") else { continue }
             let name = declaration[..<equals].trimmingCharacters(in: .whitespaces)
