@@ -643,6 +643,11 @@ struct SVGBuilder {
                 return Double(s)
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
+            func hslComponent(_ s: String) -> Double? {
+                let digits = s.hasSuffix("%") ? String(s.dropLast()) : s
+                guard let value = Double(digits), value.isFinite else { return nil }
+                return value / 100
+            }
             func hue(_ s: String) -> Double? {
                 for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", 180 / Double.pi), ("turn", 360.0)] where s.hasSuffix(unit) {
                     guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
@@ -656,7 +661,7 @@ struct SVGBuilder {
                 guard let r = channel(parts[0], 255), let g = channel(parts[1], 255), let b = channel(parts[2], 255) else { return nil }
                 return rgba(r, g, b, max(0, min(1, alpha)))
             case "hsl", "hsla":
-                guard let h = hue(parts[0]), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
+                guard let h = hue(parts[0]), let s = hslComponent(parts[1]), let l = hslComponent(parts[2]) else { return nil }
                 let (r, g, b) = hsl(h, s, l)
                 return rgba(r * 255, g * 255, b * 255, max(0, min(1, alpha)))
             default: return nil
@@ -676,6 +681,7 @@ struct SVGBuilder {
 
     static func hsl(_ h: Double, _ s: Double, _ l: Double) -> (Double, Double, Double) {
         let hh = (h.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360
+        let s = max(0, s)
         let q = l < 0.5 ? l * (1 + s) : l + s - l * s
         let p = 2 * l - q
         func f(_ t0: Double) -> Double {
