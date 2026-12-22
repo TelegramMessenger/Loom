@@ -67,7 +67,7 @@ final class Look {
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
-        case .divider, .slider, .progress, .toggle, .segments, .stepSlider: ink = nil
+        case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: ink = nil
         default: ink = palette.ink(s.background)
         }
         let border = e.kind == .segments ? 0 : Double(s.borderWidth)
