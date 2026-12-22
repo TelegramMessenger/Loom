@@ -5,7 +5,7 @@ package enum ModalMorphSource {
     package static let ownerMaxAge: TimeInterval = 60
 
     static func usable(_ rect: CGRect) -> Bool {
-        rect.width >= 1 && rect.height >= 1
+        abs(rect.size.width) >= 1 && abs(rect.size.height) >= 1
     }
 
     package static func accepts(inWindow: Bool, held: Bool = false, hidden: @autoclosure () -> Bool, bounds: @autoclosure () -> CGRect) -> Bool {

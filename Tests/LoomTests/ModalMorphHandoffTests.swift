@@ -80,6 +80,16 @@ final class ModalMorphHandoffTests: XCTestCase {
         })
     }
 
+    func testReversedRectUsesItsExtentAndKeepsItsCoordinates() throws {
+        let handoff = Handoff()
+        let reversed = CGRect(x: 12, y: 4, width: -3, height: -1)
+        XCTAssertTrue(ModalMorphSource.accepts(inWindow: true, hidden: false, bounds: reversed))
+        _ = handoff.register(image: 1, screenRect: reversed, at: 0)
+        let snapshot = try XCTUnwrap(handoff.consumeSnapshot(at: 0))
+        XCTAssertEqual(snapshot.screenRect.origin.x, 12)
+        XCTAssertEqual(snapshot.screenRect.size.width, -3)
+    }
+
     func testSubpointSourcesAreRejectedEvenWhenHeld() {
         let handoff = Handoff()
         let owner = Owner()
