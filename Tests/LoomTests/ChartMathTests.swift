@@ -267,6 +267,13 @@ final class ChartMathTests: XCTestCase {
         XCTAssertTrue(ChartMath.verticalTicks(scale: solo.right, displayedRange: solo.right.range).isEmpty)
     }
 
+    func testNegativeTickLabelsAreShortened() {
+        let thousands = ChartMath.verticalScale(range: -25_000...0, plotHeight: 175)
+        XCTAssertEqual(ChartMath.verticalTicks(scale: thousands, displayedRange: thousands.range).map(\.label), ["-30K", "-20K", "-10K"])
+        let millions = ChartMath.verticalScale(range: -2_500_000...0, plotHeight: 175)
+        XCTAssertEqual(ChartMath.verticalTicks(scale: millions, displayedRange: millions.range).map(\.label), ["-3M", "-2M", "-1M"])
+    }
+
     func testPercentAndCurrencyTickLabels() {
         let pct = ChartMath.verticalScale(range: 0...100, plotHeight: 175, percent: true)
         XCTAssertEqual(ChartMath.verticalTicks(scale: pct, displayedRange: pct.range).map(\.label), ["0", "25", "50", "75", "100"])

@@ -626,8 +626,8 @@ public enum ChartMath {
             return (value / 1_000_000_000, "")
         }
         if currency.isEmpty {
-            if value >= 1_000_000 { return (value / 1_000_000, "M") }
-            if value >= 10_000 { return (value / 1_000, "K") }
+            if abs(value) >= 1_000_000 { return (value / 1_000_000, "M") }
+            if abs(value) >= 10_000 { return (value / 1_000, "K") }
         }
         return (value, "")
     }
