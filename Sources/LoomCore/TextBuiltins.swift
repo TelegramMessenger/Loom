@@ -14,8 +14,55 @@ public enum LoomText {
         guard case let .string(text) = value else { return VM.string(value.text.lowercased()) }
         if keeps(text, from: 65) { return same(value, text) }
         guard !isASCII(text) else { return VM.string(text.lowercased()) }
+        if #available(macOS 26, *), keepsLowerScripts(text) { return same(value, text) }
         guard let lowered = lowerScripts(text) else { return VM.string(text.lowercased()) }
         return identical(lowered, text) ? same(value, text) : VM.string(lowered)
+    }
+
+    @available(macOS 26, *)
+    static func keepsLowerScripts(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        let bytes = utf8.span
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead &- 65 < 26 { return false }
+                i += 1
+                continue
+            }
+            let width = unchangedWidth(lead, bytes[i + 1])
+            guard width > 0 else { return false }
+            i += width
+        }
+        return true
+    }
+
+    private static func latinCapital(_ next: UInt8) -> Bool {
+        (0x80 ... 0x96).contains(next) || (0x98 ... 0x9E).contains(next)
+    }
+
+    private static func unchangedWidth(_ lead: UInt8, _ next: UInt8) -> Int {
+        switch lead {
+        case 0xC2:
+            return 2
+        case 0xC3:
+            return latinCapital(next) ? 0 : 2
+        case 0xD0 where next >= 0xB0:
+            return 2
+        case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
+            return 2
+        case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
+            return 3
+        case 0xE3 ... 0xE9:
+            return 3
+        case 0xEF where next == 0xB8:
+            return 3
+        case 0xF0 where next == 0x9F:
+            return 4
+        default:
+            return 0
+        }
     }
 
     static func lowerScripts(_ text: String) -> String? {
@@ -41,18 +88,17 @@ public enum LoomText {
                     bytes[i + 1] = next - 0x20
                 }
                 i += 2
-            case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
+            case 0xC2:
+                guard next >= 0x80, next < 0xC0 else { return nil }
                 i += 2
-            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
-                i += 3
-            case 0xE3 ... 0xE9:
-                i += 3
-            case 0xEF where next == 0xB8:
-                i += 3
-            case 0xF0 where next == 0x9F:
-                i += 4
+            case 0xC3:
+                guard next >= 0x80, next < 0xC0 else { return nil }
+                if latinCapital(next) { bytes[i + 1] = next + 0x20 }
+                i += 2
             default:
-                return nil
+                let width = unchangedWidth(lead, next)
+                guard width > 0 else { return nil }
+                i += width
             }
         }
         return String(decoding: bytes, as: UTF8.self)
@@ -147,7 +193,7 @@ public enum LoomText {
             let needle = part.utf8.span
             let bytes = text.utf8.span
             #endif
-            if hasOneSpelling(part.utf8) {
+            if hasOneSpelling(needle) {
                 guard let at = find(bytes, needle) else { return false }
                 if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
             } else if isPlain(needle), isPlain(bytes) {
@@ -172,12 +218,27 @@ public enum LoomText {
 
     static func hasOneSpelling(_ bytes: String.UTF8View) -> Bool {
         var iterator = bytes.makeIterator()
-        while let lead = iterator.next() {
+        return hasOneSpelling { iterator.next() }
+    }
+
+    @available(macOS 26, *)
+    static func hasOneSpelling(_ bytes: Span<UInt8>) -> Bool {
+        var i = 0
+        return hasOneSpelling {
+            guard i < bytes.count else { return nil }
+            defer { i += 1 }
+            return bytes[i]
+        }
+    }
+
+    @inline(__always)
+    private static func hasOneSpelling(nextByte: () -> UInt8?) -> Bool {
+        while let lead = nextByte() {
             if lead < 0x80 {
                 if lead == 10 || lead == 13 || lead == 59 || lead == 75 || lead == 96 { return false }
                 continue
             }
-            guard lead == 0xD0 || lead == 0xD1, let next = iterator.next() else { return false }
+            guard lead == 0xD0 || lead == 0xD1, let next = nextByte() else { return false }
             if lead == 0xD0 ? next < 0x90 || next == 0x99 || next == 0xB9 : next > 0x8F { return false }
         }
         return true
@@ -289,12 +350,19 @@ public enum LoomText {
     @inline(__always)
     static func space(_ byte: UInt8) -> Bool { byte == 32 || (byte >= 9 && byte <= 13) }
 
+    static func whitespaceTrimmed(_ text: String) -> String {
+        var slice = text[...]
+        while slice.first?.isWhitespace == true { slice = slice.dropFirst() }
+        while slice.last?.isWhitespace == true { slice = slice.dropLast() }
+        return String(slice)
+    }
+
     static func trim(_ value: Value) -> Value {
-        guard case let .string(text) = value else { return VM.string(value.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard case let .string(text) = value else { return VM.string(whitespaceTrimmed(value.text)) }
         let bytes = text.utf8
         guard let first = bytes.first, let last = bytes.last else { return value }
         if first > 32, first < 0x7F, last > 32, last < 0x7F { return same(value, text) }
-        guard isASCII(text) else { return VM.string(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard isASCII(text) else { return VM.string(whitespaceTrimmed(text)) }
         var lo = bytes.startIndex
         var hi = bytes.endIndex
         while lo != hi, space(bytes[lo]) { lo = bytes.index(after: lo) }
@@ -312,8 +380,8 @@ private enum LoomLinkDetector {
     #if canImport(ObjectiveC)
     static let dataDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     #endif
-    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.ton\b"#)
-    static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
+    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.(?i:ton)\b"#)
+    static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?i:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
     static let alphanumeric = CharacterSet.alphanumerics
 
@@ -372,15 +440,13 @@ private enum LoomLinkDetector {
             if let match { results.append(match.range) }
         }
         if mentions || hashtags || commands {
-            func isAlnum(_ u: UInt16) -> Bool {
-                UnicodeScalar(u).map { alphanumeric.contains($0) } ?? false
-            }
             var mentionStart = -1
             var hashtagStart = -1
             var commandStart = -1
-            var previous: UInt16 = 0
-            for i in 0 ..< length {
-                let c = utf16[i]
+            var previous: UInt32 = 0
+            var i = 0
+            for scalar in text.unicodeScalars {
+                let c = scalar.value
                 if (mentions || hashtags) && commandStart == -1 {
                     if mentionStart != -1 {
                         let ok = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (dotInMention && c == 46)
@@ -394,7 +460,7 @@ private enum LoomLinkDetector {
                             mentionStart = -1
                         }
                     } else if hashtagStart != -1 {
-                        if c == 32 || (!isAlnum(c) && c != 95) {
+                        if c == 32 || (!alphanumeric.contains(scalar) && c != 95) {
                             if i > hashtagStart + 1 {
                                 results.append(NSRange(location: hashtagStart, length: i - hashtagStart))
                             }
@@ -405,7 +471,7 @@ private enum LoomLinkDetector {
                     else if hashtags && c == 35 { hashtagStart = i }
                 }
                 if commands && mentionStart == -1 && hashtagStart == -1 {
-                    if commandStart != -1 && !isAlnum(c) && c != 64 && c != 95 {
+                    if commandStart != -1 && !alphanumeric.contains(scalar) && c != 64 && c != 95 {
                         if i - commandStart > 1 {
                             results.append(NSRange(location: commandStart, length: i - commandStart))
                         }
@@ -415,6 +481,7 @@ private enum LoomLinkDetector {
                     }
                 }
                 previous = c
+                i += UTF16.width(scalar)
             }
             if mentionStart != -1 && mentionStart + 1 < length {
                 let startChar = utf16[mentionStart + 1]

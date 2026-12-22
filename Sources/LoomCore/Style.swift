@@ -21,8 +21,33 @@ public enum ColorRef: Hashable {
         self.init(string: s)
     }
 
+    static func fits(_ s: String) -> Bool {
+        s.utf8.count <= maxLength || (s.utf8.count <= maxMixedLength && (s.hasPrefix("mix") || s.contains("|mix")))
+    }
+
+    private static func packedHex(_ text: String) -> UInt32? {
+        let bytes = text.utf8
+        guard bytes.first == UInt8(ascii: "#"), bytes.count == 9 else { return nil }
+        var packed: UInt32 = 0
+        for byte in bytes.dropFirst() {
+            let digit: UInt8
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
+            case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - UInt8(ascii: "A") + 10
+            case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - UInt8(ascii: "a") + 10
+            default: return nil
+            }
+            packed = packed << 4 | UInt32(digit)
+        }
+        return packed
+    }
+
     public init?(string s: String) {
-        guard !s.isEmpty, s != "clear", s != "none", s.utf8.count <= ColorRef.maxLength || (s.utf8.count <= ColorRef.maxMixedLength && s.hasPrefix("mix")) || (s.utf8.count <= ColorRef.maxMixedLength && s.contains("|mix")) else { return nil }
+        if let packed = ColorRef.packedHex(s) {
+            self = .rgba(packed)
+            return
+        }
+        guard !s.isEmpty, s != "clear", s != "none", ColorRef.fits(s) else { return nil }
         if let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
             let rest = s[s.utf8.index(after: bar)...]
             guard !rest.utf8.contains(UInt8(ascii: "|")), let light = ColorRef(side: s[..<bar]), let dark = ColorRef(side: rest) else { return nil }
@@ -103,10 +128,12 @@ public enum ColorRef: Hashable {
     }
 
     var isMix: Bool {
-        if case .mix = self { return true }
-        if case .mixColors = self { return true }
-        if case .mixHSB = self { return true }
-        return false
+        switch self {
+        case .mix, .mixColors, .mixHSB: return true
+        case let .alpha(base, _), let .fixed(base, _), let .shade(base, _): return base.isMix
+        case let .themed(l, d): return l.isMix || d.isMix
+        case .rgba, .token: return false
+        }
     }
 
     public static func operand(_ v: Value) -> ColorRef? {
@@ -893,6 +920,10 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
         get { text?.v.suffix ?? "" }
         set { mutateText { $0.suffix = newValue } }
     }
+    var contentType: String {
+        get { text?.v.contentType ?? "" }
+        set { mutateText { $0.contentType = newValue } }
+    }
     var steps: Value {
         get { control?.v.steps ?? .null }
         set { mutateControl { $0.steps = newValue } }
@@ -1484,6 +1515,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     @usableFromInline var allow: String = ""
     @usableFromInline var prefix: String = ""
     @usableFromInline var suffix: String = ""
+    @usableFromInline var contentType: String = ""
     @usableFromInline var compact: Bool = false
     @usableFromInline var overlapping: Bool = false
     @usableFromInline var fit: Bool = false
@@ -2824,6 +2856,10 @@ public struct Style: Hashable {
         get { rare?.v.text?.v.suffix ?? "" }
         set { mutateRare { $0.suffix = newValue } }
     }
+    public var contentType: String {
+        get { rare?.v.text?.v.contentType ?? "" }
+        set { mutateRare { $0.contentType = newValue } }
+    }
 
     public var rawText = ""
     @inlinable
@@ -3272,6 +3308,7 @@ public struct Style: Hashable {
         case .allow: allow = v.text
         case .prefix: prefix = v.text
         case .suffix: suffix = v.text
+        case .contentType: contentType = v.text
         case .dropKinds: dropKinds = DropKinds.parse(v)
         case .chartType: chartType = v.text
         case .series: series = v

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #define LOOM_GPUI_V2_MAJOR 2
-#define LOOM_GPUI_V2_MINOR 1
+#define LOOM_GPUI_V2_MINOR 2
 
 typedef uint64_t LoomSurface;
 typedef struct { const uint8_t *data; size_t length; } LoomBytes;
@@ -26,6 +26,8 @@ typedef struct { uint32_t major, minor; uint64_t sequence; double seconds; } Loo
 typedef struct { float x, y, width, height; } LoomRect;
 typedef struct { float topLeft, topRight, bottomRight, bottomLeft; } LoomRadii;
 typedef struct { uint64_t sequence; uint32_t first, count; } LoomKeepPayload;
+enum LoomCornerCurve { LoomCircularCorners = 0, LoomContinuousCorners = 1 };
+typedef struct { uint32_t curve; } LoomOptionalTrailingCornerCurve;
 typedef struct { LoomRect rect; LoomRadii radii; } LoomClipPayload;
 typedef struct { float opacity; } LoomOpacityPayload;
 typedef struct { float a, b, c, d, tx, ty; } LoomTransformPayload;
@@ -87,6 +89,22 @@ enum LoomShapesOpcode {
 };
 typedef LoomGradientPayload LoomRadialPayload;
 typedef LoomGradientPayload LoomSweepPayload;
+
+enum LoomEffectsOpcode {
+    LoomBackdrop = 69, LoomBeginShadow = 70, LoomEndShadow = 71,
+    LoomPushBlend = 72, LoomPopBlend = 73, LoomPushLayer = 74, LoomPopLayer = 75
+};
+typedef struct {
+    LoomRect rect;
+    LoomRadii radii;
+    float blur, saturation, level, slope, bend;
+    LoomRRGGBBAA tint, fallback;
+    uint32_t inLinearLight;
+    float rim;
+} LoomBackdropPayload;
+typedef struct { float x, y, blur; LoomRRGGBBAA color; uint32_t hidesContent; } LoomShadowPayload;
+enum LoomBlend { LoomSoftLight = 0, LoomImageSoftLight = 1 };
+typedef struct { uint32_t mode; float opacity; } LoomBlendPayload;
 #pragma pack(pop)
 
 typedef struct { uint8_t *data; size_t length; } LoomOutput;

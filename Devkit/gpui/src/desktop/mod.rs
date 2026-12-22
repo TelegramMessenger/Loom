@@ -5,9 +5,12 @@ mod clipboard;
 mod displays;
 mod drops;
 mod field;
+mod glide;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;
+#[cfg(target_os = "linux")]
+mod monitors;
 mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;
@@ -20,6 +23,8 @@ mod text;
 #[cfg(target_os = "windows")]
 mod trace;
 mod window;
+#[cfg(target_os = "windows")]
+mod workspace;
 
 #[cfg(feature = "capture")]
 pub fn surface_lifecycle() -> bool {

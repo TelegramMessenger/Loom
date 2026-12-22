@@ -521,7 +521,11 @@ public final class P3World {
 
     public func setTransform(_ body: Int32, position: V3, rotation: Quat) {
         guard isValid(body), p3Valid(position), p3Valid(rotation) else { return }
-        let q = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
+        let requested = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
+        let previous = sims[body].q.vector
+        let aligned = simd_dot(requested.vector, previous) < 0 ? -requested.vector : requested.vector
+        let turned = simd_length(aligned - previous) > 1e-6
+        let q = turned ? requested : Quat(vector: aligned)
         let c = position + rotate(q, sims[body].localCenter)
         let moved = sims[body].c != c || sims[body].q.vector != q.vector
         if moved { wakeDependents(of: body) }
@@ -529,6 +533,7 @@ public final class P3World {
         sims[body].q = q
         sims[body].c0 = c
         sims[body].q0 = q
+        if turned { resetHingeTurns(of: body) }
         updateBodyAABBs(body, force: true)
         if moved { wakeDependents(of: body) }
         if sims[body].type != .static { wake(body) }
@@ -1348,7 +1353,9 @@ public final class P3World {
                 sm[i].torque = .zero
                 let v = state.v, w = state.w
                 let maxExtent = sm[i].maxExtent
-                if state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
+                let travels = state.flags & P3BodyFlags.kinematic != 0
+                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && sm[i].q.vector != simd_normalize(sm[i].q0).vector))
+                if travels || state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
                     sm[i].sleepTime = 0
                 } else {
                     sm[i].sleepTime += dt
@@ -1452,7 +1459,7 @@ public final class P3World {
             let oxf = shapeTransform(other, sims[ob].transform)
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shapes[s].category & shapes[other].mask != 0 && shapes[other].category & shapes[s].mask != 0 {
+                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shouldCollide(s, other) {
                     let t = timeOfImpact(s, s0, other, oxf, tMax: tMin)
                     if t < tMin { tMin = t }
                 }

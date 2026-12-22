@@ -17,14 +17,6 @@ struct Span: Hashable {
     }
 }
 
-struct Mark {
-    let start: Int
-    let end: Int
-    var link: String?
-    var image: String?
-    var spoiler = false
-}
-
 final class TextBlock {
     fileprivate(set) var id: UInt32 = 0
     let lines: Int
@@ -92,12 +84,23 @@ final class TextBlock {
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         (0..<lines).compactMap { line in
-            let a = max(from, start(line)), b = min(to, end(line))
+            let last = end(line)
+            let a = max(from, start(line)), b = min(to, last)
             guard a < b else { return nil }
-            let left = x(line, a), right = b == end(line) ? widths[line] : x(line, b)
-            let at = origin(line)
-            return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent, width: abs(right - left), height: ascent + descent)
+            return rect(line, a..<b, lineEnd: last, at: origin(line))
         }
+    }
+
+    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
+        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last, shown in
+            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)), shown)
+        }
+    }
+
+    private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
+        let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
+        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
+                      width: abs(right - left), height: ascent + descent)
     }
 }
 
@@ -120,6 +123,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     var palette: Palette
     let images: Images
+    let spoilers = Spoilers()
+    var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
 
@@ -149,7 +154,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
     }
 
-    func content(_ e: Element) -> Content {
+    func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
         let spec = e.effectiveFont
         let base = palette.ink(e.effectiveForeground, "text")
@@ -159,8 +164,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk)
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown)
             rich.lineHeight = lineHeight
             return rich
         }
@@ -173,18 +179,18 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
         guard !rich.string.isEmpty else { return (.zero, 0) }
-        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil).spans
+        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
         let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: UInt32(min(3, s.truncation)), indent: 0, lineHeight: nil))
         return (made.size, made.lines)
     }
 
-    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?) -> Content {
-        let source = rich.string as NSString
+    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
+        let source = Array(rich.string.utf16)
         var spans: [Span] = [], marks: [Mark] = []
         var offset = 0
-        for run in rich.runs where run.location >= 0 && run.location + run.length <= source.length {
-            let piece = source.substring(with: NSRange(location: run.location, length: run.length))
+        for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
+            let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
             var font = spec
             if let style = run.style { font.style = style; font.size = nil; font.weight = nil }
             if let size = run.size { font.size = CGFloat(size) }
@@ -198,12 +204,15 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if run.strike { span.flags |= 4 }
             if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link, "accent") }
             if let background = run.background { span.background = palette.ink(background, "surface") }
-            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler)
+            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
                 span.attachment = run.image.flatMap { images.size($0) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
             }
-            if run.spoiler { span.background = span.ink.faded(0.25); span.ink = .clear }
+            if run.spoiler {
+                span.background = span.background.faded(mark.shown)
+                span.ink = span.ink.faded(mark.shown)
+            }
             if mark.link != nil || mark.image != nil || mark.spoiler { marks.append(mark) }
             offset += piece.utf8.count
             spans.append(span)
@@ -216,6 +225,18 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let truncation = UInt32(min(3, s.truncation))
         return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
                          indent: Double(s.firstLineIndent), lineHeight: content.lineHeight))
+    }
+
+    func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
+        let content = content(e)
+        guard !content.marks.isEmpty else { return [] }
+        let s = e.style
+        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
+        let block = block(e, content: content, width: width)
+        let point = CGPoint(x: local.x - s.padding.leading, y: local.y - s.padding.top - max(0, ((height - block.size.height) / 2).rounded()))
+        return content.marks.filter { mark in
+            rects(block, mark) { CGPoint(x: block.lead($0, width: Double(width), align: s.textAlign), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
+        }
     }
 
     func block(_ e: Element, width: CGFloat) -> TextBlock { block(e, content: content(e), width: width) }
@@ -271,6 +292,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
             let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
             return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
+        case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil
         }

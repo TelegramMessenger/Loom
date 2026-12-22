@@ -1,10 +1,15 @@
 use super::*;
 use list::{List, Run};
 use gpui::{
-    AtlasKey, AtlasTile, FontId, GlyphId, Hsla, ImageFrame, Pixels, PlatformAtlas, RenderGlyphParams,
-    RenderImage, RenderImageParams, rgba,
+    AtlasKey, AtlasTile, CornerCurve, FontId, GlyphId, Hsla, ImageId, Pixels, PlatformAtlas,
+    RenderGlyphParams, RenderImageParams, rgba,
 };
-use std::{borrow::Cow, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 pub(super) const KEEP: u32 = 32;
 
@@ -36,46 +41,51 @@ fn check_floats(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn unpremultiply_pixel(pixel: &mut [u8; 4]) {
-    let [color @ .., alpha] = pixel;
-    if (1..255).contains(alpha) {
-        let alpha = *alpha as f32 / 255.;
-        for channel in color {
-            *channel = (*channel as f32 / alpha) as u8;
-        }
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Kept {
+    pub full: [usize; 2],
+    pub x: Range<usize>,
+    pub y: Range<usize>,
 }
 
-pub(super) fn unpremultiply(bgra: &mut [u8]) {
-    let (blocks, rest) = bgra.as_chunks_mut::<16>();
-    for block in blocks {
-        let pixels = block.as_chunks_mut::<4>().0;
-        let translucent = pixels
-            .iter()
-            .fold(0, |bits, pixel| bits | pixel[3].wrapping_add(1) & !1);
-        if translucent != 0 {
-            pixels.iter_mut().for_each(unpremultiply_pixel);
-        }
-    }
-    rest.as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .for_each(unpremultiply_pixel);
+fn filled(part: &[[u8; 4]]) -> bool {
+    part.iter().fold(0, |bits, p| bits | u32::from_ne_bytes(*p)) != 0
 }
 
-/// Rounds large buffers up, so that an image that grows a little every frame
-/// reuses freed blocks instead of leaving one of every size in the allocator.
-pub(super) fn reusable_capacity(len: usize) -> usize {
-    if len <= 1 << 17 {
-        return len;
+fn first_filled(row: &[[u8; 4]]) -> Option<usize> {
+    let start = row.chunks(16).position(filled)? * 16;
+    Some(start + row[start..].iter().position(|pixel| *pixel != [0; 4])?)
+}
+
+fn last_filled(row: &[[u8; 4]]) -> Option<usize> {
+    let end = row.len() - row.rchunks(16).position(filled)? * 16;
+    row[..end].iter().rposition(|pixel| *pixel != [0; 4])
+}
+
+impl Kept {
+    fn of(w: usize, h: usize, stride: usize, bgra: &[u8]) -> Option<Self> {
+        let rows = || bgra.chunks_exact(stride).map(|bytes| bytes[..w * 4].as_chunks::<4>().0);
+        let top = rows().position(|row| first_filled(row).is_some())?;
+        let bottom = h - rows().rev().position(|row| first_filled(row).is_some())?;
+        let (mut left, mut right) = (w, 0);
+        for row in rows().take(bottom).skip(top) {
+            left = first_filled(&row[..left]).unwrap_or(left);
+            right += last_filled(&row[right..]).map_or(0, |last| last + 1);
+        }
+        let kept = Self {
+            full: [w, h],
+            x: left.saturating_sub(1)..(right + 1).min(w),
+            y: top.saturating_sub(1)..(bottom + 1).min(h),
+        };
+        (kept.x.len() * kept.y.len() * 8 <= w * h * 7).then_some(kept)
     }
-    len.next_multiple_of(1 << (len.ilog2() - 1))
 }
 
 pub(super) struct Texture {
     atlas: Rc<dyn PlatformAtlas>,
     key: AtlasKey,
     pub tile: AtlasTile,
+    pub kept: Option<Kept>,
 }
 
 impl Drop for Texture {
@@ -84,24 +94,59 @@ impl Drop for Texture {
     }
 }
 
+thread_local! {
+    static NEXT_IMAGE: Cell<usize> = const { Cell::new(0) };
+    static TIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+const TIGHT_KEPT: usize = 1 << 20;
+
+/// Copies the wanted part of every row next to each other, into one buffer
+/// that all uploads share, unless the rows already are.
+fn with_tight<T>(
+    bgra: &[u8],
+    stride: usize,
+    x: Range<usize>,
+    y: Range<usize>,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    if x.len() * 4 == stride {
+        return f(&bgra[y.start * stride..y.end * stride]);
+    }
+    TIGHT.with_borrow_mut(|tight| {
+        tight.clear();
+        for row in bgra.chunks_exact(stride).take(y.end).skip(y.start) {
+            tight.extend_from_slice(&row[x.start * 4..x.end * 4]);
+        }
+        let result = f(tight);
+        if tight.capacity() > TIGHT_KEPT {
+            *tight = Vec::new();
+        }
+        result
+    })
+}
+
 impl Texture {
-    pub fn upload(renderer: &MetalRenderer, w: u32, h: u32, bgra: Vec<u8>) -> Result<Rc<Self>> {
-        let image =
-            RenderImage::from_frames([ImageFrame::from_bgra(w, h, bgra, Default::default())?]);
+    fn upload(
+        renderer: &MetalRenderer,
+        size: Size<DevicePixels>,
+        bgra: &[u8],
+        kept: Option<Kept>,
+    ) -> Result<Rc<Self>> {
         let key = AtlasKey::Image(RenderImageParams {
-            image_id: image.id,
+            image_id: ImageId(NEXT_IMAGE.replace(NEXT_IMAGE.get() + 1)),
             frame_index: 0,
         });
         let atlas = renderer.sprite_atlas().clone();
         let tile = atlas
-            .get_or_insert_with(key.clone(), &mut || {
-                Ok(Some((
-                    image.size(0),
-                    Cow::Borrowed(image.as_bytes(0).unwrap()),
-                )))
-            })?
+            .get_or_insert_with(key.clone(), &mut || Ok(Some((size, Cow::Borrowed(bgra)))))?
             .context("no atlas tile")?;
-        Ok(Rc::new(Self { atlas, key, tile }))
+        Ok(Rc::new(Self {
+            atlas,
+            key,
+            tile,
+            kept,
+        }))
     }
 
     pub fn bgra(
@@ -111,18 +156,42 @@ impl Texture {
         stride: usize,
         bgra: &[u8],
     ) -> Result<Rc<Self>> {
+        Self::part(renderer, w, h, stride, bgra, |_| None)
+    }
+
+    pub fn trimmed(
+        renderer: &MetalRenderer,
+        w: u32,
+        h: u32,
+        stride: usize,
+        bgra: &[u8],
+    ) -> Result<Rc<Self>> {
+        Self::part(renderer, w, h, stride, bgra, |bgra| {
+            Kept::of(w as usize, h as usize, stride, bgra)
+        })
+    }
+
+    fn part(
+        renderer: &MetalRenderer,
+        w: u32,
+        h: u32,
+        stride: usize,
+        bgra: &[u8],
+        keep: impl FnOnce(&[u8]) -> Option<Kept>,
+    ) -> Result<Rc<Self>> {
         dimensions(w, h)?;
         let row = w as usize * 4;
         ensure!(
             stride >= row && stride * h as usize == bgra.len(),
             "invalid image stride"
         );
-        let mut data = Vec::with_capacity(reusable_capacity(row * h as usize));
-        for bytes in bgra.chunks_exact(stride) {
-            data.extend_from_slice(&bytes[..row]);
-        }
-        unpremultiply(&mut data);
-        Self::upload(renderer, w, h, data)
+        let kept = keep(bgra);
+        let (x, y) = match &kept {
+            Some(kept) => (kept.x.clone(), kept.y.clone()),
+            None => (0..w as usize, 0..h as usize),
+        };
+        let size = dimensions(x.len() as u32, y.len() as u32)?;
+        with_tight(bgra, stride, x, y, |bytes| Self::upload(renderer, size, bytes, kept))
     }
 
     fn coverage(renderer: &MetalRenderer, id: u64, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {
@@ -140,12 +209,18 @@ impl Texture {
             dilation: 0,
         });
         let atlas = renderer.sprite_atlas().clone();
+        let kept = None;
         let tile = atlas
             .get_or_insert_with(key.clone(), &mut || {
                 Ok(Some((size, Cow::Borrowed(&mask[..len]))))
             })?
             .context("no atlas tile")?;
-        Ok(Rc::new(Self { atlas, key, tile }))
+        Ok(Rc::new(Self {
+            atlas,
+            key,
+            tile,
+            kept,
+        }))
     }
 }
 
@@ -156,14 +231,94 @@ pub(super) struct Glyph {
     pub color: Hsla,
 }
 
-#[derive(Clone, Default)]
+type Table<T> = paint::Map<u64, (u64, Rc<T>)>;
+
+#[derive(Default)]
 pub(super) struct Resources {
-    pub images: HashMap<u64, (u64, Rc<Texture>)>,
-    paths: HashMap<u64, (u64, Rc<[u8]>)>,
-    glyphs: HashMap<u64, (u64, Rc<Texture>)>,
-    texts: HashMap<u64, (u64, Rc<[Glyph]>)>,
+    pub images: Table<Texture>,
+    paths: Table<[u8]>,
+    glyphs: Table<Texture>,
+    texts: Table<[Glyph]>,
     uploads: usize,
     uploaded_bytes: usize,
+}
+
+struct Edits<T: ?Sized>(paint::Map<u64, Option<(u64, Rc<T>)>>);
+
+impl<T: ?Sized> Default for Edits<T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<T: ?Sized> Edits<T> {
+    fn get<'a>(&'a self, base: &'a Table<T>, id: u64) -> Option<&'a (u64, Rc<T>)> {
+        match self.0.get(&id) {
+            Some(edit) => edit.as_ref(),
+            None => base.get(&id),
+        }
+    }
+
+    fn lookup(&self, base: &Table<T>, p: &[u8]) -> Result<Rc<T>> {
+        let (generation, value) = self.get(base, wide(p, 0)).context("missing resource")?;
+        ensure!(*generation == wide(p, 8), "stale generation");
+        Ok(value.clone())
+    }
+
+    fn replace(
+        &mut self,
+        base: &Table<T>,
+        p: &[u8],
+        create: impl FnOnce() -> Result<Rc<T>>,
+    ) -> Result<()> {
+        let (id, generation) = (wide(p, 0), wide(p, 8));
+        ensure!(id != 0, "zero handle");
+        if let Some((old, _)) = self.get(base, id) {
+            ensure!(generation >= *old, "old registration");
+            if generation == *old {
+                return Ok(());
+            }
+        }
+        self.0.insert(id, Some((generation, create()?)));
+        Ok(())
+    }
+
+    fn release(&mut self, base: &Table<T>, p: &[u8]) {
+        let id = wide(p, 0);
+        if self.get(base, id).is_some_and(|(g, _)| *g == wide(p, 8)) {
+            self.0.insert(id, None);
+        }
+    }
+
+    fn apply(self, base: &mut Table<T>) {
+        for (id, edit) in self.0 {
+            match edit {
+                Some(value) => base.insert(id, value),
+                None => base.remove(&id),
+            };
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    images: Edits<Texture>,
+    paths: Edits<[u8]>,
+    glyphs: Edits<Texture>,
+    texts: Edits<[Glyph]>,
+    uploads: usize,
+    uploaded_bytes: usize,
+}
+
+impl Changes {
+    pub fn apply(self, resources: &mut Resources) {
+        self.texts.apply(&mut resources.texts);
+        self.images.apply(&mut resources.images);
+        self.paths.apply(&mut resources.paths);
+        self.glyphs.apply(&mut resources.glyphs);
+        resources.uploads += self.uploads;
+        resources.uploaded_bytes += self.uploaded_bytes;
+    }
 }
 
 impl Resources {
@@ -186,11 +341,27 @@ impl Resources {
 pub(super) struct Record<'a> {
     pub op: u32,
     pub p: &'a [u8],
+    pub curve: CornerCurve,
     pub end: usize,
     pub split: usize,
     pub image: Option<&'a Rc<Texture>>,
     pub path: Option<&'a Rc<[u8]>>,
     pub text: Option<&'a Rc<[Glyph]>>,
+}
+
+impl<'a> Record<'a> {
+    pub fn leaf(op: u32, p: &'a [u8]) -> Self {
+        Self {
+            op,
+            p,
+            curve: CornerCurve::Circular,
+            end: 0,
+            split: 0,
+            image: None,
+            path: None,
+            text: None,
+        }
+    }
 }
 
 pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
@@ -199,7 +370,7 @@ pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
         "missing begin"
     );
     ensure!(
-        word(frame, 8) == 2 && word(frame, 12) == 1,
+        word(frame, 8) == 2 && word(frame, 12) == 2,
         "unsupported version"
     );
     ensure!(f64::from_bits(wide(frame, 24)).is_finite(), "invalid time");
@@ -211,34 +382,23 @@ pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
     Ok(&frame[32..end])
 }
 
-fn lookup<T: ?Sized>(map: &HashMap<u64, (u64, Rc<T>)>, p: &[u8]) -> Result<Rc<T>> {
-    let (generation, value) = map.get(&wide(p, 0)).context("missing resource")?;
-    ensure!(*generation == wide(p, 8), "stale generation");
-    Ok(value.clone())
-}
-
-fn replace<T: ?Sized>(
-    map: &mut HashMap<u64, (u64, Rc<T>)>,
-    p: &[u8],
-    create: impl FnOnce() -> Result<Rc<T>>,
-) -> Result<()> {
-    let (id, generation) = (wide(p, 0), wide(p, 8));
-    ensure!(id != 0, "zero handle");
-    if let Some((old, _)) = map.get(&id) {
-        ensure!(generation >= *old, "old registration");
-        if generation == *old {
-            return Ok(());
-        }
+fn split_corner_curve(op: u32, p: &[u8]) -> Result<(&[u8], Option<CornerCurve>)> {
+    let curveless = match op {
+        3 => 64,
+        4 | 64 | 65 if p.len() >= 52 => 52 + 8 * word(p, 48) as usize,
+        5 | 69 => 68,
+        7 => 32,
+        _ => return Ok((p, None)),
+    };
+    if p.len() != curveless + 4 {
+        return Ok((p, None));
     }
-    map.insert(id, (generation, create()?));
-    Ok(())
-}
-
-fn release<T: ?Sized>(map: &mut HashMap<u64, (u64, Rc<T>)>, p: &[u8]) {
-    let id = wide(p, 0);
-    if map.get(&id).is_some_and(|(g, _)| *g == wide(p, 8)) {
-        map.remove(&id);
-    }
+    let curve = match word(p, curveless) {
+        0 => CornerCurve::Circular,
+        1 => CornerCurve::Continuous,
+        curve => bail!("invalid corner curve {curve}"),
+    };
+    Ok((&p[..curveless], Some(curve)))
 }
 
 pub(super) fn read(
@@ -247,7 +407,7 @@ pub(super) fn read(
     next: &mut List,
     renderer: &MetalRenderer,
     resources: &Resources,
-    pending: &mut Option<Resources>,
+    changes: &mut Changes,
 ) -> Result<Vec<Run>> {
     let mut bytes = body(frame)?;
     let mut runs = Vec::new();
@@ -259,6 +419,7 @@ pub(super) fn read(
         let raw = bytes.get(..len).context("truncated record")?;
         let p = raw.get(8..).context("truncated record")?;
         bytes = &bytes[len..];
+        let (p, curve) = split_corner_curve(op, p)?;
         let (mut image, mut path, mut text) = (None, None, None);
         match (op, p.len()) {
             (KEEP, 16) => {
@@ -284,23 +445,34 @@ pub(super) fn read(
             }
             (5, 68) => {
                 check_floats(&p[16..])?;
-                image = Some(lookup(&pending.as_ref().unwrap_or(resources).images, p)?);
+                image = Some(changes.images.lookup(&resources.images, p)?);
             }
             (6, len) if len >= 60 && len == 60 + 4 * word(p, 56) as usize => {
-                path = Some(lookup(&pending.as_ref().unwrap_or(resources).paths, p)?);
+                path = Some(changes.paths.lookup(&resources.paths, p)?);
             }
             (21, 44) => {
                 check_floats(&p[16..])?;
-                text = Some(lookup(&pending.as_ref().unwrap_or(resources).texts, p)?);
+                text = Some(changes.texts.lookup(&resources.texts, p)?);
+            }
+            (69, 68) => {
+                check_floats(&p[..52])?;
+                check_floats(&p[64..])?;
+            }
+            (70, 20) => {
+                check_floats(&p[..12])?;
+                ensure!((0. ..=512.).contains(&scalar(p, 8)), "invalid shadow");
+            }
+            (72, 8) => {
+                ensure!(word(p, 0) <= 1, "invalid blend mode");
+                check_floats(&p[4..])?;
             }
             (7, 32) | (9, 4) | (11, 24) => check_floats(p)?,
-            (8 | 10 | 12 | 66..=68, 0) => {}
+            (8 | 10 | 12 | 66..=68 | 71 | 73..=75, 0) => {}
             (13, 28..) => {
-                let resources = pending.get_or_insert_with(|| resources.clone());
-                resources.uploads += 1;
-                resources.uploaded_bytes += p.len() - 28;
-                replace(&mut resources.images, p, || {
-                    Texture::bgra(
+                changes.uploads += 1;
+                changes.uploaded_bytes += p.len() - 28;
+                changes.images.replace(&resources.images, p, || {
+                    Texture::trimmed(
                         renderer,
                         word(p, 16),
                         word(p, 20),
@@ -314,24 +486,15 @@ pub(super) fn read(
                 if (20..=20 + 28 * 100_000).contains(&len)
                     && len == 20 + 28 * word(p, 16) as usize =>
             {
-                let map = &mut pending.get_or_insert_with(|| resources.clone()).paths;
-                replace(map, p, || Ok(Rc::from(&p[20..])))?;
-                continue;
-            }
-            (14 | 16, 16) => {
-                let res = pending.get_or_insert_with(|| resources.clone());
-                if op == 14 {
-                    release(&mut res.images, p)
-                } else {
-                    release(&mut res.paths, p)
-                }
+                changes
+                    .paths
+                    .replace(&resources.paths, p, || Ok(Rc::from(&p[20..])))?;
                 continue;
             }
             (17 | 22, 24..) => {
-                let resources = pending.get_or_insert_with(|| resources.clone());
-                resources.uploads += 1;
-                resources.uploaded_bytes += p.len() - 24;
-                replace(&mut resources.glyphs, p, || {
+                changes.uploads += 1;
+                changes.uploaded_bytes += p.len() - 24;
+                changes.glyphs.replace(&resources.glyphs, p, || {
                     let (w, h) = (word(p, 16), word(p, 20));
                     if op == 22 {
                         Texture::bgra(renderer, w, h, w as usize * 4, &p[24..])
@@ -345,16 +508,17 @@ pub(super) fn read(
                 if (20..=20 + 20 * 100_000).contains(&len)
                     && len == 20 + 20 * word(p, 16) as usize =>
             {
-                let Resources { glyphs, texts, .. } =
-                    pending.get_or_insert_with(|| resources.clone());
-                replace(texts, p, || {
+                let Changes { glyphs, texts, .. } = changes;
+                texts.replace(&resources.texts, p, || {
                     p[20..]
                         .as_chunks::<20>()
                         .0
                         .iter()
                         .map(|spot| {
                             check_floats(&spot[8..16])?;
-                            let (_, mask) = glyphs.get(&wide(spot, 0)).context("missing glyph")?;
+                            let (_, mask) = glyphs
+                                .get(&resources.glyphs, wide(spot, 0))
+                                .context("missing glyph")?;
                             Ok(Glyph {
                                 mask: mask.clone(),
                                 x: scalar(spot, 8),
@@ -366,18 +530,18 @@ pub(super) fn read(
                 })?;
                 continue;
             }
-            (18 | 20, 16) => {
-                let res = pending.get_or_insert_with(|| resources.clone());
-                if op == 18 {
-                    release(&mut res.glyphs, p)
-                } else {
-                    release(&mut res.texts, p)
+            (14 | 16 | 18 | 20, 16) => {
+                match op {
+                    14 => changes.images.release(&resources.images, p),
+                    16 => changes.paths.release(&resources.paths, p),
+                    18 => changes.glyphs.release(&resources.glyphs, p),
+                    _ => changes.texts.release(&resources.texts, p),
                 }
                 continue;
             }
             _ => bail!("invalid opcode {op} or record size {len}"),
         }
-        next.push(op, raw, image, path, text)?;
+        next.push(op, raw, curve, image, path, text)?;
     }
     Ok(runs)
 }

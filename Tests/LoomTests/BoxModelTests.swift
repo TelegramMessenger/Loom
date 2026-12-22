@@ -30,6 +30,18 @@ final class BoxModelTests: XCTestCase {
         return found!
     }
 
+    func testCircleUsesItsHeightInAHorizontalScrollView() throws {
+        let root = try layout("""
+        ScrollView(.horizontal) {
+            Circle().frame(height: 24).id("dot")
+            Circle().frame(width: 16, height: 28).id("next")
+        }.frame(width: 30, height: 28)
+        """, CGSize(width: 30, height: 28))
+        XCTAssertEqual(find(root, "dot").frame.size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(find(root, "next").frame, CGRect(x: 24, y: 0, width: 16, height: 28))
+        XCTAssertEqual(root.contentSize.width, 40)
+    }
+
     func testNaturalScrollHeightIncludesBothContentInsets() throws {
         let root = try layout("""
         VStack(spacing: 0) {
@@ -205,6 +217,79 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "row").layoutChildren.map { $0.frame.minY }.min(), 0)
     }
 
+    func testBaselineIgnoresAChildWithItsOwnAlignment() throws {
+        let root = try layout("""
+        HStack(alignment: .firstBaseline) {
+            HStack(alignment: .firstBaseline) {
+                Rect().frame(width: 40, height: 40).alignSelf(.top)
+                Text("Ann").font(size: 14).id("name")
+            }.id("row")
+            Text("12:00").font(size: 10).id("time")
+        }
+        """, CGSize(width: 320, height: 100), measurer: BaselineMeasurer())
+        XCTAssertEqual(find(root, "row").frame.minY, 0)
+        XCTAssertEqual(find(root, "name").frame.minY, 0)
+        XCTAssertEqual(find(root, "time").frame.minY, 4)
+    }
+
+    func testNestedBaselineUsesTheWidthAllocatedToAGrowingRow() throws {
+        let document = try LoomCompiler.compile("""
+        state width = 200
+        HStack(spacing: 0, alignment: .firstBaseline) {
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                HStack(spacing: 0, alignment: .firstBaseline) {
+                    Text("A").font(size: 12).id("inner")
+                    Rect().frame(width: "50%").aspect(1).id("marker")
+                }.frame(width: 40).grow(1).id("growing")
+            }.frame(width: width).id("middle")
+            Text("B").font(size: 12).id("outer")
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        let engine = LayoutEngine(measurer: BaselineMeasurer())
+        for width in [200, 80, 120, 40, 250, 200] {
+            runtime.set("width", .int(width))
+            _ = runtime.flush()
+            let root = try XCTUnwrap(runtime.root)
+            engine.layout(root, in: CGSize(width: 320, height: 160))
+            let row = find(root, "growing")
+            let top = find(root, "middle").frame.minY + row.frame.minY
+            XCTAssertEqual(row.frame.width, CGFloat(width))
+            XCTAssertEqual(find(root, "marker").frame.height, CGFloat(width) / 2)
+            XCTAssertEqual(top + find(root, "inner").frame.minY, find(root, "outer").frame.minY)
+            RelayoutFuzzTests.settle(root)
+        }
+    }
+
+    func testDoublingNestedFlexibleRowsKeepsBaselineWorkBounded() throws {
+        func measurements(depth: Int) throws -> Int {
+            var row = "Text(\"A\").font(size: 12)"
+            for _ in 0..<depth {
+                row = """
+                HStack(spacing: 0, alignment: .firstBaseline) {
+                    \(row)
+                    Rect().frame(width: "50%").aspect(1)
+                }.frame(width: 40).grow(1)
+                """
+            }
+            let source = """
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                \(row)
+                Text("B").font(size: 12)
+            }
+            """
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            _ = runtime.flush()
+            let engine = LayoutEngine(measurer: BaselineMeasurer())
+            for width in [320, 180, 320] {
+                engine.layout(runtime.root, in: CGSize(width: width, height: 160))
+            }
+            return engine.measureCount
+        }
+        let shallow = try measurements(depth: 6)
+        XCTAssertLessThanOrEqual(try measurements(depth: 12), 4 * shallow)
+    }
+
     func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
         for unitSize in [12, 26] {
             let measurer = BaselineMeasurer()
@@ -255,6 +340,18 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10)
     }
 
+    func testBaselineThroughAVStackFollowsItsJustification() throws {
+        for justify in ["center", "end", "start"] {
+            let root = try layout("""
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                VStack(spacing: 0) { Text("A").font(size: 20).id("a") }.justify(.\(justify)).frame(height: 60).id("column")
+                Text("b").font(size: 10).id("b")
+            }
+            """, CGSize(width: 300, height: 100), measurer: BaselineMeasurer())
+            XCTAssertEqual(find(root, "column").frame.minY + find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10, justify)
+        }
+    }
+
     func testLineHeightInheritsLikeFont() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"))
         _ = rt.flush()
@@ -265,6 +362,17 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(b?.effectiveFont.lineHeightPoints, 20)
         XCTAssertNil(b?.effectiveFont.lineHeightMultiple)
         XCTAssertEqual(MemoryLayout<FontSpec>.size, 53)
+    }
+
+    func testAspectHeightFollowsTheLimitedWidth() throws {
+        let root = try layout("""
+        VStack(spacing: 0) {
+            Rect().frame(width: "100%", maxWidth: 200).aspect(2).id("capped")
+            Rect().frame(width: 40, minWidth: 100).aspect(2).id("raised")
+        }
+        """, CGSize(width: 400, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "capped").frame.size, CGSize(width: 200, height: 100))
+        XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 100, height: 50))
     }
 
     func testBoxPropertiesCompile() throws {

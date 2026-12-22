@@ -36,7 +36,14 @@ public final class LoomImageCache<Key: Hashable> {
     }
 
     public func set(_ key: Key, _ image: CGImage?, owner: AnyObject? = nil) {
-        let size = image.map { $0.bytesPerRow * $0.height } ?? 0
+        set(key, image, bytes: image.map { $0.bytesPerRow * $0.height } ?? 0, owner: owner)
+    }
+
+    func reserve(_ key: Key, bytes: Int, owner: AnyObject?) {
+        set(key, nil, bytes: bytes, owner: owner)
+    }
+
+    private func set(_ key: Key, _ image: CGImage?, bytes size: Int, owner: AnyObject?) {
         if let old = entries.updateValue(Entry(image: image, bytes: size, owned: owner != nil, owner: owner), forKey: key) {
             bytes -= old.bytes
         } else {

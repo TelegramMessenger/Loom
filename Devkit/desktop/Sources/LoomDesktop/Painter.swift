@@ -6,12 +6,21 @@ final class Painter {
     let type: Typesetter
     let images: Images
     var palette: Palette { type.palette }
-    var time = 0.0
+    var time = 0.0 {
+        didSet {
+            active = loom_host_active()
+            if active { dustTime = time }
+        }
+    }
+    private var active = false
+    private var dustTime = 0.0
+    private var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
     var field: Field?
     var selection: TextSelection?
     let texts = FieldTexts()
+    var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
@@ -23,13 +32,14 @@ final class Painter {
         self.images = images
     }
 
-    private func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
+    func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         let bounds = CGRect(origin: .zero, size: size)
+        window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
-        draw(root, canvas, canvas.t.bounds(bounds))
+        draw(root, canvas, window)
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -51,7 +61,7 @@ final class Painter {
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }
 
-    private func below(_ target: Element?, _ e: Element) -> Bool {
+    func below(_ target: Element?, _ e: Element) -> Bool {
         var p: Element? = e
         while let x = p {
             if x === target { return target != nil }
@@ -88,7 +98,7 @@ final class Painter {
         }
         if clips {
             c.clipping(bounds, radii) { descend($0, visible.intersection(area)) }
-            if scrolls { scroller(e, c, bounds) }
+            if scrolls { scroller(e, c) }
         } else {
             descend(c, visible)
         }
@@ -259,7 +269,11 @@ final class Painter {
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
-        case .chart, .chartPreview, .chartLegend, .colorPicker, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
+        case .chart: chart(e, c, bounds)
+        case .chartPreview: chartPreview(e, c, bounds)
+        case .chartLegend: chartLegend(e, c, bounds)
+        case .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -267,7 +281,7 @@ final class Painter {
 
     private func text(_ e: Element, _ c: Canvas, _ inner: CGRect) {
         let s = e.style
-        let content = type.content(e)
+        let content = type.content(e, drawing: true)
         let block = type.block(e, content: content, width: inner.width)
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
@@ -275,11 +289,25 @@ final class Painter {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
         }
         c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
-        for mark in content.marks {
-            guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
+        dust(e, c, content, block, CGPoint(x: x, y: y), Double(inner.width))
+        block.forEachImageRect(content.marks, origin: { line in
+            CGPoint(x: block.lead(line, width: Double(inner.width), align: s.textAlign), y: 0)
+        }) { name, rect, shown in
+            var c = c
+            c.alpha *= shown
             let side = min(rect.width, rect.height * 1.25)
             image(e, name, c, CGRect(x: CGFloat(x) + rect.minX, y: CGFloat(y) + rect.midY - side / 2, width: rect.width, height: side), Radii())
         }
+    }
+
+    private func dust(_ e: Element, _ c: Canvas, _ content: Typesetter.Content, _ block: TextBlock, _ origin: CGPoint, _ width: Double) {
+        let hidden = content.marks.filter { $0.spoiler && $0.shown < 1 }
+        guard let shown = hidden.first?.shown else { return }
+        let rects = hidden.flatMap { mark in
+            block.rects(mark.start, mark.end) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: e.style.textAlign), y: Double(origin.y)) }
+        }
+        Dust(rects, on: c, in: window).paint(c, palette.ink(e.effectiveForeground, "text").faded(1 - shown), time: dustTime)
+        if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
     private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
@@ -578,13 +606,23 @@ final class Painter {
         }
     }
 
-    private func scroller(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        guard e.kind == .scroll, let scrolled, scrolled.element === e, e.maxScrollOffset > 0 else { return }
+    static func scrollIndicator(_ e: Element) -> CGRect? {
+        guard e.kind == .scroll, e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
+        let insets = e.styleScrollerInsets
+        let top = max(0, insets?.top ?? 0)
+        let track = e.frame.height - top - max(0, insets?.bottom ?? 0)
+        guard track > 4 else { return nil }
+        let height = min(track - 4, max(24, track * e.frame.height / e.contentSize.height))
+        let progress = min(1, max(0, e.scrollOffset.y / e.maxScrollOffset))
+        let y = top + 2 + (track - 4 - height) * progress
+        return CGRect(x: e.frame.width - 8, y: y, width: 6, height: height)
+    }
+
+    private func scroller(_ e: Element, _ c: Canvas) {
+        guard let scrolled, scrolled.element === e else { return }
         let age = time - scrolled.at
-        guard age < 1.2 else { return }
-        let size = max(24, bounds.height * bounds.height / max(1, e.contentSize.height))
-        let y = (bounds.height - size - 4) * e.scrollOffset.y / e.maxScrollOffset + 2
-        c.fill(CGRect(x: bounds.width - 8, y: y, width: 6, height: size), Radii(3), palette.ink(.token("text"), "text").faded(0.35 * min(1, (1.2 - age) / 0.3)))
+        guard age < 1.2, let rect = Self.scrollIndicator(e) else { return }
+        c.fill(rect, Radii(3), palette.ink(.token("text"), "text").faded(0.35 * min(1, (1.2 - age) / 0.3)))
         again(age < 0.9 ? 0.9 - age : 1.0 / 60)
     }
 }

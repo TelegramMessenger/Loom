@@ -43,6 +43,21 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes()[1].on, false)
     }
 
+    func testPlainLabelsAndFormattedLinks() throws {
+        let screen = try open("""
+        VStack {
+            Text("  [Hello](url) 👋  ")
+            Text("   ")
+            Text("[Rules](https://example.com/rules)").markdown()
+            Text(spans: [["text": "Help", "link": "https://example.com/help"]])
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["[Hello](url) 👋", "Rules", "Help"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
+        XCTAssertEqual(nodes.map(\.link), [nil, "https://example.com/rules", "https://example.com/help"])
+    }
+
     func testControlsReportAndTakeValues() throws {
         let screen = try open("""
         state volume = 40
@@ -77,6 +92,31 @@ final class AccessTests: XCTestCase {
         for _ in 0..<3 { screen.perform(node, .increment, value: .nan, text: "") }
         screen.perform(node, .decrement, value: .nan, text: "")
         XCTAssertEqual(events, ["changed 1", "changed 2", "changed 1"])
+    }
+
+    func testDisabledTextLinkRejectsAccessibilityPresses() throws {
+        let screen = try open("""
+        state off = false
+        VStack {
+            Text("[Rules](https://example.com/rules)").markdown().disabled(off)
+        }.onLink { emit("open", url) }
+        """)
+        let link = try XCTUnwrap(screen.accessNodes().first { $0.role == .link })
+        XCTAssertTrue(link.allowed.contains(.press))
+        screen.change(0) { $0.set("off", .bool(true)) }
+        screen.frame(size, scale: 1, time: 1)
+        let disabled = try XCTUnwrap(screen.accessNodes().first { $0.role == .link })
+        XCTAssertFalse(disabled.enabled)
+        XCTAssertFalse(disabled.allowed.contains(.press))
+        screen.perform(link, .press, value: .nan, text: "")
+        screen.perform(disabled, .press, value: .nan, text: "")
+        XCTAssertEqual(events, [])
+
+        screen.change(0) { $0.set("off", .bool(false)) }
+        screen.frame(size, scale: 1, time: 2)
+        screen.perform(disabled, .press, value: .nan, text: "")
+        try perform(screen, "Rules", .press)
+        XCTAssertEqual(events, ["open https://example.com/rules"])
     }
 
     func testDisabledAndRemovedViewsRefuseActions() throws {
@@ -149,6 +189,35 @@ final class AccessTests: XCTestCase {
         let node = try XCTUnwrap(screen.accessNodes().first)
         XCTAssertEqual(node.role, .secret)
         XCTAssertEqual(node.value, "")
+    }
+
+    func testBusyControlsReportOnlyAvailableActions() throws {
+        let screen = try open("""
+        state waiting = true
+        state tab = 0
+        VStack {
+            VStack {
+                Button("Send").onTap { emit("sent") }.accessibilityAction("Later") { emit("later") }
+                Segments(titles: ["Day", "Night"], binding: $tab)
+            }.busy(waiting)
+            Button("Stop").onTap { waiting = false }
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Send", "Day", "Night", "Stop"])
+        for node in nodes.prefix(3) {
+            XCTAssertFalse(node.enabled, node.label)
+            XCTAssertTrue(node.allowed.isEmpty, node.label)
+            XCTAssertTrue(node.names.isEmpty, node.label)
+        }
+        try perform(screen, "Send", .press)
+        XCTAssertTrue(events.isEmpty)
+        try perform(screen, "Stop", .press)
+        let ready = screen.accessNodes()
+        XCTAssertEqual(ready.first?.names, ["Later"])
+        XCTAssertTrue(ready.prefix(3).allSatisfy { $0.enabled && $0.allowed.contains(.press) })
+        try perform(screen, "Send", .press)
+        XCTAssertEqual(events, ["sent"])
     }
 
     func testABusyViewBlocksTheScreenEmbeddedInIt() throws {

@@ -12,11 +12,11 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
-    private func run(_ source: String, trust: LoomTrust = .app, handler: String = "go") throws -> LoomRuntime {
-        let document = try LoomCompiler.compile(source, trust: trust)
+    private func run(_ source: String, trust: LoomTrust = .app, handler: String = "go", libraries: LoomLibraries? = nil) throws -> LoomRuntime {
+        let document = try LoomCompiler.compile(source, libraries: libraries, trust: trust)
         let bytes = document.encoded()
         XCTAssertEqual(try Document(data: bytes).encoded(), bytes)
-        let runtime = LoomRuntime(document: try Document(data: bytes), trust: trust)
+        let runtime = LoomRuntime(document: try Document(data: bytes), libraries: libraries, trust: trust)
         XCTAssertTrue(runtime.handle(handler))
         return runtime
     }
@@ -91,6 +91,81 @@ final class AssignmentTargetTests: XCTestCase {
             XCTAssertEqual(section?["on"], .bool(false), "\(trust)")
             XCTAssertEqual(section?["exceptions"]?.asList?.count, 2, "\(trust)")
         }
+    }
+
+    func testFieldOfARecordKeyChangesThatEntry() throws {
+        let runtime = try run("""
+        state rows = ["a": ["on": false, "n": 1], "b": ["on": false, "n": 5]]
+        on go() {
+            rows["a"].on.toggle()
+            rows["b"].n += 2
+        }
+        Text("x")
+        """)
+        let rows = runtime.value(of: "rows")?.fields
+        XCTAssertEqual(rows?.keys.sorted(), ["a", "b"])
+        XCTAssertEqual(rows?["a"]?.fields?["on"], .bool(true))
+        XCTAssertEqual(rows?["a"]?.fields?["n"], .int(1))
+        XCTAssertEqual(rows?["b"]?.fields?["on"], .bool(false))
+        XCTAssertEqual(rows?["b"]?.fields?["n"], .int(7))
+    }
+
+    func testNullIndexDoesNotWriteToTheRootRecord() throws {
+        let runtime = try run("""
+        state rows = ["a": ["on": false]]
+        state key = null
+        state list = [["on": false]]
+        state rec = ["on": false]
+        on go() {
+            rows[key].on = true
+            rows[null].on = true
+            list[key].on = true
+            list[null].on = true
+            rec.on = true
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "rows"), .record(["a": .record(["on": .bool(false)])]))
+        XCTAssertEqual(runtime.value(of: "list"), .list([.record(["on": .bool(false)])]))
+        XCTAssertEqual(runtime.value(of: "rec"), .record(["on": .bool(true)]))
+    }
+
+    func testNullIndexReadsAndWritesTheEmptyRecordKey() throws {
+        let runtime = try run("""
+        state rows = ["": ["n": 1], "a": ["n": 7]]
+        state key = null
+        state read = 0
+        on go() {
+            read = rows[key].n
+            rows[key].n += 2
+            rows[null].n += 4
+            rows[""].n += 8
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "read"), .int(1))
+        XCTAssertEqual(runtime.value(of: "rows"), .record([
+            "": .record(["n": .int(15)]), "a": .record(["n": .int(7)]),
+        ]))
+    }
+
+    func testAwaitedValuesPreserveDirectAndNullIndexedFieldTargets() throws {
+        let runtime = try run("""
+        import time
+        state rows = ["": ["on": false], "ready": false]
+        on go() {
+            rows[null].on = await time.sleep(0)
+            rows.ready = await time.sleep(0)
+        }
+        Text("x")
+        """, libraries: .standard)
+        let deadline = Date().addingTimeInterval(1)
+        while runtime.pendingAwaitCount > 0 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        XCTAssertEqual(runtime.value(of: "rows"), .record([
+            "": .record(["on": .bool(true)]), "ready": .bool(true),
+        ]))
     }
 
     func testExistingTargetsKeepTheirOperations() throws {
@@ -181,6 +256,21 @@ final class AssignmentTargetTests: XCTestCase {
                     XCTAssertTrue("\(error)".contains("is a local var here"), "\(error)")
                 }
             }
+        }
+    }
+
+    func testChangesToALetOrParameterThatShadowsASlotDoNotWriteTheSlot() {
+        for change in ["x = 1", "x += 1", "x.toggle()", "x.append(1)", "x.remove(at: 0)", "x[0] = 1", "x.f = 1"] {
+            for action in ["", "for i in [1] { emit(\"tick\") }\n "] {
+                let error = compileError("state x = []\nButton(\"Go\") { \(action)let x = x\n \(change) }")
+                XCTAssertEqual(error?.message.contains("x is a let"), true, "\(action)\(change): \(error?.message ?? "compiled")")
+            }
+        }
+        let viewLet = compileError("state x = 0\nVStack {\n let x = 1\n Button(\"Go\") { x = 2 }\n}")
+        XCTAssertEqual(viewLet?.message.contains("x is a let"), true, viewLet?.message ?? "compiled")
+        for change in ["x = 1", "x.append(1)"] {
+            let error = compileError("state x = []\ncomponent Row(x) { Button(\"Go\") { \(change) } }\nRow(x: 1)")
+            XCTAssertEqual(error?.message.contains("pass $slot"), true, "\(change): \(error?.message ?? "compiled")")
         }
     }
 

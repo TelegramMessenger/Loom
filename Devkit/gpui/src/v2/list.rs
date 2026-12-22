@@ -1,6 +1,6 @@
 use super::frame::{Glyph, Record, Texture, floats, scalar, word};
 use anyhow::{Context, Result, ensure};
-use gpui::{DevicePixels, Size};
+use gpui::{CornerCurve, DevicePixels, Size};
 use std::rc::Rc;
 use tiny_skia::Transform;
 
@@ -14,6 +14,7 @@ pub(super) struct Item {
     pub op: u32,
     at: usize,
     len: usize,
+    curve: Option<CornerCurve>,
     pub end: usize,
     pub split: usize,
     pub image: Option<Rc<Texture>>,
@@ -34,6 +35,8 @@ pub(super) struct Run {
 pub(super) struct List {
     pub sequence: u64,
     pub items: Vec<Item>,
+    pub casts: bool,
+    pub reads_below: bool,
     bytes: Vec<u8>,
 }
 
@@ -87,6 +90,10 @@ pub(super) fn dilate([x, y, w, h]: Area, by: f32) -> Area {
     [x - by, y - by, w + 2. * by, h + 2. * by]
 }
 
+fn stretch(m: Transform) -> f32 {
+    (m.sx.abs() + m.kx.abs()).max(m.ky.abs() + m.sy.abs())
+}
+
 fn path_area(p: &[u8], commands: &[u8]) -> Option<Area> {
     let mut edges: Option<[f32; 4]> = None;
     for command in commands.as_chunks::<28>().0 {
@@ -123,7 +130,7 @@ fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
             let shadow = dilate([x + dx, y + dy, w, h], spread.max(0.) + 3. * blur.max(0.));
             union(Some(area), Some(shadow))
         }
-        4 | 64 | 65 => Some(floats::<4>(p, 0)),
+        4 | 64 | 65 | 69 => Some(floats::<4>(p, 0)),
         5 | 21 => Some(floats::<4>(p, 16)),
         6 => path_area(p, path?),
         _ => None,
@@ -131,11 +138,11 @@ fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
 }
 
 pub(super) fn opens(op: u32) -> bool {
-    matches!(op, 7 | 9 | 11 | 66)
+    matches!(op, 7 | 9 | 11 | 66 | 70 | 72 | 74)
 }
 
 pub(super) fn is_group(op: u32) -> bool {
-    matches!(op, 7..=12 | 66..=68)
+    matches!(op, 7..=12 | 66..=68 | 70..=75)
 }
 
 impl List {
@@ -161,6 +168,7 @@ impl List {
         &mut self,
         op: u32,
         raw: &[u8],
+        curve: Option<CornerCurve>,
         image: Option<Rc<Texture>>,
         path: Option<Rc<[u8]>>,
         text: Option<Rc<[Glyph]>>,
@@ -170,6 +178,7 @@ impl List {
             op,
             at: self.bytes.len(),
             len: raw.len(),
+            curve,
             end: 0,
             split: 0,
             local: local_area(op, &raw[8..], path.as_ref()),
@@ -206,6 +215,7 @@ impl List {
             clip: Some([0., 0., viewport.width.0 as f32, viewport.height.0 as f32]),
         };
         let mut stack = Vec::<Open>::new();
+        (self.casts, self.reads_below) = (false, false);
         for n in 0..self.items.len() {
             let op = self.items[n].op;
             let m = space.matrix;
@@ -226,6 +236,13 @@ impl List {
                         let [a, b, c, d, x, y] = floats(p, 0);
                         space.matrix = m.pre_concat(Transform::from_row(a, b, c, d, x, y));
                     }
+                    70 => {
+                        let [dx, dy, blur] = floats::<3>(p, 0);
+                        let reach = (3. * blur + dx.abs().max(dy.abs())) * stretch(m);
+                        space.clip = space.clip.map(|clip| dilate(clip, reach.ceil() + 4.));
+                        self.casts = true;
+                    }
+                    72 => self.reads_below = true,
                     _ => {}
                 }
                 self.items[n].split = 0;
@@ -250,7 +267,22 @@ impl List {
                     },
                     "unbalanced group"
                 );
-                let bounds = open.bounds;
+                let mut bounds = open.bounds;
+                if op == 71
+                    && let Some(content) = bounds
+                {
+                    let [dx, dy, blur] = floats::<3>(self.payload(open.start), 0);
+                    let o = open.outer.matrix;
+                    let by = [o.sx * dx + o.kx * dy, o.ky * dx + o.sy * dy];
+                    let [x, y, w, h] = content;
+                    let shadow = dilate(
+                        [x + by[0], y + by[1], w, h],
+                        (3. * blur * stretch(o)).ceil() + 4.,
+                    );
+                    bounds = union(bounds, Some(shadow))
+                        .zip(open.outer.clip)
+                        .and_then(|(a, b)| intersection(a, b));
+                }
                 let split = self.items[open.start].split;
                 if op == 68 {
                     self.items[split].world = bounds;
@@ -265,6 +297,7 @@ impl List {
                 space = open.outer;
                 continue;
             }
+            self.reads_below |= op == 69;
             let item = &mut self.items[n];
             item.end = n;
             item.world = item
@@ -285,7 +318,8 @@ impl List {
             .iter()
             .map(|item| Record {
                 op: item.op,
-                p: &self.bytes[item.at + 8..item.at + item.len],
+                p: &self.bytes[item.at + 8..item.at + item.len - 4 * item.curve.is_some() as usize],
+                curve: item.curve.unwrap_or_default(),
                 end: item.end,
                 split: item.split,
                 image: item.image.as_ref(),

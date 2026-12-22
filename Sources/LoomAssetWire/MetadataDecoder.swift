@@ -129,11 +129,12 @@ public enum LoomAssetMetadataDecoder {
         var count: Int? { values.count }
         var isAtEnd: Bool { currentIndex == values.count }
 
-        private mutating func next() throws -> Input {
+        private mutating func next<T>(_ decode: (Input) throws -> T) throws -> T {
             guard !isAtEnd else { throw input.failure }
             let index = currentIndex
+            let result = try decode(input.child(values[index], key: EntryKey(intValue: index)))
             currentIndex += 1
-            return input.child(values[index], key: EntryKey(intValue: index))
+            return result
         }
 
         mutating func decodeNil() throws -> Bool {
@@ -143,12 +144,12 @@ public enum LoomAssetMetadataDecoder {
             return true
         }
 
-        mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { try next().decode(type) }
+        mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { try next { try $0.decode(type) } }
         mutating func nestedContainer<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-            try next().container(keyedBy: type)
+            try next { try $0.container(keyedBy: type) }
         }
-        mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { try next().unkeyedContainer() }
-        mutating func superDecoder() throws -> Decoder { try next() }
+        mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { try next { try $0.unkeyedContainer() } }
+        mutating func superDecoder() throws -> Decoder { try next { $0 } }
     }
 
     private struct EntryKey: CodingKey {

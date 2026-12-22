@@ -363,6 +363,9 @@ final class FormatBuiltinTests: XCTestCase {
             ("en_US@measure=metric", "20°C"), ("en-GB-u-ms-ussystem", "68°F"),
             ("en-US-u-ms-uksystem", "68°F"), ("en-GB-u-ms-uksystem", "20°C"),
             ("en-GB-u-rg-uszzzz", "68°F"), ("en_LR", "20°C"), ("en_BS", "20°C"),
+            ("en-US-u-mu-celsius", "20°C"), ("en-GB-u-mu-fahrenhe", "68°F"),
+            ("en-GB-u-ms-metric-mu-fahrenhe", "68°F"), ("en-US-u-ms-ussystem-mu-celsius", "20°C"),
+            ("en-US-u-mu-unknown", "68°F"), ("en-US-x-mu-celsius", "68°F"),
             ("fa_IR", "\u{6F2}\u{6F0}°C"),
         ]
         for (identifier, expected) in cases {

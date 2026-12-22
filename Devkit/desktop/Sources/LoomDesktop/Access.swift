@@ -77,7 +77,9 @@ struct Access {
             for name in names { loom_access_action(Self.clean(name)) }
         }
 
-        private static func clean(_ text: String) -> String { text.replacingOccurrences(of: "\0", with: "") }
+        private static func clean(_ text: String) -> String {
+            text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: "") : text
+        }
     }
 
     let screen: Screen
@@ -86,7 +88,6 @@ struct Access {
     let texts: FieldTexts
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
-    let busy: (Element) -> Bool
 
     func nodes(_ root: Element) -> [Node] {
         var found: [Node] = []
@@ -98,7 +99,13 @@ struct Access {
     private func visit(_ e: Element, _ found: inout [Node]) {
         let s = e.style
         if s.hidden || s.accessibilityRole == "none" || s.accessibilityRole == "sensitive" { return }
-        if let inner = embedded(e) { return found.append(contentsOf: busy(e) ? inner.accessNodes().map(\.waiting) : inner.accessNodes()) }
+        let start = found.count
+        defer {
+            if s.busy {
+                for i in start..<found.count { found[i] = found[i].waiting }
+            }
+        }
+        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if let role = role(e) {
             var node = describe(e, role)
@@ -108,7 +115,7 @@ struct Access {
             node.allowed.formUnion(allowed(e))
             if s.onAccessibilityAction != nil, !s.disabled { node.names = Self.names(e) }
             if e.kind == .text { node.link = single(e) }
-            if node.link != nil { node.allowed.insert(.press) }
+            if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
             if e.kind == .text, node.link == nil { found.append(contentsOf: links(e)) }
             guard s.accessibilityRole.hasSuffix("WithChildren") else { return }
@@ -153,8 +160,12 @@ struct Access {
         }
     }
 
+    private func isPlainText(_ e: Element) -> Bool {
+        e.style.markdown.isEmpty && e.style.spans.isNull
+    }
+
     private func words(_ e: Element) -> String {
-        let text = e.textRuns.string
+        let text = isPlainText(e) ? e.style.rawText : e.textRuns.string
         return (text.isEmpty ? e.style.counter + (e.style.counterCount ?? "") : text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -247,7 +258,7 @@ struct Access {
     }
 
     private func single(_ e: Element) -> String? {
-        guard e.style.onTap == nil else { return nil }
+        guard e.style.onTap == nil, !isPlainText(e) else { return nil }
         let runs = e.textRuns.rich.runs.filter { $0.link != nil }
         guard runs.count == 1, let run = runs.first else { return nil }
         let text = e.textRuns.string as NSString
@@ -257,9 +268,11 @@ struct Access {
     }
 
     private func links(_ e: Element) -> [Node] {
+        guard !isPlainText(e) else { return [] }
         let pose = place(e)
         return type.links(e).enumerated().map { index, link in
-            Node(element: e, screen: screen, part: UInt32(index + 1), role: .link, frame: pose.bounds(link.frame), label: link.text, allowed: [.press, .reveal], link: link.target)
+            Node(element: e, screen: screen, part: UInt32(index + 1), role: .link, frame: pose.bounds(link.frame), label: link.text,
+                 enabled: !e.style.disabled, allowed: e.style.disabled ? [.reveal] : [.press, .reveal], link: link.target)
         }
     }
 

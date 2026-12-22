@@ -287,11 +287,39 @@ final class LanguageFeaturesTests: XCTestCase {
         VStack { Text(tab == .unread ? "yes" : "no"); Text(.all != tab ? "yes" : "no") }
         """)
         XCTAssertEqual(text(LoomRuntime(document: document)), ["yes", "yes"])
-        for comparison in ["tab == .missing", ".missing != tab"] {
+        for (comparison, line, column) in [
+            ("tab == .missing", 3, 13),
+            (".missing != tab", 3, 6),
+            ("tab ==\n  .missing", 4, 3),
+            (".missing !=\n  tab", 3, 6),
+        ] {
             XCTAssertThrowsError(try compile("\(declarations)\nText(\(comparison))")) { error in
-                XCTAssertTrue(String(describing: error).contains("unknown case missing on Tab"))
+                let diagnostic = error as? CompileError
+                XCTAssertEqual(diagnostic?.message, "unknown case missing on Tab", comparison)
+                XCTAssertEqual(diagnostic?.line, line, comparison)
+                XCTAssertEqual(diagnostic?.column, column, comparison)
             }
         }
+    }
+
+    func testFunctionsThatTakeAClosureKeepTheirLetBindings() throws {
+        let document = try compile("""
+        state name = "Hi"
+        state shown = "state"
+        func decorate(label: string, format: fn) {
+            let shown: string = label + "!"
+            return format(shown)
+        }
+        VStack {
+            Text(decorate(name, x => "[" + x + "]"))
+            Text(decorate("Bye", x => x + x))
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertEqual(text(runtime), ["[Hi!]", "Bye!Bye!"])
+        runtime.set("name", .string("Hello"))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["[Hello!]", "Bye!Bye!"])
     }
 
     func testStandardLibraryValuesAndRegexBounds() throws {
@@ -685,7 +713,7 @@ final class LanguageFeaturesTests: XCTestCase {
             XCTAssertEqual(runtime.value(of: "result"), .string(String(decoding: bytes, as: UTF8.self)))
         }
         let prefix = Data(repeating: 65, count: 3072).base64EncodedString()
-        for suffix in ["A", "A===", "AA=A", "AA!A"] {
+        for suffix in ["A", "A===", "AA=A", "AA!A", "AB==", "AAB="] {
             XCTAssertTrue(runtime.handle("decode", [.string(prefix + suffix)]))
             XCTAssertEqual(runtime.value(of: "result"), .null)
         }
@@ -889,6 +917,24 @@ final class LanguageFeaturesTests: XCTestCase {
         """#
         let document = try LoomCompiler.compile(source, modules: resolver)
         XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
+    }
+
+    func testAGenericParameterAcceptsAnImportedTypeUnderBothOfItsNames() throws {
+        let module = """
+        type Note { text: string }
+        func draft() -> Note = ["text": "Draft"]
+        """
+        let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
+        let document = try LoomCompiler.compile("""
+        import "./notes.loom"
+        state saved: Note = ["text": "Saved"]
+        func pick<T>(first: T, second: T) -> T = second
+        VStack {
+            Text(pick(saved, draft()).text)
+            Text(pick(draft(), saved).text)
+        }
+        """, modules: resolver)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft", "Saved"])
     }
 
     func testImportedFunctionKeepsGenericKeysAndValuesDistinctFromQualifiedTypes() throws {

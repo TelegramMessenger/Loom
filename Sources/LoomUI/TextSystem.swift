@@ -46,7 +46,14 @@ final class RegisteredHostTextIdentity: HostTextIdentity {
 }
 
 public struct TextKey: Hashable {
-    var text: String
+    struct ContentHash: Hashable {
+        var value: Int?
+
+        static func == (a: ContentHash, b: ContentHash) -> Bool { true }
+        func hash(into h: inout Hasher) {}
+    }
+
+    var text: String { didSet { contentHash.value = nil } }
     var font: FontSpec
     var lineLimit: Int
     var align: Align
@@ -55,7 +62,7 @@ public struct TextKey: Hashable {
     var markdown: String = ""
     var ink: ColorRef? = nil
     var boldInk: ColorRef? = nil
-    var spans: Value = .null
+    var spans: Value = .null { didSet { contentHash.value = nil } }
     var linkWeight: String = ""
     var truncation: UInt8 = 0
     var smooth: Bool = false
@@ -67,17 +74,23 @@ public struct TextKey: Hashable {
     var secret = false
     var linkInk: ColorRef? = nil
     var kern: CGFloat = 0
+    private(set) var contentHash = ContentHash()
 
     static let balance: UInt8 = 3
     static let clip: UInt8 = 4
     var truncates: Bool { truncation == 1 || truncation == 2 }
 
+    private var freshContentHash: Int { spans.isNull ? text.hashValue : spans.hashValue }
+
+    func hashingContentOnce() -> TextKey {
+        guard contentHash.value == nil else { return self }
+        var key = self
+        key.contentHash.value = freshContentHash
+        return key
+    }
+
     public func hash(into h: inout Hasher) {
-        if spans.isNull {
-            h.combine(text)
-        } else {
-            h.combine(spans)
-        }
+        h.combine(contentHash.value ?? freshContentHash)
         h.combine(font.size)
         h.combine(lineLimit)
         if firstLineIndent > 0 { h.combine(firstLineIndent) }
@@ -384,7 +397,7 @@ final class TextBox {
         var first: CGColor?
         var seen = false
         for line in lines {
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 let color = runInk(attributes)
                 if let color, color.alpha == 0 { continue }
@@ -478,7 +491,7 @@ final class TextBox {
         return self
     }
 
-    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, below top: CGFloat = -.infinity) {
+    func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, within visible: ClosedRange<CGFloat>? = nil) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
             return
@@ -511,9 +524,9 @@ final class TextBox {
             if restore { ctx.restoreGState() }
             return
         }
-        let spans = top > -.infinity ? inkSpans() : []
+        let spans = visible != nil ? inkSpans() : []
         for (i, (line, o)) in zip(lines, origins).enumerated() {
-            if i < spans.count, spans[i].bottom < top { continue }
+            if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
             ctx.textPosition = o
             if recolored {
                 drawRuns(line, at: o, color: color, in: ctx)
@@ -535,6 +548,10 @@ final class TextBox {
     private var drawsLineByLine: Bool {
         key.host == nil && piece == nil && inkColors == nil && spoilers.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty
             && !underlined && !backgrounds.contains { $0.badge }
+    }
+
+    var drawsInBands: Bool {
+        drawsLineByLine && !backgrounds.contains { $0.pill || $0.block }
     }
 
     private func inkSpans(reusing known: ArraySlice<(top: CGFloat, bottom: CGFloat)> = []) -> [(top: CGFloat, bottom: CGFloat)] {
@@ -642,7 +659,7 @@ final class TextBox {
     }
 
     static func drifts(_ line: CTLine) -> Bool {
-        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] where CTRunGetStatus(run).contains(.rightToLeft) {
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] where CTRunGetStatus(run).contains(.rightToLeft) {
             var advances = [CGSize](repeating: .zero, count: CTRunGetGlyphCount(run))
             guard !advances.isEmpty else { continue }
             CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
@@ -809,9 +826,9 @@ final class TextBox {
             for sourceRange in ranges {
                 let range = NSIntersectionRange(sourceRange, lineRange)
                 guard range.length > 0 else { continue }
-                let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
-                let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
-                out.append(CGRect(x: min(start, end) + origins[i].x, y: y, width: abs(end - start), height: h))
+                for span in visualSpans(range, in: line) {
+                    out.append(CGRect(x: span.lowerBound + origins[i].x, y: y, width: span.upperBound - span.lowerBound, height: h))
+                }
             }
         }
         return out
@@ -982,16 +999,18 @@ final class TextBox {
                 if bg.badge {
                     var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
                     CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-                    let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                    let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil) + (hi == NSMaxRange(bg.range) ? TextBox.badgeTrail : 0)
+                    let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+                    let x0 = o.x + spans[0].lowerBound
+                    let x1 = o.x + spans[spans.count - 1].upperBound + (hi == NSMaxRange(bg.range) ? TextBox.badgeTrail : 0)
                     let lineHeight = ascent + descent + leading + TextBox.badgeGrow
                     let glyphCenter = o.y - (bg.ascent - bg.descent) / 2
                     let rect = CGRect(x: x0, y: glyphCenter - lineHeight / 2, width: x1 - x0, height: lineHeight)
                     figures.append((.rounded(rect, radius: rect.height / 2), bg.color))
                     continue
                 }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil) - (lo == bg.range.location ? bg.pad : 0)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
+                let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+                let x0 = o.x + spans[0].lowerBound - (lo == bg.range.location ? bg.pad : 0)
+                let x1 = o.x + spans[spans.count - 1].upperBound
                 let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)
                 figures.append((.rounded(rect, radius: min(4, rect.height / 2)), bg.color))
             }
@@ -1025,8 +1044,8 @@ final class TextBox {
     }
 
     private func horizontalSpan(of line: CTLine, at origin: CGPoint, from lo: Int, to hi: Int) -> (CGFloat, CGFloat) {
-        let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
-        return (origin.x + max(0, min(start, end)), origin.x + min(LoomTypesetter.lineWidth(line), max(start, end)))
+        let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+        return (origin.x + max(0, spans[0].lowerBound), origin.x + min(LoomTypesetter.lineWidth(line), spans[spans.count - 1].upperBound))
     }
 
     private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
@@ -1084,10 +1103,10 @@ final class TextBox {
             for link in links where link.range.location >= 0 && link.range.length > 0 && link.range.length <= string.length - link.range.location {
                 let lo = max(link.range.location, r.location), hi = min(link.range.location + link.range.length, r.location + r.length)
                 guard lo < hi else { continue }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
-                let frame = CGRect(x: min(x0, x1), y: o.y - ascent, width: abs(x1 - x0), height: ascent + descent)
-                if frame.contains(p) { return (link.target, frame, link.range, nil) }
+                for span in visualSpans(NSRange(location: lo, length: hi - lo), in: line) {
+                    let frame = CGRect(x: o.x + span.lowerBound, y: o.y - ascent, width: span.upperBound - span.lowerBound, height: ascent + descent)
+                    if frame.contains(p) { return (link.target, frame, link.range, nil) }
+                }
             }
         }
         return nil
@@ -1462,6 +1481,10 @@ public final class TextSystem: TextMeasurer {
         }
     }
 
+    func learnWrappedWidth(_ node: Int32, _ key: TextKey, _ width: CGFloat) {
+        if cached(key, width: width)?.wrapped == true { learn(node, width) }
+    }
+
     private func learn(_ node: Int32, _ width: CGFloat) {
         var widths = learned[node] ?? []
         guard !widths.contains(width) else { return }
@@ -1635,7 +1658,7 @@ public final class TextSystem: TextMeasurer {
         }
         fallback.host = nil
         fallback.hostFallback = true
-        return fallback
+        return fallback.hashingContentOnce()
     }
 
     static let parallelMinimum = 16
@@ -1729,43 +1752,44 @@ public final class TextSystem: TextMeasurer {
         e.textStamp = e.styleStamp
     }
 
-    func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], attach owners: [Element]? = nil) {
-        var requests: [TextKey] = []
-        var constrained: [Int] = []
+    func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], exact: Set<Int> = [], attach owners: [Element]? = nil) {
+        var requests: [(key: TextKey, width: CGFloat)] = []
+        var constrained: [(key: TextKey, widths: [CGFloat])] = []
         var first: [TextKey: Int] = [:]
         first.reserveCapacity(jobs.count)
         var ideal = [TextBox?](repeating: nil, count: owners == nil ? 0 : jobs.count)
         var idealRequest = [Int](repeating: -1, count: ideal.count)
         var duplicates: [(job: Int, of: Int)] = []
         for (j, job) in jobs.enumerated() {
+            let key = job.key.hashingContentOnce()
             let probed = job.widths.isEmpty
-            if probed, let b = cached(job.key, width: .greatestFiniteMagnitude) {
+            if probed, let b = cached(key, width: .greatestFiniteMagnitude) {
                 if owners != nil { ideal[j] = b }
                 continue
             }
-            if let f = first[job.key] {
+            if let f = first[key] {
                 if owners != nil { duplicates.append((j, f)) }
                 continue
             }
-            first[job.key] = j
-            if !probed, let b = cached(job.key, width: .greatestFiniteMagnitude) {
+            first[key] = j
+            let firstWidth = exact.contains(j) ? job.widths[0] : .greatestFiniteMagnitude
+            if !probed, let b = cached(key, width: firstWidth) {
                 if owners != nil { ideal[j] = b }
             } else {
                 if owners != nil { idealRequest[j] = requests.count }
-                requests.append(job.key)
+                requests.append((key, firstWidth))
             }
-            if !probed { constrained.append(j) }
+            if !probed { constrained.append((key, job.widths)) }
         }
         if !requests.isEmpty {
-            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i], width: .greatestFiniteMagnitude, generation: nil) }
+            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i].key, width: requests[i].width, generation: nil) }
             for case let b? in boxes { insert(b, generation: nil) }
             if owners != nil {
                 for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
             }
         }
         var widths: [(TextKey, CGFloat)] = []
-        for j in constrained {
-            let job = jobs[j]
+        for job in constrained {
             for w in job.widths where cached(job.key, width: w) == nil { widths.append((job.key, w)) }
         }
         if !widths.isEmpty {
@@ -1797,7 +1821,7 @@ public final class TextSystem: TextMeasurer {
     private func estimate(_ e: Element, key k: TextKey, width: CGFloat) -> CGSize? {
         if let b = e.textLayout as? TextBox, b.key == k, b.serves(width) { return nil }
         guard cached(k, width: width) == nil, let ideal = cached(k, width: .greatestFiniteMagnitude), ideal.lineHeight > 0 else { return nil }
-        deferred.append((e, k, width))
+        deferred.append((e, k.hashingContentOnce(), width))
         var lines = max(1, Int((ideal.size.width / max(1, width)).rounded(.up)))
         if k.lineLimit > 0 { lines = min(lines, k.lineLimit) } else if k.truncates { lines = 1 }
         let spacing = k.font.lineHeightBits != 0 ? 0 : floor(ideal.lineHeight * 0.12)
@@ -1822,6 +1846,7 @@ public final class TextSystem: TextMeasurer {
             return b
         }
         e.textStamp = e.styleStamp
+        let k = k.hashingContentOnce()
         if let b = cached(k, width: width) {
             hits += 1
             e.textLayout = b
@@ -1981,7 +2006,8 @@ public final class TextSystem: TextMeasurer {
     }
 
     func warm(_ jobs: [(key: TextKey, widths: [CGFloat])], generation g: Int) {
-        for job in jobs {
+        for (key, widths) in jobs {
+            let job = (key: key.hashingContentOnce(), widths: widths)
             var ideal = cached(job.key, width: .greatestFiniteMagnitude, generation: g)
             if ideal == nil {
                 guard let b = layout(job.key, width: .greatestFiniteMagnitude, generation: g) else { return }
@@ -2093,7 +2119,7 @@ public final class TextSystem: TextMeasurer {
         }
         var attrs = base.1
         attrs.apply(k, font: base.0)
-        if usesNativeFont, k.lineLimit == 1, k.align == .start, !k.text.isEmpty,
+        if usesNativeFont, k.lineLimit == 1, k.align == .start, k.truncation != TextKey.clip, !k.text.isEmpty,
            k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {
             let original: CTLine
             let source = natural ?? (width < .greatestFiniteMagnitude && !k.secret ? localNaturalBox(k, palette: theme.identity) : nil)

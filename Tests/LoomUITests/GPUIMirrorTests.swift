@@ -232,6 +232,108 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.quads.first?.rect, rect(0, 60, 40, 40))
     }
 
+    func testContinuousCornersReachQuadsClipsAndImages() throws {
+        let layer = box(0, 0, 40, 40, red)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = true
+        layer.masksToBounds = true
+        layer.contents = try image(4, 4)
+        record()
+        let radii = GPUIRadii(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10, continuous: true)
+        XCTAssertEqual(sink.quads.map(\.radii), [radii])
+        XCTAssertEqual(sink.images.map(\.radii), [radii])
+        box(0, 0, 20, 20, blue, in: layer)
+        record()
+        XCTAssertTrue(sink.items.contains(.pushClip(rect(0, 0, 40, 40), radii)))
+        layer.cornerRadius = 0
+        record()
+        XCTAssertEqual(sink.quads.first?.radii, .zero)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = false
+        record()
+        XCTAssertEqual(sink.quads.first?.radii, .init(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10))
+    }
+
+    func testLoomLayersKeepTheirCornerCurve() {
+        let layer = LoomLayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        layer.backgroundColor = color(red)
+        layer.cornerRadius = 10
+        root.addSublayer(layer)
+        for setCurve in [{ layer.loomContinuousCorners = $0 }, layer.setCornerCurve(continuous:)] as [(Bool) -> Void] {
+            for continuous in [true, false] {
+                setCurve(continuous)
+                record()
+                XCTAssertEqual(sink.quads.first?.radii.continuous, continuous)
+            }
+        }
+    }
+
+    func testAnAnimatedRadiusKeepsTheCornerCurve() throws {
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        root.speed = 0
+        root.timeOffset = 100
+        let layer = box(0, 0, 40, 40, red)
+        layer.loomContinuousCorners = true
+        let animation = basic("cornerRadius", 0, 12)
+        animation.beginTime = 99
+        animation.duration = 4
+        layer.add(animation, forKey: "radius")
+        for (time, radius) in [(100, 3), (101, 6)] as [(Double, Float)] {
+            root.timeOffset = time
+            CATransaction.flush()
+            record()
+            let radii = try XCTUnwrap(sink.quads.first).radii
+            XCTAssertEqual(radii.topLeft, radius, accuracy: 0.01)
+            XCTAssertTrue(radii.continuous)
+        }
+    }
+
+    func testARoundedMaskKeepsItsCornerCurve() {
+        let layer = box(0, 0, 40, 40, red)
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = color(blue)
+        mask.cornerRadius = 10
+        layer.mask = mask
+        for continuous in [true, false] {
+            mask.loomContinuousCorners = continuous
+            record()
+            let radii = GPUIRadii(topLeft: 10, topRight: 10, bottomRight: 10, bottomLeft: 10, continuous: continuous)
+            XCTAssertTrue(sink.items.contains(.pushClip(rect(0, 0, 40, 40), radii)))
+        }
+    }
+
+    func testSquaresAlmostWithoutStraightSidesLoseThem() throws {
+        let layer = box(0, 0, 48, 48, red)
+        layer.cornerRadius = 16
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+        layer.loomContinuousCorners = true
+        record()
+        XCTAssertEqual(try XCTUnwrap(sink.quads.first).radii.topLeft, 15.7, accuracy: 0.001)
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+        layer.maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        layer.frame.size.width = 49
+        record()
+        XCTAssertEqual(sink.quads.first?.radii.topLeft, 16)
+    }
+
+    func testCircularShadowPathStaysCircular() {
+        let layer = box(10, 10, 40, 40, red)
+        layer.cornerRadius = 10
+        layer.loomContinuousCorners = true
+        layer.shadowOpacity = 1
+        record()
+        XCTAssertEqual(sink.quads.map(\.radii.continuous), [true])
+        layer.shadowPath = CGPath(roundedRect: layer.bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        record()
+        XCTAssertEqual(sink.quads.map(\.radii.continuous), [false, true])
+    }
+
     func testBorderIsDrawnAboveSublayers() {
         let layer = box(0, 0, 40, 40, red)
         layer.borderWidth = 2
@@ -244,6 +346,27 @@ final class GPUIMirrorTests: XCTestCase {
             .init(rect: rect(0, 0, 40, 40), fill: red), .init(rect: rect(0, 0, 40, 40), fill: green),
             .init(rect: rect(0, 0, 40, 40), borderWidth: 2, border: blue),
         ])
+    }
+
+    func testDelayedReplicasKeepTheirShadow() {
+        mirror.hook = GPUIMirror().hook
+        let group = CAReplicatorLayer()
+        group.frame = rect(0, 0, 100, 40)
+        group.instanceCount = 2
+        group.instanceTransform = CATransform3DMakeTranslation(40, 0, 0)
+        group.instanceDelay = 0.1
+        root.addSublayer(group)
+        let dot = box(10, 10, 20, 20, red, in: group)
+        dot.shadowColor = color(blue)
+        dot.shadowOpacity = 1
+        dot.shadowRadius = 0
+        dot.shadowOffset = CGSize(width: 0, height: 4)
+        let pulse = basic("opacity", 1, 1)
+        pulse.duration = 1000
+        dot.add(pulse, forKey: "pulse")
+        record()
+        XCTAssertEqual(sink.quads.map(\.rect), [rect(10, 10, 20, 20), rect(50, 10, 20, 20)])
+        XCTAssertEqual(sink.quads.map(\.shadow), Array(repeating: GPUIShadow(x: 0, y: 4, blur: 0, color: blue), count: 2))
     }
 
     func testShadow() {
@@ -339,18 +462,6 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(Set(sink.images.map(\.opacity)), [0.5])
     }
 
-    func testBackdropLevelDoesNotRetainSourceImage() throws {
-        let resources = GPUIMirrorResources()
-        weak var source: CGImage?
-        try autoreleasepool {
-            let backdrop = try image(64, 64)
-            source = backdrop
-            XCTAssertEqual(resources.level(backdrop), 1.0 / 3.0, accuracy: 0.01)
-            XCTAssertEqual(resources.level(backdrop), 1.0 / 3.0, accuracy: 0.01)
-        }
-        withExtendedLifetime(resources) { XCTAssertNil(source) }
-    }
-
     func testImagesUploadOnceAndReleaseAfterTwoFrames() throws {
         let layer = box(0, 0, 40, 40)
         layer.contents = try image(4, 4)
@@ -397,6 +508,20 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
     }
 
+    func testResetReleasesAnUnusedPreparedImage() throws {
+        let resources = GPUIMirrorResources()
+        weak var held: CGImage?
+        try autoreleasepool {
+            let source = try image(4, 4)
+            held = source
+            resources.prepare(source)
+        }
+        XCTAssertEqual(resources.imageCount, 1)
+        XCTAssertNotNil(held)
+        resources.reset()
+        XCTAssertNil(held)
+    }
+
     func testSpareTexturesStayWithinTheirBudgetAndDropTheOldestFirst() throws {
         let side = 512, count = 12
         let pictures = try (0 ..< count).map { _ in try image(side, side) }
@@ -404,7 +529,7 @@ final class GPUIMirrorTests: XCTestCase {
         var uploaded: [GPUIResource] = [], released: [GPUIResource] = []
         for picture in pictures {
             layer.contents = picture
-            for _ in 0 ..< 5 {
+            for _ in 0 ... GPUIMirrorResources.quickFrames {
                 record()
                 uploaded += sink.uploads.map(\.resource)
                 released += sink.released
@@ -421,15 +546,89 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(released, Array(uploaded.prefix(count - kept)))
     }
 
-    func testAnimationFramesAreNotKept() throws {
+    private func play(_ pictures: [CGImage], in layer: CALayer, frames: Int = 1) -> (uploads: Int, released: Int) {
+        var uploads = 0, released = 0
+        for picture in pictures {
+            layer.contents = picture
+            for _ in 0 ..< frames {
+                record()
+                uploads += sink.uploads.count
+                released += sink.released.count
+            }
+        }
+        return (uploads, released)
+    }
+
+    func testFramesOfALoopAreUploadedOnce() throws {
         let pictures = try (0 ..< 6).map { _ in try image(4, 4) }
         let layer = box(0, 0, 40, 40)
-        for picture in pictures + pictures {
+        XCTAssertEqual(play(pictures, in: layer, frames: 2).uploads, 6)
+        XCTAssertLessThanOrEqual(play(pictures, in: layer, frames: 2).uploads, 1)
+        for _ in 0 ..< 3 {
+            let loop = play(pictures, in: layer, frames: 2)
+            XCTAssertEqual(loop.uploads, 0)
+            XCTAssertEqual(loop.released, 0)
+        }
+        XCTAssertEqual(mirror.resources.imageCount, 6)
+    }
+
+    func testALoopThatMakesNewImagesForItsFramesUploadsEachFrameOnce() throws {
+        let enabled = LoomGPUIHost.enabled
+        LoomGPUIHost.enabled = true
+        defer { LoomGPUIHost.enabled = enabled }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        func frames(_ shade: UInt8) throws -> [CGImage] {
+            try (0 ..< 6).map { index in
+                var pixels = [UInt8](repeating: shade, count: 4 * 64)
+                pixels[64 * (index / 4) + 4 * (index % 4) + 3] = 255
+                return try XCTUnwrap(LoomBitmap.image(pixels, width: 4, height: 4, bytesPerRow: 64, space: space))
+            }
+        }
+        let layer = box(0, 0, 40, 40)
+        XCTAssertEqual(play(try frames(9), in: layer, frames: 2).uploads, 6)
+        XCTAssertLessThanOrEqual(play(try frames(9), in: layer, frames: 2).uploads, 1)
+        XCTAssertEqual(play(try frames(9), in: layer, frames: 2).uploads, 0)
+        XCTAssertEqual(play(try frames(10), in: layer, frames: 2).uploads, 6)
+    }
+
+    func testPicturesThatOnlyPassByAreNotKeptAsLoops() throws {
+        let pictures = try (0 ..< 6).map { _ in try image(4, 4) }
+        for picture in pictures {
+            let layer = box(0, 0, 40, 40)
             layer.contents = picture
             record()
+            layer.removeFromSuperlayer()
         }
-        record()
-        XCTAssertEqual(mirror.resources.imageCount, 1)
+        for _ in 0 ..< 3 { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
+    }
+
+    func testLoopsStayWithinTheirBudgetAndKeepWhatTheyHave() throws {
+        let side = 512, fits = GPUIMirrorResources.loopBytes / (side * side * 4)
+        let pictures = try (0 ..< fits + 10).map { _ in try image(side, side) }
+        let layer = box(0, 0, 40, 40)
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        for _ in 0 ..< 2 {
+            XCTAssertLessThanOrEqual(play(pictures, in: layer).uploads, 10)
+            XCTAssertLessThanOrEqual(mirror.resources.imageCount, fits + 3)
+        }
+    }
+
+    func testLoopsThatStopOrLoseTheirImagesAreReleased() throws {
+        let layer = box(0, 0, 40, 40)
+        var pictures = try (0 ..< 6).map { _ in try image(4, 4) }
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        layer.contents = nil
+        for _ in 0 ..< GPUIMirrorResources.loopFrames / 2 { record() }
+        XCTAssertGreaterThanOrEqual(mirror.resources.imageCount, 5)
+        for _ in 0 ..< GPUIMirrorResources.loopFrames { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        layer.contents = nil
+        pictures.removeAll()
+        CATransaction.flush()
+        for _ in 0 ..< GPUIMirrorResources.loopSweep + 2 { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
     }
 
     func testASpareTextureIsReleasedWithItsImage() throws {
@@ -828,10 +1027,17 @@ final class GPUIMirrorTests: XCTestCase {
         CATransaction.flush()
 
         XCTAssertTrue(record().animates)
-        XCTAssertEqual(layers.map(\.copies), [0, 0, 0, 0, 0])
+        let copies = layers.map(\.copies)
+        XCTAssertTrue(record().animates)
+        XCTAssertEqual(layers.map(\.copies), copies)
         XCTAssertEqual(clipping.copies, 0)
-        XCTAssertEqual(inside.copies, 1)
+        XCTAssertEqual(mirror.statistics.skipped, 6)
         XCTAssertEqual(sink.quads.map(\.rect), [CGRect(x: 10, y: 10, width: 20, height: 20)])
+        CATransaction.setDisableActions(true)
+        root.sublayerTransform = CATransform3DMakeTranslation(0, -290, 0)
+        CATransaction.flush()
+        record()
+        XCTAssertEqual(sink.quads.count, 3)
     }
 
     func testAnimatedLayersThatMayComeIntoViewAreDrawn() throws {
@@ -861,7 +1067,6 @@ final class GPUIMirrorTests: XCTestCase {
         CATransaction.flush()
 
         record()
-        XCTAssertEqual(layers.map(\.copies), Array(repeating: 1, count: layers.count))
         XCTAssertEqual(sink.images.count, 1)
         XCTAssertTrue(sink.quads.contains { $0.fill == blue })
         XCTAssertTrue(sink.quads.contains { $0.rect == CGRect(x: 40, y: 40, width: 20, height: 20) })
@@ -879,16 +1084,13 @@ final class GPUIMirrorTests: XCTestCase {
 
         layer.removeAllAnimations()
         XCTAssertFalse(record().animates)
-        XCTAssertEqual(layer.motionReach, .still)
 
         layer.animating = true
         layer.curve = LoomCurve(kind: .timing("easeOut"), duration: 1000, delay: 0)
         layer.position = CGPoint(x: 10, y: 400)
         XCTAssertFalse(layer.animationKeys()?.isEmpty ?? true)
-        let copies = layer.copies
         XCTAssertTrue(record().animates)
-        XCTAssertEqual(layer.motionReach, .anywhere)
-        XCTAssertEqual(layer.copies, copies + 1)
+        XCTAssertEqual(mirror.statistics.skipped, 0)
     }
 
     func testOffscreenGroupsAreSkippedUntilTheyChange() {
@@ -903,15 +1105,19 @@ final class GPUIMirrorTests: XCTestCase {
         label.backgroundColor = color(red)
         cell.addSublayer(label)
 
-        record()
-        XCTAssertEqual(sink.items, [])
+        for _ in 0 ..< 2 {
+            record()
+            XCTAssertEqual(sink.items, [])
+        }
         XCTAssertEqual(mirror.statistics.visited, 1)
         label.position.y -= 290
         record()
         XCTAssertEqual(sink.quads.map(\.rect), [rect(15, 20, 20, 20)])
         label.position.y += 290
-        record()
-        XCTAssertEqual(sink.items, [])
+        for _ in 0 ..< 2 {
+            record()
+            XCTAssertEqual(sink.items, [])
+        }
         XCTAssertEqual(mirror.statistics.visited, 1)
 
         let added = LoomLayer()
@@ -1024,25 +1230,6 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
-    func testTheWidestOverflowHoldsEveryPlacement() throws {
-        let gravities: [CALayerContentsGravity] = [.resize, .resizeAspect, .resizeAspectFill, .center, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight]
-        for (width, height) in [(160, 20), (20, 160), (8, 8), (300, 300)] {
-            for scale in [0.5, 1, 3] as [CGFloat] {
-                for bounds in [CGRect(x: 0, y: 0, width: 40, height: 40), CGRect(x: -7, y: 12, width: 90, height: 11)] {
-                    let layer = CALayer()
-                    layer.contents = try image(width, height)
-                    layer.contentsScale = scale
-                    layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 0.5)
-                    let widest = try XCTUnwrap(GPUIMirror.widestOverflow(of: layer, bounds: bounds)).insetBy(dx: -1e-6, dy: -1e-6)
-                    for gravity in gravities {
-                        layer.contentsGravity = gravity
-                        XCTAssertTrue(widest.contains(GPUIMirror.overflow(of: layer, shown: layer, bounds: bounds) ?? bounds), gravity.rawValue)
-                    }
-                }
-            }
-        }
-    }
-
     func testGravityHasTheNamesOfCoreAnimation() {
         let names: [(CALayerContentsGravity, LoomGravity)] = [
             (.resize, .resize), (.resizeAspect, .aspect), (.resizeAspectFill, .fill), (.center, .center), (.left, .left), (.right, .right),
@@ -1063,17 +1250,24 @@ final class GPUIMirrorTests: XCTestCase {
             layer.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
             root.addSublayer(layer)
         }
+        func depths() -> [UInt32] {
+            record()
+            return sink.items.compactMap { item in
+                guard case let .quad(quad) = item else { return nil }
+                return quad.fill
+            }
+        }
         front.backgroundColor = color(red)
         back.backgroundColor = color(green)
-        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        XCTAssertEqual(depths(), [red, green])
         front.zPosition = 1
-        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        XCTAssertEqual(depths(), [green, red])
         front.setValue(-1, forKey: "zPosition")
         back.zPosition = -2
-        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        XCTAssertEqual(depths(), [green, red])
         front.zPosition = 0
         back.zPosition = 0
-        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        XCTAssertEqual(depths(), [red, green])
         inner.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
         inner.backgroundColor = color(blue)
         front.addSublayer(inner)
@@ -1147,6 +1341,7 @@ final class GPUIMirrorTests: XCTestCase {
             case .popClip: limits.removeLast()
             case let .pushOpacity(opacity): strengths.append(strengths.last! * CGFloat(opacity))
             case .popOpacity: strengths.removeLast()
+            case .beginShadow, .endShadow: break
             default: XCTFail("\(item)")
             }
         }
@@ -1242,6 +1437,8 @@ final class GPUIMirrorTests: XCTestCase {
                     }
                 }
                 CATransaction.flush()
+                mirrors[1] = GPUIMirror()
+                mirrors[1].hook = nil
                 for index in 0 ..< 2 {
                     mirrors[index].frame(root: trees[index][0], size: CGSize(width: 200, height: 100), scale: 2, time: 1, sink: sinks[index])
                     visited[index] += mirrors[index].statistics.visited
@@ -1308,10 +1505,13 @@ final class GPUIMirrorTests: XCTestCase {
         encoder.register(path: resource, commands: [.init(verb: .move), .init(verb: .cubic)])
         encoder.draw(.path(.init(resource: resource, paint: .stroke, color: red, dashes: [1, 2, 3])))
         encoder.draw(.gradient(.init(kind: .sweep, rect: .zero, start: .zero, end: .zero, stops: [.init(location: 0, color: red), .init(location: 1, color: blue)])))
+        for item in [GPUIItem.backdrop(.init(rect: .zero, fallback: red)), .beginShadow(.init(x: 1, y: 2, blur: 3, color: red)), .endShadow,
+                     .pushBlend(.softLight, 0.5), .popBlend, .pushLayer, .popLayer] { encoder.draw(item) }
         encoder.release(path: resource)
         encoder.release(image: resource)
         encoder.end()
-        XCTAssertEqual(try opcodes(encoder.take()), [1, 15, 6, 65, 16, 14, 2])
+        XCTAssertEqual(try opcodes(encoder.take()), [1, 15, 6, 65, 69, 70, 71, 72, 73, 74, 75, 16, 14, 2])
+        XCTAssertEqual(encodedSizes(continuous: true), encodedSizes(continuous: false).map { $0 + 4 })
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: 2, time: 1)
         XCTAssertEqual(try opcodes(frame.data), [1, 13, 11, 9, 3, 5, 10, 12, 2])
     }
@@ -1347,10 +1547,29 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(Set(sizes), [8 << 20, 12 << 20, 16 << 20])
     }
 
+    private func encodedSizes(continuous: Bool) -> [Int] {
+        let radii = GPUIRadii(topLeft: 4, continuous: continuous)
+        let items: [GPUIItem] = [
+            .quad(.init(rect: .zero, radii: radii)), .pushClip(.zero, radii), .image(.init(resource: .init(handle: 1), rect: .zero, radii: radii)),
+            .gradient(.init(rect: .zero, radii: radii, start: .zero, end: .zero, stops: [.init(location: 0, color: red), .init(location: 1, color: blue)])),
+            .backdrop(.init(rect: .zero, radii: radii, fallback: red)),
+        ]
+        return items.map { item in
+            let encoder = GPUIDisplayEncoder()
+            encoder.begin(sequence: 1, time: 0)
+            encoder.draw(item)
+            encoder.end()
+            let data = encoder.take()
+            let length = data[36 ..< 40].enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+            XCTAssertEqual(data.count, 32 + length + 8)
+            return length
+        }
+    }
+
     private func opcodes(_ data: Data) throws -> [UInt32] {
         let bytes = [UInt8](data)
         func word(_ index: Int) -> UInt32 { (0 ..< 4).reduce(0) { $0 | UInt32(bytes[index + $1]) << (8 * UInt32($1)) } }
-        let fixed: [UInt32: Int] = [1: 32, 2: 8, 3: 72, 5: 76, 7: 40, 8: 8, 9: 12, 10: 8, 11: 32, 12: 8, 14: 24, 16: 24]
+        let fixed: [UInt32: Int] = [1: 32, 2: 8, 3: 72, 5: 76, 7: 40, 8: 8, 9: 12, 10: 8, 11: 32, 12: 8, 14: 24, 16: 24, 69: 76, 70: 28, 71: 8, 72: 16, 73: 8, 74: 8, 75: 8]
         var result: [UInt32] = []
         var index = 0
         while index < bytes.count {

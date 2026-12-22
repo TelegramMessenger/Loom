@@ -276,7 +276,7 @@ public struct MetalGlassRecipe: Equatable {
 
     static func rimSpread(_ m: Double) -> Double { (80 + 10 * min(1, max(0, (m - 96) / 96))) * Double.pi / 180 }
 
-    static func edgeHighlight(scale: Double) -> Double { (scale > 2 ? 1.6 : 1) / scale }
+    public static func edgeHighlight(scale: Double) -> Double { (scale > 2 ? 1.6 : 1) / scale }
 
     static func backdropScale(interiorBlur r: Double, dark: Bool, clear: Bool, scale: Double) -> Double {
         let q = dark ? 0.9661 : 0.9181

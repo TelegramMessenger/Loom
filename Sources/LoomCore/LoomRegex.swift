@@ -99,6 +99,7 @@ package enum LoomRegex {
         case accept
         case character(Predicate, Int)
         case split(Int, Int)
+        case loop(Int, Int)
         case assertion(Assertion, Int)
         case save(Int, Int)
     }
@@ -138,6 +139,7 @@ package enum LoomRegex {
         let start: Int
         let slotCount: Int
         let hasWordAssertions: Bool
+        let stepsPerPosition: Int
 
         let expandedBytes: Int
 
@@ -159,6 +161,10 @@ package enum LoomRegex {
                 slotCount = 0
             }
             instructions = program
+            stepsPerPosition = program.reduce(1) { steps, instruction in
+                if case .split = instruction { return steps + 2 }
+                return steps + 1
+            }
             hasWordAssertions = program.contains {
                 if case let .assertion(test, _) = $0 { return test == .boundary || test == .interior }
                 return false
@@ -219,6 +225,9 @@ package enum LoomRegex {
                 case let .split(first, second):
                     pending.append(first)
                     pending.append(second)
+                case let .loop(first, second):
+                    pending.append(first)
+                    pending.append(second)
                 case let .assertion(test, continuation):
                     let left = index == view.startIndex ? nil : view[view.index(before: index)].value
                     if test.accepts(left: left, right: atEnd ? nil : scalarValue) { pending.append(continuation) }
@@ -253,7 +262,7 @@ package enum LoomRegex {
         let scalars = Array(input.unicodeScalars)
         let cap = max(1, min(limit, maxMatches))
         var results: [String] = []
-        var workRemaining = workLimit
+        var workRemaining = max(workLimit, (scalars.count + 1) * compiled.stepsPerPosition * 2 + 1)
         var searchFrom = 0
         let resultSlot = group == 0 ? 0 : 2
         var scratch = SearchScratch(programCount: compiled.instructions.count, group: group)
@@ -342,10 +351,29 @@ package enum LoomRegex {
         while var t = stack.popLast() {
             workRemaining -= 1
             if workRemaining <= 0 { return }
-            if visited[t.pc] == generation { continue }
+            if visited[t.pc] == generation {
+                switch program[t.pc] {
+                case let .loop(_, exit):
+                    stack.append(Thread(pc: exit, slots: t.slots))
+                case let .save(_, continuation):
+                    stack.append(Thread(pc: continuation, slots: t.slots))
+                case let .assertion(test, continuation):
+                    let left = position > 0 ? scalars[position - 1].value : nil
+                    let right = position < scalars.count ? scalars[position].value : nil
+                    if test.accepts(left: left, right: right) {
+                        stack.append(Thread(pc: continuation, slots: t.slots))
+                    }
+                default:
+                    break
+                }
+                continue
+            }
             visited[t.pc] = generation
             switch program[t.pc] {
             case let .split(first, second):
+                stack.append(Thread(pc: second, slots: t.slots))
+                stack.append(Thread(pc: first, slots: t.slots))
+            case let .loop(first, second):
                 stack.append(Thread(pc: second, slots: t.slots))
                 stack.append(Thread(pc: first, slots: t.slots))
             case let .assertion(test, continuation):
@@ -467,7 +495,7 @@ package enum LoomRegex {
                 let loop = program.count
                 program.append(.accept)
                 let branch = compile(body, next: loop, program: &program, captures: captures)
-                program[loop] = .split(branch, next)
+                program[loop] = .loop(branch, next)
                 return repetition == .oneOrMore ? branch : loop
             }
         case let .counted(body, minimum, maximum):
@@ -483,7 +511,7 @@ package enum LoomRegex {
                 let loop = program.count
                 program.append(.accept)
                 let branch = compile(body, next: loop, program: &program, captures: captures)
-                program[loop] = .split(branch, next)
+                program[loop] = .loop(branch, next)
                 tail = minimum == 0 ? loop : branch
                 required = max(0, minimum - 1)
             }

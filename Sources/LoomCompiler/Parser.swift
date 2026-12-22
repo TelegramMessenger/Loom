@@ -9,6 +9,7 @@ struct Parser {
     var moduleAliases: Set<String> = []
     var enumNames: Set<String> = []
     var environmentSlots: [(String, Location)] = []
+    var warnings: [CompileError] = []
     static let environmentDirectionSlot = "env.rtl"
     static let environmentFields: Set<String> = ["rtl", "reduceMotion", "reduceTransparency"]
     var depth = 0
@@ -211,7 +212,7 @@ struct Parser {
                     }
                     try expect(")")
                 }
-                f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations)
+                f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations, loc: declaration)
             } else {
                 f.roots.append(try view())
             }
@@ -739,14 +740,10 @@ struct Parser {
         }
         if isSymbol("=") {
             next()
-            switch (index, field) {
-            case (nil, nil):
-                if isTimerAction, hasTimerBody() { return try timerAction(.assign(name), loc: l) }
-                return .assign(name, try expr(), l)
-            case let (i?, nil): return .setIndex(name, i, try expr(), l)
-            case let (i?, f?): return .setField(name, i, f, try expr(), l)
-            case let (nil, f?): return .setField(name, .literal(.null), f, try expr(), l)
+            if index == nil, field == nil, isTimerAction, hasTimerBody() {
+                return try timerAction(.assign(name), loc: l)
             }
+            return Parser.store(name, index, field, try expr(), l)
         }
         let compound: BinaryOp?
         switch tok.kind {
@@ -780,8 +777,7 @@ struct Parser {
         switch (index, field) {
         case (nil, nil): return .assign(name, value, l)
         case let (i?, nil): return .setIndex(name, i, value, l)
-        case let (i?, f?): return .setField(name, i, f, value, l)
-        case let (nil, f?): return .setField(name, .literal(.null), f, value, l)
+        case let (i, f?): return .setField(name, i, f, value, l)
         }
     }
 
@@ -1070,7 +1066,7 @@ struct Parser {
     private mutating func enumCaseExpression(_ l: Location) throws -> ExprAST {
         next()
         let name = try ident()
-        guard isSymbol("(") else { return .enumCase(name) }
+        guard isSymbol("(") else { return .enumCase(name, l) }
         next()
         var fields: [(String, ExprAST)] = [("case", .literal(.string(name)))]
         var position = 0
@@ -1197,6 +1193,8 @@ struct Parser {
                 parts.append(try sub.expr())
                 guard sub.tok.kind == .eof else { throw CompileError(message: "bad interpolation", line: sub.loc.line, column: sub.loc.column) }
                 environmentSlots = sub.environmentSlots
+                warnings.append(contentsOf: lexer.warnings)
+                warnings.append(contentsOf: sub.warnings)
                 code = ""
                 inCode = false
             } else if inCode {

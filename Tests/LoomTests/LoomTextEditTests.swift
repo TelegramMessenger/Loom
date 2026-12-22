@@ -37,6 +37,23 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
     }
 
+    func testWordMovementFromInsideACombiningCharacter() {
+        var shortWord = LoomTextEdit("one \u{301}")
+        shortWord.place(4)
+        shortWord.replace(with: "e")
+        XCTAssertEqual(shortWord.caret, 5)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: false), 4)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: true), 6)
+        shortWord.place(4)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: false), 0)
+
+        var longerWord = LoomTextEdit("one cafe\u{301}teria")
+        longerWord.place(8)
+        XCTAssertEqual(longerWord.caret, 8)
+        XCTAssertEqual(longerWord.word(from: longerWord.caret, forward: false), 4)
+        XCTAssertEqual(longerWord.word(from: longerWord.caret, forward: true), 14)
+    }
+
     func testWordAtOffsetHoldsTheCharacterAfterIt() {
         let words = LoomTextEdit("one two, три")
         XCTAssertEqual([0, 2, 3, 4, 6, 7, 9, 11].map(words.word(at:)), [0..<3, 0..<3, 3..<4, 4..<7, 4..<7, 7..<8, 9..<12, 9..<12])
@@ -194,6 +211,39 @@ final class LoomTextEditTests: XCTestCase {
         var several = LoomTextEdit(multiline: true)
         several.replace(with: "a\r\nb\rc\n\u{7f}\t")
         XCTAssertEqual(several.text, "a\nb\nc\n\t")
+    }
+
+    func testFilteredPastePreservesSelectionAndRedo() {
+        var edit = LoomTextEdit("hello world")
+        edit.replace(with: "!")
+        edit.revert()
+        edit.select(6..<11, reversed: true)
+
+        edit.replace(with: "\r\n")
+
+        XCTAssertEqual(edit.text, "hello world")
+        XCTAssertEqual(edit.anchor, 11)
+        XCTAssertEqual(edit.caret, 6)
+        XCTAssertEqual(edit.undoDepth, 0)
+        edit.redo()
+        XCTAssertEqual(edit.text, "hello world!")
+    }
+
+    func testFilteredMarkPreservesPreeditButEmptyMarkClearsIt() {
+        var edit = LoomTextEdit("abc")
+        edit.compose(1..<2)
+        let before = edit
+
+        edit.mark(with: "\r\n")
+        XCTAssertEqual(edit, before)
+
+        edit.mark(with: "")
+        XCTAssertEqual(edit.text, "ac")
+        XCTAssertNil(edit.marked)
+        XCTAssertEqual(edit.selection, 1..<1)
+        XCTAssertEqual(edit.undoDepth, 1)
+        edit.revert()
+        XCTAssertEqual(edit.text, "abc")
     }
 
     func testUnicodeLineBreaksAreNormalizedInBothFieldModes() {

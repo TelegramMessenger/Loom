@@ -6,7 +6,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// app produced, so collision attacks do not apply, and SipHash dominated
 /// frames whose keys span whole subtrees.
 #[derive(Default)]
-pub(super) struct Fast(u64);
+pub(in crate::v2) struct Fast(u64);
 
 impl Hasher for Fast {
     fn write(&mut self, bytes: &[u8]) {
@@ -31,7 +31,7 @@ impl Hasher for Fast {
     }
 }
 
-type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
+pub(in crate::v2) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 
 struct FrameUse {
     used: bool,
@@ -70,14 +70,14 @@ pub(super) struct Layer {
     usage: FrameUse,
 }
 
-pub(super) const PAGE: u32 = 2048;
-const SHORT_PAGE_HEIGHT: u32 = 256;
-const MEDIUM_PAGE_HEIGHT: u32 = PAGE / 2;
-pub(super) const GUTTER: u32 = 2;
+pub(super) const PAGE: u32 = crate::budget::PAGE;
+pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 
 pub(super) struct Page {
     pub level: u32,
     pub height: u32,
+    needed: u32,
+    owner: Option<usize>,
     pub texture: GpuTexture,
     owns_texture: bool,
     pub scene: Scene,
@@ -100,6 +100,7 @@ impl Page {
         let at = (self.x + GUTTER, self.y + GUTTER);
         self.x += w;
         self.shelf = self.shelf.max(h);
+        self.needed = self.needed.max(self.y + self.shelf);
         Some(at)
     }
 }
@@ -115,6 +116,7 @@ pub(in crate::v2) struct Cache {
     pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
     pool_bytes: usize,
+    scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
     #[cfg(has_effects)]
@@ -127,6 +129,7 @@ pub(in crate::v2) struct Cache {
     raster_budget: usize,
     /// Offscreen renders since creation, for tests.
     pub(in crate::v2) rasters: usize,
+    pub(in crate::v2) blurs: usize,
     tiles: Map<Vec<u8>, (Rc<Texture>, FrameUse)>,
     // Built paths by their commands, style, transform and clip. Entries own
     // their commands, so the address in a key cannot be reused while cached.
@@ -144,6 +147,7 @@ const MAX_GRADIENT_PIXELS: usize = 256 * 256;
 const LAYER_BUDGET: usize = 256 * 1024 * 1024;
 const POOL_BUDGET: usize = 128 * 1024 * 1024;
 const POOL_IDLE_FRAMES: u64 = 2;
+const SPARE_SCENE_LIMIT: usize = 8;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
@@ -190,6 +194,27 @@ impl Cache {
         self.frame += 1;
         self.raster_budget = RASTER_BUDGET;
         self.gradient_damage.clear();
+        self.drop_unused_scratch_pages();
+    }
+
+    fn drop_unused_scratch_pages(&mut self) {
+        let keep = self.scratch_needed;
+        if keep == 0 {
+            return;
+        }
+        let mut freed = 0usize;
+        self.pool.retain(|size, textures| {
+            if size.0 == PAGE
+                && size.1 > keep
+                && size.1 == crate::budget::scratch_page_height(size.1)
+            {
+                freed += textures.len() * texture_bytes(*size);
+                false
+            } else {
+                true
+            }
+        });
+        self.pool_bytes = self.pool_bytes.saturating_sub(freed);
     }
 
     pub(super) fn project_gradient_damage(&mut self, start: usize, bounds: [f32; 4]) {
@@ -232,12 +257,24 @@ impl Cache {
         self.layer_seen.retain(|_, (_, last)| *last == frame);
         self.large_sizes
             .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
+        let mut scratch_needed = 0u32;
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
             if page.owns_texture {
+                let fit = crate::budget::scratch_page_height(page.needed);
+                scratch_needed = scratch_needed.max(fit);
+                if page.height > fit {
+                    continue;
+                }
                 self.give((PAGE, page.height), page.texture);
+            } else {
+                scratch_needed = scratch_needed.max(crate::budget::scratch_page_height(page.needed));
             }
+        }
+        self.scratch_needed = scratch_needed;
+        if self.spare_scenes.len() > SPARE_SCENE_LIMIT {
+            self.spare_scenes.truncate(SPARE_SCENE_LIMIT);
         }
         let mut freed = 0usize;
         self.pool.retain(|size, textures| {
@@ -317,49 +354,38 @@ impl Cache {
         if let Some(index) = last
             && let Some((x, y)) = self.pages[index].alloc(w, h)
         {
+            if let Some(owner) = self.pages[index].owner {
+                let needed = self.pages[index].needed;
+                self.pages[owner].needed = self.pages[owner].needed.max(needed);
+            }
             return Ok(Some((index, x, y)));
         }
         let shared = if last.is_none() && level >= 2 {
             self.pages
                 .iter()
-                .find(|page| page.level == level - 2 && page.height >= padded_height)
+                .position(|page| page.level == level - 2 && page.height >= padded_height)
         } else {
             None
         };
         let owns_texture = shared.is_none();
-        let (height, texture) = if let Some(page) = shared {
+        let needed = crate::budget::scratch_page_height(padded_height);
+        let (height, texture) = if let Some(index) = shared {
+            let page = &self.pages[index];
             (page.height, Some(page.texture.clone()))
-        } else if let Some(texture) = self.take((PAGE, PAGE)) {
-            (PAGE, Some(texture))
-        } else if padded_height <= MEDIUM_PAGE_HEIGHT
-            && let Some(texture) = self.take((PAGE, MEDIUM_PAGE_HEIGHT))
-        {
-            (MEDIUM_PAGE_HEIGHT, Some(texture))
-        } else if last.is_none() && padded_height <= SHORT_PAGE_HEIGHT {
-            (SHORT_PAGE_HEIGHT, self.take((PAGE, SHORT_PAGE_HEIGHT)))
-        } else if padded_height <= MEDIUM_PAGE_HEIGHT
-            && last.is_none_or(|index| self.pages[index].height == SHORT_PAGE_HEIGHT)
-        {
-            (MEDIUM_PAGE_HEIGHT, None)
         } else {
-            (PAGE, None)
+            crate::budget::scratch_reuse_heights(needed)
+                .find_map(|height| Some((height, Some(self.take((PAGE, height))?))))
+                .unwrap_or((needed, None))
         };
         let texture = match texture {
             Some(texture) => texture,
-            None => {
-                // Rendering an empty scene allocates a private render target.
-                let previous = renderer.take_scene_texture();
-                renderer.set_scene_texture(None);
-                let result = renderer.render_scene(&Scene::default(), dimensions(PAGE, height)?);
-                let texture = renderer.take_scene_texture();
-                renderer.set_scene_texture(previous);
-                result?;
-                texture.context("missing scratch page")?
-            }
+            None => renderer.new_scene_texture(dimensions(PAGE, height)?)?,
         };
         let mut page = Page {
             level,
             height,
+            needed: 0,
+            owner: shared,
             texture,
             owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
@@ -368,6 +394,9 @@ impl Cache {
             shelf: 0,
         };
         let (x, y) = page.alloc(w, h).context("scratch page overflow")?;
+        if let Some(owner) = page.owner {
+            self.pages[owner].needed = self.pages[owner].needed.max(page.needed);
+        }
         self.pages.push(page);
         Ok(Some((self.pages.len() - 1, x, y)))
     }
@@ -498,6 +527,9 @@ impl Cache {
             }
             return Ok(None);
         }
+        if dimensions(w, h).is_err() || pixels > crate::effects::MAX_PIXELS {
+            return Ok(None);
+        }
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
         self.fresh.remove(key.as_slice());
         if stable {
@@ -529,6 +561,13 @@ pub(super) fn source_key(items: &[Record], scale: f32, source: Rect) -> Vec<u8> 
     )
 }
 
+pub(super) fn shadow_key(items: &[Record], scale: f32, sigma: f32, source: Rect) -> Vec<u8> {
+    let mut key = source_key(items, scale, source);
+    key[0] = 1;
+    key.extend(sigma.to_le_bytes());
+    key
+}
+
 fn records_key(items: &[Record], parameters: &[f32], skip_outer_alpha: bool) -> Vec<u8> {
     // Group keys share the atlas map with opcodes 64 and 65.
     let mut out = vec![0];
@@ -536,8 +575,8 @@ fn records_key(items: &[Record], parameters: &[f32], skip_outer_alpha: bool) -> 
         out.extend(v.to_le_bytes())
     }
     for (i, item) in items.iter().enumerate() {
-        out.extend(item.op.to_le_bytes());
-        if skip_outer_alpha && i == 0 && item.op == 9 {
+        out.extend((item.op | (item.curve as u32) << 16).to_le_bytes());
+        if skip_outer_alpha && i == 0 && matches!(item.op, 9 | 72) {
             continue;
         }
         out.extend((item.p.len() as u32).to_le_bytes());

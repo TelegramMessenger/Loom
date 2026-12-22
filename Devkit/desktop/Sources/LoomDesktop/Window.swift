@@ -41,7 +41,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     guard let screen = Desktop.screen else { return }
     let p = CGPoint(x: Double(x), y: Double(y))
     switch kind {
-    case 0: screen.move(p, held: button == 1)
+    case 0: screen.move(p, held: button == 1, modifiers: modifiers)
     case 1: screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
     case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
     default: screen.exit()
@@ -55,7 +55,10 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
-        if name == "escape", Desktop.screen?.editing != true, Desktop.back?() == true { return }
+        if Desktop.screen?.editing != true {
+            if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
+            if name == "escape", Desktop.back?() == true { return }
+        }
         Desktop.screen?.key(name, modifiers: modifiers)
     }
 }

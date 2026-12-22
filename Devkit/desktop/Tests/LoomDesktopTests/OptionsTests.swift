@@ -3,6 +3,14 @@ import XCTest
 @testable import LoomDesktop
 
 final class OptionsTests: XCTestCase {
+    func testDarkMockDoesNotOverrideAnExplicitThemeName() throws {
+        XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: "dark"), "Night")
+        XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: nil), "Day")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "Day"]).resolvedTheme(mockTheme: "dark"), "Day")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "themes.json:Custom"]).resolvedTheme(mockTheme: "dark"), "Custom")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "themes.json"]).resolvedTheme(mockTheme: "dark"), "Night")
+    }
+
     func testCustomMockDoesNotInheritFixtureScenario() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -47,6 +55,15 @@ final class OptionsTests: XCTestCase {
             XCTAssertEqual(text, sample.text, sample.argument)
             XCTAssertEqual(start, sample.start, sample.argument)
             XCTAssertEqual(end, sample.end, sample.argument)
+        }
+    }
+
+    func testBenchFrameCountDefaultsOnlyWhenOmitted() throws {
+        let args = ["demo.loom", "--bench", "chat-fling-live", "--json", "out.json"]
+        XCTAssertEqual(try Options(args).frames, 240)
+        XCTAssertEqual(try Options(args + ["--frames", "3"]).frames, 3)
+        for value in ["", "typo", "1.5", "0", "-1", String(Int.max) + "0"] {
+            XCTAssertThrowsError(try Options(args + ["--frames", value]), value)
         }
     }
 }

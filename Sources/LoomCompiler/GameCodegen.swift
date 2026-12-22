@@ -17,7 +17,7 @@ extension Codegen {
     func validateCamera2D(_ e: ExprAST, _ loc: Location) throws {
         let usage = "camera is .follow(\"id\", smoothing:, deadZone:, lookAhead:, bounds:, zoom:) or .fixed(at: [x, y], zoom:)"
         switch e {
-        case let .enumCase(kind):
+        case let .enumCase(kind, _):
             guard Codegen.camera2DKinds.contains(kind) else { throw error(usage, loc) }
         case let .record(values):
             guard let c = values.first(where: { $0.0 == "case" }), case let .literal(.string(kind)) = c.1 else { return }

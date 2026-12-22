@@ -13,20 +13,23 @@ struct GPUIRadii: Equatable {
     var topRight: Float = 0
     var bottomRight: Float = 0
     var bottomLeft: Float = 0
+    var continuous = false
 
-    init(topLeft: Float = 0, topRight: Float = 0, bottomRight: Float = 0, bottomLeft: Float = 0) {
+    init(topLeft: Float = 0, topRight: Float = 0, bottomRight: Float = 0, bottomLeft: Float = 0, continuous: Bool = false) {
         self.topLeft = topLeft
         self.topRight = topRight
         self.bottomRight = bottomRight
         self.bottomLeft = bottomLeft
+        self.continuous = continuous
     }
 
     init(all radius: Float) { self.init(topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius) }
 
     func scaled(by ratio: Float) -> GPUIRadii {
-        GPUIRadii(topLeft: topLeft * ratio, topRight: topRight * ratio, bottomRight: bottomRight * ratio, bottomLeft: bottomLeft * ratio)
+        GPUIRadii(topLeft: topLeft * ratio, topRight: topRight * ratio, bottomRight: bottomRight * ratio, bottomLeft: bottomLeft * ratio, continuous: continuous)
     }
 
+    var curveBytes: Int { continuous ? 4 : 0 }
     var isZero: Bool { topLeft == 0 && topRight == 0 && bottomRight == 0 && bottomLeft == 0 }
 }
 
@@ -104,6 +107,48 @@ struct GPUIPath: Equatable {
     var dashes: [Float] = []
 }
 
+struct GPUIGlassLook: Equatable {
+    var blur: Float = 0
+    var chroma: Float = 1
+    var level: Float = 0
+    var slope: Float = 1
+    var bend: Float = 0
+    var rim: Float = 0
+    var tintLift: Float = 0
+
+    static let lightGlass = GPUIGlassLook(blur: 5.5, chroma: 1.19, level: 0.4, slope: 0.635, bend: -0.043, rim: 0.3, tintLift: 0.08)
+    static let darkGlass = GPUIGlassLook(blur: 5.5, chroma: 1.12, level: 0.1255, slope: 1, bend: -0.4, rim: 0.21)
+    static let lightVisual = GPUIGlassLook(blur: 30, chroma: 0.19, level: 0.78, slope: 0.205, bend: -0.012)
+    static let darkVisual = GPUIGlassLook(blur: 30, chroma: 0.87, level: 0.106, slope: 0.54, bend: 0.014)
+
+    mutating func lift(for tint: UInt32) {
+        let alpha = Float(tint & 0xFF) / 255
+        guard tintLift > 0, alpha > 0, alpha < 0.9 else { return }
+        let light = Float(tint >> 24) * 0.2126 + Float(tint >> 16 & 0xFF) * 0.7152 + Float(tint >> 8 & 0xFF) * 0.0722
+        level += tintLift * light / 255 * alpha / (1 - alpha)
+        tintLift = 0
+    }
+}
+
+struct GPUIBackdrop: Equatable {
+    var rect: CGRect
+    var radii = GPUIRadii.zero
+    var look = GPUIGlassLook()
+    var tint: UInt32 = 0
+    var fallback: UInt32
+    var isLinear = false
+}
+
+struct GPUICastShadow: Equatable {
+    var x: Float
+    var y: Float
+    var blur: Float
+    var color: UInt32
+    var hidesContent = false
+}
+
+enum GPUIBlend: UInt32 { case softLight, imageSoftLight }
+
 enum GPUIItem: Equatable {
     case quad(GPUIQuad)
     case gradient(GPUIGradient)
@@ -119,6 +164,13 @@ enum GPUIItem: Equatable {
     case beginMask
     case maskContent
     case endMask
+    case backdrop(GPUIBackdrop)
+    case beginShadow(GPUICastShadow)
+    case endShadow
+    case pushBlend(GPUIBlend, Float)
+    case popBlend
+    case pushLayer
+    case popLayer
 }
 
 struct GPUIImageUpload {
@@ -267,10 +319,11 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
     func take() -> Data {
         var data = Data(capacity: Self.reusableCapacity(pixels.reduce(writer.count * 4) { $0 + $1.data.count }))
         var start = 0
-        for image in pixels {
-            writer.appendBytes(start ..< image.wordOffset, to: &data)
-            data.append(image.data)
-            start = image.wordOffset
+        for index in pixels.indices {
+            writer.appendBytes(start ..< pixels[index].wordOffset, to: &data)
+            data.append(pixels[index].data)
+            pixels[index].data = Data()
+            start = pixels[index].wordOffset
         }
         writer.appendBytes(start ..< writer.count, to: &data)
         pixels.removeAll()
@@ -286,6 +339,7 @@ private struct GPUIDisplayListWriter {
         case registerGlyph, releaseGlyph, registerText, releaseText, text, registerColorGlyph
         case keep = 32
         case radialGradient = 64, sweepGradient, beginMask, maskContent, endMask
+        case backdrop, beginShadow, endShadow, pushBlend, popBlend, pushLayer, popLayer
     }
 
     private var words = ContiguousArray<UInt32>()
@@ -320,6 +374,10 @@ private struct GPUIDisplayListWriter {
         scalar(value.bottomLeft)
     }
 
+    private mutating func curve(_ value: GPUIRadii) {
+        if value.continuous { word(1) }
+    }
+
     private mutating func resource(_ value: GPUIResource) {
         wide(value.handle)
         wide(value.generation)
@@ -334,7 +392,7 @@ private struct GPUIDisplayListWriter {
         words.removeAll(keepingCapacity: true)
         record(.begin, 24)
         word(2)
-        word(1)
+        word(2)
         wide(sequence)
         wide(time.bitPattern)
     }
@@ -410,7 +468,7 @@ private struct GPUIDisplayListWriter {
     mutating func draw(_ item: GPUIItem) {
         switch item {
         case let .quad(quad):
-            record(.quad, 64)
+            record(.quad, 64 + quad.radii.curveBytes)
             rect(quad.rect)
             radii(quad.radii)
             word(quad.fill)
@@ -421,9 +479,10 @@ private struct GPUIDisplayListWriter {
             scalar(quad.shadow.blur)
             scalar(quad.shadow.spread)
             word(quad.shadow.color)
+            curve(quad.radii)
         case let .gradient(gradient):
             let opcode: Opcode = gradient.kind == .linear ? .linearGradient : gradient.kind == .radial ? .radialGradient : .sweepGradient
-            record(opcode, 52 + gradient.stops.count * 8)
+            record(opcode, 52 + gradient.stops.count * 8 + gradient.radii.curveBytes)
             rect(gradient.rect)
             radii(gradient.radii)
             point(gradient.start)
@@ -433,13 +492,15 @@ private struct GPUIDisplayListWriter {
                 scalar(stop.location)
                 word(stop.color)
             }
+            curve(gradient.radii)
         case let .image(image):
-            record(.image, 68)
+            record(.image, 68 + image.radii.curveBytes)
             resource(image.resource)
             rect(image.rect)
             radii(image.radii)
             rect(image.source)
             scalar(image.opacity)
+            curve(image.radii)
         case let .path(path):
             record(.path, 60 + path.dashes.count * 4)
             resource(path.resource)
@@ -463,9 +524,10 @@ private struct GPUIDisplayListWriter {
             scalar(run.size.height)
             scalar(run.opacity)
         case let .pushClip(clip, corners):
-            record(.pushClip, 32)
+            record(.pushClip, 32 + corners.curveBytes)
             rect(clip)
             radii(corners)
+            curve(corners)
         case .popClip: record(.popClip)
         case let .pushOpacity(opacity):
             record(.pushOpacity, 4)
@@ -483,6 +545,35 @@ private struct GPUIDisplayListWriter {
         case .beginMask: record(.beginMask)
         case .maskContent: record(.maskContent)
         case .endMask: record(.endMask)
+        case let .backdrop(backdrop):
+            record(.backdrop, 68 + backdrop.radii.curveBytes)
+            rect(backdrop.rect)
+            radii(backdrop.radii)
+            scalar(backdrop.look.blur)
+            scalar(backdrop.look.chroma)
+            scalar(backdrop.look.level)
+            scalar(backdrop.look.slope)
+            scalar(backdrop.look.bend)
+            word(backdrop.tint)
+            word(backdrop.fallback)
+            word(backdrop.isLinear ? 1 : 0)
+            scalar(backdrop.look.rim)
+            curve(backdrop.radii)
+        case let .beginShadow(shadow):
+            record(.beginShadow, 20)
+            scalar(shadow.x)
+            scalar(shadow.y)
+            scalar(shadow.blur)
+            word(shadow.color)
+            word(shadow.hidesContent ? 1 : 0)
+        case .endShadow: record(.endShadow)
+        case let .pushBlend(blend, opacity):
+            record(.pushBlend, 8)
+            word(blend.rawValue)
+            scalar(opacity)
+        case .popBlend: record(.popBlend)
+        case .pushLayer: record(.pushLayer)
+        case .popLayer: record(.popLayer)
         }
     }
 

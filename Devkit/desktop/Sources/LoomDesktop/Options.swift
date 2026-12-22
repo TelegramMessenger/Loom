@@ -7,6 +7,8 @@ struct Failure: Error, CustomStringConvertible {
 }
 
 struct Options {
+    struct HelpRequested: Error {}
+
     enum Step {
         case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
     }
@@ -25,7 +27,8 @@ struct Options {
     var prelude: URL?
     var scenario: String?
     var theme: URL?
-    var themeName = "Day"
+    private var defaultThemeName = "Day"
+    private var explicitThemeName: String?
     var icons: URL?
     var strings: URL?
     var media: URL?
@@ -56,6 +59,10 @@ struct Options {
         return try JSONDecoder().decode([String: Defaults].self, from: Data(contentsOf: file))
     }
 
+    func resolvedTheme(mockTheme: String?) -> String {
+        explicitThemeName ?? (mockTheme == "dark" ? "Night" : defaultThemeName)
+    }
+
     struct Defaults: Decodable {
         let title: String?
         let mock: String?
@@ -70,9 +77,13 @@ struct Options {
         var screen: String?
         var rest = arguments[...]
         func numbers(_ text: String, _ count: Int, _ name: String) throws -> [Double] {
-            let values = text.split(whereSeparator: { $0 == "," || $0 == "x" }).compactMap { Double($0) }
-            guard values.count == count, values.allSatisfy(\.isFinite) else { throw Failure("\(name) needs \(count) numbers") }
-            return values
+            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == "x" })
+            let invalid = Failure("\(name) needs \(count) numbers")
+            guard parts.count == count else { throw invalid }
+            return try parts.map {
+                guard let value = Double($0), value.isFinite else { throw invalid }
+                return value
+            }
         }
         while let argument = rest.popFirst() {
             guard argument.hasPrefix("--") else {
@@ -80,6 +91,7 @@ struct Options {
                 screen = argument
                 continue
             }
+            if argument == "--help" { throw HelpRequested() }
             if argument == "--verbose" {
                 verbose = true
                 continue
@@ -92,11 +104,11 @@ struct Options {
             case "--theme":
                 if let mark = value.range(of: ".json:") {
                     theme = URL(fileURLWithPath: String(value[..<mark.lowerBound]) + ".json")
-                    themeName = String(value[mark.upperBound...])
+                    explicitThemeName = String(value[mark.upperBound...])
                 } else if value.hasSuffix(".json") {
                     theme = URL(fileURLWithPath: value)
                 } else {
-                    themeName = value
+                    explicitThemeName = value
                 }
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
@@ -118,13 +130,15 @@ struct Options {
             case "--preedit":
                 steps.append(Self.preedit(value))
             case "--drag", "--drop":
-                let parts = value.split(separator: ",", maxSplits: 2).map(String.init)
-                guard parts.count == 3 else { throw Failure("\(argument) needs x,y,path") }
+                let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
-            case "--frames": frames = max(1, Int(value) ?? 240)
+            case "--frames":
+                guard let count = Int(value), count > 0 else { throw Failure("--frames needs a positive integer") }
+                frames = count
             case "--wait": steps.append(.wait(try numbers(value, 1, argument)[0]))
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
@@ -155,7 +169,7 @@ struct Options {
                 scenario = scenario ?? own.scenario
             }
             background = own.background
-            if let theme = own.theme, !arguments.contains("--theme") { themeName = theme }
+            if let theme = own.theme, !arguments.contains("--theme") { defaultThemeName = theme }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }
         }
         if mock == nil, FileManager.default.fileExists(atPath: beside.path) { mock = beside }

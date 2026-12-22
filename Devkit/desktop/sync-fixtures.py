@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import colorsys, json, math, pathlib, re, shutil, struct, sys, zlib
+from posixpath import normpath
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCREENS = {
@@ -132,15 +133,36 @@ def peer_preview(text):
     return json.dumps(mock, ensure_ascii=False, indent=1) + "\n"
 
 
-def closure(root, screens):
-    found, queue = {}, [root / folder / f"{name}.loom" for name, folder in screens.items()]
+def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    sources: dict[str, pathlib.Path] = {}
+    queue = []
+    for name, folder in screens.items():
+        base = (root / folder).resolve()
+        path = pathlib.PurePosixPath(f"{name}.loom")
+        queue.append((base, path, path))
     while queue:
-        file = queue.pop()
-        if file.name in found:
+        folder, source, path = queue.pop()
+        file = (folder / source).resolve()
+        if not file.is_relative_to(folder) or file == folder:
             continue
+        name = path.as_posix()
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"Импорт {name} выходит за каталог фикстур")
+        if name in sources:
+            if sources[name] != file:
+                raise ValueError(f"Два источника для {name}: {sources[name]} и {file}")
+            continue
+        sources[name] = file
         text = file.read_text(encoding="utf-8")
-        found[file.name] = text
-        queue += [file.parent / part for part in re.findall(r'^import .*?"\./([\w.-]+)"', text, re.M)]
+        found[name] = text
+        parent = pathlib.PurePosixPath(file.parent.relative_to(folder))
+        for value in re.findall(
+            r'^import [^"\r\n]*"(\.{1,2}/[^"\\:\x00-\x1f]+\.loom)"', text, re.MULTILINE
+        ):
+            module = pathlib.PurePosixPath(normpath(parent / value))
+            target = pathlib.PurePosixPath(normpath(path.parent / value))
+            queue.append((folder, module, target))
     for name, folder in screens.items():
         mock = root / folder / f"{name}.mock.json"
         if mock.exists():
@@ -237,6 +259,18 @@ def fresh(folder):
     return folder
 
 
+def localized_lines(lines, text):
+    words = set(re.findall(r"[\w.]+", text))
+    kept = []
+    for line in lines:
+        match = re.match(r'\s*"([^"]+)"\s*=\s*"', line)
+        if match:
+            key = match[1]
+            if key in words or re.sub(r"_(countable|zero|one|two|few|many|other|\d)$", "", key) in words:
+                kept.append(line.strip())
+    return [re.sub(r'"\s*=\s*"', '" = "', line, count=1) for line in kept if line.endswith(";")]
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit("usage: sync-fixtures.py <telegram repository> [output folder [screen=folder ...]]")
@@ -250,7 +284,9 @@ def main():
     fixtures = output / "fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     for name, text in screens.items():
-        (fixtures / name).write_text(text, encoding="utf-8")
+        target = fixtures / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     assets = output / "assets"
     prelude = fresh(assets / "prelude")
     resources = root / RESOURCES
@@ -275,9 +311,7 @@ def main():
 
     raw = (root / STRINGS).read_bytes()
     lines = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8").splitlines()
-    words = set(re.findall(r"[\w.]+", text))
-    kept = [line.strip() for line in lines if (m := re.match(r'\s*"([^"]+)"\s*=\s*"', line)) and re.sub(r"_(countable|zero|one|two|few|many|other|\d)$", "", m[1]) in words]
-    kept = [re.sub(r'"\s*=\s*"', '" = "', line, count=1) for line in kept if line.endswith(";")]
+    kept = localized_lines(lines, text)
     (assets / "Localizable.strings").write_text("\n".join(kept) + "\n", encoding="utf-8")
 
     media = fresh(assets / "media")
@@ -290,4 +324,5 @@ def main():
     print(f"{len(screens)} screen files, {len(index)} icons, {len(kept)} strings; no drawing for: {', '.join(missing) or 'none'}")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -78,6 +78,9 @@ final class DataParsingTests: XCTestCase {
             "2024-03-15T10:60:00Z",
             "2024-03-15T10:20:60Z",
             "2024-03-15T10:20:30.Z",
+            "2024-03-15T10:20:30.1",
+            "2024-03-15T10:20:30.12",
+            "2024-03-15T10:20:30.123",
             "2024-03-15T10:20:30.1234Z",
             "2024-03-15T10:20:30+24:00",
             "2024-03-15T10:20:30+01:60",
@@ -166,6 +169,22 @@ final class DataParsingTests: XCTestCase {
             }
         }
         XCTAssertEqual(failures, [])
+    }
+
+    func testJSONEncodingRespectsParserContainerDepth() throws {
+        let containers: [(empty: Value, wrap: (Value) -> Value)] = [
+            (.list([]), { .list([$0]) }),
+            (.record([:]), { .record(["child": $0]) }),
+        ]
+        for (empty, wrap) in containers {
+            let emptyAtLimit = (1..<LoomJSON.depthLimit).reduce(empty) { value, _ in wrap(value) }
+            for value in [Value.int(7), .bool(true), .string("leaf"), .null] {
+                let atLimit = (0..<LoomJSON.depthLimit).reduce(value) { value, _ in wrap(value) }
+                XCTAssertEqual(LoomJSON.parse(try XCTUnwrap(LoomJSON.encode(atLimit))), atLimit)
+            }
+            XCTAssertEqual(LoomJSON.parse(try XCTUnwrap(LoomJSON.encode(emptyAtLimit))), emptyAtLimit)
+            XCTAssertNil(LoomJSON.encode(wrap(emptyAtLimit)))
+        }
     }
 
     func testJSONSchemaMatching() {

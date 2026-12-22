@@ -1,5 +1,6 @@
 use super::list::{Area, List, Run, is_group};
 use gpui::{Bounds, DevicePixels, Size, point, size};
+use std::ops::Range;
 
 pub(super) const MARGIN_PX: i32 = 2;
 
@@ -78,6 +79,8 @@ pub(super) fn between(
         viewport,
         rect: None,
     };
+    let mut gone = Vec::<Range<usize>>::new();
+    let mut fresh = Vec::<Range<usize>>::new();
     let end = Run {
         old: old.items.len(),
         new: new.items.len(),
@@ -98,16 +101,37 @@ pub(super) fn between(
         }
         old.items[i..last].iter().for_each(|item| dirty.add(item.world));
         new.items[j..until].iter().for_each(|item| dirty.add(item.world));
+        gone.push(i..last);
+        fresh.push(j..until);
         for k in 0..run.count {
             let (i, j) = (run.old + k, run.new + k);
             if !stays(old, i, new, j) {
                 dirty.add(old.items[i].world);
                 dirty.add(new.items[j].world);
+                gone.push(i..i + 1);
+                fresh.push(j..j + 1);
             }
         }
         (a, b) = (run.old + run.count, run.new + run.count);
     }
+    let changed = gone.iter().chain(&fresh).any(|part| !part.is_empty());
+    if changed && (old.reads_below || new.reads_below) {
+        return Damage::Full;
+    }
+    spread_shadows(&mut dirty, old, &gone);
+    spread_shadows(&mut dirty, new, &fresh);
     dirty.damage()
+}
+
+fn spread_shadows(dirty: &mut Dirty, list: &List, changed: &[Range<usize>]) {
+    if !list.casts {
+        return;
+    }
+    for (i, item) in list.items.iter().enumerate().filter(|(_, item)| item.op == 70) {
+        if changed.iter().any(|c| c.start < item.end && c.end > i && !c.is_empty()) {
+            dirty.add(item.world);
+        }
+    }
 }
 
 pub(super) fn include(damage: Damage, areas: &[Area], viewport: Size<DevicePixels>) -> Damage {
@@ -127,12 +151,12 @@ mod tests {
 
     fn list(body: &[u8]) -> List {
         let renderer = MetalRenderer::new_headless(Default::default()).unwrap();
-        let mut frame = enc(1, &[2, 1, 1, 0, 0, 0]);
+        let mut frame = enc(1, &[2, 2, 1, 0, 0, 0]);
         frame.extend_from_slice(body);
         frame.extend(enc(2, &[]));
         let mut list = List::default();
         let resources = Resources::default();
-        frame::read(&frame, &List::default(), &mut list, &renderer, &resources, &mut None).unwrap();
+        frame::read(&frame, &List::default(), &mut list, &renderer, &resources, &mut Default::default()).unwrap();
         list
     }
 
@@ -282,6 +306,36 @@ mod tests {
         assert!(rect.origin.y.0 <= 86);
         assert!(rect.size.width.0 >= 58);
         assert!(rect.size.height.0 >= 58);
+    }
+
+    #[test]
+    fn a_change_outside_the_window_still_moves_its_shadow() {
+        let group = |x: f32| {
+            concat(&[
+                enc(70, &[0, 0, 8f32.to_bits(), 0x000000ff, 0]),
+                quad(x, 20., 20., 20., 0xff0000ff),
+                enc(71, &[]),
+            ])
+        };
+        assert!(matches!(
+            diff(&group(-40.), &group(-30.), 500, 500, 1.),
+            Damage::Rect(rect) if rect.origin.x.0 == 0 && rect.size.width.0 >= 14
+        ));
+        assert_eq!(diff(&group(-40.), &group(-40.), 500, 500, 1.), Damage::None);
+    }
+
+    #[test]
+    fn a_change_below_a_backdrop_redraws_what_it_blurs() {
+        let glass = enc(
+            69,
+            &[
+                0, 0, 100f32.to_bits(), 40f32.to_bits(), 0, 0, 0, 0, 20f32.to_bits(), 1f32.to_bits(), 0,
+                1f32.to_bits(), 0, 0, 0xffffffff, 0, 0,
+            ],
+        );
+        let prev = concat(&[quad(10., 50., 10., 10., 0xff0000ff), glass.clone()]);
+        let curr = concat(&[quad(12., 50., 10., 10., 0xff0000ff), glass]);
+        assert_eq!(diff(&prev, &curr, 500, 500, 1.), Damage::Full);
     }
 
     #[test]

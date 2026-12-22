@@ -87,6 +87,7 @@ bool loom_access_active(void);
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
 void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
+bool loom_host_active(void);
 void loom_host_wake(double seconds);
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
@@ -100,6 +101,7 @@ typedef struct {
     uint32_t dpi, refresh;
     bool primary, active;
 } LoomDisplay;
+bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
 size_t loom_clipboard_size(uint32_t kind);
@@ -131,6 +133,14 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
+typedef struct { double x, y, width, height; } LoomArea;
+typedef struct {
+    LoomArea bounds, work;
+    double scale, refresh;
+    bool primary;
+} LoomMonitor;
+bool loom_monitors_observe(void (*_Nonnull changed)(void));
+void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, LoomMonitor monitor));
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));

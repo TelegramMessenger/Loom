@@ -5,7 +5,7 @@ use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loo
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Condvar, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -129,6 +129,9 @@ struct Media {
     tick: i64,
     pixels: Option<Pixmap>,
     prepared: HashMap<(u32, u8), Arc<RenderImage>>,
+    used: HashSet<(u32, u8)>,
+    painted: bool,
+    idle: u32,
 }
 
 #[derive(Default)]
@@ -166,6 +169,23 @@ impl Draw {
 
 pub fn count() -> u32 {
     STORE.with_borrow(|s| s.items.len() as u32)
+}
+
+#[cfg(test)]
+pub fn cpu_bytes() -> usize {
+    STORE.with_borrow(|s| {
+        s.items.iter().fold(0, |sum, media| {
+            let pixels = media.pixels.as_ref().map_or(0, |pixmap| {
+                crate::budget::pixmap_bytes(pixmap.width, pixmap.height)
+            });
+            let prepared = media.prepared.len()
+                * media
+                    .pixels
+                    .as_ref()
+                    .map_or(0, |pixmap| crate::budget::pixmap_bytes(pixmap.width, pixmap.height));
+            sum + pixels + prepared
+        })
+    })
 }
 
 pub fn reset() {
@@ -225,6 +245,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     if pixels.is_some() {
                         media.pixels = pixels;
                         s.retired.extend(media.prepared.drain().map(|(_, image)| image));
+                        media.used.clear();
                     } else {
                         media.failed = media.pixels.is_none();
                     }
@@ -235,9 +256,42 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
     })
 }
 
+fn retire_idle(store: &mut Store) {
+    for media in &mut store.items {
+        if media.painted {
+            media.idle = 0;
+            let stale: Vec<_> = media
+                .prepared
+                .keys()
+                .copied()
+                .filter(|key| !media.used.contains(key))
+                .collect();
+            for key in stale {
+                if let Some(image) = media.prepared.remove(&key) {
+                    store.retired.push(image);
+                }
+            }
+        } else {
+            media.idle = media.idle.saturating_add(1);
+            if media.idle >= crate::budget::PREPARED_IDLE_SWEEPS {
+                store
+                    .retired
+                    .extend(media.prepared.drain().map(|(_, image)| image));
+            }
+        }
+        media.used.clear();
+        media.painted = false;
+    }
+}
+
 pub fn sweep(cx: &mut App, window: &mut Window) {
     let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
-    for image in apply(done) {
+    let mut retired = apply(done);
+    STORE.with_borrow_mut(|s| {
+        retire_idle(s);
+        retired.extend(std::mem::take(&mut s.retired));
+    });
+    for image in retired {
         cx.drop_image(image, Some(window));
     }
 }
@@ -266,9 +320,7 @@ fn prepare(pixels: &Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImage>> 
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
-#[ffi_export]
-pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
-    let path = path.to_str();
+fn open_path(path: &str) -> u32 {
     STORE.with_borrow_mut(|s| {
         if let Some(id) = s.paths.get(path) {
             return id + 1;
@@ -279,6 +331,11 @@ pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
         submit(Job::Open(s.generation, id, path.to_owned()));
         id + 1
     })
+}
+
+#[ffi_export]
+pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
+    open_path(path.to_str())
 }
 
 fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
@@ -336,12 +393,15 @@ pub fn loom_image_paint(
             media.wanted = Some(tick);
             submit(Job::Frame(s.generation, index, media.handle, tick));
         }
+        media.painted = true;
+        media.idle = 0;
         let key = (tint, (opacity.clamp(0., 1.) * 255.).round() as u8);
+        media.used.insert(key);
         if let Some(image) = media.prepared.get(&key) {
             return Some(image.clone());
         }
         let image = prepare(media.pixels.as_ref()?, tint, key.1)?;
-        if media.prepared.len() >= 32 {
+        if media.prepared.len() >= crate::budget::PREPARED_COPY_CAP {
             s.retired.extend(media.prepared.drain().map(|(_, image)| image));
         }
         media.prepared.insert(key, image.clone());
@@ -353,12 +413,54 @@ pub fn loom_image_paint(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use gpui::RenderImage;
     use loom_media::loom_media_open_bytes;
+    use std::{thread, time::Duration};
 
     const SAMPLE_PNG: &[u8] = include_bytes!("../../../media/fixtures/sample.png");
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn fixture() -> String {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../media/fixtures/sample.png")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn drain() {
+        let done = POOL
+            .done
+            .lock()
+            .map(|mut s| std::mem::take(&mut s.1))
+            .unwrap_or_default();
+        let _ = apply(done);
+    }
+
+    fn wait_until(mut ready: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            drain();
+            if ready() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("media job timed out");
+    }
+
+    fn dummy_image(width: u32, height: u32) -> Arc<RenderImage> {
+        let pixels = vec![0; crate::budget::pixmap_bytes(width, height)];
+        let image = BgraImage::from_bgra(width, height, pixels).unwrap();
+        Arc::new(RenderImage::from_frames([ImageFrame {
+            image,
+            delay: Duration::ZERO,
+        }]))
+    }
 
     fn open_sample() -> u64 {
         let handle = loom_media_open_bytes(SAMPLE_PNG.into());
@@ -369,7 +471,7 @@ mod tests {
 
     #[test]
     fn reset_closes_open_and_pending_handles() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let generation = STORE.with_borrow(|s| s.generation);
         let active = open_sample();
@@ -390,7 +492,7 @@ mod tests {
 
     #[test]
     fn stale_completions_do_not_overwrite_new_session_and_close_handles() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = exclusive();
         reset();
         let old_generation = STORE.with_borrow(|s| s.generation);
         let stale_handle = open_sample();
@@ -424,5 +526,143 @@ mod tests {
         });
         reset();
         assert_eq!(loom_media_width(current_handle), 0);
+    }
+
+    #[test]
+    fn reset_closes_decoded_media_and_releases_cpu_copies() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture());
+        assert_ne!(id, 0);
+        wait_until(|| loom_image_state(id) == 1);
+        STORE.with_borrow_mut(|s| {
+            let media = &s.items[0];
+            submit(Job::Frame(s.generation, 0, media.handle, 0));
+        });
+        wait_until(|| STORE.with_borrow(|s| s.items[0].pixels.is_some()));
+        let decoded = cpu_bytes();
+        assert!(decoded > 0);
+        STORE.with_borrow_mut(|s| {
+            let media = &mut s.items[0];
+            let (w, h) = media.size;
+            media.prepared.insert((0, 255), dummy_image(w, h));
+            media.prepared.insert((1, 255), dummy_image(w, h));
+        });
+        assert_eq!(cpu_bytes(), decoded * 3);
+        reset();
+        assert_eq!(count(), 0);
+        assert_eq!(cpu_bytes(), 0);
+        assert_eq!(loom_image_state(id), 0);
+    }
+
+    #[test]
+    fn idle_media_drops_prepared_images_after_one_sweep() {
+        let _guard = exclusive();
+        reset();
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                pixels: Some(Pixmap {
+                    width: 8,
+                    height: 8,
+                    data: vec![0; 8 * 8 * 4],
+                }),
+                prepared: HashMap::from([
+                    ((0, 255), dummy_image(8, 8)),
+                    ((0, 128), dummy_image(8, 8)),
+                ]),
+                used: HashSet::from([(0, 255), (0, 128)]),
+                painted: true,
+                ..Media::default()
+            });
+        });
+        assert_eq!(cpu_bytes(), 3 * 8 * 8 * 4);
+        STORE.with_borrow_mut(retire_idle);
+        assert_eq!(cpu_bytes(), 3 * 8 * 8 * 4);
+        STORE.with_borrow_mut(retire_idle);
+        assert_eq!(cpu_bytes(), 8 * 8 * 4);
+        STORE.with_borrow(|s| assert!(s.items[0].prepared.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn fading_image_keeps_prepared_copies_bounded_across_frames() {
+        let _guard = exclusive();
+        reset();
+        let id = open_path(&fixture());
+        assert_ne!(id, 0);
+        wait_until(|| loom_image_state(id) == 1);
+        let width = 512;
+        let height = 512;
+        let pixmap = crate::budget::pixmap_bytes(width, height);
+        STORE.with_borrow_mut(|s| {
+            let media = &mut s.items[0];
+            media.size = (width, height);
+            media.tick = 0;
+            media.pixels = Some(Pixmap {
+                width,
+                height,
+                data: vec![255; pixmap],
+            });
+        });
+        let mut peak_copies = 0;
+        let mut peak_bytes = 0;
+        for step in 0..64 {
+            let opacity = 1. - step as f32 / 63.;
+            assert!(loom_image_paint(
+                id,
+                0.,
+                0.,
+                0.,
+                width as f32,
+                height as f32,
+                0.,
+                0.,
+                width as f32,
+                height as f32,
+                0.,
+                0.,
+                0.,
+                0.,
+                0,
+                opacity,
+            ));
+            let copies = STORE.with_borrow(|s| s.items[0].prepared.len());
+            peak_copies = peak_copies.max(copies);
+            peak_bytes = peak_bytes.max(cpu_bytes());
+            assert!(copies <= crate::budget::PREPARED_COPY_CAP);
+            STORE.with_borrow_mut(retire_idle);
+            let retained = STORE.with_borrow(|s| s.items[0].prepared.len());
+            assert!(retained <= 1);
+            assert_eq!(cpu_bytes(), pixmap * 2);
+        }
+        assert!(peak_copies <= crate::budget::PREPARED_COPY_CAP);
+        assert!(peak_bytes <= pixmap * (1 + crate::budget::PREPARED_COPY_CAP));
+        STORE.with_borrow_mut(|s| {
+            s.items[0].prepared.clear();
+            s.items[0].used.clear();
+        });
+        for step in 0..40 {
+            let opacity = step as f32 / 255.;
+            assert!(loom_image_paint(
+                id,
+                0.,
+                0.,
+                0.,
+                width as f32,
+                height as f32,
+                0.,
+                0.,
+                width as f32,
+                height as f32,
+                0.,
+                0.,
+                0.,
+                0.,
+                0,
+                opacity,
+            ));
+            assert!(STORE.with_borrow(|s| s.items[0].prepared.len()) <= crate::budget::PREPARED_COPY_CAP);
+        }
+        reset();
     }
 }

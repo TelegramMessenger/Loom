@@ -186,6 +186,8 @@ public final class LoomNavGrid {
     public let maxRadius: Float
     public let shapeCellBudget: Int
     let cap: Float
+    private let sampleWidthX: Float
+    private let sampleWidthZ: Float
 
     public private(set) var blocked: [LoomNavShape] = []
     public private(set) var open: [LoomNavShape] = []
@@ -223,14 +225,17 @@ public final class LoomNavGrid {
     public init?(originX: Float, originZ: Float, sizeX: Float, sizeZ: Float, cell: Float, maxCells: Int = 1 << 20, shapeCellBudget: Int? = nil) {
         guard LoomNavShape.valid(originX, originZ), cell.isFinite, cell >= 0.01, cell <= 100,
               sizeX.isFinite, sizeZ.isFinite, sizeX > 0, sizeZ > 0, sizeX <= LoomNavShape.sizeLimit, sizeZ <= LoomNavShape.sizeLimit, maxCells > 0 else { return nil }
-        let columns = max(1, Int((sizeX / cell - 0.001).rounded(.up)))
-        let rows = max(1, Int((sizeZ / cell - 0.001).rounded(.up)))
+        let columns = max(1, Int((sizeX / cell - 0.5).rounded(.up)))
+        let rows = max(1, Int((sizeZ / cell - 0.5).rounded(.up)))
         guard columns <= maxCells, rows <= maxCells, columns * rows <= maxCells else { return nil }
         self.originX = originX
         self.originZ = originZ
         self.sizeX = sizeX
         self.sizeZ = sizeZ
         self.cell = cell
+        let halfCell = cell * 0.5
+        sampleWidthX = sizeX < halfCell ? sizeX : cell
+        sampleWidthZ = sizeZ < halfCell ? sizeZ : cell
         self.columns = columns
         self.rows = rows
         maxRadius = cell * Self.radiusCells
@@ -243,10 +248,10 @@ public final class LoomNavGrid {
     }
 
     @inline(__always)
-    func centerX(_ i: Int) -> Float { originX + (Float(i) + 0.5) * cell }
+    func centerX(_ i: Int) -> Float { originX + (Float(i) + 0.5) * sampleWidthX }
 
     @inline(__always)
-    func centerZ(_ j: Int) -> Float { originZ + (Float(j) + 0.5) * cell }
+    func centerZ(_ j: Int) -> Float { originZ + (Float(j) + 0.5) * sampleWidthZ }
 
     @inline(__always)
     func center(_ c: Int) -> SIMD2<Float> {
@@ -269,13 +274,18 @@ public final class LoomNavGrid {
     }
 
     func cells(minX: Float, maxX: Float, minZ: Float, maxZ: Float) -> LoomNavCellRect {
-        func first(_ v: Float, _ origin: Float, _ count: Int) -> Int {
-            Int(min(max(((v - origin) / cell - 0.5).rounded(.up), 0), Float(count)))
+        func bounds(_ low: Float, _ high: Float, _ origin: Float, _ sampleWidth: Float, _ count: Int) -> (Int, Int) {
+            if sampleWidth < cell {
+                let center = origin + 0.5 * sampleWidth
+                return low <= center && center <= high ? (0, 0) : (1, -1)
+            }
+            let first = Int(min(max(((low - origin) / cell - 0.5).rounded(.up), 0), Float(count)))
+            let last = Int(min(max(((high - origin) / cell - 0.5).rounded(.down), -1), Float(count - 1)))
+            return (first, last)
         }
-        func last(_ v: Float, _ origin: Float, _ count: Int) -> Int {
-            Int(min(max(((v - origin) / cell - 0.5).rounded(.down), -1), Float(count - 1)))
-        }
-        return LoomNavCellRect(i0: first(minX, originX, columns), j0: first(minZ, originZ, rows), i1: last(maxX, originX, columns), j1: last(maxZ, originZ, rows))
+        let (i0, i1) = bounds(minX, maxX, originX, sampleWidthX, columns)
+        let (j0, j1) = bounds(minZ, maxZ, originZ, sampleWidthZ, rows)
+        return LoomNavCellRect(i0: i0, j0: j0, i1: i1, j1: j1)
     }
 
     func cells(_ s: LoomNavShape, pad: Float) -> LoomNavCellRect {

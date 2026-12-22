@@ -4,6 +4,7 @@
 # checkout's loomc, at the trust a host gives plugins and widgets (user unless --trust says otherwise).
 # LOOMC=<path> uses a prebuilt loomc instead of building one.
 set -euo pipefail
+unset CDPATH
 ENGINE="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -ge 1 ] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 FOLDER="$1"; shift
@@ -26,7 +27,8 @@ fi
 FOLDER="$(cd "$FOLDER" && pwd)"
 status=0
 "$LOOMC" check "$FOLDER" "${ARGS[@]}" || status=1
-if [ -n "$(find "$FOLDER" -name '*.test.loom' -print -quit)" ]; then
+fixture="$(find "$FOLDER" -name '*.test.loom' -print -quit)" || status=1
+if [ -n "$fixture" ]; then
     "$LOOMC" test "$FOLDER" "${ARGS[@]}" || status=1
 fi
 exit $status

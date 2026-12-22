@@ -1,6 +1,6 @@
 # Loom layout bench
 
-34 dense messenger screens, each driven by a script for 240 frames at 120 Hz. Data is seeded and input is replayed, so two runs do the same work to within a few percent. The windows are as tall as a 5K display allows (1,360 points), the lists as long as a heavy account's, and the flings as hard as a trackpad gives.
+35 dense messenger screens, each driven by a script for 240 frames at 120 Hz. Data is seeded and input is replayed, so two runs do the same work to within a few percent. The windows are as tall as a 5K display allows (1,360 points), the lists as long as a heavy account's, and the flings as hard as a trackpad gives.
 
 ```sh
 swift run LoomLayoutBench                                              # all scenarios, Core Animation
@@ -57,6 +57,27 @@ Take both reports on the same machine, one after the other. `Baselines/` holds o
 Each frame index takes its median over the runs, and the percentiles are over those medians. That drops noise that hits one run and keeps a spike that comes back at the same frame.
 
 Not measured: the window server's time to composite Core Animation layers, which belongs to another process. `effectLayers` is the hint; use Instruments' Animation Hitches for the rest.
+
+## Mirror stages
+
+`--backend gpui` also prints p50, p95 and p99 of each stage of the layer mirror, for the scripted frames and for the same screen at rest. For a chat, after `bash Devkit/gpui/build.sh`:
+
+```sh
+swift run LoomLayoutBench --backend gpui --scenario chat-rich-text
+```
+
+The times are microseconds. The measurement takes less than a minute, after the first Release build.
+
+- **copying**: walking the layer tree. **recording**: writing the display list. Both are wall time on the main thread, and together they are `mirrorMs`.
+- **encoding**: preparing the scene and encoding it for Metal, as CPU time of the renderer thread, so waiting for a drawable does not count. A frame that the renderer did not draw, because nothing changed, counts as 0; the number of drawn frames follows.
+- **scrolling** takes copying and recording from the median over the runs of each frame, and encoding from the frames of all runs. **still** comes from as many frames after the warm-up run, once the script has stopped and the screen has settled. It is left out for a screen where something keeps playing.
+
+The JSON has the same numbers in `mirrorStages` and `stillMirrorStages`. The mirror compiles only in Debug builds and with `LOOM_BENCH=1`. This counts its symbols in any other Release build and prints 0:
+
+```sh
+swift build -c release --target LoomUI
+nm .build/release/LoomUI.build/*.o | grep -v '\.o:$' | grep -cE 'GPUIMirror|LoomGPUI|LoomBenchDriver'
+```
 
 ## Present times
 

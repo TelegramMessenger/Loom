@@ -1,6 +1,7 @@
 use super::*;
 use cache::{GUTTER, PAGE};
 use gpu::GpuTexture;
+use objc2_metal::MTLTexture;
 
 fn transform(p: &[u8]) -> Transform {
     let [a, b, c, d, x, y] = floats(p, 0);
@@ -69,7 +70,14 @@ fn measure(items: &[Record], range: Range<usize>, m: Transform) -> Rect {
         let children = i + 1..item.end;
         let area = match item.op {
             6 => map(path_bounds(item), m),
-            9 => measure(items, children, m),
+            9 | 72 | 74 => measure(items, children, m),
+            70 => {
+                let [dx, dy, blur] = floats(p, 0);
+                let content = measure(items, children, m);
+                let offset = point(Px(dx * m.sx), Px(dy * m.sy));
+                let shadow = (content + offset).dilate(Px(3. * blur * m.sx.max(m.sy)));
+                content.join(&shadow)
+            }
             11 => measure(items, children, m.pre_concat(transform(p))),
             66 => measure(items, i + 1..item.split, m).intersect(&measure(
                 items,
@@ -96,10 +104,65 @@ fn apply(m: Transform, x: f32, y: f32) -> [f32; 2] {
     [m.sx * x + m.kx * y + m.tx, m.ky * x + m.sy * y + m.ty]
 }
 
+const MAX_SHADOW_PIXELS: f32 = 8_388_608.;
+const MAX_SHADOW_SIDE: f32 = 8192.;
+
+pub(in crate::v2) fn shadow_sigma(radius: f32) -> f32 {
+    if radius > 3. { radius - 0.4 } else { radius }
+}
+
+/// The scale a shadow is blurred at. A scale in motion rounds up to a quarter
+/// octave, so that growing content reuses one texture.
+pub(in crate::v2) fn shadow_scale(scale: f32) -> f32 {
+    let quarters = (scale * 4.).round();
+    if quarters > 0. && (scale * 4. - quarters).abs() < 0.001 {
+        return quarters / 4.;
+    }
+    ((scale.log2() * 4.).ceil() / 4.).exp2()
+}
+
+fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
+    match item.op {
+        3 if word(item.p, 60) & 255 == 0 => Some(&item.p[..32]),
+        4 | 7 | 64 | 65 | 69 => Some(&item.p[..32]),
+        5 => Some(&item.p[16..48]),
+        _ => None,
+    }
+}
+
+fn panel(items: &[Record], range: Range<usize>) -> Option<(Vec<u8>, CornerCurve)> {
+    let first = &items[range.start];
+    let shape = outline(first)?;
+    let base = if first.op == 7 {
+        items[..first.end].get(range.start + 1)?
+    } else {
+        first
+    };
+    let covers = |base: &Record, inner: &[u8]| {
+        let [x, y, w, h] = floats(shape, 0);
+        let [bx, by, bw, bh] = floats(inner, 0);
+        let square = floats::<4>(inner, 16) == [0.; 4];
+        (inner == shape && base.curve == first.curve || square) && bx <= x && by <= y && bx + bw >= x + w && by + bh >= y + h
+    };
+    if base.op != 3 || word(base.p, 32) & 255 != 255 || !covers(base, outline(base)?) {
+        return None;
+    }
+    let mut i = range.start;
+    while i < range.end {
+        if outline(&items[i])? != shape || items[i].curve != first.curve {
+            return None;
+        }
+        i = items[i].end + 1;
+    }
+    let mut quad = vec![0; 64];
+    quad[..32].copy_from_slice(shape);
+    quad[32..36].fill(255);
+    Some((quad, first.curve))
+}
+
 impl Painter<'_, '_> {
-    /// Renders children into a private texture on the GPU. The command buffer
-    /// is committed to the queue that later draws the frame, so the frame sees
-    /// the finished texture without the CPU waiting for it.
+    /// Renders children into a private texture on the GPU, in the command
+    /// buffer of the frame that samples it.
     /// The children are clipped to the area inset by the gutter.
     fn raster(&mut self, range: Range<usize>, area: Rect, m: Transform) -> Result<GpuTexture> {
         let (w, h) = extent(area);
@@ -118,13 +181,12 @@ impl Painter<'_, '_> {
         drawn?;
         scene.finish();
         self.cache.rasters += 1;
-        let previous = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(self.cache.take((w, h)));
-        let result = self.renderer.render_scene(&scene, size);
-        let texture = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(previous);
-        result?;
-        texture.context("missing offscreen target")
+        let texture = match self.cache.take((w, h)) {
+            Some(texture) => texture,
+            None => self.renderer.new_scene_texture(size)?,
+        };
+        self.renderer.encode_offscreen(&scene, &texture)?;
+        Ok(texture)
     }
 
     fn isolate(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
@@ -301,7 +363,96 @@ impl Painter<'_, '_> {
                 uv,
                 mask_offset,
                 opacity: state.alpha,
-                rounded: (item.op == 7).then(|| state.shape(item.p)),
+                rounded: (item.op == 7).then(|| state.shape(item)),
+                style: if item.op == 72 {
+                    gpu::Style::Blend(word(item.p, 0))
+                } else {
+                    gpu::Style::Normal
+                },
+            },
+        )
+    }
+
+    fn shadow(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
+        let item = &self.items[i];
+        let [dx, dy, blur] = floats(item.p, 0);
+        let color = word(item.p, 12);
+        let m = state.matrix;
+        let scale = m.sx;
+        if color & 255 == 0 || scale <= 0. {
+            return Ok(());
+        }
+        let drawn = shadow_scale(scale);
+        let stretch = scale / drawn;
+        let sigma = shadow_sigma(blur * drawn);
+        let reach = (3. * sigma).ceil() + GUTTER as f32;
+        let local = Transform::from_scale(drawn, drawn);
+        let bounds = measure(self.items, i + 1..item.end, local);
+        let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * scale));
+        let visible = (state.clip - offset).map(|v| Px(v.0 / stretch));
+        let mut source = cover(bounds);
+        if source.size.width.0 * source.size.height.0 > MAX_SHADOW_PIXELS
+            || source.size.width.0.max(source.size.height.0) > MAX_SHADOW_SIDE
+        {
+            source = cover(source.intersect(&visible.dilate(Px(reach))));
+        }
+        let shape = source.dilate(Px(reach));
+        if source.is_empty() || !shape.intersects(&visible) {
+            return Ok(());
+        }
+        let panel = panel(self.items, i + 1..item.end);
+        let panel = panel.as_ref().map(|(quad, curve)| {
+            [Record {
+                curve: *curve,
+                ..Record::leaf(3, quad)
+            }]
+        });
+        let (items, range) = match &panel {
+            Some(quad) => (&quad[..], 0..1),
+            None => (self.items, i + 1..item.end),
+        };
+        let key = cache::shadow_key(&items[range.clone()], drawn, sigma, source);
+        let dest = shape.map(|v| Px(v.0 * stretch)) + offset;
+        let (l, t, r, b) = (dest.left().0, dest.top().0, dest.right().0, dest.bottom().0);
+        let placement = [l, t, r - l, b - t];
+        let damage_start = self.cache.gradient_damage().len();
+        let texture = match self.cache.layer(&key, placement, self.level != 0 || self.immediate != 0) {
+            Some(layer) => layer.content.clone(),
+            None => {
+                let sharp = Painter {
+                    renderer: &mut *self.renderer,
+                    cache: &mut *self.cache,
+                    items,
+                    immediate: self.immediate,
+                    level: self.level,
+                }
+                .raster(range, shape, local)?;
+                let texture = self.renderer.blur(&sharp, sigma)?;
+                self.cache.blurs += 1;
+                if !std::ptr::eq(&*texture, &*sharp) {
+                    self.cache.give(extent(shape), sharp);
+                }
+                let size = (texture.width() as u32, texture.height() as u32);
+                let has_gradient = self.cache.gradient_damage().len() > damage_start;
+                self.cache.store_layer(key, size, texture.clone(), None, has_gradient);
+                texture
+            }
+        };
+        self.cache.project_gradient_damage(damage_start, placement);
+        gpu::layer(
+            self.renderer,
+            scene,
+            state,
+            gpu::Layer {
+                content: &texture,
+                mask: None,
+                corners: [[l, t], [r, t], [r, b], [l, b]],
+                bounds: dest,
+                uv: [0., 0., 1., 1.],
+                mask_offset: [0., 0.],
+                opacity: state.alpha,
+                rounded: None,
+                style: gpu::Style::Shadow(color),
             },
         )
     }
@@ -311,14 +462,8 @@ impl Painter<'_, '_> {
     pub(super) fn flush(&mut self) -> Result<()> {
         self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
         for page in &mut self.cache.pages {
-            let size = dimensions(PAGE, page.height)?;
             page.scene.finish();
-            let previous = self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(Some(page.texture.clone()));
-            let result = self.renderer.render_scene(&page.scene, size);
-            self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(previous);
-            result?;
+            self.renderer.encode_offscreen(&page.scene, &page.texture)?;
         }
         Ok(())
     }
@@ -333,21 +478,16 @@ impl Painter<'_, '_> {
         let simple = children.len() == 1
             && match single.op {
                 3 => word(single.p, 60) & 255 == 0,
-                4 | 5 | 64 | 65 => true,
+                4 | 5 | 64 | 65 | 69 => true,
                 _ => false,
             };
         match item.op {
             7 => {
-                let (bounds, radii) = state.shape(item.p);
-                state = state.with_content_mask(bounds);
-                if radii != Radii::default() {
-                    if simple
-                        && state
-                            .shape(&single.p[if single.op == 5 { 16 } else { 0 }..])
-                            .0
-                            == bounds
-                    {
-                        state.rounded = Some((bounds, radii));
+                let clip = state.shape(item);
+                state = state.with_content_mask(clip.bounds);
+                if clip.is_rounded() {
+                    if simple && state.shape(single).fits_inside_corners_of(&clip) {
+                        state.rounded = Some(clip);
                     } else {
                         return self.isolate(scene, state, i);
                     }
@@ -356,7 +496,11 @@ impl Painter<'_, '_> {
             9 => {
                 let opacity = scalar(item.p, 0).clamp(0., 1.);
                 state.alpha *= opacity;
-                if opacity > 0. && opacity < 1. && !simple {
+                let bordered_fill = single.op == 3
+                    && word(single.p, 32) & 255 != 0
+                    && scalar(single.p, 36) > 0.
+                    && word(single.p, 40) & 255 != 0;
+                if opacity > 0. && opacity < 1. && (!simple || bordered_fill) {
                     return self.isolate(scene, state, i);
                 }
             }
@@ -374,7 +518,19 @@ impl Painter<'_, '_> {
                     return self.isolate(scene, state, i);
                 }
             }
-            66 => return self.isolate(scene, state, i),
+            66 | 74 => return self.isolate(scene, state, i),
+            70 => {
+                self.shadow(scene, state, i)?;
+                if word(item.p, 16) != 0 {
+                    return Ok(());
+                }
+            }
+            72 => {
+                state.alpha *= scalar(item.p, 4).clamp(0., 1.);
+                if state.alpha > 0. {
+                    return self.isolate(scene, state, i);
+                }
+            }
             _ => bail!("unexpected group"),
         }
         self.draw(scene, state, children)

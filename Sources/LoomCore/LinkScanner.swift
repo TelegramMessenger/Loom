@@ -32,7 +32,7 @@ enum LoomLinkScanner {
         var cursor = word.lowerBound
         var free = word.lowerBound
         while cursor < word.upperBound {
-            guard isHostUnit(units[cursor]) else {
+            guard hostScalar(in: units, at: cursor, before: word.upperBound) != nil else {
                 cursor += 1
                 continue
             }
@@ -40,7 +40,24 @@ enum LoomLinkScanner {
             let link: Range<Int>?
             if hasSchemeMark(units, at: atom.upperBound, before: word.upperBound) {
                 link = schemeLink(units, atom, word)
-                if link == nil { return }
+                if link == nil {
+                    cursor = tailEnd(units, from: atom.upperBound + 3, before: word.upperBound)
+                    free = cursor
+                    continue
+                }
+            } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 58,
+                      atom.count >= 6, text(units, (atom.upperBound - 6) ..< atom.upperBound) == "mailto" {
+                link = mailtoLink(units, at: atom.upperBound, before: word.upperBound)
+                if link == nil {
+                    cursor = atom.upperBound + 1
+                    while cursor < word.upperBound {
+                        let unit = units[cursor]
+                        if unit == 40 || unit == 91 || unit == 123 || openingBracket(for: unit) != nil { break }
+                        cursor += 1
+                    }
+                    free = cursor
+                    continue
+                }
             } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 64 {
                 link = mailLink(units, at: atom.upperBound, from: free, before: word.upperBound)
             } else {
@@ -67,11 +84,27 @@ enum LoomLinkScanner {
         var start = sign
         while start > limit, isMailUnit(units[start - 1]) { start -= 1 }
         while start < sign, !isHostUnit(units[start]), units[start] != 95 { start += 1 }
-        guard start < sign, units[sign - 1] != 46, sign + 1 < end, isHostUnit(units[sign + 1]),
-              let domain = domain(units, (sign + 1) ..< atomEnd(units, from: sign + 1, before: end)) else { return nil }
-        guard start - limit >= 7, text(units, (start - 7) ..< start) == "mailto:" else { return start ..< domain.upperBound }
+        guard start < sign, let domain = mailDomain(units, at: sign, before: end) else { return nil }
+        return start ..< domain.upperBound
+    }
+
+    private static func mailtoLink(_ units: [UInt16], at colon: Int, before end: Int) -> Range<Int>? {
+        let start = colon + 1
+        var sign = start
+        while sign < end, isMailUnit(units[sign]) {
+            guard units[sign] != 35 else { return nil }
+            sign += 1
+        }
+        guard start < sign, sign < end, units[sign] == 64,
+              isHostUnit(units[start]) || units[start] == 95 || units[start] == 37,
+              let domain = mailDomain(units, at: sign, before: end) else { return nil }
         let asks = domain.upperBound < end && units[domain.upperBound] == 63
-        return (start - 7) ..< (asks ? tailEnd(units, from: domain.upperBound, before: end) : domain.upperBound)
+        return (colon - 6) ..< (asks ? tailEnd(units, from: domain.upperBound, before: end) : domain.upperBound)
+    }
+
+    private static func mailDomain(_ units: [UInt16], at sign: Int, before end: Int) -> Range<Int>? {
+        guard units[sign - 1] != 46, sign + 1 < end, hostScalar(in: units, at: sign + 1, before: end) != nil else { return nil }
+        return domain(units, (sign + 1) ..< atomEnd(units, from: sign + 1, before: end))
     }
 
     private static func hostLink(_ units: [UInt16], _ atom: Range<Int>, _ word: Range<Int>) -> Range<Int>? {
@@ -82,7 +115,7 @@ enum LoomLinkScanner {
         if end < word.upperBound, units[end] == 58 {
             var port = end + 1
             while port < word.upperBound, isDigit(units[port]) { port += 1 }
-            if (2 ... 6).contains(port - end), port == word.upperBound || !isHostUnit(units[port]) { end = port }
+            if (2 ... 6).contains(port - end), port == word.upperBound || hostScalar(in: units, at: port, before: word.upperBound) == nil { end = port }
         }
         guard end < word.upperBound, units[end] == 35 || units[end] == 47 || units[end] == 63 else { return domain.lowerBound ..< end }
         return domain.lowerBound ..< tailEnd(units, from: end, before: word.upperBound)
@@ -93,8 +126,9 @@ enum LoomLinkScanner {
         while units[end - 1] == 45 { end -= 1 }
         var labels: [ArraySlice<UInt16>] = []
         for label in units[atom.lowerBound ..< end].split(separator: 46, omittingEmptySubsequences: false) + [[]] {
-            if let first = label.first, let last = label.last {
-                guard isHostUnit(first), isHostUnit(last) else { return nil }
+            if !label.isEmpty {
+                guard hostScalar(in: units, at: label.startIndex, before: label.endIndex) != nil,
+                      isHostEnd(in: units, at: label.index(before: label.endIndex), after: label.startIndex) else { return nil }
                 labels.append(label)
             } else {
                 if labels.count > 1 { return labels[0].startIndex ..< labels[labels.count - 1].endIndex }
@@ -138,25 +172,28 @@ enum LoomLinkScanner {
 
     private static func atomEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
         var end = start
-        var labelUsesHighScripts: Bool?
+        var labelScriptClass: Int?
+        var followsBase = false
         while end < limit {
             let unit = units[end]
             if unit == 46 {
-                labelUsesHighScripts = nil
+                labelScriptClass = nil
+                followsBase = false
                 end += 1
                 continue
             }
             if unit == 45 || unit == 95 {
+                followsBase = false
                 end += 1
                 continue
             }
-            guard isHostUnit(unit) else { break }
-            if !isDigit(unit) {
-                let usesHighScripts = unit >= 0x2E80
-                if let current = labelUsesHighScripts, current != usesHighScripts { break }
-                labelUsesHighScripts = usesHighScripts
+            guard let scalar = hostScalar(in: units, at: end, before: limit, afterBase: followsBase) else { break }
+            if let scriptClass = scalar.scriptClass {
+                if let current = labelScriptClass, current != scriptClass { break }
+                labelScriptClass = scriptClass
             }
-            end += 1
+            followsBase = true
+            end += scalar.width
         }
         return end
     }
@@ -175,6 +212,34 @@ enum LoomLinkScanner {
         isDigit(unit) || (unit >= 65 && unit <= 90) || (unit >= 97 && unit <= 122)
     }
 
+    private static func hostScalar(in units: [UInt16], at index: Int, before limit: Int, afterBase: Bool = false) -> (scriptClass: Int?, width: Int)? {
+        let unit = units[index]
+        if unit < 0x80 { return isASCIIAlphanumeric(unit) ? (isDigit(unit) ? nil : 0, 1) : nil }
+        let value: UInt32
+        if (0xD800 ... 0xDBFF).contains(unit) {
+            guard index + 1 < limit else { return nil }
+            let low = units[index + 1]
+            guard (0xDC00 ... 0xDFFF).contains(low) else { return nil }
+            value = 0x10000 + ((UInt32(unit) - 0xD800) << 10) + UInt32(low) - 0xDC00
+        } else {
+            value = UInt32(unit)
+        }
+        guard let scalar = UnicodeScalar(value) else { return nil }
+        let width = UTF16.width(scalar)
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark:
+            return afterBase && !scalar.properties.isDefaultIgnorableCodePoint ? (nil, width) : nil
+        default:
+            guard scalar.properties.isAlphabetic else { return nil }
+            return (value >= 0x10000 ? 2 : value >= 0x2E80 ? 1 : 0, width)
+        }
+    }
+
+    private static func isHostEnd(in units: [UInt16], at index: Int, after start: Int) -> Bool {
+        let lead = (0xDC00 ... 0xDFFF).contains(units[index]) && index > start && (0xD800 ... 0xDBFF).contains(units[index - 1]) ? index - 1 : index
+        return hostScalar(in: units, at: lead, before: index + 1, afterBase: lead > start) != nil
+    }
+
     private static func isHostUnit(_ unit: UInt16) -> Bool {
         if unit < 0x80 { return isASCIIAlphanumeric(unit) }
         return UnicodeScalar(unit)?.properties.isAlphabetic == true
@@ -182,7 +247,7 @@ enum LoomLinkScanner {
 
     private static func isMailUnit(_ unit: UInt16) -> Bool {
         switch unit {
-        case 37, 38, 39, 43, 45, 46, 95: return true
+        case 35, 37, 38, 39, 43, 45, 46, 95: return true
         default: return unit < 0x2E80 && isHostUnit(unit)
         }
     }

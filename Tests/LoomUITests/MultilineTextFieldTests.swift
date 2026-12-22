@@ -118,6 +118,79 @@ final class MultilineTextFieldTests: XCTestCase {
         }
     }
 
+    func testContentTypeReachesTheNativeField() throws {
+        guard #available(macOS 11.0, *) else { return }
+        let view = try make(lines: 1, source: """
+        state user = ""
+        state pass = ""
+        state code = ""
+        state kind = "password"
+        VStack {
+            TextField("Email", text: $user).contentType("username").id("user")
+            TextField("Password", text: $pass).secure().contentType(kind).id("pass")
+            TextField("Code", text: $code).contentType("oneTimeCode").id("code")
+            TextField("Other", text: $code).contentType("street").id("other")
+        }
+        """)
+        func type(_ id: String) throws -> NSTextContentType? { try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: id)))).contentType }
+        XCTAssertEqual(try type("user"), .username)
+        XCTAssertEqual(try type("pass"), .password)
+        XCTAssertEqual(try type("code"), .oneTimeCode)
+        XCTAssertNil(try type("other"))
+        view.runtime.set("kind", .string(""))
+        view.updateNow()
+        XCTAssertNil(try type("pass"))
+    }
+
+    func testTypingPastingAndComposingKeepToAllow() throws {
+        let view = try make(lines: 1, source: """
+        state amount = ""
+        state pin = ""
+        state changes = 0
+        VStack {
+            TextField("Amount", text: $amount).allow("[0-9.,]").onChange { changes += 1 }.id("amount")
+            TextField("PIN", text: $pin).secure().allow("[0-9]").id("pin")
+        }
+        """)
+        let amount = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "amount"))))
+        XCTAssertTrue(view.window?.makeFirstResponder(amount) == true)
+        var editor = try XCTUnwrap(amount.currentEditor() as? NSTextView)
+        editor.insertText("12", replacementRange: editor.selectedRange())
+        editor.setSelectedRange(NSRange(location: 0, length: 2))
+        editor.insertText("abc", replacementRange: editor.selectedRange())
+        XCTAssertEqual(editor.string, "12")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 2))
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.insertText("a", replacementRange: editor.markedRange())
+        XCTAssertEqual(editor.string, "12")
+        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: editor.markedRange())
+        editor.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(editor.string, "12")
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.window?.makeFirstResponder(nil) == true)
+        XCTAssertEqual(amount.stringValue, "12")
+        XCTAssertEqual(view.runtime.value(of: "amount"), .string("12"))
+        XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
+        XCTAssertTrue(view.window?.makeFirstResponder(amount) == true)
+        editor = try XCTUnwrap(amount.currentEditor() as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.setMarkedText("5", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.window?.makeFirstResponder(nil) == true)
+        XCTAssertEqual(amount.stringValue, "125")
+        XCTAssertEqual(view.runtime.value(of: "amount"), .string("125"))
+
+        let pin = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "pin"))))
+        XCTAssertTrue(view.window?.makeFirstResponder(pin) == true)
+        editor = try XCTUnwrap(pin.currentEditor() as? NSTextView)
+        editor.insertText("34", replacementRange: editor.selectedRange())
+        editor.insertText("a", replacementRange: editor.selectedRange())
+        XCTAssertEqual(editor.string, "34")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("34"))
+    }
+
     func testSubmitReplacementDoesNotEchoAnEditOrMoveAnUnchangedSelection() throws {
         let view = try make(lines: 1, source: """
         state draft = "start"

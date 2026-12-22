@@ -4,6 +4,15 @@ import LoomGeometry
 @testable import LoomCore
 
 final class SVGTests: XCTestCase {
+    func testMalformedAttributesAreRejected() {
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox="0 0 1 1" viewBox="0 0 2 2"></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "duplicate attribute viewBox")
+        }
+        XCTAssertThrowsError(try LoomSVG.compile(#"<svg viewBox></svg>"#)) { error in
+            XCTAssertEqual((error as? SVGError)?.message, "unquoted attribute viewBox")
+        }
+    }
+
     func vector(_ svg: String, limits: VectorLimits = .app) throws -> (VectorContent, [String]) {
         let (v, w) = try LoomSVG.compile(svg, limits: limits)
         return (v.content, w)
@@ -51,6 +60,20 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.transform(c.nodes[3].transform), CGAffineTransform(scaleX: 2, y: 2))
     }
 
+    func testZeroSizedNestedViewportsSuppressOnlyTheirOwnContents() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><symbol id="icon" viewBox="0 0 24 24"><circle r="8"/></symbol><rect id="box" width="4" height="4"/></defs>
+          <svg width="0" height="48"><rect width="24" height="24"/></svg>
+          <use href="#icon" width="24" height="0%"/>
+          <use href="#box" width="0" height="0"/>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.count, 2)
+        XCTAssertEqual(c.nodes.map { c.points[Int($0.pointStart) + 2] }, [4, 48])
+    }
+
     func testNestedViewportsDefaultToTheWholeParentViewport() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">
@@ -83,6 +106,20 @@ final class SVGTests: XCTestCase {
         """)
         XCTAssertEqual(c.gradients.map { $0.coords[2] }, [24, 48])
         XCTAssertEqual(c.clips.count, 2)
+    }
+
+    func testInheritedCurrentColorFollowsTheShapeColor() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <g color="#ff0000" fill="currentColor" stroke="currentColor">
+            <rect width="8" height="8" color="#0000ff"/>
+            <rect width="8" height="8"/>
+          </g>
+          <g fill="currentColor"><rect width="8" height="8" color="#00ff00"/></g>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.fill), [.color(0x0000_ffff), .color(0xff00_00ff), .color(0x00ff_00ff)])
+        XCTAssertEqual(c.nodes.prefix(2).map(\.stroke), [.color(0x0000_ffff), .color(0xff00_00ff)])
     }
 
     func testInheritKeepsTheParentVisibilityAndFillRules() throws {
@@ -255,6 +292,17 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.points[p + 2 + 11], 10, accuracy: 0.001)
     }
 
+    func testDashArraysAcceptCarriageReturnSeparators() throws {
+        for separator in ["&#13;", "\r", "\r\n"] {
+            let (content, warnings) = try vector("<svg viewBox='0 0 20 20'><rect width='12' height='8' stroke='black' stroke-dasharray='1" + separator + "2'/></svg>")
+            XCTAssertEqual(warnings, [], separator)
+            XCTAssertEqual(content.nodes.count, 1, separator)
+            let node = content.nodes[0]
+            XCTAssertEqual(node.dashCount, 2, separator)
+            XCTAssertEqual(Array(content.dashes[Int(node.dashStart)..<Int(node.dashStart + node.dashCount)]), [1, 2], separator)
+        }
+    }
+
     func testRemLengthsSizeTheRootAndShapes() throws {
         let (content, _) = try vector("<svg width='2rem' height='1.5rem' viewBox='0 0 64 48'><rect x='0.5rem' width='2rem' height='1rem'/></svg>")
         XCTAssertEqual(content.width, 32)
@@ -348,6 +396,15 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("state x = \"a.svg\"\nSvg(x)", resources: { files[$0] }))
         XCTAssertThrowsError(try LoomCompiler.compile(#"Svg("""<svg><rect></svg>""")"#))
         XCTAssertThrowsError(try LoomCompiler.compile(#"Svg("""<html/>""")"#))
+    }
+
+    func testWarningIdentifiesTheModuleFile() throws {
+        var warnings: [CompileError] = []
+        _ = try LoomCompiler.compile("import \"./icons.loom\"\nBadge()", modules: { _, _ in
+            LoomModuleSource(id: "/modules/icons.loom", text: #"component Badge() { Svg("""<svg viewBox="0 0 4 4"><text>A</text></svg>""") }"#)
+        }, warnings: { warnings.append($0) })
+        XCTAssertEqual(warnings.map(\.file), ["/modules/icons.loom"])
+        XCTAssertEqual(warnings.map(\.line), [1])
     }
 
     func testUntrustedLimits() throws {
@@ -457,6 +514,41 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
     }
 
+    func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
+        for separator in [" ", "\t", "\n", "\r", "\r\n", "&#x9;", "&#xA;", "&#xD;", "&#xD;&#xA;"] {
+            let (content, _) = try vector("<svg preserveAspectRatio='xMinYMax\(separator)slice'><rect width='1' height='1'/></svg>")
+            XCTAssertEqual(content.align, 7, separator.debugDescription)
+            XCTAssertTrue(content.slice, separator.debugDescription)
+        }
+        let aspect = SVGBuilder.aspect("xMinYMax\u{00A0}slice")
+        XCTAssertEqual(aspect.0, 5)
+        XCTAssertFalse(aspect.1)
+    }
+
+    func testInlineStylesAcceptCSSComments() throws {
+        let (content, warnings) = try vector("""
+        <svg width="10" height="10">
+          <rect width="10" height="10" style="fill: /* before */ rgb(255/**/0 0); fill-opacity: 50% /* after */"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.count, 1)
+        XCTAssertEqual(content.nodes[0].fill, .color(0xff00_00ff))
+        XCTAssertEqual(content.nodes[0].fillOpacity, 0.5, accuracy: 0.0001)
+    }
+
+    func testNestedViewportAppliesDeferredAspectRatioAcrossXMLWhitespace() throws {
+        let (content, _) = try vector("""
+        <svg width="100" height="50">
+          <svg width="100" height="50" viewBox="0 0 10 10" preserveAspectRatio="defer&#x9;xMinYMax&#xD;&#xA;slice">
+            <rect width="10" height="10"/>
+          </svg>
+        </svg>
+        """)
+        let node = try XCTUnwrap(content.nodes.first)
+        XCTAssertEqual(content.transform(node.transform), CGAffineTransform(a: 10, b: 0, c: 0, d: 10, tx: 0, ty: -50))
+    }
+
     func testFunctionalColorsAcceptCSSWhitespace() throws {
         for separator in [" ", "\t", "\n", "\r", "\r\n", "\u{000C}"] {
             XCTAssertEqual(SVGBuilder.color("rgb(255\(separator)0\(separator)128)", current: nil), 0xff00_80ff, separator.debugDescription)
@@ -496,7 +588,12 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.color("rgb(255, 0, 128)", current: nil), 0xff00_80ff)
         XCTAssertEqual(SVGBuilder.color("rgba(100%, 50%, 0%, 50%)", current: nil), 0xff80_0080)
         XCTAssertEqual(SVGBuilder.color("hsl(120deg, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(133.33333333333334grad, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(2.0943951023931953rad, 100%, 50%)", current: nil), 0x00ff_00ff)
+        XCTAssertEqual(SVGBuilder.color("hsl(0.3333333333333333turn, 100%, 50%)", current: nil), 0x00ff_00ff)
         XCTAssertEqual(SVGBuilder.color("hsla(240, 100%, 50%, 0.5)", current: nil), 0x0000_ff80)
+        XCTAssertNil(SVGBuilder.color("hsl(120degrees, 100%, 50%)", current: nil))
+        XCTAssertNil(SVGBuilder.color("hsl(infinity, 100%, 50%)", current: nil))
         XCTAssertEqual(SVGBuilder.color("RebeccaPurple", current: nil), 0x6633_99ff)
         XCTAssertNil(SVGBuilder.color("", current: nil))
         XCTAssertNil(SVGBuilder.color("#12", current: nil))
@@ -509,8 +606,11 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.absoluteLength("9pt") ?? -1, 12, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2pc") ?? -1, 32, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("25.4mm") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("101.6q") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2.54cm") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("1in") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("96PX") ?? -1, 96, accuracy: 0.0001)
+        XCTAssertEqual(SVGBuilder.absoluteLength("72PT") ?? -1, 96, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2em") ?? -1, 32, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("2ex") ?? -1, 16, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("1.5rem") ?? -1, 24, accuracy: 0.0001)

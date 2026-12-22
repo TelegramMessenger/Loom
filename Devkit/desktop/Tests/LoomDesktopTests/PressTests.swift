@@ -3,6 +3,62 @@ import LoomCompiler
 import XCTest
 
 final class PressTests: XCTestCase {
+    func testDisablingAPressedButtonOnlyReleasesThePress() throws {
+        let document = try LoomCompiler.compile("""
+        state locked = false
+        Button { Text("Send") }.frame(width: 100, height: 100).disabled(locked)
+            .onPress { emit("press", pressed) }.onTap { emit("tap") }
+            .onDoubleTap { emit("double") }.onLongPress { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 100)
+        let point = CGPoint(x: 50, y: 50)
+        let cases = [(1, 0.2, false), (2, 0.2, false), (1, 0.4, false), (1, 0.2, true), (1, 0.4, true)]
+        for (clicks, delay, reenable) in cases {
+            let screen = try Screen(document: document, title: "", size: size, state: [:])
+            var events: [String] = []
+            screen.emitted = { name, args in
+                events.append(([name] + args.map(\.text)).joined(separator: " "))
+                return true
+            }
+            screen.clock.uptime = { 0 }
+            screen.frame(size, scale: 1, time: 0)
+            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.change(0) { $0.set("locked", .bool(true)) }
+            screen.frame(size, scale: 1, time: 0.1)
+            if reenable {
+                screen.change(0) { $0.set("locked", .bool(false)) }
+                screen.frame(size, scale: 1, time: 0.15)
+            }
+            screen.frame(size, scale: 1, time: delay)
+            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+            XCTAssertEqual(events, ["press true", "press false"])
+            screen.change(0) { $0.set("locked", .bool(false)) }
+            screen.frame(size, scale: 1, time: 1)
+            screen.down(point, button: 0, clicks: 1, modifiers: 0)
+            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(events.suffix(3), ["press true", "press false", "tap"])
+        }
+    }
+
+    func testDisabledRowCanStillExplainWhyItIsDisabled() throws {
+        let document = try LoomCompiler.compile("""
+        HStack { Text("Details") }.frame(width: 100, height: 100)
+            .disabled(true).onTap { emit("explain") }
+        """)
+        let size = CGSize(width: 100, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var events: [String] = []
+        screen.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        let point = CGPoint(x: 50, y: 50)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["explain"])
+    }
+
     func testPressesAndDoubleTapsReportThePoint() throws {
         let document = try LoomCompiler.compile("""
         Rect().frame(width: 40, height: 40).margin(leading: 30, top: 10)
@@ -28,6 +84,7 @@ final class PressTests: XCTestCase {
         events = []
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         screen.move(outside, held: true)
+        screen.move(inside, held: false)
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true 10 20", "press false 60 -5", "press true 10 20"])
     }
@@ -46,11 +103,52 @@ final class PressTests: XCTestCase {
             events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
         }
+        screen.clock.uptime = { 0 }
         screen.frame(size, scale: 1, time: 0)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 5)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        let edge = CGPoint(x: 52, y: 52)
+        screen.move(edge, held: true)
+        screen.frame(size, scale: 1, time: 0.349)
+        XCTAssertEqual(events, ["press true"])
+        screen.frame(size, scale: 1, time: 0.35)
+        XCTAssertEqual(events, ["press true", "hold"])
+        screen.up(edge, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true", "hold", "press false"])
+    }
+
+    func testMovingThreePointsCancelsALongPress() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 100, height: 100).onLongPress { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(CGPoint(x: 50, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 50, y: 53), held: true)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testASecondPressStartsItsOwnDelay() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 100, height: 100).onLongPress(delay: 0.5) { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0.25)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0.6)
+        XCTAssertTrue(events.isEmpty)
+        screen.frame(size, scale: 1, time: 0.75)
+        XCTAssertEqual(events, ["hold"])
     }
 
     func testTapListsTheHeldModifiers() throws {

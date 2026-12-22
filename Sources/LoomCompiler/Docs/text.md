@@ -104,7 +104,7 @@ Text(spans: textRuns("When: D • Details", [
 ```
 
 - A zero-length replacement mark inserts text between its neighbours. An empty replacement deletes its range. A style that intersects replaced text covers the whole replacement. Links and selections use the displayed text.
-- Edits apply in source order, breaking ties in list order. An edit starting inside an earlier edit is skipped. A boundary inside a surrogate pair moves to its start.
+- Edits apply in source order, breaking ties in list order. An insertion comes before a replacement that starts at the same offset. An edit starting inside an earlier edit is skipped. A boundary inside a surrogate pair moves to its start.
 - If the text needs more than 512 runs, the last run keeps all remaining text. Only marks covering that entire run apply to it, so a short link cannot extend into unrelated text. A spoiler covering any part of the combined run hides it all.
 - Swift hosts can pass the same marks to `LoomTextEdits(text, marks: [(range: NSRange, replacement: String?)])`. Pass nil for a style. The result has `text` and one optional output range per input mark in `ranges`. Skip nil entries for invalid, conflicting or empty results. The initializer returns nil if the text or mark count exceeds the VM limits.
 
@@ -156,7 +156,7 @@ Use `text.containerSize(title, 13, maxWidth)` for the native text container's us
 
 `import text`, then `text.measure(string, font, maxWidth, lineLimit)` returns `[width, height, lineCount]` of the string shaped by CoreText exactly as hosts shape an attributed string (`TextSystem.shapeAttributedText`).
 
-Lines wrap at `maxWidth` (default unlimited) and the last of `lineLimit` lines ends in an ellipsis; `width` is the widest line rounded up and `height` is `lines × (floor(ascent + descent) + floor(12 %))`.
+Lines wrap at `maxWidth` (default unlimited) and the last of `lineLimit` lines ends in an ellipsis; a line break in the last of them takes no width and adds no ellipsis, so the width leaves room for the whole text, while a `Text` ends that line at the break with an ellipsis; `width` is the widest line rounded up and `height` is `lines × (floor(ascent + descent) + floor(12 %))`.
 
     let size = text.measure(name, ["size": 26, "weight": "medium"], 300)
     Text(name).frame(width: size[0], height: size[1])
@@ -284,9 +284,11 @@ Use it to place a glyph by what it draws, not by its advance: `offset(x: -text.i
 
 ## Text field properties
 
-### text, secure, placeholderLines
+### text, secure, placeholderLines, contentType
 
 `text("…")` is the text of a `Text`; `image("name")` the name of an `Image`; `placeholder("…")` belongs to a `TextField`. `secure()` makes a `TextField` a password field; `limit(n)` is its hard character limit (0: none). `placeholderLines(n)` lets an empty field's placeholder wrap onto up to n lines (0: as many as it needs) and keeps that height with text.
+
+`contentType("username" | "password" | "oneTimeCode")` names what the field holds so the system can offer autofill; any other name offers nothing.
 
 ### value, minValue, maxValue
 

@@ -2,6 +2,17 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+struct VectorStepPoints: RandomAccessCollection {
+    let scalars: ArraySlice<Float>
+    var startIndex: Int { 0 }
+    var endIndex: Int { scalars.count / 2 }
+
+    subscript(index: Int) -> (x: Double, y: Double) {
+        let i = scalars.startIndex + index * 2
+        return (Double(scalars[i]), Double(scalars[i + 1]))
+    }
+}
+
 extension VectorContent {
     func affine(_ index: Int32) -> Affine {
         let i = Int(index) * 6
@@ -9,13 +20,19 @@ extension VectorContent {
         return Affine(a: Double(transforms[i]), b: Double(transforms[i + 1]), c: Double(transforms[i + 2]), d: Double(transforms[i + 3]), tx: Double(transforms[i + 4]), ty: Double(transforms[i + 5]))
     }
 
-    func steps(_ n: VectorNode, _ visit: (VectorVerb, [(x: Double, y: Double)]) -> Void) {
+    func steps(_ n: VectorNode, _ visit: (VectorVerb, VectorStepPoints) -> Void) {
         var p = Int(n.pointStart)
         for i in Int(n.verbStart)..<Int(n.verbStart + n.verbCount) {
-            guard verbs.indices.contains(i), let verb = VectorVerb(rawValue: verbs[i]), p + verb.pointCount * 2 <= points.count else { return }
-            visit(verb, (0..<verb.pointCount).map { (Double(points[p + $0 * 2]), Double(points[p + $0 * 2 + 1])) })
-            p += verb.pointCount * 2
+            guard verbs.indices.contains(i), let verb = VectorVerb(rawValue: verbs[i]) else { return }
+            let end = p + verb.pointCount * 2
+            guard end <= points.count else { return }
+            visit(verb, VectorStepPoints(scalars: points[p..<end]))
+            p = end
         }
+    }
+
+    func clipsAll(_ n: VectorNode) -> Bool {
+        n.clip >= 0 && clips[Int(n.clip)].start == clips[Int(n.clip)].end
     }
 
     func box(_ n: VectorNode) -> CGRect? {
@@ -46,17 +63,19 @@ extension VectorContent {
 
 extension Canvas {
     func trace(_ c: VectorContent, _ n: VectorNode) {
-        var last = (x: 0.0, y: 0.0)
+        var last = (x: 0.0, y: 0.0), start = last
         c.steps(n) { verb, p in
             switch verb {
-            case .move: move(p[0].x, p[0].y)
+            case .move:
+                move(p[0].x, p[0].y)
+                start = p[0]
             case .line: line(p[0].x, p[0].y)
             case .quad:
                 cubic(last.x + (p[0].x - last.x) * 2 / 3, last.y + (p[0].y - last.y) * 2 / 3, p[1].x + (p[0].x - p[1].x) * 2 / 3, p[1].y + (p[0].y - p[1].y) * 2 / 3, p[1].x, p[1].y)
             case .cubic: cubic(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y)
             case .close: loom_path_close()
             }
-            last = p.last ?? last
+            last = p.last ?? start
         }
     }
 
@@ -72,6 +91,10 @@ extension Canvas {
         var i = from
         while i < to {
             let n = c.nodes[i]
+            if c.clipsAll(n) {
+                i = n.group ? Int(n.end) : i + 1
+                continue
+            }
             var inner = self
             inner.t = c.affine(n.transform).then(t)
             inner.alpha *= Double(n.opacity)
@@ -99,8 +122,10 @@ extension Canvas {
         guard outlines.count == 1, let outline = outlines.first.map({ c.clipNodes[$0] }), outline.verbCount > 5 else { return false }
         var path = Affine(), opacity = 1.0, painted: VectorNode?
         var stack: [(end: Int, at: Affine)] = []
+        var hidden = index
         for i in index..<(n.group ? Int(n.end) : index + 1) {
             let node = c.nodes[i]
+            if c.clipsAll(node) { hidden = max(hidden, node.group ? Int(node.end) : i + 1) }
             while let last = stack.last, last.end <= i { stack.removeLast() }
             let at = i == index ? t : c.affine(node.transform).then(stack.last?.at ?? t)
             if node.group {
@@ -108,7 +133,7 @@ extension Canvas {
                 if i != index { opacity *= Double(node.opacity) }
                 continue
             }
-            guard painted == nil, node.stroke.isNone, !node.fill.isNone, let box = c.box(node), at.bounds(box).insetBy(dx: -1, dy: -1).contains(area) else { return false }
+            guard painted == nil, i >= hidden, node.stroke.isNone, !node.fill.isNone, let box = c.box(node), at.bounds(box).insetBy(dx: -1, dy: -1).contains(area) else { return false }
             painted = node
             path = at
         }

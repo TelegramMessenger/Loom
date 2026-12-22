@@ -31,6 +31,15 @@ final class RegexCountedTests: XCTestCase {
         XCTAssertEqual(LoomRegex.matches("aaa", pattern: "^a{0,}$"), true)
         XCTAssertEqual(LoomRegex.matches("", pattern: "^(){0,2}$"), true)
         XCTAssertEqual(LoomRegex.matches("ab", pattern: "a{01}b{1,1}"), true)
+        XCTAssertEqual(LoomRegex.extract("0c_c", pattern: #"((x{0}|.)*)"#), "")
+        XCTAssertEqual(LoomRegex.extract("az", pattern: #"(a?|.)*"#), "a")
+        XCTAssertEqual(LoomRegex.extract("bz", pattern: #"(a?|.)*"#), "")
+        XCTAssertEqual(LoomRegex.extract("0z", pattern: #"(a?|.)*z"#), "0z")
+        XCTAssertNil(LoomRegex.extract("0", pattern: #"(a?|.)*z"#))
+        for pattern in ["^(a?|b?)$", "^(a?|b?)*$"] {
+            XCTAssertNil(LoomRegex.extract("x", pattern: pattern), pattern)
+            XCTAssertEqual(LoomRegex.matches("x", pattern: pattern), false, pattern)
+        }
     }
 
     func testRejectsIncompleteReversedAndOversizedCounts() {
@@ -76,7 +85,7 @@ final class RegexCountedTests: XCTestCase {
         for (pattern, expanded) in cases {
             let reference = try NSRegularExpression(pattern: pattern)
             for bits in 1..<128 {
-                let input = String(String(bits, radix: 2).dropFirst().map { $0 == "1" ? "a" : "b" })
+                let input = String(String(bits, radix: 2).dropFirst().map { $0 == "1" ? Character("a") : Character("b") })
                 let match = reference.firstMatch(in: input, range: NSRange(input.startIndex..., in: input))
                 let expected = match.map { (input as NSString).substring(with: $0.range) }
                 XCTAssertEqual(LoomRegex.extract(input, pattern: pattern), expected, "\(pattern) on \(input)")

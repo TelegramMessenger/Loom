@@ -41,7 +41,7 @@ extension Codegen {
 
     static func themeLeaves(_ e: ExprAST) -> [String] {
         switch e {
-        case let .enumCase(name): return [name]
+        case let .enumCase(name, _): return [name]
         case let .literal(.string(s)): return [s]
         case let .ternary(_, a, b): return themeLeaves(a) + themeLeaves(b)
         case let .binary(.coalesce, a, b): return themeLeaves(a) + themeLeaves(b)
@@ -113,7 +113,7 @@ extension Codegen {
     static func literalColorToken(_ m: Modifier) -> String? {
         guard case let .expr(e)? = m.args.first?.value else { return nil }
         switch e {
-        case let .enumCase(s): return s
+        case let .enumCase(s, _): return s
         case let .literal(.string(s)): return s
         default: return nil
         }
@@ -122,8 +122,8 @@ extension Codegen {
     mutating func lintTitledButtonInk(_ modifiers: ArraySlice<Modifier>, loc: Location, scope: Scope) {
         let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
         guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
-        let colorModifier = modifiers.last { $0.name == "color" }
-        let backgroundModifier = modifiers.last { $0.name == "background" }
+        let colorModifier = modifiers.last { PropKey.named($0.name) == .foreground }
+        let backgroundModifier = modifiers.last { PropKey.named($0.name) == .background }
         let ink: String? = colorModifier.map(Codegen.literalColorToken) ?? "accentText"
         let fill: String? = backgroundModifier.map(Codegen.literalColorToken) ?? "accent"
         guard let color = ink, let background = fill, color == background, color != "", color != "clear" else { return }
@@ -144,7 +144,7 @@ extension Codegen {
             let name: String
             switch e {
             case let .literal(.string(s)): name = s
-            case let .enumCase(s): name = s
+            case let .enumCase(s, _): name = s
             default: continue
             }
             guard Codegen.textTransitions.contains(name) else { continue }

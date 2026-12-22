@@ -527,10 +527,10 @@ enum ListMembership {
         }
     }
 
-    mutating func lookup(_ args: ValueBuffer, site: Int) -> Value? {
+    mutating func lookup(_ collection: Value, _ needle: Value, site: Int) -> Value? {
         if case .inactive = self { return nil }
-        guard args.count == 2, case let .list(items) = args[0], (32...512).contains(items.count),
-              let target = Self.key(args[1]) else { return nil }
+        guard case let .list(items) = collection, (32...512).contains(items.count),
+              let target = Self.key(needle) else { return nil }
         switch self {
         case .inactive: return nil
         case .first:
@@ -555,7 +555,7 @@ enum ListMembership {
         }
     }
     #else
-    func lookup(_ args: ValueBuffer, site: Int) -> Value? { nil }
+    func lookup(_ collection: Value, _ needle: Value, site: Int) -> Value? { nil }
     #endif
 }
 
@@ -857,7 +857,7 @@ public enum VM {
                     steps += cost(fn, args)
                     if steps > stepLimit {
                         r = .null
-                    } else if fn == .contains, let result = stack.membership.lookup(args, site: pc) {
+                    } else if fn == .contains, n == 2, let result = stack.membership.lookup(args[0], args[1], site: pc) {
                         r = result
                     } else {
                         r = call(fn, args, env)
@@ -1429,7 +1429,17 @@ public enum VM {
 
     static func contains(_ a0: Value, _ a1: Value) -> Value {
         switch a0 {
-        case let .list(l): return .bool(l.contains { equal($0, a1) })
+        case let .list(items):
+            if case let .int(target) = a1 {
+                return .bool(items.contains { item in
+                    switch item {
+                    case let .int(value): return value == target
+                    case let .double(value): return Int(exactly: value) == target
+                    default: return false
+                    }
+                })
+            }
+            return .bool(items.contains { equal($0, a1) })
         case let .string(s):
             return .bool(LoomText.contains(s, a1.text))
         case let .record(r): return .bool(r[a1.text] != nil)
@@ -1682,6 +1692,6 @@ public enum VM {
             c = ColorRef.withOpacity(c, o)
         }
         let s = c.string
-        return s.utf8.count <= ColorRef.maxLength ? .string(s) : .null
+        return ColorRef.fits(s) ? .string(s) : .null
     }
 }

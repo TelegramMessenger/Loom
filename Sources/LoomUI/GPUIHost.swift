@@ -81,6 +81,7 @@ final class LoomGPUIWindowSurface {
     private var failed = false
     private var log = GPUIFrameLog()
     private(set) var submissions = 0
+    var keepsClock: Bool { stopClock != nil }
     var showsFrames: Bool { handle != nil && !failed }
 
     init(window: NSWindow) {
@@ -114,6 +115,8 @@ final class LoomGPUIWindowSurface {
 
     private(set) var submitSeconds = 0.0
     var statistics: GPUIMirror.Statistics { mirror.statistics }
+
+    func takeEncodingTimes() -> [Double]? { handle.flatMap { LoomGPUIRenderer.call(["encodingTimes", $0]) as? [Double] } }
 
     func pass(at driven: Double? = nil) { autoreleasepool { present(at: driven) } }
 
