@@ -124,7 +124,7 @@ struct Palette {
         ("sidebarIconSelected", "accent"), ("sidebarTextSelected", "accent"), ("sidebarBadge", "accent"), ("sidebarBadgeMuted", "grayIcon"),
         ("searchField", "surface"), ("searchFieldFocused", "surface"), ("searchFieldBorder", "separator"), ("onlineDot", "accent"), ("accentIcon", "accent"), ("delivery", "accentIcon"), ("draftLabel", "red"),
         ("chatListService", "secondary"), ("chatListPreview", "secondary"), ("chatListDate", "secondary"), ("chatListArchiveName", "text"), ("sectionBar", "surface"), ("sectionBarText", "secondary"),
-        ("accentFill", "accent"), ("panelBackground", "card"), ("boxTitle", "text"), ("rowText", "text"), ("controlOff", "grayIcon"), ("toggleOff", "track"),
+        ("accentFill", "accent"), ("panelBackground", "card"), ("boxTitle", "text"), ("rowText", "text"), ("controlOff", "grayIcon"), ("toggleOff", "track"), ("disabledTrack", "track"),
         ("buttonHover", "highlight"), ("buttonRipple", "highlight"), ("dangerHover", "highlight"), ("divider", "background"), ("shadowLine", "separator"),
         ("tooltip", "background"), ("tooltipText", "text"), ("tooltipBorder", "separator"), ("toast", "background"), ("toastText", "text"),
         ("filledButton", "accent"), ("accentHighlight", "accent"), ("filledButtonHover", "accentHighlight"), ("filledButtonText", "accentText"),

@@ -495,13 +495,13 @@ final class Painter {
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let on = e.style.value != 0
         let k = max(0, min(bounds.width / 44, bounds.height / 24))
-        var c = c
-        if e.style.disabled { c.alpha *= 0.5 }
+        let disabled = e.style.disabled
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
-        c.fill(track, Radii(Double(track.height) / 2), on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff"))
+        let ink = disabled ? palette.ink(e.style.disabledTint, "disabledTrack") : on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff")
+        c.fill(track, Radii(Double(track.height) / 2), ink)
         let knob = CGRect(x: track.minX + (on ? 16 : 2) * k, y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
         c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))
-        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1))
+        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, disabled ? 0.6 : 1))
     }
 
     static func segmentFrames(_ e: Element, _ type: Typesetter) -> [CGRect] {
