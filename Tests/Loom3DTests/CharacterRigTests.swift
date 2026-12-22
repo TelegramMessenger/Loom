@@ -338,6 +338,20 @@ final class CharacterRigTests: XCTestCase {
         }
     }
 
+
+    func testSpringChainsKeepTheirOwnSettingsAfterAChange() throws {
+        let (v, p) = try view("""
+            Model("rig.glb").play("idle").springBones(["missing_1", "missing_2"], stiffness: 0.9).springBones(["scarf_1", "scarf_2", "scarf_3"], stiffness: soft).id("hero")
+        """, states: "state soft = 0.2")
+        p.tick(1 / 60)
+        v.runtime.set("soft", .double(0.4))
+        v.updateNow()
+        p.scene.update()
+        p.tick(1 / 60)
+        let rig = try XCTUnwrap(p.scene.node("hero")?.rig)
+        XCTAssertEqual(rig.chains.count, 1)
+        XCTAssertEqual(rig.chains.first?.spec.stiffness ?? 0, 0.4, accuracy: 1e-6)
+    }
 }
 
 private typealias F2 = SIMD2<Float>
