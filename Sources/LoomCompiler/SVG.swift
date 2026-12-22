@@ -919,9 +919,11 @@ struct SVGBuilder {
         let outer = viewport
         defer { viewport = outer }
         if target.name == "symbol" || target.name == "svg" {
-            var size = props(target).filter { $0.key == "width" || $0.key == "height" }
-            size.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
-            guard let fit = nestedViewport(target, size) else { return }
+            var geometry = props(target).filter {
+                $0.key == "width" || $0.key == "height" || (target.name == "svg" && ($0.key == "x" || $0.key == "y"))
+            }
+            geometry.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
+            guard let fit = nestedViewport(target, geometry) else { return }
             content = fit
             g.children = target.children
             var attrs = target.attrs
