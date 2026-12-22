@@ -560,7 +560,7 @@ struct Parser {
 
     private mutating func argument() throws -> Arg {
         let label = consumeArgumentLabel()
-        let value: ArgValue = isSymbol("{") ? .action(try actionBlock()) : .expr(try expr())
+        let value: ArgValue = isSymbol("{") && !isSymbol("...", at: 1) ? .action(try actionBlock()) : .expr(try expr())
         return Arg(label: label, value: value)
     }
 

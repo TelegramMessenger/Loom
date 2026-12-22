@@ -572,6 +572,18 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testRecordSpreadInBracesIsAnArgument() throws {
+        let declarations = """
+        state base = ["title": "Old", "note": "kept"]
+        component Row(item) { Text(item.title + " " + item.note) }
+
+        """
+        for call in ["Row(item: { ...base, title: \"New\" })", "Row({ ...base, title: \"New\" })", "Row(item: [...base, \"title\": \"New\"])"] {
+            let runtime = LoomRuntime(document: try compile(declarations + call))
+            XCTAssertEqual(runtime.root.style.text, "New kept", call)
+        }
+    }
+
     func testRecordSpreadReplacesExistingFieldsAndPreservesShapeRules() throws {
         let document = try compile("""
         state output = ["done": false]
