@@ -1651,9 +1651,9 @@ public enum VM {
             guard let x = a0.asDouble, x >= 0 else { return .null }
             return .double(x.squareRoot())
         case .pow:
+            if case let .int(base) = a0, case let .int(exponent) = a1, let power = integerPower(base, exponent) { return .int(power) }
             guard let x = a0.asDouble, let y = a1.asDouble else { return .null }
             let r = Foundation.pow(x, y)
-            if case .int = a0, case let .int(e) = a1, e >= 0, r.magnitude < 9e15 { return .int(Int(r)) }
             return r.isFinite ? .double(r) : .null
         case .random:
             (env as? LoomSeedObserver)?.seed(a0.asInt ?? 0)

@@ -1524,14 +1524,31 @@ enum KMath {
     }
 
     static func pow(_ a: KS, _ b: KS) -> KS {
+        if a.tag == KS.tInt, b.tag == KS.tInt, let power = VM.integerPower(a.i, b.i) { return .int(power) }
         guard let x = a.asDouble, let y = b.asDouble else { return .null }
         let r = Foundation.pow(x, y)
-        if a.tag == KS.tInt, b.tag == KS.tInt, b.i >= 0, r.magnitude < 9e15 { return .int(Int(r)) }
         return r.isFinite ? .double(r) : .null
     }
 }
 
 extension VM {
+    static func integerPower(_ base: Int, _ exponent: Int) -> Int? {
+        guard exponent >= 0 else { return nil }
+        var result = 1, factor = base, remaining = exponent
+        while true {
+            if remaining & 1 == 1 {
+                let product = result.multipliedReportingOverflow(by: factor)
+                if product.overflow { return nil }
+                result = product.partialValue
+            }
+            remaining >>= 1
+            if remaining == 0 { return result }
+            let square = factor.multipliedReportingOverflow(by: factor)
+            if square.overflow { return nil }
+            factor = square.partialValue
+        }
+    }
+
     public static func kernelListing(program: [Expr], index: Int, speculate: Bool = true) -> String? {
         guard let k = Kernel.build(index, program, speculate: speculate) else { return nil }
         var out = "registers s\(k.sInit.count) v\(k.values) l\(k.lists) result \(k.result) base \(k.baseCost)\n"

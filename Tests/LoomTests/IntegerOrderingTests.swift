@@ -17,6 +17,22 @@ final class IntegerOrderingTests: XCTestCase {
         }
     }
 
+    func testIntegerPowersAreExact() throws {
+        let expression = Expr(code: [.slot(0), .slot(1), .call(.pow, 2)])
+        let kernel = try XCTUnwrap(Kernel.build(0, [expression]))
+        let cases: [(Int, Int, Value)] = [
+            (10, 18, .int(1_000_000_000_000_000_000)), (3, 39, .int(4_052_555_153_018_976_267)), (-3, 39, .int(-4_052_555_153_018_976_267)),
+            (2, 62, .int(1 << 62)), (-2, 63, .int(.min)), (2, 63, .double(9_223_372_036_854_775_808)), (.min, 1, .int(.min)),
+            (0, 0, .int(1)), (1, .max, .int(1)), (-1, .max, .int(-1)), (0, .max, .int(0)), (2, -1, .double(0.5)), (0, -1, .null)
+        ]
+        for (base, exponent, expected) in cases {
+            let slots: [Value] = [.int(base), .int(exponent)]
+            var steps = 0
+            XCTAssertEqual(VM.eval(expression, slots: slots, locals: [], env: nil), expected, "\(base) \(exponent)")
+            XCTAssertEqual(kernel.run(slots, ValueBuffer([]), nil, [expression], &steps), expected, "\(base) \(exponent)")
+        }
+    }
+
     func testRoundingPreservesExactIntegerInputs() {
         let large = (1 << 53) + 1
         for fn in [Builtin.round, .floor, .ceil] {
