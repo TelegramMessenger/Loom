@@ -39,6 +39,7 @@ final class Screen: LoomRuntimeDelegate {
     private let tooltips: Tooltips
     private static var sessions: UInt32 = 0
     private var scrollRouter = ScrollRouter()
+    private var pageSettles: [ObjectIdentifier: () -> Void] = [:]
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
@@ -788,7 +789,7 @@ final class Screen: LoomRuntimeDelegate {
                 let id = String(describing: ObjectIdentifier(e))
                 targets.append(ScrollTarget(id: id, axis: .vertical, offset: Double(e.scrollOffset.y), maxOffset: Double(max(0, e.maxScrollOffset))))
                 elements[id] = e
-            } else if e.kind == .hscroll {
+            } else if e.kind == .hscroll, !(e.isPager && e.style.disabled) {
                 let id = String(describing: ObjectIdentifier(e))
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
@@ -818,6 +819,8 @@ final class Screen: LoomRuntimeDelegate {
                 e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
                 painter.scrolled = (e, painter.time)
                 more(e)
+            } else if e.isPager {
+                swipe(e, to: CGFloat(step.newOffset))
             } else {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
@@ -854,6 +857,47 @@ final class Screen: LoomRuntimeDelegate {
         if let pressing, pressing.style.onMagnify != nil { return pressing }
         guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
         return e
+    }
+
+    private func swipe(_ pager: Element, to x: CGFloat) {
+        let width = pager.frame.width - pager.style.padding.horizontal
+        guard width > 0 else { return }
+        let selected = pager.selectedPage
+        let delta = x - LayoutEngine.pagerRest(pager, page: selected, width: width)
+        let offset = max(-width, min(width, pager.rightToLeft ? delta : -delta))
+        pager.pagerOffset = offset
+        pager.pagerKeep = offset > 0 ? selected - 1 : offset < 0 ? selected + 1 : -1
+        pager.scrollOffset.x = LayoutEngine.pagerScroll(pager, page: selected, offset: offset, width: width)
+        firePage(pager, position: CGFloat(selected) - offset / width, animated: false)
+        let id = ObjectIdentifier(pager)
+        pageSettles[id]?()
+        pageSettles[id] = clock.schedule(scrollRouter.gestureTimeout) { [weak self, weak pager] in
+            self?.pageSettles[id] = nil
+            if let pager { self?.settlePage(pager, width: width) }
+        }
+    }
+
+    private func settlePage(_ pager: Element, width: CGFloat) {
+        guard pager.parent != nil || pager === runtime.root else { return }
+        let selected = pager.selectedPage, offset = pager.pagerOffset
+        let step = abs(offset) <= width / 2 ? 0 : offset > 0 ? -1 : 1
+        let target = max(0, min(selected + step, pager.pageCount - 1))
+        pager.pagerOffset = 0
+        pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: width)
+        if target != selected {
+            if pager.style.binding != nil {
+                runtime.writeBinding(pager, .int(target))
+            } else if let action = pager.style.onChange {
+                runtime.perform(action: action, on: pager, arguments: [.int(target)], directInput: true)
+            }
+            _ = session.layout(in: size)
+        }
+        firePage(pager, position: CGFloat(pager.selectedPage), animated: true)
+    }
+
+    private func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
+        guard let action = pager.style.onPage else { return }
+        runtime.perform(action: action, on: pager, arguments: [.double(Double(position)), .bool(animated)])
     }
 
     private func more(_ scroll: Element) {
