@@ -3375,7 +3375,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         let source = runtime
-        source.writeBinding(e, .string(f.stringValue))
+        if e.style.binding != nil {
+            source.writeBinding(e, .string(f.stringValue))
+        } else if let change = e.style.onChange {
+            source.perform(action: change, on: e, arguments: [.string(f.stringValue)])
+        }
         guard runtime === source, fields[id] === f else { return }
         let text = boundText(e)
         boundFieldTexts[id] = text
