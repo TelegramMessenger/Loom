@@ -289,6 +289,40 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(session.musicVolumes, [0, 0])
     }
 
+    func testMusicThatDoesNotLoopEndsWithoutUpdates() {
+        let clip = tone(0.3)
+        session.playMusic(clip, fade: 0, loop: false)
+        XCTAssertFalse(session.needsUpdates)
+        _ = engine.render(frames: 24000)
+        session.reapIdle()
+        XCTAssertEqual(session.currentMusic, "")
+        XCTAssertFalse(session.isPlaying(clip.name))
+        XCTAssertFalse(session.hasActivity)
+    }
+
+    func testFinishedMusicPlaysAgainWithoutUpdates() {
+        let clip = tone(0.3)
+        session.playMusic(clip, fade: 0, loop: false)
+        _ = engine.render(frames: 24000)
+        session.playMusic(clip, fade: 0, loop: false)
+        let b = engine.render(frames: 4800)!
+        XCTAssertGreaterThan(rms(b, channel: 0), 0.05)
+        XCTAssertEqual(session.currentMusic, clip.name)
+    }
+
+    func testPausedMusicThatDoesNotLoopKeepsItsPlace() {
+        let clip = tone(0.3)
+        session.playMusic(clip, fade: 0, loop: false)
+        _ = engine.render(frames: 4800)
+        session.setUserPaused(true)
+        _ = engine.render(frames: 24000)
+        session.reapIdle()
+        XCTAssertEqual(session.currentMusic, clip.name)
+        session.setUserPaused(false)
+        session.reapIdle()
+        XCTAssertEqual(session.currentMusic, clip.name)
+    }
+
     func testMusicDisallowedWhenSettingsForbid() {
         var s = session.settings
         s.allowsMusic = false

@@ -761,6 +761,7 @@ public final class LoomAudioSession {
     public func playMusic(_ clip: LoomAudioClip, fade: Double = 1, volume: Float = 1, loop: Bool = true) {
         guard settings.allowsMusic else { return }
         let vol = clamp(volume, 0, 1)
+        endFinishedMusic(engine.now)
         if musicName == clip.name, !decks.isEmpty, decks[deck].active {
             musicTarget = vol
             if musicFade == nil { decks[deck].player.volume = vol } else { musicFade?.to[deck] = vol }
@@ -829,7 +830,11 @@ public final class LoomAudioSession {
                 }
             }
         }
-        if !musicName.isEmpty, !musicLoop, !decks.isEmpty, decks[deck].ends <= now {
+        endFinishedMusic(now)
+    }
+
+    private func endFinishedMusic(_ now: Double) {
+        if !paused, !musicName.isEmpty, !musicLoop, !decks.isEmpty, decks[deck].ends <= now {
             decks[deck].halt()
             decks[deck].active = false
             decks[deck].clip = nil
@@ -903,7 +908,9 @@ public final class LoomAudioSession {
     }
 
     public func reapIdle() {
-        reap(engine.now)
+        let now = engine.now
+        reap(now)
+        endFinishedMusic(now)
         stats.activeVoices = activeVoices
         if !hasActivity, !paused { engine.noteIdle() }
     }
