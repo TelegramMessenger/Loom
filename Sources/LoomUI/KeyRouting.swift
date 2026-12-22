@@ -62,7 +62,7 @@ extension LoomView {
         guard let e = focused else { return false }
         switch name {
         case "space", "return", "escape": return true
-        case "left", "right": return e.kind == .slider
+        case "left", "right": return e.kind == .slider || e.kind == .stepSlider
         default: return false
         }
     }

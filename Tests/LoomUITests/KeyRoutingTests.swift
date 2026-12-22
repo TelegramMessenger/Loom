@@ -62,6 +62,41 @@ final class KeyRoutingTests: XCTestCase {
         XCTAssertGreaterThan(slot(view, "v").asDouble ?? 0, 0.5)
     }
 
+    func testFocusedStepSliderKeepsArrows() throws {
+        let view = try make("""
+        state v = 0
+        state log = []
+        VStack { StepSlider(value: v, steps: ["A", "B", "C"]).fillWidth().onChange { v = newValue }.id("slider") }
+        on key(name) { log.append(name) }
+        """)
+        view.routesKeys = true
+        view.focus(try XCTUnwrap(view.element(id: "slider")))
+        XCTAssertTrue(view.automationKey("right"))
+        view.updateNow()
+        XCTAssertEqual(slot(view, "v"), .int(1))
+        XCTAssertTrue(view.automationKey("left"))
+        XCTAssertTrue(view.automationKey("up"))
+        view.updateNow()
+        XCTAssertEqual(slot(view, "v"), .int(0))
+        XCTAssertEqual(slot(view, "log"), .list([.string("up")]))
+    }
+
+    func testFocusedStepSliderKeepsRoutedGameArrows() throws {
+        let view = try make("""
+        state v = 0
+        state log = []
+        VStack { StepSlider(value: v, steps: ["A", "B", "C"]).fillWidth().onChange { v = newValue }.id("slider") }
+        on key(name) { log.append(name) }
+        """)
+        view.focus(try XCTUnwrap(view.element(id: "slider")))
+        let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                   characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
+        view.routeGameKey(right, down: true)
+        view.updateNow()
+        XCTAssertEqual(slot(view, "v"), .int(1))
+        XCTAssertEqual(slot(view, "log"), .list([]))
+    }
+
     func testTabActivatesOnlyTheChosenViewThatFitsAlternative() throws {
         let view = try make("""
         state activated = []
