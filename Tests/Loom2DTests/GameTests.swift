@@ -97,6 +97,31 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(p.records.count, 1, "a respawned body gets its joint again")
     }
 
+    func testAMissingOrRemovedJointTargetKeepsTheBodysOtherJoints() throws {
+        let v = try view("""
+        state hasHook = true
+        Physics(gravity: [0, 0]) {
+            if hasHook { Rect().frame(width: 20, height: 20).offset(x: 40, y: 40).body(.static).id("hook") }
+            Rect().frame(width: 20, height: 20).offset(x: 200, y: 40).body(.static).id("post")
+            Rect().frame(width: 20, height: 20).offset(x: 120, y: 200).body(.dynamic)
+                .joint(to: "nobody", kind: .distance)
+                .joint(to: "hook", kind: .distance)
+                .joint(to: "post", kind: .distance)
+                .id("bob")
+        }.frame(width: 400, height: 600)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        let post = try XCTUnwrap(p.bodies.first { $0.element.style.id == "post" }).id
+        XCTAssertEqual(p.records.count, 2, "the joints with existing targets build while the missing one waits")
+        v.runtime.set("hasHook", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(p.records.count, 1, "removing one target keeps the body's other joint")
+        XCTAssertEqual(try XCTUnwrap(p.records.first?.target), post)
+        v.runtime.set("hasHook", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(p.records.count, 2, "a returning target builds its joint again")
+    }
+
     func testEveryJointKindBuilds() throws {
         let kinds = ["spring", "distance", "revolute", "weld", "rope", "prismatic", "wheel"]
         var rows = ""

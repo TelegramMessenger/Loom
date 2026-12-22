@@ -1582,26 +1582,32 @@ extension LoomPhysicsPlugin {
         pendingJoints = false
         var byId: [String: Int32] = [:]
         for b in bodies where !b.element.style.id.isEmpty { byId[b.element.style.id] = b.id }
+        var existing: [Int32: Set<Int>] = [:]
+        for r in records { existing[r.owner, default: []].insert(r.slot) }
         let limit = jointLimit
         var built = false
         for i in bodies.indices where !bodies[i].jointsBuilt {
             guard case let .list(items) = bodies[i].joint else { bodies[i].jointsBuilt = true; continue }
             var targets: [Int: (Int32, String)] = [:]
-            var ready = true
+            var complete = true
             for (slot, item) in items.prefix(16).enumerated() where !bodies[i].brokenJoints.contains(slot) {
                 guard case let .record(r) = item else { continue }
                 let to = r["to"]?.asString ?? ""
                 if to.isEmpty { targets[slot] = (-1, "") }
                 else if let t = byId[to], t != bodies[i].id { targets[slot] = (t, "") }
                 else if anchors[to] != nil { targets[slot] = (-1, to) }
-                else { ready = false; break }
+                else { complete = false }
             }
-            guard ready else { pendingJoints = true; continue }
-            bodies[i].jointsBuilt = true
+            bodies[i].jointsBuilt = complete
+            if !complete { pendingJoints = true }
             for (slot, item) in items.prefix(16).enumerated() {
                 guard stats.joints < limit else { break }
-                guard case let .record(r) = item, let (target, anchorId) = targets[slot] else { continue }
-                if build(owner: bodies[i], r, target: target, anchorId: anchorId, slot: slot) { built = true }
+                guard case let .record(r) = item, let (target, anchorId) = targets[slot],
+                      existing[bodies[i].id]?.contains(slot) != true else { continue }
+                if build(owner: bodies[i], r, target: target, anchorId: anchorId, slot: slot) {
+                    built = true
+                    existing[bodies[i].id, default: []].insert(slot)
+                }
             }
         }
         return built
@@ -1616,18 +1622,21 @@ extension LoomPhysicsPlugin {
     }
 
     func dropJoints(touching body: Int32) {
-        var owners: Set<Int32> = [body]
-        for r in records where r.target == body { owners.insert(r.owner) }
+        var rebuild = Set<Int32>()
         var k = records.count - 1
         while k >= 0 {
-            if owners.contains(records[k].owner) { destroy(at: k) }
+            let r = records[k]
+            if r.owner == body || r.target == body {
+                if r.owner != body { rebuild.insert(r.owner) }
+                destroy(at: k)
+            }
             k -= 1
         }
-        guard owners.count > 1 else { return }
-        for i in bodies.indices where bodies[i].id != body && owners.contains(bodies[i].id) {
+        guard !rebuild.isEmpty else { return }
+        for i in bodies.indices where rebuild.contains(bodies[i].id) {
             bodies[i].jointsBuilt = false
-            pendingJoints = true
         }
+        pendingJoints = true
     }
 
     func anchorJoints(_ r: JointRecord) -> ArraySlice<Int32> { r.joints.prefix(r.links.isEmpty ? 1 : 2) }
