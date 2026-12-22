@@ -14,6 +14,7 @@ final class GPUIMirror {
         var drawn = 0
         var skipped = 0
         var unsupported = 0
+        var reused = 0
         var walkSeconds = 0.0
         var uploadSeconds = 0.0
     }
@@ -45,10 +46,23 @@ final class GPUIMirror {
     private var colors: [ObjectIdentifier: (CGColor, UInt32)] = [:]
     private let encoder = GPUIDisplayEncoder()
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    var incremental = true
+    var cache: [ObjectIdentifier: GPUIMirrorCacheEntry] = [:]
+    var seen: Set<ObjectIdentifier> = []
+    private var previousItems: [GPUIItem] = []
+    private var previousNatives: [CGRect] = []
+    private var encoded = false
 
     init() { hook = Self.makeHook() }
 
-    func reset() { resources.reset() }
+    func reset() {
+        resources.reset()
+        cache.removeAll(keepingCapacity: true)
+        seen.removeAll(keepingCapacity: true)
+        previousItems = []
+        previousNatives = []
+        encoded = false
+    }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double) -> GPUIMirrorFrame {
         let result = frame(root: root, size: size, scale: scale, time: time, sink: encoder)
@@ -61,20 +75,35 @@ final class GPUIMirror {
         self.scale = max(1, scale)
         sequence += 1
         statistics = Statistics()
+        previousItems = items
+        previousNatives = natives
         items.removeAll(keepingCapacity: true)
         natives.removeAll(keepingCapacity: true)
         animates = false
         delay = 0
         onlyChild.removeAll(keepingCapacity: true)
+        seen.removeAll(keepingCapacity: true)
         if colors.count > 4096 { colors.removeAll(keepingCapacity: true) }
+        if resources.hasPendingWork { cache.removeAll(keepingCapacity: true) }
         resources.beginFrame()
         walkRoot(root, size: size)
+        if incremental {
+            cache = cache.filter { seen.contains($0.key) }
+        } else {
+            cache.removeAll(keepingCapacity: true)
+        }
         let walked = CACurrentMediaTime()
-        sink.begin(sequence: sequence, time: time)
-        resources.register(in: sink)
-        for item in items { sink.draw(item) }
-        resources.release(in: sink)
-        sink.end()
+        if incremental, encoded, sink === encoder, items == previousItems, natives == previousNatives, !resources.pendingSinkWork {
+            resources.release(in: sink)
+            encoder.retime(sequence: sequence, time: time)
+        } else {
+            sink.begin(sequence: sequence, time: time)
+            resources.register(in: sink)
+            for item in items { sink.draw(item) }
+            resources.release(in: sink)
+            sink.end()
+            encoded = sink === encoder
+        }
         statistics.walkSeconds = walked - started
         statistics.uploadSeconds = CACurrentMediaTime() - walked
         if Self.logs, sequence == 1 || sequence % 60 == 0 {
@@ -93,12 +122,19 @@ final class GPUIMirror {
             ? CGAffineTransform(translationX: -bounds.origin.x, y: -bounds.origin.y)
             : CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -bounds.origin.x, ty: bounds.origin.y + bounds.size.height)
         let space = GPUIMirrorSpace(local: local, clip: CGRect(origin: .zero, size: size), flipped: flipped)
-        let node = GPUIMirrorNode(layer: root, shown: shown, kind: kind(of: root), space: space, bounds: bounds)
+        let kind = kind(of: root)
+        let node = GPUIMirrorNode(layer: root, shown: shown, kind: kind, space: space, bounds: bounds)
+        let mark = items.count
+        let nativeMark = natives.count
+        if replay(root, shown: shown, kind: kind, space: space, opacity: 1, parent: nil) { return }
         let first = natives.count
         paint(node)
-        guard natives.count > first else { return }
-        let inverse = local.inverted()
-        natives = natives.map { $0.applying(inverse) }
+        if natives.count > first {
+            let inverse = local.inverted()
+            natives = natives.map { $0.applying(inverse) }
+        }
+        remember(root, shown: shown, kind: kind, space: space, opacity: 1, mark: mark, nativeMark: nativeMark,
+                 visitedMark: 0, drawnMark: 0, skippedMark: 0, unsupportedMark: 0, skipped: false)
     }
 
     func kind(of layer: CALayer) -> GPUIMirrorKind {
@@ -288,24 +324,123 @@ final class GPUIMirror {
         var node = GPUIMirrorNode(layer: layer, shown: shown, kind: kind, space: placed.space, bounds: bounds)
         let rect = node.rect
         guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width.isFinite, rect.size.height.isFinite else { return }
+        let mark = items.count
+        let nativeMark = natives.count
+        let visitedMark = statistics.visited
+        let drawnMark = statistics.drawn
+        let skippedMark = statistics.skipped
+        let unsupportedMark = statistics.unsupported
+        if replay(layer, shown: shown, kind: kind, space: placed.space, opacity: opacity, parent: parent) { return }
         if !rect.intersects(space.clip) {
             let shadow = shown.shadowOpacity > 0
             if shown.masksToBounds || node.kind == .native || (!shadow && !node.kind.isSpecial && layer.sublayers == nil && !contentsOverflow(node)) {
                 statistics.skipped += 1
+                remember(layer, shown: shown, kind: kind, space: placed.space, opacity: opacity, mark: mark, nativeMark: nativeMark,
+                         visitedMark: visitedMark, drawnMark: drawnMark, skippedMark: skippedMark, unsupportedMark: unsupportedMark, skipped: true)
                 return
             }
         }
         if node.kind == .transform {
             grouped(opacity) { children(of: node) }
+            remember(layer, shown: shown, kind: kind, space: placed.space, opacity: opacity, mark: mark, nativeMark: nativeMark,
+                     visitedMark: visitedMark, drawnMark: drawnMark, skippedMark: skippedMark, unsupportedMark: unsupportedMark, skipped: false)
             return
         }
         guard needsPush(node) else {
             masked(node, opacity: opacity)
+            remember(layer, shown: shown, kind: kind, space: placed.space, opacity: opacity, mark: mark, nativeMark: nativeMark,
+                     visitedMark: visitedMark, drawnMark: drawnMark, skippedMark: skippedMark, unsupportedMark: unsupportedMark, skipped: false)
             return
         }
         guard let pushed = node.space.pushed() else { return }
         node.space = pushed.space
         scoped(.pushTransform(pushed.transform), .popTransform) { masked(node, opacity: opacity) }
+        remember(layer, shown: shown, kind: kind, space: placed.space, opacity: opacity, mark: mark, nativeMark: nativeMark,
+                 visitedMark: visitedMark, drawnMark: drawnMark, skippedMark: skippedMark, unsupportedMark: unsupportedMark, skipped: false)
+    }
+
+    private func replay(_ layer: CALayer, shown: CALayer, kind: GPUIMirrorKind, space: GPUIMirrorSpace, opacity: Float, parent: CALayer?) -> Bool {
+        guard incremental else { return false }
+        let id = ObjectIdentifier(layer)
+        seen.insert(id)
+        guard let entry = cache[id] else { return false }
+        let stamp = capture(layer, shown: shown, kind: kind)
+        guard stamp == entry.stamp, opacity == entry.opacity, delay == entry.delay, scale == entry.scale else { return false }
+        let nested = signature(of: layer)
+        guard nested.hash == entry.signature else { return false }
+        if nested.animated, time != entry.time { return false }
+        let key = GPUIMirrorSpaceKey(space)
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        if key != entry.space {
+            guard let shift = translation(from: entry.space, to: key) else { return false }
+            dx = shift.x
+            dy = shift.y
+            let node = GPUIMirrorNode(layer: layer, shown: shown, kind: kind, space: space, bounds: shown.bounds)
+            let shadow = shown.shadowOpacity > 0 ? shown.shadowRadius * space.scale : 0
+            if entry.skipped {
+                guard !node.rect.intersects(space.clip) else { return false }
+            } else if entry.space.clip == space.clip {
+                let oldRect = node.rect.offsetBy(dx: -dx, dy: -dy)
+                guard fullyInside(oldRect, clip: entry.space.clip, shadow: shadow),
+                      fullyInside(node.rect, clip: space.clip, shadow: shadow) else { return false }
+            }
+        }
+        if entry.skipped {
+            statistics.skipped += 1
+            statistics.reused += 1
+            markSeen(layer)
+            return true
+        }
+        if dx != 0 || dy != 0 {
+            items.append(contentsOf: entry.items.map { $0.translated(dx: dx, dy: dy) })
+            natives.append(contentsOf: entry.natives.map { $0.offsetBy(dx: dx, dy: dy) })
+        } else {
+            items.append(contentsOf: entry.items)
+            natives.append(contentsOf: entry.natives)
+        }
+        resources.keep(entry.handles)
+        statistics.visited += max(0, entry.visited - 1)
+        statistics.drawn += entry.drawn
+        statistics.skipped += entry.skippedCount
+        statistics.unsupported += entry.unsupported
+        statistics.reused += 1
+        if entry.animates { animates = true }
+        markSeen(layer)
+        _ = parent
+        return true
+    }
+
+    private func markSeen(_ layer: CALayer) {
+        seen.insert(ObjectIdentifier(layer))
+        if let mask = layer.mask { markSeen(mask) }
+        for child in layer.sublayers ?? [] { markSeen(child) }
+    }
+
+    private func remember(_ layer: CALayer, shown: CALayer, kind: GPUIMirrorKind, space: GPUIMirrorSpace, opacity: Float,
+                          mark: Int, nativeMark: Int, visitedMark: Int, drawnMark: Int, skippedMark: Int, unsupportedMark: Int, skipped: Bool) {
+        guard incremental else { return }
+        let id = ObjectIdentifier(layer)
+        seen.insert(id)
+        let entry = cache[id] ?? GPUIMirrorCacheEntry()
+        let nested = signature(of: layer)
+        entry.stamp = capture(layer, shown: shown, kind: kind)
+        entry.signature = nested.hash
+        entry.space = GPUIMirrorSpaceKey(space)
+        entry.opacity = opacity
+        entry.delay = delay
+        entry.scale = scale
+        entry.time = time
+        entry.animated = nested.animated
+        entry.skipped = skipped
+        entry.items = Array(items.dropFirst(mark))
+        entry.natives = Array(natives.dropFirst(nativeMark))
+        entry.handles = entry.items.flatMap(\.handles)
+        entry.visited = max(1, statistics.visited - visitedMark + 1)
+        entry.drawn = statistics.drawn - drawnMark
+        entry.skippedCount = statistics.skipped - skippedMark
+        entry.unsupported = statistics.unsupported - unsupportedMark
+        entry.animates = animates
+        cache[id] = entry
     }
 
     private func blendOpacity(_ layer: CALayer) -> Float {

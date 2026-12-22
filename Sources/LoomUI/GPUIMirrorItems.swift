@@ -134,6 +134,7 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
 
     private var bytes: [UInt8] = []
     private(set) var data = Data()
+    private(set) var mutatedResources = false
 
     private func word(_ value: UInt32) {
         bytes.append(UInt8(truncatingIfNeeded: value))
@@ -181,6 +182,7 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
 
     func begin(sequence: UInt64, time: Double) {
         bytes.removeAll(keepingCapacity: true)
+        mutatedResources = false
         record(.begin, 24)
         word(2)
         word(0)
@@ -188,7 +190,27 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         wide(time.bitPattern)
     }
 
+    func retime(sequence: UInt64, time: Double) {
+        guard data.count >= 32 else { return begin(sequence: sequence, time: time) }
+        var next = data
+        func write(_ value: UInt64, at offset: Int) {
+            next[offset] = UInt8(truncatingIfNeeded: value)
+            next[offset + 1] = UInt8(truncatingIfNeeded: value >> 8)
+            next[offset + 2] = UInt8(truncatingIfNeeded: value >> 16)
+            next[offset + 3] = UInt8(truncatingIfNeeded: value >> 24)
+            next[offset + 4] = UInt8(truncatingIfNeeded: value >> 32)
+            next[offset + 5] = UInt8(truncatingIfNeeded: value >> 40)
+            next[offset + 6] = UInt8(truncatingIfNeeded: value >> 48)
+            next[offset + 7] = UInt8(truncatingIfNeeded: value >> 56)
+        }
+        write(sequence, at: 16)
+        write(time.bitPattern, at: 24)
+        data = next
+        bytes = Array(next)
+    }
+
     func register(_ image: GPUIImageUpload) {
+        mutatedResources = true
         record(.registerImage, 28 + image.rgba.count)
         resource(image.resource)
         word(UInt32(image.width))
@@ -198,6 +220,7 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
     }
 
     func register(path: GPUIResource, commands: [GPUIPathCommand]) {
+        mutatedResources = true
         record(.registerPath, 20 + commands.count * 28)
         resource(path)
         word(UInt32(commands.count))
@@ -210,11 +233,13 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
     }
 
     func release(image: GPUIResource) {
+        mutatedResources = true
         record(.releaseImage, 16)
         resource(image)
     }
 
     func release(path: GPUIResource) {
+        mutatedResources = true
         record(.releasePath, 16)
         resource(path)
     }

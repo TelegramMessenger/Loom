@@ -60,6 +60,7 @@ final class GPUIMirrorResources {
     private var epoch = 0
     private var images: [Key: Entry] = [:]
     private var paths: [Key: Entry] = [:]
+    private var handles: [UInt64: Entry] = [:]
     private var conversions: [Conversion] = []
     private var ready: [(Entry, GPUIImageUpload)] = []
     private var levels: [ObjectIdentifier: (CGImage, Float)] = [:]
@@ -78,6 +79,7 @@ final class GPUIMirrorResources {
         epoch += 1
         images.removeAll()
         paths.removeAll()
+        handles.removeAll()
         levels.removeAll()
         conversions.removeAll()
         ready.removeAll()
@@ -107,6 +109,7 @@ final class GPUIMirrorResources {
         let entry = Entry(owner: image, resource: Self.makeHandle(), size: CGSize(width: image.width, height: image.height), opaque: opaque)
         entry.lastFrame = frame
         images[key] = entry
+        handles[entry.resource.handle] = entry
         convertLater(entry, image)
         return shown(entry)
     }
@@ -121,6 +124,7 @@ final class GPUIMirrorResources {
         let entry = Entry(owner: owner, resource: Self.makeHandle(), size: CGSize(width: width, height: height), opaque: false)
         entry.lastFrame = frame
         images[key] = entry
+        handles[entry.resource.handle] = entry
         ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, rgba: data)))
         return shown(entry)
     }
@@ -168,6 +172,7 @@ final class GPUIMirrorResources {
         let entry = Entry(owner: path, resource: Self.makeHandle(), size: .zero, opaque: false)
         entry.lastFrame = frame
         paths[key] = entry
+        handles[entry.resource.handle] = entry
         newPaths.append((entry.resource, Self.commands(path)))
         return entry.resource
     }
@@ -220,8 +225,21 @@ final class GPUIMirrorResources {
         entry.resource.generation = generation
         entry.lastFrame = frame
         images[key] = entry
+        handles[entry.resource.handle] = entry
         ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, rgba: data)))
         return shown(entry)
+    }
+
+    func keep(_ resourceHandles: [UInt64]) {
+        for handle in resourceHandles { handles[handle]?.lastFrame = frame }
+    }
+
+    var pendingSinkWork: Bool {
+        if !ready.isEmpty || !conversions.isEmpty || !newPaths.isEmpty { return true }
+        if images.values.contains(where: { $0.converting }) { return true }
+        if images.values.contains(where: { $0.lastFrame != frame && frame - $0.lastFrame >= Self.retainedFrames && $0.registered }) { return true }
+        if paths.values.contains(where: { $0.lastFrame != frame && frame - $0.lastFrame >= Self.retainedFrames }) { return true }
+        return false
     }
 
     private static func context(_ width: Int, _ height: Int) -> CGContext? {
@@ -290,6 +308,7 @@ final class GPUIMirrorResources {
                 continue
             }
             images[key] = nil
+            handles[entry.resource.handle] = nil
             if entry.registered { sink.release(image: entry.resource) }
         }
         for (key, entry) in paths where entry.lastFrame != frame {
@@ -298,6 +317,7 @@ final class GPUIMirrorResources {
                 continue
             }
             paths[key] = nil
+            handles[entry.resource.handle] = nil
             sink.release(path: entry.resource)
         }
         hasPendingWork = waiting || images.values.contains { $0.converting }
