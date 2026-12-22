@@ -13,6 +13,7 @@ final class Painter {
     var selection: TextSelection?
     let texts = FieldTexts()
     var art: ((String, Canvas, CGRect) -> Bool)?
+    var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
@@ -29,6 +30,7 @@ final class Painter {
         let bounds = CGRect(origin: .zero, size: size)
         canvas.fill(bounds, background)
         draw(root, canvas, canvas.t.bounds(bounds))
+        if let menu { paint(menu, on: canvas) }
         return wake
     }
 

@@ -317,6 +317,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func cursor() {
         guard let p = pointer else { return }
+        if painter.menu != nil { return loom_cursor(0) }
         var firstText: (Element, CGPoint)?
         var name = ""
         let field = hit(runtime.root, p) { e, local in
@@ -362,11 +363,17 @@ final class Screen: LoomRuntimeDelegate {
 
     private func blur() {
         painter.selection = nil
+        painter.menu = nil
         focus(nil)
         for child in nested.values { child.blur() }
     }
 
     func move(_ p: CGPoint, held: Bool) {
+        if let menu = painter.menu {
+            pointer = p
+            painter.menu?.selected = menu.command(at: p)
+            return loom_host_redraw()
+        }
         if let child = held ? pressedChild : child(p) {
             if hoveredChild !== child {
                 hoveredChild?.exit()
@@ -419,6 +426,11 @@ final class Screen: LoomRuntimeDelegate {
 
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         tooltips.dismiss()
+        if let menu = painter.menu {
+            pressStart = p
+            if !menu.frame.contains(p) { painter.menu = nil }
+            return loom_host_redraw()
+        }
         pressedAt = p
         pressedChild = child(p)
         for other in nested.values where other !== pressedChild { other.blur() }
@@ -479,6 +491,10 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+        if let menu = painter.menu {
+            if menu.frame.contains(pressStart) || hypot(p.x - pressStart.x, p.y - pressStart.y) > 4, let command = menu.command(at: p) { choose(command) }
+            return
+        }
         if let child = pressedChild {
             pressedChild = nil
             return child.up(child.local(p), button: button, clicks: clicks, modifiers: modifiers)
@@ -562,21 +578,6 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
-    private func slide(_ e: Element, _ p: CGPoint) {
-        guard !e.style.disabled else { return }
-        guard let local = window(e).inverse?.apply(p) else { return }
-        let s = e.style
-        let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
-        let f = max(0, min(1, raw))
-        if e.kind == .stepSlider {
-            let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
-            if index != Int(s.value) { change(e, .int(index)) }
-        } else {
-            var value = s.minValue + f * (s.maxValue - s.minValue)
-            if let step = s.step, step > 0 { value = s.minValue + ((value - s.minValue) / step).rounded() * step }
-            if value != s.value { change(e, .double(value)) }
-        }
-    }
     private static func takesFiles(_ e: Element) -> Bool {
         let s = e.style
         return (s.onDrop != nil || s.onDropHover != nil) && !s.disabled && s.dropKinds & DropKinds.files != 0
@@ -608,15 +609,67 @@ final class Screen: LoomRuntimeDelegate {
         dragFiles(to: nil)
     }
 
+    private func slide(_ e: Element, _ p: CGPoint) {
+        guard !e.style.disabled else { return }
+        guard let local = window(e).inverse?.apply(p) else { return }
+        let s = e.style
+        let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
+        let f = max(0, min(1, raw))
+        if e.kind == .stepSlider {
+            let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
+            if index != Int(s.value) { change(e, .int(index)) }
+        } else {
+            var value = s.minValue + f * (s.maxValue - s.minValue)
+            if let step = s.step, step > 0 { value = s.minValue + ((value - s.minValue) / step).rounded() * step }
+            if value != s.value { change(e, .double(value)) }
+        }
+    }
 
     private func menu(_ p: CGPoint) {
-        guard let (e, local) = hit(p, { $0.style.onMenu != nil }), let action = e.style.onMenu else { return }
+        guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled }) else { return }
+        guard let action = e.style.onMenu else { return editMenu(e, p) }
         runtime.perform(action: action, on: e, arguments: e.style.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
         loom_host_redraw()
     }
 
+    private func editMenu(_ e: Element, _ p: CGPoint) {
+        hideTooltips()
+        painter.selection = nil
+        focus(e, notify: false)
+        guard let field = painter.field else { return }
+        settle(field)
+        let at = spot(e, field, p)
+        if !field.edit.selection.contains(at.offset) { field.place(at) }
+        onFieldSync?(field, true)
+        let edit = field.edit
+        var enabled: Set<EditMenu.Command> = [.paste]
+        if edit.revertible { enabled.insert(.undo) }
+        if edit.canRedo { enabled.insert(.redo) }
+        if !edit.selection.isEmpty { enabled.formUnion(Field.secret(e) ? [.delete] : [.cut, .copy, .delete]) }
+        if edit.selection.count < edit.length { enabled.insert(.selectAll) }
+        pressStart = p
+        painter.menu = EditMenu(at: p, enabled: enabled, in: size)
+        publish()
+        loom_host_redraw()
+    }
+
+    private func choose(_ command: EditMenu.Command) {
+        painter.menu = nil
+        loom_host_redraw()
+        switch command {
+        case .undo: key("z", modifiers: 0)
+        case .redo: key("z", modifiers: 1)
+        case .cut: key("x", modifiers: 0)
+        case .copy: key("c", modifiers: 0)
+        case .paste: loom_host_paste()
+        case .delete: key("delete", modifiers: 0)
+        case .selectAll: key("a", modifiers: 0)
+        }
+    }
+
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
         tooltips.dismiss()
+        if painter.menu != nil { return }
         if let child = child(p) { return child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
@@ -701,6 +754,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func focus(_ e: Element?, notify: Bool = true) {
         guard painter.field?.element !== e else { return }
+        painter.menu = nil
         if let old = painter.field {
             if old.editor.endSession().committed { save(old) }
             if let element = old.element, let action = element.style.onFocus {
@@ -955,6 +1009,7 @@ final class Screen: LoomRuntimeDelegate {
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) || kind == 0 else { return }
         tooltips.dismiss()
+        painter.menu = nil
         edited(field) { edit in
             switch kind {
             case 0:
@@ -997,6 +1052,7 @@ final class Screen: LoomRuntimeDelegate {
 
     static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z"]
 
+    var openMenu: EditMenu? { painter.menu }
     var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
 
     func show(_ values: [String: Value]) {
@@ -1017,6 +1073,16 @@ final class Screen: LoomRuntimeDelegate {
         hideTooltips()
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
+        if let menu = painter.menu {
+            switch name {
+            case "up": painter.menu?.step(-1)
+            case "down": painter.menu?.step(1)
+            case "enter": if let command = menu.selected { choose(command) }
+            case "escape": painter.menu = nil
+            default: break
+            }
+            return
+        }
         if name == "c", !editing, let text = selectedText { return _ = Self.copy(text) }
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
