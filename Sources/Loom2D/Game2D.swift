@@ -626,6 +626,10 @@ extension LoomPhysicsPlugin {
 
     func syncTilemap(_ e: Element, origin: CGPoint) -> Bool {
         guard case let .record(r) = e.style.game, r["kind"]?.asString == "tilemap" else { return false }
+        guard view?.effectBudget == nil else {
+            recordAdmissionFailure("Tilemap", "Tilemaps are not available under an effect budget")
+            return false
+        }
         let key = ObjectIdentifier(e)
         let o = CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY)
         guard abs(o.x) <= 1e7, abs(o.y) <= 1e7 else {

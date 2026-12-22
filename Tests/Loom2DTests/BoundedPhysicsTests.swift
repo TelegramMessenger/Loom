@@ -146,6 +146,25 @@ final class BoundedPhysicsTests: XCTestCase {
         XCTAssertTrue(v.frameClockRunning)
     }
 
+    func testTilemapsAreNotAvailableUnderAnEffectBudget() throws {
+        let (_, p) = try bounded(#"""
+        pixels tiles(palette: ["g": "#4caf50"], size: [8, 8], data: """
+        gggggggg
+        gggggggg
+        gggggggg
+        gggggggg
+        gggggggg
+        gggggggg
+        gggggggg
+        gggggggg
+        """)
+        tilemap level(tileset: "tiles", tile: 8, legend: ["#": 0], data: "#")
+        import p2d
+        Physics { Tilemap("level") }.frame(width: 100, height: 100)
+        """#)
+        XCTAssertTrue(p.game.tilemaps.isEmpty)
+    }
+
     func testOnlyOneWorldRunsPerSurface() throws {
         let (_, p) = try bounded("""
         VStack {
