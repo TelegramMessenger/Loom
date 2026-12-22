@@ -439,6 +439,7 @@ final class ScenePhysics {
         n.bodyRot = pose.q
         n.bodyAwake = type != .static
         n.jointsPending = true
+        n.jointsDirty = true
         if Int(body) >= owners.count { owners.append(contentsOf: repeatElement(nil, count: Int(body) + 1 - owners.count)) }
         owners[Int(body)] = n
         n.liveIndex = live.count
@@ -456,14 +457,17 @@ final class ScenePhysics {
                 couplings.removeAll { $0.owner == body || $0.target == body }
             }
             if !jointBodies.isEmpty {
-                var tied: [Node3D] = []
-                for info in jointBodies.values where info.owner !== n && (info.a == n.body || info.b == n.body) {
-                    if let o = info.owner, !tied.contains(where: { $0 === o }) { tied.append(o) }
+                var dropped: [(Int32, JointInfo)] = []
+                for (j, info) in jointBodies where info.owner !== n && (info.a == n.body || info.b == n.body) {
+                    dropped.append((j, info))
                 }
-                for other in tied {
-                    for j in other.joints { world.destroyJoint(j); jointBodies[j] = nil }
-                    other.joints.removeAll()
-                    other.jointsPending = true
+                for (j, info) in dropped {
+                    world.destroyJoint(j)
+                    jointBodies[j] = nil
+                    if let other = info.owner {
+                        other.joints.removeAll { $0 == j }
+                        other.jointsPending = true
+                    }
                 }
             }
             for j in n.joints { jointBodies[j] = nil }
@@ -546,12 +550,20 @@ final class ScenePhysics {
 
     func buildJoints(_ scene: Scene3DModel) {
         for n in live where n.jointsPending && n.body >= 0 {
-            if !couplings.isEmpty { couplings.removeAll { $0.owner == n.body } }
-            for j in n.joints { world.destroyJoint(j); jointBodies[j] = nil }
-            n.joints.removeAll()
+            if n.jointsDirty {
+                if !couplings.isEmpty { couplings.removeAll { $0.owner == n.body } }
+                for j in n.joints { world.destroyJoint(j); jointBodies[j] = nil }
+                n.joints.removeAll()
+                n.jointsDirty = false
+            }
+            var existing = Set<Int>()
+            for j in n.joints {
+                if let slot = jointBodies[j]?.slot { existing.insert(slot) }
+            }
+            for c in couplings where c.owner == n.body { existing.insert(c.slot) }
             n.jointsPending = false
             guard let list = n.jointSpec.asList else { continue }
-            for (slot, spec) in list.prefix(16).enumerated() where !n.brokenJoints.contains(slot) {
+            for (slot, spec) in list.prefix(16).enumerated() where !n.brokenJoints.contains(slot) && !existing.contains(slot) {
                 guard case let .record(r) = spec else { continue }
                 var target: Node3D?
                 if let id = r["to"]?.asString, !id.isEmpty {

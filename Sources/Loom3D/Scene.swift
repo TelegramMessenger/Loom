@@ -235,6 +235,7 @@ public final class Node3D {
     var joints: [Int32] = []
     var brokenJoints: Set<Int> = []
     var jointsPending = false
+    var jointsDirty = false
     var seen = 0
     var liveIndex = -1
 
@@ -838,6 +839,7 @@ public final class Scene3DModel {
             n.bodySpec = body
             n.jointSpec = joints
             n.jointsPending = true
+            n.jointsDirty = true
             bodiesChanged = true
         }
         if body != .null {

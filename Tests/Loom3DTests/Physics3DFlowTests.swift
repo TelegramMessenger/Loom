@@ -262,6 +262,44 @@ final class Physics3DFlowTests: XCTestCase {
         XCTAssertEqual(ph.jointBodies.count, 2)
     }
 
+    func testMissingJointTargetKeepsTheBodysOtherJoints() throws {
+        let (v, p) = try view("""
+        import g3d
+        state hasHook = true
+        state hasExtra = false
+        Scene3D(camera: .ortho(size: 12), gravity: [0, 0, 0]) {
+            if hasHook { Mesh(.box).size(0.4).position([-3, 2, 0]).body3d(.static).id("hook") }
+            Mesh(.box).size(0.4).position([3, 2, 0]).body3d(.static).id("post")
+            if hasExtra { Mesh(.box).size(0.4).position([0, 4, 0]).body3d(.static).id("extra") }
+            Mesh(.sphere).size(0.4).position([0, 2, 0]).body3d(.dynamic)
+                .joint3d(to: "nobody", kind: .distance)
+                .joint3d(to: "hook", kind: .distance)
+                .joint3d(to: "post", kind: .distance)
+                .id("bob")
+        }.frame(height: 300)
+        """)
+        let ph = try XCTUnwrap(p.physics)
+        XCTAssertEqual(ph.world.jointCount, 2, "the joints with existing targets build while the missing one waits")
+        let bob = try XCTUnwrap(p.scene.node("bob"))
+        let post = try XCTUnwrap(p.scene.node("post"))
+        let built = bob.joints
+        XCTAssertEqual(built.count, 2)
+        v.runtime.set("hasExtra", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(bob.joints, built, "a missing target leaves the built joints in place")
+        v.runtime.set("hasExtra", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(bob.joints, built)
+        v.runtime.set("hasHook", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(ph.world.jointCount, 1, "removing one target keeps the body's other joint")
+        XCTAssertEqual(bob.joints, [built[1]], "the joint to post stays")
+        XCTAssertEqual(ph.jointBodies[bob.joints[0]]?.b, post.body)
+        v.runtime.set("hasHook", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(ph.world.jointCount, 2, "a returning target builds its joint again")
+    }
+
     func testGroupBodiesAreCompoundsAndTrustCapsBodies() throws {
         let (_, p) = try view("""
         Scene3D(camera: .ortho(size: 10)) {
