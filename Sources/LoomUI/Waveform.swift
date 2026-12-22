@@ -40,7 +40,7 @@ final class WaveformLayer: LoomLayer {
     private let playedClip = CALayer()
     private let playedContent = WaveformPlayedLayer()
     private var playedDirty = true
-    private var paths: (outside: CGPath, inside: CGPath)?
+    private(set) var shapes: (outside: WaveformShape, inside: WaveformShape)?
 
     override func commonInit() {
         super.commonInit()
@@ -56,7 +56,7 @@ final class WaveformLayer: LoomLayer {
         drawing = Drawing()
         peaksSource = .null
         contents = nil
-        paths = nil
+        shapes = nil
         playedDirty = true
         playedContent.contents = nil
         playedContent.inside = nil
@@ -95,9 +95,10 @@ final class WaveformLayer: LoomLayer {
         var current = drawing
         current.progress = 0
         let redraw = base != current
+        let reshaped = next.peaks != drawing.peaks || next.metrics != drawing.metrics || next.trim != drawing.trim || next.size != drawing.size
         drawing = next
+        if reshaped { shapes = nil }
         if redraw {
-            paths = nil
             setNeedsDisplay()
             playedDirty = true
         }
@@ -112,7 +113,7 @@ final class WaveformLayer: LoomLayer {
         if width > 0, playedDirty {
             playedDirty = false
             playedContent.drawing = drawing
-            playedContent.inside = currentPaths().inside
+            playedContent.inside = currentShapes().inside
             playedContent.contentsScale = contentsScale
             playedContent.setNeedsDisplay()
         }
@@ -152,17 +153,11 @@ final class WaveformLayer: LoomLayer {
         return (outside, inside)
     }
 
-    static func fill(_ ctx: CGContext, _ path: CGPath, _ color: CGColor?) {
-        guard let color, !path.isEmpty else { return }
-        ctx.setFillColor(color)
-        ctx.addPath(path)
-        ctx.fillPath()
-    }
-
-    private func currentPaths() -> (outside: CGPath, inside: CGPath) {
-        if let paths { return paths }
-        let built = WaveformLayer.bars(drawing, height: bounds.height, width: bounds.width)
-        paths = built
+    private func currentShapes() -> (outside: WaveformShape, inside: WaveformShape) {
+        if let shapes { return shapes }
+        let paths = WaveformLayer.bars(drawing, height: bounds.height, width: bounds.width)
+        let built = (outside: WaveformShape(paths.outside), inside: WaveformShape(paths.inside))
+        shapes = built
         return built
     }
 
@@ -170,16 +165,60 @@ final class WaveformLayer: LoomLayer {
         draws += 1
         guard !drawing.peaks.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         orientWaveform(ctx)
-        let paths = currentPaths()
-        WaveformLayer.fill(ctx, paths.outside, drawing.outside)
-        WaveformLayer.fill(ctx, paths.inside, drawing.unplayed)
+        let shapes = currentShapes()
+        shapes.outside.fill(ctx, drawing.outside)
+        shapes.inside.fill(ctx, drawing.unplayed)
+    }
+}
+
+final class WaveformShape {
+    struct Mask {
+        let image: CGImage
+        let frame: CGRect
+        let transform: CGAffineTransform
+    }
+
+    private let path: CGPath
+    private(set) var mask: Mask?
+
+    init(_ path: CGPath) {
+        self.path = path
+    }
+
+    func fill(_ ctx: CGContext, _ color: CGColor?) {
+        guard let color, !path.isEmpty else { return }
+        ctx.setFillColor(color)
+        guard let mask = currentMask(for: ctx) else {
+            ctx.addPath(path)
+            ctx.fillPath()
+            return
+        }
+        ctx.saveGState()
+        ctx.concatenate(mask.transform.inverted())
+        ctx.interpolationQuality = .none
+        ctx.draw(mask.image, in: mask.frame)
+        ctx.restoreGState()
+    }
+
+    private func currentMask(for target: CGContext) -> Mask? {
+        let transform = target.ctm
+        let frame = target.boundingBoxOfClipPath.applying(transform).integral
+        if let mask, mask.transform == transform, mask.frame == frame { return mask }
+        guard let (width, height) = LoomRuntimeLimits.bitmap(width: frame.width, height: frame.height, scale: 1),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        ctx.translateBy(x: -frame.minX, y: -frame.minY)
+        ctx.concatenate(transform)
+        ctx.addPath(path)
+        ctx.fillPath()
+        mask = ctx.makeImage().map { Mask(image: $0, frame: frame, transform: transform) }
+        return mask
     }
 }
 
 final class WaveformPlayedLayer: CALayer {
     private(set) var draws = 0
     var drawing = WaveformLayer.Drawing()
-    var inside: CGPath?
+    var inside: WaveformShape?
 
     override init() {
         super.init()
@@ -202,7 +241,7 @@ final class WaveformPlayedLayer: CALayer {
         draws += 1
         guard let inside, bounds.width > 0, bounds.height > 0 else { return }
         orientWaveform(ctx)
-        WaveformLayer.fill(ctx, inside, drawing.played)
+        inside.fill(ctx, drawing.played)
     }
 }
 
