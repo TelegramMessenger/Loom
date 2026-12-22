@@ -1260,8 +1260,10 @@ public final class LoomRuntime {
         set { actionTimerClock = newValue }
     }
 
+    @_spi(LoomTools) public var developerAwaitClock: ((Double, @escaping () -> Void) -> (() -> Void)?)?
+
     @_spi(LoomTools) public var developerAwaits: [(id: UInt64, exclusive: Bool, timed: Bool)] {
-        (asyncState?.pending.values.map { ($0.id, $0.exclusiveKey != nil, $0.timer != nil) } ?? []).sorted { $0.0 < $1.0 }
+        (asyncState?.pending.values.map { ($0.id, $0.exclusiveKey != nil, $0.cancelTimer != nil) } ?? []).sorted { $0.0 < $1.0 }
     }
 
     private func startSources() {
@@ -4384,17 +4386,22 @@ public final class LoomRuntime {
             exclusiveKey: exclusiveKey,
             cost: branches.count
         )
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        let ns = UInt64(min(seconds, 3600.0) * 1_000_000_000)
         let waivable = trust >= .app
-        timer.schedule(deadline: .now() + .nanoseconds(Int(min(ns, UInt64(Int.max)))))
-        timer.setEventHandler { [weak self, weak token] in
+        let expire: () -> Void = { [weak self, weak token] in
             guard let self, let token, !(waivable && token.waivesTimeout), token.claimTimeout() else { return }
             self.enqueueAsyncCompletion(id: callId, result: .failure(LoomCallError(value: .string("timeout"))), immediateOnMain: true)
         }
-        cont.timer = timer
         state.pending[callId] = cont
-        timer.resume()
+        if let cancel = developerAwaitClock?(min(seconds, 3600), expire) {
+            cont.cancelTimer = cancel
+        } else {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            let ns = UInt64(min(seconds, 3600.0) * 1_000_000_000)
+            timer.schedule(deadline: .now() + .nanoseconds(Int(min(ns, UInt64(Int.max)))))
+            timer.setEventHandler(handler: expire)
+            cont.cancelTimer = { timer.cancel() }
+            timer.resume()
+        }
 
         let group = race.map { LoomAsyncGroup(parent: token, race: $0, count: branches.count) }
         for index in bodies.indices {
