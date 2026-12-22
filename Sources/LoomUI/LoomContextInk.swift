@@ -83,7 +83,7 @@ public final class LoomContextInk {
 
         func extent(of content: [Paint]) -> CGRect {
             let box = caster?.boundingBoxOfPath ?? content.reduce(CGRect.null) { $0.union($1.bounds) }
-            return box.offsetBy(dx: offset.width, dy: offset.height).insetBy(dx: -2 * radius, dy: -2 * radius)
+            return box.offsetBy(dx: offset.width, dy: offset.height).insetBy(dx: -3 * radius, dy: -3 * radius)
         }
 
         func draw(in context: CGContext, casting content: [Paint]) {
@@ -97,7 +97,7 @@ public final class LoomContextInk {
             let away = 2 * (area.width + abs(offset.width))
             layer.translateBy(x: -pixels.minX, y: pixels.maxY)
             layer.scaleBy(x: scale, y: -scale)
-            layer.setShadow(offset: CGSize(width: (away + offset.width) * scale, height: -offset.height * scale), blur: radius * scale, color: color)
+            layer.setShadow(offset: CGSize(width: (away + offset.width) * scale, height: -offset.height * scale), blur: 2 * radius * scale, color: color)
             layer.translateBy(x: -away, y: 0)
             if let caster {
                 layer.addPath(caster)
