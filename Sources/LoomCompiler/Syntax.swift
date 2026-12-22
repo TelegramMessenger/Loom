@@ -145,11 +145,13 @@ struct Lexer {
     var warnings: [CompileError] = []
     private(set) var restartPoints: [RestartPoint]?
     private var lastRestartOffset: Int?
+    private let skipsInvalidCharacters: Bool
 
-    init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false) {
+    init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false, skipsInvalidCharacters: Bool = false) {
         chars = Characters(source)
         u16 = offsetBase
         self.line = line
+        self.skipsInvalidCharacters = skipsInvalidCharacters
         restartPoints = recordRestartPoints ? [] : nil
         lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
@@ -404,7 +406,10 @@ struct Lexer {
                     if chars[i] != "_" { s.append(chars[i]) }
                     advance()
                 }
-                guard let v = Double(s) else { throw CompileError(message: "bad number \(s)", line: loc.line, column: loc.column) }
+                guard let v = Double(s) else {
+                    if skipsInvalidCharacters { continue }
+                    throw CompileError(message: "bad number \(s)", line: loc.line, column: loc.column)
+                }
                 if i < chars.count, chars[i] == "%", isPercentEnd(i + 1) {
                     advance()
                     produced.append(Token(kind: .string(s + "%"), loc: loc, end: u16))
@@ -464,7 +469,13 @@ struct Lexer {
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
-                guard let byte, let match = symbol(byte) else { throw CompileError(message: "unexpected character '\(chars[i])'", line: loc.line, column: loc.column) }
+                guard let byte, let match = symbol(byte) else {
+                    if skipsInvalidCharacters {
+                        advance()
+                        continue
+                    }
+                    throw CompileError(message: "unexpected character '\(chars[i])'", line: loc.line, column: loc.column)
+                }
                 let length = match.utf8.count
                 i += length
                 col += length
