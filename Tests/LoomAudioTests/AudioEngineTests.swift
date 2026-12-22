@@ -257,6 +257,21 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(session.activeVoices, 2)
     }
 
+    func testIdleVoicesOfOneKindLeaveRoomForTheOther() {
+        var s = session.settings
+        s.maxVoices = 2
+        session.update(settings: s)
+        for i in 0..<2 { XCTAssertTrue(session.play(tone(1, freq: 200 + Double(i) * 50), loop: true)) }
+        session.stopAll(fade: 0)
+        XCTAssertTrue(session.play(tone(1, freq: 400), pitch: 1.5, loop: true))
+        XCTAssertTrue(session.play(tone(1, freq: 450), pitch: 1.5, loop: true))
+        XCTAssertFalse(session.play(tone(1, freq: 500), pitch: 1.5, loop: true))
+        session.stopAll(fade: 0)
+        XCTAssertTrue(session.play(tone(1, freq: 600), loop: true))
+        XCTAssertEqual(session.activeVoices, 1)
+        XCTAssertEqual(session.voices.count, 4)
+    }
+
     func testPanAndVolume() {
         session.play(tone(0.5), volume: 1, pan: -1)
         let left = render(0.2)
