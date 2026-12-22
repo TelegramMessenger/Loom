@@ -409,9 +409,20 @@ final class CharacterRig3D {
         instance = node.instance
         inverse = node.instance.inverse
         pendingDt += dt
-        if let loco = spec.locomotion { stepLocomotion(loco, node: node, player: player, dt: dt, docClip: docClip) }
+        if let loco = spec.locomotion {
+            stepLocomotion(loco, node: node, player: player, dt: dt, docClip: docClip)
+        } else {
+            releaseLocomotion(node: node, player: player)
+        }
         player.markPoseDirty()
         player.evaluatePose()
+    }
+
+    func releaseLocomotion(node: Node3D, player: AnimationPlayer3D) {
+        guard managing else { return }
+        managing = false
+        player.setLocomotionBlend(clip: -1, weight: 0)
+        player.setSpeed(node.speedSpec ?? 1)
     }
 
     private func nodeYaw() -> Float {
@@ -471,10 +482,8 @@ final class CharacterRig3D {
                     player.setSpeed(0)
                 }
             }
-        } else if managing {
-            managing = false
-            player.setLocomotionBlend(clip: -1, weight: 0)
-            player.setSpeed(node.speedSpec ?? 1)
+        } else {
+            releaseLocomotion(node: node, player: player)
         }
         if !headingReady {
             heading = yaw
