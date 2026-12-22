@@ -212,7 +212,7 @@ public final class P2World {
     var shapes = P2Buffer<P2ShapeData>(capacity: 64)
     var freeShapes = P2Buffer<Int32>(capacity: 16)
     private var polygons: [P2Poly] = []
-    private var geometryRows = 0
+    private(set) var geometryRows = 0
     var contacts = P2Buffer<P2Contact>(capacity: 256)
     var pairs = P2PairMap(capacity: 256)
     var staticTree = P2Tree()
@@ -412,6 +412,7 @@ public final class P2World {
         while s != -1 {
             let next = shapes[s].next
             if shapes[s].tree == 0 { staticTree.remove(shapes[s].proxy) } else { dynamicTree.remove(shapes[s].proxy) }
+            geometryRows -= Int(shapes[s].count)
             shapes[s].flags &= ShapeFlags.moved
             freeShapes.append(s)
             s = next
