@@ -182,7 +182,7 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
             moveFocus(forward: !event.modifierFlags.contains(.shift))
             return true
         }
-        guard !locked else { return true }
+        guard !locked, !isBusy else { return true }
         if event.keyCode == 115 || event.keyCode == 119 {
             command(event.keyCode == 115 ? "home" : "end", shift: event.modifierFlags.contains(.shift))
             return true
@@ -294,13 +294,13 @@ final class KeyEntryLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func cutSelection() {
-        guard !locked, !selectedText.isEmpty else { return }
+        guard !locked, !isBusy, !selectedText.isEmpty else { return }
         copySelection()
         command("cut", shift: false)
     }
 
     func pasteText() {
-        guard !locked, let string = NSPasteboard.general.string(forType: .string) else { return }
+        guard !locked, !isBusy, let string = NSPasteboard.general.string(forType: .string) else { return }
         send(["kind": .string("paste"), "text": .string(string)])
     }
 
