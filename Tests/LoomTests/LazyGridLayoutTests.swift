@@ -273,6 +273,42 @@ final class LazyGridLayoutTests: XCTestCase {
         }
     }
 
+    func testGridReflowsWhenAnInsertionMakesThePreviousCellASection() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 3, spacing: 8, rowSpacing: 8, cellHeight: 40) {
+                for item, i in items key item.id {
+                    Rect().frame(height: 40).section(items[i + 1].head)
+                }
+            }
+        }
+        """)
+        for useOps in [true, false] {
+            var items = (0..<12).map { cell($0) }
+            let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+            let engine = LayoutEngine(measurer: FixedMeasurer())
+            realiseAll(rt, engine)
+            let rows = try forEach(rt)
+            XCTAssertEqual(rows.rowOffsets[4], 48)
+            items.insert(cell(12, head: true), at: 5)
+            if useOps {
+                XCTAssertTrue(rt.applyListOps("items", [.insert(at: 5, record: items[5])]))
+            } else {
+                rt.set("items", .list(items))
+            }
+            _ = rt.flush()
+            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            XCTAssertEqual(rows.sectionRows, [4])
+            XCTAssertEqual(rows.rowOffsets[4], 96)
+            XCTAssertEqual(rows.rowOffsets[5], 144)
+            XCTAssertEqual(rows.totalHeight, 280)
+            let header = try XCTUnwrap(rows.lazyRows?[4]?.layoutChildren.first)
+            XCTAssertEqual(header.frame.minY, 96)
+            XCTAssertEqual(header.frame.width, 320)
+        }
+    }
+
     func testHeaderScanSkipsUnrelatedBindingsUntilRowIsRealized() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Row content", functions: [
             LoomFunction("title", ["index"], kind: .pure, access: .public, summary: "Row title")

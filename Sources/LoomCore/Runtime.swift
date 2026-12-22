@@ -6887,7 +6887,11 @@ public final class LoomRuntime {
         setStickyRows(stickyRows(e, node: node, items: items, range: items.indices), on: e)
     }
 
-    private func updateSticky(_ e: Element, from index: Int, _ update: () -> Void) {
+    private func updateSticky(_ e: Element, from index: Int, structural: Bool = false, _ update: () -> Void) {
+        if structural && !e.isLazyGrid {
+            update()
+            return
+        }
         let oldSections = e.sectionRows
         let oldSticky = e.stickyRows
         let oldFixed = e.stickyFixed
@@ -6914,11 +6918,7 @@ public final class LoomRuntime {
             edited = EditedRows(reach: 0)
         }
         guard var edited else {
-            if batch.structural {
-                refreshSticky(e, node: node, items: items)
-            } else {
-                updateSticky(e, from: 0) { refreshSticky(e, node: node, items: items) }
-            }
+            updateSticky(e, from: 0, structural: batch.structural) { refreshSticky(e, node: node, items: items) }
             return
         }
 
@@ -6980,11 +6980,7 @@ public final class LoomRuntime {
             rows.replace(range, with: stickyRows(e, node: node, items: items, range: range), newEnd: range.upperBound)
             first = min(first, range.lowerBound)
         }
-        if batch.structural {
-            setStickyRows(rows, on: e)
-        } else {
-            updateSticky(e, from: first) { setStickyRows(rows, on: e) }
-        }
+        updateSticky(e, from: first, structural: batch.structural) { setStickyRows(rows, on: e) }
     }
 
     private static func patched(_ s: [Int], start p: Int, oldEnd: Int, newEnd: Int, _ middle: [Int]) -> [Int] {
@@ -7011,10 +7007,12 @@ public final class LoomRuntime {
         let template = stickyTemplate(e.node, node)
         let p = edit.start, oldEnd = edit.oldEnd, newEnd = edit.newEnd
         var rows = StickyRows(sticky: e.stickyRows ?? [], sections: sections, fixed: e.fixedStickyRows)
+        var first = p
         rows.replace(p..<oldEnd, with: stickyRows(e, node: node, items: items, range: p..<newEnd), newEnd: newEnd)
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         edit.forEachAlignedChange(previous, items) { j in
+            first = min(first, j)
             locals[itemSlot] = items[j]
             locals[itemSlot + 1] = .int(j)
             var header = StickyRows()
@@ -7022,7 +7020,7 @@ public final class LoomRuntime {
             rows.replace(j..<(j + 1), with: header, newEnd: j + 1)
             updateHeight(j)
         }
-        setStickyRows(rows, on: e)
+        updateSticky(e, from: first, structural: true) { setStickyRows(rows, on: e) }
     }
 
     private func reconcileLazyEdit(_ e: Element, node: Node, items: [Value], previous: [Value], changed: SlotSet, localsChanged: Bool, precomputed: LazyEdit? = nil) -> Bool {
@@ -7147,7 +7145,9 @@ public final class LoomRuntime {
                 && (delta == 0 || !stickyTemplate(e.node, node).readsIndex) {
                 patchSticky(e, node: node, items: items, previous: previous, edit: edit, updateHeight: updateHeight)
             } else {
-                if hasHeaders { refreshSticky(e, node: node, items: items) }
+                if hasHeaders {
+                    updateSticky(e, from: 0, structural: true) { refreshSticky(e, node: node, items: items) }
+                }
                 if hasHeightHint(e) { edit.forEachAlignedChange(previous, items, updateHeight) }
             }
         }

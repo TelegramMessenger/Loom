@@ -52,7 +52,7 @@ The grid keeps the lazy list's model, so everything `List` does applies per cell
   - A cell whose measured height differs from the stored one, or a keyed edit (`reflowFrom`), refills the offsets from the start of the affected grid row to the end. This is O(n − first changed) arithmetic and creates no elements.
   - With `cellHeight` and no sections, the refill is one multiply per item.
   - It places the realised cells at or after the first changed row. Placement is O(realised).
-- **Updates.** An insert or a delete at index `p` shifts every following cell by one slot, so later cells change column and, at row ends, row. The runtime keeps the realised cells by key, the layout refills the offsets from `p`'s row, and each kept cell gets its new frame. Unrealised cells exist only as offsets.
+- **Updates.** An insert or a delete at index `p` shifts every following cell by one slot, so later cells change column and, at row ends, row. The runtime keeps the realised cells by key, the layout refills the offsets from `p`'s row, or from an earlier row when a cell before `p` becomes or stops being a section header, and each kept cell gets its new frame. Unrealised cells exist only as offsets.
 
 ## Motion
 
