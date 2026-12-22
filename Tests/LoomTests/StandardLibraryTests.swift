@@ -16,11 +16,50 @@ final class StandardLibraryTests: XCTestCase {
         func localized(_ key: String) -> String { key }
     }
 
-    private func eval(_ expression: String, env: LoomEnvironment? = nil, functions: String = "") throws -> Value {
+    private func eval(_ expression: String, env: LoomEnvironment? = nil, functions: String = "", libraries: LoomLibraries? = nil) throws -> Value {
         let doc = try LoomCompiler.compile("\(functions)\nstate out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: env)
+        let runtime = LoomRuntime(document: doc, environment: env, libraries: libraries)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
+    }
+
+    func testMotionEaseMatchesAnimationNearFlatTangents() throws {
+        func sample(_ expression: String) throws -> Double {
+            let raw = try eval(expression, functions: "import motion", libraries: LoomLibraries.standard)
+            let value: Double?
+            if case let .double(number) = raw {
+                value = number
+            } else {
+                value = nil
+            }
+            return try XCTUnwrap(value, "\(expression) returned \(raw); expected .double")
+        }
+
+        let named = #"motion.ease(0.5, "linear")"#
+        let namedValue = try sample(named)
+        XCTAssertEqual(namedValue, 0.5, named)
+        guard namedValue == 0.5 else { return }
+
+        let t = 1.0 / 256
+        let inverse = 1 - t
+        let midpoint = 0.5 + 1.0 / 512
+        let cases: [(progress: String, curve: String, expected: Double)] = [
+            ("0.000000059604644775390625", "[0, 1, 0, 1]", 1 - inverse * inverse * inverse),
+            ("0.999999940395355224609375", "[1, 0, 1, 0]", inverse * inverse * inverse),
+            ("0.5000000298023223876953125", "[1, 0, 0, 1]", midpoint * midpoint * (3 - 2 * midpoint)),
+            ("-0.25", "\"easeInOut\"", 0),
+            ("1.25", "\"easeInOut\"", 1),
+            ("0.3", "\"linear\"", 0.3),
+            ("0.5", "\"easeInOut\"", 0.5),
+            ("0.5", "[0.25, 2, 0.75, 2]", 1.625),
+            ("0.5", "[0.25, -2, 0.75, -2]", -1.375),
+        ]
+
+        for (progress, curve, expected) in cases {
+            let expression = "motion.ease(\(progress), \(curve))"
+            let value = try sample(expression)
+            XCTAssertEqual(value, expected, accuracy: 1e-8, expression)
+        }
     }
 
     func testNestedColorBlendsRemainUsableAsColors() throws {
