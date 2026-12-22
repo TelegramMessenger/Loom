@@ -73,6 +73,8 @@ final class LoomRegexTests: XCTestCase {
         XCTAssertNil(LoomRegex.extract("order #1234", pattern: "#(\\d+)", group: 2))
         XCTAssertNil(LoomRegex.extract("order #1234", pattern: "#(\\d+)", group: -1))
         XCTAssertNil(LoomRegex.extract("order #1234", pattern: "#(\\d+)", group: 9))
+        XCTAssertNil(LoomRegex.extract("y1 x2", pattern: "(x)|(y)", group: 1))
+        XCTAssertEqual(LoomRegex.extract("y1 x2", pattern: "(x)|(y)", group: 2), "y")
 
         XCTAssertEqual(LoomRegex.findAll("a1 b22 c333", pattern: "[a-z](\\d+)", group: 0), ["a1", "b22", "c333"])
         XCTAssertEqual(LoomRegex.findAll("a1 b22 c333", pattern: "[a-z](\\d+)", group: 1), ["1", "22", "333"])

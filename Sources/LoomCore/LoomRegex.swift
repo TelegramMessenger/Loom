@@ -205,11 +205,11 @@ package enum LoomRegex {
     }
 
     package static func extract(_ input: String, pattern: String, group: Int = 0, cache: ProgramCache? = nil) -> String? {
-        guard let list = findAll(input, pattern: pattern, limit: 1, group: group, cache: cache) else { return nil }
+        guard let list = findAll(input, pattern: pattern, limit: 1, group: group, firstMatchOnly: true, cache: cache) else { return nil }
         return list.first
     }
 
-    package static func findAll(_ input: String, pattern: String, limit: Int = 32, group: Int = 0, cache: ProgramCache? = nil) -> [String]? {
+    package static func findAll(_ input: String, pattern: String, limit: Int = 32, group: Int = 0, firstMatchOnly: Bool = false, cache: ProgramCache? = nil) -> [String]? {
         guard group >= 0, group <= maxGroups,
               let compiled = program(for: pattern, input: input, captures: true, cache: cache) else { return nil }
         guard group * 2 + 1 < compiled.slotCount else { return [] }
@@ -234,6 +234,7 @@ package enum LoomRegex {
             } else if group == 0, fullStart >= 0, fullEnd >= fullStart, fullEnd <= scalars.count {
                 results.append(String(String.UnicodeScalarView(scalars[fullStart..<fullEnd])))
             }
+            if firstMatchOnly { break }
             if fullEnd > fullStart {
                 searchFrom = fullEnd
             } else {
