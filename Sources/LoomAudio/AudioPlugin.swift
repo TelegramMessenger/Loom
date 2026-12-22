@@ -60,6 +60,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         var hasTrigger = false
         var volume: Float = 1
         var pitch: Float = 1
+        var fade: Double = 0.05
         var looping = false
         var seen = 0
     }
@@ -281,6 +282,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             em.hasTrigger = hasTrigger
             em.volume = volume
             em.pitch = pitch
+            em.fade = fade(r)
             em.looping = wantsLoop
             emitters[id] = em
             if wantsLoop {
@@ -297,7 +299,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         }
         if emitters.count > count {
             for (id, em) in emitters where em.seen != renderPass {
-                if em.looping { stop(em.key, fade: 0.08) }
+                if em.looping { stop(em.key, fade: em.fade) }
                 emitters[id] = nil
             }
         }

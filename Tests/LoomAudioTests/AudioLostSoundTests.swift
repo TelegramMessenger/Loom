@@ -89,6 +89,23 @@ final class AudioLostSoundTests: XCTestCase {
         XCTAssertEqual(voice.pitch, 1.8, accuracy: 0.001)
     }
 
+    func testALoopingEmitterFadesForItsConfiguredTimeWhenTheViewGoesAway() throws {
+        try open("""
+        state show = true
+        VStack {
+            if show { Text("Sound").sound("builtin:coin", loop: true, spatial: false, fade: 2) }
+        }
+        """)
+        view.updateNow()
+        plugin.didRender(view)
+        let voice = try XCTUnwrap(plugin.session.voices.first { $0.active && $0.loop })
+        view.runtime.set("show", .bool(false))
+        view.updateNow()
+        plugin.didRender(view)
+        XCTAssertTrue(voice.fading)
+        XCTAssertEqual(voice.ends - engine.now, 2, accuracy: 0.01)
+    }
+
     func testASetWhileALoopLoadsIsKept() throws {
         try open()
         call("audio.start", .string("k"), .string("big"), .double(1), .double(1))
