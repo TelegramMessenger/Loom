@@ -537,4 +537,25 @@ final class CompilerDiagnosticsTests: XCTestCase {
             XCTAssertNoThrow(try LoomCompiler.compile(source), source)
         }
     }
+
+    func testNullParametersAndLocalsSatisfyOptionalTypes() throws {
+        let caption = "func caption(note: string?) -> string = note ?? \"none\"\n"
+        for source in [
+            "component Row(note = null) { Text(caption(note)) }\nVStack { Row() }",
+            "component Row(note = null) {\n    let n: string? = note\n    Text(caption(n))\n}\nVStack { Row() }",
+            "VStack {\n    let n = null\n    Text(caption(n))\n}",
+        ] {
+            let document = try LoomCompiler.compile(caption + source)
+            XCTAssertEqual(LoomRuntime(document: document).root.children.map(\.style.text), ["none"], source)
+        }
+    }
+
+    func testNullDefaultIsRejectedForNonOptionalType() {
+        let error = compileError("""
+        func caption(note: string) -> string = note
+        component Row(note = null) { Text(caption(note)) }
+        VStack { Row() }
+        """)
+        XCTAssertEqual(error?.message, "expected string, got nil")
+    }
 }

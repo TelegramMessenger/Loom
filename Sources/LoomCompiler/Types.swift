@@ -191,7 +191,9 @@ extension Codegen {
             try requireType(no, expected, scope: scope, loc: loc, depth: depth + 1)
             return
         case let (.optional(type), _):
-            if case .optional = typeOf(expression, scope) { break }
+            let actual = typeOf(expression, scope)
+            if actual == .null { return }
+            if case .optional = actual { break }
             try requireType(expression, type, scope: scope, loc: loc, depth: depth + 1)
             return
         case let (.list(element), .list(items)):
