@@ -67,10 +67,16 @@ A regex searches for a substring unless anchored. Extraction includes empty matc
 For example, `regexFindAll("receipt", "$")` returns `[""]` with one match at the end.
 It supports literals, dot,
 character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
+Greedy counts apply to a scalar, class or group: `{n}` means exactly n, `{n,m}`
+means n through m, and `{n,}` means at least n. For example,
+`regexExtract("code 0042", "[0-9]{4}")` returns `"0042"`. A repeated group keeps
+its last capture. Escape literal braces with `\\{` and `\\}`.
 It runs without backtracking. The pattern limit is 128 UTF-8 bytes and the
 input limit is 4,096 UTF-8 bytes. The product of their lengths plus one per
-operand is limited to 65,536. Groups can nest up to 16 levels. Backreferences,
-lookaround and counted repetition are not supported. Collection functions share the normal expression
+operand is limited to 65,536. Counted patterns also pay for expansion under both
+limits: charge each repetition at least its written size, counting each optional
+copy with a `?` and an open tail with `*` or `+`. Groups can nest up to 16 levels.
+Backreferences and lookaround are not supported. Collection functions share the normal expression
 budget, and string results are limited to 1 MiB.
 
 ## Locale and localization

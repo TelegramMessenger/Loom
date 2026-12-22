@@ -628,10 +628,8 @@ public enum VM {
         case .first, .last, .isEmpty, .abs, .round, .floor, .ceil, .fixed, .hex, .compact:
             return 0
         case .regexMatches, .regexExtract, .regexFindAll:
-            guard args.count >= 2, let text = args[0].asString, let pattern = args[1].asString,
-                  text.utf8.count <= LoomRegex.inputLimit, pattern.utf8.count <= LoomRegex.patternLimit else { return 0 }
-            let work = (text.utf8.count + 1) * (pattern.utf8.count + 1)
-            return work <= LoomRegex.workLimit ? work : 0
+            guard args.count >= 2, let text = args[0].asString, let pattern = args[1].asString else { return 0 }
+            return LoomRegex.evaluationCost(inputBytes: text.utf8.count, pattern: pattern)
         case .count:
             if case let .string(s)? = args.first { return s.utf8.count >> 5 }
             return 0

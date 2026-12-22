@@ -73,6 +73,7 @@ package enum LoomRegex {
         case alternatives([PatternNode])
         case repeatNode(PatternNode, Repetition)
         case group(Int, PatternNode)
+        case counted(PatternNode, minimum: Int, maximum: Int?)
     }
 
     enum Repetition {
@@ -123,7 +124,14 @@ package enum LoomRegex {
         let start: Int
         let slotCount: Int
 
-        init(_ tree: PatternNode, capturedGroups: Int? = nil) {
+        let expandedBytes: Int
+
+        func admits(inputBytes: Int) -> Bool {
+            inputBytes <= inputLimit && (inputBytes + 1) * (expandedBytes + 1) <= workLimit
+        }
+
+        init(_ tree: PatternNode, expandedBytes: Int, capturedGroups: Int? = nil) {
+            self.expandedBytes = expandedBytes
             var program: [Instruction] = [.accept]
             if let capturedGroups {
                 program.append(.save(1, 0))
@@ -139,11 +147,22 @@ package enum LoomRegex {
         }
     }
 
+    static func evaluationCost(inputBytes: Int, pattern: String) -> Int {
+        guard inputBytes <= inputLimit, pattern.utf8.count <= patternLimit else { return 0 }
+        var width = pattern.utf8.count
+        if pattern.utf8.contains(UInt8(ascii: "{")) {
+            var parser = Pattern(pattern)
+            if parser.expression() != nil, parser.current == nil { width = parser.expandedBytes }
+        }
+        let work = (inputBytes + 1) * (width + 1)
+        return work <= workLimit ? work : 0
+    }
+
     static func filter(_ pattern: String) -> Program? {
         guard pattern.utf8.count <= patternLimit else { return nil }
         var parser = Pattern(pattern)
         guard let tree = parser.expression(), parser.current == nil else { return nil }
-        return Program(.sequence([.start, .repeatNode(tree, .zeroOrMore), .end]))
+        return Program(.sequence([.start, .repeatNode(tree, .zeroOrMore), .end]), expandedBytes: parser.expandedBytes)
     }
 
     static func matches(_ input: String, program: Program) -> Bool {
@@ -277,10 +296,13 @@ package enum LoomRegex {
         guard patternBytes <= patternLimit, inputBytes <= inputLimit,
               (inputBytes + 1) * (patternBytes + 1) <= workLimit else { return nil }
         let index = cache.map { _ in (pattern.hashValue ^ (captures ? 1 : 0)) & (ProgramCache.capacity - 1) }
-        if let cache, let index, let cached = cache.lookup(pattern, captures: captures, index: index) { return cached }
+        if let cache, let index, let cached = cache.lookup(pattern, captures: captures, index: index) {
+            return cached.admits(inputBytes: inputBytes) ? cached : nil
+        }
         var parser = Pattern(pattern)
         guard let tree = parser.expression(), parser.current == nil else { return nil }
-        let compiled = Program(tree, capturedGroups: captures ? parser.groupCount : nil)
+        let compiled = Program(tree, expandedBytes: parser.expandedBytes, capturedGroups: captures ? parser.groupCount : nil)
+        guard compiled.admits(inputBytes: inputBytes) else { return nil }
         if let cache, let index { cache.store(compiled, for: pattern, captures: captures, index: index) }
         return compiled
     }
@@ -434,6 +456,27 @@ package enum LoomRegex {
                 program[loop] = .split(branch, next)
                 return repetition == .oneOrMore ? branch : loop
             }
+        case let .counted(body, minimum, maximum):
+            var tail = next
+            var required = minimum
+            if let maximum {
+                for _ in minimum..<maximum {
+                    let branch = compile(body, next: tail, program: &program, captures: captures)
+                    program.append(.split(branch, next))
+                    tail = program.count - 1
+                }
+            } else {
+                let loop = program.count
+                program.append(.accept)
+                let branch = compile(body, next: loop, program: &program, captures: captures)
+                program[loop] = .split(branch, next)
+                tail = minimum == 0 ? loop : branch
+                required = max(0, minimum - 1)
+            }
+            for _ in 0..<required {
+                tail = compile(body, next: tail, program: &program, captures: captures)
+            }
+            return tail
         case let .group(index, body):
             if captures && index <= maxGroups {
                 program.append(.save(index * 2 + 1, next))
@@ -470,8 +513,12 @@ package enum LoomRegex {
         let scalars: String.UnicodeScalarView
         var index: String.UnicodeScalarView.Index
         var groupCount = 0
+        private let bytes: String.UTF8View
+        private(set) var expandedBytes: Int
 
         init(_ pattern: String) {
+            bytes = pattern.utf8
+            expandedBytes = bytes.count
             scalars = pattern.unicodeScalars
             index = scalars.startIndex
         }
@@ -498,7 +545,50 @@ package enum LoomRegex {
             return alternatives.count == 1 ? alternatives[0] : .alternatives(alternatives)
         }
 
+        private mutating func countBound() -> Int? {
+            let start = index
+            var value = 0
+            while let digit = current?.value, (48...57).contains(digit) {
+                value = value * 10 + Int(digit - 48)
+                guard value <= patternLimit else { return nil }
+                advance()
+            }
+            return start == index ? nil : value
+        }
+
+        private mutating func counted(_ node: PatternNode, width: Int) -> PatternNode? {
+            let brace = index
+            advance()
+            guard let minimum = countBound() else { return nil }
+            let maximum: Int?
+            if current == "," {
+                advance()
+                if current == "}" {
+                    maximum = nil
+                } else {
+                    guard let upper = countBound(), upper >= minimum else { return nil }
+                    maximum = upper
+                }
+            } else {
+                maximum = minimum
+            }
+            guard current == "}" else { return nil }
+            advance()
+            let lowered: Int
+            if let maximum {
+                lowered = width * maximum + (maximum - minimum)
+            } else {
+                lowered = width * max(1, minimum) + 1
+            }
+            let original = width + bytes.distance(from: brace, to: index)
+            expandedBytes += max(0, lowered - original)
+            guard expandedBytes <= patternLimit else { return nil }
+            return .counted(node, minimum: minimum, maximum: maximum)
+        }
+
         mutating func atom(depth: Int) -> PatternNode? {
+            let start = index
+            let before = expandedBytes
             guard let scalar = current else { return nil }
             advance()
             let node: PatternNode
@@ -527,6 +617,9 @@ package enum LoomRegex {
                 node = .character(.scalar(scalar.value))
             }
             switch current {
+            case "{":
+                let width = bytes.distance(from: start, to: index) + (expandedBytes - before)
+                return counted(node, width: width)
             case "?": advance(); return .repeatNode(node, .optional)
             case "*": advance(); return .repeatNode(node, .zeroOrMore)
             case "+": advance(); return .repeatNode(node, .oneOrMore)
