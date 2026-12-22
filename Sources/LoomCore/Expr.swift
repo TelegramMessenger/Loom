@@ -1605,8 +1605,8 @@ public enum VM {
         case .compact:
             let n = a0.asDouble ?? 0
             let absn = Swift.abs(n)
-            if absn >= 1_000_000_000 { return .string(String(format: "%.1fB", n / 1_000_000_000)) }
-            if absn >= 1_000_000 { return .string(String(format: "%.1fM", n / 1_000_000)) }
+            if absn >= 999_950_000 { return .string(String(format: "%.1fB", n / 1_000_000_000)) }
+            if absn >= 999_950 { return .string(String(format: "%.1fM", n / 1_000_000)) }
             if absn >= 10_000 { return .string(String(format: "%.1fK", n / 1000)) }
             return .string(Value.double(n).text)
         case .color:

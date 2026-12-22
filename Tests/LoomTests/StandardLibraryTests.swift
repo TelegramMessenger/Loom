@@ -53,6 +53,15 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertEqual(try eval("ceil(log(536870912, 2))"), .int(29))
     }
 
+    func testCompactMovesToTheNextUnitWhenRoundingReachesIt() throws {
+        for (number, expected) in [
+            ("12345", "12.3K"), ("999949", "999.9K"), ("999950", "1.0M"), ("-999999", "-1.0M"),
+            ("999949000", "999.9M"), ("999950000", "1.0B"), ("-999999999", "-1.0B"),
+        ] {
+            XCTAssertEqual(try eval("compact(\(number))"), .string(expected), number)
+        }
+    }
+
     func testDarkerLighterAndMixDeriveColourValues() throws {
         XCTAssertEqual(try eval("darker(\"#ff8000\", 0.5)"), .string("#804000ff"))
         XCTAssertEqual(try eval("lighter(\"#804000\", 1)"), .string("#ff8000ff"))
