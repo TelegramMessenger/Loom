@@ -239,6 +239,9 @@ final class TextMorphTests: XCTestCase {
         XCTAssertTrue(LoomStreamedText.isNumericUpdate("بقي ١٢:٣٤", "بقي ١٢:٣٥"))
         XCTAssertTrue(LoomStreamedText.isNumericUpdate("بقي ۱۲:۳۴", "بقي ۱۲:۳۵"))
         XCTAssertFalse(LoomStreamedText.isNumericUpdate("Downloading 42 MB", "Installing 42 MB"))
+        XCTAssertFalse(LoomStreamedText.isNumericUpdate("Saved.", "Saved:"))
+        XCTAssertFalse(LoomStreamedText.isNumericUpdate("Wait...", "Wait."))
+        XCTAssertTrue(LoomStreamedText.isNumericUpdate("Total: 9.5.", "Total: 1,204."))
 
         TextLayer.reducesMotion = { true }
         v.runtime.set("t", .string("Unpacking"))
