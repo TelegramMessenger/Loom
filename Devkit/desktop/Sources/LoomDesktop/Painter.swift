@@ -430,7 +430,7 @@ final class Painter {
         return widths.map { width in
             let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
             defer { x += w }
-            return CGRect(x: x, y: 3, width: w, height: e.frame.height - 6)
+            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
         }
     }
 

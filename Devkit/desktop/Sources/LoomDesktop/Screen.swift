@@ -93,7 +93,7 @@ final class Screen: LoomRuntimeDelegate {
         size = initialSize
     }
 
-    init(document: Document, title: String, size: CGSize, state: [String: Value]) throws {
+    init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false) throws {
         let palette = try Palette(file: nil, name: "Day")
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
@@ -103,7 +103,7 @@ final class Screen: LoomRuntimeDelegate {
         type = Typesetter(palette: palette, images: images)
         painter = Painter(type: type, images: images)
         background = palette.ink(.token("background"), "background")
-        (self.document, self.title, self.state, libraries, rightToLeft, updates) = (document, title, state, .standard, false, [:])
+        (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
     }
 
@@ -538,7 +538,7 @@ final class Screen: LoomRuntimeDelegate {
     private func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
         let s = e.style
         if e.kind == .segments {
-            guard let i = Painter.segmentFrames(e, type).firstIndex(where: { local.x < $0.maxX }) else { return }
+            guard let i = Painter.segmentFrames(e, type).firstIndex(where: { e.rightToLeft ? local.x >= $0.minX : local.x < $0.maxX }) else { return }
             if i != Int(s.value) { change(e, .int(i)) }
             if let action = s.onTap { runtime.perform(action: action, on: e, arguments: [.int(i)], directInput: true) }
             return
