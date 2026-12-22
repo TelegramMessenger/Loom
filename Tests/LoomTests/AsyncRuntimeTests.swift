@@ -169,6 +169,66 @@ final class AsyncRuntimeTests: XCTestCase {
         """, libraries: libs))
     }
 
+    func testTimerBodyLocalsAfterLoopsAndActionCalls() throws {
+        let doc = try LoomCompiler.compile("""
+        state total = 0
+        state afterLoop = 0
+        state afterCall = 0
+        state nested = 0
+        func add(amount) {
+            let next = total + amount
+            total = next
+        }
+        on loop() {
+            for value in [3, 4] { total += value }
+            after(1) {
+                let next = total + 1
+                afterLoop = next
+            }
+        }
+        on call() {
+            add(5)
+            let timer = after(1) {
+                let next = total + 1
+                afterCall = next
+                after(1) {
+                    let last = next + 1
+                    nested = last
+                }
+            }
+        }
+        Text("ok")
+        """)
+        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        var ticks: [() -> Void] = []
+        rt.actionTimerClock = { _, _, fire in
+            ticks.append(fire)
+            return {}
+        }
+        XCTAssertTrue(rt.handle("loop"))
+        try XCTUnwrap(ticks.popLast())()
+        XCTAssertEqual(rt.value(of: "afterLoop"), .int(8))
+        XCTAssertTrue(rt.handle("call"))
+        try XCTUnwrap(ticks.popLast())()
+        XCTAssertEqual(rt.value(of: "afterCall"), .int(13))
+        try XCTUnwrap(ticks.popLast())()
+        XCTAssertEqual(rt.value(of: "nested"), .int(14))
+        XCTAssertNoThrow(try LoomCompiler.compile("""
+        import "./ui.loom"
+        Tap(items: [1])
+        """, modules: { path, _ in
+            LoomModuleSource(id: path, text: """
+            import haptic
+            export component Tap(items) {
+                Button("tap") {
+                    for item in items { emit("item", item) }
+                    after(1) { haptic.tap("generic") }
+                }
+            }
+            """)
+        }))
+    }
+
     func testCancellingSuspendedAwaitsPreservesRunningExclusiveHandler() throws {
         var calls: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in calls.append(call) })

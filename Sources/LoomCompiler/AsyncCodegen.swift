@@ -402,10 +402,10 @@ extension Codegen {
                     let inner = Scope(parent: scope)
                     inner.bindLocal(name, mutable: mutable)
                     scope = inner
-                    guard case let .timer(timerKind, keyRef, delayRef, _, inner) = try timerOperation(kind, key: key, delay: delay, binding: .discard, body: body, scope: &scope, loc: loc) else { continue }
+                    guard case let .timer(timerKind, keyRef, delayRef, _, inner) = try timerOperation(kind, key: key, delay: delay, binding: .discard, body: body, scope: &scope, inAsyncAction: true, loc: loc) else { continue }
                     ops.append(.timer(kind: timerKind, key: keyRef, delay: delayRef, target: .local(slotIdx), ops: inner))
                 } else {
-                    ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, loc: loc))
+                    ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, inAsyncAction: true, loc: loc))
                 }
 
             case let .cancelTimer(name, loc):
@@ -488,7 +488,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.host(name, out, loc)], scope, tail, ctx)
                     return ops
                 }
-                let index = try hostFunction(name, args.count, kind: .action, loc)
+                let index = try hostFunction(name, args.count, kind: .action, loc, module: scope.module)
                 ops.append(.host(function: index, args: try args.map { try exprRef($0, scope) }))
 
             case let .ifElse(cond, thenStmts, elseStmts):
