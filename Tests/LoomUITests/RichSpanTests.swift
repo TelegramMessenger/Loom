@@ -350,6 +350,28 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(result.links.map(\.target), ["guide"])
     }
 
+    func testLinkRangeSpansFormattingChangesInRegularAndHostedText() throws {
+        let rich = TextSystem.spanText(.list([.record(["text": "[Read **more**](article)[!](other) [Again](article)"])]),
+                                       markdown: "bold", boldInk: nil)
+        XCTAssertEqual(rich.string, "Read more! Again")
+        XCTAssertEqual(rich.runs.first { $0.weight == "bold" }?.range, NSRange(location: 5, length: 4))
+        let hosted = try XCTUnwrap(LoomSpanShaper.attributed(rich, font: FontSpec(size: 13), color: nil, theme: .light, resolvesInk: false))
+        for links in [rich.links, hosted.links] {
+            XCTAssertEqual(links.map(\.target), ["article", "other", "article"])
+            XCTAssertEqual(links.map(\.range), [NSRange(location: 0, length: 9), NSRange(location: 9, length: 1), NSRange(location: 11, length: 5)])
+        }
+    }
+
+    func testInvalidTrailingSpanDoesNotExtendALinkPastTheText() {
+        var label = LoomRun(location: 0, length: 4)
+        label.link = "article"
+        var extra = label
+        extra.location = 4
+        extra.length = 1
+        let rich = LoomRichText(string: "Read", runs: [label, extra])
+        XCTAssertEqual(rich.links.map(\.range), [label.range])
+    }
+
     func testMarkdownAppliesInsideSpans() throws {
         let plain = TextSystem.spanText(.list([.record(["text": "Title\n", "size": 18]), .record(["text": "a **b** [c](u) d", "size": 13])]), markdown: "medium", boldInk: nil)
         XCTAssertEqual(plain.string, "Title\na b c d")

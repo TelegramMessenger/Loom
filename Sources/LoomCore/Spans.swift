@@ -365,7 +365,13 @@ public struct LoomRichText: Hashable {
     }
 
     public var links: [(range: NSRange, target: String)] {
-        runs.compactMap { r in r.link.map { (r.range, $0) } }
+        let length = string.utf16.count
+        var links: [(range: NSRange, target: String)] = []
+        for run in runs {
+            guard let target = run.link, run.location >= 0, run.length > 0, run.length <= length - run.location else { continue }
+            LoomMarkdown.appendLink(target, range: run.range, to: &links)
+        }
+        return links
     }
 
     public var emojis: [(range: NSRange, id: String)] {
