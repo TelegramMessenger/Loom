@@ -1,5 +1,5 @@
-import AppKit
+import Foundation
 
 public protocol LoomHorizontalScrollConsumer: AnyObject {
-    func consumesHorizontalScroll(atWindowPoint windowPoint: NSPoint) -> Bool
+    func consumesHorizontalScroll(atWindowPoint windowPoint: CGPoint) -> Bool
 }
