@@ -2,7 +2,7 @@ import AppKit
 import LoomCore
 @testable import LoomCompiler
 @testable import LoomTools
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import XCTest
 
 final class SegmentsWidthTests: XCTestCase {
@@ -130,5 +130,27 @@ final class SegmentsWidthTests: XCTestCase {
         """.write(to: url.appendingPathComponent("s.test.loom"), atomically: true, encoding: .utf8)
         let report = try LoomDeveloperTools().test(url.appendingPathComponent("s.loom"))
         XCTAssertEqual(report.passed, 1, "\(report.tests.compactMap(\.error))")
+    }
+
+    func testHugeSelectionDoesNotCrashSelectionOrGlassSegments() throws {
+        let enabled = LoomMetalGlass.enabled
+        defer { LoomMetalGlass.enabled = enabled }
+        LoomMetalGlass.enabled = true
+        let source = """
+        state selected = 0.0
+        VStack {
+            Segments(titles: ["A", "B"], selected: selected).id("plain")
+            Segments(titles: ["A", "B"], selected: selected, glassSize: "regular").id("glass")
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+        view.runtime.set("selected", .double(1e300))
+        view.updateNow()
+        XCTAssertTrue(view.automationSelect(try XCTUnwrap(view.element(id: "plain")), index: 0))
     }
 }

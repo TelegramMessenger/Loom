@@ -542,7 +542,7 @@ final class SegmentsLayer: LoomLayer {
             return false
         }
         let titles = LoomSegmentOption.read(s.steps).map(\.title)
-        let index: Int? = s.value.isNaN || titles.isEmpty ? nil : min(titles.count - 1, max(0, Int(s.value)))
+        let index: Int? = s.value.isNaN || titles.isEmpty ? nil : Int(max(0, min(Double(titles.count - 1), s.value)))
         let dark: Bool
         switch LoomSurfaceValues.field(s.backdrop, "appearance")?.text {
         case "dark": dark = true

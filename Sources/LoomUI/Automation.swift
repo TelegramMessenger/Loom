@@ -318,7 +318,7 @@ extension LoomView {
 
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
         guard element.kind == .segments, !element.style.disabled else { return false }
-        pickSegment(element, index, changed: index != Int(element.style.value))
+        pickSegment(element, index, changed: Double(index) != element.style.value.rounded(.towardZero))
         return true
     }
 
