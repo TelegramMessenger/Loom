@@ -3664,7 +3664,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
-        let dx = p.x - d.start.x
+        let dx = (p.x - d.start.x) * (d.element?.style.flipsForRightToLeft == true ? -1 : 1)
         d.dragged = d.dragged || hypot(dx, p.y - d.start.y) >= 3
         toggleDrag = d
         guard d.dragged else { return true }
