@@ -11,14 +11,14 @@ extension LoomView {
         return false
     }
 
-    func focusables() -> [Element] {
+    func focusables(keeping kept: Element? = nil) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element) {
             if e.style.hidden { return }
             let field = e.kind == .textField || e.kind.isFieldInput
-            if field ? !e.style.disabled : isInteractive(e) {
+            if e === kept || !e.style.disabled && (field || isInteractive(e)) {
                 out.append(e)
-                if e.kind == .button || e.style.onTap != nil { return }
+                if !e.style.disabled, e.kind == .button || e.style.onTap != nil { return }
             }
             if e.kind == .fits {
                 if let chosen = e.chosenAlternative { visit(chosen) }
@@ -70,7 +70,7 @@ extension LoomView {
     }
 
     public func moveFocus(forward: Bool) {
-        let items = focusables()
+        let items = focusables(keeping: focused)
         guard !items.isEmpty else { return }
         var index = items.firstIndex { $0 === focused } ?? (forward ? -1 : items.count)
         index = (index + (forward ? 1 : -1) + items.count) % items.count
@@ -198,7 +198,6 @@ extension LoomView {
         case 48:
             moveFocus(forward: !event.modifierFlags.contains(.shift))
         case 49, 36, 76:
-            if let e = focused, e.kind == .button, e.style.disabled { return }
             if let e = focused, e.kind == .toggle {
                 activate(e, flipping: e, directInput: !event.isARepeat)
             } else if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
@@ -210,6 +209,12 @@ extension LoomView {
                 setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (towardsMaximum ? step : -step))))
             } else if let e = focused, e.kind == .stepSlider {
                 stepSlider(e, by: towardsMaximum ? 1 : -1)
+            } else { super.keyDown(with: event) }
+        case 125, 126:
+            if let e = focused, e.kind == .slider, e.style.vertical {
+                if isBusy(e) { return }
+                let step = event.keyCode == 126 ? sliderStep(e) : -sliderStep(e)
+                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + step)))
             } else { super.keyDown(with: event) }
         case 53:
             focus(nil)

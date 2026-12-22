@@ -93,6 +93,23 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
+    func testFieldOfARecordKeyChangesThatEntry() throws {
+        let runtime = try run("""
+        state rows = ["a": ["on": false, "n": 1], "b": ["on": false, "n": 5]]
+        on go() {
+            rows["a"].on.toggle()
+            rows["b"].n += 2
+        }
+        Text("x")
+        """)
+        let rows = runtime.value(of: "rows")?.fields
+        XCTAssertEqual(rows?.keys.sorted(), ["a", "b"])
+        XCTAssertEqual(rows?["a"]?.fields?["on"], .bool(true))
+        XCTAssertEqual(rows?["a"]?.fields?["n"], .int(1))
+        XCTAssertEqual(rows?["b"]?.fields?["on"], .bool(false))
+        XCTAssertEqual(rows?["b"]?.fields?["n"], .int(7))
+    }
+
     func testExistingTargetsKeepTheirOperations() throws {
         let document = try LoomCompiler.compile("""
         state n = 0
@@ -159,6 +176,28 @@ final class AssignmentTargetTests: XCTestCase {
         }
         """)) { error in
             XCTAssertTrue("\(error)".contains("x is a let; declare it with var to change it"), "\(error)")
+        }
+    }
+
+    func testStateOperationsOnAVarShadowingStateAreRejected() {
+        let changes = ["flag.toggle()", "items.append(1)", "items.remove(0)", "items[0] = 1", "rows[0].on = true"]
+        for change in changes {
+            for suspension in ["", "await time.sleep(1)\n"] {
+                XCTAssertThrowsError(try LoomCompiler.compile("""
+                import time
+                state flag = false
+                state items = [0]
+                state rows = [["on": false]]
+                Button("Go") {
+                    var flag = false
+                    var items = [2]
+                    var rows = [["on": false]]
+                    \(suspension)\(change)
+                }
+                """), change) { error in
+                    XCTAssertTrue("\(error)".contains("is a local var here"), "\(error)")
+                }
+            }
         }
     }
 

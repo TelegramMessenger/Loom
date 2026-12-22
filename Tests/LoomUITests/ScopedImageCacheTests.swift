@@ -20,7 +20,7 @@ private func filledImage(side: Int, seed: UInt8) -> CGImage {
     return context.makeImage()!
 }
 
-private func footprintBytes() -> Int? {
+func footprintBytes() -> Int? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
     let report = FileManager.default.temporaryDirectory.appendingPathComponent("loom-footprint-\(getpid()).json")
@@ -72,6 +72,18 @@ final class ScopedImageCacheTests: XCTestCase {
         cache.sweep()
         XCTAssertNotNil(cache.image(forKey: 1))
         XCTAssertNil(cache.image(forKey: 2))
+    }
+
+    func testRemoveUnusedReleasesAnImageStoredUnderTwoKeys() {
+        let cache = makeCache(CacheClock())
+        var held: CGImage? = filledImage(side: 8, seed: 1)
+        cache.setImage(held!, sampleBuffer: nil, forKey: 1)
+        cache.setImage(held!, sampleBuffer: nil, forKey: 2)
+        _ = cache.removeUnused()
+        XCTAssertEqual(cache.count, 2)
+        held = nil
+        _ = cache.removeUnused()
+        XCTAssertEqual(cache.count, 0)
     }
 
     func testIdleSolelyOwnedEntryGoesVolatileAndComesBackIdentical() {

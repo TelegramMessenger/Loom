@@ -37,6 +37,11 @@ final class LinkScannerTests: XCTestCase {
             ("example.com:soon", ["example.com"]),
             ("my_files.example.com", ["my_files.example.com"]),
             ("пример.рф/страница", ["пример.рф/страница"]),
+            ("例え.jp/ページ", ["例え.jp/ページ"]),
+            ("日本語.jp", ["日本語.jp"]),
+            ("𐓘𐓻𐓣.com", ["𐓘𐓻𐓣.com"]),
+            ("詳見example.com", ["example.com"]),
+            ("詳見𐓘𐓻𐓣.com", ["𐓘𐓻𐓣.com"]),
             ("www.example.unknownzone/a", ["www.example.unknownzone/a"]),
             ("my_example.com", ["my_example.com"]),
             ("Example.Com", ["Example.Com"]),
@@ -68,10 +73,20 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    func testMixedCaseTONLinksKeepTheirSpellingAndRanges() {
+        let links = ["MyWallet.ToN", "TG://?id=AbC", "tC://?domain=Alice"]
+        let text = "🌍 " + links.joined(separator: ", ") + "."
+        let found = detectedTextLinks(in: text).sorted { $0.range.location < $1.range.location }
+        XCTAssertEqual(found.map(\.text), links)
+        XCTAssertEqual(found.map(\.range), links.map { (text as NSString).range(of: $0) })
+    }
+
     func testMailAddressesAreLinked() {
         let cases: [(String, [String])] = [
             ("write to first.last+tag@mail.example.com.", ["first.last+tag@mail.example.com"]),
             ("mailto:john@example.com", ["mailto:john@example.com"]),
+            ("詳見john@example.com", ["john@example.com"]),
+            ("john@𐓘𐓻𐓣.com", ["john@𐓘𐓻𐓣.com"]),
             ("John@Example.Com", ["John@Example.Com"]),
             ("john@example", []),
             ("вася@example.unknownzone", ["вася@example.unknownzone"]),
@@ -98,6 +113,14 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(detected("Check https://t.me/alice/#tag and @bob #swift /start and https://example.com/@carol", mentions: true, hashtags: true, commands: true).sorted(),
                        ["#swift", "/start", "@bob", "https://example.com/@carol", "https://t.me/alice/#tag"])
         XCTAssertEqual(detected("john@example.com", mentions: true), ["john@example.com"])
+    }
+
+    func testHashtagsAndCommandsKeepSupplementaryLettersInUTF16Ranges() {
+        let text = "😊 #𠮷野家 #東京𠮷! /𠮷 #cafe\u{301}😄 @alice𠮷"
+        let links = detectedTextLinks(in: text, mentions: true, hashtags: true, commands: true)
+        let expected = ["#𠮷野家", "#東京𠮷", "/𠮷", "#cafe\u{301}", "@alice"]
+        XCTAssertEqual(links.map(\.text), expected)
+        XCTAssertEqual(links.map(\.range), expected.map { (text as NSString).range(of: $0) })
     }
 
     func testLinkRunsSplitTextAroundLinks() {

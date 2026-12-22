@@ -1429,7 +1429,17 @@ public enum VM {
 
     static func contains(_ a0: Value, _ a1: Value) -> Value {
         switch a0 {
-        case let .list(l): return .bool(l.contains { equal($0, a1) })
+        case let .list(items):
+            if case let .int(target) = a1 {
+                return .bool(items.contains { item in
+                    switch item {
+                    case let .int(value): return value == target
+                    case let .double(value): return Int(exactly: value) == target
+                    default: return false
+                    }
+                })
+            }
+            return .bool(items.contains { equal($0, a1) })
         case let .string(s):
             return .bool(LoomText.contains(s, a1.text))
         case let .record(r): return .bool(r[a1.text] != nil)
@@ -1458,10 +1468,10 @@ public enum VM {
         case .upper: return LoomText.upper(a0)
         case .lower: return LoomText.lower(a0)
         case .min:
-            let vs = args.count == 1 ? (a0.asList ?? []) : Array(args)
+            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
             return vs.min { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .max:
-            let vs = args.count == 1 ? (a0.asList ?? []) : Array(args)
+            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
             return vs.max { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .abs:
             if case let .int(i) = a0, i != .min { return .int(Swift.abs(i)) }
@@ -1682,6 +1692,6 @@ public enum VM {
             c = ColorRef.withOpacity(c, o)
         }
         let s = c.string
-        return s.utf8.count <= ColorRef.maxLength ? .string(s) : .null
+        return ColorRef.fits(s) ? .string(s) : .null
     }
 }

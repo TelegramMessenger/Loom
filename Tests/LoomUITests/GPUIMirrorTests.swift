@@ -111,6 +111,24 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.statistics.skipped, 1)
     }
 
+    func testFlatSceneClipsItsPaintButNotItsSublayers() {
+        let enabled = GPUIFlatScene.enabled
+        GPUIFlatScene.enabled = true
+        defer { GPUIFlatScene.enabled = enabled }
+        let row = FlatLayer()
+        row.frame = rect(10, 20, 50, 60)
+        root.addSublayer(row)
+        XCTAssertTrue(row.show([.fill(rect(0, -10, 50, 80), color(red), 0, ellipse: false)], size: row.bounds.size, scale: 1))
+        box(0, 62, 10, 10, green, in: row)
+        record()
+        XCTAssertEqual(sink.items, [
+            .pushClip(row.frame, .zero),
+            .quad(.init(rect: rect(10, 10, 50, 80), fill: red)),
+            .popClip,
+            .quad(.init(rect: rect(10, 82, 10, 10), fill: green)),
+        ])
+    }
+
     func testClipThatCoversTheVisibleAreaIsElided() {
         let outer = box(-10, -10, 400, 400)
         outer.masksToBounds = true
@@ -226,6 +244,27 @@ final class GPUIMirrorTests: XCTestCase {
             .init(rect: rect(0, 0, 40, 40), fill: red), .init(rect: rect(0, 0, 40, 40), fill: green),
             .init(rect: rect(0, 0, 40, 40), borderWidth: 2, border: blue),
         ])
+    }
+
+    func testDelayedReplicasKeepTheirShadow() {
+        mirror.hook = GPUIMirror().hook
+        let group = CAReplicatorLayer()
+        group.frame = rect(0, 0, 100, 40)
+        group.instanceCount = 2
+        group.instanceTransform = CATransform3DMakeTranslation(40, 0, 0)
+        group.instanceDelay = 0.1
+        root.addSublayer(group)
+        let dot = box(10, 10, 20, 20, red, in: group)
+        dot.shadowColor = color(blue)
+        dot.shadowOpacity = 1
+        dot.shadowRadius = 0
+        dot.shadowOffset = CGSize(width: 0, height: 4)
+        let pulse = basic("opacity", 1, 1)
+        pulse.duration = 1000
+        dot.add(pulse, forKey: "pulse")
+        record()
+        XCTAssertEqual(sink.quads.map(\.rect), [rect(10, 10, 20, 20), rect(50, 10, 20, 20)])
+        XCTAssertEqual(sink.quads.map(\.shadow), Array(repeating: GPUIShadow(x: 0, y: 4, blur: 0, color: blue), count: 2))
     }
 
     func testShadow() {
@@ -386,7 +425,7 @@ final class GPUIMirrorTests: XCTestCase {
         var uploaded: [GPUIResource] = [], released: [GPUIResource] = []
         for picture in pictures {
             layer.contents = picture
-            for _ in 0 ..< 5 {
+            for _ in 0 ... GPUIMirrorResources.quickFrames {
                 record()
                 uploaded += sink.uploads.map(\.resource)
                 released += sink.released
@@ -403,15 +442,89 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(released, Array(uploaded.prefix(count - kept)))
     }
 
-    func testAnimationFramesAreNotKept() throws {
+    private func play(_ pictures: [CGImage], in layer: CALayer, frames: Int = 1) -> (uploads: Int, released: Int) {
+        var uploads = 0, released = 0
+        for picture in pictures {
+            layer.contents = picture
+            for _ in 0 ..< frames {
+                record()
+                uploads += sink.uploads.count
+                released += sink.released.count
+            }
+        }
+        return (uploads, released)
+    }
+
+    func testFramesOfALoopAreUploadedOnce() throws {
         let pictures = try (0 ..< 6).map { _ in try image(4, 4) }
         let layer = box(0, 0, 40, 40)
-        for picture in pictures + pictures {
+        XCTAssertEqual(play(pictures, in: layer, frames: 2).uploads, 6)
+        XCTAssertLessThanOrEqual(play(pictures, in: layer, frames: 2).uploads, 1)
+        for _ in 0 ..< 3 {
+            let loop = play(pictures, in: layer, frames: 2)
+            XCTAssertEqual(loop.uploads, 0)
+            XCTAssertEqual(loop.released, 0)
+        }
+        XCTAssertEqual(mirror.resources.imageCount, 6)
+    }
+
+    func testALoopThatMakesNewImagesForItsFramesUploadsEachFrameOnce() throws {
+        let enabled = LoomGPUIHost.enabled
+        LoomGPUIHost.enabled = true
+        defer { LoomGPUIHost.enabled = enabled }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        func frames(_ shade: UInt8) throws -> [CGImage] {
+            try (0 ..< 6).map { index in
+                var pixels = [UInt8](repeating: shade, count: 4 * 64)
+                pixels[64 * (index / 4) + 4 * (index % 4) + 3] = 255
+                return try XCTUnwrap(LoomBitmap.image(pixels, width: 4, height: 4, bytesPerRow: 64, space: space))
+            }
+        }
+        let layer = box(0, 0, 40, 40)
+        XCTAssertEqual(play(try frames(9), in: layer, frames: 2).uploads, 6)
+        XCTAssertLessThanOrEqual(play(try frames(9), in: layer, frames: 2).uploads, 1)
+        XCTAssertEqual(play(try frames(9), in: layer, frames: 2).uploads, 0)
+        XCTAssertEqual(play(try frames(10), in: layer, frames: 2).uploads, 6)
+    }
+
+    func testPicturesThatOnlyPassByAreNotKeptAsLoops() throws {
+        let pictures = try (0 ..< 6).map { _ in try image(4, 4) }
+        for picture in pictures {
+            let layer = box(0, 0, 40, 40)
             layer.contents = picture
             record()
+            layer.removeFromSuperlayer()
         }
-        record()
-        XCTAssertEqual(mirror.resources.imageCount, 1)
+        for _ in 0 ..< 3 { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
+    }
+
+    func testLoopsStayWithinTheirBudgetAndKeepWhatTheyHave() throws {
+        let side = 512, fits = GPUIMirrorResources.loopBytes / (side * side * 4)
+        let pictures = try (0 ..< fits + 10).map { _ in try image(side, side) }
+        let layer = box(0, 0, 40, 40)
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        for _ in 0 ..< 2 {
+            XCTAssertLessThanOrEqual(play(pictures, in: layer).uploads, 10)
+            XCTAssertLessThanOrEqual(mirror.resources.imageCount, fits + 3)
+        }
+    }
+
+    func testLoopsThatStopOrLoseTheirImagesAreReleased() throws {
+        let layer = box(0, 0, 40, 40)
+        var pictures = try (0 ..< 6).map { _ in try image(4, 4) }
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        layer.contents = nil
+        for _ in 0 ..< GPUIMirrorResources.loopFrames / 2 { record() }
+        XCTAssertGreaterThanOrEqual(mirror.resources.imageCount, 5)
+        for _ in 0 ..< GPUIMirrorResources.loopFrames { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
+        for _ in 0 ..< 3 { _ = play(pictures, in: layer) }
+        layer.contents = nil
+        pictures.removeAll()
+        CATransaction.flush()
+        for _ in 0 ..< GPUIMirrorResources.loopSweep + 2 { record() }
+        XCTAssertEqual(mirror.resources.imageCount, 0)
     }
 
     func testASpareTextureIsReleasedWithItsImage() throws {
@@ -1006,6 +1119,69 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
+    func testTheWidestOverflowHoldsEveryPlacement() throws {
+        let gravities: [CALayerContentsGravity] = [.resize, .resizeAspect, .resizeAspectFill, .center, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight]
+        for (width, height) in [(160, 20), (20, 160), (8, 8), (300, 300)] {
+            for scale in [0.5, 1, 3] as [CGFloat] {
+                for bounds in [CGRect(x: 0, y: 0, width: 40, height: 40), CGRect(x: -7, y: 12, width: 90, height: 11)] {
+                    let layer = CALayer()
+                    layer.contents = try image(width, height)
+                    layer.contentsScale = scale
+                    layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+                    let widest = try XCTUnwrap(GPUIMirror.widestOverflow(of: layer, bounds: bounds)).insetBy(dx: -1e-6, dy: -1e-6)
+                    for gravity in gravities {
+                        layer.contentsGravity = gravity
+                        XCTAssertTrue(widest.contains(GPUIMirror.overflow(of: layer, shown: layer, bounds: bounds) ?? bounds), gravity.rawValue)
+                    }
+                }
+            }
+        }
+    }
+
+    func testGravityHasTheNamesOfCoreAnimation() {
+        let names: [(CALayerContentsGravity, LoomGravity)] = [
+            (.resize, .resize), (.resizeAspect, .aspect), (.resizeAspectFill, .fill), (.center, .center), (.left, .left), (.right, .right),
+            (.top, .top), (.bottom, .bottom), (.topLeft, .topLeft), (.topRight, .topRight), (.bottomLeft, .bottomLeft), (.bottomRight, .bottomRight),
+        ]
+        for (name, gravity) in names {
+            XCTAssertEqual(LoomGravity(name), gravity, name.rawValue)
+            let layer = LoomLayer()
+            XCTAssertEqual(layer.gravity, .resize)
+            layer.contentsGravity = name
+            XCTAssertEqual(layer.gravity, gravity, name.rawValue)
+        }
+    }
+
+    func testDepthAndSublayerTransformFollowTheLayer() {
+        let back = LoomLayer(), front = LoomLayer(), inner = LoomLayer()
+        for layer in [front, back] {
+            layer.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
+            root.addSublayer(layer)
+        }
+        front.backgroundColor = color(red)
+        back.backgroundColor = color(green)
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        front.zPosition = 1
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        front.setValue(-1, forKey: "zPosition")
+        back.zPosition = -2
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        front.zPosition = 0
+        back.zPosition = 0
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        inner.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        inner.backgroundColor = color(blue)
+        front.addSublayer(inner)
+        record()
+        let still = sink.items
+        front.sublayerTransform = CATransform3DMakeTranslation(20, 0, 0)
+        record()
+        XCTAssertNotEqual(sink.items, still)
+        front.sublayerTransform = CATransform3DIdentity
+        record()
+        XCTAssertEqual(sink.items, still)
+    }
+
     func testShapesOfOffscreenGroupsMayReachIntoView() {
         mirror.hook = GPUIMirror().hook
         let row = LoomLayer(), shape = CAShapeLayer()
@@ -1241,14 +1417,11 @@ final class GPUIMirrorTests: XCTestCase {
         for bytesPerRow in [8, 9] {
             let first = Data((0 ..< bytesPerRow * 2).map { UInt8($0) })
             encoder.begin(sequence: 1, time: 2)
-            XCTAssertFalse(encoder.hasPixels)
             encoder.register(GPUIImageUpload(resource: .init(handle: 1), width: 2, height: 2, bytesPerRow: bytesPerRow, bgra: first))
             encoder.register(GPUIImageUpload(resource: .init(handle: 2), width: 2, height: 1, bytesPerRow: 8, bgra: second))
             encoder.draw(.popClip)
             encoder.end()
-            XCTAssertTrue(encoder.hasPixels)
             let data = encoder.take()
-            XCTAssertFalse(encoder.hasPixels)
             XCTAssertEqual(try opcodes(data), [1, 13, 13, 8, 2])
             let firstEnd = 68 + first.count
             let secondStart = firstEnd + 36

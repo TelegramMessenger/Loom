@@ -13,6 +13,7 @@ final class Painter {
     var selection: TextSelection?
     let texts = FieldTexts()
     var art: ((String, Canvas, CGRect) -> Bool)?
+    var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
@@ -29,6 +30,7 @@ final class Painter {
         let bounds = CGRect(origin: .zero, size: size)
         canvas.fill(bounds, background)
         draw(root, canvas, canvas.t.bounds(bounds))
+        if let menu { paint(menu, on: canvas) }
         return wake
     }
 
@@ -49,7 +51,7 @@ final class Painter {
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }
 
-    private func below(_ target: Element?, _ e: Element) -> Bool {
+    func below(_ target: Element?, _ e: Element) -> Bool {
         var p: Element? = e
         while let x = p {
             if x === target { return target != nil }
@@ -257,7 +259,8 @@ final class Painter {
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
         case .codeField: code(e, c)
-        case .chart, .chartPreview, .chartLegend, .colorPicker, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
+        case .chart, .chartPreview, .chartLegend, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -274,7 +277,7 @@ final class Painter {
         }
         c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
         for mark in content.marks {
-            guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
+            guard let name = mark.image, let rect = block.rects(mark.start, mark.end, origin: { CGPoint(x: block.lead($0, width: Double(inner.width), align: s.textAlign), y: 0) }).first else { continue }
             let side = min(rect.width, rect.height * 1.25)
             image(e, name, c, CGRect(x: CGFloat(x) + rect.minX, y: CGFloat(y) + rect.midY - side / 2, width: rect.width, height: side), Radii())
         }
@@ -430,7 +433,7 @@ final class Painter {
         return widths.map { width in
             let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
             defer { x += w }
-            return CGRect(x: x, y: 3, width: w, height: e.frame.height - 6)
+            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
         }
     }
 

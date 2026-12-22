@@ -139,7 +139,8 @@ public final class LoomSourceCatalog {
             return cached
         }
         lock.unlock()
-        let found = source(of: id).map { LoomSourceCatalog.localImports(in: $0.text) } ?? []
+        guard let served = source(of: id) else { return [] }
+        let found = LoomSourceCatalog.localImports(in: served.text)
         let known = found.filter { isModule($0) }
         lock.lock()
         imports[id] = known
@@ -169,13 +170,15 @@ public final class LoomSourceCatalog {
         let ids = screens.keys.sorted()
         lock.unlock()
         var built: [String: [String]] = [:]
+        var visited = Set(ids)
         for screen in ids {
             for module in closure(of: screen) {
                 built[module, default: []].append(screen)
+                visited.insert(module)
             }
         }
         lock.lock()
-        reverse = built
+        if visited.allSatisfy({ imports[$0] != nil }) { reverse = built }
         lock.unlock()
         return built
     }
@@ -208,7 +211,7 @@ public final class LoomSourceCatalog {
             }
         }
         lock.lock()
-        lockReasons = reasons
+        if reverse != nil { lockReasons = reasons }
         lock.unlock()
         return reasons[module]
     }
@@ -321,11 +324,11 @@ extension LoomScreenResolver {
         let trust = documentTrust
         let modules = moduleResolver(folder: folder, active: active)
         var key = Data(served.text.utf8)
-        for module in used {
+        for module in catalog.closure(of: id).sorted() {
             key.append(0)
             key.append(Data(module.utf8))
             key.append(0)
-            key.append(active[module]?.data ?? Data())
+            key.append(active[module]?.data ?? Data((catalog.source(of: module)?.text ?? "").utf8))
         }
         let compile = {
             try LoomCompilation.document(served.text, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: served.url.path)

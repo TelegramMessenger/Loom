@@ -14,6 +14,13 @@ final class FuzzTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 120, "\(target.rawValue) slice is too slow")
     }
 
+    func testUnknownTargetNamesAreRejected() {
+        XCTAssertNil(LoomFuzz.Target.list("typo"))
+        XCTAssertNil(LoomFuzz.Target.list("json,typo"))
+        XCTAssertNil(LoomFuzz.Target.list(""))
+        XCTAssertEqual(LoomFuzz.Target.list("json,regex"), [.json, .regex])
+    }
+
     func testDecoderSlice() { slice(.decoder, 1500) }
     func testCompilerSlice() { slice(.compiler, 1500) }
     func testVMSlice() { slice(.vm, 3000) }
@@ -39,6 +46,18 @@ final class FuzzTests: XCTestCase {
         XCTAssertEqual(failures.compactMap { $0.input }, [])
         XCTAssertEqual(lines, ["SPAWN json: could not start \(executable.path)"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    func testRunReportsAChildThatFailsAfterFinishingItsBatch() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let executable = folder.appendingPathComponent("child")
+        try "#!/bin/sh\necho \"$4\"\necho done\nkill -ABRT $$\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let failures = LoomFuzzDriver.run(executable: executable, targets: [.json], seconds: 0.5, seed: 7, out: folder.appendingPathComponent("out"), log: { _ in })
+        XCTAssertEqual(failures.first?.kind, "crash")
+        XCTAssertEqual(failures.first?.iteration, 0)
     }
 
     func testFoundCasesStayFixed() {

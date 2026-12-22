@@ -8,7 +8,7 @@ use std::ops::Range;
 use tiny_skia::Transform;
 
 mod cache;
-pub(super) use cache::Cache;
+pub(super) use cache::{Cache, Map};
 mod gpu;
 mod gradient;
 mod groups;
@@ -90,22 +90,43 @@ impl State {
         if bounds.is_empty() || w <= 0. || h <= 0. || opacity <= 0. {
             return;
         }
-        let image = item.image.as_ref().unwrap();
+        let image = item.image.unwrap();
         let mut tile = image.tile;
         let crop = |a: f32, len: f32, n: i32| {
             let start = (a * n as f32).round().clamp(0., n as f32) as i32;
             let end = ((a + len) * n as f32).round().clamp(0., n as f32) as i32;
             (start, end - start)
         };
-        let (left, width) = crop(x, w, tile.bounds.size.width.0);
-        let (top, height) = crop(y, h, tile.bounds.size.height.0);
+        let full = image.kept.as_ref().map_or(
+            [tile.bounds.size.width.0, tile.bounds.size.height.0],
+            |kept| kept.full.map(|side| side as i32),
+        );
+        let (left, width) = crop(x, w, full[0]);
+        let (top, height) = crop(y, h, full[1]);
         if width <= 0 || height <= 0 {
             return;
+        }
+        let mut state = self;
+        if let Some(kept) = &image.kept {
+            tile.bounds.origin.x.0 -= kept.x.start as i32;
+            tile.bounds.origin.y.0 -= kept.y.start as i32;
+            let edges = |part: &Range<usize>, full: i32, start: i32, len: i32, at: Px, side: Px| {
+                let place = |v: f32| at.0 + (v - start as f32) / len as f32 * side.0;
+                let from = part.start as f32 + if part.start > 0 { 0.5 } else { 0. };
+                let to = part.end as f32 - if part.end < full as usize { 0.5 } else { 0. };
+                (place(from), place(to))
+            };
+            let (x0, x1) = edges(&kept.x, full[0], left, width, bounds.left(), bounds.size.width);
+            let (y0, y1) = edges(&kept.y, full[1], top, height, bounds.top(), bounds.size.height);
+            state = self.with_content_mask(rect(x0, y0, x1 - x0, y1 - y0));
+            if state.clip.is_empty() {
+                return;
+            }
         }
         tile.bounds.origin.x.0 += left;
         tile.bounds.origin.y.0 += top;
         tile.bounds.size = size(DevicePixels(width), DevicePixels(height));
-        self.sprite(scene, tile, bounds, radii, opacity);
+        state.sprite(scene, tile, bounds, radii, opacity);
         retained.push(image.clone());
     }
 
@@ -120,7 +141,7 @@ impl State {
         let (left, top) = (m.sx * x + m.tx, m.sy * y + m.ty);
         let (sx, sy) = (m.sx * w / wide, m.sy * h / tall);
         let content_mask = self.mask();
-        let glyphs = item.text.as_ref().unwrap();
+        let glyphs = item.text.unwrap();
         scene.push_layer();
         for glyph in glyphs.iter() {
             let tile = glyph.mask.tile;

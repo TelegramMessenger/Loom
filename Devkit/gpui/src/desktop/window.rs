@@ -1,4 +1,4 @@
-use super::{access, drops, field, media, stage, surface, text};
+use super::{access, drops, field, glide::Glide, media, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
@@ -30,6 +30,7 @@ struct Input {
 struct Pending {
     redraw: bool,
     quit: bool,
+    paste: bool,
     wake: Option<f64>,
     copy: Option<String>,
     url: Option<String>,
@@ -48,6 +49,7 @@ thread_local! {
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
+    static GLIDE: RefCell<Glide> = RefCell::default();
     static START: Instant = Instant::now();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -154,7 +156,18 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
+fn paste(cx: &mut App) {
+    if let Some(paste) = PASTE.get() {
+        paste();
+    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        field::paste(&text);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
+        paste(cx);
+    }
     field::attend(window, cx);
     let pending = PENDING.take();
     if let Some(text) = pending.copy {
@@ -224,17 +237,14 @@ impl Render for Screen {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                GLIDE.with_borrow_mut(Glide::stop);
                 let (key, modifiers) = canonical(&event.keystroke);
                 let command = secondary(modifiers);
                 if event.prefer_character_input {
                     return;
                 }
                 if command && key == "v" {
-                    if let Some(paste) = PASTE.get() {
-                        paste();
-                    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        field::paste(&text);
-                    }
+                    paste(cx);
                 } else if let Some(at) = NAMED.iter().position(|n| *n == key).filter(|at| command || *at < 13) {
                     input(|h| (h.key)(0, at as u32, mask(modifiers)));
                 } else {
@@ -276,6 +286,15 @@ impl Render for Screen {
     }
 }
 
+fn glide(position: gpui::Point<gpui::Pixels>, window: &mut Window) {
+    window.on_next_frame(move |window, cx| {
+        let Some((dx, dy)) = GLIDE.with_borrow_mut(|g| g.step(now())) else { return };
+        input(|h| (h.scroll)(position.x.into(), position.y.into(), dx, dy, true));
+        settle(window, cx);
+        glide(position, window);
+    });
+}
+
 fn listen(window: &mut Window) {
     super::pinch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
@@ -287,6 +306,7 @@ fn listen(window: &mut Window) {
     });
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() {
+            GLIDE.with_borrow_mut(Glide::stop);
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(1, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
@@ -316,6 +336,19 @@ fn listen(window: &mut Window) {
             if !normalized.is_zero() {
                 input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
                 settle(window, cx);
+            }
+            if cfg!(target_os = "linux") {
+                let starts = GLIDE.with_borrow_mut(|g| {
+                    if !normalized.precise {
+                        g.stop();
+                    } else if !normalized.is_zero() {
+                        g.track(normalized.dx, normalized.dy, now());
+                    }
+                    !g.is_moving() && e.touch_phase == gpui::TouchPhase::Ended && g.lift(now())
+                });
+                if starts {
+                    glide(e.position, window);
+                }
             }
         }
     });
@@ -662,6 +695,11 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_on_paste(paste: extern "C" fn()) {
     PASTE.set(Some(paste));
+}
+
+#[ffi_export]
+pub fn loom_host_paste() {
+    PENDING.with_borrow_mut(|p| p.paste = true);
 }
 
 #[ffi_export]
