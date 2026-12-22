@@ -515,7 +515,7 @@ struct SVGBuilder {
     func length(_ raw: String, axis: Int) -> Double? {
         let v = raw.trimmingCharacters(in: .whitespaces)
         if v.hasSuffix("%") {
-            guard let n = Double(v.dropLast()) else { return nil }
+            guard let n = Double(v.dropLast()), n.isFinite else { return nil }
             let base: Double
             switch axis {
             case 0: base = Double(viewport.width)
