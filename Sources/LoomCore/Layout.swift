@@ -51,6 +51,8 @@ public final class LayoutEngine {
     private var deferredResize: [Element] = []
     public var holdsHiddenPages = false
     var hiddenPagesWithScrollWork: [Element] = []
+    private var parkedPagers: [Element] = []
+    private var parkedPagerIDs: Set<ObjectIdentifier> = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
@@ -212,7 +214,7 @@ public final class LayoutEngine {
     public func layout(_ root: Element, in size: CGSize) {
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
         holdHiddenPages(root)
-        if holdsHiddenPages { revealPendingPagerPages(root) }
+        if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
@@ -1066,7 +1068,7 @@ public final class LayoutEngine {
             let index = LayoutEngine.pageSlot(i, selected: selected)
             let slot = CGRect(origin: CGPoint(x: origin.x + CGFloat(rtl ? last - index : index) * w, y: origin.y), size: proposal)
             if holdsHiddenPages, !e.measuresPages, !e.pageAttached(c) {
-                parkHiddenPage(c, slot)
+                parkHiddenPage(e, c, slot)
                 continue
             }
             if visibleResizeOnly, !e.pageAttached(c), deferDetachedPage(c, slot) { continue }
@@ -1080,16 +1082,33 @@ public final class LayoutEngine {
         return CGSize(width: w, height: h)
     }
 
-    private func revealPendingPagerPages(_ e: Element) {
-        if e.isPager, e.layoutChildren.contains(where: { page in
-            e.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
-        }) {
-            e.invalidateLayout()
-        }
-        for c in e.children { revealPendingPagerPages(c) }
+    private func noteParkedPager(_ pager: Element) {
+        let id = ObjectIdentifier(pager)
+        guard parkedPagerIDs.insert(id).inserted else { return }
+        parkedPagers.append(pager)
     }
 
-    private func parkHiddenPage(_ c: Element, _ slot: CGRect) {
+    private func revealPendingPagerPages(in root: Element) {
+        guard !parkedPagers.isEmpty else { return }
+        parkedPagers.removeAll { pager in
+            let id = ObjectIdentifier(pager)
+            guard pager.topmostParent === root, pager.isPager, !pager.measuresPages else {
+                parkedPagerIDs.remove(id)
+                return true
+            }
+            if pager.layoutChildren.contains(where: { page in
+                pager.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
+            }) {
+                pager.invalidateLayout()
+            }
+            let parked = pager.layoutChildren.contains { !pager.pageAttached($0) }
+            if !parked { parkedPagerIDs.remove(id) }
+            return !parked
+        }
+    }
+
+    private func parkHiddenPage(_ pager: Element, _ c: Element, _ slot: CGRect) {
+        noteParkedPager(pager)
         let target = c.storedStyle.margin.map { m in CGRect(x: slot.minX + m.leading, y: slot.minY + m.top, width: max(0, slot.width - m.horizontal), height: max(0, slot.height - m.vertical)) } ?? slot
         if c.frame.size != target.size {
             c.needsLayout = true
