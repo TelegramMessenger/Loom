@@ -397,6 +397,54 @@ final class HostedPlaybackTests: XCTestCase {
         window.close()
     }
 
+    func testHostedPlayersFollowScaledAndOffsetContainers() throws {
+        var made: [String: TestPlayer] = [:]
+        let doc = try Document(data: LoomCompiler.compile("""
+        state shift = 0
+        state zoom = 1
+        state own = 0
+        VStack(spacing: 0, alignment: .leading) {
+            VStack(spacing: 0, alignment: .leading) {
+                VStack(spacing: 0) { Media("inner").frame(width: 16, height: 16) }.frame(width: 100, height: 100)
+            }.offset(y: shift).scale(zoom)
+            Media("leaf").frame(width: 16, height: 16).offset(y: own)
+            Spacer()
+        }
+        """).encoded())
+        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 2000), rendersInitially: false)
+        view.hostedLayers = { element in
+            let player = TestPlayer(key: element.style.image)
+            made[element.style.image] = player
+            return player
+        }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        func playing(y: CGFloat, height: CGFloat) -> [String] {
+            view.updateNow()
+            view.renderer.updateInlinePlayback(visible: nil)
+            view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: y, width: 400, height: height))
+            return made.filter { $0.value.playable.last == true }.keys.sorted()
+        }
+        XCTAssertEqual(playing(y: 0, height: 90), ["inner"])
+        XCTAssertEqual(playing(y: 100, height: 16), ["leaf"])
+        view.runtime.set("shift", .int(1000))
+        XCTAssertEqual(playing(y: 0, height: 90), [])
+        XCTAssertEqual(playing(y: 1000, height: 90), ["inner"])
+        view.runtime.set("shift", .int(0))
+        XCTAssertEqual(playing(y: 0, height: 90), ["inner"])
+        view.runtime.set("own", .int(500))
+        XCTAssertEqual(playing(y: 100, height: 16), [])
+        XCTAssertEqual(playing(y: 600, height: 16), ["leaf"])
+        XCTAssertEqual(playing(y: 20, height: 15), [])
+        view.runtime.set("zoom", .int(4))
+        XCTAssertEqual(playing(y: 20, height: 15), ["inner"])
+    }
+
     func testHostedPlayersFollowRowEditsAndMovedContainers() throws {
         var made: [String: TestPlayer] = [:]
         let doc = try Document(data: LoomCompiler.compile("""

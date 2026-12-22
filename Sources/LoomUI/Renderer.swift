@@ -3607,19 +3607,17 @@ final class Renderer {
                 l.animating = false
                 l.transform = t
                 l.animating = animating
+                noteHostGeometry(e, l, fresh: false)
             }
             return
         }
         let local = Renderer.localTransform(e, s, pose: true)
         LoomView.notePose(e, local != nil)
-        if let press = l.pressTransform {
-            let t = CATransform3DConcat(local ?? CATransform3DIdentity, press)
-            if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
-        } else if let t = local {
-            if !CATransform3DEqualToTransform(l.transform, t) { l.transform = t }
-        } else if !CATransform3DIsIdentity(l.transform) {
-            l.transform = CATransform3DIdentity
-        }
+        var t = local ?? CATransform3DIdentity
+        if let press = l.pressTransform { t = CATransform3DConcat(t, press) }
+        guard !CATransform3DEqualToTransform(l.transform, t) else { return }
+        l.transform = t
+        noteHostGeometry(e, l, fresh: false)
     }
 
     var touchedPanels: [Element] = []
