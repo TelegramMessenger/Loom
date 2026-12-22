@@ -17,10 +17,12 @@ const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_ENTRIES: usize = 256;
 const PATH_CACHE_STEPS: usize = 12;
 
+type Stop = (f32, Hsla);
+
 #[derive(Clone, PartialEq)]
 enum Fill {
     Solid(Hsla),
-    Gradient(f32, Vec<(f32, Hsla)>),
+    Gradient(f32, Vec<Stop>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,7 +76,7 @@ struct Item {
 struct Stage {
     items: Vec<Item>,
     clips: Vec<Bounds<Pixels>>,
-    stops: Vec<(f32, Hsla)>,
+    stops: Vec<Stop>,
     angle: f32,
     steps: Vec<Step>,
     dash: Vec<Pixels>,
@@ -147,15 +149,52 @@ impl Stage {
     }
 }
 
-fn two(angle: f32, a: (f32, Hsla), b: (f32, Hsla)) -> Background {
+fn two(angle: f32, a: Stop, b: Stop) -> Background {
     linear_gradient(angle, linear_color_stop(a.1, a.0), linear_color_stop(b.1, b.0))
 }
 
+fn layers(bounds: Option<Bounds<Pixels>>, angle: f32, stops: &[Stop]) -> Vec<(Option<Bounds<Pixels>>, Stop, Stop)> {
+    let many = stops.len() > 2;
+    if many && let Some(bounds) = bounds.filter(|b| strip(*b, angle, 0., 1.).is_some()) {
+        let last = stops.len() - 2;
+        let pairs = stops.windows(2).enumerate();
+        return pairs
+            .filter_map(|(i, pair)| {
+                let from = if i == 0 { 0. } else { pair[0].0 };
+                let to = if i == last { 1. } else { pair[1].0 };
+                Some((Some(strip(bounds, angle, from, to)?), pair[0], pair[1]))
+            })
+            .collect();
+    }
+    if many && stops.iter().all(|stop| stop.1.a >= 1.) {
+        let pairs = stops.windows(2).enumerate();
+        return pairs
+            .map(|(i, pair)| {
+                let from = if i == 0 { pair[0].1 } else { Hsla { a: 0., ..pair[1].1 } };
+                (None, (pair[0].0, from), pair[1])
+            })
+            .collect();
+    }
+    vec![(None, stops[0], stops[stops.len() - 1])]
+}
+
 impl Fill {
-    fn first(&self) -> Background {
+    fn paint(&self, window: &mut Window, bounds: Option<Bounds<Pixels>>, draw: impl Fn(&mut Window, Background, bool)) {
         match self {
-            Fill::Solid(color) => (*color).into(),
-            Fill::Gradient(angle, stops) => two(*angle, stops[0], stops[stops.len() - 1]),
+            Fill::Solid(color) => draw(window, (*color).into(), true),
+            Fill::Gradient(angle, stops) => {
+                let layers = layers(bounds, *angle, stops);
+                let count = layers.len();
+                for (i, (mask, from, to)) in layers.into_iter().enumerate() {
+                    let background = two(*angle, from, to);
+                    match mask {
+                        Some(bounds) => window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            draw(window, background, true);
+                        }),
+                        None => draw(window, background, i + 1 == count),
+                    }
+                }
+            }
         }
     }
 }
@@ -208,25 +247,10 @@ impl Shape {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
-                let paint = |window: &mut Window, background: Background| {
-                    window.paint_quad(quad(*bounds, radii, background, *edges, *border, BorderStyle::Solid));
-                };
-                if let Fill::Gradient(angle, stops) = fill
-                    && stops.len() > 2
-                    && strip(*bounds, *angle, 0., 1.).is_some()
-                {
-                    let last = stops.len() - 2;
-                    for (i, pair) in stops.windows(2).enumerate() {
-                        let from = if i == 0 { 0. } else { pair[0].0 };
-                        let to = if i == last { 1. } else { pair[1].0 };
-                        let Some(mask) = strip(*bounds, *angle, from, to) else { continue };
-                        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                            paint(window, two(*angle, pair[0], pair[1]));
-                        });
-                    }
-                } else {
-                    paint(window, fill.first());
-                }
+                fill.paint(window, Some(*bounds), |window, background, bordered| {
+                    let edges = if bordered { *edges } else { Edges::default() };
+                    window.paint_quad(quad(*bounds, radii, background, edges, *border, BorderStyle::Solid));
+                });
             }
             Shape::Shadow(bounds, radii, shadow) => {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
@@ -236,7 +260,9 @@ impl Shape {
                     window.paint_drop_shadows(*bounds, radii, std::slice::from_ref(shadow));
                 }
             }
-            Shape::Path(outline, fill) => window.paint_path(outline.path.clone(), fill.first()),
+            Shape::Path(outline, fill) => {
+                fill.paint(window, None, |window, background, _| window.paint_path(outline.path.clone(), background));
+            }
             Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
                 if let Some(block) = text::block(*id) {
                     block.paint(*line as usize, *x, *baseline, *scale, *opacity, *ink, window);
@@ -542,6 +568,20 @@ mod tests {
         for (width, height) in [(100., 40.), (100., 0.), (100., 0.1), (0., 0.), (1., 1.)] {
             let bounds = rect(10.3, 20.7, width, height);
             assert_eq!(keep_thin(bounds, 1.25), bounds);
+        }
+    }
+
+    #[test]
+    fn every_stop_of_a_gradient_without_an_axis_aligned_split_is_painted() {
+        let stops: Vec<Stop> = [0xff0000ff_u32, 0xffff00ff, 0x0000ffff]
+            .into_iter()
+            .zip([0., 0.5, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        for bounds in [Some(rect(0., 0., 200., 200.)), None] {
+            let painted = layers(bounds, 135., &stops);
+            let clear = Hsla { a: 0., ..stops[2].1 };
+            assert_eq!(painted, [(None, stops[0], stops[1]), (None, (0.5, clear), stops[2])]);
         }
     }
 }

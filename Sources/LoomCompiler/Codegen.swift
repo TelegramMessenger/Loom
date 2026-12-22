@@ -3145,6 +3145,24 @@ struct Codegen {
             return count == 1 ? nil : "symbolAvailable takes one SF Symbol name"
         case .imageSize:
             return count == 1 ? nil : "imageSize takes one image name"
+        case .count, .str, .upper, .lower, .trim, .isEmpty, .utf16, .keys, .first, .last, .reverse, .unique,
+             .abs, .round, .floor, .ceil, .hex, .compact, .sin, .cos, .tan, .sqrt,
+             .sha256, .uuid, .base64, .base64Decode, .formatFileSize:
+            return count == 1 ? nil : "\(name) takes one argument"
+        case .contains, .startsWith, .endsWith, .split, .regexMatches, .zip, .chunk, .atan2, .pow:
+            return count == 2 ? nil : "\(name) takes two arguments"
+        case .formatCurrency:
+            return (1...2).contains(count) ? nil : "formatCurrency takes an amount and a currency code"
+        case .relativeDate:
+            return (1...2).contains(count) ? nil : "relativeDate takes Unix seconds and reference Unix seconds"
+        case .clamp, .replace, .filterEq:
+            return count == 3 ? nil : "\(name) takes three arguments"
+        case .join, .sum, .sort, .range, .random, .fixed, .formatNumber, .formatDuration:
+            return (1...2).contains(count) ? nil : "\(name) takes one or two arguments"
+        case .slice, .substring, .padStart, .padEnd:
+            return (2...3).contains(count) ? nil : "\(name) takes two or three arguments"
+        case .hsl:
+            return (3...4).contains(count) ? nil : "\(name) takes a hue, a saturation, a lightness and an optional alpha"
         default:
             return nil
         }

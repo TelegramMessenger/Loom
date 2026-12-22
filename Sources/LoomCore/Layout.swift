@@ -1569,22 +1569,34 @@ public final class LayoutEngine {
                 let margin = c.storedStyle.margin
                 return cap + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0)
             }
+            func floorLength(_ c: Element) -> CGFloat {
+                guard let least = vertical ? c.storedStyle.minHeight : c.storedStyle.minWidth else { return 0 }
+                let margin = c.storedStyle.margin
+                return min(least + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0), limit(c))
+            }
             var total: CGFloat = 0
             for k in 0..<flexCount { total += weight(children[indices[k]]) }
             var free = max(0, mainAvail - used)
             var checked = 0
             while checked != flexCount {
                 checked = flexCount
+                var excess: CGFloat = 0
+                for k in 0..<checked {
+                    let c = children[indices[k]]
+                    let share = free * weight(c) / total
+                    excess += min(max(share, floorLength(c)), limit(c)) - share
+                }
                 var open = 0
                 for k in 0..<checked {
                     let i = indices[k]
                     let c = children[i]
                     let w = weight(c)
-                    let length = limit(c)
-                    if length <= free * w / total {
+                    let length = excess > 0 ? floorLength(c) : limit(c)
+                    if excess > 0 ? length > free * w / total : length <= free * w / total {
                         let s = size(c, proposal(main: length))
-                        sizes[i] = vertical ? CGSize(width: s.width, height: length) : CGSize(width: length, height: s.height)
-                        free -= length
+                        let m = excess > 0 && c.kind != .spacer ? max(main(s), length) : length
+                        sizes[i] = vertical ? CGSize(width: s.width, height: m) : CGSize(width: m, height: s.height)
+                        free = max(0, free - m)
                         total -= w
                         continue
                     }

@@ -154,7 +154,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
     }
 
-    func content(_ e: Element) -> Content {
+    func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
         let spec = e.effectiveFont
         let base = palette.ink(e.effectiveForeground, "text")
@@ -164,8 +164,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: spoilers.shown(e, parsed.string))
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown)
             rich.lineHeight = lineHeight
             return rich
         }

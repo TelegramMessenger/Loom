@@ -496,7 +496,11 @@ impl Painter<'_, '_> {
             9 => {
                 let opacity = scalar(item.p, 0).clamp(0., 1.);
                 state.alpha *= opacity;
-                if opacity > 0. && opacity < 1. && !simple {
+                let bordered_fill = single.op == 3
+                    && word(single.p, 32) & 255 != 0
+                    && scalar(single.p, 36) > 0.
+                    && word(single.p, 40) & 255 != 0;
+                if opacity > 0. && opacity < 1. && (!simple || bordered_fill) {
                     return self.isolate(scene, state, i);
                 }
             }

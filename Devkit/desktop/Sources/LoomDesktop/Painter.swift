@@ -281,7 +281,7 @@ final class Painter {
 
     private func text(_ e: Element, _ c: Canvas, _ inner: CGRect) {
         let s = e.style
-        let content = type.content(e)
+        let content = type.content(e, drawing: true)
         let block = type.block(e, content: content, width: inner.width)
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
