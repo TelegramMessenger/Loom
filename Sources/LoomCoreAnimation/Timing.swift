@@ -63,7 +63,7 @@ public struct LoomAnimationTiming: Hashable {
                 let wd = w0 * sqrt(1 - zeta * zeta)
                 return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + zeta * w0 / wd * sin(wd * time))
             }
-            if springDuration > 0, zeta > 1 {
+            if zeta > 1, w0 > 0 {
                 let root = sqrt(zeta * zeta - 1)
                 let slow = -w0 / (zeta + root)
                 let fast = -w0 * (zeta + root)
