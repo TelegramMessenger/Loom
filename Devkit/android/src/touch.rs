@@ -5,6 +5,8 @@ const VELOCITY_WINDOW_S: f64 = 0.10;
 const VELOCITY_STALE_GAP_S: f64 = 0.05;
 const MAX_VELOCITY: f32 = 8000.0;
 const MAX_SAMPLES: usize = 16;
+const DOUBLE_TAP_TIMEOUT_S: f64 = 0.3;
+const DOUBLE_TAP_SLOP: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TouchAction {
@@ -29,7 +31,7 @@ pub enum TouchOutcome {
     Ignored,
     Down { x: f32, y: f32 },
     Scroll { origin_x: f32, origin_y: f32, dx: f32, dy: f32, velocity_y: f32 },
-    Tap { x: f32, y: f32 },
+    Tap { x: f32, y: f32, clicks: u32 },
     Release { origin_x: f32, origin_y: f32, final_dx: f32, final_dy: f32, velocity_y: f32, dragged: bool },
     Cancelled,
 }
@@ -51,6 +53,7 @@ struct ActiveTouch {
     tap: bool,
     hold_at: Option<Instant>,
     held: bool,
+    clicks: u32,
     samples: [HistoryEntry; MAX_SAMPLES],
     head: usize,
     len: usize,
@@ -70,6 +73,7 @@ impl ActiveTouch {
             tap: true,
             hold_at: None,
             held: false,
+            clicks: 1,
             samples,
             head: 1 % MAX_SAMPLES,
             len: 1,
@@ -161,10 +165,19 @@ impl ActiveTouch {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct LastTap {
+    time_s: f64,
+    x: f32,
+    y: f32,
+    clicks: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct TouchTracker {
     slop: f32,
     active: Option<ActiveTouch>,
+    last_tap: Option<LastTap>,
 }
 
 impl Default for TouchTracker {
@@ -176,7 +189,7 @@ impl Default for TouchTracker {
 impl TouchTracker {
     pub fn new(slop: f32) -> Self {
         let slop = if slop.is_finite() && slop > 0.0 { slop } else { DEFAULT_TOUCH_SLOP };
-        Self { slop, active: None }
+        Self { slop, active: None, last_tap: None }
     }
 
     #[cfg(test)]
@@ -226,7 +239,14 @@ impl TouchTracker {
 
         match sample.action {
             TouchAction::Down => {
-                self.active = Some(ActiveTouch::new(sample.pointer_id, sample.x, sample.y, sample.time_s));
+                let mut touch = ActiveTouch::new(sample.pointer_id, sample.x, sample.y, sample.time_s);
+                if let Some(tap) = self.last_tap.take()
+                    && sample.time_s - tap.time_s <= DOUBLE_TAP_TIMEOUT_S
+                    && (sample.x - tap.x).hypot(sample.y - tap.y) <= DOUBLE_TAP_SLOP
+                {
+                    touch.clicks = tap.clicks.saturating_add(1);
+                }
+                self.active = Some(touch);
                 TouchOutcome::Down { x: sample.x, y: sample.y }
             }
             TouchAction::Move => {
@@ -274,7 +294,9 @@ impl TouchTracker {
                         dragged: true,
                     }
                 } else if touch.tap {
-                    TouchOutcome::Tap { x: sample.x, y: sample.y }
+                    let tap = LastTap { time_s: sample.time_s, x: sample.x, y: sample.y, clicks: touch.clicks };
+                    self.last_tap = Some(tap);
+                    TouchOutcome::Tap { x: tap.x, y: tap.y, clicks: tap.clicks }
                 } else {
                     TouchOutcome::Cancelled
                 }
@@ -347,7 +369,7 @@ mod tests {
         );
         assert_eq!(
             tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 7, pointer_count: 1, x: 22.0, y: 33.0, time_s: 0.032 }),
-            TouchOutcome::Tap { x: 22.0, y: 33.0 }
+            TouchOutcome::Tap { x: 22.0, y: 33.0, clicks: 1 }
         );
         assert!(!tracker.is_active());
     }
@@ -361,7 +383,7 @@ mod tests {
         tracker.suppress_tap();
         assert_eq!(tracker.process(up), TouchOutcome::Cancelled);
         tracker.process(down);
-        assert_eq!(tracker.process(up), TouchOutcome::Tap { x: 20.0, y: 30.0 });
+        assert_eq!(tracker.process(up), TouchOutcome::Tap { x: 20.0, y: 30.0, clicks: 1 });
     }
 
     #[test]
@@ -381,6 +403,28 @@ mod tests {
         tracker.arm_hold(0.5, now);
         tracker.process(sample(TouchAction::Move, 90.0));
         assert_eq!(tracker.hold(now + Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn quick_nearby_taps_count_up_until_a_pause_distance_or_drag() {
+        let mut tracker = TouchTracker::default();
+        let mut touch = |action, x: f32, time_s: f64| {
+            tracker.process(TouchSample { action, pointer_id: 1, pointer_count: 1, x, y: 50.0, time_s })
+        };
+        let mut tap = |x: f32, time_s: f64| {
+            touch(TouchAction::Down, x, time_s);
+            touch(TouchAction::Up, x, time_s + 0.05)
+        };
+        assert_eq!(tap(50.0, 0.0), TouchOutcome::Tap { x: 50.0, y: 50.0, clicks: 1 });
+        assert_eq!(tap(60.0, 0.2), TouchOutcome::Tap { x: 60.0, y: 50.0, clicks: 2 });
+        assert_eq!(tap(60.0, 0.4), TouchOutcome::Tap { x: 60.0, y: 50.0, clicks: 3 });
+        assert_eq!(tap(60.0, 1.0), TouchOutcome::Tap { x: 60.0, y: 50.0, clicks: 1 });
+        assert_eq!(tap(200.0, 1.2), TouchOutcome::Tap { x: 200.0, y: 50.0, clicks: 1 });
+        touch(TouchAction::Down, 200.0, 1.3);
+        touch(TouchAction::Move, 260.0, 1.32);
+        touch(TouchAction::Up, 200.0, 1.34);
+        touch(TouchAction::Down, 200.0, 1.4);
+        assert_eq!(touch(TouchAction::Up, 200.0, 1.45), TouchOutcome::Tap { x: 200.0, y: 50.0, clicks: 1 });
     }
 
     #[test]

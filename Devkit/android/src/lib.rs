@@ -21,7 +21,7 @@ use std::{
 unsafe extern "C" {
     fn loom_android_start() -> bool;
     fn loom_android_frame(w: f32, h: f32, scale: f32, time: f64);
-    fn loom_android_tap(x: f32, y: f32);
+    fn loom_android_tap(x: f32, y: f32, clicks: u32);
     fn loom_android_hold_delay(x: f32, y: f32) -> f64;
     fn loom_android_hold(x: f32, y: f32);
     fn loom_android_scroll(x: f32, y: f32, dx: f32, dy: f32) -> bool;
@@ -155,10 +155,10 @@ fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker,
                     loom_host_wake(1.0 / 60.0);
                 }
             }
-            TouchOutcome::Tap { x, y } => {
+            TouchOutcome::Tap { x, y, clicks } => {
                 fling.stop();
                 log::info!("tap {x:.1} {y:.1}");
-                unsafe { loom_android_tap(x, y) }
+                unsafe { loom_android_tap(x, y, clicks) }
                 loom_host_redraw();
             }
             TouchOutcome::Cancelled => {

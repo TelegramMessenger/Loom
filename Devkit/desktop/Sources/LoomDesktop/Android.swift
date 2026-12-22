@@ -94,10 +94,10 @@ public func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Doubl
 }
 
 @_cdecl("loom_android_tap")
-public func tap(_ x: Float, _ y: Float) {
+public func tap(_ x: Float, _ y: Float, _ clicks: UInt32) {
     let point = CGPoint(x: Double(x), y: Double(y))
-    screen?.down(point, button: 0, clicks: 1, modifiers: 0)
-    screen?.up(point, button: 0, clicks: 1, modifiers: 0)
+    screen?.down(point, button: 0, clicks: Int(clicks), modifiers: 0)
+    screen?.up(point, button: 0, clicks: Int(clicks), modifiers: 0)
     screen?.exit()
 }
 
