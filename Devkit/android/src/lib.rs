@@ -95,7 +95,7 @@ fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker,
                     Keycode::DpadRight => Some(104),
                     Keycode::MoveHome => Some(105),
                     Keycode::MoveEnd => Some(106),
-                    Keycode::Tab => Some(107),
+                    Keycode::Tab => Some(if key.meta_state().shift_on() { 108 } else { 107 }),
                     Keycode::Escape => Some(109),
                     _ => None,
                 };

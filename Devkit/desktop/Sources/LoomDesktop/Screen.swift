@@ -14,9 +14,12 @@ final class Screen: LoomRuntimeDelegate {
     private let mock: Mock
     private let environment: Environment
     let type: Typesetter
-    private let images: Images
+    let images: Images
     private let painter: Painter
-    private var background: Ink
+    private var theme: Palette
+    private var tokenState: Value?
+    private let shade: String?
+    private(set) var background = Ink.clear
     private var updates: [String: Value]
     private var size: CGSize
     private var pointer: CGPoint?
@@ -44,7 +47,7 @@ final class Screen: LoomRuntimeDelegate {
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
-    private var requestedMore = Set<ObjectIdentifier>()
+    private let loadMore = LoomLoadMoreTracker()
     private var nested: [String: Screen] = [:]
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
@@ -66,7 +69,7 @@ final class Screen: LoomRuntimeDelegate {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
-        var palette = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
+        theme = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
@@ -79,11 +82,10 @@ final class Screen: LoomRuntimeDelegate {
         } catch let error as CompileError {
             throw Failure("\(error.file ?? file.path):\(error.line):\(error.column): \(error.message)")
         }
-        palette.apply(tokens: document.meta["tokens"])
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
         let images = images
         environment.sizes = { images.size($0) }
@@ -91,25 +93,26 @@ final class Screen: LoomRuntimeDelegate {
         libraries = (host ?? mock).libraries(prelude.libraries, for: document)
         rightToLeft = scenario.rightToLeft
         updates = scenario.update
-        let shade = options.background ?? document.meta["background"]?.asString
-        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
+        shade = options.background ?? document.meta["background"]?.asString
         title = options.title ?? (document.title.isEmpty ? options.screen.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
         size = initialSize
+        dress(nil)
     }
 
     init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false) throws {
-        let palette = try Palette(file: nil, name: "Day")
+        theme = try Palette(file: nil, name: "Day")
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
-        type = Typesetter(palette: palette, images: images)
+        type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images)
-        background = palette.ink(.token("background"), "background")
+        shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
+        dress(nil)
     }
 
     func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
@@ -121,8 +124,16 @@ final class Screen: LoomRuntimeDelegate {
 
     func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
+        theme = palette
+        dress(tokenState)
+    }
+
+    private func dress(_ state: Value?) {
+        tokenState = state
+        var palette = theme
+        palette.apply(tokens: [document.meta["tokens"], state])
         type.palette = palette
-        background = palette.ink(.token("background"), "background")
+        background = shade == "clear" ? palette.ink(.token("background"), "background") : palette.ink(shade.flatMap { ColorRef(string: $0) }, "background")
     }
 
     private func open() -> LoomLayoutSession {
@@ -194,6 +205,8 @@ final class Screen: LoomRuntimeDelegate {
                 onFieldSync?(field, false)
             }
         }
+        let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
+        if tokens != tokenState { dress(tokens) }
         painter.time = time
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -204,6 +217,7 @@ final class Screen: LoomRuntimeDelegate {
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
         if parent == nil { describe() }
+        loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
@@ -302,18 +316,28 @@ final class Screen: LoomRuntimeDelegate {
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
+    private func takesText(_ e: Element) -> Bool {
+        Self.enabledText(e) || !e.style.id.isEmpty && e.style.id == document.meta["textInteractionOccluder"]?.asString
+    }
+
     private func link(_ e: Element, at local: CGPoint) -> String? {
-        type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+        guard e.kind == .text else { return nil }
+        return type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+    }
+
+    private func link(at p: CGPoint) -> (Element, String)? {
+        guard let (e, local) = hit(p, takesText), let target = link(e, at: local) else { return nil }
+        return (e, target)
     }
 
     private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, { Self.enabledText($0) || Self.interactive($0) }), e.kind == .text,
+        guard let (e, local) = hit(p, { takesText($0) || Self.interactive($0) }), e.kind == .text,
               type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
         return e
     }
 
     private func uncover(_ e: Element) {
-        type.spoilers.reveal(e, e.textRuns.string)
+        type.spoilers.reveal(e)
         var p: Element? = e
         while let x = p {
             if let action = x.style.onTextAction {
@@ -341,7 +365,7 @@ final class Screen: LoomRuntimeDelegate {
         var name = ""
         let field = hit(runtime.root, p) { e, local in
             if Field.takes(e), !e.style.disabled { return true }
-            if firstText == nil, Self.enabledText(e) { firstText = (e, local) }
+            if firstText == nil, takesText(e) { firstText = (e, local) }
             if name.isEmpty { name = e.style.cursor }
             if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
@@ -517,7 +541,7 @@ final class Screen: LoomRuntimeDelegate {
             return focus(nil)
         }
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
-        if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
+        if !selectingText, link(at: p) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
             return
@@ -572,7 +596,7 @@ final class Screen: LoomRuntimeDelegate {
             pressing = e
             press(e, true, at: p)
         }
-        if let action = e.style.onLongPress {
+        if let action = e.style.onLongPress, link(at: p) == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil
@@ -612,21 +636,21 @@ final class Screen: LoomRuntimeDelegate {
         release(at: p)
         if drop(at: p, modifiers: modifiers) || buttonPressCancelled { return }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
-           let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
-            return open(e, target)
+           let (e, target) = link(at: p) {
+            if clicks == 1 { open(e, target) }
+            return
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
         if e.kind == .chart, hypot(p.x - pressStart.x, p.y - pressStart.y) >= 4 { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: true)
-            return
         }
         activate(e, local, p, modifiers)
     }
 
     private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
-        let found = hit(p) { Self.enabledText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
+        let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
         guard let (e, local) = found else {
             painter.selection = nil
             return false
@@ -811,7 +835,12 @@ final class Screen: LoomRuntimeDelegate {
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled }) else { return }
         guard let action = e.style.onMenu else { return editMenu(e, p) }
-        runtime.perform(action: action, on: e, arguments: e.style.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
+        var arguments: [Value] = []
+        if e.style.menuPoint {
+            let segment = e.kind == .segments ? Painter.segmentFrames(e, type).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
+            arguments = [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y)), .int(segment ?? -1)]
+        }
+        runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
         loom_host_redraw()
     }
 
@@ -894,7 +923,6 @@ final class Screen: LoomRuntimeDelegate {
                 e.scrollOffset.y = CGFloat(step.newOffset)
                 e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
                 painter.scrolled = (e, painter.time)
-                more(e)
             } else {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
@@ -921,29 +949,6 @@ final class Screen: LoomRuntimeDelegate {
         if let pressing, pressing.style.onMagnify != nil { return pressing }
         guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
         return e
-    }
-
-    private func more(_ scroll: Element) {
-        let withinThreshold = scroll.maxScrollOffset - scroll.scrollOffset.y < 400
-        scroll.forEachDescendant { e in
-            guard let fields = e.style.loadMore.fields else { return }
-            let id = ObjectIdentifier(e)
-            let loading = fields["loading"]?.isTruthy == true
-            let enabled = fields["enabled"]?.isTruthy != false
-            if !withinThreshold || !enabled {
-                self.requestedMore.remove(id)
-                return
-            }
-            guard ScrollRouter.loadMoreNeeded(
-                offset: Double(scroll.scrollOffset.y),
-                maxOffset: Double(scroll.maxScrollOffset),
-                threshold: 400,
-                alreadyRequested: self.requestedMore.contains(id),
-                loading: loading
-            ) else { return }
-            self.requestedMore.insert(id)
-            _ = self.runtime.handle("loadMore", [fields["id"] ?? .string("list")])
-        }
     }
 
     private func window(_ e: Element) -> Affine {
@@ -1379,6 +1384,8 @@ final class Screen: LoomRuntimeDelegate {
                 return
             }
             if e.style.lineLimit > 1 { edited(field) { $0.replace(with: "\n") } }
+        case "backspace" where edit.length == 0 && e.kind == .textField && e.style.onRemove != nil:
+            if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.null]) }
         case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)

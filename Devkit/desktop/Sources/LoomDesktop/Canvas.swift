@@ -54,20 +54,25 @@ struct Canvas {
     var alpha = 1.0
     var clip: (rect: CGRect, radii: Radii)?
 
-    private func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
+    func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
         guard let clip, !clip.radii.isZero else { return (rect, radii) }
         let shared = rect.intersection(clip.rect)
         guard !shared.isNull, shared.width > 0, shared.height > 0 else { return (.zero, radii) }
-        var out = radii
         let c = clip.rect
         func near(_ x: CGFloat, _ y: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ radius: Double) -> Double {
             let dx = Double(abs(x - cx)), dy = Double(abs(y - cy))
             return dx < 0.5 && dy < 0.5 ? radius : 0
         }
-        out.tl = max(out.tl, near(shared.minX, shared.minY, c.minX, c.minY, clip.radii.tl))
-        out.tr = max(out.tr, near(shared.maxX, shared.minY, c.maxX, c.minY, clip.radii.tr))
-        out.br = max(out.br, near(shared.maxX, shared.maxY, c.maxX, c.maxY, clip.radii.br))
-        out.bl = max(out.bl, near(shared.minX, shared.maxY, c.minX, c.maxY, clip.radii.bl))
+        let tl = near(shared.minX, shared.minY, c.minX, c.minY, clip.radii.tl)
+        let tr = near(shared.maxX, shared.minY, c.maxX, c.minY, clip.radii.tr)
+        let br = near(shared.maxX, shared.maxY, c.maxX, c.maxY, clip.radii.br)
+        let bl = near(shared.minX, shared.maxY, c.minX, c.maxY, clip.radii.bl)
+        guard max(tl, tr, br, bl) > 0 else { return (rect, radii) }
+        var out = radii
+        out.tl = max(out.tl, tl)
+        out.tr = max(out.tr, tr)
+        out.br = max(out.br, br)
+        out.bl = max(out.bl, bl)
         return (shared, out)
     }
 

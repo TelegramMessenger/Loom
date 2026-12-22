@@ -52,6 +52,8 @@ public final class LayoutEngine {
     private var deferredResize: [Element] = []
     public var holdsHiddenPages = false
     var hiddenPagesWithScrollWork: [Element] = []
+    private var parkedPagers: [Element] = []
+    private var parkedPagerIDs: Set<ObjectIdentifier> = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
@@ -215,6 +217,7 @@ public final class LayoutEngine {
     public func layout(_ root: Element, in size: CGSize) {
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
         holdHiddenPages(root)
+        if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
@@ -531,8 +534,13 @@ public final class LayoutEngine {
             markMoved(e, to: frame.origin)
         }
         if !e.subtreeNeedsLayout && !e.needsLayout && e.frame.size == frame.size {
-            e.frame = frame
-            return
+            let pendingPage = e.isPager && e.layoutChildren.contains { page in
+                e.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
+            }
+            if !pendingPage {
+                e.frame = frame
+                return
+            }
         }
         let previousWidth = e.frame.width
         e.frame = frame
@@ -1119,7 +1127,12 @@ public final class LayoutEngine {
         for (i, c) in pages.enumerated() {
             let index = LayoutEngine.pageSlot(i, selected: selected)
             let slot = CGRect(origin: CGPoint(x: origin.x + CGFloat(rtl ? last - index : index) * w, y: origin.y), size: proposal)
+            if holdsHiddenPages, !e.measuresPages, !e.pageAttached(c) {
+                parkHiddenPage(e, c, slot)
+                continue
+            }
             if visibleResizeOnly, !e.pageAttached(c), deferDetachedPage(c, slot) { continue }
+            if c.resizeDeferred { c.resizeDeferred = false }
             _ = size(c, proposal)
             self.place(c, slot)
         }
@@ -1127,6 +1140,53 @@ public final class LayoutEngine {
         let maxX = max(0, e.contentSize.width - e.frame.width)
         e.scrollOffset = CGPoint(x: min(max(0, LayoutEngine.pagerScroll(e, page: selected, offset: e.pagerOffset, width: w)), maxX), y: 0)
         return CGSize(width: w, height: h)
+    }
+
+    private func noteParkedPager(_ pager: Element) {
+        let id = ObjectIdentifier(pager)
+        guard parkedPagerIDs.insert(id).inserted else { return }
+        parkedPagers.append(pager)
+    }
+
+    private func revealPendingPagerPages(in root: Element) {
+        guard !parkedPagers.isEmpty else { return }
+        parkedPagers.removeAll { pager in
+            let id = ObjectIdentifier(pager)
+            guard pager.topmostParent === root, pager.isPager, !pager.measuresPages else {
+                parkedPagerIDs.remove(id)
+                return true
+            }
+            if pager.layoutChildren.contains(where: { page in
+                pager.pageAttached(page) && (page.measuredFor == nil || page.needsLayout || page.subtreeNeedsLayout || page.resizeDeferred)
+            }) {
+                pager.invalidateLayout()
+            }
+            let parked = pager.layoutChildren.contains { !pager.pageAttached($0) }
+            if !parked { parkedPagerIDs.remove(id) }
+            return !parked
+        }
+    }
+
+    private func parkHiddenPage(_ pager: Element, _ c: Element, _ slot: CGRect) {
+        noteParkedPager(pager)
+        let target = c.storedStyle.margin.map { m in CGRect(x: slot.minX + m.leading, y: slot.minY + m.top, width: max(0, slot.width - m.horizontal), height: max(0, slot.height - m.vertical)) } ?? slot
+        if c.frame.size != target.size {
+            c.needsLayout = true
+            c.subtreeNeedsLayout = true
+            c.measuredFor = nil
+            if c.frame.size != .zero { c.resizeDeferred = true }
+        }
+        if c.frame != target {
+            if c.frame.origin != target.origin { noteMove(c, to: target.origin) }
+            c.frame = target
+            c.touched = true
+            c.dirty.insert(.moved)
+            var p = c.parent
+            while let x = p, x.kind.isTransparent || !x.touched {
+                x.touched = true
+                p = x.parent
+            }
+        }
     }
 
     private func deferDetachedPage(_ c: Element, _ slot: CGRect) -> Bool {
@@ -1509,22 +1569,34 @@ public final class LayoutEngine {
                 let margin = c.storedStyle.margin
                 return cap + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0)
             }
+            func floorLength(_ c: Element) -> CGFloat {
+                guard let least = vertical ? c.storedStyle.minHeight : c.storedStyle.minWidth else { return 0 }
+                let margin = c.storedStyle.margin
+                return min(least + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0), limit(c))
+            }
             var total: CGFloat = 0
             for k in 0..<flexCount { total += weight(children[indices[k]]) }
             var free = max(0, mainAvail - used)
             var checked = 0
             while checked != flexCount {
                 checked = flexCount
+                var excess: CGFloat = 0
+                for k in 0..<checked {
+                    let c = children[indices[k]]
+                    let share = free * weight(c) / total
+                    excess += min(max(share, floorLength(c)), limit(c)) - share
+                }
                 var open = 0
                 for k in 0..<checked {
                     let i = indices[k]
                     let c = children[i]
                     let w = weight(c)
-                    let length = limit(c)
-                    if length <= free * w / total {
+                    let length = excess > 0 ? floorLength(c) : limit(c)
+                    if excess > 0 ? length > free * w / total : length <= free * w / total {
                         let s = size(c, proposal(main: length))
-                        sizes[i] = vertical ? CGSize(width: s.width, height: length) : CGSize(width: length, height: s.height)
-                        free -= length
+                        let m = excess > 0 && c.kind != .spacer ? max(main(s), length) : length
+                        sizes[i] = vertical ? CGSize(width: s.width, height: m) : CGSize(width: m, height: s.height)
+                        free = max(0, free - m)
                         total -= w
                         continue
                     }

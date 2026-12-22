@@ -728,6 +728,7 @@ public final class Element {
         }
     }
     public var awaitsMeasure: Bool { !bit(Element.measuredBit) }
+    public var awaitsLayout: Bool { awaitsMeasure || needsLayout || subtreeNeedsLayout }
     public var textStamp: UInt32 {
         get { storedTextStamp }
         set { storedTextStamp = newValue }
