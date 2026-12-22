@@ -43,7 +43,11 @@ public enum LoomText {
                 i += 2
             case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
                 i += 2
-            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next), 0xE3 ... 0xE9, 0xEF where next == 0xB8:
+            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
+                i += 3
+            case 0xE3 ... 0xE9:
+                i += 3
+            case 0xEF where next == 0xB8:
                 i += 3
             case 0xF0 where next == 0x9F:
                 i += 4
