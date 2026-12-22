@@ -301,18 +301,18 @@ impl Painter<'_, '_> {
         if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
             return Ok(());
         }
+        #[cfg(has_effects)]
         let (w, h) = (
             bounds.size.width.0.ceil() as u32,
             bounds.size.height.0.ceil() as u32,
         );
-        dimensions(w, h)?;
         let force = word(item.p, 48) as usize > gpu::MAX_GPU_STOPS;
+        #[cfg(has_effects)]
         let (raster_w, raster_h) = if item.op == 65 {
             (w.saturating_mul(5).min(256), h.saturating_mul(5).min(256))
         } else {
             (w, h)
         };
-        dimensions(raster_w, raster_h)?;
         #[cfg(has_effects)]
         if let Some(tile) = self.cache.gradient(
             self.renderer,

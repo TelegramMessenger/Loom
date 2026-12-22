@@ -755,6 +755,38 @@ fn path_mask_over_radial_gradient() {
 }
 
 #[test]
+fn oversized_gradients_do_not_refuse_the_frame() {
+    let header = |count| {
+        vec![
+            0,
+            0,
+            F(100.),
+            F(20000.),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            F(1.),
+            F(1.),
+            count,
+        ]
+    };
+    let mut many = header(300);
+    for i in 0..300 {
+        many.extend([F(i as f32 / 299.), GREEN]);
+    }
+    let mut two = header(2);
+    two.extend([0, RED, F(1.), BLUE]);
+    let mut list = List::new();
+    list.push(64, &many);
+    list.push(64, &two);
+    let pixels = headless(64, 64, 1., &list.finish()).unwrap();
+    check(&pixels, 64, 32, 32, [172, 0, 83, 255]);
+}
+
+#[test]
 fn nonuniform_scale_preserves_an_elliptical_clip() {
     let mut list = List::new();
     list.push(11, &[F(3.), 0, 0, F(1.), F(3.), F(2.)]);

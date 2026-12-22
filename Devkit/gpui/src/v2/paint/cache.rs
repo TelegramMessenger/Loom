@@ -546,6 +546,9 @@ impl Cache {
             }
             return Ok(None);
         }
+        if dimensions(w, h).is_err() || pixels > crate::effects::MAX_PIXELS {
+            return Ok(None);
+        }
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
         self.fresh.remove(key.as_slice());
         if stable {

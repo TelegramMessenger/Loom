@@ -35,9 +35,11 @@ fn sample(stops: &[Stop], t: f32) -> [u8; 4] {
     [premul(0), premul(1), premul(2), a.round() as u8]
 }
 
+pub(crate) const MAX_PIXELS: usize = 16_777_216;
+
 pub(crate) fn gradient(kind: u32, payload: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let pixels = width.checked_mul(height)?;
-    if !(1..=16_777_216).contains(&pixels) || !matches!(kind, 4 | 64 | 65) {
+    if !(1..=MAX_PIXELS).contains(&(pixels as usize)) || !matches!(kind, 4 | 64 | 65) {
         return None;
     }
     let mut input = Packet(payload.get(32..)?);
