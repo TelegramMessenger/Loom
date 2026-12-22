@@ -1,23 +1,5 @@
 import AppKit
 
-public struct LoomEditorAccessibility {
-    public let label: String?
-    public let placeholder: String?
-    public let value: String
-    public let selection: NSRange
-    public let selectedText: String
-    public let lines: [NSRange]
-
-    public init(label: String?, placeholder: String?, value: String, selection: NSRange, selectedText: String, lines: [NSRange]) {
-        self.label = label
-        self.placeholder = placeholder
-        self.value = value
-        self.selection = selection
-        self.selectedText = selectedText
-        self.lines = lines
-    }
-}
-
 public protocol LoomDocumentTextInput: AnyObject {
     var selection: NSRange { get }
     var markedRange: NSRange { get }
@@ -249,7 +231,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func accessibilityNumberOfCharacters() -> Int {
-        documentTextInput?.accessibility.value.utf16.count ?? super.accessibilityNumberOfCharacters()
+        documentTextInput?.accessibility.characterCount ?? super.accessibilityNumberOfCharacters()
     }
 
     public override func accessibilitySelectedTextRange() -> NSRange {
@@ -266,8 +248,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func accessibilityVisibleCharacterRange() -> NSRange {
-        documentTextInput.map { NSRange(location: 0, length: $0.accessibility.value.utf16.count) }
-            ?? super.accessibilityVisibleCharacterRange()
+        documentTextInput?.accessibility.visibleCharacterRange ?? super.accessibilityVisibleCharacterRange()
     }
 
     public override func accessibilityInsertionPointLineNumber() -> Int {
@@ -277,20 +258,17 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
 
     public override func accessibilityLine(for index: Int) -> Int {
         guard let documentTextInput else { return super.accessibilityLine(for: index) }
-        return documentTextInput.accessibility.lines.lastIndex(where: { $0.location <= index }) ?? 0
+        return documentTextInput.accessibility.line(for: index)
     }
 
     public override func accessibilityRange(forLine line: Int) -> NSRange {
         guard let documentTextInput else { return super.accessibilityRange(forLine: line) }
-        let lines = documentTextInput.accessibility.lines
-        return lines.indices.contains(line) ? lines[line] : NSRange(location: NSNotFound, length: 0)
+        return documentTextInput.accessibility.range(forLine: line)
     }
 
     public override func accessibilityString(for range: NSRange) -> String? {
         guard let documentTextInput else { return super.accessibilityString(for: range) }
-        let text = documentTextInput.accessibility.value as NSString
-        guard range.location >= 0, range.location <= text.length, range.length >= 0, range.length <= text.length - range.location else { return nil }
-        return text.substring(with: range)
+        return documentTextInput.accessibility.string(for: range)
     }
 
     public override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
@@ -300,9 +278,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
 
     public override func accessibilityRange(for index: Int) -> NSRange {
         guard let documentTextInput else { return super.accessibilityRange(for: index) }
-        let text = documentTextInput.accessibility.value as NSString
-        guard index >= 0, index < text.length else { return NSRange(location: NSNotFound, length: 0) }
-        return text.rangeOfComposedCharacterSequence(at: index)
+        return documentTextInput.accessibility.characterRange(at: index)
     }
 
     public override func accessibilityRange(for point: NSPoint) -> NSRange {
