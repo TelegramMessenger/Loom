@@ -1170,9 +1170,8 @@ public final class TextSystem: TextMeasurer {
     var cacheUnitLimit = 300_000
     private var evictionCount = 0
     private var generation = 0
-    private var resizeTypesetters: ResizeTypesetters?
-    private var constrainedTypesetters: ResizeTypesetters?
-    private var liveResizing: Bool { resizeTypesetters != nil }
+    private var typesetters = TypesetterCache()
+    private var liveResizing = false
     private var learned: [Int32: [CGFloat]] = [:]
     private(set) var learnedVersion = 0
     private var layoutCount = 0
@@ -1273,8 +1272,7 @@ public final class TextSystem: TextMeasurer {
         defer { lock.unlock() }
         fonts.removeAll()
         plainEllipsis = nil
-        if liveResizing { resizeTypesetters = ResizeTypesetters() }
-        constrainedTypesetters = nil
+        typesetters = TypesetterCache()
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
         cacheCount = 0
@@ -1293,7 +1291,7 @@ public final class TextSystem: TextMeasurer {
 
     func setLiveResizing(_ active: Bool) {
         lock.lock()
-        resizeTypesetters = active ? ResizeTypesetters() : nil
+        liveResizing = active
         if active { generation += 1 }
         lock.unlock()
     }
@@ -1898,20 +1896,33 @@ public final class TextSystem: TextMeasurer {
         return boxCache.entries[Int(i)].boxes.first { $0.width == .greatestFiniteMagnitude && $0.paletteIdentity == palette }
     }
 
-    private final class ResizeTypesetters {
-        private var entries: [String: (font: NSFont, typesetter: CTTypesetter)] = [:]
+    private struct TypesetterCache {
+        struct Entry {
+            let label: LoomCoreTextBackend.Label
+            let typesetter: CTTypesetter
+        }
 
-        func typesetter(for key: TextKey, font: NSFont, string: LoomCoreTextBackend.Label) -> CTTypesetter? {
-            guard !key.secret, key.spans.isNull, key.markdown.isEmpty, !key.underline, !key.strike, key.kern == 0, key.text.utf8.count <= 256 else { return nil }
-            if let index = entries.index(forKey: key.text) {
-                let entry = entries[index]
-                guard entry.value.font === font, entry.key.utf8.elementsEqual(key.text.utf8) else { return nil }
-                return entry.value.typesetter
+        private var recent: [TextKey: Entry] = [:]
+        private var older: [TextKey: Entry] = [:]
+        private var recentUnits = 0
+
+        mutating func take(_ key: TextKey) -> Entry? {
+            if let entry = recent.removeValue(forKey: key) {
+                recentUnits -= entry.label.length
+                return entry
             }
-            guard entries.count < 16 else { return nil }
-            let typesetter = string.typesetter
-            entries[key.text] = (font, typesetter)
-            return typesetter
+            return older.removeValue(forKey: key)
+        }
+
+        mutating func put(_ entry: Entry, for key: TextKey) {
+            let units = entry.label.length
+            if recent.count >= 256 || recentUnits + units > 32_768 {
+                older = recent
+                recent = [:]
+                recentUnits = 0
+            }
+            if let previous = recent.updateValue(entry, forKey: key) { recentUnits -= previous.label.length }
+            recentUnits += units
         }
     }
 
@@ -1924,15 +1935,6 @@ public final class TextSystem: TextMeasurer {
         layoutCount += 1
         let theme = current
         let known = fonts[k.font]
-        var typesetters: ResizeTypesetters?
-        if liveResizing || natural != nil, Thread.isMainThread {
-            if let resizeTypesetters {
-                typesetters = resizeTypesetters
-            } else {
-                if constrainedTypesetters == nil { constrainedTypesetters = ResizeTypesetters() }
-                typesetters = constrainedTypesetters
-            }
-        }
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
@@ -2033,14 +2035,35 @@ public final class TextSystem: TextMeasurer {
         let firstLineIndent = min(k.firstLineIndent, max(0, width - 1))
         let exceedsWidth = natural.map { !$0.wrapped && k.firstLineIndent == 0 && k.spans.isNull && k.markdown.isEmpty && $0.size.width > ceil(width) } ?? false
         let limit = k.lineLimit > 0 ? k.lineLimit : (k.truncates ? 1 : Int.max)
-        var probe: CTTypesetter?
+        var borrowed: TypesetterCache.Entry?
+        let cacheable = !k.secret && string.length <= 1_024
+        func sharedTypesetter() -> CTTypesetter {
+            if let borrowed { return borrowed.typesetter }
+            if cacheable {
+                lock.lock()
+                let entry = typesetters.take(k)
+                lock.unlock()
+                if let entry, entry.label == string {
+                    borrowed = entry
+                    return entry.typesetter
+                }
+            }
+            let entry = TypesetterCache.Entry(label: string, typesetter: string.typesetter)
+            borrowed = entry
+            return entry.typesetter
+        }
+        defer {
+            if cacheable, let borrowed {
+                lock.lock()
+                typesetters.put(borrowed, for: k)
+                lock.unlock()
+            }
+        }
         var measuredLine: CTLine?
         if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
             let line: CTLine
             if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
-                let typesetter = typesetters?.typesetter(for: k, font: base.0, string: string) ?? string.typesetter
-                probe = typesetter
-                line = LoomTypesetter.Breaker(typesetter, length: string.length).rest(at: 0)
+                line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
                 if limit == 1 { measuredLine = line }
             } else {
                 line = string.line
@@ -2072,7 +2095,7 @@ public final class TextSystem: TextMeasurer {
                 return box
             }
         }
-        let typesetter = probe ?? typesetters?.typesetter(for: k, font: base.0, string: string) ?? string.typesetter
+        let typesetter = sharedTypesetter()
         let length = string.length
         let breaker = LoomTypesetter.Breaker(typesetter, length: length)
         var lines: [CTLine] = []

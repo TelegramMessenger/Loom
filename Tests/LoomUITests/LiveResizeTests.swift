@@ -207,6 +207,35 @@ final class LiveResizeTests: XCTestCase {
         live.setLiveResizing(false)
     }
 
+    func testTypesetterKeptBetweenWidthsMatchesColdShaping() throws {
+        let kept = TextSystem(theme: .light)
+        kept.sharedBoxes = nil
+        let prose = "A **bold** start, a [link](https://example.com) and enough words to wrap over several lines of the bubble"
+        let keys = [
+            TextKey(text: prose, font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false, markdown: "rich"),
+            TextKey(text: prose, font: FontSpec(size: 14), lineLimit: 2, align: .center, strike: true, underline: true),
+            TextKey(text: "رسالة طويلة 👩🏽‍💻 日本語の文章が折り返される and a tail that keeps going", font: FontSpec(size: 17), lineLimit: 0, align: .start, strike: false, underline: false),
+            TextKey(text: String(repeating: "Cafe\u{301} and more. ", count: 30), font: FontSpec(size: 13), lineLimit: 3, align: .start, strike: false, underline: false, truncation: 1)
+        ]
+        for theme: LoomTheme in [.light, .dark, .light] {
+            kept.theme = theme
+            for width: CGFloat in [320, 140, 260, 90, 400, 139] {
+                for key in keys {
+                    let cold = TextSystem(theme: theme)
+                    cold.sharedBoxes = nil
+                    let box = try XCTUnwrap(kept.layout(key, width: width, generation: nil))
+                    let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
+                    XCTAssertEqual(box.size, expected.size)
+                    XCTAssertEqual(box.origins, expected.origins)
+                    XCTAssertEqual(box.truncated, expected.truncated)
+                    XCTAssertEqual(box.drawnGlyphs, expected.drawnGlyphs)
+                    XCTAssertEqual(box.drawnPositions, expected.drawnPositions)
+                    XCTAssertEqual(box.lines.map { CTLineGetStringRange($0).length }, expected.lines.map { CTLineGetStringRange($0).length })
+                }
+            }
+        }
+    }
+
     func testLiveResizeKeepsBoxesAndStopsWarmStorm() throws {
         let source = """
         state count = 200
