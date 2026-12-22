@@ -102,7 +102,7 @@ impl Page {
         let at = (self.x + GUTTER, self.y + GUTTER);
         self.x += w;
         self.shelf = self.shelf.max(h);
-        self.needed = self.needed.max(h);
+        self.needed = self.needed.max(self.y + self.shelf);
         Some(at)
     }
 }

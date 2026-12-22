@@ -130,6 +130,18 @@ mod tests {
     }
 
     #[test]
+    fn multi_shelf_short_slots_need_the_used_page_height() {
+        let shelf = padded(200);
+        assert_eq!(shelf, 204);
+        assert_eq!(scratch_page_height(shelf), SHORT_PAGE_HEIGHT);
+        let used = shelf * 2;
+        assert_eq!(used, 408);
+        assert_eq!(scratch_page_height(used), MEDIUM_PAGE_HEIGHT);
+        assert!(scratch_page_fits(MEDIUM_PAGE_HEIGHT, used));
+        assert!(!scratch_page_fits(SHORT_PAGE_HEIGHT, used));
+    }
+
+    #[test]
     fn short_slots_do_not_keep_a_sixteen_megabyte_page() {
         let before = scratch_page_bytes(PAGE);
         let after = scratch_page_bytes(SHORT_PAGE_HEIGHT);

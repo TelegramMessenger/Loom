@@ -1153,6 +1153,48 @@ fn overflowing_short_groups_keep_short_scratch_pages() {
 }
 
 #[test]
+fn multi_shelf_short_slots_keep_a_reused_medium_page() {
+    let medium = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 2400., 700.], WHITE);
+        list.push(9, &[F(0.45 + step as f32 * 0.01)]);
+        list.quad([10., 10., 390., 580.], RED);
+        list.quad([20. + step as f32, 20., 24., 24.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let short = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 2400., 700.], WHITE);
+        for i in 0..6 {
+            list.push(9, &[F(0.45 + step as f32 * 0.01)]);
+            let x = i as f32 * 400.;
+            list.quad([x, 10., 390., 200.], RED);
+            list.quad([x + step as f32, 20., 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        list.finish()
+    };
+    let mut warm = surface(2400, 700);
+    for step in 0..3 {
+        let pixels = warm.read(&medium(step)).unwrap();
+        assert!(pixels == surface(2400, 700).read(&medium(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(1024), 1);
+    }
+    for step in 3..8 {
+        let pixels = warm.read(&short(step)).unwrap();
+        assert!(pixels == surface(2400, 700).read(&short(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(1024), 1);
+        assert_eq!(warm.cache.pooled_pages(256), 0);
+        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        assert_eq!(
+            warm.cache.target_bytes().1,
+            crate::budget::scratch_page_bytes(1024)
+        );
+    }
+}
+
+#[test]
 fn overflowing_medium_groups_keep_medium_scratch_pages() {
     let frame = |step: u32| {
         let mut list = List::new();
