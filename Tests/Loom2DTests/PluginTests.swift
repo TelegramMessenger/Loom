@@ -54,6 +54,21 @@ final class PluginTests: XCTestCase {
         }
     }
 
+    func testResetRebuildsEveryPhysicsContainer() throws {
+        let v = try view("""
+        VStack(spacing: 0) {
+            Physics { Rect().frame(width: 20, height: 20).body(.dynamic).id("first") }.frame(width: 200, height: 200)
+            Physics { Rect().frame(width: 20, height: 20).body(.dynamic).id("second") }.frame(width: 200, height: 200)
+        }
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        let other = try XCTUnwrap(p.secondaries.first)
+        XCTAssertEqual(other.bodies.count, 1)
+        p.perform("p2d.reset", [])
+        XCTAssertNotNil(p.body(named: "first"))
+        XCTAssertNotNil(other.body(named: "second"))
+    }
+
     func testParticleGrowthReleasesEarlierSlotsOnNextStep() {
         let particles = P2Particles(limit: 128)
         particles.spawn(64, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }

@@ -1445,7 +1445,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     public func perform(_ name: String, _ args: [Value]) {
         guard owner == nil, !secondaries.isEmpty else { return performHere(name, args) }
         if LoomPhysicsPlugin.everyWorld.contains(name) {
-            for w in worlds { w.performHere(name, args) }
+            for w in worlds.reversed() { w.performHere(name, args) }
             return
         }
         world(for: name, args).performHere(name, args)
