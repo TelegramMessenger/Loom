@@ -109,6 +109,48 @@ final class PointerCensusTests: XCTestCase {
         XCTAssertFalse(view.hasBusyElement)
     }
 
+    func testEveryBehaviorIsFoundBesideBranchesThatCannotHoldIt() throws {
+        let view = try makeView("""
+        state shown = ""
+        state names = ["a", "b"]
+        state tint = ""
+        component Row(name) {
+            HStack {
+                Text(name)
+                if shown == "cursor" { Rect().frame(width: 10, height: 10).cursor("pointingHand") }
+                if shown == "hover" { Rect().frame(width: 10, height: 10).hoverColor(tint) }
+            }
+        }
+        VStack(spacing: 0) {
+            Text("plain")
+            for n in names key n { Row(name: n) }
+            VStack(spacing: 0) {
+                if shown == "markdown" { Text("**bold**").markdown() }
+                if shown == "spans" { Text(spans: [["text": "span"]]) }
+                if shown == "selectable" { Text("pick").selectable() }
+                if shown == "action" { Text("act").onTextAction { shown = "" } }
+                if shown == "slider" { StepSlider(value: 0, steps: ["a", "b"]) }
+            }
+        }
+        """)
+        view.runtime.set("tint", .string("#00ff00"))
+        let expected: [(String, LoomView.PointerCensus)] = [
+            ("cursor", .cursor), ("hover", .hoverColor), ("markdown", .markupText), ("spans", .markupText), ("selectable", .selectableText), ("action", .textActions), ("slider", .cursor), ("", []),
+        ]
+        for (shown, census) in expected {
+            view.runtime.set("shown", .string(shown))
+            view.updateNow()
+            XCTAssertEqual(view.pointerCensus, census, shown)
+        }
+        view.runtime.set("names", .list([]))
+        view.runtime.set("shown", .string("cursor"))
+        view.updateNow()
+        XCTAssertEqual(view.pointerCensus, [])
+        view.runtime.set("names", .list([.string("c")]))
+        view.updateNow()
+        XCTAssertEqual(view.pointerCensus, [.cursor])
+    }
+
     func testARepeatedMoveIsHandledOnceUntilTheDocumentChanges() throws {
         let view = try makeView("""
         state enters = 0

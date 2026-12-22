@@ -3499,6 +3499,37 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         static let markupText = PointerCensus(rawValue: 4)
         static let selectableText = PointerCensus(rawValue: 8)
         static let textActions = PointerCensus(rawValue: 16)
+
+        static func reachable(in document: Document) -> [PointerCensus] {
+            document.memoized("pointerCensus") {
+                var found = document.nodes.map { node -> PointerCensus in
+                    var census: PointerCensus = node.kind == .stepSlider ? .cursor : []
+                    for p in node.props {
+                        switch p.key {
+                        case .hoverColor: census.insert(.hoverColor)
+                        case .cursor: census.insert(.cursor)
+                        case .markdown, .spans: census.insert(.markupText)
+                        case .selectable: census.insert(.selectableText)
+                        case .onTextAction: census.insert(.textActions)
+                        default: break
+                        }
+                    }
+                    return census
+                }
+                var grew = true
+                while grew {
+                    grew = false
+                    for i in found.indices.reversed() {
+                        var census = found[i]
+                        for child in document.nodes[i].children where found.indices.contains(Int(child)) { census.formUnion(found[Int(child)]) }
+                        guard census != found[i] else { continue }
+                        found[i] = census
+                        grew = true
+                    }
+                }
+                return found
+            }
+        }
     }
 
     private var pointerCensusCache: (renders: Int, marks: Int, elements: Int, census: PointerCensus)?
@@ -3506,8 +3537,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var pointerCensus: PointerCensus {
         let renders = renderer.renders, marks = runtime.marks, elements = runtime.liveElements
         if let cached = pointerCensusCache, cached.renders == renders, cached.marks == marks, cached.elements == elements { return cached.census }
+        let reachable = PointerCensus.reachable(in: runtime.document)
         var census: PointerCensus = []
         func visit(_ e: Element) {
+            guard !census.isSuperset(of: reachable[Int(e.node)]) else { return }
             let style = e.style
             if style.hoverColor != nil { census.insert(.hoverColor) }
             if !style.cursor.isEmpty || e.kind == .stepSlider { census.insert(.cursor) }
