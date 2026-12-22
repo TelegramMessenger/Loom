@@ -356,6 +356,8 @@ private enum LoomLinkDetector {
                 results.append(match.range)
             }
         }
+        #else
+        results.append(contentsOf: LoomLinkScanner.ranges(in: utf16))
         #endif
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
             if let match { results.append(match.range) }
