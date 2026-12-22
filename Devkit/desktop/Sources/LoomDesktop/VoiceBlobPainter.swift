@@ -20,7 +20,7 @@ extension Painter {
 
     func voiceBlob(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
         let s = e.style, blob = model(e)
-        blob.model.update(level: s.value, max: s.maxValue, animated: s.animated, ranges: s.blobs, size: bounds.size, reduceMotion: LoomStandardLibrary.reduceMotion, at: time)
+        blob.model.update(level: s.value, max: s.maxValue, animated: s.animated, ranges: s.blobs, size: bounds.size, reduceMotion: reducesMotion, at: time)
         let shapes = blob.model.shapes(at: time)
         let reach = max(1, shapes.map(\.scale).max() ?? 0)
         guard reach.isFinite, c.t.area(bounds.insetBy(dx: bounds.width * (1 - reach) / 2, dy: bounds.height * (1 - reach) / 2)).touches(visible) else { return }

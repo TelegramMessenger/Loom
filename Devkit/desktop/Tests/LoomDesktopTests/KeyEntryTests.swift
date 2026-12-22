@@ -226,6 +226,50 @@ final class KeyEntryTests: XCTestCase {
         XCTAssertEqual(log, ["blur"])
     }
 
+    func testComposedTextArrivesOnceWhenTheInputMethodFinishes() throws {
+        let screen = try entry(), session = UInt64(try focused(screen))
+        for text in ["7", "78"] { XCTAssertTrue(screen.imeSetComposingText(text, cursor: 1, session: session)) }
+        XCTAssertEqual(log, [])
+        for _ in 0 ..< 2 { XCTAssertTrue(screen.imeFinishComposingText(session: session)) }
+        XCTAssertEqual(log, ["insert:78"])
+        XCTAssertTrue(screen.imeSetComposingText("9", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("9", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeFinishComposingText(session: session))
+        XCTAssertEqual(log, ["insert:78", "insert:9"])
+        XCTAssertTrue(screen.imeSetComposingText("5", cursor: 1, session: session))
+        click(screen, CGPoint(x: 30, y: 10))
+        XCTAssertFalse(screen.imeFinishComposingText(session: session))
+        XCTAssertEqual(log.last, "blur")
+    }
+
+    func testRowsChangedBetweenKeysTakeTheHover() throws {
+        let screen = try open("""
+        state amount = ""
+        VStack(spacing: 0, alignment: .leading) {
+            KeyEntry(text: amount, selection: [0, 0]).frame(width: 200, height: 40)
+                .onChange { if newValue.kind == "insert" { amount = amount + newValue.text } }
+            List {
+                for name in amount == "" ? ["a", "x"] : ["b", "c"] key name {
+                    Rect().frame(width: 200, height: 40).onHover { emit("hover", name, hovering) }
+                }
+            }.frame(width: 200, height: 80)
+        }
+        """)
+        var hovers: [String] = [], session: UInt32?
+        screen.emitted = { name, args in
+            if name == "hover" { hovers.append(args.map(\.text).joined(separator: " ")) }
+            return true
+        }
+        screen.onFieldSync = { field, _ in session = field?.session }
+        click(screen, CGPoint(x: 30, y: 10))
+        screen.move(CGPoint(x: 30, y: 60), held: false)
+        draw(screen)
+        XCTAssertEqual(hovers, ["a true"])
+        type(screen, "12", try XCTUnwrap(session))
+        draw(screen)
+        XCTAssertEqual(hovers, ["a true", "a false", "b true"])
+    }
+
     func testTheInputMethodGetsNoText() throws {
         let screen = try entry(), session = try focused(screen)
         var seen: [String] = []
@@ -235,7 +279,7 @@ final class KeyEntryTests: XCTestCase {
         screen.edit(3, session: session, range: 0..<2, text: "", selected: nil)
         screen.edit(0, session: session, range: nil, text: "", selected: nil)
         screen.edit(0, session: session + 1, range: nil, text: "9", selected: nil)
-        XCTAssertFalse(screen.imeSetComposingText("9", cursor: 1, session: UInt64(session)))
+        XCTAssertTrue(screen.imeSetComposingText("9", cursor: 1, session: UInt64(session)))
         XCTAssertFalse(screen.imeSetComposingRegion(start: 0, end: 1, session: UInt64(session)))
         XCTAssertEqual(log, [])
         XCTAssertNil(screen.index(session, inside))

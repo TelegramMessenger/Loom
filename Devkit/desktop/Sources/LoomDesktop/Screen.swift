@@ -39,6 +39,8 @@ final class Screen: LoomRuntimeDelegate {
     private var passed = false
     private var selecting = false
     private var pressClicks = 1
+    private var hoveredRows = 0
+    private var composed: (text: String, session: UInt64)?
     private var selectingText = false
     private var clearing = false
     private var traced = ""
@@ -182,7 +184,6 @@ final class Screen: LoomRuntimeDelegate {
         session.engine.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
-        let rowGeneration = session.rowGeneration
         session.keptElements = keptElements
         var root = session.layout(in: size)
         for _ in 0..<4 {
@@ -197,7 +198,10 @@ final class Screen: LoomRuntimeDelegate {
             buttonPressCancelled = true
         }
         if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
-        if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
+        if hoveredRows != session.rowGeneration {
+            hoveredRows = session.rowGeneration
+            if let pointer { hover(pointer) }
+        }
         if let selection = painter.selection {
             let e = selection.element
             if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
@@ -212,6 +216,7 @@ final class Screen: LoomRuntimeDelegate {
         let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
         if tokens != tokenState { dress(tokens) }
         painter.time = time
+        painter.reducesMotion = reducesMotion
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
@@ -1046,6 +1051,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func focus(_ e: Element?, notify: Bool = true) {
         guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
+        composed = nil
         painter.menu = nil
         if let old = painter.field {
             if old.editor.endSession().committed { save(old) }
@@ -1113,6 +1119,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func imeEnter(_ e: Element, _ records: [Value]) -> Bool {
+        composed = nil
         for record in records { enter(e, record) }
         onFieldSync?(painter.field, false)
         return true
@@ -1306,7 +1313,11 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func imeSetComposingText(_ text: String, cursor: Int, session: UInt64) -> Bool {
-        guard imeEntry(session) == nil else { return false }
+        if imeEntry(session) != nil {
+            composed = (text, session)
+            onFieldSync?(painter.field, false)
+            return true
+        }
         guard let field = painter.field, field.element != nil, field.editor.sessionID == session else { return false }
         return finishImeEdit(field, field.editor.setComposingText(text, newCursorPosition: cursor, session: session))
     }
@@ -1324,6 +1335,10 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func imeFinishComposingText(session: UInt64) -> Bool {
+        if let e = imeEntry(session) {
+            let text = composed?.session == session ? composed?.text ?? "" : ""
+            return imeEnter(e, text.isEmpty ? [] : [KeyEntry.text("insert", text)])
+        }
         guard let field = painter.field, field.element != nil, field.editor.sessionID == session else { return false }
         return finishImeEdit(field, field.editor.finishComposingText(session: session))
     }

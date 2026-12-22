@@ -30,6 +30,7 @@ final class Painter {
     private var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
+    var reducesMotion = false
 
     init(type: Typesetter, images: Images) {
         self.type = type

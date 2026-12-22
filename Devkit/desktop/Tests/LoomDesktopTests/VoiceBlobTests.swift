@@ -6,18 +6,13 @@ import XCTest
 final class VoiceBlobTests: XCTestCase {
     private let size = CGSize(width: 100, height: 100)
 
-    override func tearDown() {
-        LoomStandardLibrary.reduceMotionOverride = nil
-        super.tearDown()
-    }
-
     private func wakes(_ body: String, at times: [Double], reduceMotion: Bool = false) throws -> [Double?] {
-        LoomStandardLibrary.reduceMotionOverride = reduceMotion
         let images = try Images(icons: nil, media: nil)
         let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack(spacing: 0) { \(body) }"), state: [:], measurer: type, environment: try Environment(nil), libraries: .standard, trust: .app,
                                         visibleRowsOnly: true, imageSizes: { images.size($0) })
         let painter = Painter(type: type, images: images)
+        painter.reducesMotion = reduceMotion
         return times.map { time in
             painter.time = time
             return painter.paint(session.layout(in: size), size: size, background: .clear)
@@ -48,12 +43,18 @@ final class VoiceBlobTests: XCTestCase {
         XCTAssertEqual(try wakes(blob("level: 0.5, animated: true"), at: [0, 1], reduceMotion: true), [nil, nil])
     }
 
-    private func shot(_ body: String, wait: Double = 1) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: [:])
+    private func shot(_ body: String, wait: Double = 1, state: [String: Value] = [:]) throws -> Data {
+        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: state)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         XCTAssertTrue(try Desktop.run(screen, Options(["blob.loom", "--wait", String(wait), "--shot", file.path])))
         return try Data(contentsOf: file)
+    }
+
+    func testTheDocumentsReducedMotionHoldsTheBlobStill() throws {
+        let body = blob("level: 0.5, animated: true") + ".opacity(env.reduceMotion ? 1 : 0.9)", still: [String: Value] = ["env.reduceMotion": .bool(true)]
+        XCTAssertEqual(try shot(body, wait: 1, state: still), try shot(body, wait: 2, state: still))
+        XCTAssertNotEqual(try shot(body, wait: 1), try shot(body, wait: 2))
     }
 
     func testTheBlobIsDrawnInItsColor() throws {
