@@ -682,7 +682,7 @@ final class Kernel {
                 let x = s[Int(i.a)]
                 if x.tag == KS.tDouble {
                     s[d] = .double(-x.d)
-                } else if x.tag == KS.tInt {
+                } else if x.tag == KS.tInt, x.i != .min {
                     s[d] = .int(0 &- x.i)
                 } else {
                     s[d] = .double(-(x.asDouble ?? 0))
@@ -983,7 +983,7 @@ final class Kernel {
             case .notv: s[d] = .bool(!v[Int(i.a)].isTruthy)
             case .negv:
                 let x = v[Int(i.a)]
-                if case let .int(n) = x { v[d] = .int(0 &- n) } else { v[d] = .double(-(x.asDouble ?? 0)) }
+                if case let .int(n) = x, n != .min { v[d] = .int(0 &- n) } else { v[d] = .double(-(x.asDouble ?? 0)) }
             case .localV:
                 v[d] = f.local(Int(i.a))
             case .localS:

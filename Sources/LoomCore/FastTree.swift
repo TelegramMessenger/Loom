@@ -437,7 +437,7 @@ final class FastTree {
                     switch o.unary {
                     case .not: r[Int(o.dst)] = .bool(!v.isTruthy)
                     case .neg:
-                        if case let .int(x) = v { r[Int(o.dst)] = .int(0 &- x) } else { r[Int(o.dst)] = .double(-(v.value.asDouble ?? 0)) }
+                        if case let .int(x) = v, x != .min { r[Int(o.dst)] = .int(0 &- x) } else { r[Int(o.dst)] = .double(-(v.value.asDouble ?? 0)) }
                     }
                 case .binary:
                     s += 1
@@ -532,7 +532,7 @@ final class FastTree {
             switch op {
             case .not: return .bool(!v.isTruthy)
             case .neg:
-                if case let .int(x) = v { return .int(0 &- x) }
+                if case let .int(x) = v, x != .min { return .int(0 &- x) }
                 return .double(-(v.asDouble ?? 0))
             }
         case let .binary(op, x, y):

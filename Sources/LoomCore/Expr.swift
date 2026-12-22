@@ -816,7 +816,7 @@ public enum VM {
                 switch op {
                 case .not: stack.append(.bool(!v.isTruthy))
                 case .neg:
-                    if case let .int(i) = v { stack.append(.int(0 &- i)) } else { stack.append(.double(-(v.asDouble ?? 0))) }
+                    if case let .int(i) = v, i != .min { stack.append(.int(0 &- i)) } else { stack.append(.double(-(v.asDouble ?? 0))) }
                 }
             case let .binary(op):
                 let b = pop(&stack, bottom)

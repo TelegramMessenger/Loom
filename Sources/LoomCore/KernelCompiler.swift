@@ -640,7 +640,7 @@ struct KCompiler {
             switch op {
             case .not: return .c(.bool(!x.isTruthy))
             case .neg:
-                if case let .int(i) = x { return .c(.int(0 &- i)) }
+                if case let .int(i) = x, i != .min { return .c(.int(0 &- i)) }
                 return .c(.double(-(x.asDouble ?? 0)))
             }
         }
