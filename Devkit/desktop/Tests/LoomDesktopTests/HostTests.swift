@@ -278,6 +278,48 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
     }
 
+    func testPaddedVerticalSliderUsesTheKnobCentersAsItsLimits() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 10, step: 1, vertical: true).padding(h: 6, v: 11)
+            .frame(width: 30, height: 100).onChange { emit("volume", newValue) }
+        """)
+        var changes: [Int] = []
+        screen.emitted = { _, args in
+            if let value = args.first?.asInt { changes.append(value) }
+            return true
+        }
+        screen.frame(CGSize(width: 30, height: 100), scale: 1, time: 0)
+        let bottom = CGPoint(x: 15, y: 81), top = CGPoint(x: 15, y: 19)
+        screen.down(bottom, button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 15, y: 50), held: true)
+        screen.move(top, held: true)
+        screen.move(CGPoint(x: 15, y: 2), held: true)
+        screen.move(bottom, held: true)
+        screen.up(bottom, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(changes, [5, 10, 0])
+    }
+
+    func testVerticalSliderWithoutKnobTravelStillAcceptsInput() throws {
+        for height in [8, 16] {
+            let screen = try open("""
+            state volume = 0
+            Slider(value: $volume, min: 0, max: 4, step: 1, vertical: true)
+                .frame(width: 30, height: \(height)).onChange { emit("volume", newValue) }
+            """)
+            var changes: [Int] = []
+            screen.emitted = { _, args in
+                if let value = args.first?.asInt { changes.append(value) }
+                return true
+            }
+            screen.frame(CGSize(width: 30, height: height), scale: 1, time: 0)
+            let point = CGPoint(x: 15, y: CGFloat(height) / 4)
+            screen.down(point, button: 0, clicks: 1, modifiers: 0)
+            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(changes, [3])
+        }
+    }
+
     func testSliderDragStopsAtTheMaximumBetweenSteps() throws {
         let screen = try open("""
         state volume = 0

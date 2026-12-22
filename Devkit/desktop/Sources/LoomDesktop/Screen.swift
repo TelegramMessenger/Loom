@@ -681,8 +681,14 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         let s = e.style
-        let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
-        let f = max(0, min(1, raw))
+        let fraction: CGFloat
+        if s.vertical {
+            let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
+            fraction = travel > 0 ? (e.frame.height - s.padding.bottom - 8 - local.y) / travel : 1 - local.y / max(1, e.frame.height)
+        } else {
+            fraction = (local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16)
+        }
+        let f = max(0, min(1, Double(fraction)))
         if e.kind == .stepSlider {
             let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
             if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
