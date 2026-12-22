@@ -44,6 +44,24 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testUsePreservesReferencedSVGOrigin() throws {
+        let (c, warnings) = try vector("""
+        <svg viewBox="0 0 120 100">
+          <defs>
+            <svg id="icon" x="7" y="11" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>
+            <symbol id="badge" viewBox="0 0 2 2"><rect width="2" height="2"/></symbol>
+          </defs>
+          <use href="#icon" x="3" y="5" width="20" height="20"/>
+          <svg x="40" y="20" width="20" height="20"><use href="#badge" x="2" y="3" width="8" height="8"/></svg>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(c.nodes.map { c.transform($0.transform) }, [
+            CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 10, ty: 16),
+            CGAffineTransform(a: 4, b: 0, c: 0, d: 4, tx: 42, ty: 23),
+        ])
+    }
+
     func testClipPathOnUseMovesWithTheUse() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 100 20">
