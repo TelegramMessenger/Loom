@@ -381,6 +381,24 @@ final class TextKitEditorTests: XCTestCase {
         view.mouseUp(with: try event(.leftMouseUp, at: 15, clicks: 2))
     }
 
+    func testDoubleClickOnTheRightHalfOfTheLastLetterSelectsItsWord() throws {
+        let (editor, view, window) = makeEditor()
+        view.insertText("hello brave world", replacementRange: notFound)
+        func event(_ type: NSEvent.EventType, before index: Int) throws -> NSEvent {
+            let caret = editor.caretRect(at: index)
+            let point = view.convert(NSPoint(x: caret.minX - 1, y: caret.midY), to: nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        }
+        let menu = editor.standardMenu(for: try event(.leftMouseDown, before: 5))
+        XCTAssertTrue(menu.items.contains { $0.action == NSSelectorFromString("lookUpInDictionary:") && $0.title.contains("hello") })
+        view.mouseDown(with: try event(.leftMouseDown, before: 5))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 5))
+        view.mouseDragged(with: try event(.leftMouseDragged, before: 11))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 11))
+        view.mouseUp(with: try event(.leftMouseUp, before: 11))
+    }
+
     func testHostedViewDrawsTheEditorPaint() throws {
         let (editor, view, window) = makeEditor(width: 120)
         editor.caretColor = NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)

@@ -483,7 +483,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             switch event.clickCount {
             case 2:
                 dragGranularity = .word
-                let word = wordRange(at: index)
+                let word = wordRange(at: characterIndex(at: point))
                 dragOrigin = word
                 setSelection(word, user: true)
             case 3...:
@@ -525,7 +525,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             let target: NSRange
             switch dragGranularity {
             case .character: target = NSRange(location: index, length: 0)
-            case .word: target = wordRange(at: index)
+            case .word: target = wordRange(at: characterIndex(at: point))
             case .paragraph: target = paragraphRange(at: index)
             }
             let start = min(origin.location, target.location)
@@ -977,6 +977,13 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         if let bidi = bidiIndex(at: point, character: character) { return bidi }
         let composed = text.rangeOfComposedCharacterSequence(at: character)
         return fraction > 0.5 ? NSMaxRange(composed) : composed.location
+    }
+
+    func characterIndex(at point: CGPoint) -> Int {
+        let index = self.index(at: point)
+        guard index > 0, index < textStorage.length else { return index }
+        let glyph = layoutManager.glyphIndex(for: CGPoint(x: point.x - textInset.width, y: point.y - textOriginY), in: textContainer)
+        return layoutManager.characterIndexForGlyph(at: glyph)
     }
 
     func lineRange(at index: Int, upstream: Bool = false) -> NSRange {
