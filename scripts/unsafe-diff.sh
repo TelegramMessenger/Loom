@@ -9,10 +9,10 @@ export UNSAFE_PATTERN='Unsafe[A-Za-z]*Pointer|withUnsafe|unsafeBitCast|unsafeDow
 if [ "$1" = "-" ]; then
   diff=$(cat)
 else
-  diff=$(git diff --unified=0 --no-color --no-ext-diff "${1:-origin/main}...${2:-HEAD}") || exit 2
+  diff=$(git -c core.quotePath=false diff --unified=0 --no-color --no-ext-diff "${1:-origin/main}...${2:-HEAD}") || exit 2
 fi
 printf '%s\n' "$diff" | awk '
-  /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); checked = file ~ /\.(swift|xcconfig|pbxproj|sh|yml|yaml)$/ && file !~ /^(scripts\/unsafe-[a-z-]+\.sh|Tests\/LoomTests\/UnsafeInventoryTests\.swift)$/; next }
+  /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); gsub(/^"|"$/, "", file); sub(/^b\//, "", file); checked = file ~ /\.(swift|xcconfig|pbxproj|sh|yml|yaml)$/ && file !~ /^(scripts\/unsafe-[a-z-]+\.sh|Tests\/LoomTests\/UnsafeInventoryTests\.swift)$/; next }
   /^@@ / { split($3, range, ","); line = substr(range[1], 2) + 0; next }
   /^\+/ { if (checked && substr($0, 2) ~ ENVIRON["UNSAFE_PATTERN"]) { print file ":" line ": " substr($0, 2); found = 1 } line++; next }
   /^ / { line++ }

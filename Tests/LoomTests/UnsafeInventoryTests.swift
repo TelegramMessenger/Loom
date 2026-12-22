@@ -48,6 +48,23 @@ final class UnsafeInventoryTests: XCTestCase {
         }
     }
 
+    func testUnsafeDiffChecksPathsGitMarksOrQuotes() throws {
+        for header in ["+++ b/My File.swift\t", "+++ \"b/caf\\303\\251.swift\""] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [Self.packageRoot.appendingPathComponent("scripts/unsafe-diff.sh").path, "-"]
+            let input = Pipe()
+            process.standardInput = input
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            input.fileHandleForWriting.write(Data("\(header)\n@@ -0,0 +1 @@\n+let p: UnsafePointer<Int>\n".utf8))
+            try input.fileHandleForWriting.close()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 1, header)
+        }
+    }
+
     func testOnlyTheAtomicsAreWrittenInC() throws {
         let sources = Self.packageRoot.appendingPathComponent("Sources")
         var modules: Set<String> = []
