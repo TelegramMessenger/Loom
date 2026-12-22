@@ -30,6 +30,7 @@ final class Screen: LoomRuntimeDelegate {
     private var selecting = false
     private var traced = ""
     private var longPress: (() -> Void)?
+    private let tooltips: Tooltips
     private static var sessions: UInt32 = 0
     private var scrollRouter = ScrollRouter()
     private var shown = false
@@ -72,6 +73,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         palette.apply(tokens: document.meta["tokens"])
         clock = Clock()
+        tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
         type = Typesetter(palette: palette, images: images)
         painter = Painter(type: type, images: images)
@@ -93,6 +95,7 @@ final class Screen: LoomRuntimeDelegate {
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
         clock = Clock()
+        tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
         type = Typesetter(palette: palette, images: images)
         painter = Painter(type: type, images: images)
@@ -173,6 +176,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         painter.time = time
         let wake = painter.paint(root, size: size, background: background, on: canvas)
+        if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
         let due = clock.next.map { max(0, $0 - time) }
@@ -321,6 +325,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func hover(_ p: CGPoint?) {
         pointer = p
+        tooltips.aim(at: p.flatMap { painter.pressed == nil ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
         painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
         let found = p.flatMap { point in
             runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
@@ -371,6 +376,16 @@ final class Screen: LoomRuntimeDelegate {
         hover(p)
     }
 
+    var tooltip: (text: String, at: CGPoint)? {
+        if let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
+        return nested.values.lazy.compactMap(\.tooltip).first
+    }
+
+    private func hideTooltips() {
+        tooltips.dismiss()
+        for child in nested.values { child.hideTooltips() }
+    }
+
     func exit() {
         hoveredChild?.exit()
         hoveredChild = nil
@@ -384,6 +399,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+        tooltips.dismiss()
         pressedAt = p
         pressedChild = child(p)
         for other in nested.values where other !== pressedChild { other.blur() }
@@ -554,6 +570,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+        tooltips.dismiss()
         if let child = child(p) { return child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
@@ -891,6 +908,7 @@ final class Screen: LoomRuntimeDelegate {
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) || kind == 0 else { return }
+        tooltips.dismiss()
         edited(field) { edit in
             switch kind {
             case 0:
@@ -920,6 +938,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func type(_ text: String) {
+        hideTooltips()
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.type(text) }
         if let field = painter.field { edited(field) { $0.replace(with: text) } }
     }
@@ -945,6 +964,7 @@ final class Screen: LoomRuntimeDelegate {
     func face(_ spec: FontSpec) -> Face { type.palette.face(spec) }
 
     func key(_ name: String, modifiers: UInt32) {
+        hideTooltips()
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
