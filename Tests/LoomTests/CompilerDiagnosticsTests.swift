@@ -397,6 +397,13 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(error?.column, 15)
     }
 
+    func testAMethodCallErrorPointsAtTheMethodName() {
+        let error = compileError("state items = [1, 2]\nVStack {\n    let rest = items.removeAt()\n    Text(\"x\")\n}")
+        XCTAssertEqual(error?.message, "removeAt takes a list and an index")
+        XCTAssertEqual(error?.line, 3)
+        XCTAssertEqual(error?.column, 22)
+    }
+
     func testCastsTopLevelLetsAndTwoBlockButtonsGetHints() {
         XCTAssertEqual(compileError("state s = 1\nProgress(Double(s) / 3.0)")?.message.hasPrefix("unknown function Double. Numbers need no casts: / is real division"), true)
         XCTAssertEqual(compileError("Text(String(3))")?.message, "unknown function String. Use str(x) or \"\\(x)\"")

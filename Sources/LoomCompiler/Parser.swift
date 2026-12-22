@@ -853,11 +853,13 @@ struct Parser {
             count += 1
             if isSymbol("."), case let .ident(f) = tokens[p + 1].kind {
                 if isSymbol("(", at: 2), Builtin.named(f) != nil || EachOp.named(f) != nil {
-                    next(); next()
+                    next()
+                    let callLocation = loc
+                    next()
                     var args = [e]
                     try expect("(")
                     args.append(contentsOf: try callArguments())
-                    e = .call(f, args, loc)
+                    e = .call(f, args, callLocation)
                 } else {
                     next()
                     let fieldLocation = loc
