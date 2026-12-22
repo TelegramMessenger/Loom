@@ -347,6 +347,43 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.uploads.count, 1)
     }
 
+    func testMatchingDisplayImagesShareOneUpload() throws {
+        let images = GPUIDisplayImages()
+        func photo(_ corner: CGFloat = 0) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(rect(0, 0, 96, 96))
+            context.setFillColor(CGColor(gray: corner, alpha: 1))
+            context.fill(rect(0, 0, 1, 1))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let first = images.matching(try photo())
+        let second = images.matching(try photo())
+        let changed = images.matching(try photo(1))
+        XCTAssertTrue(first === second)
+        XCTAssertFalse(first === changed)
+        box(0, 0, 40, 40).contents = first
+        box(50, 0, 40, 40).contents = second
+        box(100, 0, 40, 40).contents = changed
+        record()
+        XCTAssertEqual(sink.uploads.count, 2)
+        XCTAssertEqual(sink.images.count, 3)
+    }
+
+    func testDisplayImageLookupDoesNotRetainImages() throws {
+        let images = GPUIDisplayImages()
+        weak var released: CGImage?
+        try autoreleasepool {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+            let source = try XCTUnwrap(context.makeImage())
+            released = images.matching(source)
+            XCTAssertTrue(released === source)
+        }
+        XCTAssertNil(released)
+    }
+
     func testStoredPixelsMatchDrawnPixels() throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 8, bitsPerComponent: 8, bytesPerRow: 64,
                                               space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))

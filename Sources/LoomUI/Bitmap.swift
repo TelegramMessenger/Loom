@@ -214,8 +214,82 @@ public func convertPixelsToDisplayColorSpace(source: [UInt8], destination: inout
 
 private let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
 
+#if (DEBUG || LOOM_BENCH) && os(macOS)
+final class GPUIDisplayImages {
+    private struct Key: Hashable {
+        let width, height: Int
+    }
+
+    private final class Candidate {
+        weak var image: CGImage?
+        var sample: Data?
+
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    static let shared = GPUIDisplayImages()
+    private let lock = NSLock()
+    private var images: [Key: [Candidate]] = [:]
+
+    func matching(_ image: CGImage) -> CGImage {
+        let width = image.width, height = image.height
+        let opaque = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard (4...1024).contains(width), (1...1024).contains(height), width * height >= 4096,
+              image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bytesPerRow <= 4096,
+              image.bitmapInfo.rawValue == opaque || image.bitmapInfo.rawValue == LoomBitmap.bgra,
+              image.decode == nil, image.utType == nil, !image.isMask, image.colorSpace == LoomRasterSpace.sRGB else { return image }
+        if #available(macOS 15, *), image.contentHeadroom > 1 { return image }
+        let key = Key(width: width, height: height)
+        lock.lock()
+        let candidates = (images[key] ?? []).filter { $0.image != nil }
+        if candidates.isEmpty {
+            images[key] = [Candidate(image)]
+            lock.unlock()
+            return image
+        }
+        lock.unlock()
+        guard let sample = Self.sample(image) else { return image }
+        for candidate in candidates {
+            guard let other = candidate.image, other !== image else { continue }
+            let known = candidate.sample ?? Self.sample(other)
+            lock.lock()
+            candidate.sample = known
+            lock.unlock()
+            guard known == sample, image.bitmapInfo == other.bitmapInfo, image.bytesPerRow == other.bytesPerRow,
+                  image.shouldInterpolate == other.shouldInterpolate, image.renderingIntent == other.renderingIntent,
+                  let pixels = image.dataProvider?.data, CFDataGetLength(pixels) == image.bytesPerRow * height,
+                  let previous = other.dataProvider?.data, CFEqual(pixels, previous) else { continue }
+            return other
+        }
+        lock.lock()
+        var kept = (images[key] ?? []).filter { $0.image != nil }
+        if kept.count < 64 {
+            let candidate = Candidate(image)
+            candidate.sample = sample
+            kept.append(candidate)
+        }
+        images[key] = kept
+        lock.unlock()
+        return image
+    }
+
+    private static func sample(_ image: CGImage) -> Data? {
+        var bytes = Data()
+        for point in [(image.width / 2, image.height / 2), (0, 0), (image.width - 1, 0), (0, image.height - 1), (image.width - 1, image.height - 1)] {
+            guard let piece = image.cropping(to: CGRect(x: point.0, y: point.1, width: 1, height: 1)),
+                  let data = piece.dataProvider?.data as Data?, data.count >= 4 else { return nil }
+            bytes.append(data.prefix(4))
+        }
+        return bytes
+    }
+}
+#endif
+
 public func makeDisplayImage(_ image: CGImage) -> CGImage {
     guard let space = currentDisplayColorSpace() else {
+        #if (DEBUG || LOOM_BENCH) && os(macOS)
+        if LoomGPUIOverlay.enabled, image.colorSpace == LoomRasterSpace.sRGB { return GPUIDisplayImages.shared.matching(image) }
+        #endif
         let defaults = UserDefaults.standard
         let usesSRGB = defaults.object(forKey: "TGWindowsUseSRGB") == nil ? true : defaults.bool(forKey: "TGWindowsUseSRGB")
         guard usesSRGB, let colorSpace = image.colorSpace, CFEqual(colorSpace, deviceRGBColorSpace) else { return image }
