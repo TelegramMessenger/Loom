@@ -154,6 +154,31 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["true", "false"])
     }
 
+    func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
+        let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
+        let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
+        var selected = 0
+        child.onFieldSync = { field, _ in selected = field?.edit.selection.count ?? 0 }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0)
+        let field = CGPoint(x: 100, y: 210)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
+        XCTAssertNil(window.openMenu)
+        let all = CGPoint(x: row.midX, y: row.midY + 20)
+        window.down(all, button: 0, clicks: 1, modifiers: 0)
+        window.up(all, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0.1)
+        XCTAssertEqual(selected, 4)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(child.openMenu)
+        window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
+    }
+
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {
         let screen = try open("""
         VStack { TextField("Password").secretField("password").frame(width: 200, height: 100).onChange { emit("changed", newValue.length) } }
@@ -167,5 +192,39 @@ final class HostTests: XCTestCase {
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(submitted, "password:secret")
         XCTAssertFalse(events.joined().contains("secret"))
+    }
+
+    func testRootFieldKeepsClickFocusAcrossFrames() throws {
+        let screen = try open("""
+        TextField("Name").id("name").frame(width: 200, height: 100)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        XCTAssertTrue(screen.editing)
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 2)
+        screen.type("b")
+        XCTAssertEqual(screen.text("name"), "ab")
+    }
+
+    func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
+        let screen = try open("""
+        state locked = false
+        TextField("Name").id("name").disabled(locked)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.holds("name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertTrue(screen.editing)
+        screen.key("escape", modifiers: 0)
+        XCTAssertFalse(screen.editing)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.show(["locked": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertFalse(screen.editing)
+        XCTAssertFalse(screen.focus(on: "name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertFalse(screen.editing)
     }
 }
