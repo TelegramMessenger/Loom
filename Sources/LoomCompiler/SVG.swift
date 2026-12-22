@@ -1039,6 +1039,9 @@ struct SVGBuilder {
         k.transform = addTransform(SVGBuilder.transform(target.attrs["transform"]))
         k.start = Int32(c.clipNodes.count)
         let base = inherit(SVGStyle(), props(target))
+        let outer = viewport
+        defer { viewport = outer }
+        if !userSpace { viewport = CGSize(width: 1, height: 1) }
         try clipShapes(target.children, style: base, pending: .identity, depth: 0)
         k.end = Int32(c.clipNodes.count)
         c.clips.append(k)

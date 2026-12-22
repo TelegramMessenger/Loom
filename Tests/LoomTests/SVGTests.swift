@@ -73,6 +73,19 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clips.count, 2)
     }
 
+    func testBoundingBoxClipPercentagesAreFractionsOfTheBox() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><clipPath id="half" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath></defs>
+          <rect width="48" height="48" clip-path="url(#half)"/>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        let start = Int(try XCTUnwrap(c.clipNodes.first).pointStart)
+        XCTAssertEqual(Array(c.points[start..<start + 8]), [0, 0, 0.5, 0, 0.5, 1, 0, 1])
+        XCTAssertEqual(c.points.last, 48)
+    }
+
     func testInlineSvgCompilesIntoTheDocument() throws {
         let doc = try LoomCompiler.compile(##"Svg("""<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="#f00"/></svg>""").id("icon")"##)
         XCTAssertEqual(doc.vectors.count, 1)
