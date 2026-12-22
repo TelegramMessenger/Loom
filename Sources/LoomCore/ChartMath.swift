@@ -456,34 +456,11 @@ public enum ChartMath {
     ) -> (xs: [Double], bands: [[Double]]) {
         let lo = Swift.max(0, window.lowerBound)
         let hi = Swift.min(x.count, window.upperBound)
-        let count = hi - lo
-        guard count > 0, !series.isEmpty else { return ([], []) }
+        guard lo < hi, !series.isEmpty else { return ([], []) }
         let buckets = Swift.max(16, maxBuckets)
         let sCount = series.count
-
-        let sampleCount = count <= buckets ? count : buckets
-        func sampleIndex(_ col: Int) -> Int {
-            if count <= buckets { return lo + col }
-            let fraction = Double(col) / Double(sampleCount - 1)
-            return lo + Int((fraction * Double(count - 1)).rounded())
-        }
-        if sCount == 1 {
-            let weight = weights.first ?? 1
-            let values = series[0].values
-            var xs = [Double]()
-            var band = [Double]()
-            xs.reserveCapacity(sampleCount)
-            band.reserveCapacity(sampleCount)
-            for col in 0..<sampleCount {
-                let i = sampleIndex(col)
-                let value = weight > 0.001 ? Swift.max(0, values[i]) * weight : 0
-                xs.append(x[i])
-                let scale = normalized ? (value > 0 ? 100 / value : 0) : 1
-                band.append(0.0 + value * scale)
-            }
-            return (xs, [band])
-        }
-        let indices = (0..<sampleCount).map(sampleIndex)
+        let indices = stackedSampleIndices(series: series, weights: weights, window: lo..<hi, budget: buckets, normalized: normalized)
+        let sampleCount = indices.count
         let xs = indices.map { x[$0] }
         var scale = [Double]()
         if normalized {
@@ -515,6 +492,79 @@ public enum ChartMath {
             bands.append(heights)
         }
         return (xs, bands)
+    }
+
+    private struct StackExtrema {
+        var low = Double.infinity
+        var high = -Double.infinity
+        var firstLow = 0
+        var firstHigh = 0
+
+        mutating func include(_ height: Double, at index: Int) {
+            if height < low {
+                low = height
+                firstLow = index
+            }
+            if height > high {
+                high = height
+                firstHigh = index
+            }
+        }
+    }
+
+    private static func stackedSampleIndices(
+        series: [ChartSeries], weights: [Double], window: Range<Int>, budget: Int, normalized: Bool
+    ) -> [Int] {
+        guard window.count > budget else { return Array(window) }
+        let active = series.indices.compactMap { index -> (values: [Double], weight: Double)? in
+            let weight = index < weights.count ? weights[index] : 1
+            return weight > 0.001 ? (series[index].values, weight) : nil
+        }
+        let pairs = (budget - 2) / 2
+        let interior = window.count - 2 - budget % 2
+        let width = interior / pairs
+        let remainder = interior % pairs
+        var indices = [window.lowerBound]
+        indices.reserveCapacity(budget)
+        var heights = [Double](repeating: 0, count: active.count)
+        var extrema = [StackExtrema](repeating: StackExtrema(), count: active.count)
+        var start = window.lowerBound + 1
+        for pair in 0..<pairs {
+            let end = start + width + (pair < remainder ? 1 : 0)
+            if end - start == 2 || active.isEmpty {
+                indices.append(start)
+                indices.append(end - 1)
+                start = end
+                continue
+            }
+            for s in active.indices { extrema[s] = StackExtrema() }
+            for i in start..<end {
+                var total = 0.0
+                for s in active.indices {
+                    total += Swift.max(0, active[s].values[i]) * active[s].weight
+                    heights[s] = total
+                }
+                for s in active.indices {
+                    let height = normalized ? (total > 0 ? heights[s] / total : 0) : heights[s]
+                    extrema[s].include(height, at: i)
+                }
+            }
+            var envelope = extrema[active.count - 1]
+            if normalized || envelope.high == envelope.low {
+                for boundary in extrema where boundary.high - boundary.low > envelope.high - envelope.low {
+                    envelope = boundary
+                }
+            }
+            if envelope.high > envelope.low {
+                appendExtrema(envelope.firstLow, envelope.firstHigh, into: &indices)
+            } else {
+                indices.append(start)
+                indices.append(end - 1)
+            }
+            start = end
+        }
+        indices.append(contentsOf: start..<window.upperBound)
+        return indices
     }
 
     public static func verticalScale(
