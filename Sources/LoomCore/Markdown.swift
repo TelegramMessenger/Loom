@@ -99,29 +99,40 @@ public struct LoomMarkdown {
         func piece(_ range: Range<Int>) -> String {
             String(decoding: bytes[range], as: UTF8.self)
         }
-        var start = 0
-        var square = Delimiter()
-        var round = Delimiter()
-        var targets = LinkTargets()
-        for i in bytes.indices where i >= start && bytes[i] == UInt8(ascii: "[") {
-            guard let close = square.find(UInt8(ascii: "]"), in: bytes, from: i + 1),
-                  close + 1 < bytes.count, bytes[close + 1] == UInt8(ascii: "("),
-                  let first = round.find(UInt8(ascii: ")"), in: bytes, from: close + 2) else {
-                if !keepUnmatchedBrackets {
-                    if i > start { append(piece(start..<i), nil) }
+        func isEscaped(_ i: Int) -> Bool {
+            i > 0 && bytes[i - 1] == UInt8(ascii: "\\")
+        }
+        func plain(_ range: Range<Int>) {
+            var start = range.lowerBound
+            if !keepUnmatchedBrackets {
+                for i in range where bytes[i] == UInt8(ascii: "[") {
+                    if start < i { append(piece(start..<i), nil) }
                     start = i + 1
                 }
+            }
+            if start < range.upperBound {
+                append(start == 0 && range.upperBound == bytes.count ? text : piece(start..<range.upperBound), nil)
+            }
+        }
+        var start = 0
+        var opens: [Int] = []
+        var targets = LinkTargets()
+        for i in bytes.indices where i >= start {
+            if bytes[i] == UInt8(ascii: "["), opens.isEmpty || !isEscaped(i) {
+                opens.append(i)
                 continue
             }
-            if i > start { append(piece(start..<i), nil) }
-            let end = targets.end(in: bytes, open: close + 1, firstClose: first)
-            let label = unescape(piece(i + 1 ..< close))
-            let target = unescape(piece(close + 2 ..< end))
-            append(label, target)
+            guard bytes[i] == UInt8(ascii: "]"), !isEscaped(i), let open = opens.popLast() else { continue }
+            guard i + 1 < bytes.count, bytes[i + 1] == UInt8(ascii: "(") else { continue }
+            let targetStart = i + 2
+            guard let first = (targetStart..<bytes.count).first(where: { bytes[$0] == UInt8(ascii: ")") && !isEscaped($0) }) else { break }
+            let end = targets.end(in: bytes, open: i + 1, firstClose: first)
+            plain(start..<open)
+            append(unescape(piece(open + 1 ..< i)), unescape(piece(targetStart..<end)))
+            opens.removeAll(keepingCapacity: true)
             start = end + 1
         }
-        if start == 0 { append(text, nil) }
-        else if start < bytes.count { append(piece(start..<bytes.count), nil) }
+        plain(start..<bytes.count)
     }
 
     private static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
@@ -130,19 +141,6 @@ public struct LoomMarkdown {
             links[links.count - 1].range.length += range.length
         } else {
             links.append((range, target))
-        }
-    }
-
-    private struct Delimiter {
-        var index = 0
-
-        mutating func find(_ byte: UInt8, in bytes: [UInt8], from start: Int) -> Int? {
-            index = max(index, start)
-            while index < bytes.count {
-                if bytes[index] == byte && bytes[index - 1] != UInt8(ascii: "\\") { return index }
-                index += 1
-            }
-            return nil
         }
     }
 

@@ -71,6 +71,8 @@ A `Text` box is `lines × (lineHeight + spacing)` tall, the interline spacing ad
 
     Text("Read the **terms** and [privacy policy](https://example.com/privacy)").markdown().onLink { emit("open", url) }
 
+A link label can contain balanced brackets: `[Read [part 2]](guide)` displays `Read [part 2]` as one link. Inside a label, `\[` and `\]` give literal brackets without changing the nesting depth. Links do not nest: in `[see [part 2](guide)]` only `part 2` is clickable.
+
 - `markdown("medium")` sets the weight of bold runs; `markdown(["weight": "medium", "color": "text"])` also their colour; `markdown("links")` reads only links.
 - `markdown(["links": true, "linkColor": .accent])` reads only links and draws them in another colour (a theme token or hex) instead of the `link` token, in every theme; `linkColor` also works with `weight` and on `Text(spans:)`.
 - `markdown(.rich)` adds `` `code` ``, `~~strike~~`, `*italic*` and `||spoiler||`; `\` escapes a marker.
