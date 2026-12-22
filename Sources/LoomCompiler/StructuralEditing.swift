@@ -198,7 +198,7 @@ extension LoomElementSource {
             if !token.interpolations.isEmpty && text(token.loc.offset..<token.end).contains(old) { throw problem("Rename would leave an interpolation unresolved") }
             guard token.kind == .ident(old), index > 0, index + 1 < tokens.count else { continue }
             if tokens[index - 1].kind == .symbol(".") { continue }
-            if tokens[index + 1].kind == .symbol(":") && tokens[index - 1].kind != .ident("state") { continue }
+            if tokens[index + 1].kind == .symbol(":"), case let .symbol(opening) = tokens[index - 1].kind, ["(", ",", "[", "{"].contains(opening) { continue }
             guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }

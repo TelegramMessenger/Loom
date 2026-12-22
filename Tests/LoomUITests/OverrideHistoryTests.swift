@@ -118,6 +118,7 @@ final class OverrideHistoryTests: XCTestCase {
         VStack(spacing: max(4, 8)) {
             Text(title).id("label").frame(width: 80).opacity(1)
             Text("title").id("other")
+            Text(title == "" ? title : "none")
         }.id("group")
         """
         func change(_ op: String, _ fields: [String: String], element: String = "label") throws -> String {
@@ -139,6 +140,7 @@ final class OverrideHistoryTests: XCTestCase {
         let renamed = try change("rename", ["from": "title", "toName": "caption"])
         XCTAssertTrue(renamed.contains("Text(caption)"))
         XCTAssertTrue(renamed.contains("Text(\"title\")"))
+        XCTAssertTrue(renamed.contains("Text(caption == \"\" ? caption : \"none\")"))
         XCTAssertTrue(try change("extract", ["component": "Heading"], element: "other").contains("component Heading()"))
         XCTAssertThrowsError(try change("set", ["parameter": "0", "value": "12) {"]))
         XCTAssertThrowsError(try change("move", ["destination": "label"], element: "group"))
