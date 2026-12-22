@@ -55,6 +55,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             LoomAccessibilityDisplay.adopt(newValue)
             tokensSlot = newValue.document.meta["tokensState"]?.asString
             renderer.pagers = runtime.hasPagers
+            layoutEngine.holdsHiddenPages = runtime.hasPagers && !runtime.hasGeometryBindings
             firstScrollGeneration = -1
             scrollsByIDGeneration = -1
             heldScrolls.removeAll()
@@ -399,6 +400,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var tooltipSyncDue: CFTimeInterval = 0
     var tooltipSyncScheduled = false
     weak var pagerTarget: Element?
+    var revealsHeldLayouts = false
     var paging = LoomPaging()
 
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
@@ -1443,6 +1445,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         self.startsWithColdTextCache = pipeline.textSystem.sharedBoxes?.count == 0
         pipeline.renderer.pagers = initialRuntime.hasPagers
+        pipeline.layoutEngine.holdsHiddenPages = initialRuntime.hasPagers && !initialRuntime.hasGeometryBindings
         super.init(frame: frame)
         LoomAccessibilityDisplay.adopt(initialRuntime)
         registerLayoutDirection()
@@ -1920,8 +1923,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                                                scale: spec.scale, inset: inset, align: e.style.textAlign, space: spec.space))
                 }
             }
-            e.children.forEach(collect)
+            (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
         }
+        layoutEngine.holdHiddenPages(runtime.root)
         collect(runtime.root)
         guard !jobs.isEmpty else { return false }
         heldUpdate = result
@@ -2076,6 +2080,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             result = merged
         }
         if runtime.mergeLazyRowRemovals(into: &result.removed) { result.needsLayout = true }
+        if revealsHeldLayouts {
+            revealsHeldLayouts = false
+            result.needsLayout = true
+        }
         let textsAlone = result.needsLayout && !force && !offMainShaping && pendingHostTextLayout.isEmpty && result.removed.isEmpty
             && result.changed.contains { $0.textPaint && $0.dirty.contains(.paint) }
         if !pendingHostTextLayout.isEmpty {
@@ -2297,8 +2305,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 jobs.append((k, textSystem.learnedWidths(e.node)))
                 owners.append(e)
             }
-            e.children.forEach(collect)
+            (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
         }
+        layoutEngine.holdHiddenPages(runtime.root)
         collect(runtime.root)
         guard jobs.count >= minimum else {
             layoutEngine.layout(runtime.root, in: size)
