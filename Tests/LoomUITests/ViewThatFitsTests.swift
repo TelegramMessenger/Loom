@@ -189,4 +189,15 @@ final class ViewThatFitsTests: XCTestCase {
         let column = try XCTUnwrap(view.element(id: "column"))
         XCTAssertEqual(column.frame.height, 72, accuracy: 0.5)
     }
+
+    func testFindTappableSkipsTransparentViews() throws {
+        let view = try make("""
+        VStack {
+            VStack { Button("Continue") { }.id("faded") }.opacity(0)
+            Button("Continue") { }.id("shown")
+        }
+        """, width: 300, height: 200)
+        XCTAssertEqual(view.findTappable("Continue")?.style.id, "shown")
+        XCTAssertNil(view.findTappable("faded"))
+    }
 }

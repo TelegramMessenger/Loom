@@ -9,7 +9,7 @@ extension LoomView {
     @_spi(LoomTools) public func findTappable(_ query: String) -> Element? {
         let q = query.lowercased()
         let matches = elements(where: { $0.style.id == query || (!$0.style.secure && $0.style.secretField.isEmpty && !$0.style.text.isEmpty && $0.style.text.lowercased().contains(q)) }, limit: 64)
-        for m in matches {
+        for m in matches where !isConcealed(m) {
             var e: Element? = m
             while let x = e {
                 if isInteractive(x) { return x }
@@ -18,6 +18,7 @@ extension LoomView {
             var found: Element?
             func visit(_ e: Element) {
                 guard found == nil else { return }
+                guard !e.style.hidden, e.style.opacity > 0 else { return }
                 if isInteractive(e) { found = e; return }
                 e.children.forEach(visit)
             }
@@ -25,6 +26,15 @@ extension LoomView {
             if let f = found { return f }
         }
         return nil
+    }
+
+    private func isConcealed(_ element: Element) -> Bool {
+        var current: Element? = element
+        while let x = current {
+            if x.style.hidden || x.style.opacity <= 0 { return true }
+            current = x.parent
+        }
+        return false
     }
 
     @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] {
