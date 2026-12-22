@@ -578,6 +578,20 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(styled.nodes.map(\.fill), [.color(0xff00_8080)])
     }
 
+    func testHSLWrapsLargeFiniteAnglesBeforeConverting() throws {
+        let (content, warnings) = try vector("""
+        <svg width="30" height="10">
+          <rect width="10" height="10" fill="hsl(1e308turn 100% 50%)"/>
+          <rect x="10" width="10" height="10" fill="hsl(1000000000000001turn 100% 50%)"/>
+          <rect x="20" width="10" height="10" fill="hsla(-1000000000000000.25turn 100% 50% / 50%)"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.map(\.fill), [
+            .color(0xff00_00ff), .color(0xff00_00ff), .color(0x8000_ff80)
+        ])
+    }
+
     func testColorLengthAspectTransformAndShapeEdgeCases() throws {
         XCTAssertEqual(SVGBuilder.color(" #f0a ", current: nil), 0xff00_aaff)
         XCTAssertEqual(SVGBuilder.color("#1234", current: nil), 0x1122_3344)
