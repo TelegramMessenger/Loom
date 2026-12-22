@@ -832,7 +832,6 @@ public final class Element {
         measureMemo = nil
         textMeasureWidth = .nan
         textLayout = nil
-        renderObject = nil
         rendered = false
         walkStatic = false
         mayPaint = false
@@ -1638,7 +1637,8 @@ public final class LoomRuntime {
     private var lazyRowResources: LazyRowResources?
     private var lazyLists: [Element] = []
     private var parkedLazyRows: [ObjectIdentifier: [Element]] = [:]
-    private let parkedLazyRowLimit = 192
+    private var parkedLazyRowWindows: [ObjectIdentifier: Int] = [:]
+    private let parkedLazyRowFloor = 16
     private var storedLazyListGeneration = 0
     public var lazyListGeneration: Int { storedLazyListGeneration }
 
@@ -1674,6 +1674,7 @@ public final class LoomRuntime {
             editLazyLists { $0 = kept }
             let live = Set(kept.map { ObjectIdentifier($0) })
             parkedLazyRows = parkedLazyRows.filter { live.contains($0.key) }
+            parkedLazyRowWindows = parkedLazyRowWindows.filter { live.contains($0.key) }
         }
     }
 
@@ -1785,6 +1786,7 @@ public final class LoomRuntime {
         swap(&children, &e.storedChildren)
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
+        noteLazyRowWindow(e)
         return row
     }
 
@@ -1892,8 +1894,9 @@ public final class LoomRuntime {
         let id = ObjectIdentifier(list)
         var pool = parkedLazyRows[id] ?? []
         pool.append(row)
-        if pool.count > parkedLazyRowLimit {
-            let extra = pool.count - parkedLazyRowLimit
+        let limit = parkedLazyRowLimit(for: list)
+        if pool.count > limit {
+            let extra = pool.count - limit
             for dropped in pool.prefix(extra) { discardNestedParkedLazyRows(dropped) }
             pool.removeFirst(extra)
         }
@@ -1901,8 +1904,20 @@ public final class LoomRuntime {
         if list.rowCount == 0 { discardParkedLazyRows(list) }
     }
 
+    private func noteLazyRowWindow(_ list: Element) {
+        let id = ObjectIdentifier(list)
+        parkedLazyRowWindows[id] = max(parkedLazyRowWindows[id] ?? 0, list.children.count)
+    }
+
+    private func parkedLazyRowLimit(for list: Element) -> Int {
+        let window = max(parkedLazyRowWindows[ObjectIdentifier(list)] ?? 0, list.children.count, list.renderedRange.count, list.createdRange.count)
+        return max(parkedLazyRowFloor, window)
+    }
+
     private func discardParkedLazyRows(_ list: Element) {
-        parkedLazyRows[ObjectIdentifier(list)] = nil
+        let id = ObjectIdentifier(list)
+        parkedLazyRows[id] = nil
+        parkedLazyRowWindows[id] = nil
     }
 
     private func discardNestedParkedLazyRows(_ row: Element) {

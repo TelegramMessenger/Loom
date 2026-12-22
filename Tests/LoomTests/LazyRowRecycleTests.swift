@@ -404,7 +404,6 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(recycledInner.scrollOffset, freshInner.scrollOffset)
         XCTAssertEqual(transient(recycled), transient(fresh))
         XCTAssertEqual(snapshot(recycled), snapshot(fresh))
-        XCTAssertNil(recycledInner.renderObject)
         XCTAssertNil(recycledInner.textLayout)
         XCTAssertFalse(recycledInner.rendered)
         XCTAssertEqual(recycledInner.fitsChoice, 0)
@@ -487,11 +486,63 @@ final class LazyRowRecycleTests: XCTestCase {
         for i in 0..<200 { rt.unrealize(rows, row: i) }
         realizeWindow(rt, rows, 200..<400)
         layout(rt)
-        XCTAssertEqual(rt.stats.elements - created, 8 * 2)
+        XCTAssertEqual(rt.stats.elements, created)
         XCTAssertEqual(rows.children.count, 200)
         let recycled = try XCTUnwrap(rows.lazyRows?[200] ?? nil)
         let (fresh, _) = try freshRow(source, state: ["items": .list(items)], row: 200)
         XCTAssertEqual(snapshot(recycled), snapshot(fresh))
         XCTAssertEqual(transient(recycled), transient(fresh))
+    }
+
+    func testParkedPoolFollowsTheRealizedWindow() throws {
+        let source = """
+        state items = []
+        ScrollView {
+            List {
+                for it in items key it.id { Text(it.name) }
+            }
+        }
+        """
+        let items = (0..<80).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        realizeWindow(rt, rows, 0..<20)
+        layout(rt)
+        let created = rt.stats.elements
+        for i in 0..<20 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 20..<40)
+        layout(rt)
+        XCTAssertEqual(rt.stats.elements, created)
+        for i in 20..<40 { rt.unrealize(rows, row: i) }
+        realizeWindow(rt, rows, 40..<80)
+        layout(rt)
+        XCTAssertEqual(rt.stats.elements - created, 20 * 2)
+    }
+
+    func testSameFrameRecycleKeepsRenderObjectUntilRendererDetaches() throws {
+        let source = """
+        state items = []
+        ScrollView { List { for it in items key it.id { Text(it.name) } } }
+        """
+        let items = (0..<8).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
+        let rt = try runtime(source, state: ["items": .list(items)])
+        let rows = try list(rt)
+        let first = try XCTUnwrap(rt.realize(rows, row: 0))
+        _ = rt.flush()
+        paint(first)
+        let held = first.renderObject
+        rt.unrealize(rows, row: 0)
+        let rebound = try XCTUnwrap(rt.realize(rows, row: 4))
+        _ = rt.flush()
+        XCTAssertTrue(rebound === first)
+        XCTAssertTrue(rebound.renderObject === held)
+        rt.unrealize(rows, row: 4)
+        _ = rt.flush()
+        rebound.renderObject = nil
+        rebound.rendered = false
+        let later = try XCTUnwrap(rt.realize(rows, row: 6))
+        _ = rt.flush()
+        XCTAssertTrue(later === first)
+        XCTAssertNil(later.renderObject)
     }
 }
