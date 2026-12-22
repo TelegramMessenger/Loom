@@ -185,8 +185,8 @@ The view keeps the function, so capture the host weakly. Scrolls inside the docu
 - `Image` from theme images or SF Symbols in every content mode but slicing, with `tint` and `cornerRadius`; a name only a `LoomImageSource` handles draws nothing.
 - `geometry(of:)` on prepared context ink returns a named element’s layout frame in document coordinates, before transforms, and its four corner radii. Use a named spacer for the stretch region of an image.
 - `rotation(degrees)` and `scale(x:y:)` transform an element about its `anchor` (the centre by default), as the layer renderer does. The document runs with the standard libraries, so `text.measure` and `text.size` work.
-- `shadow(radius)` and `shadow(color:radius:x:y:opacity:path:)` are drawn with the layer renderer's defaults; path data and `path: false` cast from the content's shape. A shadow on an element that also has `clip` or `mask`, has unequal or partial corners, or is a transparent container counts as anything else below.
-- `draw` returns false, and the host draws nothing for the document, when it holds anything else: opacity, 3D and matrix transforms, shaders, conic, shimmer, wallpaper or `space` gradients, shimmer and row masks, sliced images or checkmarks.
+- `shadow` draws as in layers, except with `clip`, `mask` or unequal corners, or on a transparent container.
+- `draw` returns false and draws nothing for anything else: other shadows, opacity, 3D and matrix transforms, shaders, conic, shimmer, wallpaper or `space` gradients, row masks, sliced images or checkmarks.
 - `draw(in:dirtyRect:)` draws only into the current `NSGraphicsContext`'s `CGContext` and returns false for any other context.
   For a bare context (a layer's `draw(in:)`, a bitmap context, a host text decoration) call `draw(in: context, dirtyRect: rect, flipped: isFlipped)` on `LoomContextInk` or `LoomContextPaint`: it installs an `NSGraphicsContext` for the duration of the draw, so AppKit fills and text land in that context.
   Pass `flipped: true` when the context's CTM already runs top-down (as in a flipped view or a layer with `isGeometryFlipped`); the CTM itself is left to the caller.
