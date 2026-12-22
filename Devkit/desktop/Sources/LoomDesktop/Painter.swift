@@ -26,6 +26,7 @@ final class Painter {
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
     private var hidesDividers = false
+    var timeEntry: TimeEntry?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -487,7 +488,8 @@ final class Painter {
         case .chartLegend: chartLegend(e, c, bounds)
         case .particles: particles(e, c, bounds)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
-        case .timePicker, .glassWave, .scene3D:
+        case .timePicker: timePicker(e, c)
+        case .glassWave, .scene3D:
             Log.note("no drawing for \(e.kind)")
         default: break
         }

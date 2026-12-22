@@ -85,7 +85,9 @@ struct Access {
     let screen: Screen
     let type: Typesetter
     let field: Field?
+    let timeEntry: TimeEntry?
     let texts: FieldTexts
+    let strings: [String: String]
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
 
@@ -107,6 +109,7 @@ struct Access {
         }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
+        if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
         let rich = rich(e)
         if let role = role(e, rich) {
             var node = describe(e, role, rich)
