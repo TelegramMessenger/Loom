@@ -1310,7 +1310,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         textMenu = context.textMenu
         copyText = context.copyText
         copyAttributedText = context.copyAttributedText
-        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+        installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         makeNative = context.makeNativeControl
@@ -1344,16 +1344,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         updateNow()
     }
 
-    private func recycleNatives() {
+    private func installNativeKinds(_ context: LoomUIContext) {
+        let hasMedia = media != nil || !childDocuments.isEmpty
+        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(hasMedia ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+    }
+
+    private func recycleNatives(keepingChildDocuments: Bool = false) {
+        var kept: [ObjectIdentifier: LoomNativeControl] = [:]
         for (id, n) in natives {
-            if n.view.superview === self, let e = renderer.controls[id], e.kind == .media {
+            if keepingChildDocuments, n is LoomChildDocumentControl {
+                kept[id] = n
+            } else if n.view.superview === self, let e = renderer.controls[id], e.kind == .media {
                 reusableMedia[e.style.image, default: []].append(n)
             } else {
                 n.view.removeFromSuperview()
                 retire(n)
             }
         }
-        natives = [:]
+        natives = kept
         clipOwners = [:]
         nativeStamps = [:]
         mediaRects = [:]
@@ -1364,8 +1372,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func refresh(context: LoomUIContext) {
         let restored = focused.flatMap { holdsFirstResponder(for: $0) ? $0 : nil }
         if let r = reorder, r.landing { landReorder(r, emit: true) } else { cancelReorder(revert: true) }
-        recycleNatives()
-        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+        recycleNatives(keepingChildDocuments: true)
+        installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         makeNative = context.makeNativeControl
