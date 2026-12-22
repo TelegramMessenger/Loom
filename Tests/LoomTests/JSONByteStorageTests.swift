@@ -23,6 +23,17 @@ final class JSONByteStorageTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "output"), .null)
     }
 
+    func testLeadingZeroesAreRejectedWithoutRejectingZeroForms() {
+        for text in ["01", "-01", "[00]", #"{"id":001}"#, "[01.2]", "[00e2]"] {
+            XCTAssertNil(LoomJSON.parse(text), text)
+            XCTAssertNil(LoomJSON.decodeUTF8(Data(text.utf8), maxBytes: 128, maxNodes: 16), text)
+        }
+        for (text, expected) in [("0", Value.int(0)), ("-0", .int(0)), ("[0.1]", .list([.double(0.1)])), ("[0e2]", .list([.int(0)]))] {
+            XCTAssertEqual(LoomJSON.parse(text), expected, text)
+            XCTAssertEqual(LoomJSON.decodeUTF8(Data(text.utf8), maxBytes: 128, maxNodes: 16), expected, text)
+        }
+    }
+
     func testRepeatedRecordLayoutsFollowTheKeysOfEachRow() {
         let start = #"[{"id":1,"tag":"a"},{"tag":"b","id":2},"#
         let first = Value.record(["id": .int(1), "tag": .string("a")])

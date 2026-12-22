@@ -223,6 +223,7 @@ struct LoomJSONReader<Bytes: Collection> where Bytes.Element == UInt8 {
         var whole = 0
         var magnitude: UInt64 = 0
         if take(48) {
+            if let byte, (48...57).contains(byte) { throw Failure.invalid }
             whole = 1
         } else {
             while let byte, (48...57).contains(byte) {
