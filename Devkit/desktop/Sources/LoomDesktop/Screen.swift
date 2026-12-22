@@ -27,6 +27,7 @@ final class Screen: LoomRuntimeDelegate {
     private weak var pinched: Element?
     private weak var pinchedChild: Screen?
     private(set) var pressedAt = CGPoint.zero
+    private var pressedPoint = CGPoint.zero
     private var drag: Element?
     private var pressing: Element?
     private var selecting = false
@@ -387,6 +388,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         hoveredChild?.exit()
         hoveredChild = nil
+        if held { pressedPoint = p }
         if held, let e = drag { slide(e, p) }
         if held, selecting, let field = painter.field, let e = field.element {
             field.place(spot(e, field, p), extending: true)
@@ -442,14 +444,14 @@ final class Screen: LoomRuntimeDelegate {
             painter.selection = nil
             return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
-        let last = pointer ?? p
         hover(p)
         if button == 1 { return menu(p) }
         guard button == 0 else { return }
         #if os(macOS)
         if modifiers & 2 != 0 { return menu(p) }
         #endif
-        release(at: last)
+        release(at: pressedPoint)
+        pressedPoint = p
         pressStart = p
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
         guard let (e, local) = hit(p, Self.interactive) else {
