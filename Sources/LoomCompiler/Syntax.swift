@@ -643,12 +643,12 @@ extension CompileError {
         var current = 1
         var text: [Character] = []
         for character in source {
-            if character == "\n" || character == "\r\n" || character == "\r" {
+            if character == "\n" || character == "\r\n" {
                 if current == line { break }
                 current += 1
                 continue
             }
-            if current == line { text.append(character == "\t" ? " " : character) }
+            if current == line { text.append(character == "\t" || character == "\r" ? " " : character) }
             if current > line { break }
         }
         guard current == line else { return nil }

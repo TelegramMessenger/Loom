@@ -145,6 +145,13 @@ final class ProfilerTests: XCTestCase {
         XCTAssertEqual(decoded, doc)
     }
 
+    func testCompileErrorExcerptCountsLoneCarriageReturnAsOneColumn() {
+        let source = "a\rb\r\nx\r¿"
+        XCTAssertThrowsError(try LoomCompiler.compile(source)) { error in
+            XCTAssertEqual((error as? CompileError)?.excerpt(in: source), "2 | x ¿\n  |   ^")
+        }
+    }
+
     func testCompileErrorExcerptPointsAtTheColumnOfALongLine() throws {
         let terms = (0..<60).map { "(x * \($0) + y) % 7" }.joined(separator: " + ")
         let source = "state t = 0\nfunc cell(x, y) = \(terms) + bogus(x) + \(terms)\nText(\"\\(cell(t, 2))\")\n"
