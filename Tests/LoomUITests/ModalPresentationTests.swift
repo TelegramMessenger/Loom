@@ -328,6 +328,39 @@ final class ModalPresentationTests: XCTestCase {
         XCTAssertFalse(LoomModalView.hasModals(in: w))
     }
 
+    func testAdoptingTheSameWindowAndHostInstallsOnlyOneCloseObserver() {
+        let w = window(), main = window(), source = window()
+        defer {
+            w.close()
+            source.close()
+            main.close()
+        }
+        let host = NSObject()
+        var installed = 0, removed = 0
+        var close: (() -> Void)?
+        func adopt() -> LoomModalOverlayPresentation {
+            LoomModalOverlayPresentation.adopt(window: w, main: main, source: source, retaining: host) { handler in
+                installed += 1
+                close = handler
+                return { removed += 1 }
+            }
+        }
+        weak var released: LoomModalOverlayPresentation?
+        autoreleasepool {
+            let item = adopt()
+            released = item
+            XCTAssertTrue(adopt() === item)
+            XCTAssertTrue(LoomModalOverlayPresentation.resolve(for: w) === item)
+            XCTAssertTrue(item.contains(main) && item.contains(source))
+            XCTAssertEqual(installed, 1)
+            XCTAssertEqual(removed, 0)
+        }
+        XCTAssertNil(released)
+        XCTAssertEqual(removed, 1)
+        close?()
+        XCTAssertEqual(removed, 1)
+    }
+
     func testChildWindowPresentsInAnOverlayAboveTheMainWindow() {
         let main = window(NSRect(x: 100, y: 100, width: 600, height: 450))
         let child = window(NSRect(x: 200, y: 150, width: 300, height: 250))

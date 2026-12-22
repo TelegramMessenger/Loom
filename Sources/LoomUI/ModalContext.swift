@@ -88,17 +88,13 @@ public enum LoomModalMorphContext {
     }
 }
 
-public final class LoomModalOverlayPresentation {
+public final class LoomModalOverlayPresentation: ModalOverlayHost {
     final class OverlayWindow: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { false }
     }
 
-    private struct Weak {
-        weak var presentation: LoomModalOverlayPresentation?
-    }
-
-    private static var active: [Weak] = []
+    private static let overlays = ModalOverlayRegistry<LoomModalOverlayPresentation>()
 
     public static var presentationParent: (NSWindow) -> NSWindow? = { _ in nil }
 
@@ -106,28 +102,17 @@ public final class LoomModalOverlayPresentation {
     public private(set) weak var sourceWindow: NSWindow?
     public private(set) weak var mainWindow: NSWindow?
     private var observers: [NSObjectProtocol] = []
-    private let hostedPresentation: AnyObject?
+    let hostedPresentation: AnyObject?
     private var removeHostedCloseObserver: (() -> Void)?
 
     public static func resolve(for requested: NSWindow) -> LoomModalOverlayPresentation? {
-        active.removeAll { $0.presentation == nil }
-        let live = active.compactMap(\.presentation)
-        if let existing = live.first(where: { $0.window === requested }) { return existing }
-        let source: NSWindow?
-        let main: NSWindow
-        if let parent = presentationParent(requested) {
-            source = requested
-            main = parent
-        } else {
-            main = requested
-            let key = NSApp.keyWindow
-            source = key.flatMap { presentationParent($0) === requested ? $0 : nil }
-        }
-        if let existing = live.first(where: { $0.mainWindow === main }), source == nil || existing.sourceWindow === source {
-            return existing
-        }
-        guard let source, source.isVisible else { return nil }
-        return LoomModalOverlayPresentation(main: main, source: source)
+        overlays.resolve(
+            for: requested,
+            keyWindow: { NSApp.keyWindow },
+            parent: { presentationParent($0) },
+            isVisible: { $0.isVisible },
+            create: LoomModalOverlayPresentation.init(main:source:)
+        )
     }
 
     public static func adopt(
@@ -137,17 +122,14 @@ public final class LoomModalOverlayPresentation {
         retaining host: AnyObject,
         observeClosing: (@escaping () -> Void) -> (() -> Void)
     ) -> LoomModalOverlayPresentation {
-        active.removeAll { $0.presentation == nil }
-        if let existing = active.compactMap(\.presentation).first(where: { $0.hostedPresentation === host && $0.window === window }) {
-            return existing
+        overlays.adopt(window: window, host: host) {
+            let presentation = LoomModalOverlayPresentation(window: window, main: main, source: source, host: host)
+            presentation.removeHostedCloseObserver = observeClosing { [weak presentation] in
+                guard let presentation else { return }
+                LoomModalView.dismissAll(in: presentation)
+            }
+            return presentation
         }
-        let presentation = LoomModalOverlayPresentation(window: window, main: main, source: source, host: host)
-        presentation.removeHostedCloseObserver = observeClosing { [weak presentation] in
-            guard let presentation else { return }
-            LoomModalView.dismissAll(in: presentation)
-        }
-        active.append(Weak(presentation: presentation))
-        return presentation
     }
 
     private init(window: NSWindow, main: NSWindow?, source: NSWindow?, host: AnyObject) {
@@ -157,7 +139,7 @@ public final class LoomModalOverlayPresentation {
         hostedPresentation = host
     }
 
-    init(main: NSWindow, source: NSWindow) {
+    private init(main: NSWindow, source: NSWindow) {
         mainWindow = main
         sourceWindow = source
         hostedPresentation = nil
@@ -175,7 +157,6 @@ public final class LoomModalOverlayPresentation {
         self.window = window
         updateFrame()
         source.addChildWindow(window, ordered: .above)
-        LoomModalOverlayPresentation.active.append(Weak(presentation: self))
         for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: main, queue: .main) { [weak self] _ in
                 self?.updateFrame()
