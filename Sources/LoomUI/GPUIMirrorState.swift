@@ -166,6 +166,7 @@ final class GPUILayerState {
         var unsupported: Int
         var drawn: Int
         var shift = CGPoint.zero
+        var wrappedByParent = false
         var isEmpty: Bool { items.isEmpty && natives.isEmpty }
         private var itemShift = 0
         private var nativeShift = 0
@@ -216,9 +217,10 @@ final class GPUILayerState {
             let moves = depth == parent.openedDepth
             depth += parent.depth - parent.openedDepth
             guard moves else { return }
-            if parent.shift.x != 0 || parent.shift.y != 0 {
-                shift(items: 1, natives: 0)
-                return
+            let parentWrapped = parent.shift.x != 0 || parent.shift.y != 0
+            if parentWrapped != wrappedByParent {
+                shift(items: parentWrapped ? 1 : -1, natives: 0)
+                wrappedByParent = parentWrapped
             }
             local.tx += parent.move.x
             local.ty += parent.move.y
@@ -226,6 +228,7 @@ final class GPUILayerState {
             extent = extent.offsetBy(dx: parent.move.x, dy: parent.move.y)
             move.x += parent.move.x
             move.y += parent.move.y
+            if parentWrapped { frame = 0 }
         }
     }
 

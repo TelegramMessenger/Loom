@@ -659,6 +659,14 @@ final class GPUIMirror {
                   case .popTransform = lastItems[known.items.upperBound - 1] else { return false }
         }
         let total = LoomMirrorReplay.accumulated(known.shift, shift)
+        if total.x == 0 && total.y == 0 {
+            if !inner.isEmpty {
+                reuses.append((items.count, inner))
+                for item in lastItems[inner] { resources.keep(item) }
+                items.append(contentsOf: lastItems[inner])
+            }
+            return true
+        }
         items.append(.pushTransform(CGAffineTransform(translationX: total.x, y: total.y)))
         if !inner.isEmpty {
             reuses.append((items.count, inner))

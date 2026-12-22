@@ -114,6 +114,40 @@ final class GPUIMirrorScrollReplayTests: XCTestCase {
         check("row move")
     }
 
+    func testScrollingBackAndMutatingASiblingKeepsTheOtherRowsInPlace() {
+        let root = makeRoot()
+        let viewport = box(CGRect(x: 0, y: 0, width: 200, height: 160), nil, in: root)
+        viewport.masksToBounds = true
+        let content = box(CGRect(x: 0, y: 0, width: 200, height: 480), nil, in: viewport)
+        var rows: [CALayer] = []
+        for index in 0 ..< 16 {
+            rows.append(box(CGRect(x: 8, y: CGFloat(index) * 30, width: 184, height: 28), color(0, CGFloat(index) / 16, 1), in: content))
+        }
+        let mirror = GPUIMirror()
+        func check(_ step: String) {
+            CATransaction.flush()
+            let sink = GPUIRecordingSink()
+            mirror.frame(root: root, size: size, scale: 2, time: 1, sink: sink)
+            let fresh = GPUIMirror()
+            let expected = GPUIRecordingSink()
+            fresh.frame(root: root, size: size, scale: 2, time: 1, sink: expected)
+            XCTAssertEqual(onScreen(sink.items), onScreen(expected.items), step)
+            XCTAssertFalse(sink.items.contains { item in
+                if case let .pushTransform(transform) = item { return transform.isIdentity }
+                return false
+            }, step)
+        }
+        check("start")
+        for step in 0 ..< 3 {
+            content.position.y -= 10
+            check("scroll \(step)")
+        }
+        content.position.y += 30
+        check("back")
+        rows[2].backgroundColor = color(1, 0, 0)
+        check("sibling")
+    }
+
     private struct Mark: Equatable {
         var area: CGRect
         var tint: UInt32
