@@ -50,15 +50,20 @@ private struct Track {
 
     private func interpolate(_ fraction: Double) -> Double {
         if change.keyframes.isEmpty { return from * (1 - fraction) + to * fraction }
-        var a = LoomAnimationKeyframe(time: 0, value: from)
-        var b = LoomAnimationKeyframe(time: 1, value: to)
-        for frame in change.keyframes {
-            if fraction <= frame.time {
-                b = frame
-                break
+        let frames = change.keyframes
+        var low = 0
+        var high = frames.count
+        while high - low > 8 {
+            let mid = low + (high - low) / 2
+            if fraction <= frames[mid].time {
+                high = mid
+            } else {
+                low = mid + 1
             }
-            a = frame
         }
+        while low < high, frames[low].time < fraction { low += 1 }
+        let a = low == 0 ? LoomAnimationKeyframe(time: 0, value: from) : frames[low - 1]
+        let b = low == frames.count ? LoomAnimationKeyframe(time: 1, value: to) : frames[low]
         let t = (fraction - a.time) / (b.time - a.time)
         return a.value * (1 - t) + b.value * t
     }
