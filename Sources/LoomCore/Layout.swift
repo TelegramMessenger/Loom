@@ -23,6 +23,7 @@ enum MeasureWidthRange: UInt8 {
 public final class LayoutEngine {
     public let measurer: TextMeasurer
     private var storedMeasureCount = 0
+    package private(set) var alternativeSwitchCount = 0
     public private(set) var measureCount: Int {
         get { storedMeasureCount }
         set { storedMeasureCount = newValue }
@@ -48,6 +49,8 @@ public final class LayoutEngine {
     private var activeScrollV: (scroll: Element, viewport: CGFloat)? = nil
     private var activeScrollH: (scroll: Element, viewport: CGFloat)? = nil
     private var deferredResize: [Element] = []
+    public var holdsHiddenPages = false
+    var hiddenPagesWithScrollWork: [Element] = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
@@ -208,6 +211,7 @@ public final class LayoutEngine {
 
     public func layout(_ root: Element, in size: CGSize) {
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
+        holdHiddenPages(root)
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
@@ -725,7 +729,10 @@ public final class LayoutEngine {
             guard !children.isEmpty else { return .zero }
             let (choice, chosen) = measureFit(e, children, inner)
             if place {
-                if e.fitsChoice != choice { e.fitsChoice = choice }
+                if e.fitsChoice != choice {
+                    e.fitsChoice = choice
+                    alternativeSwitchCount &+= 1
+                }
                 for (i, c) in children.enumerated() {
                     if i == choice {
                         let w = c.storedStyle.maxWidth == .infinity && inner.width.isFinite ? inner.width : min(chosen.width, inner.width.isFinite ? inner.width : chosen.width)
@@ -771,10 +778,11 @@ public final class LayoutEngine {
                 y += h
                 w = max(w, cs.width)
             }
+            let contentHeight = y + e.contentInsetBottom
             if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
                 let over = e.elasticOffsets ? (priorOffset < 0 ? priorOffset : max(0, priorOffset - oldMax)) : 0
-                e.contentSize = CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical)
+                e.contentSize = CGSize(width: w, height: contentHeight + padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
                 if over < 0 {
                     e.scrollOffset.y = over
@@ -787,7 +795,7 @@ public final class LayoutEngine {
                     if bottom && e.scrollOffset.y >= maxY - 0.5 { e.sticksToBottom = true }
                 }
             }
-            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : y)
+            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : contentHeight)
         case .hscroll where e.storedStyle.pager:
             return pager(e, inner, place: place, origin: origin)
         case .hscroll:
@@ -974,6 +982,10 @@ public final class LayoutEngine {
         let pages = e.layoutChildren
         var natural = CGSize.zero
         if !inner.width.isFinite || !inner.height.isFinite {
+            if !e.measuresPages {
+                e.measuresPages = true
+                releaseHeldLayouts(in: e)
+            }
             for c in pages {
                 let cs = size(c, inner)
                 natural = CGSize(width: max(natural.width, cs.width), height: max(natural.height, cs.height))
@@ -1386,9 +1398,35 @@ public final class LayoutEngine {
 
         if mainAvail.isFinite && flexCount > 0 {
             func weight(_ c: Element) -> CGFloat { max(c.storedStyle.grow, c.kind == .spacer || c.storedStyle.grow == 0 ? 1 : 0) }
+            func limit(_ c: Element) -> CGFloat {
+                guard let cap = vertical ? c.storedStyle.maxHeight : c.storedStyle.maxWidth else { return .infinity }
+                let margin = c.storedStyle.margin
+                return cap + ((vertical ? margin?.vertical : margin?.horizontal) ?? 0)
+            }
             var total: CGFloat = 0
             for k in 0..<flexCount { total += weight(children[indices[k]]) }
             var free = max(0, mainAvail - used)
+            var checked = 0
+            while checked != flexCount {
+                checked = flexCount
+                var open = 0
+                for k in 0..<checked {
+                    let i = indices[k]
+                    let c = children[i]
+                    let w = weight(c)
+                    let length = limit(c)
+                    if length <= free * w / total {
+                        let s = size(c, proposal(main: length))
+                        sizes[i] = vertical ? CGSize(width: s.width, height: length) : CGSize(width: length, height: s.height)
+                        free -= length
+                        total -= w
+                        continue
+                    }
+                    indices[open] = i
+                    open += 1
+                }
+                flexCount = open
+            }
             let ceilShares = e.storedStyle.ceilShares
             let unit: CGFloat = e.storedStyle.pixelShares || interfaceScale != 1 ? max(1, scale) : 1
             let free0 = free, total0 = total
@@ -1397,7 +1435,7 @@ public final class LayoutEngine {
                 let w = weight(children[i])
                 let share = ceilShares ? (free0 * w / total0).rounded(.up) : (free * w / total * unit).rounded(.down) / unit
                 let s = size(children[i], proposal(main: share))
-                let m = children[i].kind == .spacer ? share : max(main(s), share)
+                let m = min(limit(children[i]), children[i].kind == .spacer ? share : max(main(s), share))
                 sizes[i] = vertical ? CGSize(width: s.width, height: m) : CGSize(width: m, height: s.height)
                 free = max(0, free - m)
                 total -= w

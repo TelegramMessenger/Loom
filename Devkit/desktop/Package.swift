@@ -18,7 +18,11 @@ let rpaths: [LinkerSetting] = [
 ]
 #endif
 
+#if os(Linux)
+let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui"), .linkedLibrary("xcb"), .linkedLibrary("xkbcommon"), .linkedLibrary("xkbcommon-x11")]
+#else
 let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui")]
+#endif
 let hostLink = hostLibrary + rpaths
 #if os(Windows)
 let secondTestLink = hostLibrary
@@ -34,7 +38,7 @@ let package = Package(
     targets: [
         .target(name: "CLoomHost"),
         .target(name: "WindowsClipboard", dependencies: ["CLoomHost"]),
-        .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: hostLink),
+        .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: secondTestLink),
         .testTarget(name: "SurfaceLifecycleTests", dependencies: ["CLoomHost"], linkerSettings: secondTestLink),
         .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop"], linkerSettings: secondTestLink),
         .executableTarget(
@@ -55,7 +59,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
             name: "LoomAndroid",
             dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom")],
             path: "Sources/LoomDesktop",
-            exclude: ["main.swift"],
+            exclude: ["Window.swift", "main.swift"],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "ANativeActivity_onCreate", rust]),
                 .linkedLibrary("android"), .linkedLibrary("log"), .linkedLibrary("dl"), .linkedLibrary("m")

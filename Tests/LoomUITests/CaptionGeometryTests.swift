@@ -101,6 +101,28 @@ final class CaptionGeometryTests: XCTestCase {
         return box
     }
 
+    func testMixedDirectionSelectionLeavesUnselectedLettersBetweenTheHighlights() {
+        let key = TextKey(text: "abc אבג def", font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+        let selection = NSRange(location: 3, length: 2)
+        for box in [TextSystem(theme: .light).box(for: key), rightToLeftBox("אבג abc דהו")] {
+            var glyphs: [LoomFindGlyph] = []
+            var budget = 100
+            box.forEachFindGlyph(revealed: true, color: CGColor(gray: 0, alpha: 1), budget: &budget) { glyph in
+                if glyph.rect.width > 0 { glyphs.append(glyph) }
+            }
+            XCTAssertEqual(glyphs.filter { NSIntersectionRange($0.range, selection).length > 0 }.count, 2)
+            for tiles in [false, true] {
+                let rects = box.selectionRects(selection, overTiles: tiles)
+                XCTAssertEqual(rects.count, 2)
+                for glyph in glyphs {
+                    let covered = rects.contains { $0.minX <= glyph.rect.midX && glyph.rect.midX < $0.maxX }
+                    XCTAssertEqual(covered, NSIntersectionRange(glyph.range, selection).length > 0)
+                }
+                XCTAssertEqual(box.selectionRects(NSRange(location: 0, length: box.string.length), overTiles: tiles).count, 1)
+            }
+        }
+    }
+
     func testSelectionCoversTheLastLetterOfARightToLeftLine() throws {
         for value in ["שלום", "שלום\n", "سلام\n"] {
             let box = rightToLeftBox(value)
@@ -129,6 +151,20 @@ final class CaptionGeometryTests: XCTestCase {
         let left = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(mirrored.lines[0], 4, nil) + 1, y: 7)
         XCTAssertEqual(mirrored.findCharacterIndex(left), 4)
         XCTAssertEqual(mirrored.wordRange(at: left), NSRange(location: 0, length: 4))
+    }
+
+    func testDoubleClickedWordAtTextStartLeavesTheOpeningMarkOut() throws {
+        for (value, expected) in [("(hello", NSRange(location: 1, length: 5)), ("\"hello world", NSRange(location: 1, length: 5)),
+                                  ("(hello.", NSRange(location: 1, length: 5)), ("(a", NSRange(location: 1, length: 1)),
+                                  ("(a)", NSRange(location: 1, length: 1)), ("hello)", NSRange(location: 0, length: 5))] {
+            let text = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: 14)])
+            let key = TextKey(text: value, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+            let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
+            box.string = value as NSString
+            box.lineHeight = 17
+            let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], expected.location, nil) + 1, y: 7)
+            XCTAssertEqual(box.wordRange(at: point), expected, value)
+        }
     }
 
     func testRightToLeftSelectionEndKeepsLeftToRightText() throws {

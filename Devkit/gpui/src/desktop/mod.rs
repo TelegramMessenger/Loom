@@ -1,11 +1,14 @@
+mod access;
 #[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod displays;
+mod drops;
 mod field;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;
+mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]

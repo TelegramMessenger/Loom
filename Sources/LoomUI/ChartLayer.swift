@@ -115,6 +115,7 @@ final class ChartLayer: LoomLayer {
     private var viewport: PlotViewport {
         PlotViewport(range: effectiveRange, left: currentLeftRange, right: currentRightRange, leftTicks: leftTicks, rightTicks: rightTicks)
     }
+    private var presentedViewport: PlotViewport?
     private var lastPlotKey: PlotKey?
     private var lastAxesKey: AxesKey?
     private var lastTooltipKey: TooltipKey?
@@ -412,9 +413,11 @@ final class ChartLayer: LoomLayer {
         }
         let normX = pr.width > 0 ? Double((point.x - pr.minX) / pr.width) : 0
         let stepOffset = effectiveType == .step && options.dualAxis
+        let redrawsBars = effectiveType == .bars || effectiveType == .stackedBars
+        let displayed = redrawsBars ? nil : presentedViewport
         let hit = ChartMath.hitTestCartesian(
             x: data.x,
-            range: effectiveRange,
+            range: displayed?.range ?? effectiveRange,
             normalizedX: normX,
             stepInterval: data.stepInterval,
             stepMidpointOffset: stepOffset,
@@ -424,8 +427,8 @@ final class ChartLayer: LoomLayer {
         if newIndex != hoveredIndex {
             hoveredIndex = newIndex
             hoveredPieSlice = nil
-            renderOverlayAndTooltip(plotRect: pr)
-            if effectiveType == .bars || effectiveType == .stackedBars {
+            renderOverlayAndTooltip(plotRect: pr, viewport: displayed)
+            if redrawsBars {
                 renderPlot(plotRect: pr)
             }
         }
@@ -1007,9 +1010,11 @@ final class ChartLayer: LoomLayer {
     private func invalidatePlot() {
         plotEpoch &+= 1
         pendingPlot = nil
+        presentedViewport = nil
     }
 
     private func presentPlot(_ paths: [ChartPlotPath], request: PlotRequest) {
+        presentedViewport = request.viewport
         let drawing = request.drawing
         let size = drawing.size
         let frame = CGRect(origin: .zero, size: size)
@@ -1588,9 +1593,11 @@ final class ChartSkeletonLayer: CALayer {
 
         if seriesCount > 1 {
             let titles = [String](repeating: "Series", count: seriesCount)
-            let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles)
+            let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles) { title in
+                ChartTextCache.measureWidth(title, size: 14, weight: .medium)
+            }
             for f in layout.frames {
-                let shifted = f.offsetBy(dx: 0, dy: 308)
+                let shifted = f.offsetBy(dx: 0, dy: ChartLegendLayout.baseCardContentHeight)
                 path.addRoundedRect(in: shifted, cornerWidth: 15, cornerHeight: 15)
             }
         }

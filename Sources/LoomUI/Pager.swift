@@ -77,7 +77,7 @@ extension LoomView {
         if let row = revealSession?.element, case let .record(options) = row.style.reveal, options["edge"] != nil { return false }
         guard !runtime.hasBlocksPaging || !topmostHit(at: p, hasGuard: { $0.style.blocksPaging }) else { return false }
         let blocker = hit(runtime.root, p) { x in
-            (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (x.style.reveal != .null && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
+            (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (x.style.reveal != .null && !x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
         }?.0
         var x = blocker
         while let y = x {
@@ -111,24 +111,40 @@ extension LoomView {
         guard width > 0 else { return }
         let selected = e.selectedPage
         let pages = e.layoutChildren
-        e.pagerOffset = LoomPaging.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width)
-        if let neighbor = LoomPaging.neighbor(of: selected, offset: e.pagerOffset) {
+        let offset = LoomPaging.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width)
+        if let neighbor = LoomPaging.neighbor(of: selected, offset: offset) {
             if e.pagerKeep != neighbor {
                 e.pagerKeep = neighbor
                 touchPages(e)
-                if pages[neighbor].resizeDeferred {
-                    pages[neighbor].invalidateLayout()
-                    layoutEngine.layout(runtime.root, in: bounds.size)
+                let resized = pages[neighbor].resizeDeferred
+                if resized { pages[neighbor].invalidateLayout() }
+                if layoutEngine.holdsLayout(in: pages[neighbor]) {
+                    layOutHeldChanges()
+                    if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
+                    if !pages[neighbor].rendered { applyScroll(e) }
+                    return
                 }
+                e.pagerOffset = offset
+                if resized { layoutEngine.layout(runtime.root, in: bounds.size) }
             }
+            e.pagerOffset = offset
             if !pages[neighbor].rendered {
                 applyScroll(e)
                 return
             }
         }
+        e.pagerOffset = offset
         e.scrollOffset.x = LayoutEngine.pagerScroll(e, page: selected, offset: e.pagerOffset, width: width)
         applyScroll(e)
         firePage(e, position: CGFloat(selected) - e.pagerOffset / width, animated: false)
+    }
+
+    func layOutHeldChanges() {
+        revealsHeldLayouts = true
+        updateNow()
+        guard revealsHeldLayouts else { return }
+        revealsHeldLayouts = false
+        layoutEngine.layout(runtime.root, in: bounds.size)
     }
 
     private func settlePager(_ e: Element, to target: Int) {

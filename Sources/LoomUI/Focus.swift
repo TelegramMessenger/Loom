@@ -198,17 +198,23 @@ extension LoomView {
         case 48:
             moveFocus(forward: !event.modifierFlags.contains(.shift))
         case 49, 36, 76:
-            if let e = focused, e.kind == .button, e.style.disabled { return }
             if let e = focused, e.kind == .toggle {
                 activate(e, flipping: e, directInput: !event.isARepeat)
             } else if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
         case 123, 124:
+            if let e = focused, isBusy(e) { return }
             let towardsMaximum = (event.keyCode == 124) != (focused?.style.flipsForRightToLeft == true)
             if let e = focused, e.kind == .slider {
                 let step = sliderStep(e)
                 setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (towardsMaximum ? step : -step))))
             } else if let e = focused, e.kind == .stepSlider {
                 stepSlider(e, by: towardsMaximum ? 1 : -1)
+            } else { super.keyDown(with: event) }
+        case 125, 126:
+            if let e = focused, e.kind == .slider, e.style.vertical {
+                if isBusy(e) { return }
+                let step = event.keyCode == 126 ? sliderStep(e) : -sliderStep(e)
+                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + step)))
             } else { super.keyDown(with: event) }
         case 53:
             focus(nil)

@@ -40,7 +40,19 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 ./LoomDesktop demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot out.png
 ```
 
-`--preedit text@start,end` sets marked text the way an input method does and `--commit text` commits it. The range is the selection inside the marked text in UTF-16 units.
+`--preedit text[@start,end]` sets marked text the way an input method does and `--commit text` commits it. A trailing `@start,end` with two numbers sets the selection in UTF-16 units. Other `@` characters stay in the marked text.
+
+`--drop x,y,path[,path]` drags files over a point and drops them, `--drag` leaves without dropping. The view under the pointer gets them through `onDropHover` and `onDrop`:
+
+```sh
+python3 Tests/drop/check.py dist/LoomDesktop
+```
+
+`--select x,y,x,y,clicks` presses at the first point, drags to the second and releases. `clicks` is 1, 2 for words or 3 for paragraphs. With `--verbose` every copied text is printed:
+
+```sh
+python3 Tests/selection/check.py dist/LoomDesktop
+```
 
 `--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
 
@@ -74,6 +86,16 @@ python3 Tests/ime/check.py caret out/linux/trace.log out/linux/caret.png 1.5 car
 ```
 
 The first line needs no window or input method. The Linux run starts its own headless sway with fcitx5 and mozc, so install `sway grim fcitx5 fcitx5-mozc fonts-noto-cjk`. The Windows run needs the Japanese language with MS-IME and an unlocked desktop at the given DPI. It sends real keys and clicks, so leave the desktop alone until it ends. Both write a trace, screenshots and the peak memory. `caret` fails when the rectangle given to the system is more than one logical pixel from the painted caret.
+
+## Screen readers
+
+While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described.
+
+The Linux check reads and operates a screen through AT-SPI in its own headless sway. Install `sway at-spi2-core gir1.2-atspi-2.0 python3-gi`:
+
+```sh
+python3 Tests/access/linux.py dist/LoomDesktop
+```
 
 ## Windows clipboard
 

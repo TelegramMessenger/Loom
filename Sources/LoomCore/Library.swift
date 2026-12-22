@@ -398,21 +398,57 @@ public final class LoomLibraries {
 
     public func implement(_ name: String, _ body: @escaping ([Value]) -> Value) {
         precondition(function(name, kind: .pure) != nil, "\(name) is not a declared pure function")
+        warnIfLate(name)
         pure.set(name, body)
+    }
+
+    public static var onLateImplementation: (String) -> Void = { name in
+        FileHandle.standardError.write(Data("Loom: \(name) was implemented after a document took its libraries, which goes on without it\n".utf8))
+    }
+
+    private var missed: Set<String> = []
+    private let missedLock = NSLock()
+
+    private func warnIfLate(_ name: String) {
+        missedLock.lock()
+        let late = missed.remove(name) != nil
+        missedLock.unlock()
+        if late { Self.onLateImplementation(name) }
+    }
+
+    private func noteMissing(_ document: Document) {
+        for name in document.functions {
+            guard functions[name].map({ $0.kind != .async && !isImplemented($0) }) == true || asyncFunctions[name].map({ !isImplemented($0) }) == true else { continue }
+            missedLock.lock()
+            missed.insert(name)
+            missedLock.unlock()
+        }
+    }
+
+    private func isImplemented(_ f: LoomFunction) -> Bool {
+        switch f.kind {
+        case .pure: return pure[f.name] != nil
+        case .action: return actions[f.name] != nil
+        case .source: return sources[f.name] != nil
+        case .async: return asyncActions[f.name] != nil
+        }
     }
 
     public func implementAction(_ name: String, _ body: @escaping ([Value], LoomCall) -> Void) {
         precondition(function(name, kind: .action) != nil, "\(name) is not a declared action")
+        warnIfLate(name)
         actions.set(name, body)
     }
 
     public func implementAsync(_ name: String, _ body: @escaping ([Value], LoomCall) -> Void) {
         precondition(asyncFunctions[name] != nil, "\(name) is not a declared async function")
+        warnIfLate(name)
         asyncActions.set(name, body)
     }
 
     public func implementSource(_ name: String, _ body: @escaping ([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void) {
         precondition(function(name, kind: .source) != nil, "\(name) is not a declared source")
+        warnIfLate(name)
         sources.set(name, body)
     }
 
@@ -638,6 +674,7 @@ public final class LoomLibraries {
     }
 
     func resolve(_ document: Document, trust: LoomTrust) -> (pure: [(([Value]) -> Value)?], actions: [(([Value], LoomCall) -> Void)?], asyncActions: [(([Value], LoomCall) -> Void)?], asyncAllowed: [Bool], sources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?]) {
+        noteMissing(document)
         let count = document.functions.count
         var p: [(([Value]) -> Value)?] = []
         var a: [(([Value], LoomCall) -> Void)?] = []

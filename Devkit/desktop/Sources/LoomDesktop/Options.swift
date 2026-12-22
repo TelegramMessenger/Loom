@@ -8,14 +8,15 @@ struct Failure: Error, CustomStringConvertible {
 
 struct Options {
     enum Step {
-        case click(Double, Double), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), wait(Double)
+        case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
     }
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
                        [--icons folder] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
                        [--shot out.png] [--click x,y] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
-                       [--preedit text[@start,end]] [--commit text] [--wait seconds]
+                       [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
+                       [--select x,y,x,y,clicks] [--pinch x,y,scale] [--wait seconds]
                        [--bench scenario --json out.json] [--frames 240]
     """
 
@@ -106,16 +107,21 @@ struct Options {
             case "--scale": scale = try numbers(value, 1, argument)[0]
             case "--shot": shot = value
             case "--click": let v = try numbers(value, 2, argument); steps.append(.click(v[0], v[1]))
+            case "--select": let v = try numbers(value, 5, argument); steps.append(.select(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), clicks: UInt32(max(1, min(3, v[4])))))
             case "--menu": let v = try numbers(value, 2, argument); steps.append(.menu(v[0], v[1]))
             case "--hover": let v = try numbers(value, 2, argument); steps.append(.hover(v[0], v[1]))
             case "--scroll": let v = try numbers(value, 4, argument); steps.append(.scroll(v[0], v[1], v[2], v[3]))
+            case "--pinch": let v = try numbers(value, 3, argument); steps.append(.pinch(v[0], v[1], v[2]))
             case "--type": steps.append(.type(value))
             case "--key": steps.append(.key(value))
             case "--commit": steps.append(.commit(value))
             case "--preedit":
-                guard let mark = value.lastIndex(of: "@") else { steps.append(.preedit(value, .max, .max)); break }
-                let v = try numbers(String(value[value.index(after: mark)...]), 2, argument).map { UInt32(max(0, min(1_048_576, $0))) }
-                steps.append(.preedit(String(value[..<mark]), v[0], v[1]))
+                steps.append(Self.preedit(value))
+            case "--drag", "--drop":
+                let parts = value.split(separator: ",", maxSplits: 2).map(String.init)
+                guard parts.count == 3 else { throw Failure("\(argument) needs x,y,path") }
+                let v = try numbers(parts[0] + "," + parts[1], 2, argument)
+                steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
             case "--frames": frames = max(1, Int(value) ?? 240)
@@ -156,5 +162,15 @@ struct Options {
         icons = icons ?? find("icons")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
+    }
+
+    private static func preedit(_ value: String) -> Step {
+        guard let mark = value.lastIndex(of: "@") else { return .preedit(value, .max, .max) }
+        let offsets = value[value.index(after: mark)...].split(separator: ",", omittingEmptySubsequences: false)
+        guard offsets.count == 2, let start = Double(offsets[0]), let end = Double(offsets[1]),
+              start.isFinite, end.isFinite else { return .preedit(value, .max, .max) }
+        let lower = UInt32(max(0, min(1_048_576, start)))
+        let upper = UInt32(max(0, min(1_048_576, end)))
+        return .preedit(String(value[..<mark]), lower, upper)
     }
 }

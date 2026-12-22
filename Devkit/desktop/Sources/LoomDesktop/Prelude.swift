@@ -5,6 +5,16 @@ struct Prelude {
     let text: String
     let libraries: LoomLibraries
 
+    private static var known: [URL: Prelude] = [:]
+
+    static func cached(_ file: URL?) throws -> Prelude {
+        guard let file else { return try Prelude(nil) }
+        if let made = known[file] { return made }
+        let made = try Prelude(file)
+        known[file] = made
+        return made
+    }
+
     init(_ file: URL?) throws {
         guard let file else {
             text = ""

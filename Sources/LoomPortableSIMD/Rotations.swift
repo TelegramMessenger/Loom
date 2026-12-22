@@ -1,6 +1,12 @@
 import Foundation
 
 extension simd_quatf {
+    @inlinable public static func * (a: Self, b: Self) -> Self {
+        let imaginary = a.real * b.imag + b.real * a.imag + simd_cross(a.imag, b.imag)
+        let real = a.real * b.real - simd_dot(a.imag, b.imag)
+        return Self(vector: SIMD4(imaginary, real))
+    }
+
     public init(_ matrix: simd_float3x3) {
         let (a, b, c) = matrix.columns
         let trace = a.x + b.y + c.z
@@ -18,6 +24,10 @@ extension simd_quatf {
             self.init(ix: (a.z + c.x) / r, iy: (b.z + c.y) / r, iz: r / 4, r: (a.y - b.x) / r)
         }
     }
+}
+
+@inlinable public func simd_normalize(_ q: simd_quatf) -> simd_quatf {
+    simd_quatf(vector: simd_normalize(q.vector))
 }
 
 public func simd_slerp(_ start: simd_quatf, _ end: simd_quatf, _ t: Float) -> simd_quatf {

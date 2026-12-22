@@ -51,6 +51,27 @@ final class PortableSIMDTests: XCTestCase {
         XCTAssertEqual(scalars(small.transpose.columns), [1, 4, 7, 2, 5, 8, 3, 6, 9])
     }
 
+    func testInertiaMatrixProducts() {
+        let m = Matrix3(rows: [SIMD3(1, 2, 3), SIMD3(0, 4, 5), SIMD3(0, 0, 6)])
+        XCTAssertEqual(m[1], SIMD3(2, 4, 0))
+        XCTAssertEqual(m.determinant, 24)
+        let d = Matrix3(diagonal: SIMD3(2, 3, 4))
+        XCTAssertEqual((m * d)[2], SIMD3(12, 20, 24))
+        XCTAssertEqual((d * m)[2], SIMD3(6, 15, 24))
+        var sum = Matrix3(0)
+        sum += 2 * m
+        sum += Matrix3(1)
+        XCTAssertEqual(scalars((sum - m * 2).columns), scalars(identity3))
+    }
+
+    func testQuaternionCompositionOrder() {
+        let x = Quaternion(angle: .pi / 2, axis: SIMD3(1, 0, 0))
+        let y = Quaternion(angle: .pi / 2, axis: SIMD3(0, 1, 0))
+        let q = LoomPortableSIMD.simd_normalize(Quaternion(vector: (y * x).vector * 3))
+        assertClose(scalars(q.vector), [0.5, 0.5, -0.5, 0.5])
+        assertClose(scalars(Matrix3(q).columns), scalars((Matrix3(y) * Matrix3(x)).columns))
+    }
+
     func testDeterminantsAndInverses() {
         let identity = Matrix3(identity3.0, identity3.1, identity3.2)
         XCTAssertEqual(LoomPortableSIMD.simd_determinant(identity), 1)

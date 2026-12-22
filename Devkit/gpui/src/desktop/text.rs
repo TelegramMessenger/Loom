@@ -213,11 +213,18 @@ impl Shaper<'_> {
         'paragraphs: loop {
             let stop = self.text[start..].find('\n').map_or(self.text.len(), |i| start + i);
             let whole = self.shape(start..stop);
+            if start == 0 && stop == self.text.len() && !self.text.ends_with(char::is_whitespace)
+                && whole.width <= (max - indent).max(0.) + 0.01
+            {
+                lines.push(whole);
+                break;
+            }
             let straight = !right_to_left(&self.text[start..stop]);
             let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default())
                 .segment_str(&self.text[start..stop])
                 .map(|i| i + start)
                 .collect();
+            let advances = if straight { vec![] } else { whole.advances() };
             let mut from = start;
             loop {
                 let room = (max - if lines.is_empty() { indent } else { 0. }).max(0.);
@@ -225,8 +232,25 @@ impl Shaper<'_> {
                     let r = self.trimmed(from..end);
                     if straight { whole.x(r.end) - whole.x(r.start) } else { self.shape(r).width }
                 };
+                let fits = |end: usize| measure(end) <= room + 0.01;
+                let ends = &breaks[breaks.partition_point(|&b| b <= from)..];
+                let fitting = || {
+                    if straight {
+                        return ends.partition_point(|&end| fits(end));
+                    }
+                    let near = reach(&advances, from) + room;
+                    let mut count = ends.partition_point(|&end| reach(&advances, self.trimmed(from..end).end) <= near);
+                    while count < ends.len() && fits(ends[count]) {
+                        count += 1;
+                    }
+                    while count > 0 && !fits(ends[count - 1]) {
+                        count -= 1;
+                    }
+                    count
+                };
                 let last = lines.len() + 1 == limit;
-                if measure(stop) <= room + 0.01 {
+                let count = if straight || last { None } else { Some(fitting()) };
+                if count.map_or_else(|| fits(stop), |count| count == ends.len()) {
                     if last && stop < self.text.len() && mode != 3 {
                         lines.push(self.truncate(from..self.text.len().min(stop + 1), room, 0));
                         truncated = true;
@@ -242,16 +266,15 @@ impl Shaper<'_> {
                     truncated = true;
                     break 'paragraphs;
                 }
-                let first = breaks.partition_point(|&b| b <= from);
-                let count = breaks[first..].partition_point(|&b| measure(b) <= room + 0.01);
+                let count = count.unwrap_or_else(fitting);
                 let end = if count > 0 {
-                    breaks[first + count - 1]
+                    ends[count - 1]
                 } else {
                     let cuts: Vec<usize> = GraphemeClusterSegmenter::new()
                         .segment_str(&self.text[from..stop])
                         .map(|i| i + from)
                         .collect();
-                    let fit = cuts.partition_point(|&c| measure(c) <= room + 0.01).saturating_sub(1);
+                    let fit = cuts.partition_point(|&c| fits(c)).saturating_sub(1);
                     cuts[fit.max(1).min(cuts.len() - 1)]
                 };
                 let mut line = self.shape(from..end);
@@ -273,7 +296,35 @@ impl Shaper<'_> {
     }
 }
 
+fn reach(advances: &[(usize, f32)], index: usize) -> f32 {
+    let at = advances.partition_point(|(i, _)| *i < index);
+    advances.get(at).or(advances.last()).map_or(0., |(_, x)| *x)
+}
+
 impl Line {
+    fn advances(&self) -> Vec<(usize, f32)> {
+        let mut advances = vec![];
+        for s in &self.segments {
+            let Some(layout) = &s.layout else {
+                advances.push((s.start, s.width));
+                continue;
+            };
+            let kern = s.styles[0].1.kern;
+            let mut glyphs = layout.runs.iter().flat_map(|r| r.glyphs.iter()).peekable();
+            while let Some(glyph) = glyphs.next() {
+                let end = glyphs.peek().map_or(layout.width, |next| next.position.x);
+                advances.push((s.start + glyph.index, f32::from(end - glyph.position.x) + kern));
+            }
+        }
+        advances.sort_by_key(|(i, _)| *i);
+        let mut x = 0.;
+        for (_, advance) in &mut advances {
+            x += std::mem::replace(advance, x);
+        }
+        advances.push((self.range.end, x));
+        advances
+    }
+
     fn x(&self, index: usize) -> f32 {
         for s in &self.segments {
             if index >= s.start + s.len {
@@ -367,6 +418,65 @@ impl Block {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod fitting_paragraph_tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    fn measure(text: &CStr, width: f32, limit: u32, mode: u32, indent: f32) -> Rc<Block> {
+        let system = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem));
+        install(Rc::new(WindowTextSystem::new(Arc::new(system))));
+        loom_text_begin();
+        loom_text_span(text.into(), c"test".into(), 16., 400., 0, 0xff, 0, 0.);
+        let id = loom_text_end(width, limit, mode, indent);
+        let result = block(id).unwrap();
+        loom_text_free(id);
+        result
+    }
+
+    #[test]
+    fn fitting_paragraph_keeps_geometry_at_the_width_limit() {
+        let text = c"Résumé 👋";
+        let plain = measure(text, 200., 0, 0, 0.);
+        let expected = &plain.lines[0];
+        for mode in 0..4 {
+            let fitted = measure(text, expected.width + 10., 1, mode, 10.);
+            assert!(!fitted.truncated);
+            assert_eq!(fitted.lines.len(), 1);
+            let line = &fitted.lines[0];
+            assert_eq!(line.range, expected.range);
+            assert_eq!(line.width, expected.width);
+            for byte in 0..=text.to_bytes().len() {
+                assert_eq!(line.x(byte), expected.x(byte));
+            }
+        }
+    }
+
+    #[test]
+    fn fitting_paragraph_keeps_trailing_bytes_out_of_its_width() {
+        let plain = measure(c"د👋", 200., 0, 0, 0.);
+        let width = plain.lines[0].width;
+        let block = measure(c"د👋  \nA", width + 5., 0, 0, 5.);
+        assert_eq!(block.lines.len(), 2);
+        assert!(!block.truncated);
+        assert_eq!(block.lines[0].range, 0..8);
+        assert_eq!(block.lines[0].width, width);
+        assert_eq!(block.lines[1].range, 9..10);
+    }
+
+    #[test]
+    fn zero_width_wraps_at_graphemes_and_limit_preserves_hard_breaks() {
+        let wrapped = measure(c"e\u{301}🦀ж", 0., 0, 3, 0.);
+        assert_eq!(wrapped.lines.iter().map(|l| l.range.clone()).collect::<Vec<_>>(), [0..3, 3..7, 7..9]);
+        let clipped = measure(c"a\nb", 200., 1, 3, 0.);
+        let elided = measure(c"a\nb", 200., 1, 0, 0.);
+        assert!(clipped.truncated && elided.truncated);
+        assert_eq!(clipped.lines[0].range, 0..1);
+        assert_eq!(elided.lines[0].range, 0..2);
+        assert!(elided.lines[0].width > clipped.lines[0].width);
     }
 }
 
@@ -512,4 +622,39 @@ pub fn loom_text_x(id: u32, line: u32, byte: u32) -> f32 {
 #[ffi_export]
 pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
     read_line(id, line, |l| l.index(finite(x)) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, TestDispatcher};
+
+    #[test]
+    fn mixed_direction_lines_break_at_the_last_word_that_fits() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let cx = cx.add_empty_window();
+        let system = cx.update(|window, _| window.text_system().clone());
+        let words = ["one", "שלום", "streaming", "مرحبا", "(12:45)", "layout,", "ירושלים", "a-b"];
+        let text: Vec<_> = (0..60).map(|i| words[(i * 5 + i / 7) % words.len()]).collect();
+        let text = text.join(" ");
+        let half = text.find("layout").unwrap_or_default();
+        let style = |weight: f32, kern: f32| {
+            let mut font = font(".SystemUIFont");
+            font.weight = FontWeight(weight);
+            Style { font, size: 13., color: rgba(255).into(), background: rgba(0).into(), underline: false, strike: false, kern, attachment: None }
+        };
+        let spans = [Span { range: 0..half, style: style(400., 0.) }, Span { range: half..text.len(), style: style(700., 0.5) }];
+        let shaper = Shaper { system: &system, text: &text, spans: &spans };
+        let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(&text).collect();
+        for max in [90., 140., 260., 700., 1e5] {
+            let mut from = 0;
+            for line in shaper.block(max, usize::MAX, 0, 0.).lines {
+                let fits = |end: usize| shaper.shape(shaper.trimmed(from..end)).width <= max + 0.01;
+                let end = breaks.iter().copied().filter(|&b| b > from).take_while(|&b| fits(b)).last();
+                assert_eq!(Some(line.range.clone()), end.map(|end| from..end), "width {max}");
+                from = line.range.end;
+            }
+            assert_eq!(from, text.len());
+        }
+    }
 }

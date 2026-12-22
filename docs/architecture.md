@@ -147,7 +147,7 @@ Cmd+C and the text menu's Copy pass the selection to `LoomUIContext.copyAttribut
 - **Loom content above natives.** Native views draw over the `LoomView`'s layers. A subtree marked `aboveNatives()` renders into a raised layer-backed subview kept above them; hit testing returns the `LoomView` only over that subtree's painted elements, so natives below keep their clicks. `aboveNativesInScrolls` extends this to a subtree inside one vertical `ScrollView`.
 - **Host-owned frames.** A control conforming to `LoomHostFramedControl` keeps the frame its host gives it and receives `slotChanged(_:)` with the element's rect instead.
 - **Click pass-through.** With `passesThroughUnpainted`, a click on the `LoomView` that hits no painted or interactive element returns nil from `hitTest`, so the view below gets it. `takesClick(at:)` is the same test for hosts. A view marked `hitThrough()` and its subtree take no clicks in this test or in the `aboveNatives()` hit test.
-- **Pausing loops.** `pausesWhenInactive` freezes endless animations (repeating keyframes, spinners) while the window is not key and resumes them where they stopped.
+- **Pausing loops.** `pausesWhenInactive` freezes endless animations (repeating keyframes, spinners) while the window is not key and resumes them where they stopped. Transitions and moves on those layers jump to their end.
 
 ## Scrolling
 
@@ -175,7 +175,7 @@ Every screen is its own document with its own runtime and responder, so navigati
 
 - **`LoomNavigationController`** (LoomNavigation) drives push/pop and swipe back for the host's navigation stage: pages are layers moved by one spring, and a swipe in the back direction (`LoomSwipeTracker`; `LoomView.scrollInverted` is set by the host from the system preference) pops past a quarter of the width.
 - **`LoomSections`** pages between sibling screens: its `view` is a `LoomView` rendering `SectionsLayout.loom`, with each mounted page as a host-framed `Media` slot that the sections place and spring themselves. With `init(frame:count:)` only the selected page takes clicks and accessibility. A drag locks to horizontal on its first delta and switches when faster than 180 pt/s or past 0.35 of the width. Moving `view` out of its window during a swipe restores the selected page and discards the partial drag.
-- **`Pager(selection:) { pages }`** is the same paging inside one document, for pages that share a runtime. Only the selected page and the page being dragged to or from are rendered; other pages keep their elements and scroll offsets. Nothing runs at rest.
+- **`Pager(selection:) { pages }`** is the same paging inside one document, for pages that share a runtime. Only the selected page and the page being dragged to or from are rendered; other pages keep their elements and scroll offsets. A change inside a row of a page that is not shown waits: nothing in it is measured or shaped until the page is about to show, by a drag or a selection. Nothing runs at rest.
 
 ## Sticky headers
 

@@ -37,13 +37,15 @@ final class GPUIMirrorResources {
     }
 
     private final class Entry {
-        let owner: AnyObject?
+        private(set) var owner: AnyObject?
+        private weak var resting: AnyObject?
         var resource: GPUIResource
         var size: CGSize
         var opaque: Bool
         var lastFrame: UInt64 = 0
         var registered = false
         var converting = false
+        var firstFrame: UInt64?
         var pixels: Data?
 
         init(owner: AnyObject?, resource: GPUIResource, size: CGSize, opaque: Bool) {
@@ -51,6 +53,22 @@ final class GPUIMirrorResources {
             self.resource = resource
             self.size = size
             self.opaque = opaque
+        }
+
+        var bytes: Int { Int(size.width * size.height) * 4 }
+
+        func restsAlive() -> Bool {
+            if let owner { resting = owner }
+            owner = nil
+            return resting != nil
+        }
+
+        func wake(for object: AnyObject) -> Bool {
+            if owner === object { return true }
+            guard owner == nil, resting === object else { return false }
+            owner = object
+            resting = nil
+            return true
         }
     }
 
@@ -80,6 +98,8 @@ final class GPUIMirrorResources {
     static let maximumPixels = 33_554_432
     static let maximumCommands = 100_000
     static let retainedFrames: UInt64 = 2
+    static let spareBytes = 8 << 20
+    static let steadyFrames: UInt64 = 4
     private static let queue = DispatchQueue(label: "loom.gpui.mirror.images", qos: .userInteractive)
     private static var nextHandle: UInt64 = 0
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -91,6 +111,7 @@ final class GPUIMirrorResources {
     private var frame: UInt64 = 0
     private var epoch = 0
     private var images: [Key: Entry] = [:]
+    private var outdated: [GPUIResource] = []
     private var paths: [Key: Entry] = [:]
     private var latest: [ObjectIdentifier: Latest] = [:]
     private var conversions: [Conversion] = []
@@ -134,6 +155,7 @@ final class GPUIMirrorResources {
         glyphs.removeAll()
         newTexts.removeAll()
         newGlyphs.removeAll()
+        outdated.removeAll()
     }
 
     func text(_ text: GPUIText) -> GPUIResource {
@@ -144,10 +166,10 @@ final class GPUIMirrorResources {
         }
         let entry = TextEntry(text: text, resource: Self.makeHandle(), lastFrame: frame)
         texts[key] = entry
-        for spot in text.spots {
-            if (glyphs[ObjectIdentifier(spot.glyph)]?.uses += 1) == nil {
-                glyphs[ObjectIdentifier(spot.glyph)] = (spot.glyph, 1)
-                newGlyphs.append(spot.glyph)
+        for glyph in text.glyphs {
+            if (glyphs[ObjectIdentifier(glyph)]?.uses += 1) == nil {
+                glyphs[ObjectIdentifier(glyph)] = (glyph, 1)
+                newGlyphs.append(glyph)
             }
         }
         newTexts.append((text, entry.resource))
@@ -165,12 +187,12 @@ final class GPUIMirrorResources {
             texts[key] = nil
             released = true
             sink.release(text: entry.resource)
-            for spot in entry.text.spots {
-                let key = ObjectIdentifier(spot.glyph)
+            for glyph in entry.text.glyphs {
+                let key = ObjectIdentifier(glyph)
                 glyphs[key]?.uses -= 1
-                if !spot.glyph.reusable, glyphs[key]?.uses == 0 {
+                if !glyph.reusable, glyphs[key]?.uses == 0 {
                     glyphs[key] = nil
-                    sink.release(glyph: spot.glyph.resource)
+                    sink.release(glyph: glyph.resource)
                 }
             }
         }
@@ -196,7 +218,7 @@ final class GPUIMirrorResources {
         if let pending = last.pending, !pending.converting { (last.shown, last.pending) = (pending, nil) }
         let key = Key.object(ObjectIdentifier(image))
         let waits = last.pending != nil && image.width * image.height > asynchronousPixels
-        let entry = images[key] ?? (waits ? nil : added(image, as: key, of: layer))
+        let entry = known(key, image) ?? (waits ? nil : added(image, as: key, of: layer))
         if let entry {
             entry.lastFrame = frame
             if entry.converting { last.pending = entry } else { (last.shown, last.pending) = (entry, nil) }
@@ -206,6 +228,21 @@ final class GPUIMirrorResources {
         last.frame = frame
         latest[ObjectIdentifier(layer)] = last
         return last.shown.flatMap(shown)
+    }
+
+    func picture(_ image: CGImage, in layer: CALayer) -> Shown? {
+        let key = Key.object(ObjectIdentifier(image))
+        guard let entry = known(key, image) ?? added(image, as: key, of: layer) else { return nil }
+        entry.lastFrame = frame
+        return shown(entry)
+    }
+
+    private func known(_ key: Key, _ object: AnyObject) -> Entry? {
+        guard let entry = images[key] else { return nil }
+        if entry.wake(for: object) { return entry }
+        images[key] = nil
+        if entry.registered { outdated.append(entry.resource) }
+        return nil
     }
 
     private func source(_ layer: CALayer) -> String {
@@ -222,6 +259,7 @@ final class GPUIMirrorResources {
         default: opaque = false
         }
         let entry = Entry(owner: image, resource: Self.makeHandle(), size: CGSize(width: image.width, height: image.height), opaque: opaque)
+        entry.firstFrame = frame
         images[key] = entry
         if GPUIFrameLog.enabled { fallbacks[source(layer), default: 0] += 1 }
         convertLater(entry, image)
@@ -269,7 +307,7 @@ final class GPUIMirrorResources {
         guard width > 0, height > 0, wide <= Self.maximumSide, tall <= Self.maximumSide, wide * tall <= 4_000_000 else { return nil }
         return made(key, owner: image, width: wide, height: tall) {
             guard let context = Self.context(wide, tall) else { return nil }
-            let tint = CGColor(srgbRed: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
+            let tint = CGColor.loomSRGB(red: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
             context.setShadow(offset: CGSize(width: 2 * wide, height: 0), blur: 2 * blur, color: tint)
             context.draw(image, in: CGRect(x: padding - 2 * wide, y: padding, width: width, height: height))
             return context.makeImage()?.dataProvider?.data as Data?
@@ -315,7 +353,7 @@ final class GPUIMirrorResources {
         let key = Key.object(ObjectIdentifier(object))
         let surface = object as? IOSurface
         let redrawsInPlace = surface == nil && !(object is NSImage)
-        let known = images[key]
+        let known = known(key, object)
         let generation = surface.map { UInt64($0.seed) + 1 } ?? (redrawsInPlace ? (known?.resource.generation ?? 0) + 1 : 1)
         if let known, known.resource.generation == generation {
             known.lastFrame = frame
@@ -432,13 +470,30 @@ final class GPUIMirrorResources {
     func release(in sink: GPUIDisplaySink) {
         var waiting = releaseTexts(in: sink)
         for (key, last) in latest where last.frame != frame { latest[key] = nil }
+        for resource in outdated { sink.release(image: resource) }
+        outdated.removeAll()
+        var spare: [(key: Key, entry: Entry)] = []
+        var spareBytes = 0
+        func drop(_ key: Key, _ entry: Entry) {
+            images[key] = nil
+            if entry.registered { sink.release(image: entry.resource) }
+        }
         for (key, entry) in images where entry.lastFrame != frame {
             if frame - entry.lastFrame < Self.retainedFrames {
                 waiting = true
-                continue
+            } else if entry.registered, let first = entry.firstFrame, entry.lastFrame - first >= Self.steadyFrames, entry.bytes <= Self.spareBytes / 4, entry.restsAlive() {
+                spare.append((key, entry))
+                spareBytes += entry.bytes
+            } else {
+                drop(key, entry)
             }
-            images[key] = nil
-            if entry.registered { sink.release(image: entry.resource) }
+        }
+        if spareBytes > Self.spareBytes {
+            for (key, entry) in spare.sorted(by: { $0.entry.lastFrame < $1.entry.lastFrame }) {
+                drop(key, entry)
+                spareBytes -= entry.bytes
+                if spareBytes <= Self.spareBytes { break }
+            }
         }
         for (key, entry) in paths where entry.lastFrame != frame {
             if frame - entry.lastFrame < Self.retainedFrames {

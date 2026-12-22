@@ -113,7 +113,11 @@ final class Clock {
     }
 }
 
-final class Mock {
+protocol ScreenLibraries: AnyObject {
+    func libraries(_ registry: LoomLibraries, for document: Document) -> LoomLibraries
+}
+
+final class Mock: ScreenLibraries {
     private struct Response {
         var value: Value?
         var failure: Value?

@@ -36,10 +36,27 @@ public enum ColorRef: Hashable {
     init?(side: Substring) {
         let hsb = side.hasPrefix("mixhsb(")
         if hsb || side.hasPrefix("mix(") {
-            guard let close = side.utf8.firstIndex(of: UInt8(ascii: ")")) else { return nil }
-            let parts = side[side.index(side.startIndex, offsetBy: hsb ? 7 : 4)..<close].split(separator: ",", omittingEmptySubsequences: false)
-            guard parts.count == 3, let from = ColorRef(side: parts[0]), let to = ColorRef(side: parts[1]), let fraction = Double(parts[2]), fraction.isFinite else { return nil }
-            let rest = side[side.index(after: close)...]
+            var arguments = side.dropFirst(hsb ? 7 : 4)
+            func nextColor() -> ColorRef? {
+                var depth = 0
+                for index in arguments.utf8.indices {
+                    switch arguments.utf8[index] {
+                    case UInt8(ascii: "("): depth += 1
+                    case UInt8(ascii: ")"):
+                        guard depth > 0 else { return nil }
+                        depth -= 1
+                    case UInt8(ascii: ",") where depth == 0:
+                        let part = arguments[..<index]
+                        arguments = arguments[arguments.utf8.index(after: index)...]
+                        return ColorRef(side: part)
+                    default: break
+                    }
+                }
+                return nil
+            }
+            guard let from = nextColor(), let to = nextColor(), let close = arguments.utf8.firstIndex(of: UInt8(ascii: ")")),
+                  let fraction = Double(arguments[..<close]), fraction.isFinite else { return nil }
+            let rest = arguments[arguments.utf8.index(after: close)...]
             let clamped = Swift.max(0, Swift.min(1, fraction))
             let mixed = hsb ? ColorRef.mixHSB(from, to, clamped) : ColorRef.mixColors(from, to, clamped)
             if rest.isEmpty {
@@ -147,7 +164,12 @@ public enum ColorRef: Hashable {
     public static func mixedComponents(_ a: [Double], _ b: [Double], _ t: Double) -> [Double] {
         let alpha = a[3] + (b[3] - a[3]) * t
         guard alpha > 0 else { return [0, 0, 0, 0] }
-        return (0..<3).map { (a[$0] * a[3] + (b[$0] * b[3] - a[$0] * a[3]) * t) / alpha } + [alpha]
+        func channel(_ i: Int) -> Double {
+            let from: Double = a[i] * a[3]
+            let to: Double = b[i] * b[3]
+            return (from + (to - from) * t) / alpha
+        }
+        return [channel(0), channel(1), channel(2), alpha]
     }
 
     static func components(_ v: UInt32) -> [Double] {

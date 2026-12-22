@@ -16,6 +16,12 @@ typedef struct {
     bool found;
 } LoomHostRect;
 
+typedef struct {
+    float x, y, w, h;
+    uint32_t role, flags;
+    double value, low, high;
+} LoomAccessNode;
+
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width);
@@ -71,11 +77,19 @@ void loom_host_text_input(void (*_Nonnull edit)(uint32_t kind, uint32_t session,
                           uint32_t (*_Nonnull index)(uint32_t session, float x, float y));
 void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, uint32_t anchor, uint32_t caret, uint32_t marked_start, uint32_t marked_end, float x, float y, float w, float h);
 void loom_host_send_text(uint32_t kind, const char *_Nonnull text, uint32_t start, uint32_t end);
-void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary);
+void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary, uint32_t clicks);
 void loom_host_send_scroll(float x, float y, float dx, float dy);
+void loom_host_send_pinch(float x, float y, float scale);
+void loom_host_send_files(float x, float y, const char *_Nonnull paths, bool released);
 bool loom_host_send_key(const char *_Nonnull text, bool typed);
+void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
+bool loom_access_active(void);
+void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
+void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 void loom_host_wake(double seconds);
+void loom_host_attend(void (*_Nonnull work)(void));
+void loom_host_signal(void);
 #ifdef _WIN32
 #include <stddef.h>
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;
@@ -118,7 +132,10 @@ void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
 #endif
+void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
+void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);

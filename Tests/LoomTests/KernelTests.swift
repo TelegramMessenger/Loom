@@ -62,6 +62,16 @@ final class KernelTests: XCTestCase {
         }
     }
 
+    func testMinAndMaxSkipNilInEitherPosition() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = [min(nil, 2), min(2, nil), max(nil, 2), min([nil, 3, 2]), max([nil, 2, 3])]
+        VStack { Text("x") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        XCTAssertEqual(rt.value(of: "out"), .list([.int(2), .int(2), .int(2), .int(2), .int(3)]))
+    }
+
     func compare(speculate: Bool) throws {
         let doc = try LoomCompiler.compile(KernelTests.source)
         let rt = LoomRuntime(document: doc, trust: .app)
@@ -187,7 +197,9 @@ final class KernelTests: XCTestCase {
         let ents = try XCTUnwrap(rt.value(of: "ents")?.asList)
         XCTAssertEqual(ents[4], .record(["x": .double(4 + 40 * 0.5), "v": .int(1)]))
         XCTAssertEqual(ents[3], .record(["x": .double(3), "v": .int(0)]))
-        let expected = (0..<50).reduce(0.0) { $0 + Double($1) + Double($1 % 3) * 20 }
+        let expected = (0..<50).reduce(0.0) { (total: Double, index: Int) -> Double in
+            total + Double(index) + Double(index % 3) * 20
+        }
         XCTAssertEqual(rt.value(of: "total")?.asDouble, expected)
     }
 }

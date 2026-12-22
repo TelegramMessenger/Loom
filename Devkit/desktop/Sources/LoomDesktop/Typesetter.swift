@@ -114,6 +114,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     struct Content {
         var spans: [Span]
         var marks: [Mark]
+        var tint: Ink?
+        var lineHeight: Double?
     }
 
     var palette: Palette
@@ -154,12 +156,18 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var flags: UInt32 = 0
         if s.underline { flags |= 2 }
         if s.strikethrough { flags |= 4 }
-        let parsed = e.textRuns
-        let text = parsed.string.isEmpty && !s.counter.isEmpty ? s.counter + (s.counterCount ?? "") : parsed.string
-        guard !parsed.isPlain, !text.isEmpty else {
-            return Content(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: palette.face(spec), flags: flags, ink: base, kern: Double(s.kerning))], marks: [])
+        let face = palette.face(spec)
+        let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
+        let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk)
+            rich.lineHeight = lineHeight
+            return rich
         }
-        return content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk)
+        var text = parsed?.string ?? s.rawText
+        if text.isEmpty, !s.counter.isEmpty { text = s.counter + (s.counterCount ?? "") }
+        let span = Span(text: text.isEmpty ? "\u{200b}" : text, face: face, flags: flags, kern: Double(s.kerning))
+        return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight)
     }
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
@@ -205,13 +213,25 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
-        let size = palette.face(e.effectiveFont).size
         let truncation = UInt32(min(3, s.truncation))
         return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
-                         indent: Double(s.firstLineIndent), lineHeight: e.effectiveFont.lineHeight(pointSize: CGFloat(size)).map { Double($0) }))
+                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight))
     }
 
     func block(_ e: Element, width: CGFloat) -> TextBlock { block(e, content: content(e), width: width) }
+
+    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
+        let content = content(e)
+        guard content.marks.contains(where: { $0.link != nil }) else { return [] }
+        let padding = e.style.padding, bytes = Array(content.spans.map(\.text).joined().utf8)
+        let block = block(e, content: content, width: e.frame.width - padding.horizontal)
+        let top = padding.top + max(0, ((e.frame.height - padding.top - padding.bottom - block.size.height) / 2).rounded())
+        return content.marks.compactMap { mark in
+            guard let target = mark.link, mark.end <= bytes.count, let first = block.rects(mark.start, mark.end).first else { return nil }
+            let frame = block.rects(mark.start, mark.end).reduce(first) { $0.union($1) }.offsetBy(dx: padding.leading, dy: top)
+            return (String(decoding: bytes[mark.start..<mark.end], as: UTF8.self), target, frame)
+        }
+    }
 
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
         let made = block(element, width: maxWidth)
@@ -249,7 +269,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return CGSize(width: maxWidth.isFinite ? min(CGFloat(needed), maxWidth) : CGFloat(needed), height: height)
         case .textField where s.lineLimit != 1 && s.lineLimit != 0:
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
-            return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, field.size.height + 10))
+            let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
+            return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
         default:
             return nil
         }

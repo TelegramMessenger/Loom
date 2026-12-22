@@ -196,6 +196,7 @@ public enum LoomCompiler {
         gen.collectsWarnings = warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
+        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document = try gen.run(sourceIsModule: sourceIsModule)
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
         document.symbols = gen.recorder.symbols
@@ -205,7 +206,6 @@ public enum LoomCompiler {
             }
         }
         if let warnings = warnings { gen.warnings.forEach(warnings) }
-        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
@@ -478,7 +478,7 @@ struct Codegen {
         CompileError(message: m, line: l?.line ?? 0, column: l?.column ?? 0)
     }
 
-    func located(_ error: CompileError, in module: Int) -> CompileError {
+    static func located(_ error: CompileError, in module: Int, of modules: ModuleGraph?) -> CompileError {
         guard !error.isLocated else { return error }
         var error = error
         error.isLocated = true
@@ -516,7 +516,7 @@ struct Codegen {
                 guard let (expression, loc) = modules.constants[name] else { continue }
                 let module = modules.origins[name] ?? 0
                 guard let value = try constant(expression, Scope(parent: nil, module: module)) else {
-                    throw located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module)
+                    throw Self.located(error(foldExceeded ? Codegen.foldBudgetMessage("module let \(name)") : "module let needs a constant initial value", loc), in: module, of: modules)
                 }
                 moduleValues[name] = value
                 if recompileFunctions { continue }
@@ -655,7 +655,7 @@ struct Codegen {
         for f in pureFunctions where file.functionTypes[f.name]?.isHigherOrder != true {
             let builtin = Builtin.named(f.name)
             let each = EachOp.named(f.name)
-            guard builtin.map({ $0.rawValue < Builtin.unique.rawValue }) != true, each == nil || each == .groupBy else { throw located(error("func \(f.name) has the name of a built-in function", f.loc), in: modules?.origins[f.name] ?? 0) }
+            guard builtin.map({ $0.rawValue < Builtin.unique.rawValue }) != true, each == nil || each == .groupBy else { throw Self.located(error("func \(f.name) has the name of a built-in function", f.loc), in: modules?.origins[f.name] ?? 0, of: modules) }
             userFunctions[f.name] = (Int32(exprs.count), f.params.count)
             exprs.append(Expr(code: [.push(.null)]))
         }
@@ -675,7 +675,7 @@ struct Codegen {
                     exprs[index] = Expr(code: try functionCode(f))
                 }
             } catch let error as CompileError {
-                throw located(error, in: modules?.origins[f.name] ?? 0)
+                throw Self.located(error, in: modules?.origins[f.name] ?? 0, of: modules)
             }
         }
         recorder.function = nil
@@ -800,7 +800,7 @@ struct Codegen {
         do {
             return try viewNodes(list, scope)
         } catch let error as CompileError {
-            throw located(error, in: scope.module)
+            throw Self.located(error, in: scope.module, of: modules)
         }
     }
 
@@ -1633,7 +1633,7 @@ struct Codegen {
             }
         }
         if case .binding = e {
-            props.append(Prop(.binding, try bindingSlot(e, loc)))
+            props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
             return
         }
         switch kind {
@@ -1734,7 +1734,10 @@ struct Codegen {
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
         guard case let .binding(name, l) = e else { throw error("expected a $binding: " + rule, Codegen.location(of: e) ?? loc) }
-        guard let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
+        if let (ast, s) = scope?.lookupParam(name) {
+            return try bindingSlot(ast, l, s, advice: advice)
+        }
+        guard scope?.declaresOwn(name) != true, let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
         return .binding(s)
     }
 
@@ -2716,7 +2719,7 @@ struct Codegen {
         do {
             try emitExpression(e, scope, &code)
         } catch let error as CompileError {
-            throw located(error, in: scope.module)
+            throw Self.located(error, in: scope.module, of: modules)
         }
     }
 
@@ -2731,7 +2734,7 @@ struct Codegen {
         case let .list(items): try emitList(items, scope, &code)
         case let .record(fields): try emitRecord(fields, scope, &code)
         case let .unary(op, x):
-            try emit(x, scope, &code)
+            try emitExpression(x, scope, &code)
             code.append(.unary(op))
         case let .binary(op, a, b): try emitBinary(op, a, b, scope, &code)
         case let .ternary(c, a, b): try emitTernary(c, a, b, scope, &code)
@@ -2763,13 +2766,13 @@ struct Codegen {
     }
 
     private mutating func emitBinding(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
-        guard scope.module == 0, let slot = slots[name] else { throw Self.compileError("unknown state \(name)", l) }
+        guard scope.module == 0 || scope.declaresOwn(name), case let .binding(slot) = try bindingSlot(.binding(name, l), l, scope) else { throw Self.compileError("unknown state \(name)", l) }
         code.append(.slot(slot))
     }
 
     private mutating func emitInterpolation(_ parts: [ExprAST], _ scope: Scope, _ code: inout [Instr]) throws {
         guard parts.count <= Self.literalChunk * 2 else { throw Self.compileError("a string with more than \(Self.literalChunk * 2) interpolated parts; split it", nil) }
-        for p in parts { try emit(p, scope, &code) }
+        for p in parts { try emitExpression(p, scope, &code) }
         code.append(.concat(UInt16(clamping: parts.count)))
     }
 
@@ -2778,7 +2781,7 @@ struct Codegen {
         var start = 0
         repeat {
             let chunk = items[start..<min(items.count, start + Self.literalChunk)]
-            for i in chunk { try emit(i, scope, &code) }
+            for i in chunk { try emitExpression(i, scope, &code) }
             code.append(.makeList(UInt16(chunk.count)))
             if start > 0 { code.append(.binary(.add)) }
             start += Self.literalChunk
@@ -2787,20 +2790,20 @@ struct Codegen {
 
     private mutating func emitRecord(_ fields: [(String, ExprAST)], _ scope: Scope, _ code: inout [Instr]) throws {
         guard fields.count <= Self.literalChunk * 2 else { throw Self.compileError("a record literal with more than \(Self.literalChunk * 2) fields; nest it", nil) }
-        for (_, v) in fields { try emit(v, scope, &code) }
+        for (_, v) in fields { try emitExpression(v, scope, &code) }
         code.append(.makeRecord(fields.map { $0.0 }))
     }
 
     private mutating func emitBinary(_ op: BinaryOp, _ a: ExprAST, _ b: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
         if op == .eq || op == .ne { try checkComparison(a, b, scope) }
-        try emit(a, scope, &code)
+        try emitExpression(a, scope, &code)
         if op.shortCircuits {
             let test = code.count
             code.append(.shortCircuit(op, 0))
-            try emit(b, scope, &code)
+            try emitExpression(b, scope, &code)
             Self.closeShortCircuit(op, at: test, &code)
         } else {
-            try emit(b, scope, &code)
+            try emitExpression(b, scope, &code)
             code.append(.binary(op))
         }
     }
@@ -2810,14 +2813,14 @@ struct Codegen {
     }
 
     private mutating func emitTernary(_ c: ExprAST, _ a: ExprAST, _ b: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
-        try emit(c, scope, &code)
+        try emitExpression(c, scope, &code)
         let jf = code.count
         code.append(.jumpIfFalse(0))
-        try emit(a, scope, &code)
+        try emitExpression(a, scope, &code)
         let j = code.count
         code.append(.jump(0))
         code[jf] = .jumpIfFalse(Int32(code.count))
-        try emit(b, scope, &code)
+        try emitExpression(b, scope, &code)
         code[j] = .jump(Int32(code.count))
     }
 
@@ -2834,7 +2837,7 @@ struct Codegen {
         case let .literalField(value, origin):
             try emit(value, origin, &code)
         case .base:
-            try emit(base, scope, &code)
+            try emitExpression(base, scope, &code)
             code.append(.field(name))
         }
     }
@@ -2879,8 +2882,8 @@ struct Codegen {
             try emit(item, origin, &code)
             return
         }
-        try emit(base, scope, &code)
-        try emit(i, scope, &code)
+        try emitExpression(base, scope, &code)
+        try emitExpression(i, scope, &code)
         code.append(.index)
     }
 
@@ -2966,7 +2969,7 @@ struct Codegen {
 
     private mutating func emitCubicBezier(_ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         guard args.count == 4 else { throw Self.compileError("cubicBezier takes 4 numbers: cubicBezier(x1, y1, x2, y2)", l) }
-        for a in args { try emit(a, scope, &code) }
+        for a in args { try emitExpression(a, scope, &code) }
         code.append(.makeList(4))
     }
 
@@ -2975,7 +2978,7 @@ struct Codegen {
             guard args.count == 1 else { throw Self.compileError("\(enumeration).from takes one string argument", l) }
             let allowed = Value.list(decl.bareCases.map(Value.string))
             let ref = internExpr([.push(allowed), .local(0), .call(.contains, 2), .jumpIfFalse(6), .local(0), .jump(7), .push(.null)])
-            try emit(args[0], scope, &code)
+            try emitExpression(args[0], scope, &code)
             code.append(.apply(ref, 1))
             return
         }
@@ -2983,7 +2986,7 @@ struct Codegen {
         try requirePayloadType(args[0], payload, scope, loc: l)
         code.append(.push(.string(enumeration)))
         code.append(.push(.string(member)))
-        try emit(args[0], scope, &code)
+        try emitExpression(args[0], scope, &code)
         code.append(.makeRecord(["$enum", "$case", "$payload"]))
     }
 
@@ -3000,7 +3003,7 @@ struct Codegen {
         guard args.count == arity else { throw Self.compileError("\(name) takes \(arity) argument\(arity == 1 ? "" : "s")", l) }
         try checkUserFunctionArguments(resolvedName, args, scope, loc: l)
         if try emitInlined(resolvedName, args, scope, &code) { return }
-        for a in args { try emit(a, scope, &code) }
+        for a in args { try emitExpression(a, scope, &code) }
         code.append(.apply(index, UInt8(arity)))
     }
 
@@ -3014,14 +3017,14 @@ struct Codegen {
 
     private mutating func emitHostCall(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         let index = try hostFunction(name, args.count, kind: .pure, l, module: scope.module)
-        for a in args { try emit(a, scope, &code) }
+        for a in args { try emitExpression(a, scope, &code) }
         code.append(.host(index, UInt8(clamping: args.count)))
     }
 
     private mutating func emitEachCall(_ op: EachOp, _ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         if try emitUnrolledQuantifier(op, args, scope, &code) { return }
         guard args.count == (op == .reduce ? 3 : 2) else { throw Self.compileError(op == .reduce ? "reduce(list, initial, (acc, x) => …)" : "\(name)(list, x => …)", l) }
-        for a in args.dropLast() { try emit(a, scope, &code) }
+        for a in args.dropLast() { try emitExpression(a, scope, &code) }
         let element = elementType(of: args[0], scope)
         code.append(try lambda(op, args[args.count - 1], element: element, scope, l))
     }
@@ -3037,7 +3040,7 @@ struct Codegen {
             return
         }
         if let message = Codegen.builtinArityProblem(fn, name: name, count: args.count) { throw Self.compileError(message, l) }
-        for a in args { try emit(a, scope, &code) }
+        for a in args { try emitExpression(a, scope, &code) }
         code.append(.call(fn, UInt8(clamping: args.count)))
     }
 
@@ -3128,17 +3131,17 @@ struct Codegen {
         let matched = Scope(parent: frame)
         matched.params[parameters[0]] = (.field(subject, "$payload"), frame)
         matched.localTypes[parameters[0]] = payload
-        try emit(args[0], scope, &code)
+        try emitExpression(args[0], scope, &code)
         code.append(.makeList(1))
         var branch: [Instr] = [.local(scope.localCount), .field("$enum"), .push(.string(name)), .binary(.eq),
                                .local(scope.localCount), .field("$case"), .push(.string(member)), .binary(.eq), .binary(.and)]
         let test = branch.count
         branch.append(.jumpIfFalse(0))
-        try emit(body, matched, &branch)
+        try emitExpression(body, matched, &branch)
         let jump = branch.count
         branch.append(.jump(0))
         branch[test] = .jumpIfFalse(Int32(branch.count))
-        try emit(args[3], frame, &branch)
+        try emitExpression(args[3], frame, &branch)
         branch[jump] = .jump(Int32(branch.count))
         exprs.append(Expr(code: branch))
         noteLambda(Int32(exprs.count - 1), "match", loc, module: scope.module)
@@ -3150,7 +3153,7 @@ struct Codegen {
     private mutating func emitJSONDecode(_ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
         guard args.count == 2, let type = jsonDecodeTypeName(args[1], scope: scope) else { throw error("use jsonDecode(text, Type)", l) }
         let schema = try jsonSchema(named: type, loc: l)
-        try emit(args[0], scope, &code)
+        try emitExpression(args[0], scope, &code)
         code.append(.push(schema))
         code.append(.call(.jsonDecode, 2))
     }
@@ -3225,6 +3228,11 @@ struct Codegen {
             throw error("unknown state \(name)", l)
         }
         return s
+    }
+
+    func changedSlot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
+        guard scope.lookupMutable(name) == nil else { throw error("\(name) is a local var here; assign it a new value with =", l) }
+        return try slot(name, l, scope: scope)
     }
 
     func checkStateMutation(_ statement: StmtAST, scope: Scope) throws {
@@ -3309,14 +3317,14 @@ struct Codegen {
                     ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
                 }
             case let .toggle(name, l):
-                ops.append(.toggle(slot: try slot(name, l, scope: scope)))
+                ops.append(.toggle(slot: try changedSlot(name, l, scope: scope)))
             case let .append(name, e, l):
-                ops.append(.append(slot: try slot(name, l, scope: scope), expr: try exprRef(e, scope)))
-            case let .remove(name, e, l): ops.append(.remove(slot: try slot(name, l, scope: scope), index: try exprRef(e, scope)))
+                ops.append(.append(slot: try changedSlot(name, l, scope: scope), expr: try exprRef(e, scope)))
+            case let .remove(name, e, l): ops.append(.remove(slot: try changedSlot(name, l, scope: scope), index: try exprRef(e, scope)))
             case let .setIndex(name, i, e, l):
-                ops.append(.setIndex(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
+                ops.append(.setIndex(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
             case let .setField(name, i, f, e, l):
-                ops.append(.setField(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
+                ops.append(.setField(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
             case let .emit(name, args): ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
             case let .timer(kind, key, delay, binding, body, loc):
                 ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, loc: loc))
@@ -3325,7 +3333,18 @@ struct Codegen {
             case let .animate(d, inner): ops.append(.animate(duration: Int32(max(0, min(60_000, d * 1000))), ops: try actionOps(inner, scope)))
             case let .ifElse(c, t, o):
                 if let folded = try foldedBranch(c, t, o, scope) {
-                    ops += try actionOps(folded, scope)
+                    let branch = try actionOps(folded, scope)
+                    let declaresLocals = branch.contains {
+                        switch $0 {
+                        case .bind, .timer(_, _, _, .bind, _): true
+                        default: false
+                        }
+                    }
+                    if declaresLocals {
+                        ops.append(.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: []))
+                    } else {
+                        ops += branch
+                    }
                 } else {
                     ops.append(.ifElse(cond: try exprRef(c, scope), then: try actionOps(t, scope), otherwise: try actionOps(o, scope)))
                 }

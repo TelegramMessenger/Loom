@@ -1,5 +1,5 @@
 import XCTest
-import simd
+import LoomSIMD
 @testable import Loom3DPhysics
 
 struct P3FuzzRandom: RandomNumberGenerator {

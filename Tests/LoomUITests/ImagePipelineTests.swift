@@ -5,9 +5,9 @@ import XCTest
 import LoomCompiler
 
 final class ImagePipelineTests: XCTestCase {
-    private func photo(_ w: Int = 40, _ h: Int = 20) -> CGImage {
+    private func photo(_ w: Int = 40, _ h: Int = 20, alpha: CGFloat = 1) -> CGImage {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: alpha))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()!
     }
@@ -185,6 +185,26 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(LoomImagePipeline.cachedBytes, 0)
     }
 
+    func testAFailedLoadIsTriedAgainByTheNextRequest() {
+        let pipeline = LoomImagePipeline()
+        var starts = 0
+        pipeline.register("photo:") { _, _, _, deliver in
+            starts += 1
+            deliver(nil, true)
+            return nil
+        }
+        for _ in 0 ..< 2 {
+            let failed = expectation(description: "failure delivered")
+            let request = pipeline.loadImage("photo:8", size: CGSize(width: 20, height: 20), scale: 2) { image, _ in
+                XCTAssertNil(image)
+                failed.fulfill()
+            }
+            wait(for: [failed], timeout: 5)
+            request?.cancel()
+        }
+        XCTAssertEqual(starts, 2)
+    }
+
     func testQueuedBakedStagesCoalesceAndPromotedRequestStartsFirst() {
         let pipeline = LoomImagePipeline()
         let blocked = expectation(description: "both workers are occupied")
@@ -253,6 +273,22 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(alpha(0, out.height - 1), 0)
         XCTAssertEqual(alpha(out.width - 1, out.height - 1), 0)
         XCTAssertEqual(alpha(out.width / 2, out.height / 2), 255)
+    }
+
+    func testCornerRoundingKeepsTranslucentPixelsInsideTheArc() throws {
+        let out = try XCTUnwrap(LoomImageTransform.apply(photo(alpha: 0.5), size: CGSize(width: 20, height: 20), scale: 2, options: LoomImageOptions(radius: 8)))
+        let data = try XCTUnwrap(out.dataProvider?.data) as Data
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+            let i = y * out.bytesPerRow + 4 * x
+            return Array(data[i..<(i + 4)])
+        }
+        let centre = pixel(out.width / 2, out.height / 2)
+        XCTAssertEqual(Int(centre[3]), 128, accuracy: 1)
+        for x in [12, out.width - 13] {
+            for y in [12, out.height - 13] {
+                XCTAssertEqual(pixel(x, y), centre, "at \(x), \(y)")
+            }
+        }
     }
 
     func testOddPointAvatarHasNoExposedEdgePixels() throws {

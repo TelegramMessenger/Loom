@@ -50,7 +50,7 @@ extension TextBox {
         enabled && point.x < floor(origins[line].x) && (selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center))
     }
 
-    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false) -> Int {
+    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
         let i = findIndex(point)
         guard i != -1 else { return -1 }
         let line = lines[i]
@@ -64,7 +64,7 @@ extension TextBox {
             let end = CTLineGetOffsetForStringIndex(line, index, nil)
             if x >= min(start, end), x < max(start, end) { return previous }
         }
-        return index == string.length ? index - 1 : index
+        return index == string.length && !allowsEnd ? index - 1 : index
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
@@ -127,7 +127,13 @@ extension TextBox {
             if nextValid && next < string.length - 1 { next += 1 }
             range.location = prevValid ? prev : prev + 1
             range.length = next - range.location
-            if prev == 0 { prevValid = false }
+            if prev == 0 {
+                prevValid = false
+                if range.location == 0, !valid(string.substring(with: NSRange(location: 0, length: 1))) {
+                    range.location = 1
+                    range.length -= 1
+                }
+            }
             if next == string.length - 1 {
                 nextValid = false
                 if valid(string.substring(with: NSRange(location: next, length: 1))) { range.length += 1 }
@@ -158,26 +164,78 @@ extension TextBox {
         return NSRange(location: location, length: length)
     }
 
-    func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil) -> [CGRect] {
-        guard selection.location != NSNotFound, !lines.isEmpty else { return [] }
-        var rest = selection
+    private func splitSelection(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        let raw = CTLineGetGlyphRuns(line)
+        guard CFArrayGetCount(raw) > 1, let runs = raw as? [CTRun], let first = runs.first else { return [] }
+        let rtl: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
+        let firstDirection = rtl(first)
+        guard runs.dropFirst().contains(where: { rtl($0) != firstDirection }) else { return [] }
+        let spans = runSpans(selection, in: line, runs: runs)
+        return spans.count > 1 ? spans : []
+    }
+
+    func runSpans(_ selection: NSRange, in line: CTLine, runs: [CTRun]) -> [ClosedRange<CGFloat>] {
+        var spans: [ClosedRange<CGFloat>] = []
+        for run in runs {
+            let range = CTRunGetStringRange(run)
+            let part = NSIntersectionRange(selection, NSRange(location: range.location, length: range.length))
+            guard part.length > 0, CTRunGetGlyphCount(run) > 0 else { continue }
+            if truncationSource != nil, (CTRunGetAttributes(run) as NSDictionary)[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil { continue }
+            var origin = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &origin)
+            let right = origin.x + CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
+            let reversed = CTRunGetStatus(run).contains(.rightToLeft)
+            let start = part.location == range.location ? (reversed ? right : origin.x) : CTLineGetOffsetForStringIndex(line, part.location, nil)
+            let end = NSMaxRange(part) == range.location + range.length ? (reversed ? origin.x : right) : CTLineGetOffsetForStringIndex(line, NSMaxRange(part), nil)
+            if start != end { spans.append(min(start, end)...max(start, end)) }
+        }
+        guard spans.count > 1 else { return spans }
+        spans.sort { $0.lowerBound < $1.lowerBound }
+        var last = 0
+        for i in 1..<spans.count {
+            let span = spans[i], previous = spans[last]
+            if span.lowerBound <= previous.upperBound + 0.5 {
+                spans[last] = previous.lowerBound...max(previous.upperBound, span.upperBound)
+            } else {
+                last += 1
+                spans[last] = span
+            }
+        }
+        spans.removeLast(spans.count - last - 1)
+        return spans
+    }
+
+    func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false) -> [CGRect] {
+        guard selection.location != NSNotFound, selection.length > 0 else { return [] }
         var rects: [CGRect] = []
-        for i in 0..<lines.count {
-            if rest.length == 0 { break }
+        for i in lines.indices {
             let line = lines[i]
             let r = lineRange(i)
-            guard NSIntersectionRange(r, rest).length > 0 else { continue }
-            let begin = rest.location
-            let length = min(r.location + r.length - begin, rest.length)
-            rest.length -= length
-            rest.location += length
+            if key.host == nil, r.location >= NSMaxRange(selection) { break }
+            let part = NSIntersectionRange(r, selection)
+            guard part.length > 0 else { continue }
             if let maxY, origins[i].y - lineHeight >= maxY { continue }
-            let end = min(begin + length, r.location + r.length)
+            let begin = part.location, end = NSMaxRange(part)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            func append(_ start: CGFloat, _ end: CGFloat) {
+                let y = origins[i].y - lineHeight + (overTiles ? 2 : lineHeight * 0.12)
+                var rect = CGRect(x: origins[i].x + start, y: y, width: end - start, height: lineHeight + ceil(descent - leading))
+                if overTiles {
+                    rect = rect.standardized
+                } else if let selectionX = selectionGeometry?.paintX {
+                    rect.origin.x = selectionX(i, rect.origin)
+                }
+                rects.append(rect)
+            }
+            let spans = splitSelection(part, in: line)
+            if !spans.isEmpty {
+                for span in spans { append(span.lowerBound, span.upperBound) }
+                continue
+            }
             let startOffset = CTLineGetOffsetForStringIndex(line, begin, nil)
             var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
-            if begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
+            if !overTiles, begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
                 var index = end - 1
                 let lower = max(1, r.location)
                 while endOffset == 0 && index >= lower {
@@ -185,13 +243,7 @@ extension TextBox {
                     index -= 1
                 }
             }
-            var rect = CGRect(x: origins[i].x + startOffset, y: origins[i].y, width: endOffset - startOffset, height: lineHeight)
-            rect.origin.y = rect.minY - rect.height + rect.height * 0.12
-            rect.size.height += ceil(descent - leading)
-            if let selectionX = selectionGeometry?.paintX {
-                rect.origin.x = selectionX(i, rect.origin)
-            }
-            rects.append(rect)
+            append(startOffset, endOffset)
         }
         return rects
     }
@@ -213,6 +265,7 @@ extension TextBox {
 final class LoomTextSelection {
     weak var element: Element?
     var range = NSRange(location: NSNotFound, length: 0)
+    var string: NSString = ""
     weak var anchorElement: Element?
     var anchor: CGPoint?
     var downLocation: CGPoint?
@@ -290,6 +343,7 @@ extension LoomView {
         let previous = textSelection.element
         textSelection.element = range.location == NSNotFound ? nil : e
         textSelection.range = textSelection.element == nil ? NSRange(location: NSNotFound, length: 0) : range
+        textSelection.string = textSelection.element.flatMap { textBox($0)?.string } ?? ""
         renderer.selectionHolder = textSelection.element
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -300,6 +354,11 @@ extension LoomView {
         if let e = textSelection.element {
             (e.renderObject as? TextLayer)?.selection = (textSelection.range, selectionColor(for: e))
         }
+    }
+
+    func dropStaleTextSelection() {
+        guard let box = textSelection.element?.textLayout as? TextBox, !box.string.isEqual(textSelection.string) else { return }
+        setTextSelection(nil, NSRange(location: NSNotFound, length: 0))
     }
 
     func preservesSelection(on target: Element) -> Bool {
@@ -378,6 +437,7 @@ extension LoomView {
             let old = (ceil(down.x), ceil(down.y))
             let new = (ceil(event.locationInWindow.x), round(event.locationInWindow.y))
             if abs(old.0 - new.0) <= 1 && abs(old.1 - new.1) <= 1 { return true }
+            textSelection.downLocation = nil
         }
         let current = textPoint(e, box, root: convert(event.locationInWindow, from: nil))
         if event.clickCount == 2, e.style.selectWhole {
@@ -395,6 +455,7 @@ extension LoomView {
         }
         let p = convert(event.locationInWindow, from: nil)
         let anchored = textSelection.anchorElement
+        let pressed = textSelection.anchor
         textSelection.anchor = nil
         textSelection.anchorElement = nil
         textSelection.downLocation = nil
@@ -402,6 +463,10 @@ extension LoomView {
            let e = anchored ?? (usesNativeParagraphTextInteraction ? selectableText(at: p)?.0 : nil),
            let box = textBox(e) {
             let local = textPoint(e, box, root: p)
+            if event.clickCount == 2, let pressed, textSelection.element === e, textSelection.range.length > 0,
+               box.wordRange(at: pressed, nativeParagraph: usesNativeParagraphTextInteraction) != box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) {
+                return true
+            }
             let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
                 (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
             if let range = range { setTextSelection(e, range) }
@@ -412,7 +477,7 @@ extension LoomView {
                 return false
             }
             var range = textSelection.range
-            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction)
+            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
             if index >= 0, index < range.location {
                 range.length += range.location - index
                 range.location = index

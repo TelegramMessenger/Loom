@@ -79,6 +79,12 @@ enum LoomSurfaceValues {
         return nil
     }
 
+    static func unplaced(_ v: Value) -> Value {
+        guard case var .record(r) = v else { return v }
+        for placement in ["playing", "x", "y", "width", "height"] { r[placement] = nil }
+        return .record(r)
+    }
+
     static func dashPattern(_ v: Value) -> [NSNumber]? {
         let list: [Value]
         switch v {
@@ -205,7 +211,7 @@ extension Renderer {
     func applySurface(_ l: LoomLayer, _ e: Element) {
         let s = e.style
         let anchor = Renderer.anchorPoint(e)
-        if l.anchorPoint != anchor { l.anchorPoint = anchor }
+        if l.modelAnchorPoint != anchor { l.anchorPoint = anchor }
         if s.blend != (l.surface?.blend ?? "") {
             l.compositingFilter = LoomSurfaceValues.blendFilter(s.blend)
             let surface = l.surfaceIfNeeded()
@@ -234,7 +240,7 @@ extension Renderer {
 
     private func applyBackdrop(_ l: LoomLayer, _ s: ElementStyle) {
         guard s.backdrop != .null, LoomSurfaceValues.field(s.backdrop, "material") == nil else {
-            if l.backgroundFilters?.isEmpty == false { l.backgroundFilters = nil }
+            if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
             return
         }
         var filters: [Any] = []
@@ -360,12 +366,7 @@ extension Renderer {
         emitter.renderMode = CAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
         let tint = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
         let playing = LoomSurfaceValues.field(v, "playing")?.isTruthy ?? true
-        var spec = v
-        if case var .record(r) = v {
-            for placement in ["playing", "x", "y", "width", "height"] { r[placement] = nil }
-            spec = .record(r)
-        }
-        let signature: Value = .list([spec, .string(e.style.image), .string(String(describing: tint.components ?? []))])
+        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .string(String(describing: tint.components ?? []))])
         guard emitter.signature != signature else {
             if emitter.playing != playing {
                 emitter.playing = playing
@@ -535,13 +536,14 @@ extension Renderer {
             s.baked?.removeFromSuperlayer()
             if let g = s.glassGroup { recycleGlassGroup(g) }
             if let m = s.material { recycleMaterial(m) }
+            if s.morphology != nil { l.shouldRasterize = false }
             s.variableBlur?.layer.removeFromSuperlayer()
             l.surface = nil
         }
         let center = CGPoint(x: 0.5, y: 0.5)
-        if l.anchorPoint != center { l.anchorPoint = center }
-        if l.compositingFilter != nil { l.compositingFilter = nil }
-        if l.backgroundFilters != nil { l.backgroundFilters = nil }
+        if l.modelAnchorPoint != center { l.anchorPoint = center }
+        if l.modelHasCompositingFilter { l.compositingFilter = nil }
+        if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
         if l.speed != 1 { l.speed = 1 }
         if l.timeOffset != 0 { l.timeOffset = 0 }
         if l.beginTime != 0 { l.beginTime = 0 }

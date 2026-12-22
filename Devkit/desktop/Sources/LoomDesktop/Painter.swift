@@ -10,7 +10,12 @@ final class Painter {
     var hovered: Element?
     var pressed: Element?
     var field: Field?
+    var selection: TextSelection?
+    let texts = FieldTexts()
+    var art: ((String, Canvas, CGRect) -> Bool)?
+    var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
+    var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
 
     init(type: Typesetter, images: Images) {
@@ -20,11 +25,12 @@ final class Painter {
 
     private func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
 
-    func paint(_ root: Element, size: CGSize, background: Ink) -> Double? {
+    func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
-        let canvas = Canvas()
-        canvas.fill(CGRect(origin: .zero, size: size), background)
-        draw(root, canvas, CGRect(origin: .zero, size: size))
+        let bounds = CGRect(origin: .zero, size: size)
+        canvas.fill(bounds, background)
+        draw(root, canvas, canvas.t.bounds(bounds))
+        if let menu { paint(menu, on: canvas) }
         return wake
     }
 
@@ -252,7 +258,8 @@ final class Painter {
         case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, c, bounds)
         case .textField, .searchField, .tokenField: input(e, c, bounds)
-        case .chart, .chartPreview, .chartLegend, .colorPicker, .timePicker, .codeField, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .codeField: code(e, c)
+        case .chart, .chartPreview, .chartLegend, .colorPicker, .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
@@ -264,7 +271,10 @@ final class Painter {
         let block = type.block(e, content: content, width: inner.width)
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
-        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign)
+        if let selection, selection.element === e {
+            for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+        }
+        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
         for mark in content.marks {
             guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
             let side = min(rect.width, rect.height * 1.25)
@@ -285,6 +295,7 @@ final class Painter {
             }
         }
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
+        if art?(name, c, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
             var c = c
@@ -365,8 +376,11 @@ final class Painter {
         c.text(block, x: Double(rect.minX), y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(rect.width), align: .center)
     }
 
+    static func source(_ e: Element) -> String { e.style.image.isEmpty ? e.style.text : e.style.image }
+
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
-        let name = e.style.image.isEmpty ? e.style.text : e.style.image
+        let name = Self.source(e)
+        if embed?(name, c, rect, radii) == true || art?(name, c, rect) == true { return }
         guard let id = images.picture(name) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
@@ -418,7 +432,7 @@ final class Painter {
         return widths.map { width in
             let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
             defer { x += w }
-            return CGRect(x: x, y: 3, width: w, height: e.frame.height - 6)
+            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
         }
     }
 
@@ -533,7 +547,7 @@ final class Painter {
             c.line(21.3, Double(bounds.midY) + 5.3)
             loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
         }
-        let layout = FieldLayout(e, type, field: active)
+        let layout = FieldLayout(e, type, field: active, texts: texts)
         c.clipping(layout.area, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
@@ -547,6 +561,20 @@ final class Painter {
             guard edit.selection.isEmpty else { return }
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
+        }
+    }
+
+    private func code(_ e: Element, _ c: Canvas) {
+        let active = field?.element === e ? field : nil
+        let digits = Array(active?.edit.text ?? texts.text(e))
+        let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
+        let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
+        for (index, cell) in FieldLayout(e, type, field: active, texts: texts).cells.enumerated() {
+            let current = active != nil && !e.style.disabled && index == min(digits.count, max(1, e.style.columns) - 1)
+            c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
+            guard digits.indices.contains(index) else { continue }
+            let block = type.line(String(digits[index]), face, ink)
+            c.text(block, x: Double(cell.minX), y: Double(cell.midY - block.size.height / 2), width: Double(cell.width), align: .center)
         }
     }
 

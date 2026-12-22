@@ -300,6 +300,7 @@ final class TextBox {
     weak var liveLayer: TextLayer?
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     var gpuiText: GPUITextNote?
+    var gpuiPlaced: GPUIText.Placed?
     #endif
     var piece: (from: Int, to: Int)?
     private(set) var pieceSource: UInt64 = 0
@@ -992,15 +993,17 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
-            let x0 = o.x + max(0, min(start, end))
-            let x1 = o.x + min(width, max(start, end))
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             let w = ceil(max(0, x1 - x0)) + pad * 2
             let top = o.y - (glyphHeight - spacing * 2) - 2
             rects.append(CGRect(x: (x0 + x1) / 2 - w / 2, y: top, width: w, height: glyphHeight + 5))
         }
         return rects
+    }
+
+    private func horizontalSpan(of line: CTLine, at origin: CGPoint, from lo: Int, to hi: Int) -> (CGFloat, CGFloat) {
+        let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
+        return (origin.x + max(0, min(start, end)), origin.x + min(LoomTypesetter.lineWidth(line), max(start, end)))
     }
 
     private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
@@ -1013,9 +1016,7 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = LoomTypesetter.lineWidth(line)
-            let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-            let x1 = min(o.x + CTLineGetOffsetForStringIndex(line, hi, nil), o.x + width)
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             rects.append(CGRect(x: x0, y: o.y - top, width: max(0, x1 - x0), height: height))
         }
         return TextBox.blockShape(rects)
@@ -1921,7 +1922,7 @@ public final class TextSystem: TextMeasurer {
         return e.effectiveForeground ?? .token("text")
     }
 
-    static func hasMarkup(_ e: Element) -> Bool { !e.style.markdown.isEmpty || !e.style.spans.isNull }
+    static func hasMarkup(_ e: Element) -> Bool { e.style.hasMarkup }
 
     static func markup(_ e: Element) -> (string: String, links: [(range: NSRange, target: String)]) {
         if !e.style.spans.isNull { let r = spanText(e.style.spans, markdown: e.style.markdown, boldInk: e.style.markdownInk, linkWeight: e.style.markdownLink); return (r.string, r.links) }
@@ -2060,7 +2061,7 @@ public final class TextSystem: TextMeasurer {
         var attrs = base.1
         attrs.apply(k, font: base.0)
         if usesNativeFont, k.lineLimit == 1, k.align == .start, !k.text.isEmpty,
-           k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline {
+           k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {
             let original: CTLine
             let source = natural ?? (width < .greatestFiniteMagnitude && !k.secret ? localNaturalBox(k, palette: theme.identity) : nil)
             if let source, let line = source.lines.first, source.key.text.utf8.elementsEqual(k.text.utf8) {
@@ -2167,7 +2168,7 @@ public final class TextSystem: TextMeasurer {
             }
         }
         var measuredLine: CTLine?
-        if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
+        if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains(where: \.isNewline) {
             let line: CTLine
             if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
                 line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
@@ -2234,7 +2235,7 @@ public final class TextSystem: TextMeasurer {
         let breakWidth = k.truncation == TextKey.balance && limit == Int.max ? TextSystem.balancedWidth(breaker, width: width) : width
         var quoteBoxes: [TextQuote] = []
         if !quoteRanges.isEmpty {
-            let q = TextSystem.quotedLines(breaker, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), attrs: attrs, font: k.font, theme: theme)
+            let q = TextSystem.quotedLines(breaker, text: string.bridged, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), attrs: attrs, font: k.font, theme: theme)
             lines = q.lines
             origins = q.origins
             maxW = q.width
@@ -2262,7 +2263,8 @@ public final class TextSystem: TextMeasurer {
                         rest = breaker.rest(at: start)
                     }
                     truncationSource = rest
-                    line = LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token: {
+                    let mode: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
+                    func token() -> CTLine {
                         var tokenAttributes = attrs
                         if usesNativeFont && (!inks.isEmpty || nativeTruncationInk != nil) {
                             let ink: Int
@@ -2275,7 +2277,9 @@ public final class TextSystem: TextMeasurer {
                             tokenAttributes.setInk(ink, color: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         }
                         return truncationToken(font: base.0, attributes: tokenAttributes)
-                    }, unfitted: { _ in breaker.line(at: start, count: count) }).line
+                    }
+                    line = LoomTypesetter.paragraphEndLine(string.bridged, from: start, maxWidth: lineWidth, truncation: mode, token: token)
+                        ?? LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: mode, token: token, unfitted: { _ in breaker.line(at: start, count: count) }).line
                     truncated = true
                 } else {
                     line = breaker.line(at: start, count: count)

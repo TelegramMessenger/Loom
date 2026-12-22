@@ -3,6 +3,7 @@
 
 pub const PAGE: u32 = 2048;
 pub const SHORT_PAGE_HEIGHT: u32 = 256;
+pub const MEDIUM_PAGE_HEIGHT: u32 = PAGE / 2;
 pub const GUTTER: u32 = 2;
 pub const PREPARED_IDLE_SWEEPS: u32 = 1;
 
@@ -13,6 +14,8 @@ pub fn padded(extent: u32) -> u32 {
 pub fn scratch_page_height(padded_height: u32) -> u32 {
     if padded_height <= SHORT_PAGE_HEIGHT {
         SHORT_PAGE_HEIGHT
+    } else if padded_height <= MEDIUM_PAGE_HEIGHT {
+        MEDIUM_PAGE_HEIGHT
     } else {
         PAGE
     }
@@ -39,18 +42,20 @@ mod tests {
     }
 
     #[test]
-    fn tall_slots_keep_full_pages() {
-        assert_eq!(scratch_page_height(SHORT_PAGE_HEIGHT + 1), PAGE);
-        assert_eq!(scratch_page_height(padded(580)), PAGE);
+    fn medium_and_tall_slots_keep_their_page_heights() {
+        assert_eq!(scratch_page_height(SHORT_PAGE_HEIGHT + 1), MEDIUM_PAGE_HEIGHT);
+        assert_eq!(scratch_page_height(padded(580)), MEDIUM_PAGE_HEIGHT);
+        assert_eq!(scratch_page_height(MEDIUM_PAGE_HEIGHT + 1), PAGE);
+        assert_eq!(scratch_page_bytes(MEDIUM_PAGE_HEIGHT), 8 * 1024 * 1024);
     }
 
     #[test]
     fn overflowing_short_pages_cost_two_megabytes_each() {
-        let before = scratch_page_bytes(SHORT_PAGE_HEIGHT) + scratch_page_bytes(PAGE);
+        let before = scratch_page_bytes(SHORT_PAGE_HEIGHT) + scratch_page_bytes(MEDIUM_PAGE_HEIGHT);
         let after = scratch_page_bytes(SHORT_PAGE_HEIGHT) * 2;
-        assert_eq!(before, 18 * 1024 * 1024);
+        assert_eq!(before, 10 * 1024 * 1024);
         assert_eq!(after, 4 * 1024 * 1024);
-        assert_eq!(before - after, 14 * 1024 * 1024);
+        assert_eq!(before - after, 6 * 1024 * 1024);
     }
 
     #[test]
