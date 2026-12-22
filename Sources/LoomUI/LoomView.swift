@@ -2309,11 +2309,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func layoutShapingInParallel(_ size: CGSize, minimum: Int = TextSystem.parallelMinimum) {
         var jobs: [(key: TextKey, widths: [CGFloat])] = []
+        var exact: Set<Int> = []
         var owners: [Element] = []
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
-                jobs.append((k, textSystem.learnedWidths(e.node)))
+                let widths = textSystem.learnedWidths(e.node)
+                if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
+                jobs.append((k, widths))
                 owners.append(e)
             }
             (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
@@ -2324,14 +2327,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             layoutEngine.layout(runtime.root, in: size)
             return
         }
-        textSystem.prepare(jobs, attach: owners)
+        textSystem.prepare(jobs, exact: exact, attach: owners)
         textSystem.deferring = true
         layoutEngine.layout(runtime.root, in: size)
         textSystem.deferring = false
         let misses = textSystem.takeDeferred()
         guard !misses.isEmpty else { return }
-        textSystem.prepare(misses.map { ($0.key, [$0.width]) })
-        for m in misses { m.element.invalidateLayout() }
+        var asked: [TextKey: Set<CGFloat>] = [:]
+        for m in misses { asked[m.key, default: []].insert(m.width) }
+        let single = Set(misses.indices.filter { asked[misses[$0].key]?.count == 1 })
+        textSystem.prepare(misses.map { ($0.key, [$0.width]) }, exact: single)
+        for m in misses {
+            textSystem.learnWrappedWidth(m.element.node, m.key, m.width)
+            m.element.invalidateLayout()
+        }
         layoutEngine.layout(runtime.root, in: size)
     }
 

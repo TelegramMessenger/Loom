@@ -610,6 +610,21 @@ public final class LayoutEngine {
         }
     }
 
+    package func asksNaturalWidth(_ e: Element, within root: Element? = nil) -> Bool {
+        var child = e
+        while child !== root, let parent = child.layoutParent {
+            let style = child.storedStyle
+            if style.width?.isFinite == true || style.maxWidth?.isFinite == true { return false }
+            switch parent.kind {
+            case .hlist, .hscroll: return true
+            case .hstack, .button: if !isFlexible(child, vertical: false), !isRigid(child) { return true }
+            default: break
+            }
+            child = parent
+        }
+        return false
+    }
+
     static func isBaseline(_ v: Value) -> Bool {
         guard case let .string(t) = v else { return false }
         return t == "firstBaseline" || t == "baseline" || t == "lastBaseline"
