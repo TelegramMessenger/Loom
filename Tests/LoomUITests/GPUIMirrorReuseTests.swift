@@ -371,9 +371,37 @@ final class GPUIMirrorReuseTests: XCTestCase {
         leaves[45].backgroundColor = color(1, 0, 0)
         let changed = mirror.frame(root: root, size: size, scale: 2, time: 3)
         XCTAssertFalse(changed.isUnchanged)
-        XCTAssertEqual(mirror.statistics.visited, 50)
+        XCTAssertEqual(mirror.statistics.visited, 2)
         XCTAssertEqual(mirror.statistics.reused, 48)
         XCTAssertEqual(mirror.items.count, 411)
+    }
+
+    func testADirtyPaneLeavesTheOtherPanesUnvisited() {
+        let root = makeRoot()
+        var panes: [CALayer] = []
+        var leaves: [CALayer] = []
+        for column in 0 ..< 4 {
+            let pane = box(CGRect(x: column * 50, y: 0, width: 48, height: 160), color(0.95, 0.95, 0.95), in: root)
+            panes.append(pane)
+            for row in 0 ..< 20 { leaves.append(box(CGRect(x: 2, y: row * 8, width: 40, height: 6), color(0, 0, 1), in: pane)) }
+        }
+        let mirror = GPUIMirror()
+        check(mirror, root, "panes start")
+        check(mirror, root, "panes still")
+        XCTAssertEqual(mirror.statistics.visited, 0)
+        leaves[5].backgroundColor = color(1, 0, 0)
+        check(mirror, root, "one pane dirty")
+        XCTAssertEqual(mirror.statistics.visited, 2)
+        XCTAssertEqual(mirror.statistics.reused, 22)
+        leaves[45].opacity = 0.4
+        check(mirror, root, "second pane dirty")
+        XCTAssertEqual(mirror.statistics.visited, 2)
+        panes[2].position.x += 1
+        check(mirror, root, "third pane moved")
+        XCTAssertGreaterThan(mirror.statistics.visited, 1)
+        leaves[0].backgroundColor = color(0, 1, 0)
+        check(mirror, root, "first pane dirty again")
+        XCTAssertEqual(mirror.statistics.visited, 2)
     }
 
     func testReusedImagesStayRegisteredAndDroppedOnesAreReleased() throws {
@@ -428,7 +456,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
             let frame = mirror.frame(root: root, size: size, scale: 2, time: Double(step))
             XCTAssertTrue(frame.animates)
             if step > 0 {
-                XCTAssertEqual(mirror.statistics.visited, 2)
+                XCTAssertEqual(mirror.statistics.visited, 1)
                 XCTAssertEqual(mirror.statistics.reused, 1)
             }
         }

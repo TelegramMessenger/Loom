@@ -59,8 +59,11 @@ final class GPUILayerContents {
     let scale: CGFloat
     var isPrepared = false
     var isRastered = false
+    var surfaceSeed: UInt32 = 0
 
     var fills: Bool { gravity == .resize }
+
+    var liveSurfaceSeed: UInt32? { (value as? IOSurface)?.seed }
 
     init?(_ shown: CALayer, model: CALayer) {
         guard var value = shown.contents as AnyObject? else { return nil }
@@ -72,6 +75,7 @@ final class GPUILayerContents {
         } else {
             image = nil
             isSurface = value is IOSurface
+            surfaceSeed = (value as? IOSurface)?.seed ?? 0
         }
         rect = shown.contentsRect
         center = shown.contentsCenter
@@ -507,6 +511,20 @@ final class GPUILayerState {
     func takeRedraw() -> Bool {
         defer { isRedrawn = false }
         return isRedrawn
+    }
+
+    func takeSurfaceChange() -> Bool {
+        guard let contents, contents.isSurface, let seed = contents.liveSurfaceSeed else { return false }
+        let changed = contents.surfaceSeed != seed
+        contents.surfaceSeed = seed
+        return changed
+    }
+
+    func carry(from parent: Emitted) {
+        emitted?.follow(parent)
+        let known = emitted ?? parent
+        for child in children { child.carry(from: known) }
+        mask?.carry(from: known)
     }
 
     func detach() {

@@ -140,6 +140,8 @@ final class GPUIMirror {
         swap(&natives, &lastNatives)
         items.removeAll(keepingCapacity: true)
         natives.removeAll(keepingCapacity: true)
+        items.reserveCapacity(lastItems.count)
+        natives.reserveCapacity(lastNatives.count)
         reuses.removeAll(keepingCapacity: true)
         emitted.removeAll(keepingCapacity: true)
         animates = false
@@ -479,6 +481,10 @@ final class GPUIMirror {
                 }
             }
             for sublayer in ordered {
+                if splice(sublayer, parent: state, space: space) {
+                    if sublayer === flattened { items.append(.popLayer) }
+                    continue
+                }
                 visit(sublayer, parent: state, space: space)
                 if sublayer === flattened { items.append(.popLayer) }
             }
@@ -548,8 +554,26 @@ final class GPUIMirror {
 
     func include(_ rect: CGRect) { extent = extent.union(rect) }
 
+    private func catchUp(_ state: GPUILayerState) {
+        guard var known = state.emitted, LoomMirrorPane.needsCatchUp(emittedFrame: known.frame, sequence: sequence),
+              let parent = state.parent, let emitted = parent.emitted else { return }
+        known.follow(emitted)
+        state.emitted = known
+    }
+
+    private func splice(_ state: GPUILayerState, parent: GPUILayerState, space: GPUIMirrorSpace) -> Bool {
+        guard LoomMirrorPane.canReuse(dirty: state.isDirty, stale: state.isStale, animated: state.isAnimated, hostedGlass: state.isHostedGlass,
+                                      redrawn: state.isRedrawn, hidden: state.isHidden, opacity: state.opacity, emittedOpacity: state.emittedOpacity,
+                                      cached: state.emitted != nil, surface: state.contents?.isSurface == true, delay: delay,
+                                      projects: space.projection != nil) else { return false }
+        let placed = space.child(state.geometry, of: parent.geometry)
+        guard !placed.facesAway else { return false }
+        return reuse(state, in: placed.space)
+    }
+
     private func reuse(_ state: GPUILayerState, in space: GPUIMirrorSpace) -> Bool {
-        guard delay == 0, space.projection == nil, let known = state.emitted, known.frame + 1 == sequence, known.flipped == space.flipped,
+        catchUp(state)
+        guard delay == 0, space.projection == nil, let known = state.emitted, !LoomMirrorPane.needsCatchUp(emittedFrame: known.frame, sequence: sequence), known.flipped == space.flipped,
               known.natives.isEmpty || known.surface == space.surface else { return false }
         let start = items.count, native = natives.count
         var moved = known.extent, shifts = false
@@ -721,7 +745,9 @@ final class GPUIMirror {
         let placed = space.child(state.geometry, of: parent.geometry)
         guard !placed.facesAway else { return }
         let redrawn = state.takeRedraw()
-        if clean, !redrawn, state.opacity == state.emittedOpacity ? reuse(state, in: placed.space) || rewrap(state, in: placed.space) : rewrap(state, in: placed.space) { return }
+        let surfaceChanged = state.takeSurfaceChange()
+        if state.contents?.isSurface == true { volatile += 1 }
+        if clean, !redrawn, !surfaceChanged, state.opacity == state.emittedOpacity ? reuse(state, in: placed.space) || rewrap(state, in: placed.space) : rewrap(state, in: placed.space) { return }
         let start = items.count, native = natives.count
         let unsupported = statistics.unsupported, drawn = statistics.drawn
         let outer = extent, wasSnapped = isSnapped
@@ -732,8 +758,8 @@ final class GPUIMirror {
             isSnapped = isSnapped || wasSnapped
         }
         if let known = state.emitted, known.frame + 1 == sequence, known.opened != known.frame {
-            for child in state.children { child.emitted?.follow(known) }
-            state.mask?.emitted?.follow(known)
+            for child in state.children { child.carry(from: known) }
+            state.mask?.carry(from: known)
         }
         state.emitted = nil
         emit(state, space: placed.space)
@@ -1241,7 +1267,7 @@ final class GPUIMirror {
     private func contents(of node: GPUIMirrorNode) -> GPUIMirrorResources.Shown? {
         guard let contents = node.state.contents else { return nil }
         let shown = resources.contents(contents, of: node.state)
-        if shown == nil || node.state.pendingImage != nil || contents.isSurface { volatile += 1 }
+        if shown == nil || node.state.pendingImage != nil { volatile += 1 }
         return shown
     }
 
