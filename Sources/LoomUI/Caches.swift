@@ -101,7 +101,7 @@ public enum LoomCaches {
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
         ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
-            + RadialRaster.cache.bytes + BarLayer.knobs.bytes
+            + RadialRaster.cache.bytes + BarLayer.knobs.bytes + LoomStoryRingImage.cache.bytes
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
 
@@ -117,6 +117,7 @@ public enum LoomCaches {
         LoomIconRaster.shared.removeAll()
         RadialRaster.cache.removeAll()
         BarLayer.knobs.removeAll()
+        LoomStoryRingImage.cache.removeAll()
         SpinnerLayer.purgeFrames()
         LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()
