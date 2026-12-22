@@ -141,6 +141,7 @@ final class Renderer {
         for layer in revivableLayers.allObjects {
             (layer as? InfiniteProgressLayer)?.revive()
             (layer as? BarLayer)?.linear?.revive()
+            (layer as? RadialProgressLayer)?.reviveRotation()
         }
     }
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
@@ -667,7 +668,7 @@ final class Renderer {
         case ObjectIdentifier(BarLayer.self): l = BarLayer(); revivableLayers.add(l)
         case ObjectIdentifier(StepSliderLayer.self): l = StepSliderLayer()
         case ObjectIdentifier(SpinnerLayer.self): l = SpinnerLayer()
-        case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer()
+        case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
         case ObjectIdentifier(WaveformLayer.self): l = WaveformLayer()
