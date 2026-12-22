@@ -119,6 +119,16 @@ final class StoryRingTests: XCTestCase {
         XCTAssertEqual(pixel(3, 60)[3], 0, Self.behaviors[11])
     }
 
+    func testHugeCountsAreClamped() {
+        let huge = model(["count": .double(1e30), "unseen": .double(1e30)])
+        XCTAssertGreaterThan(huge.count, 49)
+        XCTAssertEqual(huge.unseen, huge.count)
+        let negative = model(["count": .double(-1e30), "unseen": .double(-1e30)])
+        XCTAssertEqual(negative.count, 0)
+        XCTAssertEqual(negative.unseen, 0)
+        XCTAssertEqual(model(["count": .double(3.9), "unseen": .double(1.9)]).unseen, 1)
+    }
+
     func testActiveColourChoice() {
         var m = model(["count": .int(1), "unseen": .int(1), "colors": .string("#0000ff"), "closeColors": .string("#00ff00"), "liveColors": .string("#ff0000")])
         XCTAssertEqual(m.activeColors, [LoomTheme.rgb(0x0000ff), LoomTheme.rgb(0x0000ff)], Self.behaviors[3])

@@ -125,6 +125,21 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testHugeNumbersFromADocumentAreClamped() throws {
+        let (view, window) = try render("""
+        state many = pow(10, 30)
+        VStack {
+            ZStack { Circle().frame(width: 6, height: 6).fill("red") }.frame(width: 60, height: 60).replicate(count: many, rotation: 30).id("ring")
+            Text("abc").keyframes(reveal: [0, many], duration: 1).id("text")
+        }
+        """, trust: .untrusted)
+        XCTAssertEqual(try layer(view, "ring").surface?.replicator?.instanceCount, LoomLimits.of(.untrusted).replicas)
+        view.runtime.set("many", .double(-1e30))
+        view.updateNow()
+        XCTAssertEqual(try layer(view, "ring").surface?.replicator?.instanceCount, 1)
+        _ = window
+    }
+
     func testReplicatorRemovalRehostsChildren() throws {
         let (view, window) = try render("""
         state on = true

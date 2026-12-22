@@ -111,7 +111,7 @@ final class LoomSpriteView: SKView {
             node.xAcceleration = n("xAcceleration", 0)
             node.yAcceleration = -n("yAcceleration", 0)
             node.particlePositionRange = CGVector(dx: n("rangeX", 0), dy: n("rangeY", 0))
-            node.numParticlesToEmit = Int(n("count", 0))
+            node.numParticlesToEmit = Int(max(0, min(n("count", 0), 1_000_000)))
             node.particleColorBlendFactor = 1
             node.particleBlendMode = LoomSurfaceValues.field(v, "renderMode")?.text == "additive" ? .add : .alpha
             let color = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")

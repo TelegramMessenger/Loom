@@ -276,7 +276,7 @@ extension Renderer {
             if track == "reveal" {
                 if let text = l as? TextLayer, let box = text.box, l.mask == nil || l.mask is LoomRevealMask {
                     let total = box.string.length
-                    let from = max(0, min(total, Int((values.first ?? 0).rounded()))), to = max(0, min(total, Int((values.last ?? 0).rounded())))
+                    let from = Int(max(0, min(Double(total), (values.first ?? 0).rounded()))), to = Int(max(0, min(Double(total), (values.last ?? 0).rounded())))
                     let origin = TextLayer.origin(box, bounds: l.bounds, inset: text.inset, align: text.align)
                     let step = max(1, abs(to - from) / 256)
                     var counts = Array(stride(from: from, to: to, by: from <= to ? step : -step))
@@ -551,7 +551,7 @@ extension Renderer {
             f.getControlPoint(at: 2, values: &c2)
             let linear = c1 == [0, 0] && c2 == [1, 1]
             let delta = angles[i + 1] - angles[i]
-            let n = min(48, max(linear ? 1 : 8, Int((abs(delta) / (.pi / 12) - 1e-9).rounded(.up))))
+            let n = min(48, max(linear ? 1 : 8, Int(min(48, (abs(delta) / (.pi / 12) - 1e-9).rounded(.up)))))
             for j in 1...n {
                 let u = Double(j) / Double(n)
                 let eased = linear ? u : LoomTransformComposer.bezier(Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), u)

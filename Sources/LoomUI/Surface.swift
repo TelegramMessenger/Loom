@@ -284,8 +284,8 @@ extension Renderer {
             surface.hostChanged = true
         }
         r.frame = l.bounds
-        let count = Int(LoomSurfaceValues.number(v, "count", "value", default: v.asDouble.map { CGFloat($0) } ?? 1))
-        r.instanceCount = max(1, min(count, limits.replicas))
+        let count = LoomSurfaceValues.number(v, "count", "value", default: v.asDouble.map { CGFloat($0) } ?? 1)
+        r.instanceCount = count.isNaN ? 1 : Int(max(1, min(count, CGFloat(limits.replicas))))
         var t = CATransform3DIdentity
         let x = LoomSurfaceValues.number(v, "x", default: 0), y = LoomSurfaceValues.number(v, "y", default: 0)
         if x != 0 || y != 0 { t = CATransform3DTranslate(t, x, y, 0) }

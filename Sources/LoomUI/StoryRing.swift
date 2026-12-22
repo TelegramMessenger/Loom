@@ -31,8 +31,8 @@ struct LoomStoryRingModel: Hashable {
     init(_ v: Value, theme: LoomTheme) {
         seen = LoomStoryRingModel.defaultSeen(theme)
         guard case let .record(r) = v else { return }
-        if let x = r["count"]?.asDouble, x.isFinite { count = max(0, Int(x)) }
-        if let x = r["unseen"]?.asDouble, x.isFinite { unseen = max(0, min(count, Int(x))) }
+        if let x = r["count"]?.asDouble, x.isFinite { count = Int(max(0, min(x, 1_000_000))) }
+        if let x = r["unseen"]?.asDouble, x.isFinite { unseen = Int(max(0, min(x, Double(count)))) }
         active = r["active"].map { $0.isTruthy } ?? (unseen > 0)
         close = r["close"]?.isTruthy ?? false
         live = r["live"]?.isTruthy ?? false
