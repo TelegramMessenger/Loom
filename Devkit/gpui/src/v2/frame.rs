@@ -30,6 +30,33 @@ fn check_floats(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn unpremultiply_pixel(pixel: &mut [u8; 4]) {
+    let [color @ .., alpha] = pixel;
+    if (1..255).contains(alpha) {
+        let alpha = *alpha as f32 / 255.;
+        for channel in color {
+            *channel = (*channel as f32 / alpha) as u8;
+        }
+    }
+}
+
+pub(super) fn unpremultiply(bgra: &mut [u8]) {
+    let (blocks, rest) = bgra.as_chunks_mut::<16>();
+    for block in blocks {
+        let pixels = block.as_chunks_mut::<4>().0;
+        let translucent = pixels
+            .iter()
+            .fold(0, |bits, pixel| bits | pixel[3].wrapping_add(1) & !1);
+        if translucent != 0 {
+            pixels.iter_mut().for_each(unpremultiply_pixel);
+        }
+    }
+    rest.as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(unpremultiply_pixel);
+}
+
 pub(super) struct Texture {
     atlas: Rc<dyn PlatformAtlas>,
     key: AtlasKey,
@@ -79,8 +106,8 @@ impl Texture {
         for bytes in bgra.chunks_exact(stride) {
             data.extend_from_slice(&bytes[..row]);
         }
-        let image = gpui::BgraImage::from_premultiplied_bgra(w, h, data)?;
-        Self::upload(renderer, w, h, image.into_bytes())
+        unpremultiply(&mut data);
+        Self::upload(renderer, w, h, data)
     }
 }
 

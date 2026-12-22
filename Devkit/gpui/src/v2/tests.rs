@@ -272,6 +272,22 @@ fn mask_transform_and_diagonal_gradient() {
 }
 
 #[test]
+fn unpremultiply_matches_gpui() {
+    let pixels: Vec<[u8; 4]> = (0..=255)
+        .flat_map(|a| (0..=255).map(move |c| [c, 255 - c, c / 2, a]))
+        .collect();
+    for (step, count) in [(1, 65536), (257, 65536), (4099, 65533), (4099, 3), (7, 1)] {
+        let mut bytes = (0..count)
+            .flat_map(|i| pixels[i * step % pixels.len()])
+            .collect::<Vec<_>>();
+        let expected =
+            gpui::BgraImage::from_premultiplied_bgra(count as u32, 1, bytes.clone()).unwrap();
+        frame::unpremultiply(&mut bytes);
+        assert_eq!(bytes.as_chunks::<4>().0, expected.pixels());
+    }
+}
+
+#[test]
 fn resource_lifetime_and_atomic_validation() {
     let mut s = surface(32, 32);
     let mut first = List::new();
