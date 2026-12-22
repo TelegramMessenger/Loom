@@ -689,6 +689,61 @@ final class LoomContextInkTests: XCTestCase {
         XCTAssertEqual(try pixels(scale: 2) { context in XCTAssertTrue(ink.draw(in: context, dirtyRect: bounds)) }, wideExpected)
     }
 
+    func testShadowsMatchCoreGraphicsAtEveryScale() throws {
+        let box = "Rect().frame(width: 30, height: 16).background(\"#ffffff\").cornerRadius(4)"
+        let dot = "ZStack { Circle().frame(width: 16, height: 16).fill(\"#ffffff\") }.frame(width: 30, height: 16)"
+        let rounded = NSBezierPath(roundedRect: CGRect(x: 20, y: 10, width: 30, height: 16), xRadius: 4, yRadius: 4)
+        let circle = NSBezierPath(ovalIn: CGRect(x: 27, y: 10, width: 16, height: 16))
+        for (source, path, radius, x, y, opacity) in [
+            (box + ".shadow(radius: 6, x: 3, y: 4, opacity: 0.5)", rounded, 6.0, 3.0, 4.0, 0.5),
+            (box + ".shadow(6)", rounded, 6.0, 0.0, 2.0, 0.18),
+            (dot + ".shadow(radius: 4, y: 5, opacity: 0.6, path: false)", circle, 4.0, 0.0, 5.0, 0.6),
+        ] {
+            let ink = try shadowInk(source)
+            for scale: CGFloat in [1, 2] {
+                let expected = try pixels(scale: scale) { context in
+                    context.translateBy(x: 0, y: 40)
+                    context.scaleBy(x: 1, y: -1)
+                    context.setShadow(offset: CGSize(width: x * scale, height: -y * scale), blur: radius * scale, color: CGColor(gray: 0, alpha: opacity))
+                    NSColor.white.setFill()
+                    path.fill()
+                }
+                let actual = try pixels(scale: scale) { context in
+                    context.translateBy(x: 0, y: 40)
+                    context.scaleBy(x: 1, y: -1)
+                    XCTAssertTrue(ink.draw(in: context, dirtyRect: CGRect(x: 0, y: 0, width: 72, height: 40), flipped: true))
+                }
+                XCTAssertLessThanOrEqual(zip(actual, expected).map { abs(Int($0) - Int($1)) }.max() ?? 255, 2, "\(source) at \(scale)x")
+            }
+        }
+    }
+
+    func testShadowKeepsItsSizeInAScaledAppKitContext() throws {
+        let ink = try shadowInk("Rect().frame(width: 30, height: 16).background(\"#ffffff\").shadow(radius: 6, x: 8, y: 6, opacity: 1)")
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 144, pixelsHigh: 80, bitsPerSample: 8, samplesPerPixel: 4,
+                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 576, bitsPerPixel: 32))
+        rep.size = NSSize(width: 72, height: 40)
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep)).cgContext
+        context.translateBy(x: 0, y: 40)
+        context.scaleBy(x: 1, y: -1)
+        XCTAssertTrue(ink.draw(in: context, dirtyRect: CGRect(x: 0, y: 0, width: 72, height: 40), flipped: true))
+        let expected = NSBitmapImageRep(cgImage: try XCTUnwrap(ink.renderedImage(scale: 2)))
+        for (x, y) in [(110, 58), (62, 56), (45, 40), (10, 10)] {
+            XCTAssertEqual(try XCTUnwrap(rep.colorAt(x: x, y: y)).alphaComponent, try XCTUnwrap(expected.colorAt(x: x, y: y)).alphaComponent, accuracy: 0.02, "\(x),\(y)")
+        }
+    }
+
+    private func shadowInk(_ source: String) throws -> LoomContextInk {
+        let document = try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            \(source).offset(x: 20, y: 10)
+        }.frame(width: 72, height: 40)
+        """)
+        let ink = LoomContextInk(document: document)
+        ink.prepare(state: [:], size: CGSize(width: 72, height: 40), theme: .light)
+        return ink
+    }
+
     private func pixels(scale: CGFloat, installsGraphicsContext: Bool = true, draw: (CGContext) -> Void) throws -> Data {
         let width = Int(72 * scale)
         let height = Int(40 * scale)

@@ -75,6 +75,49 @@ public final class LoomContextInk {
         }
     }
 
+    private struct Shadow {
+        let color: CGColor
+        let radius: CGFloat
+        let offset: CGSize
+        let caster: CGPath?
+
+        func extent(of content: [Paint]) -> CGRect {
+            let box = caster?.boundingBoxOfPath ?? content.reduce(CGRect.null) { $0.union($1.bounds) }
+            return box.offsetBy(dx: offset.width, dy: offset.height).insetBy(dx: -2 * radius, dy: -2 * radius)
+        }
+
+        func draw(in context: CGContext, casting content: [Paint]) {
+            let device = context.userSpaceToDeviceSpaceTransform
+            let scale = max(hypot(device.a, device.b), hypot(device.c, device.d))
+            let extent = extent(of: content)
+            let pixels = extent.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            let area = pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+            guard scale > 0, LoomRuntimeLimits.isSane(area), LoomRuntimeLimits.bitmap(width: area.width, height: area.height, scale: scale) != nil,
+                  let layer = LoomRasterSpace.context(width: Int(pixels.width), height: Int(pixels.height), space: LoomRasterSpace.sRGB) else { return }
+            let away = 2 * (area.width + abs(offset.width))
+            layer.translateBy(x: -pixels.minX, y: pixels.maxY)
+            layer.scaleBy(x: scale, y: -scale)
+            layer.setShadow(offset: CGSize(width: (away + offset.width) * scale, height: -offset.height * scale), blur: radius * scale, color: color)
+            layer.translateBy(x: -away, y: 0)
+            if let caster {
+                layer.addPath(caster)
+                layer.fillPath()
+            } else {
+                layer.beginTransparencyLayer(auxiliaryInfo: nil)
+                _ = LoomContextInk.drawing(in: layer, flipped: true) {
+                    for op in content { op.draw(in: layer, dirtyRect: .infinite) }
+                }
+                layer.endTransparencyLayer()
+            }
+            guard let image = layer.makeImage() else { return }
+            context.saveGState()
+            context.translateBy(x: area.minX, y: area.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: area.size))
+            context.restoreGState()
+        }
+    }
+
     private indirect enum Paint {
         case fill(Shape, NSColor)
         case stroke(CGRect, CGPath, NSColor, CGFloat, Bool)
@@ -87,11 +130,12 @@ public final class LoomContextInk {
         case picture(Picture)
         case masked(CGRect, [Paint], [Paint])
         case transformed(CGAffineTransform, CGRect, [Paint])
+        case shadow(Shadow, CGRect, [Paint])
 
         var bounds: CGRect {
             switch self {
             case let .fill(shape, _), let .clip(shape, _), let .cutout(shape, _, _): return shape.bounds
-            case let .stroke(bounds, _, _, _, _), let .text(_, bounds), let .line(_, _, bounds, _), let .masked(bounds, _, _), let .transformed(_, bounds, _): return bounds
+            case let .stroke(bounds, _, _, _, _), let .text(_, bounds), let .line(_, _, bounds, _), let .masked(bounds, _, _), let .transformed(_, bounds, _), let .shadow(_, bounds, _): return bounds
             case let .vector(vector): return vector.bounds
             case let .gradient(gradient): return gradient.shape.bounds
             case let .picture(picture): return picture.clip?.bounds ?? picture.bounds
@@ -172,6 +216,9 @@ public final class LoomContextInk {
                 let local = dirtyRect.applying(transform.inverted())
                 for op in content { op.draw(in: context, dirtyRect: local) }
                 context.restoreGState()
+            case let .shadow(shadow, _, content):
+                shadow.draw(in: context, casting: content)
+                for op in content { op.draw(in: context, dirtyRect: dirtyRect) }
             }
         }
     }
@@ -478,19 +525,56 @@ public final class LoomContextInk {
         let style = element.style
         guard style.opacity == 1,
               style.rotation3D == .null,
-              style.shadow == 0, style.shadowStyle == .null, style.shader == .null else { return nil }
+              style.shader == .null else { return nil }
+        let shadowed = style.shadow > 0 || style.shadowStyle != .null
         if element.kind.isTransparent {
-            guard style.gradient == .null, style.mask == .null else { return nil }
+            guard style.gradient == .null, style.mask == .null, !shadowed else { return nil }
             return children(element, origin: origin, theme: theme, fonts: fonts)
         }
         let frame = element.frame.offsetBy(dx: origin.x + style.offsetX, dy: origin.y + style.offsetY)
-        guard style.mask != .null else { return unmasked(element, frame: frame, theme: theme, fonts: fonts) }
-        guard !style.preventsCapture, let content = unmasked(element, frame: frame, theme: theme, fonts: fonts),
+        guard style.mask != .null else {
+            guard let content = unmasked(element, frame: frame, theme: theme, fonts: fonts) else { return nil }
+            return shadowed ? shadow(element, frame: frame, theme: theme, content: content) : content
+        }
+        guard !shadowed, !style.preventsCapture, let content = unmasked(element, frame: frame, theme: theme, fonts: fonts),
               let mask = mask(element, frame: frame, theme: theme, fonts: fonts) else { return nil }
         switch mask {
         case .none: return content
         case let .alpha(paints): return content.isEmpty || paints.isEmpty ? [] : [.masked(frame, content, paints)]
         }
+    }
+
+    private static func shadow(_ element: Element, frame: CGRect, theme: LoomTheme, content: [Paint]) -> [Paint]? {
+        let style = element.style
+        guard !style.clip else { return nil }
+        var color = LoomTheme.rgb(0)
+        var radius = style.shadow
+        var opacity: CGFloat = 0.18
+        var x: CGFloat = 0
+        var y = radius / 3
+        var followsContent = false
+        if case .record = style.shadowStyle {
+            let value = style.shadowStyle
+            radius = LoomEffects.number(LoomEffects.field(value, "radius")) ?? 6
+            color = theme.color(ColorRef(LoomEffects.field(value, "color") ?? .null), default: "black")
+            opacity = LoomEffects.number(LoomEffects.field(value, "opacity")) ?? 0.18
+            x = LoomEffects.number(LoomEffects.field(value, "x")) ?? 0
+            y = LoomEffects.number(LoomEffects.field(value, "y")) ?? radius / 3
+            followsContent = !style.pathData.isEmpty || LoomEffects.field(value, "path") == .bool(false)
+        }
+        guard radius.isFinite, radius >= 0, x.isFinite, y.isFinite,
+              let tinted = color.copy(alpha: color.alpha * min(max(opacity, 0), 1)) else { return nil }
+        var caster: CGPath?
+        if !followsContent {
+            let radii = LoomCornerRadii(style.corners, fallback: style.cornerRadius)
+            if let radii, radii.masked || !radii.equal { return nil }
+            let corner = element.kind == .circle ? min(frame.width, frame.height) / 2 : radii?.topLeading ?? style.cornerRadius
+            let width = max(0, min(corner, frame.width / 2)), height = max(0, min(corner, frame.height / 2))
+            caster = CGPath(roundedRect: frame, cornerWidth: width, cornerHeight: height, transform: nil)
+        }
+        let cast = Shadow(color: tinted, radius: radius, offset: CGSize(width: x, height: y), caster: caster)
+        let bounds = content.reduce(cast.extent(of: content)) { $0.union($1.bounds) }
+        return [.shadow(cast, bounds, content)]
     }
 
     private static func mask(_ element: Element, frame bounds: CGRect, theme: LoomTheme, fonts: TextSources) -> Mask? {
