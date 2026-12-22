@@ -1905,9 +1905,11 @@ final class TextLayer: LoomLayer {
         for (i, item) in items.enumerated() {
             let frame = item.rect.offsetBy(dx: o.x, dy: o.y)
             emojiBounds = emojiBounds.union(frame)
-            if i == emoji.count {
-                let l = CALayer()
-                l.contentsGravity = .resize
+            let isNew = i == emoji.count
+            let firstMedia = isNew ? renderer?.images?.inlineMedia(item.id, size: frame.size, tint: tint) : nil
+            if isNew {
+                let l = firstMedia?.layer ?? CALayer()
+                if firstMedia == nil { l.contentsGravity = .resize }
                 addSublayer(l)
                 emoji.append(EmojiSlot(layer: l))
             }
@@ -1938,11 +1940,13 @@ final class TextLayer: LoomLayer {
                 old.hosted(in: nil)
                 emoji[i].playable = false
             }
-            if let media = renderer?.images?.inlineMedia(item.id, size: frame.size, tint: tint) {
+            if let media = isNew ? firstMedia : renderer?.images?.inlineMedia(item.id, size: frame.size, tint: tint) {
                 let m = media.layer
-                m.contentsScale = contentsScale
-                m.frame = frame
-                replaceSublayer(l, with: m)
+                if !isNew {
+                    m.contentsScale = contentsScale
+                    m.frame = frame
+                    replaceSublayer(l, with: m)
+                }
                 media.hosted(in: renderer?.mediaOwnerView)
                 key.scale = nil
                 key.tint = tint

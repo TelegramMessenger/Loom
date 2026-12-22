@@ -41,12 +41,14 @@ private final class TestInlineMedia: LoomInlineMedia {
 private final class MediaSource: LoomImageSource {
     var made: [TestInlineMedia] = []
     var names: [String] = []
+    var asked: [String] = []
     func handles(_ name: String) -> Bool { name.hasPrefix("emoji:") }
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         names.append(name)
         return nil
     }
     func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? {
+        asked.append(id)
         guard id.hasPrefix("lottie:") else { return nil }
         let media = TestInlineMedia(id: id, tint: tint)
         made.append(media)
@@ -673,6 +675,46 @@ final class InlineEmojiTests: XCTestCase {
         source.made.removeAll()
         XCTAssertNil(weakView)
         XCTAssertEqual(TestInlineMedia.live, 0, "inline media ends with its view")
+    }
+
+    func testNewPlayersKeepTheOrderPlaceAndSpoilerOfTheirSlots() throws {
+        let source = MediaSource()
+        let doc = try LoomCompiler.compile("""
+        state label = []
+        VStack { Text(spans: label).frame(width: 240, height: 28).id("label") }
+        """)
+        func span(_ id: String, spoiler: Bool = false) -> Value {
+            .record(["text": .string("X"), "emoji": .string(id), "spoiler": .bool(spoiler)])
+        }
+        let first = [span("1"), span("lottie:2", spoiler: true), span("lottie:3")]
+        let view = LoomView(document: doc, initialState: ["label": .list(first)], frame: NSRect(x: 0, y: 0, width: 260, height: 44), images: source)
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "label")?.renderObject as? TextLayer)
+        func slots() -> [CALayer] { layer.sublayers?.filter { !($0 is CAEmitterLayer) } ?? [] }
+        func assertPlaced(_ slots: [CALayer]) throws {
+            let box = try XCTUnwrap(layer.box)
+            let origin = TextLayer.origin(box, bounds: layer.bounds, inset: layer.inset, align: layer.align)
+            XCTAssertEqual(slots.map(\.frame), box.emojiRects().map { $0.rect.offsetBy(dx: origin.x, dy: origin.y) })
+            XCTAssertTrue(slots.allSatisfy { $0.contentsScale == layer.contentsScale })
+        }
+        let shown = slots()
+        XCTAssertEqual(source.asked, ["1", "lottie:2", "lottie:3"])
+        XCTAssertEqual(source.names, ["emoji:1"])
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertTrue(shown[1] === source.made[0].layer)
+        XCTAssertTrue(shown[2] === source.made[1].layer)
+        XCTAssertEqual(shown.map(\.opacity), [1, 0, 1])
+        try assertPlaced(shown)
+
+        view.runtime.set("label", .list(first + [span("lottie:4"), span("5")]))
+        view.updateNow()
+        let grown = slots()
+        XCTAssertEqual(source.asked, ["1", "lottie:2", "lottie:3", "lottie:4", "5"])
+        XCTAssertEqual(grown.count, 5)
+        XCTAssertTrue(zip(shown, grown).allSatisfy { $0 === $1 })
+        XCTAssertTrue(grown[3] === source.made[2].layer)
+        XCTAssertTrue(source.made.allSatisfy { $0.view === view })
+        try assertPlaced(grown)
     }
 
     func testPlaybackFollowsTheViewOnceItGetsItsFrame() throws {
