@@ -1369,10 +1369,14 @@ enum KMath {
         let name = names[Int(n)]
         if case let .record(r) = base {
             guard let i = r.shape.index(of: name), i >= 0, i < r.values.count else {
-                cache = UInt64(r.shape.id) << 32 | UInt64(UInt32.max)
+                if r.shape.id != UInt32.max {
+                    cache = UInt64(r.shape.id) << 32 | UInt64(UInt32.max)
+                }
                 return .null
             }
-            cache = UInt64(r.shape.id) << 32 | UInt64(i)
+            if r.shape.id != UInt32.max {
+                cache = UInt64(r.shape.id) << 32 | UInt64(i)
+            }
             return r.values[i]
         }
         return VM.field(base, name)

@@ -246,7 +246,9 @@ enum KLoopStore {
         if UInt32(truncatingIfNeeded: c >> 32) == rec.shape.id, UInt32(truncatingIfNeeded: c) != UInt32.max {
             at = Int(UInt32(truncatingIfNeeded: c))
         } else if let i = rec.shape.index(of: name) {
-            cache = UInt64(rec.shape.id) << 32 | UInt64(i)
+            if rec.shape.id != UInt32.max {
+                cache = UInt64(rec.shape.id) << 32 | UInt64(i)
+            }
             at = i
         }
         if let i = at, i < 0 || i >= rec.values.count { at = nil }
@@ -288,7 +290,7 @@ enum KLoopStore {
             return nil
         }
         old = .null
-        guard rec.shape.id == shape.id, rec.count == n, rec.values.count == n else {
+        guard rec.shape === shape || (rec.shape.id != UInt32.max && rec.shape.id == shape.id), rec.count == n, rec.values.count == n else {
             target = .record(rec)
             return nil
         }
@@ -321,7 +323,7 @@ enum KLoopStore {
             return false
         }
         old = .null
-        guard rec.shape.id == shape.id, rec.count == n, rec.values.count == n, start >= 0, start + n <= operands.count else {
+        guard rec.shape === shape || (rec.shape.id != UInt32.max && rec.shape.id == shape.id), rec.count == n, rec.values.count == n, start >= 0, start + n <= operands.count else {
             target = .record(rec)
             return false
         }
