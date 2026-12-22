@@ -1457,7 +1457,7 @@ public final class P3World {
             let oxf = shapeTransform(other, sims[ob].transform)
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shapes[s].category & shapes[other].mask != 0 && shapes[other].category & shapes[s].mask != 0 {
+                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shouldCollide(s, other) {
                     let t = timeOfImpact(s, s0, other, oxf, tMax: tMin)
                     if t < tMin { tMin = t }
                 }
