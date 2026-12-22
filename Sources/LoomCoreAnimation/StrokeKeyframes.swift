@@ -100,13 +100,17 @@ public struct StrokeKeyframes: Equatable, Sendable {
         let from = values[index]
         let to = values[index + 1]
         let local = (progress - start) / (end - start)
+        let fraction: Double
         switch segments[index] {
         case .hold:
             return from
         case .linear:
-            return from + (to - from) * local
+            fraction = local
         case .eased(let easing):
-            return from + (to - from) * easing.value(at: local)
+            fraction = easing.value(at: local)
         }
+        let delta = to - from
+        if delta.isFinite { return from + delta * fraction }
+        return from * (1 - fraction) + to * fraction
     }
 }
