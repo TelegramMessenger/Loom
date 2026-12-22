@@ -549,7 +549,7 @@ final class LoomDeveloperSession {
             guard index == index.rounded(), index >= 0, titles == 0 || Int(index) < titles else {
                 throw LoomToolError("cannot select in #\(id): index \(args.positional[1].text) is out of range\(titles > 0 ? "; it has \(titles) segments, from 0" : "")")
             }
-            guard view.automationSelect(element, index: Int(index)) else { throw LoomToolError("cannot select in #\(id): it is disabled") }
+            guard view.automationSelect(element, index: Int(index)) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
             let target = args.named["to"] ?? (args.positional.count == 2 ? args.positional[1] : nil)
             guard args.positional.count == (args.named["to"] == nil ? 2 : 1), Set(args.named.keys).isSubset(of: ["to"]),

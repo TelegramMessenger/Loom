@@ -327,13 +327,14 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
-        guard element.kind == .segments, !element.style.disabled else { return false }
+        guard element.kind == .segments, !element.style.disabled, !isBusy(element) else { return false }
         pickSegment(element, index, changed: Double(index) != element.style.value.rounded(.towardZero))
         return true
     }
 
     @_spi(LoomTools) public func automationMove(_ element: Element, to index: Int) -> String? {
         guard reorder == nil else { return "a drag is in progress" }
+        guard !isBusy(element) else { return "it is busy" }
         guard let (forEach, row) = reorderItem(containing: element) else { return "neither it nor a row around it is in a loop with .onMove { … }" }
         guard let from = reorderIndex(forEach, row) else { return "its row is not realised; scroll(…) to it first" }
         guard let range = moveRange(forEach, around: from) else { return "its row cannot move (.moveDisabled)" }
