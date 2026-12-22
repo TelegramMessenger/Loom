@@ -615,10 +615,11 @@ struct Codegen {
                         ready.append(name)
                     }
                 case let .callAction(callee, _, _):
-                    if Builtin.named(callee) != nil || EachOp.named(callee) != nil || knownPure.contains(callee) {
+                    let linked = modules?.symbol(callee, module: modules?.origins[name] ?? 0) ?? callee
+                    if Builtin.named(callee) != nil || EachOp.named(callee) != nil || knownPure.contains(linked) {
                         ready.append(name)
-                    } else if file.actionFunctions[callee] != nil {
-                        waiting[callee, default: []].append(name)
+                    } else if file.actionFunctions[linked] != nil {
+                        waiting[linked, default: []].append(name)
                     }
                 default:
                     break
@@ -635,6 +636,9 @@ struct Codegen {
             }
         }
         pureFunctions.sort { $0.loc.offset < $1.loc.offset }
+        for name in resolvedActionFunctions.keys where (modules?.origins[name] ?? 0) != 0 {
+            resolvedActionFunctions[name] = nil
+        }
         for (_, af) in resolvedActionFunctions {
             guard Builtin.named(af.name) == nil, EachOp.named(af.name) == nil else { throw error("func \(af.name) has the name of a built-in function", af.loc) }
         }

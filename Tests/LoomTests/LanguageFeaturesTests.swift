@@ -417,6 +417,38 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(text(LoomRuntime(document: try Document(data: document.encoded()))), ["Module: Shared", "Shared", "Module: Screen"])
     }
 
+    func testModuleFuncsMadeOfOnePureCallAreLinked() throws {
+        let modules = [
+            "./base.loom": "func shout(value) { upper(value) }",
+            "./size.loom": """
+            import format
+            func size(value) { format.bytes(value) }
+            """,
+            "./parts.loom": """
+            import "./base.loom"
+            func heading(value) { shout(value) }
+            component Tile { Text(heading("component")) }
+            """,
+        ]
+        let document = try LoomCompiler.compile("""
+        import parts from "./parts.loom"
+        import "./size.loom"
+        func total(value) { size(value) }
+        VStack { parts.Tile(); Text(parts.heading("direct")); Text(total(1536)) }
+        """, modules: { path, _ in
+            LoomModuleSource(id: path, text: try XCTUnwrap(modules[path]))
+        })
+        XCTAssertEqual(text(LoomRuntime(document: document, libraries: .standard)), ["COMPONENT", "DIRECT", "1.5 KB"])
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        import actions from "./actions.loom"
+        Text(actions.save("entry"))
+        """, modules: { path, _ in
+            LoomModuleSource(id: path, text: "func save(value) { store(value) }")
+        })) { error in
+            XCTAssertTrue(String(describing: error).contains("actions.save is not a function actions exports"), "\(error)")
+        }
+    }
+
     func testModuleCyclesAndConflictingExportsAreDiagnosed() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("""
         import "./a.loom"

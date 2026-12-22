@@ -172,7 +172,9 @@ struct ModuleGraph {
 
         mutating func connect(_ file: FileAST, id: Int, sourceID: String?) throws {
             var own: [String: String] = [:]
-            let names = Array(file.components.keys) + file.functions.map(\.name) + file.state.map { $0.0 }
+            let singleCalls = id == 0 ? [:] : file.actionFunctions.filter { $0.value.isSingleCall }
+            let functionNames = file.functions.map(\.name) + Array(singleCalls.keys)
+            let names = Array(file.components.keys) + functionNames + file.state.map { $0.0 }
             for name in names.sorted() {
                 let linked = id == 0 ? name : "@\(id).\(name)"
                 guard own.updateValue(linked, forKey: name) == nil else {
@@ -234,7 +236,20 @@ struct ModuleGraph {
             for function in file.functions {
                 guard let key = own[function.name] else { continue }
                 entry.functions.append((key, function.params, function.body, function.loc))
-                let types = file.functionTypes[function.name]
+                if let bindings = file.funcBindings[function.name] {
+                    let generics = file.functionTypes[function.name]?.generics ?? []
+                    entry.funcBindings[key] = bindings.map {
+                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: visibleTypes, generics: generics) }, value: $0.value, loc: $0.loc)
+                    }
+                }
+            }
+            for (name, action) in singleCalls {
+                guard let key = own[name] else { continue }
+                entry.actionFunctions[key] = action
+            }
+            for name in functionNames {
+                guard let key = own[name] else { continue }
+                let types = file.functionTypes[name]
                 let generics = types?.generics ?? []
                 if let types {
                     entry.functionTypes[key] = FunctionTypes(
@@ -242,11 +257,6 @@ struct ModuleGraph {
                         result: types.result.map { remap($0, table: visibleTypes, generics: generics) },
                         generics: generics
                     )
-                }
-                if let bindings = file.funcBindings[function.name] {
-                    entry.funcBindings[key] = bindings.map {
-                        PureBinding(name: $0.name, type: $0.type.map { remap($0, table: visibleTypes, generics: generics) }, value: $0.value, loc: $0.loc)
-                    }
                 }
             }
             for (name, expr, loc) in file.state {
@@ -305,6 +315,16 @@ struct ModuleGraph {
     }
 }
 
+extension ActionFuncAST {
+    var isSingleCall: Bool {
+        guard !isAsync, body.count == 1 else { return false }
+        switch body[0] {
+        case .host, .callAction: return true
+        default: return false
+        }
+    }
+}
+
 extension FileAST {
     static func parseModule(_ source: String) throws -> FileAST {
         var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
@@ -317,7 +337,8 @@ extension FileAST {
     var isModule: Bool {
         roots.isEmpty && handlers.isEmpty && sources.isEmpty && meta.isEmpty && requirements.isEmpty && shaders.isEmpty && voxels.isEmpty && gameAssets.isEmpty && title.isEmpty
             && state.allSatisfy { constantNames.contains($0.0) }
-            && (!components.isEmpty || !functions.isEmpty || !state.isEmpty || !types.isEmpty || !moduleImports.isEmpty)
+            && (!components.isEmpty || !functions.isEmpty || actionFunctions.values.contains { $0.isSingleCall }
+                || !state.isEmpty || !types.isEmpty || !moduleImports.isEmpty)
     }
 }
 
