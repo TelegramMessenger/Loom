@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the live demo window: demo/build.sh [output]
 set -eu
+unset CDPATH
 cd "$(dirname "$0")/.."
 out=${1:-target/LoomGPUIDemo}
 cargo build --release --locked --features demo
