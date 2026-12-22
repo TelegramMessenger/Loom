@@ -27,6 +27,8 @@ final class Screen: LoomRuntimeDelegate {
     private var traced = ""
     private var longPress: (() -> Void)?
     private var sessions: UInt32 = 0
+    private var scrollRouter = ScrollRouter()
+    private var requestedMore = Set<ObjectIdentifier>()
     var emitted: ((String, [Value]) -> Bool)?
     var onFieldSync: ((Field?, Bool) -> Void)?
     let title: String
@@ -279,7 +281,10 @@ final class Screen: LoomRuntimeDelegate {
         hover(p)
     }
 
-    func exit() { hover(nil) }
+    func exit() {
+        scrollRouter.reset()
+        hover(nil)
+    }
 
     private func cancelLongPress() {
         longPress?()
@@ -405,29 +410,58 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
-        var dx = dx
-        let sideways = abs(dx) > abs(dy)
         if let (e, local) = hit(p, { $0.style.onScroll != nil && !$0.style.disabled }), let action = e.style.onScroll {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
         }
-        let vertical = hit(p) { $0.kind == .scroll && $0.maxScrollOffset > 0 && (dy < 0 ? $0.scrollOffset.y < $0.maxScrollOffset : $0.scrollOffset.y > 0) }?.element
-        let horizontal = hit(p) { $0.kind == .hscroll && $0.contentSize.width > $0.frame.width }?.element
-        if !sideways, let e = vertical {
-            e.scrollOffset.y = min(max(0, e.scrollOffset.y - CGFloat(dy)), e.maxScrollOffset)
-            e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
-            painter.scrolled = (e, painter.time)
-            more(e)
-        } else if let e = horizontal {
-            if !sideways { dx = dy }
-            e.scrollOffset.x = min(max(0, e.scrollOffset.x - CGFloat(dx)), max(0, e.contentSize.width - e.frame.width))
+        var targets: [ScrollTarget] = []
+        var elements: [String: Element] = [:]
+        var node = hit(p) { $0.kind == .scroll || $0.kind == .hscroll }?.element
+        while let e = node {
+            if e.kind == .scroll {
+                let id = String(describing: ObjectIdentifier(e))
+                targets.append(ScrollTarget(id: id, axis: .vertical, offset: Double(e.scrollOffset.y), maxOffset: Double(max(0, e.maxScrollOffset))))
+                elements[id] = e
+            } else if e.kind == .hscroll {
+                let id = String(describing: ObjectIdentifier(e))
+                targets.append(ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width))))
+                elements[id] = e
+            }
+            node = e.parent
+        }
+        let result = scrollRouter.route(chain: targets, dx: dx, dy: dy, precise: precise, time: clock.now)
+        for step in result.steps {
+            guard let e = elements[step.targetID] else { continue }
+            if step.axis == .vertical {
+                e.scrollOffset.y = CGFloat(step.newOffset)
+                e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
+                painter.scrolled = (e, painter.time)
+                more(e)
+            } else {
+                e.scrollOffset.x = CGFloat(step.newOffset)
+            }
         }
         hover(p)
     }
 
     private func more(_ scroll: Element) {
-        guard scroll.maxScrollOffset - scroll.scrollOffset.y < 400 else { return }
+        let withinThreshold = scroll.maxScrollOffset - scroll.scrollOffset.y < 400
         scroll.forEachDescendant { e in
-            guard let fields = e.style.loadMore.fields, fields["loading"]?.isTruthy != true, fields["enabled"]?.isTruthy != false else { return }
+            guard let fields = e.style.loadMore.fields else { return }
+            let id = ObjectIdentifier(e)
+            let loading = fields["loading"]?.isTruthy == true
+            let enabled = fields["enabled"]?.isTruthy != false
+            if !withinThreshold || !enabled {
+                self.requestedMore.remove(id)
+                return
+            }
+            guard ScrollRouter.loadMoreNeeded(
+                offset: Double(scroll.scrollOffset.y),
+                maxOffset: Double(scroll.maxScrollOffset),
+                threshold: 400,
+                alreadyRequested: self.requestedMore.contains(id),
+                loading: loading
+            ) else { return }
+            self.requestedMore.insert(id)
             _ = self.runtime.handle("loadMore", [fields["id"] ?? .string("list")])
         }
     }
