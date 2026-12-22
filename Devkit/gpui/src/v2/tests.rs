@@ -1013,6 +1013,39 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
 }
 
 #[test]
+fn small_mask_uses_at_most_four_megabytes_of_scratch_space() {
+    let mut list = List::new();
+    list.push(66, &[]);
+    list.quad([16., 16., 64., 64.], WHITE);
+    list.push(67, &[]);
+    list.quad([0., 0., 96., 96.], BLUE);
+    list.push(68, &[]);
+    let mut s = surface(96, 96);
+    let pixels = s.read(&list.finish()).unwrap();
+    check(&pixels, 96, 48, 48, [0, 0, 255, 255]);
+    assert_eq!(s.cache.pooled_pages(), 1);
+    assert!(s.cache.pool_bytes() <= 4 * 1024 * 1024);
+}
+
+#[test]
+fn wide_mask_preserves_edges_on_a_large_scratch_page() {
+    let mut list = List::new();
+    list.quad([0., 0., 656., 32.], RED);
+    list.push(66, &[]);
+    list.quad([8., 0., 640., 32.], WHITE);
+    list.push(67, &[]);
+    list.quad([0., 0., 656., 32.], BLUE);
+    list.push(68, &[]);
+    let mut s = surface(656, 32);
+    let pixels = s.read(&list.finish()).unwrap();
+    assert_eq!(s.cache.pool_bytes(), 2048 * 2048 * 4);
+    check(&pixels, 656, 8, 16, [0, 0, 255, 255]);
+    check(&pixels, 656, 647, 16, [0, 0, 255, 255]);
+    check(&pixels, 656, 7, 16, [255, 0, 0, 255]);
+    check(&pixels, 656, 648, 16, [255, 0, 0, 255]);
+}
+
+#[test]
 fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
     let frame = |step: u32| {
         let mut list = List::new();

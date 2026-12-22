@@ -1,5 +1,5 @@
 use super::*;
-use cache::{GUTTER, PAGE};
+use cache::GUTTER;
 use gpu::GpuTexture;
 
 fn transform(p: &[u8]) -> Transform {
@@ -217,7 +217,7 @@ impl Painter<'_, '_> {
                 self.level -= 1;
                 self.cache.pages[page].scene = target;
                 drawn?;
-                let side = PAGE as f32;
+                let side = self.cache.pages[page].side as f32;
                 uv = [
                     x as f32 / side,
                     y as f32 / side,
@@ -295,9 +295,9 @@ impl Painter<'_, '_> {
     /// Renders this frame's scratch pages, one pass each, before the frame
     /// that samples them.
     pub(super) fn flush(&mut self) -> Result<()> {
-        let size = dimensions(PAGE, PAGE)?;
         self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
         for page in &mut self.cache.pages {
+            let size = dimensions(page.side, page.side)?;
             page.scene.finish();
             let previous = self.renderer.take_scene_texture();
             self.renderer.set_scene_texture(Some(page.texture.clone()));
