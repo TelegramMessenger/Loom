@@ -47,6 +47,7 @@ final class Screen: LoomRuntimeDelegate {
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
     private weak var pressedChild: Screen?
+    private weak var draggedChild: Screen?
     private var placement = Affine()
     var embedded: ((String) -> Screen?)?
     var emitted: ((String, [Value]) -> Bool)?
@@ -367,9 +368,9 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
-    private func child(_ p: CGPoint) -> Screen? {
+    private func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }) -> Screen? {
         guard !nested.isEmpty else { return nil }
-        return hit(p) { Self.interactive($0) || Self.draggable($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
+        return hit(p) { blocks($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
     }
 
     private func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
@@ -672,6 +673,13 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func dragFiles(to p: CGPoint?) {
+        let under = p.flatMap { point in child(point) { Self.interactive($0) || Self.takesFiles($0) } }
+        if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
+        draggedChild = under
+        if let under, let p {
+            under.files = files
+            under.dragFiles(to: under.local(p))
+        }
         var chain: [Element] = [], next = p.flatMap { hit($0, Self.takesFiles)?.element }
         while let e = next {
             if Self.takesFiles(e) { chain.append(e) }
@@ -689,12 +697,16 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
-    func dropFiles(at p: CGPoint) {
+    @discardableResult
+    func dropFiles(at p: CGPoint) -> Bool {
         dragFiles(to: p)
-        if let e = hit(p, { Self.takesFiles($0) && $0.style.onDrop != nil })?.element, let action = e.style.onDrop {
+        var dropped = draggedChild.map { $0.dropFiles(at: $0.local(p)) } ?? false
+        if !dropped, let e = hit(p, { Self.takesFiles($0) && $0.style.onDrop != nil })?.element, let action = e.style.onDrop {
             runtime.perform(action: action, on: e, arguments: [DropKinds.list(DropKinds.files), .list(files.map { .string($0) }), .string(""), .string("")])
+            dropped = true
         }
         dragFiles(to: nil)
+        return dropped
     }
 
     private func slide(_ e: Element, _ p: CGPoint) {

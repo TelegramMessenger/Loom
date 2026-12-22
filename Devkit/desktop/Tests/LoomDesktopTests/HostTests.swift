@@ -446,6 +446,35 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(events.joined().contains("secret"))
     }
 
+    func testAnEmbeddedScreenTakesDroppedFiles() throws {
+        let window = try open("""
+        VStack { Media("screen:child").fillWidth().fillHeight() }.onDrop { emit("window") }
+        """), child = try open("""
+        Rect().fillWidth().fillHeight().onDropHover { emit("hover", hovering) }.onDrop { emit("drop", files.count) }
+        """), hoverOnly = try open("""
+        Rect().fillWidth().fillHeight().onDropHover { emit("hover", hovering) }
+        """)
+        var events: [String] = []
+        let record = { (name: String, arguments: [Value]) -> Bool in
+            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
+            return true
+        }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.emitted = record
+        child.emitted = record
+        hoverOnly.emitted = record
+        window.frame(size, scale: 1, time: 0)
+        window.files = ["a", "b"]
+        window.dropFiles(at: point)
+        XCTAssertEqual(events, ["hover true", "drop 2", "hover false"])
+        events = []
+        window.embedded = { $0 == "screen:child" ? hoverOnly : nil }
+        window.frame(size, scale: 1, time: 0)
+        window.files = ["a"]
+        window.dropFiles(at: point)
+        XCTAssertEqual(events, ["hover true", "hover false", "window"])
+    }
+
     func testRootFieldKeepsClickFocusAcrossFrames() throws {
         let screen = try open("""
         TextField("Name").id("name").frame(width: 200, height: 100)
