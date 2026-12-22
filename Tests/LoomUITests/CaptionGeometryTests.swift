@@ -89,6 +89,44 @@ final class CaptionGeometryTests: XCTestCase {
         XCTAssertNotEqual(box.selectedRange(start: start, current: end, byWord: false), existingDrag)
     }
 
+    private func rightToLeftBox(_ value: String) -> TextBox {
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = .rightToLeft
+        let text = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: style])
+        let line = CTLineCreateWithAttributedString(text)
+        let key = TextKey(text: value, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = TextBox(key: key, width: 200, lines: [line], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
+        box.string = value as NSString
+        box.lineHeight = 17
+        return box
+    }
+
+    func testSelectionCoversTheLastLetterOfARightToLeftLine() throws {
+        for value in ["שלום", "שלום\n", "سلام\n"] {
+            let box = rightToLeftBox(value)
+            let width = CGFloat(CTLineGetTypographicBounds(box.lines[0], nil, nil, nil))
+            for length in Set([4, box.string.length]) {
+                let rect = try XCTUnwrap(box.selectionRects(NSRange(location: 0, length: length)).first).standardized
+                XCTAssertEqual(rect.minX, 8, accuracy: 0.5, "\(value.debugDescription) \(length)")
+                XCTAssertEqual(rect.width, width, accuracy: 0.5, "\(value.debugDescription) \(length)")
+            }
+        }
+        let spaced = rightToLeftBox("שלום ")
+        let word = try XCTUnwrap(spaced.selectionRects(NSRange(location: 0, length: 4)).first).standardized
+        XCTAssertEqual(word.minX, 8, accuracy: 0.5)
+    }
+
+    func testRightToLeftSelectionEndKeepsLeftToRightText() throws {
+        let latin = rightToLeftBox("hello\n")
+        let latinRect = try XCTUnwrap(latin.selectionRects(NSRange(location: 0, length: 6)).first).standardized
+        XCTAssertEqual(latinRect.minX, 8, accuracy: 0.5)
+        XCTAssertEqual(latinRect.maxX, 8 + CTLineGetOffsetForStringIndex(latin.lines[0], 4, nil), accuracy: 0.5)
+
+        let mixed = rightToLeftBox("שלום hello")
+        let mixedRect = try XCTUnwrap(mixed.selectionRects(NSRange(location: 0, length: 5)).first).standardized
+        XCTAssertEqual(mixedRect.minX, 8 + CTLineGetOffsetForStringIndex(mixed.lines[0], 4, nil), accuracy: 0.5)
+    }
+
     func testMultilineDragUsesHostOffsetsAndPreservesTraversalInEitherDirection() throws {
         let text = NSAttributedString(string: "Alpha\nBravo\nGamma", attributes: [.font: NSFont.systemFont(ofSize: 14)])
         let layout = try XCTUnwrap(TextSystem.shapeAttributedText(text, maxWidth: 200, alignment: .leading))

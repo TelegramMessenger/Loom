@@ -171,7 +171,7 @@ extension TextBox {
             CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
             let startOffset = CTLineGetOffsetForStringIndex(line, begin, nil)
             var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
-            if begin < end {
+            if begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
                 var index = end - 1
                 let lower = max(1, r.location)
                 while endOffset == 0 && index >= lower {
@@ -188,6 +188,19 @@ extension TextBox {
             rects.append(rect)
         }
         return rects
+    }
+
+    private func reachesRightToLeftEnd(_ line: CTLine, range: NSRange, end: Int) -> Bool {
+        var last = min(NSMaxRange(range), string.length) - 1
+        while last >= range.location, let scalar = Unicode.Scalar(string.character(at: last)), CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            last -= 1
+        }
+        guard last >= range.location, last < end else { return false }
+        return (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
+            let runRange = CTRunGetStringRange(run)
+            return CTRunGetStatus(run).contains(.rightToLeft)
+                && NSLocationInRange(last, NSRange(location: runRange.location, length: runRange.length))
+        }
     }
 }
 
