@@ -242,7 +242,7 @@ final class Painter {
         }
         guard s.borderWidth > 0 else { return }
         loom_path_begin()
-        inner.trace(vector.content, node)
+        inner.trace(vector.content, node, stroke: s.stroke)
         let dash = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? []
         for length in dash.compactMap(\.asDouble) { loom_path_dash(Float(length * c.t.magnitude)) }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]

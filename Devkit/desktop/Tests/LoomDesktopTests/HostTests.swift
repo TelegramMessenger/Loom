@@ -242,6 +242,55 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, ["日本", "x!"])
     }
 
+    private func stroke(_ path: String, _ trim: Value) throws -> [(VectorVerb, [CGPoint])] {
+        let c = try LoomSVG.compile("""
+        <svg viewBox="0 0 100 100"><path d="\(path)"/></svg>
+        """).vector.content
+        let node = try XCTUnwrap(c.nodes.first { !$0.group })
+        var commands: [(VectorVerb, [CGPoint])] = []
+        c.steps(node, stroke: trim) { verb, points in
+            commands.append((verb, points.map { CGPoint(x: $0.x, y: $0.y) }))
+        }
+        return commands
+    }
+
+    func testPathStrokeMeasuresOnlyDrawnEdges() throws {
+        let path = "M0 0 L0 0 M10 10 H90 V30 M100 100"
+        let part = try stroke(path, .record(["start": .double(0.25), "end": .double(0.9)]))
+        XCTAssertEqual(part.map { $0.0 }, [.move, .line, .line])
+        XCTAssertEqual(part.compactMap { $0.1.last }, [CGPoint(x: 35, y: 10), CGPoint(x: 90, y: 10), CGPoint(x: 90, y: 20)])
+        XCTAssertTrue(try stroke(path, .int(0)).isEmpty)
+        XCTAssertTrue(try stroke(path, .record(["start": .double(0.6), "value": .double(0.4)])).isEmpty)
+        let full = try stroke(path, .record(["start": .int(-1), "end": .int(2)]))
+        XCTAssertEqual(full.map { $0.0 }, try stroke(path, .null).map { $0.0 })
+    }
+
+    func testPathStrokeInvertsCurveDistance() throws {
+        let part = try stroke("M0 0 C0 0 0 0 100 0", .record(["start": .double(0.25), "value": .double(0.75)]))
+        XCTAssertEqual(part.map { $0.0 }, [.move, .cubic])
+        XCTAssertEqual(try XCTUnwrap(part.first?.1.first).x, 25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(part.last?.1.last).x, 75, accuracy: 0.001)
+        let quad = try stroke("M0 0 Q50 100 100 0", .double(0.5))
+        let end = try XCTUnwrap(quad.last?.1.last)
+        XCTAssertEqual(end.x, 50, accuracy: 0.001)
+        XCTAssertEqual(end.y, 50, accuracy: 0.001)
+    }
+
+    func testPathStrokeKeepsContoursSeparateAndIncludesClosingEdges() throws {
+        let path = "M0 0 H10 Z M20 0 H40"
+        let part = try stroke(path, .record(["start": .double(0.375), "end": .double(0.75)]))
+        XCTAssertEqual(part.map { $0.0 }, [.move, .line, .move, .line])
+        XCTAssertEqual(part.compactMap { $0.1.last?.x }, [5, 0, 20, 30])
+        let first = try stroke(path, .double(0.5))
+        XCTAssertEqual(first.map { $0.0 }, [.move, .line, .close])
+        let adjacent = "M0 0 H14 V15 H0 Z M30 0 H72"
+        let box = try stroke(adjacent, .double(0.58))
+        XCTAssertEqual(box.map { $0.0 }, [.move, .line, .line, .line, .close])
+        let tail = try stroke(adjacent, .record(["start": .double(0.58)]))
+        XCTAssertEqual(tail.map { $0.0 }, [.move, .line])
+        XCTAssertEqual(tail.compactMap { $0.1.last?.x }, [30, 72])
+    }
+
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
         let screen = try open("""
         state code = ""
