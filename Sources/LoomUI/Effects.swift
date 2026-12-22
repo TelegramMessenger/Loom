@@ -633,6 +633,7 @@ extension Renderer {
                     if !l.masksToBounds { l.masksToBounds = true }
                 }
             }
+            applyBoxBorder(l, s, border, width: grid.stroke(s.borderWidth), radii: r, needsPath: true)
             return
         } else if l.drawnBox != nil {
             l.drawnBox = nil
@@ -695,10 +696,13 @@ extension Renderer {
             l.mask = m
             l.masksToBounds = false
         }
+        applyBoxBorder(l, s, border, width: s.borderWidth, radii: radii, needsPath: shape != nil)
+    }
+
+    private func applyBoxBorder(_ l: LoomLayer, _ s: ElementStyle, _ border: LoomBorderLayer?, width: CGFloat, radii: LoomCornerRadii?, needsPath: Bool) {
         let sides = s.borderSides
         let dashed = LoomSurfaceValues.dashPattern(s.dash)
-        let width = s.borderWidth
-        let strokeBorder = sides == .null && width > 0 && (dashed != nil || shape != nil)
+        let strokeBorder = sides == .null && width > 0 && (dashed != nil || needsPath)
         guard sides != .null || strokeBorder else {
             border?.removeFromSuperlayer()
             return
