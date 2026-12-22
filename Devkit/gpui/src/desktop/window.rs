@@ -1,4 +1,4 @@
-use super::{drops, field, media, stage, surface, text};
+use super::{access, drops, field, media, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
@@ -72,6 +72,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     surface::set_visible(window.is_visible());
     let drawn = surface::measure(w, h);
     if drawn {
+        access::begin(window);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), now()));
     }
     let scene = stage::end();
@@ -94,7 +95,7 @@ fn advance(window: &mut Window, cx: &mut App) {
         return window.refresh();
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
-    if scene == shown.scene && !field::moved() {
+    if scene == shown.scene && !field::moved() && !access::changed() {
         surface::unchanged();
         settle(window, cx);
     } else {
@@ -226,7 +227,7 @@ impl Render for Screen {
                 settle(window, cx);
             }))
             .child(
-                field::track(div().size_full()).child(
+                access::Described(field::track(div().size_full()).child(
                 canvas(
                     |bounds, window, cx| {
                         let scale = window.scale_factor();
@@ -248,7 +249,7 @@ impl Render for Screen {
                     },
                 )
                 .size_full(),
-                ),
+                )),
             )
     }
 }

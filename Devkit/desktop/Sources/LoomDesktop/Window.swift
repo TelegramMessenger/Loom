@@ -79,6 +79,9 @@ func listen() {
         default: Desktop.screen?.dragFiles(to: nil)
         }
     })
+    loom_host_access { id, part, action, value, text in
+        Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
+    }
 }
 
 #if LOOM_CAPTURE

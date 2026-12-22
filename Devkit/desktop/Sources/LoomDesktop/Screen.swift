@@ -33,6 +33,8 @@ final class Screen: LoomRuntimeDelegate {
     private static var sessions: UInt32 = 0
     private var scrollRouter = ScrollRouter()
     private var shown = false
+    struct Described: Hashable { let id: UInt64, part: UInt32 }
+    var described: [Described: Access.Node] = [:]
     private var requestedMore = Set<ObjectIdentifier>()
     private var nested: [String: Screen] = [:]
     private weak var parent: Screen?
@@ -175,6 +177,7 @@ final class Screen: LoomRuntimeDelegate {
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if hoveredChild == nil, pointer != nil { cursor() }
         publish()
+        if parent == nil { describe() }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
@@ -263,7 +266,7 @@ final class Screen: LoomRuntimeDelegate {
         return match(e, local) ? (e, local) : nil
     }
 
-    private static func interactive(_ e: Element) -> Bool {
+    static func interactive(_ e: Element) -> Bool {
         let s = e.style
         if Field.takes(e) { return !s.disabled }
         if s.disabled && s.onTap == nil { return false }
@@ -1009,6 +1012,79 @@ final class Screen: LoomRuntimeDelegate {
         let at = fields.firstIndex { $0 === painter.field?.element }
         focus(fields[((at ?? (back ? 0 : -1)) + (back ? -1 : 1) + fields.count) % fields.count])
         if selectAll, let field = painter.field { edited(field) { $0.select(0..<$0.length) } }
+    }
+
+    func accessNodes() -> [Access.Node] {
+        Access(screen: self, type: type, field: painter.field, texts: painter.texts, place: { self.window($0).then(self.placement) },
+               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
+    }
+
+    func release(except screen: Screen) {
+        if screen !== self { focus(nil) }
+        for child in nested.values { child.release(except: screen) }
+    }
+
+    func perform(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
+        let e = node.element, s = e.style
+        guard e.parent != nil || e === runtime.root, !s.hidden, !isBusy(e) else { return }
+        loom_host_redraw()
+        if action == .reveal { return reveal(e) }
+        if let link = node.link, action == .press { return open(e, link) }
+        guard !s.disabled || (action == .press && s.onTap != nil) else { return }
+        switch action {
+        case .press:
+            if let press = s.onAccessibilityPress { return runtime.perform(action: press, on: e, directInput: true) }
+            guard Self.interactive(e) else { return }
+            let center = CGPoint(x: node.frame.midX, y: node.frame.midY), middle = placement.inverse?.apply(center) ?? center
+            activate(e, window(e).inverse?.apply(middle) ?? .zero, middle, 0)
+        case .menu:
+            guard let menu = s.onMenu else { return }
+            let local = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2), p = window(e).apply(local)
+            runtime.perform(action: menu, on: e, arguments: s.menuPoint ? [.double(Double(local.x)), .double(Double(local.y)), .double(Double(p.x)), .double(Double(p.y))] : [], directInput: true)
+        case .increment, .decrement:
+            let up = action == .increment
+            if let adjust = s.onAccessibilityAdjust { return runtime.perform(action: adjust, on: e, arguments: [.bool(up)], directInput: true) }
+            step(e, to: s.value + (up ? 1 : -1) * (e.kind == .stepSlider ? 1 : s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 10))
+        case .focus:
+            if Field.takes(e) { focus(e) }
+        case .edit:
+            if !Field.takes(e) { return value.isFinite ? step(e, to: value) : () }
+            focus(e)
+            if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
+        case .named:
+            let names = Access.names(e)
+            guard let named = s.onAccessibilityAction, let index = Int(exactly: value), names.indices.contains(index), names == node.names else { return }
+            runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)
+        case .reveal: break
+        }
+    }
+
+    private func step(_ e: Element, to value: Double) {
+        let s = e.style
+        if e.kind == .stepSlider {
+            let index = Int(max(0, min(Double(s.stepCount - 1), value)).rounded())
+            if index != Int(s.value) { change(e, .int(index)) }
+        } else if e.kind == .slider {
+            var next = max(s.minValue, min(s.maxValue, value))
+            if let step = s.step, step > 0 { next = min(s.maxValue, s.minValue + ((next - s.minValue) / step).rounded() * step) }
+            if next != s.value { change(e, .double(next)) }
+        }
+    }
+
+    private func reveal(_ e: Element) {
+        var parent = e.parent
+        while let scroll = parent {
+            defer { parent = scroll.parent }
+            guard scroll.kind.isScroll else { continue }
+            let frame = window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), port = window(scroll).bounds(CGRect(origin: .zero, size: scroll.frame.size))
+            func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from : high > to ? min(high - to, low - from) : 0 }
+            if scroll.kind == .hscroll {
+                scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - scroll.frame.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, port.minX, port.maxX)))
+            } else {
+                scroll.scrollOffset.y = max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, port.minY, port.maxY)))
+                scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
+            }
+        }
     }
 
     private func page(_ name: String) {
