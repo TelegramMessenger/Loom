@@ -399,6 +399,49 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(session.paused)
     }
 
+    func testMusicChangedWhilePausedCrossfadesFromResume() {
+        let a = LoomAudioClip.mono(name: "a", samples: [Float](repeating: 0.25, count: 48000))
+        let b = LoomAudioClip.mono(name: "b", samples: [Float](repeating: 0.25, count: 48000))
+        session.playMusic(a, fade: 0)
+        session.setGamePaused(true)
+        _ = render(2)
+        session.playMusic(b, fade: 0.5)
+        _ = render(1)
+        XCTAssertEqual(session.musicVolumes, [1, 0])
+        session.setGamePaused(false)
+        _ = render(0.25)
+        XCTAssertEqual(session.musicVolumes[0], 0.5, accuracy: 0.06)
+        XCTAssertEqual(session.musicVolumes[1], 0.5, accuracy: 0.06)
+        _ = render(0.35)
+        XCTAssertEqual(session.musicVolumes, [0, 1])
+        XCTAssertFalse(session.decks[0].active)
+    }
+
+    func testPlaybackStartedWhilePausedEndsOnTimeAfterResume() {
+        session.setGamePaused(true)
+        _ = render(1)
+        session.play(tone(0.2))
+        _ = render(0.5)
+        XCTAssertEqual(session.activeVoices, 1)
+        XCTAssertTrue(session.hasActivity)
+        session.playMusic(tone(0.2, freq: 220), fade: 0, loop: false)
+        session.setGamePaused(false)
+        XCTAssertEqual(session.voices[0].ends - engine.now, 0.25, accuracy: 0.01)
+        XCTAssertEqual(session.decks[session.deck].ends - engine.now, 0.25, accuracy: 0.01)
+        _ = render(0.4)
+        XCTAssertEqual(session.activeVoices, 0)
+        XCTAssertEqual(session.currentMusic, "")
+    }
+
+    func testMusicRestartedWhilePausedEndsOnTimeAfterResume() {
+        session.playMusic(tone(0.2), fade: 0, loop: false)
+        session.setGamePaused(true)
+        _ = render(1)
+        session.restartSounds(startedBefore: .max)
+        session.setGamePaused(false)
+        XCTAssertEqual(session.decks[session.deck].ends - engine.now, 0.2, accuracy: 0.01)
+    }
+
     func testPositional2DPansAndAttenuates() {
         var s = session.settings
         s.range = 400

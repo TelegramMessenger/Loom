@@ -374,6 +374,7 @@ public final class LoomAudioSession {
     private var musicInputs = LoomAudioInputs(count: LoomAudioSession.deckCount)
     private var environmentInputs = LoomAudioInputs(count: LoomAudioSession.voiceLimit)
     var pausedAt = 0.0
+    private var timelineNow: Double { paused ? pausedAt : engine.now }
     public var position: ((AnyObject) -> SIMD3<Float>?)?
     public var is3D: ((AnyObject) -> Bool)?
 
@@ -576,7 +577,7 @@ public final class LoomAudioSession {
     public func play(_ clip: LoomAudioClip, key: String = "", volume: Float = 1, pan: Float = 0, pitch: Float = 1, loop: Bool = false,
                      limit: Int = 4, element: AnyObject? = nil, at point: SIMD3<Float>? = nil, spatial3D: Bool = false, range: Float = 0, pitched: Bool? = nil) -> Bool {
         guard attach() || engine.offline else { return false }
-        let now = engine.now
+        let now = timelineNow
         let mono = spatial3D || (pitched ?? (abs(pitch - 1) > 0.001))
         guard let v = acquire(spatial: mono, clip: clip, limit: limit, now: now) else { return false }
         engine.noteBusy()
@@ -680,7 +681,7 @@ public final class LoomAudioSession {
 
     public var hasActivity: Bool {
         if !musicName.isEmpty { return true }
-        let now = engine.now
+        let now = timelineNow
         for v in voices where v.active && (v.loop || v.ends > now) { return true }
         return false
     }
@@ -803,7 +804,7 @@ public final class LoomAudioSession {
         guard attach() || engine.offline else { return }
         engine.noteBusy()
         while decks.count < Self.deckCount { _ = makeDeck() }
-        let now = engine.now
+        let now = timelineNow
         let next = decks[deck].active ? 1 - deck : deck
         let incoming = decks[next]
         incoming.clip = clip
@@ -922,7 +923,7 @@ public final class LoomAudioSession {
 
     func restartSounds(startedBefore start: Int) {
         guard attached, !closed else { return }
-        let now = engine.now
+        let now = timelineNow
         for v in voices where v.active && v.engineStart < start {
             if v.loop, let clip = v.clip {
                 load(v, clip, loop: true)
