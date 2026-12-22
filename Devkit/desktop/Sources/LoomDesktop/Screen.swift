@@ -295,12 +295,22 @@ final class Screen: LoomRuntimeDelegate {
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
+    private func takesText(_ e: Element) -> Bool {
+        Self.enabledText(e) || !e.style.id.isEmpty && e.style.id == document.meta["textInteractionOccluder"]?.asString
+    }
+
     private func link(_ e: Element, at local: CGPoint) -> String? {
-        type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+        guard e.kind == .text else { return nil }
+        return type.marks(e, at: local, slop: 1).lazy.compactMap(\.link).first
+    }
+
+    private func link(at p: CGPoint) -> (Element, String)? {
+        guard let (e, local) = hit(p, takesText), let target = link(e, at: local) else { return nil }
+        return (e, target)
     }
 
     private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, { Self.enabledText($0) || Self.interactive($0) }), e.kind == .text,
+        guard let (e, local) = hit(p, { takesText($0) || Self.interactive($0) }), e.kind == .text,
               type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
         return e
     }
@@ -334,7 +344,7 @@ final class Screen: LoomRuntimeDelegate {
         var name = ""
         let field = hit(runtime.root, p) { e, local in
             if Field.takes(e), !e.style.disabled { return true }
-            if firstText == nil, Self.enabledText(e) { firstText = (e, local) }
+            if firstText == nil, takesText(e) { firstText = (e, local) }
             if name.isEmpty { name = e.style.cursor }
             return false
         }
@@ -504,7 +514,7 @@ final class Screen: LoomRuntimeDelegate {
             return focus(nil)
         }
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
-        if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
+        if !selectingText, link(at: p) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
             return
@@ -546,7 +556,7 @@ final class Screen: LoomRuntimeDelegate {
             pressing = e
             press(e, true, at: p)
         }
-        if let action = e.style.onLongPress, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil {
+        if let action = e.style.onLongPress, link(at: p) == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil
@@ -586,7 +596,7 @@ final class Screen: LoomRuntimeDelegate {
         release(at: p)
         if drop(at: p, modifiers: modifiers) { return }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
-           let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
+           let (e, target) = link(at: p) {
             if clicks == 1 { open(e, target) }
             return
         }
@@ -600,7 +610,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
-        let found = hit(p) { Self.enabledText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
+        let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
         guard let (e, local) = found else {
             painter.selection = nil
             return false
