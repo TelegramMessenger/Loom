@@ -50,7 +50,7 @@ extension TextBox {
         enabled && point.x < floor(origins[line].x) && (selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center))
     }
 
-    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false) -> Int {
+    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false) -> Int {
         let i = findIndex(point)
         guard i != -1 else { return -1 }
         let line = lines[i]
@@ -58,6 +58,12 @@ extension TextBox {
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         guard width > x, !isBeforeNativeParagraphLeadingEdge(point, line: i, enabled: nativeParagraph) else { return -1 }
         let index = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
+        if underPoint, index > 0, index <= string.length {
+            let previous = string.rangeOfComposedCharacterSequence(at: index - 1).location
+            let start = CTLineGetOffsetForStringIndex(line, previous, nil)
+            let end = CTLineGetOffsetForStringIndex(line, index, nil)
+            if x >= min(start, end), x < max(start, end) { return previous }
+        }
         return index == string.length ? index - 1 : index
     }
 
@@ -102,7 +108,7 @@ extension TextBox {
     }
 
     func wordRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
-        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph)
+        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
         guard startIndex != -1, startIndex < string.length else { return nil }
         if let link = links.first(where: { NSLocationInRange(startIndex, $0.range) }) { return link.range }
         func valid(_ c: String) -> Bool {
@@ -133,7 +139,7 @@ extension TextBox {
     }
 
     func paragraphRange(at point: CGPoint, nativeParagraph: Bool = false) -> NSRange? {
-        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph)
+        let startIndex = findCharacterIndex(point, nativeParagraph: nativeParagraph, underPoint: true)
         guard startIndex != -1, string.length > 0 else { return nil }
         var first = startIndex
         var last = startIndex

@@ -116,6 +116,21 @@ final class CaptionGeometryTests: XCTestCase {
         XCTAssertEqual(word.minX, 8, accuracy: 0.5)
     }
 
+    func testRightHalfOfTheLastLetterSelectsItsWord() throws {
+        let text = NSAttributedString(string: "hello world", attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
+        box.string = text.string as NSString
+        box.lineHeight = 17
+        let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], 5, nil) - 1, y: 7)
+        XCTAssertEqual(box.findCharacterIndex(point), 5)
+        XCTAssertEqual(box.wordRange(at: point), NSRange(location: 0, length: 5))
+        let mirrored = rightToLeftBox("שלום עולם")
+        let left = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(mirrored.lines[0], 4, nil) + 1, y: 7)
+        XCTAssertEqual(mirrored.findCharacterIndex(left), 4)
+        XCTAssertEqual(mirrored.wordRange(at: left), NSRange(location: 0, length: 4))
+    }
+
     func testRightToLeftSelectionEndKeepsLeftToRightText() throws {
         let latin = rightToLeftBox("hello\n")
         let latinRect = try XCTUnwrap(latin.selectionRects(NSRange(location: 0, length: 6)).first).standardized
