@@ -742,6 +742,10 @@ struct SVGBuilder {
             }
             switch fn {
             case "rgb", "rgba":
+                if legacyColor {
+                    let percentages = parts[..<3].map { $0.hasSuffix("%") }
+                    guard percentages.allSatisfy({ $0 }) || percentages.allSatisfy({ !$0 }) else { return nil }
+                }
                 guard let r = channel(parts[0], 255), let g = channel(parts[1], 255), let b = channel(parts[2], 255) else { return nil }
                 return rgba(r, g, b, max(0, min(1, alpha)))
             case "hsl", "hsla":
