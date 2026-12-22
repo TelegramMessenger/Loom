@@ -192,7 +192,9 @@ pub fn loom_gpui_v2_stage(id: u64, frame: c_slice::Ref<'_, u8>) -> bool {
 pub fn loom_gpui_v2(id: u64, frame: c_slice::Ref<'_, u8>) -> bool {
     with_surface(id, |surface| {
         surface.prepare(&frame)?;
-        surface.renderer.draw(&surface.scene);
+        if surface.last_damage != damage::Damage::None {
+            surface.renderer.draw(&surface.scene);
+        }
         Ok(())
     })
 }
