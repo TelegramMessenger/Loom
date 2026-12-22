@@ -2,9 +2,12 @@
 /// An open-addressing table with a seeded multiply mix: integer, double, bool and null keys
 /// skip SipHash; strings and other keys mix in their own hash, so equal values always meet.
 struct RowKeyQueues<Payload> {
-    private var bucketEntry: [Int32]
-    private var bucketHead: [Int32]
-    private var bucketTail: [Int32]
+    private struct Bucket {
+        var entry: Int32 = -1
+        var head: Int32 = -1
+        var tail: Int32 = -1
+    }
+    private var buckets: [Bucket]
     private var hashes: [UInt64] = []
     private var keys: [Value] = []
     private(set) var payloads: [Payload] = []
@@ -15,9 +18,7 @@ struct RowKeyQueues<Payload> {
     init(capacity: Int) {
         var size = 8
         while size < capacity * 2 { size <<= 1 }
-        bucketEntry = [Int32](repeating: -1, count: size)
-        bucketHead = [Int32](repeating: -1, count: size)
-        bucketTail = [Int32](repeating: -1, count: size)
+        buckets = [Bucket](repeating: Bucket(), count: size)
         mask = size - 1
         hashes.reserveCapacity(capacity)
         keys.reserveCapacity(capacity)
@@ -29,7 +30,7 @@ struct RowKeyQueues<Payload> {
     var isEmpty: Bool { keys.isEmpty }
 
     mutating func append(_ key: Value, _ payload: Payload) {
-        if (keys.count + 1) * 2 > bucketEntry.count { grow() }
+        if (keys.count + 1) * 2 > buckets.count { grow() }
         let e = Int32(keys.count)
         let h = RowKeyQueues.hash(key)
         hashes.append(h)
@@ -39,17 +40,17 @@ struct RowKeyQueues<Payload> {
         taken.append(false)
         var i = Int(truncatingIfNeeded: h) & mask
         while true {
-            let k = bucketEntry[i]
+            let k = buckets[i].entry
             if k < 0 {
-                bucketEntry[i] = e
-                bucketHead[i] = e
-                bucketTail[i] = e
+                buckets[i].entry = e
+                buckets[i].head = e
+                buckets[i].tail = e
                 return
             }
             if hashes[Int(k)] == h && keys[Int(k)] == key {
-                let tail = bucketTail[i]
-                if bucketHead[i] < 0 { bucketHead[i] = e } else { next[Int(tail)] = e }
-                bucketTail[i] = e
+                let tail = buckets[i].tail
+                if buckets[i].head < 0 { buckets[i].head = e } else { next[Int(tail)] = e }
+                buckets[i].tail = e
                 return
             }
             i = (i + 1) & mask
@@ -61,12 +62,12 @@ struct RowKeyQueues<Payload> {
         let h = RowKeyQueues.hash(key)
         var i = Int(truncatingIfNeeded: h) & mask
         while true {
-            let k = bucketEntry[i]
+            let k = buckets[i].entry
             if k < 0 { return nil }
             if hashes[Int(k)] == h && keys[Int(k)] == key {
-                let e = bucketHead[i]
+                let e = buckets[i].head
                 guard e >= 0 else { return nil }
-                bucketHead[i] = next[Int(e)]
+                buckets[i].head = next[Int(e)]
                 taken[Int(e)] = true
                 return Int(e)
             }
@@ -80,26 +81,24 @@ struct RowKeyQueues<Payload> {
     }
 
     private mutating func grow() {
-        let size = bucketEntry.count * 2
-        bucketEntry = [Int32](repeating: -1, count: size)
-        bucketHead = [Int32](repeating: -1, count: size)
-        bucketTail = [Int32](repeating: -1, count: size)
+        let size = buckets.count * 2
+        buckets = [Bucket](repeating: Bucket(), count: size)
         mask = size - 1
         for e in keys.indices {
             var i = Int(truncatingIfNeeded: hashes[e]) & mask
             while true {
-                let k = bucketEntry[i]
+                let k = buckets[i].entry
                 if k < 0 {
-                    bucketEntry[i] = Int32(e)
-                    if !taken[e] { bucketHead[i] = Int32(e) }
-                    bucketTail[i] = Int32(e)
+                    buckets[i].entry = Int32(e)
+                    if !taken[e] { buckets[i].head = Int32(e) }
+                    buckets[i].tail = Int32(e)
                     break
                 }
                 if hashes[Int(k)] == hashes[e] && keys[Int(k)] == keys[e] {
                     if !taken[e] {
-                        if bucketHead[i] < 0 { bucketHead[i] = Int32(e) }
+                        if buckets[i].head < 0 { buckets[i].head = Int32(e) }
                     }
-                    bucketTail[i] = Int32(e)
+                    buckets[i].tail = Int32(e)
                     break
                 }
                 i = (i + 1) & mask
