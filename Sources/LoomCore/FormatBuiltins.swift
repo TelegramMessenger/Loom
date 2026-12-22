@@ -13,32 +13,30 @@ public enum LoomLocaleFormatters {
     private static let lock = NSLock()
     private static let capacity = 64
 
-    #if canImport(ObjectiveC)
-    private static let temperatureSuffix: String = {
-        let formatter = MeasurementFormatter()
-        formatter.locale = Locale.current
-        let sample = Measurement(value: 0, unit: UnitTemperature.fahrenheit)
-        return formatter.string(from: sample).contains("F") ? "°F" : "°C"
-    }()
+    private static let currentUsesFahrenheit = usesFahrenheit(Locale.current)
 
-    public static func temperature(_ value: Double) -> String {
+    static func usesFahrenheit(_ locale: Locale) -> Bool {
+        #if canImport(ObjectiveC)
         let formatter = MeasurementFormatter()
-        formatter.locale = Locale.current
-        formatter.unitStyle = .short
-        formatter.numberFormatter.maximumFractionDigits = 0
-        formatter.unitOptions = .temperatureWithoutUnit
-        let valueString = formatter.string(from: Measurement(value: value, unit: UnitTemperature.celsius)).trimmingCharacters(in: CharacterSet(charactersIn: "0123456789-,.").inverted)
-        return valueString + temperatureSuffix
+        formatter.locale = locale
+        return formatter.string(from: Measurement(value: 0, unit: UnitTemperature.fahrenheit)).contains("F")
+        #else
+        return false
+        #endif
     }
-    #else
-    public static func temperature(_ value: Double) -> String {
+
+    public static func temperature(_ celsius: Double) -> String {
+        return temperature(celsius, locale: Locale.current, fahrenheit: currentUsesFahrenheit)
+    }
+
+    static func temperature(_ celsius: Double, locale: Locale, fahrenheit: Bool) -> String {
+        let degrees = (fahrenheit ? celsius * 9 / 5 + 32 : celsius).rounded(.toNearestOrEven) + 0
         let formatter = NumberFormatter()
-        formatter.locale = Locale.current
+        formatter.locale = locale
         formatter.maximumFractionDigits = 0
-        let valueString = formatter.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value)
-        return valueString + "°C"
+        let number = formatter.string(from: NSNumber(value: degrees)) ?? String(format: "%.0f", degrees)
+        return number + (fahrenheit ? "°F" : "°C")
     }
-    #endif
 
     private struct ZoneLocaleKey: Hashable {
         let locale: Locale
