@@ -176,7 +176,8 @@ final class Screen: LoomRuntimeDelegate {
             guard appeared || measured else { break }
             root = session.layout(in: size)
         }
-        if let e = drag, e.kind == .colorPicker, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e) { drag = nil }
+        if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
+           e.kind == .colorPicker || Painter.KnobSlider(e) != nil { drag = nil }
         if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
             cancelLongPress()
             painter.pressed = nil
@@ -551,6 +552,10 @@ final class Screen: LoomRuntimeDelegate {
         }
         focus(nil)
         if e.kind == .slider || e.kind == .stepSlider {
+            if clicks == 2, !e.style.disabled, Painter.KnobSlider(e) != nil {
+                change(e, .double(e.style.origin ?? e.style.minValue))
+                return
+            }
             drag = e
             slide(e, p)
             return
@@ -599,6 +604,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         selecting = false
         selectingText = false
+        if button == 0, let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
         drag = nil
         loom_host_redraw()
         guard button == 0 else { return }
@@ -792,6 +798,11 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         let s = e.style
+        if let slider = Painter.KnobSlider(e) {
+            let f = max(0, min(1, Double((local.x - slider.track.minX) / slider.track.width)))
+            change(e, .double(s.minValue + f * (s.maxValue - s.minValue)))
+            return
+        }
         let fraction: CGFloat
         if s.vertical {
             let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
