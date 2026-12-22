@@ -346,13 +346,26 @@ final class Screen: LoomRuntimeDelegate {
         loom_cursor(kinds[name] ?? 0)
     }
 
+    func hoverTargets(at point: CGPoint, wantsTooltip: Bool, wantsHandler: Bool) -> (painted: Element?, tooltip: Element?, handler: (element: Element, local: CGPoint)?) {
+        var painted: Element?, tooltip: Element?, handler: (element: Element, local: CGPoint)?
+        _ = hit(runtime.root, point) { e, local in
+            if painted == nil { painted = e }
+            if wantsTooltip, tooltip == nil, !e.style.tooltip.isEmpty { tooltip = e }
+            if wantsHandler, handler == nil, e.style.onHover != nil, !e.style.disabled { handler = (e, local) }
+            return (!wantsTooltip || tooltip != nil) && (!wantsHandler || handler != nil)
+        }
+        if let e = painted, isBusy(e) { painted = nil }
+        if let e = tooltip, isBusy(e) { tooltip = nil }
+        if let e = handler?.element, isBusy(e) { handler = nil }
+        return (painted, tooltip, handler)
+    }
+
     private func hover(_ p: CGPoint?) {
         pointer = p
-        tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
-        painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
-        let found = p.flatMap { point in
-            runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
-        }
+        let hits = p.map { hoverTargets(at: $0, wantsTooltip: painter.pressed == nil && gesture?.active != true, wantsHandler: runtime.hoverHandlers) }
+        tooltips.aim(at: hits?.tooltip, p)
+        painter.hovered = hits?.painted
+        let found = hits?.handler
         func arguments(_ on: Bool, _ e: Element, _ at: CGPoint?) -> [Value] {
             guard e.style.hoverPoint else { return [.bool(on)] }
             return [.bool(on), .double(Double(at?.x ?? 0)), .double(Double(at?.y ?? 0))]
