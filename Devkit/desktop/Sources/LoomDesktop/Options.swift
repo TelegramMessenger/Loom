@@ -133,7 +133,10 @@ struct Options {
                 let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
                 guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
-                steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
+                let paths = parts[2].split(separator: ",", omittingEmptySubsequences: false)
+                guard paths.allSatisfy({ !$0.isEmpty }) else { throw Failure("\(argument) needs x,y,path") }
+                guard paths.allSatisfy({ !$0.utf8.contains(10) }) else { throw Failure("\(argument) paths cannot contain newlines") }
+                steps.append(.files(v[0], v[1], paths.map(String.init), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
             case "--frames":
