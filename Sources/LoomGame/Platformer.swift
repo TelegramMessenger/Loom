@@ -183,7 +183,7 @@ public enum LoomPlatformer {
         d.x += carry.x * dt
         for _ in 0..<3 {
             guard simd_length_squared(d) > 1e-14 else { break }
-            let oneWay = !s.grounded && d.y > 0 && s.drop <= 0
+            let oneWay = d.y > 0 && s.drop <= 0
             guard let hit = world.cast(halfSize: halfSize, from: p, by: d, oneWay: oneWay) else {
                 p += d
                 break
