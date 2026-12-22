@@ -12,7 +12,46 @@ public enum LoomText {
 
     static func lower(_ value: Value) -> Value {
         guard case let .string(text) = value else { return VM.string(value.text.lowercased()) }
-        return keeps(text, from: 65) ? same(value, text) : VM.string(text.lowercased())
+        if keeps(text, from: 65) { return same(value, text) }
+        guard !isASCII(text) else { return VM.string(text.lowercased()) }
+        guard let lowered = lowerScripts(text) else { return VM.string(text.lowercased()) }
+        return identical(lowered, text) ? same(value, text) : VM.string(lowered)
+    }
+
+    static func lowerScripts(_ text: String) -> String? {
+        var bytes = Array(text.utf8)
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead &- 65 < 26 { bytes[i] = lead + 32 }
+                i += 1
+                continue
+            }
+            let next = i + 1 < bytes.count ? bytes[i + 1] : 0
+            switch lead {
+            case 0xD0:
+                if next < 0x90 {
+                    bytes[i] = 0xD1
+                    bytes[i + 1] = next + 0x10
+                } else if next < 0xA0 {
+                    bytes[i + 1] = next + 0x20
+                } else if next < 0xB0 {
+                    bytes[i] = 0xD1
+                    bytes[i + 1] = next - 0x20
+                }
+                i += 2
+            case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
+                i += 2
+            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next), 0xE3 ... 0xE9, 0xEF where next == 0xB8:
+                i += 3
+            case 0xF0 where next == 0x9F:
+                i += 4
+            default:
+                return nil
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     static func upper(_ value: Value) -> Value {
@@ -104,11 +143,46 @@ public enum LoomText {
             let bytes = text.utf8.span
             #endif
             if isPlain(needle), isPlain(bytes) { return search(bytes, needle) }
+            if hasOneSpelling(needle) {
+                guard let at = find(bytes, needle) else { return false }
+                if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
+            }
         } else if isPlain(part.utf8), isPlain(text.utf8) {
             return search(text.utf8, part.utf8)
         }
         return text.contains(part)
     }
+
+    @available(macOS 26, *)
+    static func hasOneSpelling(_ bytes: Span<UInt8>) -> Bool {
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead == 10 || lead == 13 || lead == 59 || lead == 75 || lead == 96 { return false }
+                i += 1
+                continue
+            }
+            guard lead == 0xD0 || lead == 0xD1, i + 1 < bytes.count else { return false }
+            let next = bytes[i + 1]
+            if lead == 0xD0 ? next < 0x90 || next == 0x99 || next == 0xB9 : next > 0x8F { return false }
+            i += 2
+        }
+        return true
+    }
+
+    @available(macOS 26, *)
+    static func isBoundary(_ bytes: Span<UInt8>, before i: Int) -> Bool {
+        if i == 0 || bytes[i - 1] < 0x80 { return true }
+        return i >= 2 && startsUnjoined(bytes[i - 2])
+    }
+
+    @available(macOS 26, *)
+    static func isBoundary(_ bytes: Span<UInt8>, after i: Int) -> Bool {
+        i == bytes.count || bytes[i] < 0x80 || startsUnjoined(bytes[i])
+    }
+
+    static func startsUnjoined(_ lead: UInt8) -> Bool { (0xC2 ... 0xCB).contains(lead) || lead == 0xD0 || lead == 0xD1 }
 
     static func search(_ text: String, _ part: String) -> Bool {
         if #available(macOS 26, *) { return search(text.utf8.span, part.utf8.span) }
@@ -116,7 +190,7 @@ public enum LoomText {
     }
 
     @available(macOS 26, *)
-    private static func kmpSearch(_ text: Span<UInt8>, _ part: Span<UInt8>, from start: Int) -> Bool {
+    private static func kmpSearch(_ text: Span<UInt8>, _ part: Span<UInt8>, from start: Int) -> Int? {
         let length = part.count
         var failure = [Int](repeating: 0, count: length)
         var k = 0
@@ -132,17 +206,20 @@ public enum LoomText {
             let byte = text[i]
             while matched > 0, byte != part[matched] { matched = failure[matched - 1] }
             if byte == part[matched] { matched += 1 }
-            if matched == length { return true }
+            if matched == length { return i + 1 - length }
             i += 1
         }
-        return false
+        return nil
     }
 
     @available(macOS 26, *)
-    static func search(_ text: Span<UInt8>, _ part: Span<UInt8>) -> Bool {
+    static func search(_ text: Span<UInt8>, _ part: Span<UInt8>) -> Bool { find(text, part) != nil }
+
+    @available(macOS 26, *)
+    static func find(_ text: Span<UInt8>, _ part: Span<UInt8>) -> Int? {
         let length = part.count
-        guard length <= text.count else { return false }
-        guard length > 0 else { return true }
+        guard length <= text.count else { return nil }
+        guard length > 0 else { return 0 }
         let first = part[0]
         var i = 0
         let last = text.count - length
@@ -151,13 +228,13 @@ public enum LoomText {
             if text[i] == first {
                 var k = 1
                 while k < length, text[i + k] == part[k] { k += 1 }
-                if k == length { return true }
+                if k == length { return i }
                 remaining -= k
-                if remaining < 0 { return i < last && kmpSearch(text, part, from: i + 1) }
+                if remaining < 0 { return i < last ? kmpSearch(text, part, from: i + 1) : nil }
             }
             i += 1
         }
-        return false
+        return nil
     }
 
     static func search(_ text: String.UTF8View, _ part: String.UTF8View) -> Bool {

@@ -292,4 +292,40 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertGreaterThan(kernel.runs, 60)
         XCTAssertEqual(kernel.deopts, 0)
     }
+
+    func testScriptLoweringMatchesTheStandardLibraryForEveryScalar() {
+        for value in 0 ... 0x10FFFF {
+            guard let scalar = Unicode.Scalar(value) else { continue }
+            let text = "A" + String(scalar) + "Я"
+            guard let lowered = LoomText.lowerScripts(text) else { continue }
+            XCTAssertEqual(Array(lowered.utf8), Array(text.lowercased().utf8), String(value, radix: 16))
+        }
+        for text in Self.corpus {
+            assertSame(call(.lower, .string(text)), .string(text.lowercased()), text)
+        }
+    }
+
+    func testContainsMatchesTheStandardLibraryAroundGraphemeAndSpellingEdges() {
+        let pieces = ["a", "e", "s", "k", "K", " ", ";", "`", "<", "\r", "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß", "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}",
+                      "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}", "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل", "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…"]
+        var state: UInt64 = 0x5EED_CAFE_BABE_0004
+        func next(_ bound: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(state >> 33) % bound
+        }
+        func word(_ length: Int) -> String { (0 ..< length).map { _ in pieces[next(pieces.count)] }.joined() }
+        for _ in 0 ..< 60_000 {
+            let text = word(next(10)), part = word(1 + next(3))
+            XCTAssertEqual(LoomText.contains(text, part), text.contains(part), "\(text.unicodeScalars.map(\.value)) \(part.unicodeScalars.map(\.value))")
+        }
+        for text in pieces {
+            for before in pieces {
+                for part in ["a", "s", "п", "и", "ри", "a s"] {
+                    for candidate in [before + part + text, part + before + text, before + text + part] {
+                        XCTAssertEqual(LoomText.contains(candidate, part), candidate.contains(part), "\(candidate.unicodeScalars.map(\.value)) \(part)")
+                    }
+                }
+            }
+        }
+    }
 }
