@@ -269,6 +269,17 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.points[p + 2 + 11], 10, accuracy: 0.001)
     }
 
+    func testDashArraysAcceptCarriageReturnSeparators() throws {
+        for separator in ["&#13;", "\r", "\r\n"] {
+            let (content, warnings) = try vector("<svg viewBox='0 0 20 20'><rect width='12' height='8' stroke='black' stroke-dasharray='1" + separator + "2'/></svg>")
+            XCTAssertEqual(warnings, [], separator)
+            XCTAssertEqual(content.nodes.count, 1, separator)
+            let node = content.nodes[0]
+            XCTAssertEqual(node.dashCount, 2, separator)
+            XCTAssertEqual(Array(content.dashes[Int(node.dashStart)..<Int(node.dashStart + node.dashCount)]), [1, 2], separator)
+        }
+    }
+
     func testRemLengthsSizeTheRootAndShapes() throws {
         let (content, _) = try vector("<svg width='2rem' height='1.5rem' viewBox='0 0 64 48'><rect x='0.5rem' width='2rem' height='1rem'/></svg>")
         XCTAssertEqual(content.width, 32)

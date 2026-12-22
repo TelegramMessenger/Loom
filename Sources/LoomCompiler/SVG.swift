@@ -452,7 +452,7 @@ struct SVGBuilder {
                 var parsed: [Float] = []
                 var valid = true
                 var hasNonZero = false
-                for token in v.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" }) {
+                for token in v.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
                     guard let len = length(String(token), axis: 2), len >= 0 else {
                         valid = false
                         break
