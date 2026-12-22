@@ -5428,16 +5428,19 @@ public final class LoomRuntime {
         var rebound = false
         var redo = localsChanged
         for (i, p) in node.props.enumerated() {
-            var v = e.values[i]
+            let v: Value
             switch p.value {
-            case let .constant(c): v = c
+            case let .constant(c):
+                guard initial else { continue }
+                v = c
             case let .expr(x):
                 let ex = exprs[Int(x)]
-                if initial || refreshing || (redo && localAffected(ex, x)) || changed.map({ affected(ex, x, $0) }) ?? true {
-                    scope.setCount(base + i)
-                    v = eval(x, scope)
-                }
-            default: break
+                guard initial || refreshing || (redo && localAffected(ex, x)) || changed.map({ affected(ex, x, $0) }) ?? true else { continue }
+                scope.setCount(base + i)
+                v = eval(x, scope)
+            default:
+                guard initial else { continue }
+                v = .null
             }
             if !initial && v != e.values[i] {
                 rebound = true

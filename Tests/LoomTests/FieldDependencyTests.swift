@@ -461,10 +461,13 @@ final class FieldDependencyTests: XCTestCase {
         func shownProgress(entry) = entry.progress
         component Voice(entry) {
             let name = entry.title
+            let unit = "ms"
+            let caption = name + " " + str(entry.progress) + unit
             VStack {
                 HStack { Text(prefix).id("global") }
                 VStack {
                     Text(name).id("title")
+                    Text(caption).id("caption")
                     Text("\(prefix) \(shownProgress(entry))").id("progress")
                 }
                 if entry.show {
@@ -509,7 +512,7 @@ final class FieldDependencyTests: XCTestCase {
             _ = replaced.flush()
             XCTAssertEqual(texts(patched), texts(replaced))
         }
-        XCTAssertEqual(texts(patched), ["global": "pause", "title": "New song", "progress": "pause 3", "one": "one 3", "two": "two 3"])
+        XCTAssertEqual(texts(patched), ["global": "pause", "title": "New song", "caption": "New song 3ms", "progress": "pause 3", "one": "one 3", "two": "two 3"])
     }
 
     func testTogglingRepeatedDetailsAddsAndDropsTheirDependencies() throws {
