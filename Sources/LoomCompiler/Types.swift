@@ -259,7 +259,7 @@ extension Codegen {
         }
     }
 
-    private func canonical(_ type: LoomType) -> LoomType {
+    func canonical(_ type: LoomType) -> LoomType {
         guard let modules else { return type }
         switch type {
         case let .named(name): return .named(modules.typeSymbol(name, module: 0))

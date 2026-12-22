@@ -3073,7 +3073,7 @@ struct Codegen {
               let payload = file.types[name]?.payloads[member], case let .lambda(parameters, body, _) = args[2],
               parameters.count == 1 else { throw error("use match(value, Enum.case, payload => expression, fallback)", loc) }
         let subjectType = typeOf(args[0], scope).unwrapped
-        guard subjectType == .unknown || subjectType == .named(name) else { throw error("pattern expects \(name), got \(subjectType)", loc) }
+        guard subjectType == .unknown || canonical(subjectType) == canonical(.named(name)) else { throw error("pattern expects \(name), got \(subjectType)", loc) }
         guard scope.localCount + Int32(EachOp.map.frame) <= Self.maxLocals else { throw error("too many locals in match", loc) }
         let subject = ExprAST.ident("$subject", loc)
         let frame = Scope(parent: scope)
@@ -3131,7 +3131,7 @@ struct Codegen {
                 let payloadTypes = file.types[name]?.payloads ?? [:]
                 var payloads: [String: Value] = [:]
                 for (key, payloadType) in payloadTypes.sorted(by: { $0.key < $1.key }) { payloads[key] = try jsonSchema(payloadType, depth: depth + 1, budget: &budget, loc: loc) }
-                return .list([.string("enum"), .record(["name": .string(name), "bare": .list(cases.subtracting(payloadTypes.keys).sorted().map(Value.string)), "payloads": .record(payloads)])])
+                return .list([.string("enum"), .record(["name": .string(modules?.typeSymbol(name, module: 0) ?? name), "bare": .list(cases.subtracting(payloadTypes.keys).sorted().map(Value.string)), "payloads": .record(payloads)])])
             case nil:
                 try validateType(type, loc)
                 guard name != "fn" else { throw error("closures cannot be decoded", loc) }
