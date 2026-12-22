@@ -167,6 +167,9 @@ final class LoomRecording {
         let state = Dictionary(zip(document.state.map(\.name), frame.slots), uniquingKeysWith: { _, last in last })
         let mocks = LoomMockSession(recordCalls: false)
         var sandbox = context
+        let strings = scenario.strings
+        let baseLocalize = context.localize
+        sandbox.localize = { strings[$0]?.asString ?? baseLocalize($0) }
         sandbox.libraries = mocks.libraries(registry, document: document, responses: scenario.libraries)
         for name in document.functions where registry.functions(named: name).contains(where: { $0.kind == .action }) {
             sandbox.libraries.implementAction(name) { _, _ in }

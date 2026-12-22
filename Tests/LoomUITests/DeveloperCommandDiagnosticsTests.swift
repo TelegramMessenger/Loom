@@ -206,6 +206,17 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testRecordReplaysTheScenarioStrings() throws {
+        let folder = try workspace()
+        try write("sample.loom", "Text(l10n(\"demo.title\")).id(\"title\")", to: folder)
+        try write("sample.mock.json", "{\"strings\": {\"demo.title\": \"Hello there\"}}", to: folder)
+        let report = LoomDeveloperCommand(currentDirectory: folder).run(["record", "sample.loom"])
+        XCTAssertTrue(report.ok, report.message)
+        let tree = try XCTUnwrap(report.payload["tree"] as? [[String: Any]])
+        XCTAssertEqual(tree.first { $0["id"] as? String == "title" }?["text"] as? String, "Hello there")
+        XCTAssertEqual(report.payload["matched"] as? Bool, true)
+    }
+
     func testShotNamesTheScenarioAndTheTheme() throws {
         let folder = try workspace()
         try write("s.loom", "VStack { Text(\"x\") }.frame(width: 100, height: 60)\n", to: folder)
