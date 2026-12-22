@@ -548,7 +548,10 @@ struct SVGBuilder {
 
     static func fraction(_ raw: String) -> Float? {
         let v = raw.trimmingCharacters(in: .whitespaces)
-        if v.hasSuffix("%"), let n = Double(v.dropLast()) { return Float(max(0, min(1, n / 100))) }
+        if v.hasSuffix("%") {
+            guard let n = Double(v.dropLast()), n.isFinite else { return nil }
+            return Float(max(0, min(1, n / 100)))
+        }
         guard let n = Double(v), n.isFinite else { return nil }
         return Float(max(0, min(1, n)))
     }
