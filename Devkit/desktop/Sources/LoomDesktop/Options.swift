@@ -133,6 +133,7 @@ struct Options {
                 let parts = value.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
                 let paths = parts.dropFirst(2)
                 guard !paths.isEmpty, !paths.contains("") else { throw Failure("\(argument) needs x,y,path") }
+                guard paths.allSatisfy({ !$0.utf8.contains(10) }) else { throw Failure("\(argument) paths cannot contain newlines") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], Array(paths), released: argument == "--drop"))
             case "--bench": bench = value
