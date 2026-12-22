@@ -40,6 +40,10 @@ final class StepSliderTests: XCTestCase {
             StepSlider(value: v, steps: \(steps), markers: \(markers)).padding(h: 14, v: 12).fillWidth().onChange { v = newValue; changes = changes + 1 }.id("slider")\(extra)
         }.frame(width: 400)
         """
+        return try makeView(source: source)
+    }
+
+    private func makeView(source: String) throws -> (LoomView, Element, StepSliderLayer) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -97,6 +101,51 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(g.lineWidth, 400 - 28 - small.width - large.width - 40, accuracy: 0.001)
         XCTAssertEqual(layer.thumb.frame.midY, 20)
         XCTAssertEqual(layer.accentLine.frame.minY, 19)
+    }
+
+    private func makeLockable() throws -> (LoomView, Element, StepSliderLayer) {
+        try makeView(source: """
+        state v = 0
+        state locked = false
+        VStack {
+            StepSlider(value: v, steps: ["A", "B", "C"]).padding(h: 14, v: 12).fillWidth().onChange { v = newValue }.disabled(locked).id("slider")
+        }.frame(width: 400)
+        """)
+    }
+
+    func testDisablingDuringAPressLeavesTheValue() throws {
+        let (view, e, layer) = try makeLockable()
+        var pending: [DispatchWorkItem] = []
+        layer.schedule = { pending.append($1) }
+        let g = try XCTUnwrap(layer.geometry)
+        let point = CGPoint(x: g.center(2), y: 47)
+        view.mouseDown(with: mouse(.leftMouseDown, view, e, local: point))
+        XCTAssertTrue(layer.tracking)
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        XCTAssertFalse(layer.tracking)
+        view.mouseUp(with: mouse(.leftMouseUp, view, e, local: point))
+        for work in pending where !work.isCancelled { work.perform() }
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "v"), .int(0))
+        XCTAssertEqual(layer.current, 0)
+    }
+
+    func testDisablingBeforeTheDelayedCommitLeavesTheValue() throws {
+        let (view, e, layer) = try makeLockable()
+        var pending: [DispatchWorkItem] = []
+        layer.schedule = { pending.append($1) }
+        let g = try XCTUnwrap(layer.geometry)
+        let point = CGPoint(x: g.center(2), y: 47)
+        view.mouseDown(with: mouse(.leftMouseDown, view, e, local: point))
+        view.mouseUp(with: mouse(.leftMouseUp, view, e, local: point))
+        XCTAssertEqual(pending.count, 1)
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        for work in pending where !work.isCancelled { work.perform() }
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "v"), .int(0))
+        XCTAssertEqual(layer.current, 0)
     }
 
     func testClickSettlesWithTheOvershootCurveAndCommitsAfterTheDelay() throws {

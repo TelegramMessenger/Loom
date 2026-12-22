@@ -255,6 +255,10 @@ final class StepSliderLayer: LoomLayer {
         box = nextBox
         colors = nextColors
         images = theme.images
+        if e.style.disabled {
+            cancelTracking()
+            cancelPendingSelection()
+        }
         if !tracking {
             dragPosition = nil
             if lifted {

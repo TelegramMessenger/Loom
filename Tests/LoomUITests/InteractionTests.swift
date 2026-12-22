@@ -125,6 +125,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "sends"), .int(0))
     }
 
+    func testDisablingPressedSegmentsLeavesTheSelection() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state locked = false
+        state tab = 0
+        Segments(titles: ["First", "Second"], binding: $tab).disabled(locked).id("tabs")
+        """, window: window)
+        let segments = try XCTUnwrap(view.element(id: "tabs"))
+        let frame = view.renderedFrame(segments)
+        let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
+        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+        XCTAssertTrue(try XCTUnwrap(segments.renderObject as? SegmentsLayer).isTracking)
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
+    }
+
     func testFocusedSliderStopsChangingWhenDisabled() throws {
         let window = window()
         defer { window.close() }
