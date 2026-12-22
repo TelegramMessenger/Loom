@@ -293,10 +293,9 @@ public struct LoomOverrideHistoryStore {
 
     public func restore(id: String, to number: Int, baseSource: String?, validate: (String) -> String?) throws -> LoomOverrideHistory {
         var history = try history(id: id)
+        if number == 0 { try removeShown(id: id) }
         guard number != history.current else { return history }
-        if number == 0 {
-            try removeShown(id: id)
-        } else {
+        if number != 0 {
             guard let version = history.version(number) else { throw LoomOverrideError("\(id) has no version \(number)") }
             let candidate = try rebased(version, id: id, baseSource: baseSource)
             if let problem = validate(candidate) { throw LoomOverrideError("version \(number) of \(id) no longer fits the screen: \(problem)") }

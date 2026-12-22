@@ -473,6 +473,18 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(versions[1]["summary"] as? String, "Changed 1 line")
     }
 
+    func testRevertRemovesAnOverrideWrittenOutsideTheHistory() throws {
+        let host = try host(tempDir())
+        let tools = LoomAgentTools(host: host)
+        _ = edit(tools, "Text(\"one\")", "Text(\"1\")", "a")
+        XCTAssertEqual(tools.call("loom_revert_screen", ["id": "s"])["version"] as? Int, 0)
+        try host.resolver.writeOverride(id: "s", source: base.replacingOccurrences(of: "one", with: "uno"))
+
+        let reverted = tools.call("loom_revert_screen", ["id": "s"])
+        XCTAssertTrue((reverted["diff"] as? String)?.contains("uno") == true, "\(reverted)")
+        XCTAssertNil(host.resolver.overrideURL(id: "s"))
+    }
+
     func testNewChangeAfterUndoDropsTheRedoBranch() throws {
         let host = try host(tempDir())
         let tools = LoomAgentTools(host: host)
