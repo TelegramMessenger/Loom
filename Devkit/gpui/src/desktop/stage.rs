@@ -14,6 +14,8 @@ use std::{
 use text::finite;
 
 const MAX_ITEMS: usize = 200_000;
+const PATH_CACHE_ENTRIES: usize = 256;
+const PATH_CACHE_STEPS: usize = 12;
 
 #[derive(Clone, PartialEq)]
 enum Fill {
@@ -21,7 +23,7 @@ enum Fill {
     Gradient(f32, Vec<(f32, Hsla)>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Step {
     Move(f32, f32),
     Line(f32, f32),
@@ -38,9 +40,22 @@ enum Shape {
     Image(media::Draw),
 }
 
+#[derive(Clone)]
 struct Outline {
     path: Path,
     key: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Hash)]
+enum PathStyleKey {
+    Fill(bool),
+    Stroke { width: u32, cap: u32, join: u32 },
+}
+
+struct CachedPath {
+    style: PathStyleKey,
+    steps: Vec<Step>,
+    outline: Outline,
 }
 
 impl PartialEq for Outline {
@@ -63,6 +78,7 @@ struct Stage {
     angle: f32,
     steps: Vec<Step>,
     dash: Vec<Pixels>,
+    paths: Vec<Option<CachedPath>>,
     cursor: u32,
 }
 
@@ -77,7 +93,16 @@ thread_local! {
 }
 
 pub fn begin(viewport: Bounds<Pixels>) {
-    STAGE.with_borrow_mut(|s| *s = Stage { clips: vec![viewport], ..Default::default() });
+    STAGE.with_borrow_mut(|s| {
+        s.items.clear();
+        s.clips.clear();
+        s.clips.push(viewport);
+        s.stops.clear();
+        s.angle = 0.;
+        s.steps.clear();
+        s.dash.clear();
+        s.cursor = 0;
+    });
 }
 
 pub fn end() -> Scene {
@@ -350,9 +375,17 @@ pub fn loom_path_dash(length: f32) {
     });
 }
 
-fn build(s: &Stage, mut path: PathBuilder, style: impl Hash) -> Option<Outline> {
+fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
+    if s.steps.is_empty() {
+        return None;
+    }
     let mut key = DefaultHasher::new();
     style.hash(&mut key);
+    if let PathStyleKey::Stroke { .. } = style {
+        for dash in &s.dash {
+            f32::from(*dash).to_bits().hash(&mut key);
+        }
+    }
     for step in &s.steps {
         let (kind, values) = match *step {
             Step::Move(x, y) => (0u8, [x, y, 0., 0., 0., 0.]),
@@ -362,6 +395,15 @@ fn build(s: &Stage, mut path: PathBuilder, style: impl Hash) -> Option<Outline> 
         };
         (kind, values.map(f32::to_bits)).hash(&mut key);
     }
+    let key = key.finish();
+    let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
+        .then_some(key as usize % PATH_CACHE_ENTRIES);
+    if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
+        && cached.outline.key == key && cached.style == style && cached.steps == s.steps
+    {
+        return Some(cached.outline.clone());
+    }
+    let mut path = builder(&s.dash);
     let at = |x: f32, y: f32| point(px(x), px(y));
     let mut open = false;
     for step in &s.steps {
@@ -377,14 +419,23 @@ fn build(s: &Stage, mut path: PathBuilder, style: impl Hash) -> Option<Outline> 
         }
     }
     let path = open.then(|| path.build().ok()).flatten()?;
-    Some(Outline { path, key: key.finish() })
+    let outline = Outline { path, key };
+    if let Some(slot) = slot {
+        if s.paths.is_empty() {
+            s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
+        }
+        s.paths[slot] = Some(CachedPath { style, steps: s.steps.clone(), outline: outline.clone() });
+    }
+    Some(outline)
 }
 
 #[ffi_export]
 pub fn loom_path_fill(color: u32, even_odd: bool) {
     stage(|s| {
         let fill_rule = if even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
-        let path = build(s, PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule })), even_odd);
+        let path = build(s, PathStyleKey::Fill(even_odd), |_| {
+            PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }))
+        });
         let fill = s.fill(color);
         if let Some(path) = path {
             s.push(None, Shape::Path(path, fill));
@@ -401,13 +452,11 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
             line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
             ..Default::default()
         };
-        let mut builder = PathBuilder::stroke(px(options.line_width)).with_style(PathStyle::Stroke(options));
-        if !s.dash.is_empty() {
-            builder = builder.dash_array(&s.dash);
-        }
-        let dash: Vec<u32> = s.dash.iter().map(|d| f32::from(*d).to_bits()).collect();
-        let style = (options.line_width.to_bits(), cap, join, dash);
-        let path = if options.line_width > 0. { build(s, builder, style) } else { None };
+        let style = PathStyleKey::Stroke { width: options.line_width.to_bits(), cap, join };
+        let path = (options.line_width > 0.).then(|| build(s, style, |dash| {
+            let builder = PathBuilder::stroke(px(options.line_width)).with_style(PathStyle::Stroke(options));
+            if dash.is_empty() { builder } else { builder.dash_array(dash) }
+        })).flatten();
         let fill = s.fill(color);
         if let Some(path) = path {
             s.push(None, Shape::Path(path, fill));
@@ -431,6 +480,27 @@ mod tests {
     use super::*;
 
     const SCALES: [f32; 8] = [1., 1.1, 1.25, 4. / 3., 1.5, 1.75, 1.8, 2.];
+
+    #[test]
+    fn reuses_paths_only_with_the_same_geometry_and_style() {
+        let mut stage = Stage {
+            steps: vec![Step::Move(0., 0.), Step::Line(4., 0.), Step::Line(4., 4.), Step::Close],
+            ..Stage::default()
+        };
+        let fill = PathStyleKey::Fill(false);
+        assert!(build(&mut stage, fill, |_| PathBuilder::fill()).is_some());
+        assert!(build(&mut stage, fill, |_| panic!("identical path was built twice")).is_some());
+
+        let mut rebuilt = 0;
+        let mut fill_builder = |_: &[Pixels]| {
+            rebuilt += 1;
+            PathBuilder::fill()
+        };
+        assert!(build(&mut stage, PathStyleKey::Fill(true), &mut fill_builder).is_some());
+        stage.steps[1] = Step::Line(5., 0.);
+        assert!(build(&mut stage, fill, &mut fill_builder).is_some());
+        assert_eq!(rebuilt, 2);
+    }
 
     #[test]
     fn half_point_lines_cover_one_pixel() {
