@@ -70,9 +70,13 @@ struct Options {
         var screen: String?
         var rest = arguments[...]
         func numbers(_ text: String, _ count: Int, _ name: String) throws -> [Double] {
-            let values = text.split(whereSeparator: { $0 == "," || $0 == "x" }).compactMap { Double($0) }
-            guard values.count == count, values.allSatisfy(\.isFinite) else { throw Failure("\(name) needs \(count) numbers") }
-            return values
+            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == "x" })
+            let invalid = Failure("\(name) needs \(count) numbers")
+            guard parts.count == count else { throw invalid }
+            return try parts.map {
+                guard let value = Double($0), value.isFinite else { throw invalid }
+                return value
+            }
         }
         while let argument = rest.popFirst() {
             guard argument.hasPrefix("--") else {
@@ -118,8 +122,8 @@ struct Options {
             case "--preedit":
                 steps.append(Self.preedit(value))
             case "--drag", "--drop":
-                let parts = value.split(separator: ",", maxSplits: 2).map(String.init)
-                guard parts.count == 3 else { throw Failure("\(argument) needs x,y,path") }
+                let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
             case "--bench": bench = value
