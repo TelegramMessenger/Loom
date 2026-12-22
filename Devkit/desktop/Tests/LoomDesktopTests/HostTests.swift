@@ -408,6 +408,29 @@ final class HostTests: XCTestCase {
         XCTAssertNil(child.openMenu)
     }
 
+    func testAnEmbeddedScreenPassesTheWheelOnAtTheEndOfItsScroll() throws {
+        let window = try open("""
+        ScrollView { VStack {
+            Media("screen:child").frame(width: 200, height: 60)
+            Rect().frame(width: 200, height: 300).onTap { emit("below") }
+        } }
+        """), child = try open("""
+        ScrollView { Rect().frame(width: 200, height: 200).onTap { emit("card") } }
+        """)
+        var events: [String] = []
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.emitted = { name, _ in events.append(name); return true }
+        child.emitted = { name, _ in events.append(name); return true }
+        window.frame(size, scale: 1, time: 0)
+        let point = CGPoint(x: 50, y: 30)
+        for _ in 0..<3 {
+            window.scroll(point, dx: 0, dy: -100, precise: false)
+            window.down(point, button: 0, clicks: 1, modifiers: 0)
+            window.up(point, button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertEqual(events, ["card", "card", "below"])
+    }
+
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {
         let screen = try open("""
         VStack { TextField("Password").secretField("password").frame(width: 200, height: 100).onChange { emit("changed", newValue.length) } }

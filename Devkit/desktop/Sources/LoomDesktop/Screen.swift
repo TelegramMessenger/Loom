@@ -757,14 +757,16 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
-    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+    @discardableResult
+    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         tooltips.dismiss()
-        if painter.menu != nil { return }
-        if let child = child(p) { return child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) }
-        if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return }
+        if painter.menu != nil { return true }
+        if let child = child(p), child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) { return true }
+        if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return true }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
-            return hover(p)
+            hoverAfterScroll(p)
+            return true
         }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
@@ -808,7 +810,17 @@ final class Screen: LoomRuntimeDelegate {
                 e.scrollOffset.x = CGFloat(step.newOffset)
             }
         }
-        hover(p)
+        hoverAfterScroll(p)
+        return !result.steps.isEmpty
+    }
+
+    private func hoverAfterScroll(_ p: CGPoint) {
+        let under = child(p)
+        if hoveredChild !== under {
+            hoveredChild?.exit()
+            hoveredChild = nil
+        }
+        hover(under == nil ? p : nil)
     }
 
     enum Pinch: UInt32 { case began, changed, ended, cancelled }
