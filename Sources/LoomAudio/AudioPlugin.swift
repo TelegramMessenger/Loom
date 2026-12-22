@@ -64,6 +64,13 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         var seen = 0
     }
 
+    struct Loading {
+        let key: String
+        let name: String
+        var volume: Float
+        var pitch: Float
+    }
+
     struct Config {
         var music = ""
         var musicSet = false
@@ -98,6 +105,8 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     var nextEmitter = 0
     var declaredMusic = ""
     var heldScope: String?
+    var loading: [Int: Loading] = [:]
+    var nextLoading = 0
 
     init(view: LoomView, engine: LoomAudioEngine = .shared) {
         self.view = view
@@ -134,6 +143,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         stopFrames = nil
         watchdog?.cancel()
         watchdog = nil
+        loading.removeAll()
         session.close()
         releaseScope()
     }
@@ -273,19 +283,19 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             emitters[id] = em
             if wantsLoop {
                 if !wasLooping || nameChanged {
-                    if wasLooping { session.stop(key: em.key, fade: 0) }
+                    if wasLooping { stop(em.key, fade: 0) }
                     startEmitterLoop(e, r, key: em.key, name: name)
                 } else if changed {
-                    session.set(key: em.key, volume: volume.isFinite ? volume : 1, pitch: pitch.isFinite ? pitch : 1)
+                    set(em.key, volume: volume.isFinite ? volume : 1, pitch: pitch.isFinite ? pitch : 1)
                 }
             } else if wasLooping {
-                session.stop(key: em.key, fade: fade(r))
+                stop(em.key, fade: fade(r))
             }
             if fireOnce { playEmitterOnce(e, r, name: name) }
         }
         if emitters.count > count {
             for (id, em) in emitters where em.seen != renderPass {
-                if em.looping { session.stop(key: em.key, fade: 0.08) }
+                if em.looping { stop(em.key, fade: 0.08) }
                 emitters[id] = nil
             }
         }
@@ -306,25 +316,47 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         return (num("volume", 1), num("pitch", 1), num("pan", 0), limit, positional, is3D, max(0, num("range", 0)), r["pitch"] != nil)
     }
 
+    func load(_ name: String, key: String = "", volume: Float, pitch: Float, _ play: @escaping (LoomAudioClip, Loading) -> Void) {
+        nextLoading += 1
+        let ticket = nextLoading
+        loading[ticket] = Loading(key: key, name: name, volume: volume, pitch: pitch)
+        resolve(name) { [weak self] clip in
+            guard let self, let wanted = self.loading.removeValue(forKey: ticket), let clip else { return }
+            play(clip, wanted)
+            self.schedule()
+        }
+    }
+
+    func stop(_ key: String, fade: Double) {
+        loading = loading.filter { $0.value.key != key && $0.value.name != key }
+        session.stop(key: key, fade: fade)
+    }
+
+    func set(_ key: String, volume: Float?, pitch: Float?) {
+        for (ticket, item) in loading where item.key == key {
+            loading[ticket]?.volume = volume ?? item.volume
+            loading[ticket]?.pitch = pitch ?? item.pitch
+        }
+        session.set(key: key, volume: volume, pitch: pitch)
+    }
+
     func startEmitterLoop(_ e: Element, _ r: LoomRecord, key: String, name: String) {
         let o = voiceOptions(e, r)
-        resolve(name) { [weak self, weak e] clip in
-            guard let self, let clip, let e, let em = self.emitters[ObjectIdentifier(e)], em.looping, em.name == name else { return }
+        load(name, key: key, volume: o.volume, pitch: o.pitch) { [weak self, weak e] clip, wanted in
+            guard let self, let e, let em = self.emitters[ObjectIdentifier(e)], em.looping, em.name == name else { return }
             self.session.stop(key: key, fade: 0)
-            self.session.play(clip, key: key, volume: o.volume, pan: o.pan, pitch: o.pitch, loop: true, limit: LoomAudio.maxPerSound,
+            self.session.play(clip, key: key, volume: wanted.volume, pan: o.pan, pitch: wanted.pitch, loop: true, limit: LoomAudio.maxPerSound,
                               element: o.spatial ? e : nil, spatial3D: o.is3D, range: o.range, pitched: o.pitched)
-            self.schedule()
         }
     }
 
     func playEmitterOnce(_ e: Element, _ r: LoomRecord, name: String) {
         let o = voiceOptions(e, r)
         let requested = session.engine.now
-        resolve(name) { [weak self, weak e] clip in
-            guard let self, let clip, self.session.engine.now - requested < 0.35 else { return }
+        load(name, volume: o.volume, pitch: o.pitch) { [weak self, weak e] clip, _ in
+            guard let self, self.session.engine.now - requested < 0.35 else { return }
             self.session.play(clip, volume: o.volume, pan: o.pan, pitch: o.pitch, limit: o.limit,
                               element: o.spatial ? e : nil, spatial3D: o.is3D && e != nil, range: o.range, pitched: o.pitched)
-            self.schedule()
         }
     }
 
@@ -379,7 +411,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         session.setHidden(!view.loomIsVisible)
         session.reapIdle()
         if !session.paused, session.needsUpdates, stopFrames == nil { schedule() }
-        if !session.hasActivity, !session.paused {
+        if !session.needsOutput, !session.paused {
             watchdog?.cancel()
             watchdog = nil
         }
@@ -427,10 +459,9 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         case "audio.play":
             let vol = args.finiteFloat(at: 1) ?? 1, pan = args.finiteFloat(at: 2) ?? 0, pitch = args.finiteFloat(at: 3) ?? 1
             let requested = session.engine.now
-            resolve(text(0)) { [weak self] clip in
-                guard let self, let clip, self.session.engine.now - requested < 0.35 else { return }
+            load(text(0), volume: vol, pitch: pitch) { [weak self] clip, _ in
+                guard let self, self.session.engine.now - requested < 0.35 else { return }
                 self.session.play(clip, volume: vol, pan: pan, pitch: pitch, limit: 4)
-                self.schedule()
             }
         case "audio.playAt":
             guard args.count > 1, case let .list(items) = args[1], items.count >= 2 else { return }
@@ -439,19 +470,16 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             let is3D = c.count == 3 && spatial3D != nil
             let point = SIMD3(c[0], c[1], c.count == 3 ? c[2] : 0)
             let vol = args.finiteFloat(at: 2) ?? 1, pitch = args.finiteFloat(at: 3) ?? 1
-            resolve(text(0)) { [weak self] clip in
-                guard let self, let clip else { return }
-                self.session.play(clip, volume: vol, pitch: pitch, limit: 4, at: point, spatial3D: is3D)
-                self.schedule()
+            load(text(0), volume: vol, pitch: pitch) { [weak self] clip, _ in
+                self?.session.play(clip, volume: vol, pitch: pitch, limit: 4, at: point, spatial3D: is3D)
             }
         case "audio.playOn":
             guard let view, let e = view.element(withId: text(0)) else { return }
             let vol = args.finiteFloat(at: 2) ?? 1, pitch = args.finiteFloat(at: 3) ?? 1
             let is3D = spatial3D?.spatialContains(e) == true
-            resolve(text(1)) { [weak self, weak e] clip in
-                guard let self, let clip, let e else { return }
+            load(text(1), volume: vol, pitch: pitch) { [weak self, weak e] clip, _ in
+                guard let self, let e else { return }
                 self.session.play(clip, volume: vol, pitch: pitch, limit: 4, element: e, spatial3D: is3D)
-                self.schedule()
             }
         case "audio.start":
             let key = text(0)
@@ -459,18 +487,18 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             let vol = args.finiteFloat(at: 2) ?? 1, pitch = args.finiteFloat(at: 3) ?? 1
             let target = args.count > 4 ? view?.element(withId: text(4)) : nil
             let is3D = target.map { spatial3D?.spatialContains($0) == true } ?? false
+            loading = loading.filter { $0.value.key != key }
             session.stop(key: key, fade: 0)
-            resolve(text(1)) { [weak self, weak target] clip in
-                guard let self, let clip else { return }
+            load(text(1), key: key, volume: vol, pitch: pitch) { [weak self, weak target] clip, wanted in
+                guard let self else { return }
                 self.session.stop(key: key, fade: 0)
-                self.session.play(clip, key: key, volume: vol, pitch: pitch, loop: true, limit: LoomAudio.maxPerSound, element: target, spatial3D: is3D, pitched: true)
-                self.schedule()
+                self.session.play(clip, key: key, volume: wanted.volume, pitch: wanted.pitch, loop: true, limit: LoomAudio.maxPerSound, element: target, spatial3D: is3D, pitched: true)
             }
         case "audio.stop":
-            session.stop(key: text(0), fade: Double(clamp(args.finiteFloat(at: 1) ?? 0.05, 0, 10)))
+            stop(text(0), fade: Double(clamp(args.finiteFloat(at: 1) ?? 0.05, 0, 10)))
             schedule()
         case "audio.set":
-            session.set(key: text(0), volume: args.finiteFloat(at: 1), pitch: args.finiteFloat(at: 2))
+            set(text(0), volume: args.finiteFloat(at: 1), pitch: args.finiteFloat(at: 2))
         case "audio.music":
             let musicName = text(0)
             let fade = Double(clamp(args.finiteFloat(at: 1) ?? 1, 0, 30)), vol = args.finiteFloat(at: 2) ?? 1
@@ -498,6 +526,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             session.setUserPaused(false)
             schedule()
         case "audio.stopAll":
+            loading.removeAll()
             session.stopAll()
             schedule()
         case "audio.preload":

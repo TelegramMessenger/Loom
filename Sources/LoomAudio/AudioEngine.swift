@@ -39,23 +39,43 @@ public final class LoomAudioEngine {
     public private(set) var renderedFrames: Int = 0
     public private(set) var starts = 0
     public var idleStopSeconds = 4.0
-    var sessions = 0
+    private struct Member { weak var session: LoomAudioSession? }
+    private var members: [ObjectIdentifier: Member] = [:]
+    var sessionCount: Int { members.count }
     private var idleTimer: DispatchSourceTimer?
     private var observer: NSObjectProtocol?
     private var renderBuffer: AVAudioPCMBuffer?
-    var configurationChanged: [() -> Void] = []
     var failed = false
     private var mainInputs = LoomAudioInputs(count: LoomAudioEngine.mainInputCount)
     private var serviced: [ObjectIdentifier: () -> Void] = [:]
     private var renderBaseline: UInt64?
-    private var pendingStarts: [(player: AVAudioPlayerNode, wanted: () -> Bool)] = []
+    private struct PendingStart {
+        let player: AVAudioPlayerNode
+        let persists: Bool
+        let began: Double
+        let wanted: () -> Bool
+    }
+    private var pendingStarts: [PendingStart] = []
     private var startPoll: DispatchSourceTimer?
-    private var startPollBegan = 0.0
+    private var pollsSlowly = false
+    private var restarted = 0.0
     public private(set) var droppedStarts = 0
     static let mainInputCount = 32
     static let offlineChunk = 1024
     static let renderStallSeconds = 0.25
     static let startWaitSeconds = 2.0
+    static let startRetrySeconds = 1.0
+
+    func join(_ session: LoomAudioSession) {
+        members[ObjectIdentifier(session)] = Member(session: session)
+    }
+
+    func leave(_ session: LoomAudioSession) {
+        members[ObjectIdentifier(session)] = nil
+        noteIdle()
+    }
+
+    private var isNeeded: Bool { members.values.contains { $0.session?.needsOutput == true } }
 
     func addService(_ owner: AnyObject, _ service: @escaping () -> Void) {
         guard offline else { return }
@@ -138,48 +158,56 @@ public final class LoomAudioEngine {
         return AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: time.hostTime) < Self.renderStallSeconds
     }
 
-    func start(_ player: AVAudioPlayerNode, wanted: @escaping () -> Bool) {
+    func start(_ player: AVAudioPlayerNode, persists: Bool, wanted: @escaping () -> Bool) {
         if offline || (pendingStarts.isEmpty && outputIsRendering()) {
             player.play()
             return
         }
-        pendingStarts.append((player, wanted))
-        guard startPoll == nil else { return }
-        startPollBegan = CACurrentMediaTime()
+        pendingStarts.append(PendingStart(player: player, persists: persists, began: CACurrentMediaTime(), wanted: wanted))
+        pollStarts(slowly: false)
+    }
+
+    private func pollStarts(slowly: Bool) {
+        guard startPoll == nil || pollsSlowly != slowly else { return }
+        startPoll?.cancel()
+        pollsSlowly = slowly
+        let interval = slowly ? Self.startRetrySeconds : 0.004
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(4), repeating: .milliseconds(4))
+        timer.schedule(deadline: .now() + interval, repeating: interval)
         timer.setEventHandler { [weak self] in self?.servicePendingStarts() }
         startPoll = timer
         timer.resume()
     }
 
     private func servicePendingStarts() {
+        pendingStarts.removeAll { $0.player.engine !== engine || !$0.wanted() }
         if outputIsRendering() {
-            let starts = pendingStarts
-            endStartPoll()
-            for start in starts where start.player.engine === engine && start.wanted() {
-                start.player.play()
-            }
-        } else if !engine.isRunning || CACurrentMediaTime() - startPollBegan > Self.startWaitSeconds {
-            droppedStarts += pendingStarts.count
-            endStartPoll()
+            let ready = pendingStarts
+            pendingStarts.removeAll()
+            for start in ready where start.wanted() { start.player.play() }
         }
-    }
-
-    private func endStartPoll() {
-        startPoll?.cancel()
-        startPoll = nil
-        pendingStarts.removeAll()
+        let now = CACurrentMediaTime(), stopped = !engine.isRunning
+        let waiting = pendingStarts.count
+        pendingStarts.removeAll { !$0.persists && (stopped || now - $0.began > Self.startWaitSeconds) }
+        droppedStarts += waiting - pendingStarts.count
+        guard !pendingStarts.isEmpty else {
+            startPoll?.cancel()
+            startPoll = nil
+            return
+        }
+        if stopped, ensureRunning() { restarted = now }
+        let latest = pendingStarts.reduce(restarted) { max($0, $1.began) }
+        pollStarts(slowly: !engine.isRunning || now - latest > Self.startWaitSeconds)
     }
 
     func noteIdle() {
-        guard !offline, engine.isRunning, idleTimer == nil else { return }
+        guard !offline, engine.isRunning, idleTimer == nil, !isNeeded else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + idleStopSeconds)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.idleTimer = nil
-            self.engine.pause()
+            if !self.isNeeded { self.engine.pause() }
         }
         idleTimer = timer
         timer.resume()
@@ -190,11 +218,10 @@ public final class LoomAudioEngine {
         idleTimer = nil
     }
 
-    private func reconfigure() {
-        guard sessions > 0 else { return }
-        if !engine.isRunning, ensureRunning() {
-            for f in configurationChanged { f() }
-        }
+    func reconfigure() {
+        let current = engine.isRunning ? starts : .max
+        if isNeeded { ensureRunning() }
+        for member in members.values { member.session?.restartSounds(startedBefore: current) }
     }
 
     @discardableResult
@@ -286,6 +313,7 @@ final class LoomAudioVoice {
     var appliedPan: Float = -2
     var appliedPoint = SIMD3<Float>(.nan, .nan, .nan)
     var startRequest = 0
+    var engineStart = 0
 
     init(spatial: Bool, format: AVAudioFormat, offline: Bool) {
         self.spatial = spatial
@@ -351,15 +379,19 @@ public final class LoomAudioSession {
 
     public init(engine: LoomAudioEngine = .shared) {
         self.engine = engine
-        engine.sessions += 1
-        engine.configurationChanged.append { [weak self] in self?.restartAfterReset() }
+        engine.join(self)
         engine.addService(self) { [weak self] in self?.serviceStreams() }
+    }
+
+    private func load(_ v: LoomAudioVoice, _ clip: LoomAudioClip, loop: Bool) {
+        v.engineStart = engine.starts
+        v.stream.start(clip, loop: loop)
     }
 
     private func startPlayer(_ v: LoomAudioVoice) {
         v.startRequest += 1
         let request = v.startRequest
-        engine.start(v.player) { [weak self, weak v] in
+        engine.start(v.player, persists: v.loop || decks.contains { $0 === v }) { [weak self, weak v] in
             guard let self, let v else { return false }
             return !self.closed && !self.paused && v.active && v.startRequest == request
         }
@@ -385,7 +417,7 @@ public final class LoomAudioSession {
 
     private func teardown() {
         closed = true
-        engine.sessions -= 1
+        defer { engine.leave(self) }
         engine.removeService(self)
         guard attached else { return }
         let e = engine.engine
@@ -401,7 +433,6 @@ public final class LoomAudioSession {
         voices.removeAll()
         decks.removeAll()
         attached = false
-        if engine.sessions == 0 { engine.noteIdle() }
     }
 
     func attach() -> Bool {
@@ -578,7 +609,7 @@ public final class LoomAudioSession {
         } else {
             v.is3D = false
         }
-        v.stream.start(clip, loop: loop)
+        load(v, clip, loop: loop)
         place(v)
         if !paused { startPlayer(v) }
         stats.plays += 1
@@ -653,6 +684,8 @@ public final class LoomAudioSession {
         for v in voices where v.active && (v.loop || v.ends > now) { return true }
         return false
     }
+
+    var needsOutput: Bool { !closed && !paused && (musicFade != nil || hasActivity) }
 
     public func setListener2D(_ p: SIMD3<Float>) {
         listener2D = p
@@ -777,7 +810,7 @@ public final class LoomAudioSession {
         incoming.active = true
         incoming.loop = loop
         incoming.ends = loop ? .infinity : now + clip.duration + 0.05
-        incoming.stream.start(clip, loop: loop)
+        load(incoming, clip, loop: loop)
         var from = decks.map { $0.player.volume }
         from[next] = 0
         var to: [Float] = [0, 0]
@@ -870,6 +903,7 @@ public final class LoomAudioSession {
                 v.startRequest += 1
                 v.player.pause()
             }
+            engine.noteIdle()
         } else {
             let shift = now - pausedAt
             if attached { engine.ensureRunning() }
@@ -886,12 +920,12 @@ public final class LoomAudioSession {
         if attached { applyVolumes() }
     }
 
-    private func restartAfterReset() {
+    func restartSounds(startedBefore start: Int) {
         guard attached, !closed else { return }
         let now = engine.now
-        for v in voices where v.active {
+        for v in voices where v.active && v.engineStart < start {
             if v.loop, let clip = v.clip {
-                v.stream.start(clip, loop: true)
+                load(v, clip, loop: true)
                 if !paused { startPlayer(v) }
             } else {
                 v.halt()
@@ -899,9 +933,9 @@ public final class LoomAudioSession {
                 v.clip = nil
             }
         }
-        if !musicName.isEmpty, !decks.isEmpty, let clip = decks[deck].clip {
+        if !musicName.isEmpty, !decks.isEmpty, decks[deck].engineStart < start, let clip = decks[deck].clip {
             let d = decks[deck]
-            d.stream.start(clip, loop: musicLoop)
+            load(d, clip, loop: musicLoop)
             d.ends = musicLoop ? .infinity : now + clip.duration
             if !paused { startPlayer(d) }
         }
@@ -912,7 +946,7 @@ public final class LoomAudioSession {
         reap(now)
         endFinishedMusic(now)
         stats.activeVoices = activeVoices
-        if !hasActivity, !paused { engine.noteIdle() }
+        engine.noteIdle()
     }
 }
 
