@@ -609,6 +609,7 @@ extension Renderer {
         }
         let host = existing ?? LoomVectorLayer()
         if existing == nil { l.addSublayer(host) }
+        let sizeChanged = host.bounds.size != l.bounds.size
         if host.frame != l.bounds { host.frame = l.bounds }
         let edges: CAEdgeAntialiasingMask = s.hardEdges ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if host.edgeAntialiasingMask != edges { host.edgeAntialiasingMask = edges }
@@ -621,7 +622,7 @@ extension Renderer {
         let key = VectorRasterKey(digest: v.digest, width: Int((l.bounds.width * scale).rounded(.up)), height: Int((l.bounds.height * scale).rounded(.up)), current: LoomVectorRender.rgba(current), tint: tint.map(LoomVectorRender.rgba) ?? 1)
         let style = animated ? "\(s.lineCap)|\(s.lineJoin)|\(s.dash)" : ""
         if layers {
-            if host.builtKey != key || !host.builtLayers || host.builtStyle != style {
+            if sizeChanged || host.builtKey != key || !host.builtLayers || host.builtStyle != style {
                 host.clear()
                 host.contents = nil
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)

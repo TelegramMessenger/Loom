@@ -90,6 +90,21 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    func testLayeredSvgRefitsWhenLogicalSizeChangesAtTheSamePixelSize() throws {
+        let svg = ##"<svg viewBox="0 0 2 1"><rect width="2" height="1" fill="#ff0000"/></svg>"##
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("Svg(\"\"\"\(svg)\"\"\")"))
+        let renderer = Renderer(theme: .light, root: CALayer())
+        let layer = LoomLayer()
+        for scale: CGFloat in [1, 2, 1] {
+            renderer.scale = scale
+            layer.bounds = CGRect(x: 0, y: 0, width: 100 / scale, height: 50 / scale)
+            renderer.applyVector(layer, runtime.root)
+            let host = try XCTUnwrap(layer.sublayers?.first as? LoomVectorLayer)
+            let shape = try XCTUnwrap(host.sublayers?.first as? CAShapeLayer)
+            XCTAssertEqual(try XCTUnwrap(shape.path).boundingBoxOfPath, layer.bounds)
+        }
+    }
+
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
         let h = try host(view, id: "icon")
