@@ -100,10 +100,12 @@ final class TiledConcaveCollisionTests: XCTestCase {
     func testEdgeCrossingsAreInterpolatedNotClamped() throws {
         let triangle = polygon([(-8, 0), (8, 0), (8, 16)])
         let outside = polygon([(-8, 0), (-4, -8), (0, 0)])
-        let parts = try parse([triangle, outside]).colliders().polygons
-        check(parts, area: 0.375)
-        XCTAssertEqual(parts.count, 1)
-        XCTAssertEqual(parts.first?.contains(Point(0, 0.5)), true)
+        for setting in [nil, false, true] as [Bool?] {
+            let parts = try parse([triangle, outside], preserve: setting).colliders().polygons
+            check(parts, area: 0.375)
+            XCTAssertEqual(parts.count, 1)
+            XCTAssertEqual(parts.first?.contains(Point(0, 0.5)), true)
+        }
     }
 
     func testConvexOutlineBeyondVertexLimitRetainsArea() throws {
