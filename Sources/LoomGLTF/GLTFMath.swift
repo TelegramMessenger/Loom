@@ -43,9 +43,17 @@ enum GLTFMath {
             && simd_reduce_max(simd_abs(c)).isFinite && simd_reduce_max(simd_abs(d)).isFinite
     }
 
+    static func linearPart(_ m: GM4) -> simd_float3x3 {
+        simd_float3x3(GF3(m.columns.0.x, m.columns.0.y, m.columns.0.z), GF3(m.columns.1.x, m.columns.1.y, m.columns.1.z), GF3(m.columns.2.x, m.columns.2.y, m.columns.2.z))
+    }
+
+    static func isInvertible(_ m: simd_float3x3) -> Bool {
+        let volume = simd_length(m.columns.0) * simd_length(m.columns.1) * simd_length(m.columns.2)
+        return abs(simd_determinant(m)) > 1e-7 * volume
+    }
+
     static func safeInverse(_ m: GM4) -> GM4 {
-        let det = simd_determinant(m)
-        guard det.isFinite, abs(det) > 1e-12 else { return matrix_identity_float4x4 }
+        guard isInvertible(linearPart(m)) else { return matrix_identity_float4x4 }
         let inv = m.inverse
         return isFinite(inv) ? inv : matrix_identity_float4x4
     }
@@ -96,9 +104,9 @@ enum GLTFMath {
     }
 
     static func bake(_ m: GM4, positions: inout [Float], normals: inout [Float], indices: inout [UInt32]) {
-        let linear = simd_float3x3(GF3(m.columns.0.x, m.columns.0.y, m.columns.0.z), GF3(m.columns.1.x, m.columns.1.y, m.columns.1.z), GF3(m.columns.2.x, m.columns.2.y, m.columns.2.z))
+        let linear = linearPart(m)
         let det = simd_determinant(linear)
-        let normalMatrix = abs(det) > 1e-12 ? linear.inverse.transpose : linear
+        let normalMatrix = isInvertible(linear) ? linear.inverse.transpose : linear
         var i = 0
         while i + 2 < positions.count {
             let p = m * GF4(positions[i], positions[i + 1], positions[i + 2], 1)
