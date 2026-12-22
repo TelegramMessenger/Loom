@@ -1,0 +1,212 @@
+import Foundation
+import LoomCore
+
+protocol Blended: Equatable {
+    func blended(_ to: Self, _ t: Double) -> Self
+}
+
+extension Double: Blended {
+    func blended(_ to: Double, _ t: Double) -> Double { self + (to - self) * t }
+}
+
+extension CGPoint: Blended {
+    func blended(_ to: CGPoint, _ t: Double) -> CGPoint { CGPoint(x: Double(x).blended(Double(to.x), t), y: Double(y).blended(Double(to.y), t)) }
+}
+
+extension CGSize: Blended {
+    func blended(_ to: CGSize, _ t: Double) -> CGSize {
+        CGSize(width: max(0, Double(width).blended(Double(to.width), t)), height: max(0, Double(height).blended(Double(to.height), t)))
+    }
+}
+
+extension Radii: Blended {
+    func blended(_ to: Radii, _ t: Double) -> Radii {
+        var out = Radii()
+        out.tl = max(0, tl.blended(to.tl, t))
+        out.tr = max(0, tr.blended(to.tr, t))
+        out.br = max(0, br.blended(to.br, t))
+        out.bl = max(0, bl.blended(to.bl, t))
+        return out
+    }
+}
+
+struct Turn: Blended {
+    var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
+    let anchor: CGPoint
+
+    init(_ s: ElementStyle) {
+        sx = Double(s.scale * s.scaleX) * (s.flipsForRightToLeft ? -1 : 1)
+        sy = Double(s.scale * s.scaleY)
+        angle = Double(s.rotation)
+        x = Double(s.offsetX)
+        y = Double(s.offsetY)
+        anchor = s.transformAnchor
+    }
+
+    func blended(_ to: Turn, _ t: Double) -> Turn {
+        var out = to
+        out.sx = sx.blended(to.sx, t)
+        out.sy = sy.blended(to.sy, t)
+        out.angle = angle + (to.angle - angle).remainder(dividingBy: 360) * t
+        out.x = x.blended(to.x, t)
+        out.y = y.blended(to.y, t)
+        return out
+    }
+
+    func pose(_ frame: CGRect) -> Affine {
+        let place = Affine.translation(Double(frame.minX), Double(frame.minY))
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 else { return place }
+        let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
+        return Affine.translation(-w, -h).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
+    }
+}
+
+struct Tone: Blended {
+    var color: ColorRef?
+    var ink: Ink?
+    var state = false
+
+    static func == (a: Tone, b: Tone) -> Bool { a.color == b.color }
+
+    func blended(_ to: Tone, _ t: Double) -> Tone {
+        let from = ink ?? to.ink?.opaque(0), end = to.ink ?? ink?.opaque(0)
+        guard var from, var end else { return to }
+        if from.a == 0 { from = end.opaque(0) }
+        if end.a == 0 { end = from.opaque(0) }
+        return Tone(color: to.color, ink: from.mixed(end, max(0, min(1, t))), state: to.state)
+    }
+}
+
+struct Track<Value: Blended> {
+    private(set) var target: Value
+    private var start: (value: Value, time: Double, curve: LoomCurve)?
+
+    init(_ value: Value) { target = value }
+
+    func value(at time: Double) -> Value {
+        guard let start else { return target }
+        return start.value.blended(target, start.curve.progress(at: time - start.time))
+    }
+
+    mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double) -> Value {
+        if let start, time - start.time >= start.curve.delay + start.curve.duration { self.start = nil }
+        if value != target, let curve { start = (self.value(at: time), time, curve) }
+        target = value
+        return self.value(at: time)
+    }
+
+    var running: Bool { start != nil }
+}
+
+extension Track where Value == CGPoint {
+    mutating func carry(to point: CGPoint) {
+        if let start {
+            let value = CGPoint(x: start.value.x + point.x - target.x, y: start.value.y + point.y - target.y)
+            self.start = (value, start.time, start.curve)
+        }
+        target = point
+    }
+}
+
+struct Shown {
+    var frame: CGRect
+    var opacity: Double
+    var turn: Turn
+    var radii: Radii
+    var fill: Tone
+    var border: Double
+    var edge: Tone
+}
+
+final class Animations {
+    private final class Motion {
+        weak var element: Element?
+        let host: ObjectIdentifier?
+        var paint = 0
+        var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
+        var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
+
+        init(_ e: Element, _ look: Shown) {
+            element = e
+            host = e.layoutParent.map(ObjectIdentifier.init)
+            center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
+            size = Track(look.frame.size)
+            opacity = Track(look.opacity)
+            turn = Track(look.turn)
+            radii = Track(look.radii)
+            fill = Track(look.fill)
+            border = Track(look.border)
+            edge = Track(look.edge)
+        }
+
+        var running: Bool {
+            center.running || size.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running
+        }
+    }
+
+    private let nodes: Set<Int32>
+    private var motions: [ObjectIdentifier: Motion] = [:]
+    private var offsets: [ObjectIdentifier: CGPoint] = [:]
+    private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
+    private var paint = 0
+    private var time = 0.0
+    private var still = false
+    private var size = CGSize.zero
+    var carried = false
+    weak var reordered: Element?
+
+    init(_ document: Document) {
+        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation } }.map(Int32.init))
+    }
+
+    func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
+
+    func begin(at time: Double, size: CGSize) {
+        guard !nodes.isEmpty else { return }
+        if !motions.isEmpty { motions = motions.filter { $0.value.paint == paint } }
+        paint += 1
+        still = size != self.size
+        self.time = time
+        self.size = size
+        swap(&offsets, &lastOffsets)
+        offsets.removeAll(keepingCapacity: true)
+        carried = false
+    }
+
+    func scrolled(_ e: Element) -> Bool {
+        guard !nodes.isEmpty else { return false }
+        let id = ObjectIdentifier(e)
+        offsets[id] = e.scrollOffset
+        return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
+    }
+
+    func shown(_ e: Element, _ look: Shown) -> (look: Shown, running: Bool) {
+        let id = ObjectIdentifier(e), s = e.style
+        guard let motion = motions[id], motion.element === e, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
+            let made = Motion(e, look)
+            made.paint = paint
+            motions[id] = made
+            return (look, false)
+        }
+        motion.paint = paint
+        let curve = still || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let recolor = still ? nil : s.colorCurve ?? curve
+        let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
+        let slides = reordered != nil && e.layoutParent === reordered
+        if slides || carried && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
+        let state = look.fill.state || motion.fill.target.state
+        let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
+        var out = look
+        let size = motion.size.aim(look.frame.size, curve, at: time), middle = motion.center.aim(center, curve, at: time)
+        if motion.size.running || motion.center.running {
+            out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+        }
+        out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, curve, at: time)))
+        out.turn = motion.turn.aim(look.turn, curve, at: time)
+        out.radii = motion.radii.aim(look.radii, curve, at: time)
+        out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
+        out.border = max(0, motion.border.aim(look.border, curve, at: time))
+        out.edge = motion.edge.aim(look.edge, recolor, at: time)
+        return (out, motion.running)
+    }
+}

@@ -1,0 +1,175 @@
+@testable import LoomDesktop
+import LoomCompiler
+import LoomCore
+import XCTest
+
+final class AnimationTests: XCTestCase {
+    private final class Stage {
+        let painter: Painter
+        let session: LoomLayoutSession
+        var size = CGSize(width: 200, height: 200)
+
+        init(_ source: String) throws {
+            let document = try LoomCompiler.compile(source)
+            let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
+            let type = Typesetter(palette: palette, images: images)
+            painter = Painter(type: type, images: images, document: document)
+            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
+        }
+
+        func find(_ id: String) -> Element? {
+            func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
+            return find(session.runtime.root)
+        }
+
+        @discardableResult
+        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {
+            for (name, value) in changes { session.runtime.set(name, value) }
+            let root = session.layout(in: size)
+            painter.time = time
+            return painter.paint(root, size: size, background: Ink(1, 1, 1))
+        }
+
+        @discardableResult
+        func paint(_ time: Double, _ changes: [String: Value] = [:]) throws -> (look: Shown, wake: Double?) {
+            let wake = draw(time, changes)
+            return (painter.shown(try XCTUnwrap(find("box"))).look, wake)
+        }
+    }
+
+    private func box(_ modifiers: String, state: String = "state on = false") throws -> Stage {
+        try Stage("\(state)\nZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")
+    }
+
+    func testOpacityMovesBetweenBothStates() throws {
+        let stage = try box(".opacity(on ? 1 : 0).animation(duration: 1, curve: \"linear\")")
+        XCTAssertEqual(try stage.paint(0).look.opacity, 0)
+        XCTAssertNil(try stage.paint(1).wake)
+        let first = try stage.paint(2, ["on": .bool(true)])
+        XCTAssertEqual(first.look.opacity, 0)
+        XCTAssertNotNil(first.wake)
+        XCTAssertEqual(try stage.paint(2.25).look.opacity, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(try stage.paint(2.75).look.opacity, 0.75, accuracy: 1e-9)
+        let last = try stage.paint(3)
+        XCTAssertEqual(last.look.opacity, 1)
+        XCTAssertNil(last.wake)
+    }
+
+    func testAnInterruptedAnimationTurnsBackFromWhatItShows() throws {
+        let stage = try box(".offset(x: on ? 100 : 0).animation(duration: 1, curve: \"linear\")")
+        try stage.paint(0)
+        try stage.paint(1, ["on": .bool(true)])
+        XCTAssertEqual(try stage.paint(1.5, ["on": .bool(false)]).look.turn.x, 50, accuracy: 1e-9)
+        XCTAssertEqual(try stage.paint(2).look.turn.x, 25, accuracy: 1e-9)
+        XCTAssertEqual(try stage.paint(2.5).look.turn.x, 0)
+    }
+
+    func testFrameColorCornersAndTransformMoveTogether() throws {
+        let stage = try Stage("""
+        state on = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill(on ? "#0000ff" : "#ff0000").frame(width: on ? 80 : 40, height: 40).cornerRadius(on ? 20 : 0)
+                .scale(on ? 2 : 1).rotation(on ? 350 : 0).margin(leading: on ? 60 : 0)
+                .animation(duration: 1, curve: "linear").id("box")
+        }.fillWidth().fillHeight()
+        """)
+        try stage.paint(0)
+        try stage.paint(1, ["on": .bool(true)])
+        let look = try stage.paint(1.5).look
+        XCTAssertEqual(look.frame, CGRect(x: 30, y: 0, width: 60, height: 40))
+        XCTAssertEqual(look.radii, Radii(10))
+        XCTAssertEqual(look.turn.sx, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(look.turn.angle, -5, accuracy: 1e-9)
+        XCTAssertEqual(look.fill.ink, Ink(0.5, 0, 0.5))
+    }
+
+    func testDelayAndSpringFollowTheCurve() throws {
+        let delayed = try box(".opacity(on ? 1 : 0).animation(duration: 0.5, curve: \"linear\", delay: 0.5)")
+        try delayed.paint(0)
+        try delayed.paint(1, ["on": .bool(true)])
+        let waiting = try delayed.paint(1.5)
+        XCTAssertEqual(waiting.look.opacity, 0)
+        XCTAssertNotNil(waiting.wake)
+        XCTAssertEqual(try delayed.paint(1.75).look.opacity, 0.5, accuracy: 1e-9)
+        let spring = try box(".offset(x: on ? 100 : 0).animation(.bouncy)")
+        try spring.paint(0)
+        try spring.paint(1, ["on": .bool(true)])
+        let highest = try (0..<120).map { try spring.paint(1 + Double($0) / 120).look.turn.x }.max()
+        XCTAssertGreaterThan(try XCTUnwrap(highest), 101)
+    }
+
+    func testAChangeWithoutADurationIsImmediate() throws {
+        let stage = try box(".opacity(on ? 1 : 0).animation(duration: slow ? 1 : 0, curve: \"linear\")", state: "state on = false\nstate slow = false")
+        try stage.paint(0)
+        let immediate = try stage.paint(1, ["on": .bool(true)])
+        XCTAssertEqual(immediate.look.opacity, 1)
+        XCTAssertNil(immediate.wake)
+        XCTAssertEqual(try stage.paint(2, ["on": .bool(false), "slow": .bool(true)]).look.opacity, 1)
+        XCTAssertEqual(try stage.paint(2.5).look.opacity, 0.5, accuracy: 1e-9)
+    }
+
+    func testOnlyColorsUseTheColorAnimation() throws {
+        let stage = try Stage("""
+        state on = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill(on ? "#0000ff" : "#ff0000").frame(width: 40, height: 40).opacity(on ? 1 : 0.5).colorAnimation(duration: 1, curve: "linear").id("box")
+        }.fillWidth().fillHeight()
+        """)
+        try stage.paint(0)
+        try stage.paint(1, ["on": .bool(true)])
+        let look = try stage.paint(1.5).look
+        XCTAssertEqual(look.opacity, 1)
+        XCTAssertEqual(look.fill.ink, Ink(0.5, 0, 0.5))
+    }
+
+    func testNewAndReturningViewsStartInPlace() throws {
+        let stage = try box(".opacity(on ? 1 : 0.5).hidden(gone).animation(duration: 1, curve: \"linear\")", state: "state on = false\nstate gone = false")
+        try stage.paint(0)
+        stage.draw(1, ["gone": .bool(true)])
+        XCTAssertEqual(try stage.paint(2, ["gone": .bool(false), "on": .bool(true)]).look.opacity, 1)
+    }
+
+    func testResizingTheWindowDoesNotAnimate() throws {
+        let stage = try Stage("ZStack { Rect().fillWidth().fillHeight().animation(duration: 1, curve: \"linear\").id(\"box\") }.fillWidth().fillHeight()")
+        try stage.paint(0)
+        stage.size = CGSize(width: 300, height: 200)
+        let resized = try stage.paint(1)
+        XCTAssertEqual(resized.look.frame.width, 300)
+        XCTAssertNil(resized.wake)
+    }
+
+    func testRowsMovedTogetherWithTheScrollOffsetStayInPlace() throws {
+        let stage = try Stage("""
+        state lead = 0
+        ScrollView { List { Rect().frame(height: 50 + lead).fillWidth()
+            Rect().frame(height: 50).fillWidth().animation(duration: 1, curve: "linear").id("box")
+            Rect().frame(height: 900).fillWidth() } }.fillWidth().fillHeight().id("scroll")
+        """)
+        try stage.paint(0)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 40
+        try stage.paint(1)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 70
+        let carried = try stage.paint(2, ["lead": .int(30)])
+        XCTAssertEqual(carried.look.frame.minY, 80)
+        XCTAssertNil(carried.wake)
+        XCTAssertEqual(try stage.paint(3, ["lead": .int(0)]).look.frame.minY, 80)
+        XCTAssertEqual(try stage.paint(3.5).look.frame.minY, 65)
+    }
+
+    private func shot(_ modifiers: String, _ steps: [String]) throws -> Data {
+        let source = "state on = false\nRect().fill(on ? \"#0000ff\" : \"#ff0000\").frame(width: on ? 80 : 40, height: 40).opacity(on ? 0.5 : 1)\(modifiers).onTap { on = true }"
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["animation.loom"] + steps + ["--shot", file.path])))
+        return try Data(contentsOf: file)
+    }
+
+    func testAPictureShowsTheOldStateUntilTheAnimationStarts() throws {
+        let click = ["--click", "50,50"], animation = ".animation(duration: 1, curve: \"linear\", delay: 60)"
+        let old = try shot("", []), new = try shot("", click)
+        XCTAssertNotEqual(old, new)
+        XCTAssertEqual(try shot(animation, click), old)
+        XCTAssertEqual(try shot(animation, click + ["--wait", "62"]), new)
+    }
+}

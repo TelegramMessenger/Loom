@@ -116,7 +116,7 @@ final class PaintTests: XCTestCase {
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.id == "label" { found = $0 } }
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
-        return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images))
+        return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images, document: runtime.document))
     }
 
     func testARevealedSpoilerIsNotKept() throws {

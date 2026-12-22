@@ -95,7 +95,7 @@ final class Screen: LoomRuntimeDelegate {
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
         type = Typesetter(palette: theme, images: images)
-        painter = Painter(type: type, images: images, clock: clock)
+        painter = Painter(type: type, images: images, clock: clock, document: document)
         let images = images
         environment.sizes = { images.size($0) }
         state = scenario.state.merging(extra) { $1 }
@@ -117,7 +117,7 @@ final class Screen: LoomRuntimeDelegate {
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
         type = Typesetter(palette: theme, images: images)
-        painter = Painter(type: type, images: images, clock: clock)
+        painter = Painter(type: type, images: images, clock: clock, document: document)
         shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
