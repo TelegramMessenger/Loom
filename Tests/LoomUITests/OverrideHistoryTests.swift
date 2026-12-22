@@ -400,6 +400,18 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(tools.host.source(of: "s"), base.replacingOccurrences(of: "secondary", with: "accent"), "\(restore)")
     }
 
+    func testVisualDiffAcceptsAFractionalPointsTolerance() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        base = #"VStack { Text("a").frame(width: 80).id("title") }"#
+        let tools = LoomAgentTools(host: try host(root))
+        _ = tools.call("loom_edit_screen", ["id": "s", "edits": [["old": "80", "new": "81"]]])
+        let strict = tools.call("loom_diff", ["id": "s", "version": 0, "points": 0.5])
+        XCTAssertNotEqual((strict["changes"] as? [[String: Any]])?.count, 0, "\(strict)")
+        let loose = tools.call("loom_diff", ["id": "s", "version": 0, "points": 1.5])
+        XCTAssertEqual((loose["changes"] as? [[String: Any]])?.count, 0, "\(loose)")
+    }
+
     func testSemanticTree() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -351,7 +351,7 @@ public final class LoomAgentTools {
             guard let rows = preview["elements"] as? [[String: Any]] else { throw LoomToolError("Cannot preview " + id) }
             return rows
         }
-        return try LoomElementDiff.compare(rows(before), rows(after), points: Double(count(args, "points") ?? 0), color: count(args, "color") ?? 0)
+        return try LoomElementDiff.compare(rows(before), rows(after), points: tolerance(args, "points") ?? 0, color: count(args, "color") ?? 0)
     }
 
     private func historyId(_ args: [String: Any]) throws -> String {
@@ -367,6 +367,13 @@ public final class LoomAgentTools {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(),
               number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a whole number") }
         return number.intValue
+    }
+
+    private func tolerance(_ args: [String: Any], _ key: String) throws -> Double? {
+        guard let value = args[key] else { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a non-negative number") }
+        return number.doubleValue
     }
 
     public static func componentsProblem(_ source: String, host: LoomAgentHost) -> String? {
