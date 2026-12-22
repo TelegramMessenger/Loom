@@ -22,7 +22,7 @@ unsafe extern "C" {
     fn loom_android_start() -> bool;
     fn loom_android_frame(w: f32, h: f32, scale: f32, time: f64);
     fn loom_android_tap(x: f32, y: f32);
-    fn loom_android_scroll(x: f32, y: f32, dy: f32);
+    fn loom_android_scroll(x: f32, y: f32, dy: f32) -> bool;
     fn loom_android_back(release: bool) -> bool;
     fn loom_android_ime_batch(session: u64, begin: bool, seq: u64) -> bool;
     fn loom_android_ime_compose(session: u64, cursor: i32, seq: u64) -> bool;
@@ -131,18 +131,20 @@ fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker,
         };
         match touch.process(sample) {
             TouchOutcome::Down { .. } => {
-                fling.stop();
+                if fling.stop() {
+                    touch.suppress_tap();
+                }
             }
             TouchOutcome::Scroll { origin_x, origin_y, dy, .. } => {
                 fling.stop();
                 fling.record_scroll(dy);
-                unsafe { loom_android_scroll(origin_x, origin_y, dy) }
+                unsafe { loom_android_scroll(origin_x, origin_y, dy); }
                 loom_host_redraw();
             }
             TouchOutcome::Release { origin_x, origin_y, final_dy, velocity_y, .. } => {
                 if final_dy != 0.0 {
                     fling.record_scroll(final_dy);
-                    unsafe { loom_android_scroll(origin_x, origin_y, final_dy) }
+                    unsafe { loom_android_scroll(origin_x, origin_y, final_dy); }
                     loom_host_redraw();
                 }
                 if fling.start(origin_x, origin_y, velocity_y, start.elapsed().as_secs_f64()) {
@@ -302,10 +304,9 @@ fn android_main(app: AndroidApp) {
         let wake_gen = fling.generation();
         if let Some((ox, oy)) = fling.origin() {
             let step = fling.advance(start.elapsed().as_secs_f64(), wake_gen);
-            if step.delta_y != 0.0 {
-                unsafe { loom_android_scroll(ox, oy, step.delta_y) }
-            }
-            if let Some(next_s) = step.next_wake_s {
+            if step.delta_y != 0.0 && !unsafe { loom_android_scroll(ox, oy, step.delta_y) } {
+                fling.stop();
+            } else if let Some(next_s) = step.next_wake_s {
                 loom_host_wake(next_s);
             }
         }

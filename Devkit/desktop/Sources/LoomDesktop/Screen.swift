@@ -757,11 +757,14 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
-    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+    @discardableResult
+    func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         tooltips.dismiss()
-        if painter.menu != nil { return }
+        if painter.menu != nil { return false }
         if let child = child(p) { return child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) }
+        var handled = false
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll {
+            handled = true
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
         }
         var targets: [ScrollTarget] = []
@@ -807,6 +810,7 @@ final class Screen: LoomRuntimeDelegate {
             }
         }
         hover(p)
+        return handled || !result.steps.isEmpty
     }
 
     enum Pinch: UInt32 { case began, changed, ended, cancelled }

@@ -45,6 +45,7 @@ struct ActiveTouch {
     start_y: f32,
     last_y: f32,
     drag: bool,
+    tap: bool,
     samples: [HistoryEntry; MAX_SAMPLES],
     head: usize,
     len: usize,
@@ -60,6 +61,7 @@ impl ActiveTouch {
             start_y: y,
             last_y: y,
             drag: false,
+            tap: true,
             samples,
             head: 1 % MAX_SAMPLES,
             len: 1,
@@ -163,6 +165,12 @@ impl TouchTracker {
         self.active.take().is_some()
     }
 
+    pub fn suppress_tap(&mut self) {
+        if let Some(touch) = self.active.as_mut() {
+            touch.tap = false;
+        }
+    }
+
     pub fn process(&mut self, sample: TouchSample) -> TouchOutcome {
         if !sample.x.is_finite() || !sample.y.is_finite() || !sample.time_s.is_finite() {
             return TouchOutcome::Ignored;
@@ -226,8 +234,10 @@ impl TouchTracker {
                         velocity_y,
                         dragged: true,
                     }
-                } else {
+                } else if touch.tap {
                     TouchOutcome::Tap { x: sample.x, y: sample.y }
+                } else {
+                    TouchOutcome::Cancelled
                 }
             }
             TouchAction::Cancel => {
@@ -301,6 +311,18 @@ mod tests {
             TouchOutcome::Tap { x: 22.0, y: 33.0 }
         );
         assert!(!tracker.is_active());
+    }
+
+    #[test]
+    fn suppressed_tap_applies_to_that_touch_only() {
+        let mut tracker = TouchTracker::default();
+        let down = TouchSample { action: TouchAction::Down, pointer_id: 1, pointer_count: 1, x: 20.0, y: 30.0, time_s: 0.0 };
+        let up = TouchSample { action: TouchAction::Up, time_s: 0.032, ..down };
+        tracker.process(down);
+        tracker.suppress_tap();
+        assert_eq!(tracker.process(up), TouchOutcome::Cancelled);
+        tracker.process(down);
+        assert_eq!(tracker.process(up), TouchOutcome::Tap { x: 20.0, y: 30.0 });
     }
 
     #[test]
