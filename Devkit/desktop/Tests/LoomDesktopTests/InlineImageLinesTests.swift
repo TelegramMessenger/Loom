@@ -21,12 +21,30 @@ final class InlineImageLinesTests: XCTestCase {
             Mark(start: 16, end: 18, image: "beyond truncation"),
         ]
         var got = [Fragment]()
-        Mark.imageFragments(marks, lines: lines.count, bounds: { lines[$0] }) {
-            got.append(Fragment(name: $0, line: $1, bytes: $2, end: $3))
+        Mark.imageFragments(marks, lines: lines.count, bounds: { lines[$0] }) { name, line, bytes, end, _ in
+            got.append(Fragment(name: name, line: line, bytes: bytes, end: end))
         }
         XCTAssertEqual(got, [Fragment(name: "emoji", line: 1, bytes: 1..<5, end: 5),
                              Fragment(name: "fallback", line: 3, bytes: 7..<11, end: 12),
                              Fragment(name: "crosses a line", line: 3, bytes: 11..<12, end: 12)])
+    }
+
+    func testSpoilerVisibilityAndOpacitySurviveTheLineWalk() {
+        let marks = [Mark(start: 0, end: 2, image: "hidden", spoiler: true, shown: 0),
+                     Mark(start: 2, end: 4, image: "revealing", spoiler: true, shown: 0.375),
+                     Mark(start: 4, end: 6, image: "visible")]
+        var probes = 0, names: [String] = [], opacity: [Double] = []
+        Mark.imageFragments(Array(marks.prefix(1)), lines: 2, bounds: { _ in probes += 1; return 0..<2 }) { _, _, _, _, _ in
+            XCTFail("Hidden inline image must not be painted")
+        }
+        XCTAssertEqual(probes, 0)
+        let ranges = [0..<4, 4..<6]
+        Mark.imageFragments(marks, lines: ranges.count, bounds: { ranges[$0] }) { name, _, _, _, shown in
+            names.append(name)
+            opacity.append(shown)
+        }
+        XCTAssertEqual(names, ["revealing", "visible"])
+        XCTAssertEqual(opacity, [0.375, 1])
     }
 
     func testLongParagraphReadsEachLineBoundsAtMostOnce() {
@@ -36,7 +54,7 @@ final class InlineImageLinesTests: XCTestCase {
         Mark.imageFragments(marks, lines: lines, bounds: { line in
             probes += 1
             return (8 * line)..<(8 * line + 8)
-        }) { name, line, bytes, end in
+        }) { name, line, bytes, end, _ in
             XCTAssertEqual(line, names.count / 4)
             XCTAssertEqual(bytes, (2 * names.count)..<(2 * names.count + 2))
             XCTAssertEqual(end, 8 * line + 8)
@@ -77,8 +95,8 @@ final class InlineImageLinesTests: XCTestCase {
                 return nil
             }
             var actual = [Fragment](), probes = 0
-            Mark.imageFragments(marks, lines: lines.count, bounds: { probes += 1; return lines[$0] }) {
-                actual.append(Fragment(name: $0, line: $1, bytes: $2, end: $3))
+            Mark.imageFragments(marks, lines: lines.count, bounds: { probes += 1; return lines[$0] }) { name, line, bytes, end, _ in
+                actual.append(Fragment(name: name, line: line, bytes: bytes, end: end))
             }
             XCTAssertEqual(actual, expected)
             XCTAssertLessThanOrEqual(probes, lines.count)
