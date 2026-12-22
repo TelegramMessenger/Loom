@@ -715,6 +715,24 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
+    func holdDelay(_ p: CGPoint) -> Double? {
+        if painter.menu != nil { return nil }
+        if let child = child(p) { return child.holdDelay(child.local(p)) }
+        if !onLink(p), let e = hit(p, Self.interactive)?.element, e.style.onLongPress != nil { return e.style.longPressDelay ?? 0.35 }
+        return hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled })?.element.style.onMenu == nil ? nil : 0.5
+    }
+
+    func hold(_ p: CGPoint) {
+        if let child = child(p) { return child.hold(child.local(p)) }
+        guard !onLink(p), let e = hit(p, Self.interactive)?.element, let action = e.style.onLongPress else { return menu(p) }
+        runtime.perform(action: action, on: e, directInput: true)
+        loom_host_redraw()
+    }
+
+    private func onLink(_ p: CGPoint) -> Bool {
+        hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) != nil
+    }
+
     private func menu(_ p: CGPoint) {
         guard let (e, local) = hit(p, { $0.style.onMenu != nil || Field.takes($0) && !$0.style.disabled }) else { return }
         guard let action = e.style.onMenu else { return editMenu(e, p) }

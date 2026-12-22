@@ -22,6 +22,8 @@ unsafe extern "C" {
     fn loom_android_start() -> bool;
     fn loom_android_frame(w: f32, h: f32, scale: f32, time: f64);
     fn loom_android_tap(x: f32, y: f32);
+    fn loom_android_hold_delay(x: f32, y: f32) -> f64;
+    fn loom_android_hold(x: f32, y: f32);
     fn loom_android_scroll(x: f32, y: f32, dx: f32, dy: f32) -> bool;
     fn loom_android_back(release: bool) -> bool;
     fn loom_android_ime_batch(session: u64, begin: bool, seq: u64) -> bool;
@@ -130,9 +132,11 @@ fn input(app: &AndroidApp, scale: f32, start: Instant, touch: &mut TouchTracker,
             time_s: event.event_time() as f64 * 1e-9,
         };
         match touch.process(sample) {
-            TouchOutcome::Down { .. } => {
+            TouchOutcome::Down { x, y } => {
                 if fling.stop() {
                     touch.suppress_tap();
+                } else {
+                    touch.arm_hold(unsafe { loom_android_hold_delay(x, y) }, Instant::now());
                 }
             }
             TouchOutcome::Scroll { origin_x, origin_y, dx, dy, .. } => {
@@ -246,6 +250,9 @@ fn android_main(app: AndroidApp) {
         dispatch_ime(&mut pending_ime_at, &mut pending_ime_seq);
         let timeout = if active && gpu.is_some() {
             WAKE.get()
+                .into_iter()
+                .chain(touch.hold_deadline())
+                .min()
                 .map(|t| t.saturating_duration_since(Instant::now()))
         } else {
             None
@@ -289,6 +296,11 @@ fn android_main(app: AndroidApp) {
             }
         });
         dispatch_ime(&mut pending_ime_at, &mut pending_ime_seq);
+        if let Some((x, y)) = touch.hold(Instant::now()) {
+            log::info!("hold {x:.1} {y:.1}");
+            unsafe { loom_android_hold(x, y) }
+            loom_host_redraw();
+        }
         if !active || !running || WAKE.get().is_none_or(|t| t > Instant::now()) {
             continue;
         }

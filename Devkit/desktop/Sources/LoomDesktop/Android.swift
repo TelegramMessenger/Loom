@@ -101,6 +101,16 @@ public func tap(_ x: Float, _ y: Float) {
     screen?.exit()
 }
 
+@_cdecl("loom_android_hold_delay")
+public func holdDelay(_ x: Float, _ y: Float) -> Double {
+    screen?.holdDelay(CGPoint(x: Double(x), y: Double(y))) ?? -1
+}
+
+@_cdecl("loom_android_hold")
+public func hold(_ x: Float, _ y: Float) {
+    screen?.hold(CGPoint(x: Double(x), y: Double(y)))
+}
+
 @_cdecl("loom_android_scroll")
 public func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float) -> Bool {
     let moved = screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: Double(dx), dy: Double(dy), precise: true) ?? false

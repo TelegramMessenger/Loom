@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 pub const DEFAULT_TOUCH_SLOP: f32 = 6.0;
 const VELOCITY_WINDOW_S: f64 = 0.10;
 const VELOCITY_STALE_GAP_S: f64 = 0.05;
@@ -47,6 +49,8 @@ struct ActiveTouch {
     last_y: f32,
     horizontal: Option<bool>,
     tap: bool,
+    hold_at: Option<Instant>,
+    held: bool,
     samples: [HistoryEntry; MAX_SAMPLES],
     head: usize,
     len: usize,
@@ -64,6 +68,8 @@ impl ActiveTouch {
             last_y: y,
             horizontal: None,
             tap: true,
+            hold_at: None,
+            held: false,
             samples,
             head: 1 % MAX_SAMPLES,
             len: 1,
@@ -188,6 +194,24 @@ impl TouchTracker {
         }
     }
 
+    pub fn arm_hold(&mut self, delay_s: f64, now: Instant) {
+        if let Some(touch) = self.active.as_mut() {
+            touch.hold_at = Duration::try_from_secs_f64(delay_s).ok().and_then(|delay| now.checked_add(delay));
+        }
+    }
+
+    pub fn hold_deadline(&self) -> Option<Instant> {
+        self.active.as_ref()?.hold_at
+    }
+
+    pub fn hold(&mut self, now: Instant) -> Option<(f32, f32)> {
+        let touch = self.active.as_mut()?;
+        touch.hold_at.filter(|at| *at <= now)?;
+        touch.hold_at = None;
+        touch.held = true;
+        Some((touch.start_x, touch.start_y))
+    }
+
     pub fn process(&mut self, sample: TouchSample) -> TouchOutcome {
         if !sample.x.is_finite() || !sample.y.is_finite() || !sample.time_s.is_finite() {
             return TouchOutcome::Ignored;
@@ -209,11 +233,15 @@ impl TouchTracker {
                 let Some(touch) = self.active.as_mut() else {
                     return TouchOutcome::Ignored;
                 };
-                if touch.pointer_id != sample.pointer_id {
+                if touch.pointer_id != sample.pointer_id || touch.held {
                     return TouchOutcome::Ignored;
                 }
                 touch.push(sample.y, sample.time_s);
-                match touch.drag_to(sample.x, sample.y, self.slop) {
+                let delta = touch.drag_to(sample.x, sample.y, self.slop);
+                if touch.horizontal.is_some() {
+                    touch.hold_at = None;
+                }
+                match delta {
                     Some((dx, dy)) if dx != 0.0 || dy != 0.0 => TouchOutcome::Scroll {
                         origin_x: touch.start_x,
                         origin_y: touch.start_y,
@@ -231,6 +259,9 @@ impl TouchTracker {
                 if touch.pointer_id != sample.pointer_id {
                     self.active = Some(touch);
                     return TouchOutcome::Ignored;
+                }
+                if touch.held {
+                    return TouchOutcome::Cancelled;
                 }
                 touch.push(sample.y, sample.time_s);
                 if let Some((final_dx, final_dy)) = touch.drag_to(sample.x, sample.y, self.slop) {
@@ -331,6 +362,25 @@ mod tests {
         assert_eq!(tracker.process(up), TouchOutcome::Cancelled);
         tracker.process(down);
         assert_eq!(tracker.process(up), TouchOutcome::Tap { x: 20.0, y: 30.0 });
+    }
+
+    #[test]
+    fn held_touch_reports_one_hold_and_no_tap_while_drag_disarms_it() {
+        let mut tracker = TouchTracker::default();
+        let now = Instant::now();
+        let sample = |action, y| TouchSample { action, pointer_id: 1, pointer_count: 1, x: 20.0, y, time_s: 0.0 };
+        tracker.process(sample(TouchAction::Down, 30.0));
+        tracker.arm_hold(0.5, now);
+        assert_eq!(tracker.hold(now + Duration::from_millis(400)), None);
+        assert_eq!(tracker.hold(now + Duration::from_millis(500)), Some((20.0, 30.0)));
+        assert_eq!(tracker.hold(now + Duration::from_secs(1)), None);
+        assert_eq!(tracker.process(sample(TouchAction::Move, 90.0)), TouchOutcome::Ignored);
+        assert_eq!(tracker.process(sample(TouchAction::Up, 90.0)), TouchOutcome::Cancelled);
+
+        tracker.process(sample(TouchAction::Down, 30.0));
+        tracker.arm_hold(0.5, now);
+        tracker.process(sample(TouchAction::Move, 90.0));
+        assert_eq!(tracker.hold(now + Duration::from_secs(1)), None);
     }
 
     #[test]
