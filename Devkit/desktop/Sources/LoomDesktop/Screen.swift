@@ -384,11 +384,23 @@ final class Screen: LoomRuntimeDelegate {
 
     private func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
 
-    private func blur() {
+    private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
+        pressedChild = child(p)
+        let childKeepsFocus = pressedChild.map { child in
+            child.painter.menu == nil && child.preparePress(at: child.local(p), button: button)
+        } ?? false
+        guard button == 0, runtime.declinesFocus, let (e, _) = hit(p, { e in
+            e.style.declinesFocus || Self.interactive(e) || e.kind.isScroll || e.kind == .list || e.kind == .hlist
+                || (e.kind == .media && self.nested[Painter.source(e)] != nil)
+        }) else { return childKeepsFocus }
+        return e.style.declinesFocus || (e.kind == .media && childKeepsFocus && nested[Painter.source(e)] === pressedChild)
+    }
+
+    private func blur(keepingFocus: Bool = false) {
         painter.selection = nil
         painter.menu = nil
-        focus(nil)
-        for child in nested.values { child.blur() }
+        if !keepingFocus { focus(nil) }
+        for child in nested.values { child.blur(keepingFocus: keepingFocus) }
     }
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
@@ -483,7 +495,7 @@ final class Screen: LoomRuntimeDelegate {
         longPress = nil
     }
 
-    func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+    func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
         tooltips.dismiss()
         if let menu = painter.menu {
             pressStart = p
@@ -492,12 +504,13 @@ final class Screen: LoomRuntimeDelegate {
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
         pressedAt = p
-        pressedChild = child(p)
-        for other in nested.values where other !== pressedChild { other.blur() }
+        let keep = keepingFocus ?? preparePress(at: p, button: button)
+        func resign() { if !keep { focus(nil) } }
+        for other in nested.values where other !== pressedChild { other.blur(keepingFocus: keep) }
         if let pressedChild {
-            focus(nil)
+            resign()
             painter.selection = nil
-            return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers)
+            return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers, keepingFocus: keep)
         }
         hover(p)
         if button == 1 { return menu(p) }
@@ -514,12 +527,12 @@ final class Screen: LoomRuntimeDelegate {
         pressedSpoiler = spoiler(at: p)
         if pressedSpoiler != nil {
             painter.selection = nil
-            return focus(nil)
+            return resign()
         }
-        if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
+        if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return resign() }
         if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
-            focus(nil)
+            resign()
             return
         }
         if e.kind == .colorPicker {
@@ -530,6 +543,7 @@ final class Screen: LoomRuntimeDelegate {
         painter.pressed = e
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
+            guard !keep || painter.field?.element === e else { return }
             focus(e, notify: false)
             if let field = painter.field {
                 settle(field)
@@ -549,7 +563,7 @@ final class Screen: LoomRuntimeDelegate {
             }
             return
         }
-        focus(nil)
+        resign()
         if e.kind == .slider || e.kind == .stepSlider {
             drag = e
             slide(e, p)
