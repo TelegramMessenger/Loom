@@ -470,6 +470,28 @@ extension ParticleBody {
                     normal = (origin + hit * delta - p) / radius
                 }
             }
+            let ray = SIMD3<Double>(end) - SIMD3<Double>(origin), reach = Double(radius)
+            for edge in edges where edge.intact && (!is3D || edge.b == edge.a + 1) {
+                let a = SIMD3<Double>(positions[edge.a]), axis = SIMD3<Double>(positions[edge.b]) - a
+                let axisSquared = (axis * axis).sum()
+                guard axisSquared > 0.00000001 else { continue }
+                let offset = SIMD3<Double>(origin) - a
+                let across = ray - axis * ((ray * axis).sum() / axisSquared)
+                let start = offset - axis * ((offset * axis).sum() / axisSquared)
+                let speedSquared = (across * across).sum()
+                guard speedSquared > 0 else { continue }
+                let closest = -(start * across).sum() / speedSquared
+                let nearest = start + closest * across
+                let depthSquared = reach * reach - (nearest * nearest).sum()
+                guard depthSquared >= 0 else { continue }
+                let back = (depthSquared / speedSquared).squareRoot()
+                let hit = closest - back
+                let along = ((offset + hit * ray) * axis).sum() / axisSquared
+                if along >= 0, along <= 1, hit >= 0, Float(hit) < fraction {
+                    fraction = Float(hit)
+                    normal = SIMD3<Float>((nearest - back * across) / reach)
+                }
+            }
         }
         return fraction < 1 ? (fraction, simd_dot(normal, delta) > 0 ? -normal : normal) : nil
     }
