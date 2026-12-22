@@ -38,6 +38,7 @@ public final class LayoutEngine {
         didSet { bandsStacks = visibleResizeOnly }
     }
     private var bandsStacks = false
+    public var visibleReflowOnly = false
     public var resizeMargin: CGFloat = 250
     private var storedRightToLeft = false
     public var rightToLeft: Bool {
@@ -183,8 +184,9 @@ public final class LayoutEngine {
         }
     }
 
-    func visibleBand(_ list: Element, horizontal: Bool) -> (lo: CGFloat, hi: CGFloat)? {
-        guard visibleResizeOnly else { return nil }
+    func visibleBand(_ list: Element, horizontal: Bool, lazyRows: Bool = false) -> (lo: CGFloat, hi: CGFloat)? {
+        let tight = lazyRows && visibleReflowOnly && !horizontal
+        guard visibleResizeOnly || tight else { return nil }
         let active = horizontal ? activeScrollH : activeScrollV
         guard let (scroll, viewport) = active, viewport > 0 else { return nil }
         var offset = horizontal ? list.storedStyle.padding.leading : list.storedStyle.padding.top
@@ -198,7 +200,7 @@ public final class LayoutEngine {
         }
         var top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offset
         if horizontal, list.storedDirection & Element.directionRTL != 0 { top = list.frame.width - 2 * list.storedStyle.padding.leading - top - viewport }
-        let margin = max(resizeMargin, viewport * 0.35)
+        let margin = tight ? 0 : max(resizeMargin, viewport * 0.35)
         return (top - margin, top + viewport + margin)
     }
 
@@ -740,7 +742,7 @@ public final class LayoutEngine {
             return CGSize(width: count * 68 + 6, height: e.storedStyle.compact ? 30 : 40)
         case .scroll:
             let prevScrollV = activeScrollV
-            if visibleResizeOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
+            if visibleResizeOnly || visibleReflowOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
             defer { activeScrollV = prevScrollV }
             let children = e.layoutChildren
             let p = CGSize(width: inner.width, height: .infinity)
@@ -1511,6 +1513,7 @@ public final class LayoutEngine {
         let single = e.children.count == 1 && e.children[0].isLazy
         let sections = !single && width.isFinite
         let band = visibleBand(e, horizontal: horizontal)
+        let rowBand = visibleBand(e, horizontal: horizontal, lazyRows: true)
 
         func visit(_ c: Element) {
             if c.storedStyle.hidden {
@@ -1526,7 +1529,7 @@ public final class LayoutEngine {
                 let base = first ? y : y + spacing
                 if sections && n > 0 && c.offsetsValid && st.rowOffsets.count == n && st.rowHeights.count == n {
                     if st.listBase != base { shift(c, by: base - st.listBase) }
-                    if fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: band) {
+                    if fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: rowBand) {
                         if !place { deferPlacement(e, c) }
                         first = false
                         y = c.totalHeight
@@ -1593,7 +1596,7 @@ public final class LayoutEngine {
             }
         }
 
-        if single, let c = e.children.first, c.offsetsValid, !c.storedStyle.hidden, c.rowOffsets.count == c.rowCount, c.lazyState.listBase == 0, fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: band) {
+        if single, let c = e.children.first, c.offsetsValid, !c.storedStyle.hidden, c.rowOffsets.count == c.rowCount, c.lazyState.listBase == 0, fastLazy(c, spacing: spacing, proposal: proposal, width: width, place: place, origin: origin, horizontal: horizontal, band: rowBand) {
             if !place { deferPlacement(e, c) }
             let cross = width.isFinite ? width : realizedCross(c, proposal, horizontal: horizontal)
             return horizontal ? CGSize(width: c.totalHeight, height: cross) : CGSize(width: cross, height: c.totalHeight)
@@ -1668,6 +1671,27 @@ public final class LayoutEngine {
     public static func measured(_ h: CGFloat) -> Bool { h.bitPattern != 0 }
 
 
+    private func isOutside(_ row: Element, at i: Int, of c: Element, _ band: (lo: CGFloat, hi: CGFloat)) -> Bool {
+        let s = c.lazyState
+        guard row !== s.pinnedRow else { return false }
+        let y = s.rowOffsets[i], h = s.rowHeights[i]
+        let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
+        guard y + (LayoutEngine.measured(h) ? h : estimate) < band.lo || y > band.hi else { return false }
+        guard visibleReflowOnly else { return true }
+        let top = c.layoutParent?.storedStyle.padding.top ?? 0
+        return row.layoutChildren.allSatisfy { $0.frame != .zero && ($0.frame.maxY - top < band.lo || $0.frame.minY - top > band.hi) }
+    }
+
+    public func revisitRows(of c: Element, from lo: CGFloat, to hi: CGFloat) -> Bool {
+        guard c.resizeDeferred, c.rowOffsets.count == c.rowCount, c.rowHeights.count == c.rowCount else { return false }
+        let shown = c.children.contains { row in
+            guard row.needsLayout, let i = row.locals.last?.asInt, i >= 0, i < c.rowCount else { return false }
+            return !isOutside(row, at: i, of: c, (lo, hi))
+        }
+        if shown { c.invalidateLayout() }
+        return shown
+    }
+
     private func fastLazy(_ c: Element, spacing: CGFloat, proposal: CGSize, width: CGFloat, place: Bool, origin: CGPoint, horizontal: Bool, band: (lo: CGFloat, hi: CGFloat)? = nil) -> Bool {
         let s = c.lazyState
         let full = c.estimatedRowHeight == 0 || !s.rowsPlaced || s.placedProposal != proposal || (place && (s.placedOrigin != origin || s.placedWidth != width))
@@ -1687,18 +1711,13 @@ public final class LayoutEngine {
         for row in c.children {
             if !full && !row.subtreeNeedsLayout { continue }
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { return false }
-            if let b = activeBand, row !== s.pinnedRow {
-                let y0 = s.rowOffsets[i]
-                let rh = s.rowHeights[i]
-                let h0 = LayoutEngine.measured(rh) ? rh : estimate
-                if y0 + h0 < b.lo || y0 > b.hi {
-                    if place {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                        markDeferred(c)
-                    }
-                    continue
+            if let b = activeBand, isOutside(row, at: i, of: c, b) {
+                if place {
+                    row.needsLayout = true
+                    row.subtreeNeedsLayout = true
+                    markDeferred(c)
                 }
+                continue
             }
             if place { processed.append(row) }
             var h: CGFloat = 0
@@ -1772,16 +1791,11 @@ public final class LayoutEngine {
                 let stop = s.placeThrough
                 for row in c.children where !row.subtreeNeedsLayout {
                     guard let i = row.locals.last?.asInt, i >= start, i <= stop, i < count else { continue }
-                    if let b = activeBand, row !== s.pinnedRow {
-                        let y0 = offsets[i]
-                        let rh = s.rowHeights[i]
-                        let h0 = LayoutEngine.measured(rh) ? rh : estimate
-                        if y0 + h0 < b.lo || y0 > b.hi {
-                            row.needsLayout = true
-                            row.subtreeNeedsLayout = true
-                            markDeferred(c)
-                            continue
-                        }
+                    if let b = activeBand, isOutside(row, at: i, of: c, b) {
+                        row.needsLayout = true
+                        row.subtreeNeedsLayout = true
+                        markDeferred(c)
+                        continue
                     }
                     var y: CGFloat = 0
                     for rc in row.layoutChildren {

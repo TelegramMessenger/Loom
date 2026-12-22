@@ -1066,7 +1066,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:]
     var accessibilityGroupContext: LoomAccessibilityGroupContext?
-    var dragGesture: LoomDragGesture?
+    var dragGesture: LoomDragGesture? {
+        didSet { if oldValue != nil, dragGesture == nil, !isLiveResizing { settleOffscreenRows() } }
+    }
     var reorder: LoomReorder?
     var revealSession: LoomSwipeSession? {
         didSet { noteRevealChange() }
@@ -1669,7 +1671,27 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         onLiveResize?(.ended)
     }
 
+    func deferOffscreenRows() {
+        let scrolls = runtime.lazyForEaches.compactMap { fe -> ScrollLayer? in
+            var node = fe.layoutParent
+            while let e = node, e.kind != .scroll { node = e.layoutParent }
+            return node?.renderObject as? ScrollLayer
+        }
+        if scrolls.allSatisfy({ $0.glideTrack == nil && $0.revealFrom == nil && $0.activeTrail == nil && !$0.hasResiduals }) {
+            layoutEngine.visibleReflowOnly = true
+        } else {
+            settleOffscreenRows()
+        }
+    }
+
+    private func settleOffscreenRows() {
+        guard layoutEngine.visibleReflowOnly else { return }
+        layoutEngine.visibleReflowOnly = false
+        if layoutEngine.takeDeferredResize(), committed { update(force: true) }
+    }
+
     private func endLiveResizeState(relayout: Bool) {
+        layoutEngine.visibleReflowOnly = false
         liveResizing = false
         renderer.liveResizing = false
         layoutEngine.visibleResizeOnly = false
@@ -5911,7 +5933,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 return grid ? fe.gridRowStart(max(0, a - 1)) : max(0, a - 1)
             }
             let visibleTop = horizontal ? top : scroller.map { visibleOffsetY($0) - offsetY } ?? top
-            if committed, prewarmsListText, !isLiveResizing, let first = firstIndexInView(offsets, visibleTop) {
+            if !horizontal, layoutEngine.visibleReflowOnly, layoutEngine.revisitRows(of: fe, from: min(top, visibleTop), to: max(top, visibleTop) + viewport) { changed = true }
+            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly, let first = firstIndexInView(offsets, visibleTop) {
                 let rowsPerViewport = max(4, Int(viewport / max(1, fe.rowHeightEstimate)) * (fe.gridGeometry?.columns ?? 1))
                 warmTexts(fe, around: first, viewportRows: rowsPerViewport)
             }
@@ -6277,6 +6300,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func applyScrollStep(_ e: Element) {
+        if !updating { settleOffscreenRows() }
         invalidateRenderedText()
         let entry = LoomGlideTrace.enabled ? CACurrentMediaTime() : 0
         applyingScrollDepth += 1
