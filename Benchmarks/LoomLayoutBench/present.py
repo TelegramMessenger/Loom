@@ -2,7 +2,7 @@
 import argparse
 import bisect
 import concurrent.futures
-import glob
+import fnmatch
 import json
 import os
 import shutil
@@ -23,8 +23,21 @@ def output(*command):
     return subprocess.run(command, capture_output=True, text=True).stdout.strip()
 
 
-def pieces():
-    return set(glob.glob(os.path.join(TEMP, "instruments*.ktrace")))
+def helpers(recorder):
+    return output("pgrep", "-P", str(recorder)).split()
+
+
+def held(processes):
+    names = output("lsof", "-F", "n", "-p", ",".join(processes)).splitlines() if processes else []
+    return {name[1:] for name in names if fnmatch.fnmatch(os.path.basename(name), "instruments*.ktrace")}
+
+
+def discard(paths, started):
+    for path in filter(os.path.exists, paths):
+        if set(output("lsof", "-t", path).split()) <= started:
+            os.remove(path)
+        else:
+            print(f"left in place, another process has it open: {path}")
 
 
 def size(path):
@@ -35,7 +48,9 @@ def size(path):
 
 
 def record(trace, seconds, pid, begin):
-    old, log_path, reason, begun = pieces(), trace + ".log", None, False
+    if output("pgrep", "-x", "xctrace"):
+        raise SystemExit("another xctrace is recording")
+    log_path, reason, begun, started, files = trace + ".log", None, False, set(), set()
     limit = time.time() + seconds + 45
     with open(log_path, "w") as log:
         xctrace = subprocess.Popen(["/usr/bin/xctrace", "record", "--instrument", "Core Animation Server", "--attach", str(pid),
@@ -46,18 +61,23 @@ def record(trace, seconds, pid, begin):
                 if not begun and "Starting recording" in open(log_path).read():
                     begun = True
                     begin()
-                used, free = sum(map(size, pieces() - old)), shutil.disk_usage(TEMP).free
+                if not files:
+                    started.update(helpers(xctrace.pid))
+                    files |= held(started)
+                used, free = sum(map(size, files)), shutil.disk_usage(TEMP).free
                 if used > TRACE_BYTES or free < FREE_BYTES or time.time() > limit:
                     reason = f"recording stopped at {used / 1e6:.0f} MB of temporary data with {free / 1e9:.1f} GB free"
                     break
         finally:
+            files |= held(started)
             if xctrace.poll() is None:
-                xctrace.kill()
-                xctrace.wait()
-            for path in pieces() - old:
-                for holder in output("lsof", "-t", path).split():
-                    os.kill(int(holder), signal.SIGTERM)
-                os.remove(path)
+                xctrace.send_signal(signal.SIGINT)
+                try:
+                    xctrace.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    xctrace.kill()
+                    xctrace.wait()
+            discard(files, started)
     if reason or xctrace.returncode or not begun:
         raise SystemExit(reason or open(log_path).read())
 
@@ -161,8 +181,6 @@ def main():
     parser.add_argument("--runs", type=int, default=2)
     parser.add_argument("--trial", action="store_true", help="label the numbers as not final")
     options = parser.parse_args()
-    if output("pgrep", "-x", "xctrace"):
-        raise SystemExit("another xctrace is recording")
     began, load = time.time(), os.getloadavg()[0]
     print(f"{output('sysctl', '-n', 'hw.model')}, macOS {output('sw_vers', '-productVersion')} ({output('sw_vers', '-buildVersion')}), load {load:.1f}, {output('pmset', '-g', 'batt').splitlines()[0]}")
     if options.trial:
