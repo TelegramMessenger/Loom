@@ -1048,6 +1048,31 @@ fn tall_group_after_short_group_keeps_its_bottom_edge() {
 }
 
 #[test]
+fn large_groups_keep_spares_for_recurring_sizes() {
+    let mut s = surface(64, 2100);
+    let bytes = |h: usize| (64 + 4) * (h + 4) * 4;
+    for step in 0..9 {
+        let height = 2050 + step % 3;
+        let mut list = List::new();
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., 64., height as f32], RED);
+        list.quad([step as f32, 0., 8., 8.], BLUE);
+        list.push(10, &[]);
+        let frame = list.finish();
+        let pixels = s.read(&frame).unwrap();
+        assert!(pixels == surface(64, 2100).read(&frame).unwrap());
+        check(&pixels, 64, 32, height - 1, [255, 0, 0, 128]);
+        check(&pixels, 64, 32, height, [0; 4]);
+        let expected = match step {
+            0 => 0,
+            1..=4 => bytes(2050 + (step - 1) % 3),
+            _ => bytes(2050) + bytes(2051) + bytes(2052) - bytes(height),
+        };
+        assert_eq!(s.cache.target_bytes().1, expected);
+    }
+}
+
+#[test]
 fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
     let frame = |step: u32| {
         let mut list = List::new();

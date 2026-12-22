@@ -112,6 +112,7 @@ pub(in crate::v2) struct Cache {
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
     pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
+    large_sizes: Map<(u32, u32), (u64, u64)>,
     pool_bytes: usize,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
@@ -228,6 +229,8 @@ impl Cache {
         let frame = self.frame;
         self.fresh.retain(|_, (_, last)| *last == frame);
         self.layer_seen.retain(|_, (_, last)| *last == frame);
+        self.large_sizes
+            .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
@@ -239,7 +242,9 @@ impl Cache {
         self.pool.retain(|size, textures| {
             let bytes = texture_bytes(*size);
             let before = textures.len();
-            textures.retain(|(_, returned)| frame.saturating_sub(*returned) <= POOL_IDLE_FRAMES);
+            let once = self.large_sizes.get(size).is_some_and(|(first, last)| first == last);
+            let idle = if once { 0 } else { POOL_IDLE_FRAMES };
+            textures.retain(|(_, returned)| frame.saturating_sub(*returned) <= idle);
             freed += (before - textures.len()) * bytes;
             !textures.is_empty()
         });
@@ -270,6 +275,9 @@ impl Cache {
     }
 
     pub(super) fn take(&mut self, size: (u32, u32)) -> Option<GpuTexture> {
+        if size.0.max(size.1) > PAGE {
+            self.large_sizes.entry(size).or_insert((self.frame, self.frame)).1 = self.frame;
+        }
         let (texture, _) = self.pool.get_mut(&size)?.pop()?;
         self.pool_bytes -= texture_bytes(size);
         Some(texture)
