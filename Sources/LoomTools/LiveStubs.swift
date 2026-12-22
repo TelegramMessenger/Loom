@@ -263,7 +263,9 @@ public final class LoomLiveStubs {
         emitReport(Event(function: function.name, kind: .async, arguments: arguments, screen: found.screen, mock: found.mock, warning: found.warning), call: call, once: found.warning != nil)
         let response = found.script.flatMap { self.response(function.name, screen: found.screen, script: $0, advance: true) }
         let empty = Self.empty(function.returnType)
-        DispatchQueue.main.async {
+        let requestedDelay = response?.delay?.asDouble ?? 0
+        let delay = (0...3_600_000).contains(requestedDelay) ? requestedDelay : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) {
             if let failure = response?.failure {
                 call.fail(failure)
             } else {
