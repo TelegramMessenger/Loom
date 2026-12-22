@@ -761,8 +761,10 @@ final class Screen: LoomRuntimeDelegate {
         tooltips.dismiss()
         if painter.menu != nil { return }
         if let child = child(p) { return child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) }
-        if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll {
+        if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return }
+        if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
             runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
+            return hover(p)
         }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
@@ -851,6 +853,13 @@ final class Screen: LoomRuntimeDelegate {
             self.requestedMore.insert(id)
             _ = self.runtime.handle("loadMore", [fields["id"] ?? .string("list")])
         }
+    }
+
+    private static func chain(_ e: Element) -> UnfoldFirstSequence<Element> { sequence(first: e) { $0.parent } }
+
+    private func yieldsToScroll(_ e: Element, at p: CGPoint) -> Bool {
+        guard e.style.yieldsToControls, let top = hit(runtime.root, p, { x, _ in x === e || x.kind.isScroll })?.element else { return false }
+        return !Self.chain(top).contains { $0 === e }
     }
 
     private func window(_ e: Element) -> Affine {
