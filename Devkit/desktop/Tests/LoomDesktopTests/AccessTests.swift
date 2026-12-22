@@ -58,6 +58,23 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.link), [nil, "https://example.com/rules", "https://example.com/help"])
     }
 
+    func testTextsAreReadWithoutTheSpaceAroundThem() throws {
+        let screen = try open("""
+        VStack {
+            Text("  Zürich\u{a0}")
+            Text("\u{3000}Привет 👋 ")
+            Text("[Terms](https://telegram.org/tos) ", markdown: true)
+            HStack { Text(" Chat \u{2003}"); Text(" 12 › ") }.onTap { emit("open") }
+            Text(" \u{2003} ")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Zürich", "Привет 👋", "Terms", "Chat"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .text, .link, .button])
+        XCTAssertEqual(nodes.map(\.link), [nil, nil, "https://telegram.org/tos", nil])
+        XCTAssertEqual(nodes[3].value, "12")
+    }
+
     func testControlsReportAndTakeValues() throws {
         let screen = try open("""
         state volume = 40

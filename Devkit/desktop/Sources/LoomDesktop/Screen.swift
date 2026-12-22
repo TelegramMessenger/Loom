@@ -39,6 +39,7 @@ final class Screen: LoomRuntimeDelegate {
     private var passed = false
     private var selecting = false
     private var selectingText = false
+    private var clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
     private let tooltips: Tooltips
@@ -285,21 +286,36 @@ final class Screen: LoomRuntimeDelegate {
         return found
     }
 
-    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        let s = e.style
-        if s.hidden { return nil }
-        if e.kind.isTransparent {
-            for c in Painter.children(e).reversed() { if let found = hit(c, p, match) { return found } }
-            return nil
+    private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        var found: (element: Element, local: CGPoint)?
+        painter.forEachShown(e, backwards: true) { child, look in
+            found = hit(child, look, p, match)
+            return found == nil
         }
-        guard let back = Painter.pose(e).inverse else { return nil }
-        let local = back.apply(p)
-        let inside = CGRect(origin: .zero, size: e.frame.size).contains(local)
-        if !inside && (e.kind.isScroll || s.clip) { return nil }
-        let within = e.kind.isScroll ? CGPoint(x: local.x + e.scrollOffset.x, y: local.y + e.scrollOffset.y) : local
-        for c in Painter.children(e).reversed() { if let found = hit(c, within, match) { return found } }
+        return found
+    }
+
+    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        let look = painter.look(e)
+        return look.hidden ? nil : hit(e, look, p, match)
+    }
+
+    private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        if e.kind.isTransparent { return hitChildren(e, p, match) }
+        let frame = e.frame, local: CGPoint
+        if look.moves(e) {
+            guard let back = Painter.pose(e).inverse else { return nil }
+            local = back.apply(p)
+        } else {
+            local = CGPoint(x: p.x.native - frame.origin.x.native, y: p.y.native - frame.origin.y.native)
+        }
+        let x = local.x.native, y = local.y.native
+        let inside = x >= 0 && y >= 0 && x < frame.size.width.native && y < frame.size.height.native
+        if !inside && look.bounded { return nil }
+        let within = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
+        if let found = hitChildren(e, within, match) { return found }
         guard inside else { return nil }
-        if s.roundHit {
+        if e.style.roundHit {
             let radius = min(e.frame.width, e.frame.height) / 2
             guard hypot(local.x - e.frame.width / 2, local.y - e.frame.height / 2) <= radius else { return nil }
         }
@@ -381,6 +397,7 @@ final class Screen: LoomRuntimeDelegate {
             if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
         }
+        if let (e, local) = field, clears(e, at: local) { return loom_cursor(0) }
         if field != nil { return loom_cursor(2) }
         if spoiler(at: p) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
@@ -564,6 +581,8 @@ final class Screen: LoomRuntimeDelegate {
         }
         painter.pressed = e
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
+        clearing = clears(e, at: local)
+        if clearing { return }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -651,6 +670,11 @@ final class Screen: LoomRuntimeDelegate {
         painter.pressed = nil
         release(at: p)
         if drop(at: p, modifiers: modifiers) || buttonPressCancelled { return }
+        if clearing {
+            clearing = false
+            if let (e, local) = hit(p, Self.interactive), e === pressed, clears(e, at: local) { cancelSearch(e) }
+            return
+        }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, target) = link(at: p) {
             if clicks == 1 { open(e, target) }
@@ -1135,6 +1159,31 @@ final class Screen: LoomRuntimeDelegate {
         window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
     }
 
+    private func clears(_ e: Element, at local: CGPoint) -> Bool {
+        let field = painter.field.flatMap { $0.element === e ? $0 : nil }
+        return e.kind == .searchField && FieldLayout(e, type, field: field, texts: painter.texts).clear?.contains(local) == true
+    }
+
+    private func cancelSearch(_ e: Element) {
+        guard let field = painter.field, field.element === e else {
+            let field = Field(e, texts: painter.texts, session: 0, since: clock.now)
+            field.edit = LoomTextEdit()
+            return save(field)
+        }
+        if field.edit.text.isEmpty { focus(nil) } else { clear(field) }
+    }
+
+    private func clear(_ field: Field) { edited(field) { $0.replace(0..<$0.length, with: "") } }
+
+    private func escape(_ field: Field) {
+        if field.element?.kind == .searchField { clear(field) }
+        focus(nil)
+    }
+
+    private func refuses(_ text: String, in field: Field) -> Bool {
+        field.element?.kind == .searchField && field.edit.text.isEmpty && !text.isEmpty && Field.query(text).isEmpty
+    }
+
     private func edited(_ field: Field, _ change: (inout LoomTextEdit) -> Void) {
         change(&field.edit)
         if field.element?.kind == .codeField {
@@ -1311,7 +1360,7 @@ final class Screen: LoomRuntimeDelegate {
         case 104: return move(selection.isEmpty ? edit.after(edit.caret) : selection.upperBound)
         case 105: return move(0)
         case 106: return move(edit.length)
-        case 109: focus(nil)
+        case 109: escape(field)
         default: return false
         }
         return true
@@ -1364,7 +1413,7 @@ final class Screen: LoomRuntimeDelegate {
         edited(field) { edit in
             switch kind {
             case 0, 4:
-                if text.isEmpty, range == nil { edit.cancel() } else { edit.replace(range, with: text) }
+                if text.isEmpty, range == nil { edit.cancel() } else if !refuses(text, in: field) { edit.replace(range, with: text) }
             case 1: edit.mark(range, with: text, selected: selected)
             case 2: edit.unmark()
             default: if let range { edit.select(range) }
@@ -1392,7 +1441,7 @@ final class Screen: LoomRuntimeDelegate {
     func type(_ text: String) {
         hideTooltips()
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.type(text) }
-        guard let field = painter.field else { return }
+        guard let field = painter.field, !refuses(text, in: field) else { return }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
         edited(field) { $0.replace(with: text) }
     }
@@ -1498,6 +1547,8 @@ final class Screen: LoomRuntimeDelegate {
                 return
             }
             if Field.multiline(e) { edited(field) { $0.replace(with: "\n") } }
+        case "backspace" where edit.length == 0 && e.kind == .textField && e.style.onRemove != nil:
+            if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [.null]) }
         case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)
@@ -1519,7 +1570,7 @@ final class Screen: LoomRuntimeDelegate {
             move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))
         case "pageup": step(-layout.page)
         case "pagedown": step(layout.page)
-        case "escape": focus(nil)
+        case "escape": escape(field)
         case "a": edited(field) { $0.select(0..<edit.length) }
         case "c", "x":
             guard !Field.secret(e), !selection.isEmpty, Self.copy(edit.selected) else { return }
