@@ -733,8 +733,13 @@ final class Screen: LoomRuntimeDelegate {
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
         case "left": move(steps ? left() : selection.lowerBound)
         case "right": move(steps ? right() : selection.upperBound)
-        case "home", "up", "pageup": move(0)
-        case "end", "down", "pagedown": move(edit.length)
+        case "home", "up", "end", "down":
+            let back = name == "home" || name == "up"
+            guard Field.multiline(e), !command else { return move(back ? 0 : edit.length) }
+            let from = extending ? edit.caret : back ? selection.lowerBound : selection.upperBound
+            move(FieldLayout(e, type, field: field, whole: true).offset(from: from, key: name))
+        case "pageup": move(0)
+        case "pagedown": move(edit.length)
         case "escape": focus(nil)
         case "a": edited(field) { $0.select(0..<edit.length) }
         case "c", "x":
