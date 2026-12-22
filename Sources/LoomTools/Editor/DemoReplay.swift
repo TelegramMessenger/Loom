@@ -90,7 +90,7 @@ final class DemoReplay {
         onChange?()
     }
 
-    private func record(_ event: NSEvent) {
+    func record(_ event: NSEvent) {
         guard let view, let runtime, view.runtime === runtime, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return }
         let point = view.convert(event.locationInWindow, from: nil)
         switch event.type {
@@ -105,8 +105,8 @@ final class DemoReplay {
             append(.tap(id))
         case .scrollWheel:
             guard view.bounds.contains(point),
-                  let element = view.deepestRenderedElement(at: point, where: { $0.kind.isScroll && !$0.style.id.isEmpty }) else { return }
-            let distance = element.kind == .hscroll ? event.scrollingDeltaX : -event.scrollingDeltaY
+                  let element = view.deepestRenderedElement(at: point, where: { $0.kind.isScroll && !$0.style.id.isEmpty && ($0.kind != .hscroll || $0.style.pager || $0.contentSize.width > $0.frame.width) }) else { return }
+            let distance = LoomLayerScrolling.wheelDistance(event, strip: element.kind == .hscroll ? element : nil)
             if distance != 0 { append(.scroll(element.style.id, distance)) }
         case .keyDown:
             if let id = view.focusedFieldId, let element = view.element(id: id), !element.style.secure, element.style.secretField.isEmpty,
