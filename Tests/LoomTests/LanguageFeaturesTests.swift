@@ -120,6 +120,31 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testSortPlacesNilKeysLastInSourceOrder() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        state result = []
+        on sortValues(values) { result = sort(values) }
+        on sortField(rows) { result = sort(rows, "rank") }
+        on sortLambda(rows) { result = sortBy(rows, r => r.rank) }
+        Text("")
+        """))
+        XCTAssertTrue(runtime.handle("sortValues", [.list([3, .null, 1])]))
+        XCTAssertEqual(runtime.value(of: "result"), .list([1, 3, .null]))
+
+        let rows: [Value] = [
+            .record(["rank": 30]),
+            .record(["rank": 10]),
+            .record(["name": "A"]),
+            .record(["rank": 20]),
+            .record(["name": "B"]),
+            .record(["rank": 5])
+        ]
+        for action in ["sortField", "sortLambda"] {
+            XCTAssertTrue(runtime.handle(action, [.list(rows)]))
+            XCTAssertEqual(runtime.value(of: "result"), .list([rows[5], rows[1], rows[3], rows[0], rows[2], rows[4]]), action)
+        }
+    }
+
     func testCaseSortKeepsOriginalStringsAndStableTies() throws {
         let runtime = LoomRuntime(document: try compile("""
         state result = []

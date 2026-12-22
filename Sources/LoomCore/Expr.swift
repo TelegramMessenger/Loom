@@ -1201,9 +1201,13 @@ public enum VM {
         case let (.int(x), .int(y)): return earlier ? x <= y : x < y
         case let (.string(x), .string(y)): return earlier ? x <= y : x < y
         default:
-            let order = compare(a, b) ?? 0
+            let order = sortOrder(a, b)
             return order == 0 ? earlier : order < 0
         }
+    }
+
+    static func sortOrder(_ a: Value, _ b: Value) -> Int {
+        compare(a, b) ?? (a.isNull ? 1 : 0) - (b.isNull ? 1 : 0)
     }
 
     static func compare(_ a: Value, _ b: Value) -> Int? {
@@ -1561,7 +1565,7 @@ public enum VM {
             return .int(total)
         case .sort:
             guard let l = a0.asList else { return .null }
-            guard args.count > 1 else { return .list(l.sorted { (compare($0, $1) ?? 0) < 0 }) }
+            guard args.count > 1 else { return .list(l.sorted { sortOrder($0, $1) < 0 }) }
             let site = LoomFieldSite.make(a1.text)
             if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
                 if l.allSatisfy({ value in
@@ -1574,10 +1578,10 @@ public enum VM {
                         return precedesASCII(lhs, rhs, upper: upper)
                     })
                 }
-                return .list(l.sorted { (compare(field($0, site), field($1, site)) ?? 0) < 0 })
+                return .list(l.sorted { sortOrder(field($0, site), field($1, site)) < 0 })
             }
             let keys = l.map { field($0, site) }
-            let order = l.indices.sorted { (compare(keys[$0], keys[$1]) ?? 0) < 0 }
+            let order = l.indices.sorted { sortOrder(keys[$0], keys[$1]) < 0 }
             return .list(order.map { l[$0] })
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
