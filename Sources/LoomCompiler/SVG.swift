@@ -644,9 +644,9 @@ struct SVGBuilder {
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
             func hue(_ s: String) -> Double? {
-                for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", 180 / Double.pi), ("turn", 360.0)] where s.hasSuffix(unit) {
+                for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
                     guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
-                    return value * scale
+                    return value.truncatingRemainder(dividingBy: period) * (360 / period)
                 }
                 guard let value = Double(s), value.isFinite else { return nil }
                 return value
