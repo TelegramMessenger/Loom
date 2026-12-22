@@ -602,6 +602,7 @@ public final class LoomLibraries {
             return LoomLibrary(name: library.name, summary: library.summary, binding: library.binding, functions: functions)
         }
         let result = LoomLibraries(declarations.sorted { $0.name < $1.name })
+        result.refusesSensitive = refusesSensitive
         result.pure = pure.filter { result.function($0.key, kind: .pure) != nil }
         result.actions = actions.filter { result.function($0.key, kind: .action) != nil }
         result.asyncActions = asyncActions.filter { result.function($0.key, kind: .async) != nil }
