@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -32,18 +33,23 @@ final class FieldTests: XCTestCase {
     }
 
     func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: image) }
+        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
+                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+        guard captured else { return XCTFail("Could not initialize the desktop text system") }
         let typesetter = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
         for secure in [false, true] {
             let (session, field) = try open("""
             VStack { TextField("Message").secure(\(secure)).lineLimit(5).frame(width: 96) }
             """)
             let element = try XCTUnwrap(field.element)
-            let text = String(repeating: secure ? "👩‍👧a" : "ab", count: 48)
+            let text = String(repeating: secure ? "👩‍👧a" : "éé", count: 48)
             type(text, into: field, session)
             let layout = FieldLayout(element, typesetter, field: field, texts: FieldTexts())
             let block = layout.block
             guard block.lines > 1 else { return XCTFail("Expected wrapped text") }
-            let stride = secure ? "•".utf8.count : 1
+            let stride = (secure ? "•" : "é").utf8.count
             let firstEnd = text.prefix(block.end(0) / stride).utf16.count
             let lastStart = text.prefix(block.start(block.lines - 1) / stride).utf16.count
             XCTAssertEqual(layout.edge(0, end: true).offset, firstEnd)
