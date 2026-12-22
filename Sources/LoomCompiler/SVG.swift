@@ -647,7 +647,9 @@ struct SVGBuilder {
                 return Double(s)
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
+            let legacyColor = body.contains(",")
             func hslComponent(_ s: String) -> Double? {
+                if legacyColor, !s.hasSuffix("%") { return nil }
                 let digits = s.hasSuffix("%") ? String(s.dropLast()) : s
                 guard let value = Double(digits), value.isFinite else { return nil }
                 return value / 100
