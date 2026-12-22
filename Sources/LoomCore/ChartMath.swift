@@ -408,7 +408,7 @@ public enum ChartMath {
         var sums = [Double](repeating: 0, count: Swift.min(256, Int(stride.rounded(.up)) + 1))
         for b in 0..<buckets {
             let bLo = lo + Int(Double(b) * stride)
-            let bHi = Swift.min(hi, lo + Int(Double(b + 1) * stride))
+            let bHi = b == buckets - 1 ? hi : lo + Int(Double(b + 1) * stride)
             guard bLo < bHi else { continue }
             var bestIdx = bLo
             var bestSum = -1.0
