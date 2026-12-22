@@ -103,7 +103,7 @@ struct GPUIImageUpload {
     var width: Int
     var height: Int
     var bytesPerRow: Int
-    var rgba: Data
+    var bgra: Data
 }
 
 protocol GPUIDisplaySink: AnyObject {
@@ -183,18 +183,18 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
         bytes.removeAll(keepingCapacity: true)
         record(.begin, 24)
         word(2)
-        word(0)
+        word(1)
         wide(sequence)
         wide(time.bitPattern)
     }
 
     func register(_ image: GPUIImageUpload) {
-        record(.registerImage, 28 + image.rgba.count)
+        record(.registerImage, 28 + image.bgra.count)
         resource(image.resource)
         word(UInt32(image.width))
         word(UInt32(image.height))
         word(UInt32(image.bytesPerRow))
-        bytes.append(contentsOf: image.rgba)
+        bytes.append(contentsOf: image.bgra)
     }
 
     func register(path: GPUIResource, commands: [GPUIPathCommand]) {

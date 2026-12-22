@@ -11,7 +11,7 @@ struct List(Vec<u8>);
 impl List {
     fn new() -> Self {
         let mut list = Self(Vec::new());
-        list.push(1, &[2, 0, 1, 0, 0, 0]);
+        list.push(1, &[2, 1, 1, 0, 0, 0]);
         list
     }
 
@@ -49,7 +49,7 @@ impl List {
         self.push(
             13,
             &[
-                1, 0, generation, 0, 2, 1, 12, 0xff0000ff, 0x80008000, 0xdeadbeef,
+                1, 0, generation, 0, 2, 1, 12, 0xffff0000, 0x80008000, 0xdeadbeef,
             ],
         );
     }

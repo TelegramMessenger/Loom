@@ -62,28 +62,25 @@ impl Texture {
         Ok(Rc::new(Self { atlas, key, tile }))
     }
 
-    pub fn rgba(
+    pub fn bgra(
         renderer: &MetalRenderer,
         w: u32,
         h: u32,
         stride: usize,
-        rgba: &[u8],
+        bgra: &[u8],
     ) -> Result<Rc<Self>> {
         dimensions(w, h)?;
         let row = w as usize * 4;
         ensure!(
-            stride >= row && stride * h as usize == rgba.len(),
+            stride >= row && stride * h as usize == bgra.len(),
             "invalid image stride"
         );
         let mut data = Vec::with_capacity(row * h as usize);
-        for bytes in rgba.chunks_exact(stride) {
+        for bytes in bgra.chunks_exact(stride) {
             data.extend_from_slice(&bytes[..row]);
         }
-        for pixel in data.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        let bgra = gpui::BgraImage::from_premultiplied_bgra(w, h, data)?;
-        Self::upload(renderer, w, h, bgra.into_bytes())
+        let image = gpui::BgraImage::from_premultiplied_bgra(w, h, data)?;
+        Self::upload(renderer, w, h, image.into_bytes())
     }
 }
 
@@ -108,7 +105,7 @@ pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
         "missing begin"
     );
     ensure!(
-        word(frame, 8) == 2 && word(frame, 12) == 0,
+        word(frame, 8) == 2 && word(frame, 12) == 1,
         "unsupported version"
     );
     ensure!(f64::from_bits(wide(frame, 24)).is_finite(), "invalid time");
@@ -228,7 +225,7 @@ pub(super) fn parse<'a>(
             (13, 28..) => {
                 let map = &mut pending.get_or_insert_with(|| resources.clone()).images;
                 replace(map, p, || {
-                    Texture::rgba(
+                    Texture::bgra(
                         renderer,
                         word(p, 16),
                         word(p, 20),

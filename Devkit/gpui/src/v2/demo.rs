@@ -31,7 +31,7 @@ impl List {
             1,
             &[
                 2,
-                0,
+                1,
                 seq as u32,
                 (seq >> 32) as u32,
                 time as u32,
@@ -505,7 +505,7 @@ fn photo_pixels() -> (u32, u32, Vec<u8>) {
             } else {
                 hsv(hue - 0.05 * v, 0.4 + 0.4 * v, 0.95 - 0.3 * v, 1.)
             };
-            px.extend(c.to_be_bytes());
+            px.extend(c.rotate_right(8).to_le_bytes());
         }
     }
     (w, h, px)

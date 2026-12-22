@@ -35,7 +35,7 @@ struct BridgeV2 {
         bytes.removeAll(keepingCapacity: true)
         record(.begin, payloadBytes: 24)
         word(2)
-        word(0)
+        word(1)
         wide(sequence)
         wide(seconds.bitPattern)
     }

@@ -420,7 +420,7 @@ impl Cache {
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
         self.fresh.remove(key.as_slice());
         let data = crate::effects::gradient(item.op, item.p, w, h).context("gradient failed")?;
-        let tex = Texture::rgba(renderer, w, h, w as usize * 4, &data)?;
+        let tex = Texture::bgra(renderer, w, h, w as usize * 4, &data)?;
         let tile = tex.tile;
         self.tiles.insert(key.clone(), (tex, true));
         Ok(Some(tile))
