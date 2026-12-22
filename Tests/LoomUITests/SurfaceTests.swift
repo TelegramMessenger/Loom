@@ -109,6 +109,32 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testSpriteKitParticlesFollowTheFrameAndPlayingWithoutRebuilding() throws {
+        let (view, window) = try render("""
+        state w = 80
+        state px = 0.5
+        state on = true
+        ZStack { Particles(engine: "spritekit", birthRate: 20, x: px, y: 0.25, playing: on).frame(width: w, height: 80) }
+        """)
+        let sprite = try XCTUnwrap(view.spriteViews.values.first)
+        let scene = try XCTUnwrap(sprite.scene)
+        let emitter = try XCTUnwrap(scene.children.compactMap { $0 as? SKEmitterNode }.first)
+        XCTAssertEqual(emitter.position, CGPoint(x: 40, y: 60))
+        view.runtime.set("w", .int(200))
+        view.updateNow()
+        XCTAssertEqual(emitter.position, CGPoint(x: 100, y: 60))
+        view.runtime.set("px", .double(0.25))
+        view.runtime.set("on", .bool(false))
+        view.updateNow()
+        XCTAssertTrue(sprite.scene === scene)
+        XCTAssertEqual(emitter.position, CGPoint(x: 50, y: 60))
+        XCTAssertEqual(emitter.particleBirthRate, 0)
+        view.runtime.set("on", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(emitter.particleBirthRate, 20)
+        _ = window
+    }
+
     func testReplicatorHostsTheChildrenAndCapsTheCount() throws {
         let (view, window) = try render("""
         state on = true
