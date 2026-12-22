@@ -88,6 +88,7 @@ extension LoomView {
         if e.kind == .textField || e.kind.isFieldInput, let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
             window?.makeFirstResponder(responder)
             focusRing.isHidden = true
+            focusRing.removeFromSuperlayer()
             return
         } else if e.kind == .textField, let field = textField(for: e) {
             window?.makeFirstResponder(field)
@@ -116,13 +117,35 @@ extension LoomView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let f = absoluteFrame(e).insetBy(dx: -3, dy: -3)
-        focusRing.frame = f
-        focusRing.cornerRadius = max(4, min(e.style.cornerRadius + 3, f.height / 2))
         focusRing.borderColor = theme.color(nil, default: "accent").copy(alpha: 0.6)
-        focusRing.isHidden = false
         if focusRing.superlayer == nil { content.addSublayer(focusRing) }
         focusRing.zPosition = 1000
+        placeFocusRing()
+        CATransaction.commit()
+    }
+
+    func placeFocusRing() {
+        guard focusRing.superlayer != nil, let e = focused else { return }
+        let frame = absoluteFrame(e)
+        var ring = frame.insetBy(dx: -3, dy: -3)
+        let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
+        var visible = isAttached(e) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
+        var current = e.layoutParent
+        while visible, let ancestor = current {
+            if ancestor.kind.isScroll {
+                let viewport = absoluteFrame(ancestor)
+                visible = viewport.intersects(frame)
+                ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
+            }
+            current = ancestor.layoutParent
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if visible {
+            focusRing.frame = ring
+            focusRing.cornerRadius = radius
+        }
+        focusRing.isHidden = !visible
         CATransaction.commit()
     }
 

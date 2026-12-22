@@ -2181,6 +2181,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !plugins.isEmpty { for p in plugins { p.didRender(self) } }
         traceFrame?(self)
         if hasTooltips, !isLiveResizing { syncTooltips() }
+        placeFocusRing()
         if raisedView != nil || !renderer.raised.isEmpty || !scrollRaisedViews.isEmpty { syncRaisedView(animation: animation) }
         if belowView != nil || !renderer.lowered.isEmpty { syncRaisedView(animation: animation, below: true) }
         if inactivePaused { syncInactivePause() }
@@ -6284,7 +6285,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func applyScroll(_ e: Element) {
         let hostsViews = !natives.isEmpty
-        LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) { applyScrollStep(e) }
+        LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) {
+            applyScrollStep(e)
+            placeFocusRing()
+        }
     }
 
     private func applyScrollStep(_ e: Element) {

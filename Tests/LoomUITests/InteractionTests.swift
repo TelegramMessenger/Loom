@@ -105,6 +105,43 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(outer.scrollOffset.y, 0)
     }
 
+    func testFocusRingFollowsTheFocusedButtonThroughScrollingAndReflow() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state inserted = false
+        state concealed = false
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 100)
+                if inserted { Rect().frame(height: 40) }
+                Button("Send") {}.frame(height: 32).id("send").hidden(concealed)
+                Rect().frame(height: 800)
+            }.fillWidth()
+        }.id("list")
+        """, window: window)
+        let list = try XCTUnwrap(view.element(id: "list"))
+        let send = try XCTUnwrap(view.element(id: "send"))
+        view.focus(send)
+
+        view.scroll(list, by: 60)
+        XCTAssertEqual(view.focusRing.frame, view.absoluteFrame(send).insetBy(dx: -3, dy: -3))
+
+        view.runtime.set("inserted", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(view.focusRing.frame, view.absoluteFrame(send).insetBy(dx: -3, dy: -3))
+
+        view.scroll(list, by: 300)
+        XCTAssertTrue(view.focusRing.isHidden)
+
+        view.scroll(list, by: -300)
+        XCTAssertFalse(view.focusRing.isHidden)
+
+        view.runtime.set("concealed", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(view.focusRing.isHidden)
+    }
+
     func testDisablingAPressedButtonPreventsActivationOnRelease() throws {
         let window = window()
         defer { window.close() }
