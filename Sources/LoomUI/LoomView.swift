@@ -6356,6 +6356,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if e.kind == .scroll {
             onScroll?(e)
             if documentLiveScroll === e { reportLiveScrollStep(e) }
+        }
+        if e.kind.isScroll {
             checkLoadMore(scrolled: e)
         }
         let publishedGeometry = runtime.hasGeometryBindings && publishGeometry(scrolled: e)
