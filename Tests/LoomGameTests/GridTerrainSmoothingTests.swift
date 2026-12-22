@@ -31,4 +31,18 @@ final class GridTerrainSmoothingTests: XCTestCase {
                                       from: .zero, to: goal, diagonal: false, smooth: true, into: &path))
         XCTAssertEqual(path, [.zero, goal])
     }
+
+    func testUniformWeightedTerrainStillAllowsShortcuts() {
+        let finder = LoomGridPathfinder()
+        let goal = SIMD2<Int32>(19, 7)
+        for cost: UInt8 in [10, 254] {
+            let cells = Array(repeating: cost, count: 400)
+            for diagonal in [false, true] {
+                var path: [SIMD2<Int32>] = []
+                XCTAssertTrue(finder.findPath(width: 20, height: 20, blocked: cells, from: .zero, to: goal,
+                                              diagonal: diagonal, smooth: true, into: &path))
+                XCTAssertEqual(path, [.zero, goal])
+            }
+        }
+    }
 }

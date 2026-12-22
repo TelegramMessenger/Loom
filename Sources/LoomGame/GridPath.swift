@@ -203,13 +203,17 @@ public final class LoomGridPathfinder {
             var index = 1
             let last = path.count - 1
             var straight = true
+            func cost(_ point: SIMD2<Int32>) -> UInt8 { cells[Int(point.y) * width + Int(point.x)] }
+            var worst = max(cost(anchor), cost(path[1]))
             while index < last {
+                worst = max(worst, cost(path[index + 1]))
                 if straight {
                     straight = path[index + 1] &- path[index] == path[index] &- path[index - 1]
                 }
-                if !straight && !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1], blockingAt: 1) {
+                if !straight && !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1], blockingAt: worst + 1) {
                     path[write] = path[index]
                     anchor = path[index]
+                    worst = max(cost(anchor), cost(path[index + 1]))
                     straight = true
                     write += 1
                 }
