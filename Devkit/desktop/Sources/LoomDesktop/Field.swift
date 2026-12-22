@@ -40,7 +40,7 @@ final class Field {
         guard let element else { return false }
         edit.limit = max(0, element.style.limit)
         edit.multiline = Self.multiline(element)
-        guard element.style.text != synced else { return false }
+        guard element.style.binding != nil, element.style.text != synced else { return false }
         synced = element.style.text
         return editor.reset(text: synced).anyChange
     }
