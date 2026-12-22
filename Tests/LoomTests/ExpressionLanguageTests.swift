@@ -554,6 +554,31 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(rt.root)[1], "b")
     }
 
+    func testLambdasOverTypedDictionariesReceiveEntries() throws {
+        let doc = try LoomCompiler.compile("""
+        type Ticket { label: string, votes: int }
+        state tickets: [string: Ticket] = ["a": ["label": "Review", "votes": 1], "b": ["label": "Ship", "votes": 4]]
+        VStack {
+            Text(join(map(tickets, e => "\\(e.key)=\\(e.value.label)"), ","))
+            Text(join(map(filter(tickets, e => e.value.votes > 2), e => e.value.label), ","))
+            Text(first(tickets, e => e.value.votes == 4).key)
+            Text(maxBy(tickets, e => e.value.votes).value.label)
+            Text(tickets["a"].label)
+        }
+        """)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["a=Review,b=Ship", "Ship", "b", "Ship", "Review"])
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        type Ticket { label: string }
+        state tickets: [string: Ticket] = [:]
+        Text(tickets["a"].title)
+        """))
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        type Ticket { label: string }
+        state tickets: [Ticket] = []
+        Text(join(map(tickets, t => t.title), ","))
+        """))
+    }
+
     func testLambdasCaptureRowLocalsAndReactToThem() throws {
         let doc = try LoomCompiler.compile("""
         state groups = [["id": 1, "min": 2], ["id": 2, "min": 5]]

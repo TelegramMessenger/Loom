@@ -32,6 +32,11 @@ indirect enum LoomType: Equatable, CustomStringConvertible {
         default: return nil
         }
     }
+
+    var iterated: LoomType? {
+        if case let .list(type) = unwrapped { return type }
+        return nil
+    }
 }
 
 struct FunctionTypes {
@@ -384,9 +389,11 @@ extension Codegen {
             case "removeAt" where pureDeclaration(symbol) == nil:
                 return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
-                return arguments.first.map(infer) ?? .unknown
+                let type = arguments.first.map(infer) ?? .unknown
+                if case .dictionary = type.unwrapped { return .unknown }
+                return type
             case "first", "last", "find", "minBy", "maxBy":
-                return arguments.first.map { infer($0).element ?? .unknown } ?? .unknown
+                return arguments.first.map { infer($0).iterated ?? .unknown } ?? .unknown
             case "str", "string", "trim", "upper", "lower", "join", "format", "l10n", "tr": return .named("string")
             case "count", "len", "round", "floor", "ceil": return .named("int")
             default: return .unknown

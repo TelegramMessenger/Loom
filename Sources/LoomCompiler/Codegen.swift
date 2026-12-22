@@ -2981,7 +2981,7 @@ struct Codegen {
     }
 
     private mutating func elementType(of list: ExprAST, _ scope: Scope) -> LoomType? {
-        checksTypes ? typeOf(list, scope).element : nil
+        checksTypes ? typeOf(list, scope).iterated : nil
     }
 
     private mutating func emitBuiltinCall(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
