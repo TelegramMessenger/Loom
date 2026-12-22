@@ -6,6 +6,7 @@ public final class LoomLayoutSession {
     public var keptElements: [Element] = []
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
+    private var layoutScale: CGFloat?
     private var placedRows: [PlacedRow] = []
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
@@ -20,6 +21,10 @@ public final class LoomLayoutSession {
     }
 
     public func layout(in viewport: CGSize) -> Element {
+        if let layoutScale, layoutScale != engine.scale {
+            runtime.root.invalidateSubtreeLayout()
+        }
+        layoutScale = engine.scale
         update()
         let visible = visibleRowsByScroll()
         engine.layout(runtime.root, in: viewport)

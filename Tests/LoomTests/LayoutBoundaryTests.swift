@@ -21,17 +21,19 @@ final class LayoutBoundaryTests: XCTestCase {
         }.pixelCenter("roundX").frame(width: 300, height: 50)
         """)
         let size = CGSize(width: 300, height: 50)
-        let cases: [(CGFloat, CGFloat, CGFloat)] = [(1, 16, 0), (2, 15.5, -0.5)]
+        let session = LoomLayoutSession(document: document, measurer: M())
+        let cases: [(CGFloat, CGFloat, CGFloat)] = [(1, 16, 0), (2, 15.5, -0.5), (1, 16, 0)]
         for (scale, labelY, overflowY) in cases {
-            let runtime = LoomRuntime(document: document)
-            let layout = LayoutEngine(measurer: M())
-            layout.scale = scale
-            layout.layout(runtime.root, in: size)
+            session.engine.scale = scale
+            let root = session.layout(in: size)
 
-            XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "label")?.frame.origin, CGPoint(x: 110, y: labelY))
-            XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "overflow")?.frame.origin, CGPoint(x: 110, y: overflowY))
-            XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "leading")?.frame.origin, .zero)
+            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "label")?.frame.origin, CGPoint(x: 110, y: labelY))
+            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "overflow")?.frame.origin, CGPoint(x: 110, y: overflowY))
+            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "leading")?.frame.origin, .zero)
         }
+        let arranged = session.engine.arrangeCount
+        _ = session.layout(in: size)
+        XCTAssertEqual(session.engine.arrangeCount, arranged)
     }
 
     func testAlignsOverflowCentresAChildTallerThanItsStack() throws {
