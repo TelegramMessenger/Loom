@@ -40,7 +40,6 @@ public final class LayoutEngine {
     }
     private var bandsStacks = false
     public var visibleReflowOnly = false
-    public var measuresVisibleLazyRowsOnly = false
     public var resizeMargin: CGFloat = 250
     private var storedRightToLeft = false
     public var rightToLeft: Bool {
@@ -191,12 +190,10 @@ public final class LayoutEngine {
     }
 
     func visibleBand(_ list: Element, horizontal: Bool, lazyRows: Bool = false) -> (lo: CGFloat, hi: CGFloat)? {
-        let visibleOnly = lazyRows && measuresVisibleLazyRowsOnly
-        let tight = lazyRows && visibleReflowOnly && !horizontal && !visibleOnly
-        guard visibleResizeOnly || tight || visibleOnly else { return nil }
+        let tight = lazyRows && visibleReflowOnly && !horizontal
+        guard visibleResizeOnly || tight else { return nil }
         let active = horizontal ? activeScrollH : activeScrollV
         guard let (scroll, viewport) = active, viewport > 0 else { return nil }
-        if measuresVisibleLazyRowsOnly, (horizontal ? scroll.frame.width : scroll.frame.height) <= 0 { return nil }
         var offset = horizontal ? list.storedStyle.padding.leading : list.storedStyle.padding.top
         var node = list
         while true {
@@ -208,7 +205,7 @@ public final class LayoutEngine {
         }
         var top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offset
         if horizontal, list.storedDirection & Element.directionRTL != 0 { top = list.frame.width - 2 * list.storedStyle.padding.leading - top - viewport }
-        let margin = visibleOnly ? viewport * 0.25 : (tight ? 0 : max(resizeMargin, viewport * 0.35))
+        let margin = tight ? 0 : max(resizeMargin, viewport * 0.35)
         return (top - margin, top + viewport + margin)
     }
 
@@ -851,7 +848,7 @@ public final class LayoutEngine {
             return CGSize(width: count * 68 + 6, height: e.storedStyle.compact ? 30 : 40)
         case .scroll:
             let prevScrollV = activeScrollV
-            if visibleResizeOnly || visibleReflowOnly || measuresVisibleLazyRowsOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
+            if visibleResizeOnly || visibleReflowOnly, inner.height.isFinite { activeScrollV = (e, inner.height) }
             defer { activeScrollV = prevScrollV }
             let children = e.layoutChildren
             let p = CGSize(width: inner.width, height: .infinity)
@@ -902,7 +899,7 @@ public final class LayoutEngine {
             return pager(e, inner, place: place, origin: origin)
         case .hscroll:
             let prevScrollH = activeScrollH
-            if visibleResizeOnly || measuresVisibleLazyRowsOnly, inner.width.isFinite { activeScrollH = (e, inner.width) }
+            if visibleResizeOnly, inner.width.isFinite { activeScrollH = (e, inner.width) }
             defer { activeScrollH = prevScrollH }
             let children = e.layoutChildren
             let p = CGSize(width: .infinity, height: inner.height)
@@ -1766,19 +1763,11 @@ public final class LayoutEngine {
                     first = false
                     offsets[i] = y
                     if let row = rows[i] {
-                        let stored = heights[i]
-                        let span = LayoutEngine.measured(stored) ? stored : (estimated > 0 ? estimated : 44)
-                        if let band = rowBand, row !== st.pinnedRow, LayoutEngine.measured(stored), y + span < band.lo || y > band.hi {
-                            y += span
-                            row.needsLayout = true
-                            row.subtreeNeedsLayout = true
-                        } else {
-                            let start = y
-                            for rc in row.layoutChildren { put(rc) }
-                            let h = y - start
-                            heights[i] = LayoutEngine.stored(h)
-                            if estimated == 0 { estimated = h }
-                        }
+                        let start = y
+                        for rc in row.layoutChildren { put(rc) }
+                        let h = y - start
+                        heights[i] = LayoutEngine.stored(h)
+                        if estimated == 0 { estimated = h }
                     } else {
                         let h = heights[i]
                         y += LayoutEngine.measured(h) ? h : (estimated > 0 ? estimated : 44)
@@ -1936,7 +1925,7 @@ public final class LayoutEngine {
         for row in c.children {
             if !full && !row.subtreeNeedsLayout { continue }
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { return false }
-            if let b = activeBand, isOutside(row, at: i, of: c, b), !(measuresVisibleLazyRowsOnly && !visibleReflowOnly && !LayoutEngine.measured(s.rowHeights[i])) {
+            if let b = activeBand, isOutside(row, at: i, of: c, b) {
                 if place {
                     row.needsLayout = true
                     row.subtreeNeedsLayout = true
