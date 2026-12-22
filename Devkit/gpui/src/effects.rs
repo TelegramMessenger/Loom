@@ -74,7 +74,8 @@ pub(crate) fn gradient(kind: u32, payload: &[u8], width: u32, height: u32) -> Op
                 65 => (v.atan2(u) - angle).rem_euclid(TAU) / TAU,
                 _ => 0.,
             };
-            out.extend_from_slice(&sample(&stops, t));
+            let [r, g, b, a] = sample(&stops, t);
+            out.extend_from_slice(&[b, g, r, a]);
         }
     }
     Some(out)

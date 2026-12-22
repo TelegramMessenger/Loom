@@ -35,7 +35,7 @@ struct BridgeV2 {
         bytes.removeAll(keepingCapacity: true)
         record(.begin, payloadBytes: 24)
         word(2)
-        word(0)
+        word(1)
         wide(sequence)
         wide(seconds.bitPattern)
     }
@@ -119,6 +119,7 @@ private final class MetalThread {
     func destroy(_ surface: UInt64) {
         enqueue { [self] in
             loom_gpui_v2_destroy(surface)
+            CATransaction.flush()
             condition.lock()
             failed.remove(surface)
             condition.unlock()

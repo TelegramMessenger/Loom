@@ -92,7 +92,8 @@ final class IntegerOrderingTests: XCTestCase {
         let cases: [[Value]] = [
             [.int(.max), .int(.min), 0, .int(.max), -1, .int(.min)],
             ["é", "z", "e\u{301}", "a", "z", "é"],
-            [.int(large + 1), .double(Double(large)), .int(large), .double(-0.5), .int(large + 1)]
+            [.int(large + 1), .double(Double(large)), .int(large), .double(-0.5), .int(large + 1)],
+            [30, 10, .null, 20, .null, 5]
         ]
         for ranks in cases {
             func row(_ i: Int) -> Value {
@@ -103,7 +104,7 @@ final class IntegerOrderingTests: XCTestCase {
             _ = runtime.flush()
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             func verify() {
-                let expected = indices.sorted { (VM.compare(ranks[$0], ranks[$1]) ?? 0) < 0 }.map(row)
+                let expected = indices.sorted { VM.sortOrder(ranks[$0], ranks[$1]) < 0 }.map(row)
                 let result = VM.eval(sort, slots: [.list(indices.map(row))], locals: [], env: nil, program: [key])
                 XCTAssertEqual(result, .list(expected))
                 let projected = runtime.rowTextSources(list, range: 0..<list.rowCount)?.rows.map { $0[$0.count - 2] }

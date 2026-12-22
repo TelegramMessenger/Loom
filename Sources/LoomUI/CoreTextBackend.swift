@@ -519,6 +519,46 @@ extension LoomCoreTextBackend {
         public var length: Int { storage.length }
         public var typesetter: CTTypesetter { CTTypesetterCreateWithAttributedString(storage) }
 
+        private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+
+        var isSingleParagraph: Bool {
+            let text = CFAttributedStringGetString(storage)!
+            return !CFStringFindCharacterFromSet(text, Self.directionChanges as CFCharacterSet, CFRange(location: 0, length: length), [], nil)
+        }
+
+        func tailTypesetter(at start: Int) -> CTTypesetter? {
+            let text = CFAttributedStringGetString(storage)!
+            func latin(_ i: Int) -> Bool {
+                let code = CFStringGetCharacterAtIndex(text, i)
+                return (65...90).contains(code) || (97...122).contains(code)
+            }
+            guard start > 128, latin(0) else { return nil }
+            var boundary = start - 64
+            while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
+                boundary -= 1
+            }
+            guard boundary > 0 else { return nil }
+            let tail = NSMutableAttributedString(string: String(repeating: " ", count: boundary - 1) + "\n")
+            tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
+            return CTTypesetterCreateWithAttributedString(tail)
+        }
+
+        func matchesPrefix(of previous: Self, through end: Int) -> Bool {
+            guard end > 0, end < length, end < previous.length else { return false }
+            let prefix = CFRange(location: 0, length: end)
+            let before = CFStringCreateWithSubstring(nil, CFAttributedStringGetString(previous.storage), prefix)
+            guard CFStringCompareWithOptions(CFAttributedStringGetString(storage), before, prefix, []) == .compareEqualTo else { return false }
+            var index = 0
+            while index < end {
+                var a = CFRange(), b = CFRange()
+                let lhs = CFAttributedStringGetAttributes(storage, index, &a)
+                let rhs = CFAttributedStringGetAttributes(previous.storage, index, &b)
+                guard CFEqual(lhs, rhs) else { return false }
+                index = min(a.location + a.length, b.location + b.length)
+            }
+            return true
+        }
+
         public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: CTLineTruncationType = .end) -> LoomHostTextLayout? {
             TextSystem.shapeAttributedText(storage, maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation)
         }

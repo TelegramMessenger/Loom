@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #define LOOM_GPUI_V2_MAJOR 2
-#define LOOM_GPUI_V2_MINOR 0
+#define LOOM_GPUI_V2_MINOR 1
 
 typedef uint64_t LoomSurface;
 typedef struct { const uint8_t *data; size_t length; } LoomBytes;
@@ -55,7 +55,7 @@ typedef struct { uint64_t handle, generation; } LoomResource;
 typedef struct {
     LoomResource key;
     uint32_t widthPx, heightPx, bytesPerRow;
-    uint8_t premultipliedRGBA8[];
+    uint8_t premultipliedBGRA8[];
 } LoomRegisterImagePayload;
 typedef struct {
     LoomResource key;

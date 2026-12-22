@@ -70,6 +70,25 @@ class Judging(unittest.TestCase):
         self.assertFalse(arena.compare(report(10), report(8, busy=True))["passed"])
         self.assertEqual(arena.compare(report(10), report(12, busy=True))["worse"], [])
 
+    def test_a_faster_time_has_to_repeat_and_the_smaller_gain_counts(self):
+        def again(before, after):
+            return arena.compare(report(10), report(8), repeat=(report(before)["benches"], report(after)["benches"]))
+        lost = again(10, 10)
+        self.assertFalse(lost["passed"])
+        self.assertEqual([r["result"] for r in lost["rows"] if r["track"] == "time"], ["once"])
+        self.assertIn("not when repeated", arena.markdown(lost))
+        self.assertAlmostEqual(again(10, 9)["wins"][0]["gain"], 0.1)
+        self.assertAlmostEqual(again(10, 7)["wins"][0]["gain"], 0.2)
+        self.assertEqual(again(10, 9)["points"], 50)
+        busy = arena.compare(report(10), report(8), repeat=(report(10)["benches"], report(8, busy=True)["benches"]))
+        self.assertFalse(busy["passed"])
+
+    def test_fewer_instructions_need_no_repeat(self):
+        head = report(10)
+        head["benches"]["fling"]["tracks"]["instructions"] = arena.track([90, 90.1, 89.9])
+        same = report(10)["benches"]
+        self.assertEqual([r["track"] for r in arena.compare(report(10), head, repeat=(same, same))["wins"]], ["instructions"])
+
     def test_reaching_a_target_wins(self):
         head = report(10)
         head["benches"]["fling"]["tracks"]["commits"] = arena.track([1])

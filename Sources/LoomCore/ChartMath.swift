@@ -33,8 +33,10 @@ public enum ChartMath {
             lowerIndex = lowerBound(x, target: lower)
             upperIndex = upperBound(x, target: upper)
         } else {
-            lowerIndex = max(0, upperBound(x, target: lower) - 1)
-            upperIndex = lowerBound(x, target: upper)
+            let firstAtOrAfter = lowerBound(x, target: lower)
+            let firstAfter = upperBound(x, target: upper)
+            lowerIndex = firstAtOrAfter < x.count && x[firstAtOrAfter] == lower ? firstAtOrAfter : max(0, firstAtOrAfter - 1)
+            upperIndex = firstAfter > 0 && x[firstAfter - 1] == upper ? firstAfter - 1 : firstAfter
         }
         let firstIndex = min(x.count - 1, lowerIndex)
         let lastIndex = max(firstIndex, min(x.count - 1, upperIndex))
@@ -408,7 +410,7 @@ public enum ChartMath {
         var sums = [Double](repeating: 0, count: Swift.min(256, Int(stride.rounded(.up)) + 1))
         for b in 0..<buckets {
             let bLo = lo + Int(Double(b) * stride)
-            let bHi = Swift.min(hi, lo + Int(Double(b + 1) * stride))
+            let bHi = b == buckets - 1 ? hi : lo + Int(Double(b + 1) * stride)
             guard bLo < bHi else { continue }
             var bestIdx = bLo
             var bestSum = -1.0
@@ -842,6 +844,13 @@ public enum ChartMath {
         let visHi = xMin + range.upperBound * span
         let visSpan = Swift.max(1e-9, visHi - visLo)
         var targetX = visLo + clamped * visSpan
+        if stepMidpointOffset && leadingInterval > 0 {
+            let index = min(n - 1, lowerBound(x, target: targetX))
+            let left = index == 0 ? xMin : x[index - 1]
+            let midpoint = left + (x[index] - left) * 0.5
+            let normalized = max(0, min(1, (midpoint - visLo) / visSpan))
+            return ChartHitResult(index: index, x: x[index], normalizedX: normalized)
+        }
         if stepMidpointOffset { targetX += stepInterval * 0.5 }
         let pos = lowerBound(x, target: targetX)
         let idx: Int

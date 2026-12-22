@@ -1159,6 +1159,15 @@ public final class TextSystem: TextMeasurer {
             linkNewest(i)
         }
     }
+    private struct WrappedText {
+        let label: LoomCoreTextBackend.Label
+        let width: CGFloat
+        let palette: Int
+        let lines: [CTLine]
+    }
+
+    private var previousWrap: WrappedText?
+    private var alternateWrap: WrappedText?
     private var boxCache = BoxCache()
     private let lock = NSLock()
     private var warmedCount = 0
@@ -1272,6 +1281,8 @@ public final class TextSystem: TextMeasurer {
         defer { lock.unlock() }
         fonts.removeAll()
         plainEllipsis = nil
+        previousWrap = nil
+        alternateWrap = nil
         typesetters = TypesetterCache()
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
@@ -1935,6 +1946,8 @@ public final class TextSystem: TextMeasurer {
         layoutCount += 1
         let theme = current
         let known = fonts[k.font]
+        let previous = k.spans.isNull ? nil : (previousWrap?.width == width ? previousWrap : alternateWrap)
+        let revision = generation
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
@@ -2095,9 +2108,7 @@ public final class TextSystem: TextMeasurer {
                 return box
             }
         }
-        let typesetter = sharedTypesetter()
         let length = string.length
-        let breaker = LoomTypesetter.Breaker(typesetter, length: length)
         var lines: [CTLine] = []
         var origins: [CGPoint] = []
         var truncated = false
@@ -2105,6 +2116,27 @@ public final class TextSystem: TextMeasurer {
         var start = 0
         var maxW: CGFloat = 0
         var y: CGFloat = 0
+        let reusable = length > 1_024 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
+            && limit == Int.max && k.truncation != TextKey.balance && firstLineIndent == 0
+            && quoteRanges.isEmpty && parsedImages.isEmpty && parsedEmojis.isEmpty
+            && string.string.first?.isLetter == true
+            && string.isSingleParagraph
+        if reusable, let previous, previous.width == width, previous.palette == theme.identity,
+           previous.lines.count >= 5 {
+            let count = previous.lines.count - 3
+            let end = CTLineGetStringRange(previous.lines[count + 1]).location
+            if string.matchesPrefix(of: previous.label, through: end) {
+                for line in previous.lines.prefix(count) {
+                    origins.append(CGPoint(x: 0, y: baseline(lines.count)))
+                    lines.append(line)
+                    maxW = max(maxW, min(width, LoomTypesetter.lineWidth(line)))
+                    y += lineHeight + spacing
+                }
+                start = CTLineGetStringRange(previous.lines[count]).location
+            }
+        }
+        let tail = start > 0 ? string.tailTypesetter(at: start) : nil
+        let breaker = LoomTypesetter.Breaker(tail ?? sharedTypesetter(), length: length)
         let breakWidth = k.truncation == TextKey.balance && limit == Int.max ? TextSystem.balancedWidth(breaker, width: width) : width
         var quoteBoxes: [TextQuote] = []
         if !quoteRanges.isEmpty {
@@ -2194,6 +2226,14 @@ public final class TextSystem: TextMeasurer {
         box.noteColors(string, theme)
         box.truncationSource = truncationSource
         box.quotes = quoteBoxes
+        if reusable {
+            lock.lock()
+            if revision == generation {
+                if previousWrap?.width != width { alternateWrap = previousWrap }
+                previousWrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines)
+            }
+            lock.unlock()
+        }
         return box
     }
 

@@ -398,7 +398,18 @@ def challenge(record, row, drift):
     return {**scaled, "noise": after["noise"]}
 
 
-def compare(base, head, others=None, pictures=None, records=None, edited=()):
+def confirmed(row, base, head):
+    if row["track"] not in base["tracks"] or row["track"] not in head["tracks"]:
+        return {**row, "result": "once"}
+    again = compare_track(row["track"], base["tracks"][row["track"]], head["tracks"][row["track"]])
+    if base.get("busy") or head.get("busy"):
+        return {**row, "result": "busy"}
+    if again["result"] != "win":
+        return {**row, "result": "once", "again": again["gain"]}
+    return {**row, **again} if again["gain"] < row["gain"] else row
+
+
+def compare(base, head, others=None, pictures=None, records=None, edited=(), repeat=None):
     if base["platform"] != head["platform"] or base["machine"]["model"] != head["machine"]["model"]:
         fail("the reports come from different platforms or machines")
     rows, gates = [], [f"changes the bench itself: {name}" for name in edited[:10]]
@@ -416,6 +427,8 @@ def compare(base, head, others=None, pictures=None, records=None, edited=()):
                     row = {"bench": name, "other": bool(scope), **compare_track(track, data, two["tracks"][track])}
                     if track in TIMED and (one.get("busy") or two.get("busy")):
                         row["result"] = "busy"
+                    if repeat and row["result"] == "win" and track in SIDE_BY_SIDE and name in repeat[0]:
+                        row = confirmed(row, repeat[0][name], repeat[1][name])
                     rows.append(row)
             if scope:
                 continue
@@ -456,7 +469,7 @@ def number(value):
 def markdown(result):
     lines = [f"**{result['platform']}** on {result['machine']['model']}, `{result['base'][:8]}` → `{result['head'][:8]}`", "",
              "| Bench | Track | Before | After | Change | Noise | p95 | |", "|---|---|---:|---:|---:|---:|---:|---|"]
-    mark = {"win": "**better**", "worse": "**worse**", "same": "", "busy": "not judged, machine busy"}
+    mark = {"win": "**better**", "worse": "**worse**", "same": "", "busy": "not judged, machine busy", "once": "better once, not when repeated"}
     shown = [r for r in result["rows"] if not r["other"] or r["result"] == "worse"]
     for r in shown:
         unit = (METRICS.get(r["track"]) or TARGETS[r["track"]])[0]
@@ -523,8 +536,8 @@ def duel(options):
         old, new = base.fixed(), head.fixed()
         edited = sorted(name for name in old if new.get(name) != old[name])
 
-        def verdict():
-            return compare(report_of(base, options.backend, before), report_of(head, options.backend, after), rest, shots, records, edited)
+        def verdict(repeat=None):
+            return compare(report_of(base, options.backend, before), report_of(head, options.backend, after), rest, shots, records, edited, repeat)
 
         result = verdict()
         doubtful = sorted({r["bench"] for r in result["worse"] if not r["other"]})
@@ -536,6 +549,8 @@ def duel(options):
             more = quick(shaky)
             merge(rest[0], more[0]), merge(rest[1], more[1])
         result = verdict()
+        lucky = sorted({r["bench"] for r in result["wins"] if r["track"] in SIDE_BY_SIDE}) if result["passed"] else []
+        result = verdict(measure(lucky, False)) if lucky else result
         if options.keep:
             shutil.copytree(folder, options.keep, dirs_exist_ok=True)
             write(pathlib.Path(options.keep) / "base.json", report_of(base, options.backend, before))

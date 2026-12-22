@@ -29,9 +29,8 @@ struct Affine {
     }
 
     func bounds(_ r: CGRect) -> CGRect {
-        let points = [apply(r.origin), apply(CGPoint(x: r.maxX, y: r.minY)), apply(CGPoint(x: r.minX, y: r.maxY)), apply(CGPoint(x: r.maxX, y: r.maxY))]
-        let x = points.map(\.x), y = points.map(\.y)
-        let left = x.min() ?? 0, top = y.min() ?? 0
-        return CGRect(x: left, y: top, width: (x.max() ?? 0) - left, height: (y.max() ?? 0) - top)
+        let p = apply(r.origin), q = apply(CGPoint(x: r.maxX, y: r.minY)), u = apply(CGPoint(x: r.minX, y: r.maxY)), v = apply(CGPoint(x: r.maxX, y: r.maxY))
+        let left = min(p.x, q.x, u.x, v.x), top = min(p.y, q.y, u.y, v.y)
+        return CGRect(x: left, y: top, width: max(p.x, q.x, u.x, v.x) - left, height: max(p.y, q.y, u.y, v.y) - top)
     }
 }

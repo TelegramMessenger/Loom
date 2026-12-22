@@ -93,7 +93,7 @@ extension LoomTextKitEditor {
     func lookUpRange(at point: CGPoint?) -> NSRange? {
         if selection.length > 0 { return selection }
         guard let point, textStorage.length > 0 else { return nil }
-        let word = wordRange(at: index(at: point))
+        let word = wordRange(at: characterIndex(at: point))
         guard word.length > 0 else { return nil }
         let text = (textStorage.string as NSString).substring(with: word)
         return text.rangeOfCharacter(from: CharacterSet.alphanumerics) == nil ? nil : word

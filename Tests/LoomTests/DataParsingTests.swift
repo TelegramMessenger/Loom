@@ -225,6 +225,51 @@ final class DataParsingTests: XCTestCase {
         }
     }
 
+    func testRootAnnotationsMatchPayloadEnumsImportedFromModules() throws {
+        let resolver: LoomModuleResolver = { path, _ in
+            LoomModuleSource(id: path, text: "export enum Status { idle, done(string) }")
+        }
+        let sources = [
+            """
+            state status: Status = Status.done("ok")
+            Text(match(status, Status.done, value => value, "fallback"))
+            """,
+            """
+            func label(status: Status) -> string = match(status, Status.done, value => value, "fallback")
+            Text(label(Status.done("ok")))
+            """,
+            """
+            type Job { status: Status }
+            state job: Job = ["status": Status.done("ok")]
+            Text(match(job.status, Status.done, value => value, "fallback"))
+            """,
+        ]
+        for source in sources {
+            for (declaration, name) in [("import \"./ui.loom\"", "Status"), ("import ui from \"./ui.loom\"", "ui.Status")] {
+                let screen = declaration + "\n" + source.replacingOccurrences(of: "Status", with: name)
+                do {
+                    let document = try LoomCompiler.compile(screen, modules: resolver)
+                    XCTAssertEqual(LoomRuntime(document: document).root.style.text, "ok", screen)
+                } catch {
+                    XCTFail("\(screen) failed with \(error)")
+                }
+            }
+        }
+    }
+
+    func testTypedJSONDecodingAcceptsPayloadEnumsImportedFromModules() throws {
+        let source = """
+        import "./ui.loom"
+        type Job { status: Status }
+        state job: Job = ["status": Status.done("ok")]
+        Text(jsonDecode(jsonEncode(job) ?? "", Job) == job ? "decoded" : "rejected")
+        """
+        let document = try LoomCompiler.compile(source, modules: { path, _ in
+            LoomModuleSource(id: path, text: "export enum Status { idle, done(string) }")
+        })
+        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "decoded")
+    }
+
     func testJSONRecordValidationAcrossShapesAndDepths() {
         let keys = ["id", "title"]
         let shape = LoomShape.detached(sorted: keys)

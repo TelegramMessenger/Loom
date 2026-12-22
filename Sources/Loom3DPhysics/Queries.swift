@@ -182,7 +182,7 @@ extension P3World {
         shapeCast(shape, from: xf, translation: translation, mask: mask, ignoringSeparatingInitialHits: false)
     }
 
-    package func shapeCast(_ shape: P3QueryShape, from xf: P3Transform, translation: V3, mask: UInt32, ignoringSeparatingInitialHits: Bool) -> P3ShapeCastHit? {
+    package func shapeCast(_ shape: P3QueryShape, from xf: P3Transform, translation: V3, mask: UInt32, ignoringSeparatingInitialHits: Bool, ignoring body: Int32 = -1) -> P3ShapeCastHit? {
         guard p3Valid(translation), p3Valid(xf.p), p3Valid(xf.q), shape.isValid else { return nil }
         let proxy = queryProxy(shape)
         let start = proxy.bounds(in: xf)
@@ -191,7 +191,7 @@ extension P3World {
         let len = len3(translation)
         guard len > 1e-9 else { return nil }
         @inline(__always) func visit(_ s: Int32) {
-            guard shapes[s].category & mask != 0, shapes[s].flags & P3ShapeFlags.sensor == 0 else { return }
+            guard shapes[s].body != body, shapes[s].category & mask != 0, shapes[s].flags & P3ShapeFlags.sensor == 0 else { return }
             let other = shapeTransform(s, sims[shapes[s].body].transform)
             visitProxies(s, bounds: proxy.bounds(in: other.invMul(xf)).inflated(p3LinearSlop),
                          translation: invRotate(other.q, translation)) { otherProxy in

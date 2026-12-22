@@ -99,6 +99,24 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertNil(root.mask)
     }
 
+    func testDestroyedSurfacesReleaseTheirMetalLayersBeforeTheNextCreateReturns() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
+        try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
+        let renderer = try XCTUnwrap(LoomGPUIRenderer.shared)
+        let retired = NSHashTable<CAMetalLayer>.weakObjects()
+        for _ in 0..<5 {
+            try autoreleasepool {
+                let layer = CAMetalLayer()
+                let handle = try XCTUnwrap(renderer.transformedValue(["create", layer, 64, 64, 1]) as? NSNumber)
+                XCTAssertNotEqual(handle.uint64Value, 0)
+                XCTAssertTrue(retired.allObjects.isEmpty)
+                retired.add(layer)
+                XCTAssertEqual(renderer.transformedValue(["destroy", handle]) as? Bool, true)
+                CATransaction.flush()
+            }
+        }
+    }
+
     func testEmptyLayersShowTheWindowBackgroundOffscreen() throws {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
         let before = LoomGPUIHost.enabled
@@ -112,6 +130,35 @@ final class GPUIHostTests: XCTestCase {
         let image = try XCTUnwrap(LoomHeadless.image(of: window))
         let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
         XCTAssertEqual(Array(bytes.prefix(4)), [0, 255, 0, 255])
+    }
+
+    func testAClosedWindowReleasesItsSurfaceLayer() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] == nil, "needs LOOM_GPUI_BUNDLE")
+        let before = (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        weak var layer: CALayer?
+        try autoreleasepool {
+            window.contentView?.wantsLayer = true
+            window.orderFrontRegardless()
+            window.displayIfNeeded()
+            LoomGPUIHost.attach(window)
+            let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+            surface.pass(at: 0)
+            layer = window.contentView?.layer?.superlayer?.sublayers?.first { $0 is LoomGPUISurfaceLayer }
+            XCTAssertNotNil(layer)
+            window.setContentSize(CGSize(width: 260, height: 160))
+            surface.pass(at: 1)
+            XCTAssertEqual(surface.submissions, 2)
+            window.close()
+        }
+        let barrier = try XCTUnwrap(LoomGPUIRenderer.call(["create", LoomGPUISurfaceLayer(), 1, 1, 1.0]) as? NSNumber)
+        CATransaction.flush()
+        XCTAssertNil(layer)
+        XCTAssertTrue(LoomGPUIRenderer.succeeds(["destroy", barrier]))
     }
 
     func testARealFrameMatchesCoreAnimationOffscreen() throws {

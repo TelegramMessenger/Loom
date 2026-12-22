@@ -111,17 +111,17 @@ final class GPUIMirrorResources {
         return shown(entry)
     }
 
-    func made(_ key: AnyHashable, owner: AnyObject? = nil, width: Int, height: Int, rgba: () -> Data?) -> Shown? {
+    func made(_ key: AnyHashable, owner: AnyObject? = nil, width: Int, height: Int, bgra: () -> Data?) -> Shown? {
         let key = Key.made(key)
         if let entry = images[key] {
             entry.lastFrame = frame
             return shown(entry)
         }
-        guard width > 0, height > 0, let data = rgba(), data.count == width * height * 4 else { return nil }
+        guard width > 0, height > 0, let data = bgra(), data.count == width * height * 4 else { return nil }
         let entry = Entry(owner: owner, resource: Self.makeHandle(), size: CGSize(width: width, height: height), opaque: false)
         entry.lastFrame = frame
         images[key] = entry
-        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, rgba: data)))
+        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, bgra: data)))
         return shown(entry)
     }
 
@@ -220,16 +220,27 @@ final class GPUIMirrorResources {
         entry.resource.generation = generation
         entry.lastFrame = frame
         images[key] = entry
-        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, rgba: data)))
+        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, bgra: data)))
         return shown(entry)
     }
 
     private static func context(_ width: Int, _ height: Int) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: sRGB,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                  bitmapInfo: LoomBitmap.bgra)
+    }
+
+    private static func stored(_ image: CGImage) -> Data? {
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bitmapInfo.rawValue == LoomBitmap.bgra,
+              image.decode == nil, !image.isMask, image.colorSpace == sRGB,
+              max(image.width, image.height) <= maximumSide, image.width * image.height <= maximumPixels,
+              let data = image.dataProvider?.data as Data?, data.count == image.bytesPerRow * image.height else { return nil }
+        return data
     }
 
     private static func convert(_ image: CGImage, resource: GPUIResource) -> GPUIImageUpload? {
+        if let data = stored(image) {
+            return GPUIImageUpload(resource: resource, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow, bgra: data)
+        }
         let scale = min(1, CGFloat(maximumSide) / CGFloat(max(image.width, image.height)),
                         (CGFloat(maximumPixels) / (CGFloat(image.width) * CGFloat(image.height))).squareRoot())
         let width = max(1, Int(CGFloat(image.width) * scale))
@@ -239,7 +250,7 @@ final class GPUIMirrorResources {
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let data = context.makeImage()?.dataProvider?.data as Data?, data.count >= width * height * 4 else { return nil }
-        return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: width * 4, rgba: data.prefix(width * height * 4))
+        return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: width * 4, bgra: data.prefix(width * height * 4))
     }
 
     private func convertLater(_ entry: Entry, _ image: CGImage) {

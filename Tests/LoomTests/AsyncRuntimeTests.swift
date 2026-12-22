@@ -97,6 +97,35 @@ final class AsyncRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "out"), .string("beta:1:15:99"))
     }
 
+    func testTypedLocalsAroundAwaitInModuleComponentUseModuleTypes() throws {
+        var pending: [LoomCall] = []
+        let libs = makeLibraries(onFetch: { _, call in pending.append(call) })
+        let doc = try LoomCompiler.compile("""
+        import api
+        import ui from "./ui.loom"
+        state chosen = ""
+        VStack { ui.Picker(selected: $chosen) }
+        """, libraries: libs, trust: .app, modules: { path, _ in
+            LoomModuleSource(id: path, text: """
+            import api
+            export type Pick { label: string }
+            component Picker(selected) {
+                Button("pick") {
+                    let next: Pick = await api.fetch(1)
+                    let shown: Pick = ["label": next.label + "!"]
+                    selected = shown.label
+                }.id("pick")
+            }
+            """)
+        })
+        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        _ = rt.flush()
+        try tap(rt, id: "pick")
+        try XCTUnwrap(pending.first).reply(.record(["label": "A"]))
+        spin(0.5) { rt.value(of: "chosen") == .string("A!") }
+        XCTAssertEqual(rt.value(of: "chosen"), .string("A!"))
+    }
+
     func testTimerCancellationInvalidatesTicksBeforeCallingClock() throws {
         let doc = try LoomCompiler.compile("""
         state count = 0

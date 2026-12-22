@@ -38,7 +38,9 @@ final class Painter {
     }
 
     static func children(_ e: Element) -> [Element] {
-        let children = e.children.filter { !$0.style.hidden && !$0.style.maskContent && e.hostsChosenAlternative($0) }
+        func shown(_ c: Element) -> Bool { !c.style.hidden && !c.style.maskContent && e.hostsChosenAlternative(c) }
+        var children = e.children
+        if !children.allSatisfy(shown) { children = children.filter(shown) }
         guard children.contains(where: { $0.style.zIndex != 0 }) else { return children }
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }

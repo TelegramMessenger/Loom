@@ -203,13 +203,17 @@ public final class LoomGridPathfinder {
             var index = 1
             let last = path.count - 1
             var straight = true
+            func cost(_ point: SIMD2<Int32>) -> UInt8 { cells[Int(point.y) * width + Int(point.x)] }
+            var worst = max(cost(anchor), cost(path[1]))
             while index < last {
+                worst = max(worst, cost(path[index + 1]))
                 if straight {
                     straight = path[index + 1] &- path[index] == path[index] &- path[index - 1]
                 }
-                if !straight && !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1]) {
+                if !straight && !Self.lineIsClear(cells: cells, width: width, height: height, from: anchor, to: path[index + 1], blockingAt: worst + 1) {
                     path[write] = path[index]
                     anchor = path[index]
+                    worst = max(cost(anchor), cost(path[index + 1]))
                     straight = true
                     write += 1
                 }
@@ -222,22 +226,22 @@ public final class LoomGridPathfinder {
         return true
     }
 
-    static func lineIsClear(cells: [UInt8], width: Int, height: Int, from: SIMD2<Int32>, to: SIMD2<Int32>) -> Bool {
+    static func lineIsClear(cells: [UInt8], width: Int, height: Int, from: SIMD2<Int32>, to: SIMD2<Int32>, blockingAt threshold: UInt8 = blockedValue) -> Bool {
         var x = Int(from.x), y = Int(from.y)
         let endX = Int(to.x), endY = Int(to.y)
         @inline(__always) func walkable(_ cx: Int, _ cy: Int) -> Bool {
-            cx >= 0 && cx < width && cy >= 0 && cy < height && cells[cy * width + cx] != blockedValue
+            cx >= 0 && cx < width && cy >= 0 && cy < height && cells[cy * width + cx] < threshold
         }
         guard (0..<width).contains(endX), (0..<height).contains(endY), walkable(x, y) else { return false }
         if y == endY {
             let first = y * width + min(x, endX)
-            return !cells[first...(first + abs(endX - x))].contains(blockedValue)
+            return !cells[first...(first + abs(endX - x))].contains { $0 >= threshold }
         }
         if x == endX {
             let first = min(y, endY) * width + x
             let last = max(y, endY) * width + x
             for index in stride(from: first, through: last, by: width) {
-                if cells[index] == blockedValue { return false }
+                if cells[index] >= threshold { return false }
             }
             return true
         }

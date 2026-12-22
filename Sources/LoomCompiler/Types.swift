@@ -191,7 +191,9 @@ extension Codegen {
             try requireType(no, expected, scope: scope, loc: loc, depth: depth + 1)
             return
         case let (.optional(type), _):
-            if case .optional = typeOf(expression, scope) { break }
+            let actual = typeOf(expression, scope)
+            if actual == .null { return }
+            if case .optional = actual { break }
             try requireType(expression, type, scope: scope, loc: loc, depth: depth + 1)
             return
         case let (.list(element), .list(items)):
@@ -259,15 +261,19 @@ extension Codegen {
         }
     }
 
-    private func canonical(_ type: LoomType) -> LoomType {
+    func canonical(_ type: LoomType, module: Int = 0) -> LoomType {
         guard let modules else { return type }
         switch type {
-        case let .named(name): return .named(modules.typeSymbol(name, module: 0))
-        case let .list(a): return .list(canonical(a))
-        case let .optional(a): return .optional(canonical(a))
-        case let .dictionary(k, v): return .dictionary(canonical(k), canonical(v))
+        case let .named(name): return .named(modules.typeSymbol(name, module: module))
+        case let .list(a): return .list(canonical(a, module: module))
+        case let .optional(a): return .optional(canonical(a, module: module))
+        case let .dictionary(k, v): return .dictionary(canonical(k, module: module), canonical(v, module: module))
         case .null, .unknown: return type
         }
+    }
+
+    func linkedType(_ type: LoomType?, _ scope: Scope) -> LoomType? {
+        scope.module == 0 ? type : type.map { canonical($0, module: scope.module) }
     }
 
     private func compatible(_ actual: LoomType, with expected: LoomType) -> Bool {

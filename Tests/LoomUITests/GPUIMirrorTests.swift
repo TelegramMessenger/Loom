@@ -320,9 +320,9 @@ final class GPUIMirrorTests: XCTestCase {
         record()
         XCTAssertEqual(sink.uploads.count, 1)
         let first = try XCTUnwrap(sink.uploads.first)
-        XCTAssertEqual([first.width, first.height, first.bytesPerRow, first.rgba.count], [4, 4, 16, 64])
-        XCTAssertEqual(Array(first.rgba.prefix(4)), [255, 0, 0, 255])
-        XCTAssertEqual(Array(first.rgba.suffix(4)), [0, 0, 0, 0])
+        XCTAssertEqual([first.width, first.height, first.bytesPerRow, first.bgra.count], [4, 4, 16, 64])
+        XCTAssertEqual(Array(first.bgra.prefix(4)), [0, 0, 255, 255])
+        XCTAssertEqual(Array(first.bgra.suffix(4)), [0, 0, 0, 0])
         XCTAssertFalse(record().animates)
         XCTAssertEqual(sink.uploads.count, 0)
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
@@ -330,7 +330,7 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertTrue(record().animates)
         let second = try XCTUnwrap(sink.uploads.first)
         XCTAssertNotEqual(second.resource, first.resource)
-        XCTAssertEqual(Array(second.rgba.prefix(4)), [128, 0, 0, 128])
+        XCTAssertEqual(Array(second.bgra.prefix(4)), [0, 0, 128, 128])
         XCTAssertEqual(sink.released, [])
         XCTAssertFalse(record().animates)
         XCTAssertEqual(sink.released, [first.resource])
@@ -340,6 +340,40 @@ final class GPUIMirrorTests: XCTestCase {
         mirror.reset()
         record()
         XCTAssertEqual(sink.uploads.count, 1)
+    }
+
+    func testStoredPixelsMatchDrawnPixels() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 8, bitsPerComponent: 8, bytesPerRow: 64,
+                                              space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+        for x in 0 ..< 16 {
+            for y in 0 ..< 8 {
+                context.setFillColor(CGColor(srgbRed: CGFloat(x) / 16, green: CGFloat(y) / 8, blue: 0.25, alpha: x % 3 == 0 ? 0.5 : 1))
+                context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        let whole = try XCTUnwrap(context.makeImage())
+        let display = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let sources = [whole, try XCTUnwrap(whole.copy(colorSpace: display))] + (try [
+            CGRect(x: 5, y: 2, width: 8, height: 4), CGRect(x: 5, y: 0, width: 8, height: 8), CGRect(x: 0, y: 3, width: 16, height: 5),
+            CGRect(x: 0, y: 0, width: 16, height: 3), CGRect(x: 0, y: 0, width: 8, height: 8)
+        ].map { try XCTUnwrap(whole.cropping(to: $0)) })
+        let layer = box(0, 0, 40, 40)
+        for source in sources {
+            layer.contents = source
+            record()
+            let upload = try XCTUnwrap(sink.uploads.first)
+            XCTAssertEqual([upload.width, upload.height], [source.width, source.height])
+            XCTAssertEqual(upload.bgra.count, upload.bytesPerRow * upload.height)
+            let drawn = try XCTUnwrap(CGContext(data: nil, width: source.width, height: source.height, bitsPerComponent: 8, bytesPerRow: source.width * 4,
+                                                space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+            drawn.interpolationQuality = .none
+            drawn.setBlendMode(.copy)
+            drawn.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+            let expected = [UInt8](try XCTUnwrap(drawn.makeImage()?.dataProvider?.data as Data?))
+            let pixels = [UInt8](upload.bgra)
+            let rows = (0 ..< upload.height).flatMap { pixels[($0 * upload.bytesPerRow) ..< ($0 * upload.bytesPerRow + upload.width * 4)] }
+            XCTAssertEqual(rows, expected)
+        }
     }
 
     func testLargeImagesConvertOffTheMainThread() throws {
@@ -374,14 +408,14 @@ final class GPUIMirrorTests: XCTestCase {
         record()
         let upload = try XCTUnwrap(sink.uploads.first)
         XCTAssertEqual([upload.width, upload.height], [20, 20])
-        XCTAssertEqual(Array(upload.rgba.prefix(4)), [255, 0, 0, 255])
+        XCTAssertEqual(Array(upload.bgra.prefix(4)), [0, 0, 255, 255])
         record()
         XCTAssertEqual(sink.uploads.count, 0)
         layer.fill = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
         layer.setNeedsDisplay()
         layer.displayIfNeeded()
         record()
-        XCTAssertEqual(sink.uploads.first.map { Array($0.rgba.prefix(4)) }, [0, 0, 255, 255])
+        XCTAssertEqual(sink.uploads.first.map { Array($0.bgra.prefix(4)) }, [255, 0, 0, 255])
     }
 
     func testMaskRecordsAndPlainMaskClip() throws {

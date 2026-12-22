@@ -64,7 +64,7 @@ extension ScenePhysics {
         let skin = ScenePhysics.characterSkin
         let offset = c.offset
         func cast(_ from: F3, _ d: F3) -> P3ShapeCastHit? {
-            world.shapeCast(shape, from: P3Transform(p: from + offset), translation: d, mask: mask, ignoringSeparatingInitialHits: true)
+            world.shapeCast(shape, from: P3Transform(p: from + offset), translation: d, mask: mask, ignoringSeparatingInitialHits: true, ignoring: body)
         }
         func advance(_ p: inout F3, _ d: F3, _ hit: P3ShapeCastHit) {
             let length = simd_length(d)
