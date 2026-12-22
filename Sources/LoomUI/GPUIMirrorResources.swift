@@ -1,4 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
+import Accelerate
 import AppKit
 import IOSurface
 
@@ -64,6 +65,7 @@ final class GPUIMirrorResources {
     private var ready: [(Entry, GPUIImageUpload)] = []
     private var levels: [ObjectIdentifier: (CGImage, Float)] = [:]
     private var newPaths: [(GPUIResource, [GPUIPathCommand])] = []
+    private var convertingCount = 0
 
     var imageCount: Int { images.count }
     var pathCount: Int { paths.count }
@@ -82,6 +84,7 @@ final class GPUIMirrorResources {
         conversions.removeAll()
         ready.removeAll()
         newPaths.removeAll()
+        convertingCount = 0
     }
 
     func beginFrame() { frame += 1 }
@@ -151,11 +154,16 @@ final class GPUIMirrorResources {
         let wide = width + 2 * padding, tall = height + 2 * padding
         guard width > 0, height > 0, wide <= Self.maximumSide, tall <= Self.maximumSide, wide * tall <= 4_000_000 else { return nil }
         return made(key, owner: image, width: wide, height: tall) {
-            guard let context = Self.context(wide, tall) else { return nil }
-            let tint = CGColor(srgbRed: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
-            context.setShadow(offset: CGSize(width: 2 * wide, height: 0), blur: 2 * blur, color: tint)
-            context.draw(image, in: CGRect(x: padding - 2 * wide, y: padding, width: width, height: height))
-            return context.makeImage()?.dataProvider?.data as Data?
+            let bytesPerRow = wide * 4
+            var rgba = Data(count: bytesPerRow * tall)
+            let ok = rgba.withUnsafeMutableBytes { raw -> Bool in
+                guard let base = raw.baseAddress, let context = Self.context(wide, tall, data: base) else { return false }
+                let tint = CGColor(srgbRed: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
+                context.setShadow(offset: CGSize(width: 2 * wide, height: 0), blur: 2 * blur, color: tint)
+                context.draw(image, in: CGRect(x: padding - 2 * wide, y: padding, width: width, height: height))
+                return true
+            }
+            return ok ? rgba : nil
         }
     }
 
@@ -213,20 +221,38 @@ final class GPUIMirrorResources {
         let canvas = CALayer()
         canvas.bounds = CGRect(x: 0, y: 0, width: width, height: height)
         canvas.contents = object
-        guard let context = Self.context(width, height) else { return nil }
-        canvas.render(in: context)
-        guard let data = context.makeImage()?.dataProvider?.data as Data? else { return nil }
+        let bytesPerRow = width * 4
+        var data = Data(count: bytesPerRow * height)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress, let context = Self.context(width, height, data: base) else { return false }
+            canvas.render(in: context)
+            return true
+        }
+        guard ok else { return nil }
         let entry = known ?? Entry(owner: object, resource: Self.makeHandle(), size: CGSize(width: width, height: height), opaque: false)
         entry.resource.generation = generation
         entry.lastFrame = frame
         images[key] = entry
-        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, rgba: data)))
+        ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: bytesPerRow, rgba: data)))
         return shown(entry)
     }
 
-    private static func context(_ width: Int, _ height: Int) -> CGContext? {
-        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: sRGB,
+    private static func context(_ width: Int, _ height: Int, data: UnsafeMutableRawPointer? = nil) -> CGContext? {
+        CGContext(data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: sRGB,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    }
+
+    private static func isReadyRGBA(_ image: CGImage) -> Bool {
+        guard !image.isMask, image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.alphaInfo == .premultipliedLast else { return false }
+        let order = image.bitmapInfo.intersection(.byteOrderMask)
+        guard order == .byteOrderDefault || order == .byteOrder32Big else { return false }
+        return image.colorSpace?.name == CGColorSpace.sRGB
+    }
+
+    private static func isReadyBGRA(_ image: CGImage) -> Bool {
+        guard !image.isMask, image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.alphaInfo == .premultipliedFirst else { return false }
+        guard image.bitmapInfo.intersection(.byteOrderMask) == .byteOrder32Little else { return false }
+        return image.colorSpace?.name == CGColorSpace.sRGB
     }
 
     private static func convert(_ image: CGImage, resource: GPUIResource) -> GPUIImageUpload? {
@@ -234,12 +260,42 @@ final class GPUIMirrorResources {
                         (CGFloat(maximumPixels) / (CGFloat(image.width) * CGFloat(image.height))).squareRoot())
         let width = max(1, Int(CGFloat(image.width) * scale))
         let height = max(1, Int(CGFloat(image.height) * scale))
-        guard let context = context(width, height) else { return nil }
-        context.interpolationQuality = scale < 1 ? .high : .none
-        context.setBlendMode(.copy)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let data = context.makeImage()?.dataProvider?.data as Data?, data.count >= width * height * 4 else { return nil }
-        return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: width * 4, rgba: data.prefix(width * height * 4))
+        let readyRGBA = width == image.width && height == image.height && isReadyRGBA(image)
+        let readyBGRA = !readyRGBA && width == image.width && height == image.height && isReadyBGRA(image)
+        if readyRGBA || readyBGRA,
+           let data = image.dataProvider?.data as Data?, image.bytesPerRow >= width * 4, data.count >= image.bytesPerRow * height {
+            let total = image.bytesPerRow * height
+            if readyRGBA {
+                let rgba = data.count == total ? data : data.prefix(total)
+                return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: image.bytesPerRow, rgba: rgba)
+            }
+            let bytesPerRow = width * 4
+            var rgba = Data(count: bytesPerRow * height)
+            let srcRow = image.bytesPerRow
+            let err = data.withUnsafeBytes { srcRaw -> vImage_Error in
+                rgba.withUnsafeMutableBytes { dstRaw -> vImage_Error in
+                    guard let srcBase = srcRaw.baseAddress, let dstBase = dstRaw.baseAddress else { return kvImageNullPointerArgument }
+                    var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: srcBase), height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: srcRow)
+                    var dst = vImage_Buffer(data: dstBase, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                    let map: [UInt8] = [2, 1, 0, 3]
+                    return vImagePermuteChannels_ARGB8888(&src, &dst, map, vImage_Flags(kvImageNoFlags))
+                }
+            }
+            if err == kvImageNoError {
+                return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: bytesPerRow, rgba: rgba)
+            }
+        }
+        let bytesPerRow = width * 4
+        var rgba = Data(count: bytesPerRow * height)
+        let ok = rgba.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress, let context = context(width, height, data: base) else { return false }
+            context.interpolationQuality = scale < 1 ? .high : .none
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard ok else { return nil }
+        return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: bytesPerRow, rgba: rgba)
     }
 
     private func convertLater(_ entry: Entry, _ image: CGImage) {
@@ -249,12 +305,14 @@ final class GPUIMirrorResources {
             return
         }
         entry.converting = true
+        convertingCount += 1
         let epoch = epoch
         Self.queue.async { [weak self] in
             conversion.run()
             DispatchQueue.main.async {
                 guard let self, self.epoch == epoch else { return }
                 entry.converting = false
+                self.convertingCount = max(0, self.convertingCount - 1)
                 guard self.images[.object(ObjectIdentifier(image))] === entry else { return }
                 if let upload = conversion.upload { self.ready.append((entry, upload)) }
             }
@@ -300,7 +358,7 @@ final class GPUIMirrorResources {
             paths[key] = nil
             sink.release(path: entry.resource)
         }
-        hasPendingWork = waiting || images.values.contains { $0.converting }
+        hasPendingWork = waiting || convertingCount > 0
     }
 }
 #endif
