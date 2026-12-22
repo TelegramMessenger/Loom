@@ -40,6 +40,19 @@ final class RegexCountedTests: XCTestCase {
             XCTAssertNil(LoomRegex.extract("x", pattern: pattern), pattern)
             XCTAssertEqual(LoomRegex.matches("x", pattern: pattern), false, pattern)
         }
+        XCTAssertEqual(LoomRegex.extract("ab", pattern: #"((a?)+|b)*"#), "a")
+        XCTAssertEqual(LoomRegex.extract("aab", pattern: #"((a?)+|b)*"#), "aa")
+        XCTAssertEqual(LoomRegex.extract("aa0", pattern: #"((a?)+|a*0)*"#), "aa")
+        XCTAssertEqual(LoomRegex.extract("ab", pattern: #"((a?){1,}|b)*"#), "a")
+        XCTAssertEqual(LoomRegex.extract("aab", pattern: #"((a?){2,}|b)*"#), "aa")
+        XCTAssertEqual(LoomRegex.extract("a", pattern: #"(a*)+"#, group: 1), "")
+        XCTAssertEqual(LoomRegex.extract("ba", pattern: #"(b?b?|a)*"#), "b")
+        XCTAssertEqual(LoomRegex.extract("aba", pattern: #".?(b*b?|.?a)*"#), "ab")
+        XCTAssertEqual(LoomRegex.extract("0b", pattern: #"((0?|b)+)+"#), "0")
+        XCTAssertEqual(LoomRegex.extract("0bz", pattern: #"((0?|b)+)+z"#), "0bz")
+        XCTAssertEqual(LoomRegex.extract("a", pattern: #"(a*(a*|a))+b*"#, group: 1), "")
+        let repeated = String(repeating: "a", count: 3000)
+        XCTAssertEqual(LoomRegex.extract(repeated, pattern: #"^((a?)*)*$"#), repeated)
     }
 
     func testRejectsIncompleteReversedAndOversizedCounts() {

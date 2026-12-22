@@ -140,6 +140,7 @@ package enum LoomRegex {
         let slotCount: Int
         let hasWordAssertions: Bool
         let stepsPerPosition: Int
+        let backtrackingTree: PatternNode?
 
         let expandedBytes: Int
 
@@ -161,6 +162,7 @@ package enum LoomRegex {
                 slotCount = 0
             }
             instructions = program
+            backtrackingTree = LoomRegex.hasEpsilonCycle(in: program) ? tree : nil
             stepsPerPosition = program.reduce(1) { steps, instruction in
                 if case .split = instruction { return steps + 2 }
                 return steps + 1
@@ -334,6 +336,16 @@ package enum LoomRegex {
         return compiled
     }
 
+    private static func saveCapture(_ slot: Int, position: Int, groupStartSlot: Int, slots: inout CaptureSlots) {
+        if slot < 2 {
+            slots[slot] = Int16(position)
+        } else if slot == groupStartSlot {
+            slots[2] = Int16(position)
+        } else if slot == groupStartSlot + 1 {
+            slots[3] = Int16(position)
+        }
+    }
+
     private static func addThread(
         _ thread: Thread,
         position: Int,
@@ -351,24 +363,7 @@ package enum LoomRegex {
         while var t = stack.popLast() {
             workRemaining -= 1
             if workRemaining <= 0 { return }
-            if visited[t.pc] == generation {
-                if stack.isEmpty { return }
-                switch program[t.pc] {
-                case let .loop(_, exit):
-                    stack.append(Thread(pc: exit, slots: t.slots))
-                case let .save(_, continuation):
-                    stack.append(Thread(pc: continuation, slots: t.slots))
-                case let .assertion(test, continuation):
-                    let left = position > 0 ? scalars[position - 1].value : nil
-                    let right = position < scalars.count ? scalars[position].value : nil
-                    if test.accepts(left: left, right: right) {
-                        stack.append(Thread(pc: continuation, slots: t.slots))
-                    }
-                default:
-                    break
-                }
-                continue
-            }
+            if visited[t.pc] == generation { continue }
             visited[t.pc] = generation
             switch program[t.pc] {
             case let .split(first, second):
@@ -385,17 +380,154 @@ package enum LoomRegex {
                     stack.append(t)
                 }
             case let .save(slot, continuation):
-                if slot < 2 {
-                    t.slots[slot] = Int16(position)
-                } else if slot == groupStartSlot {
-                    t.slots[2] = Int16(position)
-                } else if slot == groupStartSlot + 1 {
-                    t.slots[3] = Int16(position)
-                }
+                saveCapture(slot, position: position, groupStartSlot: groupStartSlot, slots: &t.slots)
                 t.pc = continuation
                 stack.append(t)
             case .accept, .character:
                 list.append(t)
+            }
+        }
+    }
+
+    private final class BacktrackingMatcher {
+        indirect enum Continuation {
+            case terminal
+            case sequence([PatternNode], Int, Continuation)
+            case groupEnd(Int, Continuation)
+            case repeatBody(PatternNode, Int, Continuation)
+            case countedBody(PatternNode, Int, Int?, Continuation)
+        }
+
+        enum Evaluation {
+            case node(PatternNode, Int, CaptureSlots, Continuation)
+            case continuation(Continuation, Int, CaptureSlots)
+            case alternatives([PatternNode], Int, Int, CaptureSlots, Continuation)
+        }
+
+        let scalars: [Unicode.Scalar]
+        let groupStartSlot: Int
+        var workRemaining: Int
+        var exhausted = false
+
+        init(scalars: [Unicode.Scalar], groupStartSlot: Int, workRemaining: Int) {
+            self.scalars = scalars
+            self.groupStartSlot = groupStartSlot
+            self.workRemaining = workRemaining
+        }
+
+        func run(_ tree: PatternNode, from origin: Int) -> CaptureSlots? {
+            var position = origin
+            while position <= scalars.count && !exhausted {
+                if let result = match(tree, from: position) { return result }
+                position += 1
+            }
+            return nil
+        }
+
+        func countedEvaluation(_ body: PatternNode, minimum: Int, maximum: Int?, position: Int, slots: CaptureSlots, continuation: Continuation, backtrack: inout [Evaluation]) -> Evaluation {
+            if minimum > 0 {
+                return .node(body, position, slots, .countedBody(body, minimum - 1, maximum.map { $0 - 1 }, continuation))
+            }
+            if let maximum {
+                if maximum == 0 { return .continuation(continuation, position, slots) }
+                backtrack.append(.continuation(continuation, position, slots))
+                return .node(body, position, slots, .countedBody(body, 0, maximum - 1, continuation))
+            }
+            backtrack.append(.continuation(continuation, position, slots))
+            return .node(body, position, slots, .repeatBody(body, position, continuation))
+        }
+
+        func match(_ tree: PatternNode, from origin: Int) -> CaptureSlots? {
+            var initialSlots = CaptureSlots(repeating: -1)
+            LoomRegex.saveCapture(0, position: origin, groupStartSlot: groupStartSlot, slots: &initialSlots)
+            var evaluation: Evaluation? = .node(tree, origin, initialSlots, .terminal)
+            var backtrack: [Evaluation] = []
+            while true {
+                if workRemaining <= 0 {
+                    exhausted = true
+                    return nil
+                }
+                guard let current = evaluation else {
+                    guard let next = backtrack.popLast() else { return nil }
+                    evaluation = next
+                    continue
+                }
+                workRemaining -= 1
+                switch current {
+                case let .node(node, position, slots, continuation):
+                    switch node {
+                    case let .character(predicate):
+                        if position < scalars.count, predicate.accepts(scalars[position].value) {
+                            evaluation = .continuation(continuation, position + 1, slots)
+                        } else {
+                            evaluation = nil
+                        }
+                    case let .assertion(test):
+                        let left = position > 0 ? scalars[position - 1].value : nil
+                        let right = position < scalars.count ? scalars[position].value : nil
+                        evaluation = test.accepts(left: left, right: right) ? .continuation(continuation, position, slots) : nil
+                    case let .sequence(nodes):
+                        if nodes.isEmpty {
+                            evaluation = .continuation(continuation, position, slots)
+                        } else {
+                            evaluation = .node(nodes[0], position, slots, .sequence(nodes, 1, continuation))
+                        }
+                    case let .alternatives(nodes):
+                        evaluation = .alternatives(nodes, 0, position, slots, continuation)
+                    case let .repeatNode(body, repetition):
+                        switch repetition {
+                        case .optional:
+                            backtrack.append(.continuation(continuation, position, slots))
+                            evaluation = .node(body, position, slots, continuation)
+                        case .zeroOrMore:
+                            backtrack.append(.continuation(continuation, position, slots))
+                            evaluation = .node(body, position, slots, .repeatBody(body, position, continuation))
+                        case .oneOrMore:
+                            evaluation = .node(body, position, slots, .repeatBody(body, position, continuation))
+                        }
+                    case let .counted(body, minimum, maximum):
+                        evaluation = countedEvaluation(body, minimum: minimum, maximum: maximum, position: position, slots: slots, continuation: continuation, backtrack: &backtrack)
+                    case let .group(index, body):
+                        var startSlots = slots
+                        LoomRegex.saveCapture(index * 2, position: position, groupStartSlot: groupStartSlot, slots: &startSlots)
+                        evaluation = .node(body, position, startSlots, .groupEnd(index, continuation))
+                    }
+                case let .continuation(continuation, position, slots):
+                    switch continuation {
+                    case .terminal:
+                        var completed = slots
+                        LoomRegex.saveCapture(1, position: position, groupStartSlot: groupStartSlot, slots: &completed)
+                        return completed
+                    case let .sequence(nodes, index, next):
+                        if index == nodes.endIndex {
+                            evaluation = .continuation(next, position, slots)
+                        } else {
+                            evaluation = .node(nodes[index], position, slots, .sequence(nodes, index + 1, next))
+                        }
+                    case let .groupEnd(index, next):
+                        var endSlots = slots
+                        LoomRegex.saveCapture(index * 2 + 1, position: position, groupStartSlot: groupStartSlot, slots: &endSlots)
+                        evaluation = .continuation(next, position, endSlots)
+                    case let .repeatBody(body, start, next):
+                        if position == start {
+                            evaluation = .continuation(next, position, slots)
+                        } else {
+                            backtrack.append(.continuation(next, position, slots))
+                            evaluation = .node(body, position, slots, .repeatBody(body, position, next))
+                        }
+                    case let .countedBody(body, minimum, maximum, next):
+                        evaluation = countedEvaluation(body, minimum: minimum, maximum: maximum, position: position, slots: slots, continuation: next, backtrack: &backtrack)
+                    }
+                case let .alternatives(nodes, index, position, slots, continuation):
+                    if index == nodes.endIndex {
+                        evaluation = nil
+                    } else {
+                        if index + 1 < nodes.endIndex {
+                            backtrack.append(.alternatives(nodes, index + 1, position, slots, continuation))
+                        }
+                        evaluation = .node(nodes[index], position, slots, continuation)
+                    }
+                }
             }
         }
     }
@@ -411,6 +543,12 @@ package enum LoomRegex {
         let program = compiled.instructions
         var best: CaptureSlots?
         let scalarCount = scalars.count
+        if let tree = compiled.backtrackingTree {
+            let matcher = BacktrackingMatcher(scalars: scalars, groupStartSlot: scratch.groupStartSlot, workRemaining: workRemaining)
+            let result = matcher.run(tree, from: origin)
+            workRemaining = matcher.workRemaining
+            return result
+        }
 
         var position = origin
         while position <= scalarCount && workRemaining > 0 {
@@ -470,6 +608,49 @@ package enum LoomRegex {
             position += 1
         }
         return workRemaining > 0 ? best : nil
+    }
+
+    private static func hasEpsilonCycle(in program: [Instruction]) -> Bool {
+        for index in program.indices {
+            switch program[index] {
+            case let .split(first, second):
+                if epsilonReaches(from: first, to: index, program: program) || epsilonReaches(from: second, to: index, program: program) { return true }
+            case let .loop(first, second):
+                if epsilonReaches(from: first, to: index, program: program) || epsilonReaches(from: second, to: index, program: program) { return true }
+            case let .assertion(_, continuation):
+                if epsilonReaches(from: continuation, to: index, program: program) { return true }
+            case let .save(_, continuation):
+                if epsilonReaches(from: continuation, to: index, program: program) { return true }
+            case .accept, .character:
+                break
+            }
+        }
+        return false
+    }
+
+    private static func epsilonReaches(from start: Int, to target: Int, program: [Instruction]) -> Bool {
+        var seen = [Bool](repeating: false, count: program.count)
+        var pending = [start]
+        while let pc = pending.popLast() {
+            if pc == target { return true }
+            if seen[pc] { continue }
+            seen[pc] = true
+            switch program[pc] {
+            case let .split(first, second):
+                pending.append(first)
+                pending.append(second)
+            case let .loop(first, second):
+                pending.append(first)
+                pending.append(second)
+            case let .assertion(_, continuation):
+                pending.append(continuation)
+            case let .save(_, continuation):
+                pending.append(continuation)
+            case .accept, .character:
+                break
+            }
+        }
+        return false
     }
 
     private static func compile(_ node: PatternNode, next: Int, program: inout [Instruction], captures: Bool) -> Int {
