@@ -243,7 +243,7 @@ public enum ColorRef: Hashable {
     public var string: String {
         switch self {
         case let .token(t): return t
-        case let .rgba(v): return "#" + String(format: "%08x", v)
+        case let .rgba(v): return ColorRef.hex(v)
         case let .themed(l, d): return l.string + "|" + d.string
         case let .alpha(base, o): return base.string + "@" + ColorRef.format(o)
         case let .fixed(base, o): return base.string + "@=" + ColorRef.format(o)
@@ -252,6 +252,11 @@ public enum ColorRef: Hashable {
         case let .mixColors(from, to, f): return "mix(" + from.string + "," + to.string + "," + ColorRef.format(f) + ")"
         case let .mixHSB(from, to, f): return "mixhsb(" + from.string + "," + to.string + "," + ColorRef.format(f) + ")"
         }
+    }
+
+    static func hex(_ v: UInt32) -> String {
+        let digits = String(v, radix: 16)
+        return "#" + String(repeating: "0", count: 8 - digits.utf8.count) + digits
     }
 
     static func format(_ o: Double) -> String {
