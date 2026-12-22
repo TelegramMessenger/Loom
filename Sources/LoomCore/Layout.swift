@@ -501,6 +501,15 @@ public final class LayoutEngine {
         }
     }
 
+    static func hasFixedSize(_ e: Element) -> Bool {
+        e.storedStyle.width?.isFinite == true && e.storedStyle.height?.isFinite == true && e.storedStyle.layoutBox == nil
+    }
+
+    static func fillsBox(_ e: Element) -> Bool {
+        let s = e.storedStyle
+        return s.maxWidth == .infinity && s.maxHeight == .infinity && s.width == nil && s.height == nil && s.aspect == nil && s.layoutBox == nil
+    }
+
     static func naturalText(_ e: Element) -> Bool {
         e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && e.storedStyle.counter.isEmpty
     }
@@ -958,7 +967,7 @@ public final class LayoutEngine {
             if !e.needsLayout && !e.subtreeNeedsLayout { keepTextPlaceable(e, r, inner.width) }
             return r
         case .image:
-            return measurer.imageSize(e)
+            return place && LayoutEngine.fillsBox(e) ? inner : measurer.imageSize(e)
         case .media:
             if e.storedStyle.height == nil, let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
             return .zero
@@ -1039,10 +1048,11 @@ public final class LayoutEngine {
     private func overlay(_ e: Element, _ children: [Element], _ inner: CGSize, place: Bool, origin: CGPoint, range: inout MeasureWidthRange, sizes: inout [CGSize]) -> CGSize {
         var size = CGSize.zero
         var i = 0
+        let boxed = inner.width.isFinite && inner.height.isFinite && (place || LayoutEngine.hasFixedSize(e))
         Element.withEach(children) { c in
             defer { i += 1 }
             if c.storedStyle.maskContent { sizes[i] = .zero; return }
-            let cs = self.size(c, inner)
+            let cs = boxed && c.kind == .image && LayoutEngine.fillsBox(c) ? inner : self.size(c, inner)
             sizes[i] = cs
             size.width = max(size.width, cs.width)
             size.height = max(size.height, cs.height)

@@ -70,6 +70,24 @@ final class ImageSizeTests: XCTestCase {
         func imageSize(_ name: String, scale: CGFloat) -> CGSize? { CGSize(width: 11, height: 13) }
     }
 
+    private final class LoadingImages: LoomImageSource {
+        var loads: [CGSize] = []
+        func handles(_ name: String) -> Bool { name.hasPrefix("photo:") }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+            loads.append(size)
+            return LoomImageRequest {}
+        }
+    }
+
+    func testAPhotoThatFillsItsBoxIsLoadedOnlyAtTheSizeItIsShown() throws {
+        let images = LoadingImages()
+        let view = LoomView(document: try LoomCompiler.compile("""
+        VStack { ZStack { Image("photo:1").contentMode("fill").fillWidth().fillHeight() }.frame(width: 120, height: 80).clip() }
+        """), frame: NSRect(x: 0, y: 0, width: 200, height: 200), images: images)
+        view.updateNow()
+        XCTAssertEqual(images.loads, [CGSize(width: 120, height: 80)])
+    }
+
     func testAnswersFromTheExportedThemeInLoomTestAndLoomShot() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-image-size-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
