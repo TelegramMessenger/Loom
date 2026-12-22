@@ -10,13 +10,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / "loom-check.sh"
 
 
 class LoomCheck(unittest.TestCase):
-    def test_cdpath_does_not_change_the_paths_given_to_loomc(self):
+    def test_relative_paths_given_to_loomc(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()
-            for folder in ("widget", "profile", "other/widget", "other/profile"):
+            for folder in ("widget", "profile", "other/widget", "other/profile", "-widget", "-profile", "-"):
                 (root / folder).mkdir(parents=True)
-            (root / "widget/counter.test.loom").touch()
-            (root / "profile/host.json").touch()
+            for folder in ("widget", "-widget", "-"):
+                (root / folder / "counter.test.loom").touch()
+            for library in ("profile/host.json", "-profile/host.json", "-host.json", "-/host.json"):
+                (root / library).touch()
             log = root / "args.jsonl"
             loomc = root / "loomc"
             loomc.write_text(
@@ -32,18 +34,27 @@ class LoomCheck(unittest.TestCase):
                 "LOOMC": str(loomc),
                 "LOOM_TEST_LOG": str(log),
             }
-            subprocess.run(
-                ["bash", str(SCRIPT), "widget", "--profile", "profile",
-                 "--library", "profile/host.json"],
-                cwd=root, env=environment, check=True,
-            )
-            args = ["--profile", str(root / "profile"),
-                    "--library", str(root / "profile/host.json"),
-                    "--trust", "user"]
-            self.assertEqual(
-                [json.loads(line) for line in log.read_text().splitlines()],
-                [[command, str(root / "widget"), *args] for command in ("check", "test")],
-            )
+            for folder, profile, library in (
+                ("widget", "profile", "profile/host.json"),
+                ("-widget", "profile", "profile/host.json"),
+                ("widget", "-profile", "profile/host.json"),
+                ("widget", "profile", "-profile/host.json"),
+                ("widget", "profile", "-host.json"),
+                ("-", "-", "-/host.json"),
+            ):
+                with self.subTest(folder=folder, profile=profile, library=library):
+                    log.write_text("")
+                    subprocess.run(
+                        ["bash", str(SCRIPT), folder, "--profile", profile,
+                         "--library", library],
+                        cwd=root, env=environment, check=True,
+                    )
+                    args = ["--profile", str(root / profile),
+                            "--library", str(root / library), "--trust", "user"]
+                    self.assertEqual(
+                        [json.loads(line) for line in log.read_text().splitlines()],
+                        [[command, str(root / folder), *args] for command in ("check", "test")],
+                    )
 
 
 if __name__ == "__main__":
