@@ -137,7 +137,7 @@ struct SVGStyleSheet {
     }
 
     private static func write(_ winners: [String: Declaration], to element: XMLElement) {
-        let inline = element.attrs["style"] ?? ""
+        let inline = String(decoding: withoutComments(Array((element.attrs["style"] ?? "").utf8)), as: UTF8.self)
         let fixed = Set(inline.split(separator: ";").compactMap { part -> String? in
             guard let colon = part.firstIndex(of: ":"), Self.stripImportant(String(part[part.index(after: colon)...])).isImportant else { return nil }
             return part[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
