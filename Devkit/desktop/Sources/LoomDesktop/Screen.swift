@@ -28,6 +28,7 @@ final class Screen: LoomRuntimeDelegate {
     private var drag: Element?
     private var pressing: Element?
     private var selecting = false
+    private var selectingText = false
     private var traced = ""
     private var longPress: (() -> Void)?
     private static var sessions: UInt32 = 0
@@ -156,7 +157,7 @@ final class Screen: LoomRuntimeDelegate {
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
         let rowGeneration = session.rowGeneration
-        session.keptElements = [painter.field?.element, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
+        session.keptElements = [painter.field?.element, painter.selection?.element, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
         for _ in 0..<4 {
             let appeared = appear(root), measured = measure()
@@ -164,6 +165,10 @@ final class Screen: LoomRuntimeDelegate {
             root = session.layout(in: size)
         }
         if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
+        if let selection = painter.selection {
+            let e = selection.element
+            if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
+        }
         if let field = painter.field {
             if field.element?.parent == nil || field.element?.style.disabled == true {
                 focus(nil)
@@ -315,6 +320,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         if field != nil { return loom_cursor(2) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
+        if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.placed(e).covers(local) { return loom_cursor(2) }
         let kinds: [String: UInt32] = ["pointer": 1, "hand": 1, "pointingHand": 1, "text": 2, "ibeam": 2, "iBeam": 2, "ew": 3, "resizeLeftRight": 3, "resizeHorizontal": 3, "resizeUpDown": 4, "resizeVertical": 4]
         loom_cursor(kinds[name] ?? 0)
     }
@@ -347,6 +353,7 @@ final class Screen: LoomRuntimeDelegate {
     private func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
 
     private func blur() {
+        painter.selection = nil
         focus(nil)
         for child in nested.values { child.blur() }
     }
@@ -366,6 +373,15 @@ final class Screen: LoomRuntimeDelegate {
         if held, selecting, let field = painter.field, let e = field.element {
             field.place(spot(e, field, p), extending: true)
             reveal(field)
+        }
+        if held, selectingText, var selection = painter.selection, let e = selection.element, let local = window(e).inverse?.apply(p),
+           hypot(p.x - pressStart.x, p.y - pressStart.y) > 2 {
+            selection.extend(to: type.placed(e).offset(local, under: selection.unit != .character))
+            painter.selection = selection
+            if !selection.range.isEmpty {
+                painter.pressed = nil
+                release()
+            }
         }
         if held, hypot(p.x - pressStart.x, p.y - pressStart.y) > 4 { cancelLongPress() }
         hover(p)
@@ -389,6 +405,7 @@ final class Screen: LoomRuntimeDelegate {
         for other in nested.values where other !== pressedChild { other.blur() }
         if let pressedChild {
             focus(nil)
+            painter.selection = nil
             return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
         hover(p)
@@ -396,6 +413,7 @@ final class Screen: LoomRuntimeDelegate {
         guard button == 0 else { return }
         release()
         pressStart = p
+        if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
             return
@@ -448,6 +466,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         cancelLongPress()
         selecting = false
+        selectingText = false
         drag = nil
         loom_host_redraw()
         guard button == 0 else { return }
@@ -465,6 +484,30 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         activate(e, local, p, modifiers)
+    }
+
+    private func select(_ p: CGPoint, clicks: Int, extending: Bool) -> Bool {
+        let found = hit(p) { Self.enabledText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
+        guard let (e, local) = found else {
+            painter.selection = nil
+            return false
+        }
+        let placed = type.placed(e)
+        if extending, painter.selection?.element === e {
+            painter.selection?.grow(to: placed.offset(local))
+            return true
+        }
+        painter.selection = nil
+        guard placed.covers(local) else { return false }
+        let unit: TextSelection.Unit = clicks < 2 ? .character : clicks == 2 ? e.style.selectWhole ? .whole : .word : .paragraph
+        painter.selection = TextSelection(e, placed.text, at: placed.offset(local, under: clicks > 1), by: unit)
+        selectingText = true
+        return clicks > 1
+    }
+
+    var selectedText: String? {
+        if let selection = painter.selection, !selection.range.isEmpty { return selection.selected }
+        return nested.values.lazy.compactMap(\.selectedText).first
     }
 
     private func release() {
@@ -924,7 +967,11 @@ final class Screen: LoomRuntimeDelegate {
         if let field = painter.field { edited(field) { $0.replace(with: text) } }
     }
 
-    static var copy: (String) -> Bool = { loom_host_copy($0); return true }
+    static var copy: (String) -> Bool = { text in
+        Log.note("copied \(text.debugDescription)")
+        loom_host_copy(text)
+        return true
+    }
 
     static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z"]
 
@@ -947,6 +994,7 @@ final class Screen: LoomRuntimeDelegate {
     func key(_ name: String, modifiers: UInt32) {
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
+        if name == "c", !editing, let text = selectedText { return _ = Self.copy(text) }
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if name == "tab" { return tab(back: extending) }

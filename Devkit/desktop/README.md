@@ -48,6 +48,12 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 python3 Tests/drop/check.py dist/LoomDesktop
 ```
 
+`--select x,y,x,y,clicks` presses at the first point, drags to the second and releases. `clicks` is 1, 2 for words or 3 for paragraphs. With `--verbose` every copied text is printed:
+
+```sh
+python3 Tests/selection/check.py dist/LoomDesktop
+```
+
 `--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
 
 ```sh

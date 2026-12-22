@@ -494,14 +494,15 @@ pub fn loom_host_capture(
 
 #[cfg(feature = "capture")]
 #[ffi_export]
-pub fn loom_host_send_mouse(kind: u32, x: f32, y: f32, secondary: bool) {
+pub fn loom_host_send_mouse(kind: u32, x: f32, y: f32, secondary: bool, clicks: u32) {
     let position = gpui::point(px(x), px(y));
     let button = if secondary { MouseButton::Right } else { MouseButton::Left };
     let modifiers = Modifiers::default();
+    let click_count = clicks as usize;
     let event = match kind {
-        0 => gpui::PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
-        1 => gpui::PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }),
-        _ => gpui::PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }),
+        0 | 3 => gpui::PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: (kind == 3).then_some(button), modifiers }),
+        1 => gpui::PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false }),
+        _ => gpui::PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }),
     };
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(event)));
 }
