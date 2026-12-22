@@ -865,13 +865,10 @@ public final class P2World {
         contacts.swapRemove(i)
     }
 
-    func updateContact(_ i: Int, _ polygons: [P2Poly]) -> UInt8 {
+    func updateContact(_ i: Int, _ polygons: [P2Poly], _ st: P2Buffer<P2BodyState>, _ sm: P2Buffer<P2BodySim>, _ sh: P2Buffer<P2ShapeData>, _ contacts: P2Buffer<P2Contact>) -> UInt8 {
         let c = contacts[i]
-        let st = states
         if (st[Int(c.bodyA)].flags | st[Int(c.bodyB)].flags) & BodyFlags.awake == 0 { return 0 }
-        let sh = shapes
         if !sh[Int(c.shapeA)].fat.overlaps(sh[Int(c.shapeB)].fat) { return CollideResult.processed | CollideResult.disjoint }
-        let sm = sims
         let xfA = sm[Int(c.bodyA)].transform, xfB = sm[Int(c.bodyB)].transform
         if c.flags & ContactFlags.sensor != 0 {
             return CollideResult.processed | (sensorOverlap(c.shapeA, xfA, c.shapeB, xfB) ? CollideResult.touching : 0)
@@ -882,10 +879,10 @@ public final class P2World {
             let other = first ? c.shapeB : c.shapeA
             let otherBody = first ? c.bodyB : c.bodyA
             let top = shapeAABB(platform, first ? xfA : xfB).lower.y
-            let previous = sims[otherBody]
+            let previous = sm[otherBody]
             let oldTransform = P2Transform(p: previous.c0 - rotate(previous.q0, previous.localCenter), q: previous.q0)
             if c.flags & ContactFlags.touching == 0,
-               shapeAABB(other, oldTransform).upper.y > top + 2 * p2LinearSlop || states[otherBody].v.y < 0 {
+               shapeAABB(other, oldTransform).upper.y > top + 2 * p2LinearSlop || st[otherBody].v.y < 0 {
                 contacts[i].manifold = P2Manifold()
                 return CollideResult.processed
             }
@@ -920,18 +917,19 @@ public final class P2World {
         collideResults.resize(count, 0)
         let results = collideResults
         let polygons = self.polygons
+        let states = self.states, sims = self.sims, shapes = self.shapes, contactRows = self.contacts
         let workers = count >= 2048 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
         if workers > 1 {
             p2Workers.run(workers: workers) { worker, sync in
                 if worker == workers - 1 { self.dynamicTree.rebuild() }
                 let r = StageRunner(sync: sync, worker: worker, workers: workers)
                 r.distribute(count, block: 64) { lo, hi in
-                    for i in lo..<hi { results[i] = self.updateContact(i, polygons) }
+                    for i in lo..<hi { results[i] = self.updateContact(i, polygons, states, sims, shapes, contactRows) }
                 }
             }
         } else {
             dynamicTree.rebuild()
-            for i in 0..<count { results[i] = updateContact(i, polygons) }
+            for i in 0..<count { results[i] = updateContact(i, polygons, states, sims, shapes, contactRows) }
         }
         var i = count - 1
         let awakeMask = BodyFlags.awake

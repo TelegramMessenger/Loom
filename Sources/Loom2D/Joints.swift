@@ -313,15 +313,16 @@ extension P2World {
 
     func solveJoints(useBias: Bool) {
         guard activeJoints.count > 0 else { return }
+        let states = self.states, rows = self.joints
         for k in 0..<activeJoints.count {
             let i = Int(activeJoints[k])
-            switch joints[i].type {
-            case .revolute: solveRevolute(i, useBias)
-            case .distance: solveDistance(i, useBias)
-            case .weld: solveWeld(i, useBias)
-            case .mouse: solveMouse(i)
-            case .motor: solveMotor(i)
-            case .prismatic, .wheel: solveAxis(i, useBias)
+            switch rows[i].type {
+            case .revolute: solveRevolute(i, useBias, states, rows)
+            case .distance: solveDistance(i, useBias, states, rows)
+            case .weld: solveWeld(i, useBias, states, rows)
+            case .mouse: solveMouse(i, states, rows)
+            case .motor: solveMotor(i, states, rows)
+            case .prismatic, .wheel: solveAxis(i, useBias, states, rows)
             }
         }
     }
@@ -350,8 +351,7 @@ extension P2World {
         wB += iB * cross(rB, impulse)
     }
 
-    private func solveRevolute(_ i: Int, _ useBias: Bool) {
-        let st = states
+    private func solveRevolute(_ i: Int, _ useBias: Bool, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let a = Int(j.bodyA), b = Int(j.bodyB)
         var vA = st[a].v, wA = st[a].w, vB = st[b].v, wB = st[b].w
@@ -399,8 +399,7 @@ extension P2World {
         st[a].v = vA; st[a].w = wA; st[b].v = vB; st[b].w = wB
     }
 
-    private func solveWeld(_ i: Int, _ useBias: Bool) {
-        let st = states
+    private func solveWeld(_ i: Int, _ useBias: Bool, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let a = Int(j.bodyA), b = Int(j.bodyB)
         var vA = st[a].v, wA = st[a].w, vB = st[b].v, wB = st[b].w
@@ -424,8 +423,7 @@ extension P2World {
         st[a].v = vA; st[a].w = wA; st[b].v = vB; st[b].w = wB
     }
 
-    private func solveDistance(_ i: Int, _ useBias: Bool) {
-        let st = states
+    private func solveDistance(_ i: Int, _ useBias: Bool, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let a = Int(j.bodyA), b = Int(j.bodyB)
         var vA = st[a].v, wA = st[a].w, vB = st[b].v, wB = st[b].w
@@ -487,8 +485,7 @@ extension P2World {
         st[a].v = vA; st[a].w = wA; st[b].v = vB; st[b].w = wB
     }
 
-    private func solveMouse(_ i: Int) {
-        let st = states
+    private func solveMouse(_ i: Int, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let b = Int(j.bodyB)
         var vB = st[b].v, wB = st[b].w
@@ -523,8 +520,7 @@ extension P2World {
         st[b].v = vB; st[b].w = wB
     }
 
-    private func solveMotor(_ i: Int) {
-        let st = states
+    private func solveMotor(_ i: Int, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let a = Int(j.bodyA), b = Int(j.bodyB)
         var vA = st[a].v, wA = st[a].w, vB = st[b].v, wB = st[b].w
@@ -566,8 +562,7 @@ extension P2World {
         st[a].v = vA; st[a].w = wA; st[b].v = vB; st[b].w = wB
     }
 
-    private func solveAxis(_ i: Int, _ useBias: Bool) {
-        let st = states
+    private func solveAxis(_ i: Int, _ useBias: Bool, _ st: P2Buffer<P2BodyState>, _ joints: P2Buffer<P2Joint>) {
         var j = joints[i]
         let a = Int(j.bodyA), b = Int(j.bodyB)
         var vA = st[a].v, wA = st[a].w, vB = st[b].v, wB = st[b].w
