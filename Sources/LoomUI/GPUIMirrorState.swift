@@ -1,7 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 import IOSurface
-import LoomGeometry
 
 struct GPUILayerGeometry {
     private final class Matrix {
@@ -97,46 +96,7 @@ struct GPUILayerDrawing {
 
 struct GPUILayerSpill {
     let bounds: CGRect
-    let contents: AnyObject?
-    let drawing: GPUIDrawing?
-    let gravity: LoomGravity
-    let scale: CGFloat
-    let contentsRect: CGRect
-    let drawingSize: CGSize
-    let masksToBounds: Bool
-    let cornerRadius: CGFloat
-    let transform: CATransform3D
     let area: CGRect?
-    let contentSize: CGSize
-    let fills: Bool
-    let clips: Bool
-
-    init(_ state: GPUILayerState, bounds: CGRect, area: CGRect?, contentSize: CGSize, fills: Bool) {
-        self.bounds = bounds
-        contents = state.contents?.value
-        drawing = state.drawing?.value
-        gravity = state.drawing?.gravity ?? state.contents?.gravity ?? .resize
-        scale = state.contents?.scale ?? 1
-        contentsRect = state.contents?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-        drawingSize = state.drawing?.size ?? .zero
-        masksToBounds = state.masksToBounds
-        cornerRadius = state.cornerRadius
-        transform = state.geometry.transform
-        self.area = area
-        self.contentSize = contentSize
-        self.fills = fills
-        clips = state.masksToBounds && state.cornerRadius > 0
-    }
-
-    func matches(_ state: GPUILayerState, bounds: CGRect) -> Bool {
-        self.bounds == bounds && contents === state.contents?.value && drawing === state.drawing?.value
-            && gravity == (state.drawing?.gravity ?? state.contents?.gravity ?? .resize)
-            && scale == (state.contents?.scale ?? 1)
-            && contentsRect == (state.contents?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1))
-            && drawingSize == (state.drawing?.size ?? .zero)
-            && masksToBounds == state.masksToBounds && cornerRadius == state.cornerRadius
-            && CATransform3DEqualToTransform(transform, state.geometry.transform)
-    }
 }
 
 struct GPUILayerShadow {

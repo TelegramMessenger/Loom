@@ -1134,11 +1134,18 @@ final class GPUIMirror {
         var area = space.rect(state.geometry.bounds)
         guard !state.masksToBounds else { return area }
         if let contents = state.contents, !contents.fills, let image = contents.image {
-            let density = max(0.01, contents.scale)
-            let natural = CGSize(width: CGFloat(image.width) / density, height: CGFloat(image.height) / density)
-            if natural.width > 0, natural.height > 0 { area = area.union(space.rect(Self.placed(natural, contents.gravity, in: state.geometry.bounds))) }
+            let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+            if state.drawing == nil, contents.rect == unit, let spilled = overflow(of: state, in: state.geometry.bounds) {
+                area = area.union(space.rect(spilled))
+            } else {
+                let density = max(0.01, contents.scale)
+                let natural = CGSize(width: CGFloat(image.width) / density, height: CGFloat(image.height) / density)
+                if natural.width > 0, natural.height > 0 { area = area.union(space.rect(Self.placed(natural, contents.gravity, in: state.geometry.bounds))) }
+            }
         }
-        if let drawing = state.drawing { area = area.union(space.rect(Self.placed(drawing.size, drawing.gravity, in: state.geometry.bounds))) }
+        if let drawing = state.drawing {
+            area = area.union(space.rect(overflow(of: state, in: state.geometry.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: state.geometry.bounds)))
+        }
         for child in children(of: state) {
             if child.isStale { child.read(in: self, delay: delay) }
             guard !child.isHidden, child.opacity > 0.001 else { continue }
@@ -1159,33 +1166,23 @@ final class GPUIMirror {
     }
 
     private func spill(of state: GPUILayerState, in bounds: CGRect) -> GPUILayerSpill {
-        if let known = state.spill, known.matches(state, bounds: bounds) {
+        if let known = state.spill, known.bounds == bounds {
             statistics.overflowHits += 1
             return known
         }
         statistics.overflowMisses += 1
-        let measured = measureSpill(of: state, in: bounds)
+        let measured = GPUILayerSpill(bounds: bounds, area: measureOverflow(of: state, in: bounds))
         state.spill = measured
         return measured
     }
 
-    private func measureSpill(of state: GPUILayerState, in bounds: CGRect) -> GPUILayerSpill {
-        let drawing = state.drawing
-        let contents = state.contents
-        let fills = drawing == nil && (contents?.fills ?? true)
-        var contentSize = CGSize.zero
-        var area: CGRect?
-        if let drawing {
-            contentSize = drawing.size
-            area = Self.placed(drawing.size, drawing.gravity, in: bounds)
-        } else if let contents, !contents.fills, let image = contents.image {
-            contentSize = LoomContentsOverflow.naturalSize(pixelWidth: CGFloat(image.width), pixelHeight: CGFloat(image.height),
-                                                           contentsRect: contents.rect, scale: contents.scale)
-            if contentSize.width > 0, contentSize.height > 0 { area = Self.placed(contentSize, contents.gravity, in: bounds) }
-        } else if let contents {
-            contentSize = bounds.size
-        }
-        return GPUILayerSpill(state, bounds: bounds, area: area, contentSize: contentSize, fills: fills)
+    private func measureOverflow(of state: GPUILayerState, in bounds: CGRect) -> CGRect? {
+        if let drawing = state.drawing { return Self.placed(drawing.size, drawing.gravity, in: bounds) }
+        guard let contents = state.contents, !contents.fills, let image = contents.image else { return nil }
+        let natural = LoomContentsOverflow.naturalSize(pixelWidth: CGFloat(image.width), pixelHeight: CGFloat(image.height),
+                                                       contentsRect: contents.rect, scale: contents.scale)
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        return Self.placed(natural, contents.gravity, in: bounds)
     }
 
     private func draw(_ drawing: GPUILayerDrawing, in node: GPUIMirrorNode) {
@@ -1269,7 +1266,10 @@ final class GPUIMirror {
             slices(contents, source: source, natural: natural, center: upright(center), in: node)
             return true
         }
-        let target = node.space.rect(placement.fills ? bounds : Self.placed(natural, gravity, in: bounds))
+        let image = placement.image
+        let matchesImage = image.map { contents.size.width == CGFloat($0.width) && contents.size.height == CGFloat($0.height) } ?? false
+        let cached = !placement.fills && node.state.drawing == nil && matchesImage ? overflow(of: node.state, in: bounds) : nil
+        let target = node.space.rect(placement.fills ? bounds : (cached ?? Self.placed(natural, gravity, in: bounds)))
         return emit(contents, source: source, target: target, in: node, rounded: rounded)
     }
 

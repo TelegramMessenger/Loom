@@ -4,48 +4,13 @@ public enum LoomContentsGravity: UInt8, Equatable, Sendable {
     case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
 }
 
-public struct LoomContentsStamp: Equatable, Sendable {
-    public var bounds: CGRect
-    public var contents: UInt64
-    public var drawing: UInt64
-    public var gravity: UInt8
-    public var scale: CGFloat
-    public var contentsRect: CGRect
-    public var drawingSize: CGSize
-    public var masksToBounds: Bool
-    public var cornerRadius: CGFloat
-    public var transform: [CGFloat]
-    public var sublayers: Int
-
-    public init(bounds: CGRect, contents: UInt64, drawing: UInt64, gravity: UInt8, scale: CGFloat, contentsRect: CGRect,
-                drawingSize: CGSize, masksToBounds: Bool, cornerRadius: CGFloat, transform: [CGFloat], sublayers: Int) {
-        self.bounds = bounds
-        self.contents = contents
-        self.drawing = drawing
-        self.gravity = gravity
-        self.scale = scale
-        self.contentsRect = contentsRect
-        self.drawingSize = drawingSize
-        self.masksToBounds = masksToBounds
-        self.cornerRadius = cornerRadius
-        self.transform = transform
-        self.sublayers = sublayers
-    }
-}
-
 public struct LoomContentsSpill: Equatable, Sendable {
-    public var stamp: LoomContentsStamp
+    public var bounds: CGRect
     public var area: CGRect?
-    public var contentSize: CGSize
-    public var fills: Bool
-    public var clips: Bool
 
-    public init(stamp: LoomContentsStamp, area: CGRect?, contentSize: CGSize, fills: Bool, clips: Bool) {
-        self.stamp = stamp
+    public init(bounds: CGRect, area: CGRect?) {
+        self.bounds = bounds
         self.area = area
-        self.contentSize = contentSize
-        self.fills = fills
-        self.clips = clips
     }
 }
 
@@ -98,15 +63,13 @@ public final class LoomContentsSpillCache {
 
     public init() {}
 
-    public func spill(for id: UInt64, stamp: LoomContentsStamp, measure: () -> (area: CGRect?, contentSize: CGSize, fills: Bool)) -> LoomContentsSpill {
-        if let known = entries[id], known.stamp == stamp {
+    public func spill(for id: UInt64, bounds: CGRect, measure: () -> CGRect?) -> LoomContentsSpill {
+        if let known = entries[id], known.bounds == bounds {
             hits += 1
             return known
         }
         misses += 1
-        let measured = measure()
-        let spill = LoomContentsSpill(stamp: stamp, area: measured.area, contentSize: measured.contentSize, fills: measured.fills,
-                                      clips: stamp.masksToBounds && stamp.cornerRadius > 0)
+        let spill = LoomContentsSpill(bounds: bounds, area: measure())
         entries[id] = spill
         return spill
     }
