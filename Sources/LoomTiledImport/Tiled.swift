@@ -11,6 +11,7 @@ public enum LoomTiled {
     static let maxTileEntries = 1 << 16
     static let maxShapePoints = 256
     static let maxShapeVertices = 8
+    static let maxTileShapes = 8
     static let maxPixelSize = 4096
     static let maxImageSize = 1 << 16
     static let maxCoordinate = 1e7
@@ -184,10 +185,14 @@ struct LoomTiledParser {
             guard let group = group as? Object else { throw LoomTilemapError("tile objectgroup must be an object") }
             let items = try array(group, "objects") ?? []
             guard items.count <= LoomTiled.maxProperties else { throw LoomTilemapError("tile has more than \(LoomTiled.maxProperties) collision objects") }
-            let scale = SIMD2<Float>(1 / Float(tileWidth), 1 / Float(tileHeight))
+            let preserveConcavity = try boolValue(properties["preserveConcavity"], "preserveConcavity") ?? false
+            let scale = SIMD2<Double>(1 / Double(tileWidth), 1 / Double(tileHeight))
             for item in items {
                 guard let object = item as? Object else { throw LoomTilemapError("tile collision object must be an object") }
-                if let shape = try shapeOf(object, scale: scale) { shapes.append(shape) }
+                shapes += try shapesOf(object, scale: scale, preserveConcavity: preserveConcavity)
+                guard !preserveConcavity || shapes.count <= LoomTiled.maxTileShapes else {
+                    throw LoomTilemapError("tile collision needs more than \(LoomTiled.maxTileShapes) convex shapes; simplify its objects")
+                }
             }
         }
         if collision == nil && !shapes.isEmpty { collision = .custom }
@@ -195,9 +200,9 @@ struct LoomTiledParser {
         return info == LoomTileInfo() ? nil : info
     }
 
-    static func shapeOf(_ object: Object, scale: SIMD2<Float>) throws -> LoomTilePolygon? {
-        let origin = SIMD2(try float(object, "x") ?? 0, try float(object, "y") ?? 0)
-        var points: [SIMD2<Float>] = []
+    static func shapesOf(_ object: Object, scale: SIMD2<Double>, preserveConcavity: Bool) throws -> [LoomTilePolygon] {
+        let origin = SIMD2(Double(try float(object, "x") ?? 0), Double(try float(object, "y") ?? 0))
+        var points: [SIMD2<Double>] = []
         let isPoint = try bool(object, "point") ?? false
         if let polygon = try array(object, "polygon") {
             guard polygon.count <= LoomTiled.maxShapePoints else { throw LoomTilemapError("collision polygon has more than \(LoomTiled.maxShapePoints) points") }
@@ -206,28 +211,27 @@ struct LoomTiledParser {
                 guard let point = entry as? Object else { throw LoomTilemapError("polygon point must be an object") }
                 let x = try float(point, "x") ?? 0
                 let y = try float(point, "y") ?? 0
-                points.append(origin + SIMD2(x, y))
+                points.append(SIMD2(Double(x), Double(y)))
             }
         } else if object["polyline"] != nil || object["text"] != nil || isPoint {
-            return nil
+            return []
         } else {
-            let size = SIMD2(try float(object, "width") ?? 0, try float(object, "height") ?? 0)
-            guard size.x > 0, size.y > 0 else { return nil }
-            points = [origin, SIMD2(origin.x + size.x, origin.y), origin + size, SIMD2(origin.x, origin.y + size.y)]
+            let width = Double(try float(object, "width") ?? 0)
+            let height = Double(try float(object, "height") ?? 0)
+            guard width > 0, height > 0 else { return [] }
+            points = [.zero, SIMD2(width, 0), SIMD2(width, height), SIMD2(0, height)]
         }
-        if let rotation = try float(object, "rotation"), rotation != 0 {
-            let angle = Double(rotation).truncatingRemainder(dividingBy: 360) * .pi / 180
-            let c = Float(cos(angle)), s = Float(sin(angle))
-            for index in points.indices {
-                let p = points[index] - origin
-                points[index] = origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)
-            }
+        let rotation = Double(try float(object, "rotation") ?? 0).truncatingRemainder(dividingBy: 360)
+        let angle = rotation * .pi / 180
+        let c = abs(rotation) == 90 || abs(rotation) == 270 ? 0 : cos(angle)
+        let s = abs(rotation) == 180 ? 0 : sin(angle)
+        func transform(_ p: SIMD2<Double>) -> SIMD2<Double> {
+            (origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale
         }
-        for index in points.indices {
-            points[index] = simd_clamp(points[index] * scale, SIMD2(repeating: 0), SIMD2(repeating: 1))
-        }
-        let hull = convexHull(points, maxVertices: LoomTiled.maxShapeVertices)
-        return hull.count >= 3 ? LoomTilePolygon(hull) : nil
+        if preserveConcavity { return try TiledCollision.polygons(points, transform: transform) }
+        let clamped = points.map { simd_clamp(SIMD2<Float>(transform($0)), .zero, SIMD2(repeating: 1)) }
+        let hull = convexHull(clamped, maxVertices: LoomTiled.maxShapeVertices)
+        return hull.count >= 3 ? [LoomTilePolygon(hull)] : []
     }
 
     static func convexHull(_ input: [SIMD2<Float>], maxVertices: Int) -> [SIMD2<Float>] {
