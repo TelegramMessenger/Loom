@@ -601,6 +601,11 @@ final class SVGTests: XCTestCase {
         XCTAssertNil(SVGBuilder.color("#gggggg", current: nil))
         XCTAssertNil(SVGBuilder.color("rgb(1, 2)", current: nil))
         XCTAssertNil(SVGBuilder.color("notacolor", current: nil))
+        XCTAssertNil(SVGBuilder.fraction("nan"))
+        XCTAssertNil(SVGBuilder.fraction("nan%"))
+        XCTAssertNil(SVGBuilder.fraction("infinity"))
+        XCTAssertNil(SVGBuilder.fraction("infinity%"))
+        XCTAssertNil(SVGBuilder.fraction("-infinity%"))
 
         XCTAssertEqual(SVGBuilder.absoluteLength(" 12px ") ?? -1, 12, accuracy: 0.0001)
         XCTAssertEqual(SVGBuilder.absoluteLength("9pt") ?? -1, 12, accuracy: 0.0001)
