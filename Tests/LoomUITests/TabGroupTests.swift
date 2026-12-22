@@ -26,10 +26,11 @@ final class TabGroupTests: XCTestCase {
         LoomTabGroup.eventTime = { NSApp.currentEvent?.timestamp ?? LoomTabGroup.now() }
     }
 
-    func makeView(reorder: Bool = true, hidden: Bool = false, meta: Bool = true) throws -> LoomView {
+    func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         \(meta ? "meta tabGroup = \"tabs\"" : "")
         meta tabGroupState = "group"
+        state locked = \(locked)
         state group = ["selected": 0, "reorder": \(reorder), "hidden": \(hidden)]
         state tabs = ["a", "b", "c", "d"]
         state log = ""
@@ -49,7 +50,7 @@ final class TabGroupTests: XCTestCase {
                     }
                 }.id("tabs.items").frame(width: 400, height: 48)
             }.id("tabs").frame(width: 400, height: 48).margin(leading: 0, top: 100)
-                .accessibility("Tabs", role: "tabGroup")
+                .accessibility("Tabs", role: "tabGroup").disabled(locked)
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
@@ -195,6 +196,23 @@ final class TabGroupTests: XCTestCase {
         let view = try makeView(hidden: true)
         click(view, 2)
         XCTAssertEqual(log(view), "")
+    }
+
+    func testADisabledGroupIgnoresPressesAndCancelsAnActiveDrag() throws {
+        let view = try makeView(locked: true)
+        click(view, 2)
+        XCTAssertEqual(log(view), "")
+        XCTAssertFalse(plugin(view)?.hits(item(1)) ?? true)
+
+        let enabled = try makeView()
+        enabled.mouseDown(with: event(enabled, .leftMouseDown, item(0), at: clock))
+        enabled.mouseDragged(with: event(enabled, .leftMouseDragged, item(2), at: clock))
+        enabled.runtime.set("locked", .bool(true))
+        enabled.updateNow()
+        XCTAssertNil(plugin(enabled)?.gesture)
+        enabled.mouseUp(with: event(enabled, .leftMouseUp, item(2), at: clock))
+        XCTAssertFalse(log(enabled).contains("s"))
+        XCTAssertFalse(log(enabled).contains("m"))
     }
 
     func testPressesOutsideTheCapsuleCornersFallThrough() throws {
