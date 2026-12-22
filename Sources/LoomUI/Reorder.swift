@@ -370,6 +370,12 @@ extension LoomView {
             if a < r.slots.count, y >= r.slots[a].top { index = a }
         }
         index = min(max(index, r.range.lowerBound), r.range.upperBound)
+        if r.lazy {
+            let step = index < r.hole ? -1 : 1
+            var reached = r.hole
+            while reached != index, let row = runtime.realize(fe, row: reached + step), movable(row) { reached += step }
+            index = reached
+        }
         guard index != r.hole, runtime.moveRow(fe, from: r.hole, to: index) else { return }
         r.hole = index
         r.sliding = true

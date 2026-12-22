@@ -532,6 +532,54 @@ final class LazyGridTests: XCTestCase {
         XCTAssertEqual(moves, ["move:2,5"])
     }
 
+    private func makeListWithFixedEnds() throws -> LoomView {
+        let view = try make("""
+        state items = []
+        ScrollView {
+            List(spacing: 0) {
+                for item in items key item.id {
+                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)").moveDisabled(item.id == 0 || item.id == 499)
+                }.onMove { emit("move", from, to) }
+            }
+        }
+        """, keys: Array(0..<500))
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, by: 4000)
+        view.updateNow()
+        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        XCTAssertFalse(fe.isLazyRowRealized(50))
+        XCTAssertFalse(fe.isLazyRowRealized(499))
+        let start = try center(view, 105)
+        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x, y: start.y + 25), in: view))
+        XCTAssertNotNil(view.reorder?.lift)
+        return view
+    }
+
+    func testAutoscrolledDragStopsAtAFixedRowThatWasOffScreen() throws {
+        let view = try makeListWithFixedEnds()
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        for _ in 0..<60 where scroll.scrollOffset.y > 0 {
+            view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: 100, y: -100), in: view))
+        }
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        XCTAssertEqual(view.reorder?.hole, 1)
+        XCTAssertEqual(fe.displayOrder?.prefix(3).map { $0 }, [0, 105, 1])
+    }
+
+    func testOneLongDragEventCrossesUnrealisedRowsUpToTheFixedRow() throws {
+        for (y, hole) in [(CGFloat(-5000), 1), (CGFloat(21000), 498)] {
+            let view = try makeListWithFixedEnds()
+            let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: 100, y: y), in: view))
+            XCTAssertEqual(view.reorder?.hole, hole)
+            XCTAssertEqual(fe.displayOrder?[hole], 105)
+            XCTAssertEqual(fe.displayOrder?.first, 0)
+            XCTAssertEqual(fe.displayOrder?.last, 499)
+        }
+    }
+
     func testAccessibilityMoveUsesTheDataIndexOfALazyRow() throws {
         let view = try make("""
         state items = []
