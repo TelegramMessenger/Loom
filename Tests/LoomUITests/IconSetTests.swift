@@ -75,10 +75,17 @@ final class IconSetTests: XCTestCase {
         let first = try set(["search": square])
         let second = try set(["search": square])
         XCTAssertNotEqual(first.identity, second.identity)
+        XCTAssertFalse(first.raster === second.raster)
+        XCTAssertFalse(first.raster === LoomIconRaster.shared)
+        XCTAssertThrowsError(try LoomIconSet(bytes: [UInt8](repeating: 0, count: LoomVectorTable.maxIconSetBytes + 1))) {
+            XCTAssertTrue($0 is LoomIconSet.FormatError)
+            XCTAssertFalse($0 is LoomIconCatalog.FormatError)
+        }
         let image = try XCTUnwrap(first.image(named: "search"))
         XCTAssertTrue(first.image(named: "search") == image)
         XCTAssertNil(first.image(named: "gear"))
         XCTAssertEqual(first.cachedImages, 1)
+        XCTAssertEqual(second.cachedImages, 0)
         XCTAssertEqual(image.size, NSSize(width: 20, height: 20))
         XCTAssertThrowsError(try LoomIconSet(bytes: Array("LVT2".utf8) + [1, 0, 0, 0]))
     }
