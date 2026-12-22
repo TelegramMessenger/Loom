@@ -89,6 +89,37 @@ final class LazyAppearanceTests: XCTestCase {
         XCTAssertEqual(Set(ints(view, "disappeared")), [0, 1])
         XCTAssertEqual(Set(ints(view, "appeared")), realizedKeys(view).union([0, 1]))
     }
+
+    func testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt() throws {
+        let doc = try Document(data: LoomCompiler.compile("""
+        state items = range(0, 2)
+        state open = false
+        state log = []
+        ScrollView {
+            LazyVStack {
+                for it in items key it {
+                    VStack {
+                        if open { Text("details").onAppear { log = log + ["in"] }.onDisappear { log = log + ["out"] } }
+                    }.frame(height: 60)
+                }
+            }
+        }.frame(width: 300, height: 300)
+        """).encoded())
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
+        XCTAssertEqual(log(), [])
+        view.runtime.set("open", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(log(), ["in", "in"])
+        view.runtime.set("open", .bool(false))
+        view.updateNow()
+        XCTAssertEqual(log(), ["in", "in", "out", "out"])
+    }
 }
 
 final class ViewAppearanceTests: XCTestCase {

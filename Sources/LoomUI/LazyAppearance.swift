@@ -104,13 +104,14 @@ extension LoomView {
             var current: [Value: LoomLazyAppearances.Row] = [:]
             for row in list.children {
                 guard let key = runtime.rowKey(of: row) else { continue }
-                if let kept = previous.removeValue(forKey: key) {
-                    current[key] = kept.instance == ObjectIdentifier(row) ? kept : LoomLazyAppearances.Row(instance: ObjectIdentifier(row), handlers: handlers(in: row))
-                    continue
-                }
+                let instance = ObjectIdentifier(row)
                 let found = handlers(in: row)
-                current[key] = LoomLazyAppearances.Row(instance: ObjectIdentifier(row), handlers: found)
-                for e in found { if let action = e.style.onAppear { appeared.append((e, action)) } }
+                let kept = previous.removeValue(forKey: key)
+                current[key] = LoomLazyAppearances.Row(instance: instance, handlers: found)
+                if let kept, kept.instance != instance { continue }
+                let known = kept?.handlers ?? []
+                for e in found where !known.contains(where: { $0 === e }) { if let action = e.style.onAppear { appeared.append((e, action)) } }
+                for e in known where !found.contains(where: { $0 === e }) { if let action = e.style.onDisappear { disappeared.append((e, action)) } }
             }
             for row in previous.values {
                 for e in row.handlers { if let action = e.style.onDisappear { disappeared.append((e, action)) } }
