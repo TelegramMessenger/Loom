@@ -280,7 +280,14 @@ extension Codegen {
             throw error("tilemap needs data: \"\"\"rows\"\"\" or layers: [\"name\": \"\"\"rows\"\"\", …]", loc)
         }
         guard !sources.isEmpty, sources.count <= LoomTilemap.maxLayers else { throw error("tilemap has 1…\(LoomTilemap.maxLayers) layers", loc) }
-        let collides: Set<String>? = values["collides"]?.asList.map { Set($0.compactMap { $0.asString }) }
+        var collides: Set<String>?
+        if let value = values["collides"] {
+            let names = value.asList?.compactMap { $0.asString } ?? []
+            guard let list = value.asList, list.count == names.count, names.allSatisfy({ name in sources.contains { $0.0 == name } }) else {
+                throw error("tilemap collides: is a list of layer names: \(sources.map { "\"" + $0.0 + "\"" }.joined(separator: ", "))", loc)
+            }
+            collides = Set(names)
+        }
         var built: [(name: String, width: Int, height: Int, gids: [UInt32])] = []
         var objects: [LoomMapObject] = []
         for (name, text) in sources {
