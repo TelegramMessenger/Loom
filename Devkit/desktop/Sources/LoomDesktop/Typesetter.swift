@@ -125,6 +125,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
+    private var waiting: [ObjectIdentifier: Element] = [:]
 
     init(palette: Palette, images: Images) {
         self.palette = palette
@@ -132,6 +133,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func sweep() {
+        for (key, element) in waiting where !images.loading(element.style.image) {
+            element.invalidateLayout()
+            waiting[key] = nil
+        }
         frame += 1
         guard frame % 64 == 0 else { return }
         blocks = blocks.filter { $0.value.stamp + 128 > frame }
@@ -268,7 +273,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func imageSize(_ element: Element) -> CGSize {
         let s = element.style
-        if s.width == nil, s.height == nil, !s.image.isEmpty, let size = images.size(s.image) { return size }
+        if s.width == nil, s.height == nil, !s.image.isEmpty {
+            if let size = images.size(s.image) { return size }
+            if images.loading(s.image) { waiting[ObjectIdentifier(element)] = element }
+        }
         let side = CGFloat(palette.face(element.effectiveFont).size)
         let w = s.width.flatMap { $0.isFinite ? $0 : nil }, h = s.height.flatMap { $0.isFinite ? $0 : nil }
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)

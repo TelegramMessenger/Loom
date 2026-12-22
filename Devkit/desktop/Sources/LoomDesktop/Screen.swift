@@ -13,7 +13,7 @@ final class Screen: LoomRuntimeDelegate {
     private let mock: Mock
     private let environment: Environment
     let type: Typesetter
-    private let images: Images
+    let images: Images
     private let painter: Painter
     private var theme: Palette
     private var tokenState: Value?
