@@ -394,7 +394,8 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         switch NSStringFromSelector(action) {
         case "copy:": return selection.length > 0
         case "cut:", "delete:": return isEditable && selection.length > 0
-        case "paste:", "pasteAsPlainText:": return isEditable && pasteboard.availableType(from: [.string, .rtf]) != nil
+        case "paste:", "pasteAsPlainText:":
+            return isEditable && (pasteboard.availableType(from: [.string, .rtf]) != nil || pasteboardHandler != nil && pasteboard.types?.isEmpty == false)
         case "undo:": return isEditable && history.canUndo
         case "redo:": return isEditable && history.canRedo
         case "selectAll:": return textStorage.length > 0
