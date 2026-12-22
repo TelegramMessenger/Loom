@@ -36,6 +36,7 @@ final class Screen: LoomRuntimeDelegate {
     private var passed = false
     private var selecting = false
     private var selectingText = false
+    private var clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
     private let tooltips: Tooltips
@@ -346,6 +347,7 @@ final class Screen: LoomRuntimeDelegate {
             if name.isEmpty, e.kind == .chartPreview, !e.style.disabled { name = ChartState.of(e).cursor(at: local, in: e.frame.size) }
             return false
         }
+        if let (e, local) = field, clears(e, at: local) { return loom_cursor(0) }
         if field != nil { return loom_cursor(2) }
         if spoiler(at: p) != nil { return loom_cursor(1) }
         if let (e, local) = firstText, link(e, at: local) != nil { return loom_cursor(1) }
@@ -529,6 +531,8 @@ final class Screen: LoomRuntimeDelegate {
         }
         painter.pressed = e
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
+        clearing = clears(e, at: local)
+        if clearing { return }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -611,6 +615,11 @@ final class Screen: LoomRuntimeDelegate {
         painter.pressed = nil
         release(at: p)
         if drop(at: p, modifiers: modifiers) || buttonPressCancelled { return }
+        if clearing {
+            clearing = false
+            if let (e, local) = hit(p, Self.interactive), e === pressed, clears(e, at: local) { cancelSearch(e) }
+            return
+        }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
@@ -1021,6 +1030,31 @@ final class Screen: LoomRuntimeDelegate {
         window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
     }
 
+    private func clears(_ e: Element, at local: CGPoint) -> Bool {
+        let field = painter.field.flatMap { $0.element === e ? $0 : nil }
+        return e.kind == .searchField && FieldLayout(e, type, field: field, texts: painter.texts).clear?.contains(local) == true
+    }
+
+    private func cancelSearch(_ e: Element) {
+        guard let field = painter.field, field.element === e else {
+            let field = Field(e, texts: painter.texts, session: 0, since: clock.now)
+            field.edit = LoomTextEdit()
+            return save(field)
+        }
+        if field.edit.text.isEmpty { focus(nil) } else { clear(field) }
+    }
+
+    private func clear(_ field: Field) { edited(field) { $0.replace(0..<$0.length, with: "") } }
+
+    private func escape(_ field: Field) {
+        if field.element?.kind == .searchField { clear(field) }
+        focus(nil)
+    }
+
+    private func refuses(_ text: String, in field: Field) -> Bool {
+        field.element?.kind == .searchField && field.edit.text.isEmpty && !text.isEmpty && Field.query(text).isEmpty
+    }
+
     private func edited(_ field: Field, _ change: (inout LoomTextEdit) -> Void) {
         change(&field.edit)
         if field.element?.kind == .codeField {
@@ -1197,7 +1231,7 @@ final class Screen: LoomRuntimeDelegate {
         case 104: return move(selection.isEmpty ? edit.after(edit.caret) : selection.upperBound)
         case 105: return move(0)
         case 106: return move(edit.length)
-        case 109: focus(nil)
+        case 109: escape(field)
         default: return false
         }
         return true
@@ -1250,7 +1284,7 @@ final class Screen: LoomRuntimeDelegate {
         edited(field) { edit in
             switch kind {
             case 0, 4:
-                if text.isEmpty, range == nil { edit.cancel() } else { edit.replace(range, with: text) }
+                if text.isEmpty, range == nil { edit.cancel() } else if !refuses(text, in: field) { edit.replace(range, with: text) }
             case 1: edit.mark(range, with: text, selected: selected)
             case 2: edit.unmark()
             default: if let range { edit.select(range) }
@@ -1278,7 +1312,7 @@ final class Screen: LoomRuntimeDelegate {
     func type(_ text: String) {
         hideTooltips()
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.type(text) }
-        guard let field = painter.field else { return }
+        guard let field = painter.field, !refuses(text, in: field) else { return }
         if let e = field.element, e.kind == .codeField { return pasteCode(text, into: field, element: e) }
         edited(field) { $0.replace(with: text) }
     }
@@ -1405,7 +1439,7 @@ final class Screen: LoomRuntimeDelegate {
             move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))
         case "pageup": step(-layout.page)
         case "pagedown": step(layout.page)
-        case "escape": focus(nil)
+        case "escape": escape(field)
         case "a": edited(field) { $0.select(0..<edit.length) }
         case "c", "x":
             guard !Field.secret(e), !selection.isEmpty, Self.copy(edit.selected) else { return }

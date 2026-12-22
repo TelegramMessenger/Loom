@@ -567,15 +567,16 @@ final class Painter {
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
-        if e.kind == .searchField {
-            let ink = palette.ink(.token("secondary"), "secondary")
-            c.arc(CGPoint(x: 15, y: bounds.midY - 1), 4.5, 0, 2 * .pi, width: 1.5, ink)
-            loom_path_begin()
-            c.move(18.3, Double(bounds.midY) + 2.3)
-            c.line(21.3, Double(bounds.midY) + 5.3)
-            loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
-        }
         let layout = FieldLayout(e, type, field: active, texts: texts)
+        if e.kind == .searchField {
+            let ink = palette.ink(.token("secondary"), "secondary"), x = e.rightToLeft ? Double(bounds.width) - 32 : 0
+            c.arc(CGPoint(x: x + 15, y: bounds.midY - 1), 4.5, 0, 2 * .pi, width: 1.5, ink)
+            loom_path_begin()
+            c.move(x + 18.3, Double(bounds.midY) + 2.3)
+            c.line(x + 21.3, Double(bounds.midY) + 5.3)
+            loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
+            if let clear = layout.clear, !e.style.stripWheel { cross(c, clear, ink) }
+        }
         c.clipping(layout.area, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
@@ -590,6 +591,23 @@ final class Painter {
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }
+    }
+
+    private func cross(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
+        var c = c
+        c.t = Affine.rotation(.pi / 4).then(.translation(Double(rect.midX), Double(rect.midY))).then(c.t)
+        let radius = 7.0, k = radius * 0.5522847498, arm = 4.3, half = 0.75
+        loom_path_begin()
+        c.move(radius, 0)
+        c.cubic(radius, k, k, radius, 0, radius)
+        c.cubic(-k, radius, -radius, k, -radius, 0)
+        c.cubic(-radius, -k, -k, -radius, 0, -radius)
+        c.cubic(k, -radius, radius, -k, radius, 0)
+        loom_path_close()
+        c.move(half, half)
+        for (x, y) in [(half, arm), (-half, arm), (-half, half), (-arm, half), (-arm, -half), (-half, -half), (-half, -arm), (half, -arm), (half, -half), (arm, -half), (arm, half)] { c.line(x, y) }
+        loom_path_close()
+        loom_path_fill(ink.faded(c.alpha).packed, true)
     }
 
     private func code(_ e: Element, _ c: Canvas) {
