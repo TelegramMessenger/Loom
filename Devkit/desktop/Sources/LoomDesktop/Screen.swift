@@ -309,7 +309,10 @@ final class Screen: LoomRuntimeDelegate {
 
     func move(_ p: CGPoint, held: Bool) {
         if held, let e = drag { slide(e, p) }
-        if held, selecting, let field = painter.field, let e = field.element { field.edit.place(index(e, field, p), extending: true) }
+        if held, selecting, let field = painter.field, let e = field.element {
+            field.place(spot(e, field, p), extending: true)
+            reveal(field)
+        }
         if held, hypot(p.x - pressStart.x, p.y - pressStart.y) > 4 { cancelLongPress() }
         hover(p)
     }
@@ -339,14 +342,14 @@ final class Screen: LoomRuntimeDelegate {
             focus(e, notify: false)
             if let field = painter.field {
                 settle(field)
-                let at = index(e, field, p)
+                let spot = spot(e, field, p), at = spot.offset
                 if clicks == 2 {
                     let start = field.edit.word(from: at, forward: false)
                     field.edit.select(start..<max(start, field.edit.word(from: start, forward: true)))
                 } else if clicks > 2 {
                     field.edit.select(0..<field.edit.length)
                 } else {
-                    field.edit.place(at, extending: modifiers & 1 != 0)
+                    field.place(spot, extending: modifiers & 1 != 0)
                     field.since = clock.now
                     selecting = true
                 }
@@ -473,8 +476,21 @@ final class Screen: LoomRuntimeDelegate {
             }
             node = e.parent
         }
+        let editor = painter.field.flatMap { field in
+            field.element.flatMap { e -> (field: Field, id: String, overflow: Double)? in
+                guard Field.multiline(e), hit(p, Field.takes)?.element === e else { return nil }
+                return (field, String(describing: ObjectIdentifier(e)), FieldLayout(e, type, field: field).overflow)
+            }
+        }
+        if let editor, editor.overflow > 0 {
+            targets.insert(ScrollTarget(id: editor.id, axis: .vertical, offset: min(editor.field.scroll, editor.overflow), maxOffset: editor.overflow), at: 0)
+        }
         let result = scrollRouter.route(chain: targets, dx: dx, dy: dy, precise: precise, time: clock.now)
         for step in result.steps {
+            if let editor, step.targetID == editor.id {
+                editor.field.scroll = step.newOffset
+                continue
+            }
             guard let e = elements[step.targetID] else { continue }
             if step.axis == .vertical {
                 e.scrollOffset.y = CGFloat(step.newOffset)
@@ -553,8 +569,8 @@ final class Screen: LoomRuntimeDelegate {
         return fieldCount > 1
     }
 
-    private func index(_ e: Element, _ field: Field, _ p: CGPoint) -> Int {
-        window(e).inverse.map { FieldLayout(e, type, field: field).offset($0.apply(p)) } ?? 0
+    private func spot(_ e: Element, _ field: Field, _ p: CGPoint) -> FieldSpot {
+        window(e).inverse.map { FieldLayout(e, type, field: field).spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
     }
 
     private func edited(_ field: Field, _ change: (inout LoomTextEdit) -> Void) {
@@ -675,8 +691,14 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func reveal(_ field: Field) {
-        guard let e = field.element, !Field.multiline(e) else { return }
+        guard let e = field.element else { return }
         let layout = FieldLayout(e, type, field: field)
+        if Field.multiline(e) {
+            let caret = layout.caret(field.edit.caret), kept = min(field.scroll, layout.overflow)
+            let above = Double(caret.minY) - Field.margin, below = Double(caret.maxY - layout.area.height) + Field.margin
+            field.scroll = max(0, min(layout.overflow, kept + (above < 0 ? above : max(0, below))))
+            return
+        }
         let width = Double(layout.area.width), x = Double(layout.caret(field.edit.caret).minX) - layout.left
         field.shift = max(0, min(max(0, Double(layout.block.size.width) + 2 - width), x < field.shift ? x : max(field.shift, x + 2 - width)))
     }
@@ -720,7 +742,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func index(_ session: UInt32, _ p: CGPoint) -> Int? {
         guard let field = painter.field, field.session == session, let e = field.element else { return nil }
-        return index(e, field, p)
+        return spot(e, field, p).offset
     }
 
     func type(_ text: String) {
@@ -746,9 +768,18 @@ final class Screen: LoomRuntimeDelegate {
             if ["backspace", "escape"].contains(name) { return }
         }
         let edit = field.edit, selection = edit.selection
-        func left() -> Int { far ? 0 : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
-        func right() -> Int { far ? edit.length : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
+        let layout = FieldLayout(e, type, field: field)
+        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
+        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
         func move(_ offset: Int) { edited(field) { $0.place(offset, extending: extending) } }
+        func move(to spot: FieldSpot) {
+            field.place(spot, extending: extending)
+            refresh(field)
+            onFieldSync?(field, false)
+        }
+        func step(_ lines: Int) {
+            move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
+        }
         let steps = selection.isEmpty || extending || word || far
         switch name {
         case "enter":
@@ -763,11 +794,11 @@ final class Screen: LoomRuntimeDelegate {
         case "right": move(steps ? right() : selection.upperBound)
         case "home", "up", "end", "down":
             let back = name == "home" || name == "up"
-            guard Field.multiline(e), !command else { return move(back ? 0 : edit.length) }
-            let from = extending ? edit.caret : back ? selection.lowerBound : selection.upperBound
-            move(FieldLayout(e, type, field: field, whole: true).offset(from: from, key: name))
-        case "pageup": move(0)
-        case "pagedown": move(edit.length)
+            guard !command else { return move(back ? 0 : edit.length) }
+            if name == "up" || name == "down" { return step(back ? -1 : 1) }
+            move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))
+        case "pageup": step(-layout.page)
+        case "pagedown": step(layout.page)
         case "escape": focus(nil)
         case "a": edited(field) { $0.select(0..<edit.length) }
         case "c", "x":

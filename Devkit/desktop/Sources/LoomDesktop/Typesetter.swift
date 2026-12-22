@@ -249,7 +249,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return CGSize(width: maxWidth.isFinite ? min(CGFloat(needed), maxWidth) : CGFloat(needed), height: height)
         case .textField where s.lineLimit != 1 && s.lineLimit != 0:
             let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
-            return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, field.size.height + 10))
+            let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
+            return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
         default:
             return nil
         }
