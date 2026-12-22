@@ -265,6 +265,24 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(p.query("p2d.raycast", [.double(25), .double(-50), .double(25), .double(300), .string("ground")]).asRecord?["id"]?.asString, "floor")
     }
 
+    func testUnlistedLayerNamesKeepTheirBitsWhenTheConfigChanges() throws {
+        let source = """
+        import p2d
+        state slow = false
+        Physics(gravity: [0, 0], bounds: false, timeScale: slow ? 0.5 : 1) {
+            Rectangle().frame(width: 20, height: 100).offset(x: 50, y: 0).body(.static, layer: "wall").id("wall")
+            Rectangle().frame(width: 20, height: 100).offset(x: 120, y: 0).body(.static, layer: "door").id("door")
+        }.frame(width: 200, height: 100)
+        """
+        let (v, p) = try view(source)
+        let ray: [Value] = [.double(0), .double(50), .double(200), .double(50), .string("door")]
+        XCTAssertEqual(p.query("p2d.raycast", ray).asRecord?["id"]?.asString, "door")
+        v.runtime.set("slow", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(p.game.clock.timeScale, 0.5)
+        XCTAssertEqual(p.query("p2d.raycast", ray).asRecord?["id"]?.asString, "door")
+    }
+
     func testTilemapCollidersOneWayTriggersAndSetTile() throws {
         let (v, p) = try view(platformerSource())
         let t = p.game.tilemaps[0]

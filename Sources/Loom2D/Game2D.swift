@@ -82,6 +82,7 @@ final class LoomGame2D {
     var clock = LoomFixedClock(hz: 120)
     var tickEvery = Int.max
     var fixedTicking = false
+    var declaredLayers: [String] = []
     var layerNames: [String] = []
     var worldSize: CGSize?
     var camera: Camera?
@@ -146,7 +147,11 @@ extension LoomPhysicsPlugin {
 
     func applyGameConfig(_ r: LoomRecord?) {
         let g = game
-        g.layerNames = (r?["layers"]?.asList ?? []).prefix(29).compactMap { $0.asString }
+        let declared = (r?["layers"]?.asList ?? []).prefix(29).compactMap { $0.asString }
+        if declared != g.declaredLayers {
+            g.declaredLayers = declared
+            g.layerNames = declared
+        }
         g.clock.setHz(Int(config.hz.rounded()))
         let timeScale = r?["timeScale"]?.asDouble ?? 1
         let bounded = view?.trust == .untrusted || view?.effectBudget != nil
