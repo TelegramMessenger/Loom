@@ -59,6 +59,10 @@ final class DemoReplay {
         scrollStarts = Dictionary(view.elements(where: { $0.kind.isScroll && !$0.style.id.isEmpty }).map { ($0.style.id, $0.scrollOffset) }, uniquingKeysWith: { first, _ in first })
         steps = []
         recording = true
+        view.onFieldSubmit = { [weak self] element in
+            guard !element.style.id.isEmpty, !element.style.secure else { return }
+            self?.append(.tap(element.style.id))
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel, .keyDown]) { [weak self] event in
             self?.record(event)
             return event
@@ -71,6 +75,7 @@ final class DemoReplay {
         guard recording else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        view?.onFieldSubmit = nil
         pressedID = nil
         recording = false
         if let runtime { endingState = Self.state(runtime) }
@@ -115,8 +120,10 @@ final class DemoReplay {
                 guard !runtime.secretSlotNames.contains(slot) else { return }
                 let before = runtime.value(of: slot)
                 let revision = generation
+                let recorded = steps.count
+                let isReturn = event.keyCode == 36 || event.keyCode == 76
                 DispatchQueue.main.async { [weak self, weak runtime] in
-                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before else { return }
+                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before, !(isReturn && self.steps.count != recorded) else { return }
                     self.append(.set(slot, value))
                 }
             } else if view.window?.firstResponder === view {
