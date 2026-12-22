@@ -32,6 +32,25 @@ extension LoomElementSource {
         }.joined(separator: "\n")
     }
 
+    private func modifierBounds(_ node: Node) throws -> [Int] {
+        let dots = try modifierRanges(node).map(\.lowerBound)
+        func lineEnd(_ start: Int) -> Int {
+            var position = start
+            while let comment = comments.first(where: { $0.0 >= position }), text(position..<comment.0).allSatisfy({ $0 == " " || $0 == "\t" }) { position = comment.1 }
+            return position
+        }
+        let bounds = dots.map { dot in lineEnd(tokens.last { $0.end <= dot }?.end ?? dot) }
+        guard let last = bounds.last, let dot = dots.last else { return [node.range.upperBound] }
+        let isOnItsOwnLine = text(last..<dot).contains(where: \.isNewline)
+        return bounds + [isOnItsOwnLine ? lineEnd(node.range.upperBound) : node.range.upperBound]
+    }
+
+    private func separating(_ code: String, from next: String, indent: String) -> String {
+        guard let comment = LoomSyntax.lexed(code).comments.last, comment.1 == code.utf16.count, !code.hasSuffix("*/"),
+              !next.prefix(while: { !$0.isNewline }).allSatisfy(\.isWhitespace) else { return code }
+        return code + "\n" + indent
+    }
+
     private func replace(_ changes: [(Range<Int>, String)]) throws -> String {
         let result = NSMutableString(string: source as String)
         var bound = source.length
@@ -71,8 +90,8 @@ extension LoomElementSource {
         case "set", "remove":
             return try parameter(target, label: field("parameter"), value: action == "set" ? field("value") : nil, modifier: op["modifier"])
         case "addModifier", "removeModifier", "reorderModifier":
-            let spans = try modifierRanges(target)
-            var modifiers = spans.map(text)
+            let bounds = try action == "addModifier" ? modifierRanges(target).map(\.lowerBound) + [range.upperBound] : modifierBounds(target)
+            var modifiers = zip(bounds, bounds.dropFirst()).map { text($0..<$1) }
             let item: String
             if action == "addModifier" {
                 let value = try field("value")
@@ -90,9 +109,13 @@ extension LoomElementSource {
                 } ?? modifiers.count
                 modifiers.insert(item, at: index)
             }
-            let result = try replace([((spans.first?.lowerBound ?? range.upperBound)..<range.upperBound, modifiers.joined())])
-            let edited = try LoomElementSource(result)
-            guard edited.spans[range.lowerBound] == range.upperBound + result.utf16.count - source.length else { throw problem("Expected a modifier") }
+            let head = range.lowerBound..<(bounds.first ?? range.upperBound), tail = bounds.last ?? range.upperBound
+            let view = modifiers.reduce(text(head)) { separating($0, from: $1, indent: padding + "    ") + $1 }
+            let line = source.lineRange(for: NSRange(location: tail, length: 0))
+            let closed = separating(view, from: text(tail..<(line.location + line.length)), indent: padding)
+            let result = try replace([(range.lowerBound..<tail, closed)])
+            let end = LoomSyntax.lexed(view).tokens.last { $0.kind != .eof }?.end ?? 0
+            guard try LoomElementSource(result).spans[range.lowerBound] == range.lowerBound + end else { throw problem("Expected a modifier") }
             return result
         case "replace":
             let value = try field("value")

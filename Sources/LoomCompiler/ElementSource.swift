@@ -4,6 +4,7 @@ import LoomCore
 public struct LoomElementSource {
     let source: NSString
     let tokens: [Token]
+    let comments: [(Int, Int)]
     let file: FileAST
     let spans: [Int: Int]
 
@@ -11,6 +12,7 @@ public struct LoomElementSource {
         self.source = source as NSString
         var lexer = Lexer(source)
         tokens = try lexer.tokens()
+        comments = lexer.comments
         var parser = Parser(tokens, recordsViewSpans: true)
         file = try parser.file()
         spans = parser.spans
