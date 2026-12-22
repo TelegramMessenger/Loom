@@ -342,6 +342,8 @@ final class Ascii3DTests: XCTestCase {
             ("Scene3D { Mesh(.box) }.ascii(cells: [6, 10])", "unknown .ascii argument cells"),
             ("Scene3D { Mesh(.box) }.ascii(cell: [6])", "[width, height]"),
             ("Scene3D { Mesh(.box) }.ascii(cell: [2, 10])", "4…32"),
+            ("Scene3D { Mesh(.box) }.ascii(cell: [40, 10])", "4…32"),
+            ("Scene3D { Mesh(.box) }.ascii(cell: [8, 4])", "6…48"),
             ("Scene3D { Mesh(.box) }.ascii(ramp: \"\")", "1…24 glyphs"),
             ("Scene3D { Mesh(.box) }.ascii(edgeGlyphs: \"|-\")", "4 glyphs"),
             ("Scene3D { Mesh(.box) }.ascii().ascii()", "one .ascii"),

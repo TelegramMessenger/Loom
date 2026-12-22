@@ -304,8 +304,8 @@ extension Codegen {
             switch (label, e) {
             case ("cell", .list(let items)):
                 guard items.count == 2 else { throw error(".ascii(cell:) is [width, height] in points", m.loc) }
-                for item in items {
-                    if case let .literal(v) = item, let n = v.asDouble, !(4...48).contains(n) { throw error(".ascii(cell:) sides are 4…32 wide and 6…48 tall points", m.loc) }
+                for (item, range) in zip(items, [4.0...32.0, 6.0...48.0]) {
+                    if case let .literal(v) = item, let n = v.asDouble, !range.contains(n) { throw error(".ascii(cell:) sides are 4…32 wide and 6…48 tall points", m.loc) }
                 }
             case ("ramp", .literal(.string(let ramp))), ("water", .literal(.string(let ramp))), ("grass", .literal(.string(let ramp))):
                 guard !ramp.isEmpty, ramp.count <= (label == "ramp" ? 24 : 8) else { throw error(".ascii(\(label):) is 1…\(label == "ramp" ? 24 : 8) glyphs from darkest to brightest", m.loc) }
