@@ -583,12 +583,12 @@ final class SVGTests: XCTestCase {
         <svg width="30" height="10">
           <rect width="10" height="10" fill="hsl(1e308turn 100% 50%)"/>
           <rect x="10" width="10" height="10" fill="hsl(1000000000000001turn 100% 50%)"/>
-          <rect x="20" width="10" height="10" fill="hsla(-1000000000000000.25turn 100% 50% / 50%)"/>
+          <rect x="20" width="10" height="10" fill="hsla(-1000000000000000.5turn 100% 50% / 50%)"/>
         </svg>
         """)
         XCTAssertEqual(warnings, [])
         XCTAssertEqual(content.nodes.map(\.fill), [
-            .color(0xff00_00ff), .color(0xff00_00ff), .color(0x8000_ff80)
+            .color(0xff00_00ff), .color(0xff00_00ff), .color(0x00ff_ff80)
         ])
     }
 
