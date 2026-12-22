@@ -48,7 +48,7 @@ final class RegexCategoryTests: XCTestCase {
         let cores = ["hello", "two words", "Привет, мир", "Ёжик №5", "مرحبا بك", "مُحَمَّد", "e\u{301}", "a\u{323}\u{301}b", "٣ كتب", "x", "王小明", "𐐀", "line\nbreak"]
         let edges = ["", " ", "--", "!?", "\n\t", "🙂", "«", "»…", "_", "\u{200D}", "\u{301}"]
         let inputs = cores.flatMap { core in edges.flatMap { a in edges.map { a + core + $0 } } } + edges
-        #if os(Linux) || os(Windows)
+        #if os(Linux)
         let expected = inputs.map { input -> Value in
             let scalars = input.unicodeScalars
             let keep = CharacterSet.alphanumerics.contains
