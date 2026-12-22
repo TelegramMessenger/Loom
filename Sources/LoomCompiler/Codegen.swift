@@ -3269,6 +3269,8 @@ struct Codegen {
             case let .compound(name, op, e, l):
                 if let local = scope.lookupMutable(name) {
                     ops.append(.setLocal(index: local, expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
+                } else if scope.lookupLocal(name) != nil && slots[name] == nil {
+                    throw error("\(name) is a let; declare it with var to change it", l)
                 } else {
                     ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
                 }

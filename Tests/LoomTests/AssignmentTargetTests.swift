@@ -138,6 +138,17 @@ final class AssignmentTargetTests: XCTestCase {
             .list([.int(1), .int(3)]), .list([.int(1), .int(2)]), .list([.int(1), .int(2)]), .string("ab"), .list([.int(5)]),
         ]))
     }
+
+    func testCompoundAssignmentToLetReportsLetError() {
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        Button("Go") {
+            let x = 1
+            x += 2
+        }
+        """)) { error in
+            XCTAssertTrue("\(error)".contains("x is a let; declare it with var to change it"), "\(error)")
+        }
+    }
 }
 
 private extension Value {
