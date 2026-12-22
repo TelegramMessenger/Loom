@@ -155,6 +155,12 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(events, ["zoom 1704412800 4"])
     }
 
+    func testPieSliceDoesNotRequestZoomForADate() throws {
+        let screen = try open(type: "pie", chart: ["zoomable: true"])
+        tap(screen, CGPoint(x: 240, y: 120))
+        XCTAssertEqual(events, [])
+    }
+
     func testDraggingAcrossTheChartDoesNotZoom() throws {
         let screen = try open(chart: ["zoomable: true"])
         drag(screen, from: CGPoint(x: 100, y: 100), through: [CGPoint(x: 200, y: 100), CGPoint(x: 300, y: 100)])
