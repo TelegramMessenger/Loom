@@ -114,6 +114,18 @@ final class FormatterTests: XCTestCase {
         }
     }
 
+    func testFormattingKeepsMultilineStringsAfterAnUnexpectedCharacter() {
+        let strings = ["Text(\"\"\"", "      <svg>", "", "", "    {  ", "\"\"\")", "Text(\"first", "      second\")"]
+        for ending in ["\n", "\r\n"] {
+            let source = (["VStack {", "Text(\"Café\") #"] + strings + ["Spacer()", "}"]).joined(separator: ending)
+            let expected = ["VStack {", "    Text(\"Café\") #", "    Text(\"\"\"", "      <svg>", "", "", "    {  ", "\"\"\")",
+                            "    Text(\"first", "      second\")", "    Spacer()", "}"].joined(separator: ending)
+            let formatted = LoomFormatter.format(source)
+            XCTAssertEqual(formatted, expected)
+            XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+        }
+    }
+
     func testFormattingKeepsCRLFAndCollapsesExtraBlankLines() throws {
         for ending in ["\r\n", "\n"] {
             let source = ["VStack {", " Text(\"one\")   ", " ", "\t", " Text(\"two\")  ", "}", "", ""].joined(separator: ending)
