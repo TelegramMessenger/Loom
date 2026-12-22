@@ -755,6 +755,38 @@ fn path_mask_over_radial_gradient() {
 }
 
 #[test]
+fn oversized_gradients_do_not_refuse_the_frame() {
+    let header = |count| {
+        vec![
+            0,
+            0,
+            F(100.),
+            F(20000.),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            F(1.),
+            F(1.),
+            count,
+        ]
+    };
+    let mut many = header(300);
+    for i in 0..300 {
+        many.extend([F(i as f32 / 299.), GREEN]);
+    }
+    let mut two = header(2);
+    two.extend([0, RED, F(1.), BLUE]);
+    let mut list = List::new();
+    list.push(64, &many);
+    list.push(64, &two);
+    let pixels = headless(64, 64, 1., &list.finish()).unwrap();
+    check(&pixels, 64, 32, 32, [172, 0, 83, 255]);
+}
+
+#[test]
 fn nonuniform_scale_preserves_an_elliptical_clip() {
     let mut list = List::new();
     list.push(11, &[F(3.), 0, 0, F(1.), F(3.), F(2.)]);
@@ -1094,6 +1126,38 @@ fn churn_bench() {
         v.sort_by(f64::total_cmp);
         println!("churn {stage} p50={:.3} p95={:.3} max={:.3} rasters={}", v[149], v[284], v[299], s.cache.rasters);
     }
+}
+
+#[test]
+fn group_opacity_fades_a_bordered_fill_as_one_picture() {
+    let mut list = List::new();
+    list.quad([0., 0., 32., 32.], 0x000000ff);
+    list.push(9, &[F(0.5)]);
+    list.push(
+        3,
+        &[
+            0,
+            0,
+            F(32.),
+            F(32.),
+            0,
+            0,
+            0,
+            0,
+            RED,
+            F(4.),
+            WHITE,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    list.push(10, &[]);
+    let pixels = surface(32, 32).read(&list.finish()).unwrap();
+    check(&pixels, 32, 1, 16, [128, 128, 128, 255]);
+    check(&pixels, 32, 16, 16, [128, 0, 0, 255]);
 }
 
 #[test]

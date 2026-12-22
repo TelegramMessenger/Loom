@@ -10,6 +10,28 @@ final class UniformScaleTests: XCTestCase {
         XCTAssertFalse(LoomUniformScale.isUniform(from: LoomSize(width: 0, height: 10), to: LoomSize(width: 10, height: 10)))
     }
 
+    func testUniformScaleUsesRelativeToleranceInEitherDirection() {
+        let large = LoomSize(width: 2000, height: 2000)
+        for small in [LoomSize(width: 20, height: 10), LoomSize(width: 20, height: 19.4)] {
+            XCTAssertFalse(LoomUniformScale.isUniform(from: small, to: large))
+            XCTAssertFalse(LoomUniformScale.isUniform(from: large, to: small))
+        }
+        for small in [LoomSize(width: 20, height: 20), LoomSize(width: 20, height: 19.8)] {
+            XCTAssertTrue(LoomUniformScale.isUniform(from: small, to: large))
+            XCTAssertTrue(LoomUniformScale.isUniform(from: large, to: small))
+        }
+        let exact = LoomSize(width: 10, height: 10)
+        let near = LoomSize(width: 10, height: 9.9)
+        XCTAssertTrue(LoomUniformScale.isUniform(from: exact, to: large, tolerance: 0))
+        XCTAssertFalse(LoomUniformScale.isUniform(from: near, to: large, tolerance: 0))
+        XCTAssertTrue(LoomUniformScale.isUniform(from: near, to: large, tolerance: 0.02))
+        XCTAssertFalse(LoomUniformScale.isUniform(from: near, to: large, tolerance: 0.005))
+        for invalid in [LoomSize(width: 0, height: 10), LoomSize(width: .infinity, height: 10), LoomSize(width: .nan, height: 10)] {
+            XCTAssertFalse(LoomUniformScale.isUniform(from: invalid, to: large))
+            XCTAssertFalse(LoomUniformScale.isUniform(from: large, to: invalid))
+        }
+    }
+
     func testFlipMapsNewCornersOntoTheOldFrame() {
         let old = LoomRect(x: 10, y: 20, width: 120, height: 120)
         let new = LoomRect(x: 40, y: 70, width: 48, height: 48)

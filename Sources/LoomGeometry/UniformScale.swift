@@ -6,7 +6,7 @@ public enum LoomUniformScale {
         let sx = old.width / new.width
         let sy = old.height / new.height
         guard sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return false }
-        return abs(sx - sy) <= tolerance * max(1, max(sx, sy))
+        return abs(sx - sy) <= tolerance * max(sx, sy)
     }
 
     public static func flip(from old: LoomRect, to new: LoomRect, anchor: LoomPoint = LoomPoint(x: 0.5, y: 0.5)) -> LoomTransform? {

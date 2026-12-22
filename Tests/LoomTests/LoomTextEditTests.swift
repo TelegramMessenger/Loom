@@ -37,6 +37,23 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
     }
 
+    func testWordMovementFromInsideACombiningCharacter() {
+        var shortWord = LoomTextEdit("one \u{301}")
+        shortWord.place(4)
+        shortWord.replace(with: "e")
+        XCTAssertEqual(shortWord.caret, 5)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: false), 4)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: true), 6)
+        shortWord.place(4)
+        XCTAssertEqual(shortWord.word(from: shortWord.caret, forward: false), 0)
+
+        var longerWord = LoomTextEdit("one cafe\u{301}teria")
+        longerWord.place(8)
+        XCTAssertEqual(longerWord.caret, 8)
+        XCTAssertEqual(longerWord.word(from: longerWord.caret, forward: false), 4)
+        XCTAssertEqual(longerWord.word(from: longerWord.caret, forward: true), 14)
+    }
+
     func testWordAtOffsetHoldsTheCharacterAfterIt() {
         let words = LoomTextEdit("one two, три")
         XCTAssertEqual([0, 2, 3, 4, 6, 7, 9, 11].map(words.word(at:)), [0..<3, 0..<3, 3..<4, 4..<7, 4..<7, 7..<8, 9..<12, 9..<12])
