@@ -307,7 +307,7 @@ extension Codegen {
                     return ops
                 }
                 if fnName.contains(".") {
-                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, callLoc)
+                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, callLoc, module: scope.module)
                     let argRefs = try args.map { try exprRef($0, scope) }
                     let timeoutRef = try timeout.map { try exprRef($0, scope) } ?? -1
                     let resumeIdx = try compileTail(tail, inner, ctx)
@@ -331,7 +331,7 @@ extension Codegen {
                     return ops
                 }
                 if fnName.contains(".") {
-                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, loc)
+                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, loc, module: scope.module)
                     let argRefs = try args.map { try exprRef($0, scope) }
                     let timeoutRef = try timeout.map { try exprRef($0, scope) } ?? -1
                     let resumeIdx = try compileTail(tail, scope, ctx)
@@ -490,7 +490,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.host(name, out, loc)], scope, tail, ctx)
                     return ops
                 }
-                let index = try hostFunction(name, args.count, kind: .action, loc)
+                let index = try hostFunction(name, args.count, kind: .action, loc, module: scope.module)
                 ops.append(.host(function: index, args: try args.map { try exprRef($0, scope) }))
 
             case let .ifElse(cond, thenStmts, elseStmts):

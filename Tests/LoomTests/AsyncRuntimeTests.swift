@@ -126,6 +126,32 @@ final class AsyncRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "chosen"), .string("A!"))
     }
 
+    func testAwaitedLibraryCallsUseTheImportsOfTheirOwnModule() throws {
+        func document(root: String, module: String) throws -> Document {
+            try LoomCompiler.compile("""
+            \(root)
+            import ui from "./ui.loom"
+            state chosen = ""
+            VStack { ui.Picker(selected: $chosen) }
+            """, libraries: makeLibraries(onFetch: { _, _ in }), trust: .app, modules: { path, _ in
+                LoomModuleSource(id: path, text: """
+                \(module)
+                component Picker(selected) {
+                    Button("pick") {
+                        let next = await api.fetch(1)
+                        await api.fetch(2)
+                        selected = next
+                    }.id("pick")
+                }
+                """)
+            })
+        }
+        XCTAssertNoThrow(try document(root: "", module: "import api"))
+        XCTAssertThrowsError(try document(root: "import api", module: "")) {
+            XCTAssertTrue("\($0)".contains("add `import api`"), "\($0)")
+        }
+    }
+
     func testTimerCancellationInvalidatesTicksBeforeCallingClock() throws {
         let doc = try LoomCompiler.compile("""
         state count = 0
