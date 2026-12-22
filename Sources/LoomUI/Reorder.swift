@@ -449,7 +449,12 @@ extension LoomView {
     }
 
     func syncReorder() {
-        guard let r = reorder, r.active else { return }
+        guard let r = reorder else { return }
+        if !r.landing, let group = r.group, isBusy(group) {
+            cancelReorder(revert: true)
+            return
+        }
+        guard r.active else { return }
         guard let fe = r.forEach, let group = r.group, group.parent === fe, reorderIndex(fe, group) == r.hole, fe.displayOrder == r.order else {
             cancelReorder(revert: false)
             return
