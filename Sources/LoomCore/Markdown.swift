@@ -86,10 +86,11 @@ public struct LoomMarkdown {
         var start = 0
         var square = Delimiter()
         var round = Delimiter()
+        var targets = LinkTargets()
         for i in bytes.indices where i >= start && bytes[i] == UInt8(ascii: "[") {
             guard let close = square.find(UInt8(ascii: "]"), in: bytes, from: i + 1),
                   close + 1 < bytes.count, bytes[close + 1] == UInt8(ascii: "("),
-                  let end = round.find(UInt8(ascii: ")"), in: bytes, from: close + 2) else {
+                  let first = round.find(UInt8(ascii: ")"), in: bytes, from: close + 2) else {
                 if !keepUnmatchedBrackets {
                     if i > start { append(piece(start..<i), nil) }
                     start = i + 1
@@ -97,6 +98,7 @@ public struct LoomMarkdown {
                 continue
             }
             if i > start { append(piece(start..<i), nil) }
+            let end = targets.end(in: bytes, open: close + 1, firstClose: first)
             let label = unescape(piece(i + 1 ..< close))
             let target = unescape(piece(close + 2 ..< end))
             append(label, target)
@@ -137,6 +139,31 @@ public struct LoomMarkdown {
             else { result.append(character) }
         }
         return result
+    }
+}
+
+struct LinkTargets {
+    private var pairs: [Int: Int]?
+
+    mutating func end<Unit: BinaryInteger>(in units: [Unit], open: Int, firstClose: Int) -> Int {
+        guard units[(open + 1)..<firstClose].contains(40) else { return firstClose }
+        if pairs == nil { pairs = Self.pairs(in: units) }
+        return pairs?[open] ?? firstClose
+    }
+
+    private static func pairs<Unit: BinaryInteger>(in units: [Unit]) -> [Int: Int] {
+        var pairs: [Int: Int] = [:]
+        var opens: [Int] = []
+        for i in units.indices {
+            switch units[i] {
+            case 9, 10, 13, 32: opens.removeAll(keepingCapacity: true)
+            case 40 where i == 0 || units[i - 1] != 92: opens.append(i)
+            case 41 where i == 0 || units[i - 1] != 92:
+                if let open = opens.popLast() { pairs[open] = i }
+            default: break
+            }
+        }
+        return pairs
     }
 }
 

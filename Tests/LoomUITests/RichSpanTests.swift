@@ -73,6 +73,19 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(result.links.map(\.range), [NSRange(location: prefix.utf16.count, length: 2)])
     }
 
+    func testLinkTargetsKeepBalancedParentheses() {
+        let wiki = "https://en.wikipedia.org/wiki/Swift_(programming_language)"
+        let cases = [("[a](\(wiki)) b", "a b", wiki), ("[a](x((y)z)) b", "a b", "x((y)z)"), ("[a](x(y) b", "a b", "x(y"), ("[a](x( y) :)", "a :)", "x( y")]
+        for (source, string, target) in cases {
+            let plain = LoomMarkdown.parse(source)
+            XCTAssertEqual(plain.string, string)
+            XCTAssertEqual(plain.links.map(\.target), [target])
+            let rich = LoomRichMarkdown.parse(source)
+            XCTAssertEqual(rich.string, string)
+            XCTAssertEqual(rich.links.map(\.target), [target])
+        }
+    }
+
     func testUnterminatedLinkRunsRemainLiteral() {
         let text = String(repeating: "[", count: 50_000)
         let result = LoomRichMarkdown.parse(text)

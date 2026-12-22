@@ -751,6 +751,7 @@ public enum LoomRichMarkdown {
             return nil
         }
 
+        var targets = LinkTargets()
         var i = 0
         while i < s.count {
             let c = s[i]
@@ -790,7 +791,8 @@ public enum LoomRichMarkdown {
             }
             if c == open, let close = find([93], from: i + 1, skipsEscapes: false),
                close + 1 < s.count, s[close + 1] == 40,
-               let end = find([41], from: close + 2, skipsEscapes: false) {
+               let first = find([41], from: close + 2, skipsEscapes: false) {
+                let end = targets.end(in: s, open: close + 1, firstClose: first)
                 var r = style()
                 r.link = String(decoding: s[(close + 2)..<end], as: UTF16.self)
                 emit(s[(i + 1)..<close], r)
