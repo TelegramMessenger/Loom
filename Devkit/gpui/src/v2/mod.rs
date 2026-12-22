@@ -33,6 +33,7 @@ fn dimensions(w: u32, h: u32) -> Result<Size<DevicePixels>> {
 
 struct Surface {
     renderer: MetalRenderer,
+    resize_frames: u8,
     viewport: Size<DevicePixels>,
     scale: f32,
     resources: Resources,
@@ -78,6 +79,7 @@ impl Surface {
         renderer.update_transparency(true);
         let mut surface = Self {
             renderer,
+            resize_frames: 0,
             viewport: Default::default(),
             scale,
             resources: Default::default(),
@@ -99,7 +101,21 @@ impl Surface {
             scale.is_finite() && scale > 0. && scale <= 64.,
             "invalid scale"
         );
-        self.viewport = dimensions(w, h)?;
+        let viewport = dimensions(w, h)?;
+        if viewport != self.viewport
+            && let Some(layer) = self.renderer.layer()
+        {
+            let large = w * h >= 4 * 1024 * 1024;
+            if large && self.viewport == Default::default() {
+                layer.setMaximumDrawableCount(2);
+            } else {
+                if layer.maximumDrawableCount() != 3 {
+                    layer.setMaximumDrawableCount(3);
+                }
+                self.resize_frames = if large { 12 } else { 0 };
+            }
+        }
+        self.viewport = viewport;
         self.scale = scale;
         self.renderer.update_drawable_size(self.viewport);
         self.list.link(self.viewport, scale)?;
@@ -169,6 +185,15 @@ impl Surface {
         if self.pending == Damage::None {
             self.renderer.observer = None;
             return;
+        }
+        if self.resize_frames > 0 {
+            self.resize_frames -= 1;
+            if self.resize_frames == 0
+                && let Some(layer) = self.renderer.layer()
+            {
+                layer.setMaximumDrawableCount(2);
+                self.pending = Damage::Full;
+            }
         }
         let encoded = Arc::new(AtomicBool::new(false));
         let previous = self.renderer.observer.take();

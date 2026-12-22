@@ -183,7 +183,11 @@ final class AudioSharedEngineTests: XCTestCase {
     private func pass(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 
     private func tone(_ seconds: Double) -> LoomAudioClip {
-        .mono(name: "tone\(seconds)", samples: (0..<Int(seconds * 48000)).map { Float(sin(Double($0) * 2 * .pi * 440 / 48000)) * 0.2 })
+        let samples = (0..<Int(seconds * 48000)).map { index -> Float in
+            let phase = Double(index) * 2 * Double.pi * 440 / 48000
+            return Float(sin(phase)) * 0.2
+        }
+        return .mono(name: "tone\(seconds)", samples: samples)
     }
 
     func testAnIdleSessionDoesNotStopAnothersLoop() {

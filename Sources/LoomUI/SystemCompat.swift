@@ -15,6 +15,11 @@ public extension CALayer {
         }
     }
 
+    internal static let loomContinuousCornerExpansion: CGFloat = {
+        if #available(macOS 10.15, *) { return CALayer.cornerCurveExpansionFactor(.continuous) }
+        return 1
+    }()
+
     func loomCopyCornerCurve(from other: CALayer) {
         if #available(macOS 10.15, *) { cornerCurve = other.cornerCurve }
     }

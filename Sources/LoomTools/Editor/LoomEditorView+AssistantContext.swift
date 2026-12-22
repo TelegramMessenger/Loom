@@ -41,7 +41,7 @@ extension LoomEditorView: AssistantContextProviding {
         case .previewElement:
             if let preview {
                 preview.updateNow()
-                let mapped = preview.elements(where: { self.sourceMap[$0.node] != nil && !preview.renderedFrame($0).isEmpty }, limit: 16)
+                let mapped = preview.elements(where: { !$0.kind.isTransparent && self.sourceMap[$0.node] != nil && !preview.renderedFrame($0).isEmpty }, limit: 16)
                 let candidates: [Element]
                 if !mapped.isEmpty {
                     candidates = mapped

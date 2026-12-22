@@ -1,8 +1,13 @@
 use super::*;
 
 impl State {
-    pub(super) fn gradient(self, scene: &mut Scene, p: &[u8]) -> Result<()> {
-        let (bounds, corner_radii) = self.shape(p);
+    pub(super) fn gradient(self, scene: &mut Scene, item: &Record) -> Result<()> {
+        let p = item.p;
+        let Shape {
+            bounds,
+            radii: corner_radii,
+            curve: corner_curve,
+        } = self.shape(item);
         let visible = bounds.intersect(&self.clip);
         if visible.is_empty() {
             return Ok(());
@@ -32,9 +37,9 @@ impl State {
             if !content_mask.bounds.is_empty() {
                 scene.insert_primitive(Quad {
                     order: 0,
-                    corner_curve: Default::default(),
                     bounds,
                     corner_radii,
+                    corner_curve,
                     content_mask,
                     background,
                     border_style: Default::default(),

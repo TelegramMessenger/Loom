@@ -173,7 +173,7 @@ extension Codegen {
                 throw error(name == "water" ? ".water takes a color, then alphabet:, scale:, ink: and ripples: [ids]" : ".glyphs takes a color, then alphabet:, scale:, fill:, ink: and grain:", loc)
             }
             var value = value
-            if label == "alphabet" || label == "weight", case let .enumCase(name) = value { value = .literal(.string(name)) }
+            if label == "alphabet" || label == "weight", case let .enumCase(name, _) = value { value = .literal(.string(name)) }
             if label == "live" { try liveGlyphs(value, ".glyphs", loc) }
             if label == "alphabets", case let .record(entries) = value {
                 guard entries.count <= 32 else {
@@ -262,7 +262,7 @@ extension Codegen {
                     throw error("unknown follow camera argument \(k) (\(Codegen.follow3DLabels.filter { !$0.hasPrefix("_") && $0 != "case" }.sorted().joined(separator: ", ")))", loc)
                 }
             }
-            if label == "camera", case let .enumCase(kind) = e, !["perspective", "ortho"].contains(kind) {
+            if label == "camera", case let .enumCase(kind, _) = e, !["perspective", "ortho"].contains(kind) {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
             if label == "fields" { try validateFields(e, loc) }
@@ -330,7 +330,7 @@ extension Codegen {
     }
 
     private func validatedEnumCase(_ expr: ExprAST, allowed: Set<String>, subject: String, loc: Location) throws -> String {
-        guard case let .enumCase(choice) = expr, allowed.contains(choice) else {
+        guard case let .enumCase(choice, _) = expr, allowed.contains(choice) else {
             throw error("\(subject) is one of \(allowed.sorted().map { "." + $0 }.joined(separator: ", "))", loc)
         }
         return choice
@@ -435,12 +435,12 @@ extension Codegen {
             for (i, a) in args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("Panel3D takes values", loc) }
                 if a.label == nil && i == 0 {
-                    guard case let .enumCase(mode) = e, Codegen.panelModes.contains(mode) else { throw error("Panel3D mode is .layers or .texture", loc) }
+                    guard case let .enumCase(mode, _) = e, Codegen.panelModes.contains(mode) else { throw error("Panel3D mode is .layers or .texture", loc) }
                     panel[0].1 = .literal(.string(mode))
                 } else if a.label == "width" {
                     panel.append(("width", e))
                 } else if a.label == "depth" {
-                    guard case let .enumCase(d) = e, Codegen.panelDepths.contains(d) else { throw error("Panel3D depth: is .auto, .front or .back", loc) }
+                    guard case let .enumCase(d, _) = e, Codegen.panelDepths.contains(d) else { throw error("Panel3D depth: is .auto, .front or .back", loc) }
                     panel.append(("depth", .literal(.string(d))))
                 } else if a.label == "bevel" {
                     panel.append(("bevel", e))
@@ -578,7 +578,7 @@ extension Codegen {
                 guard args.count == 1, args[0].label == nil, case let .expr(e) = args[0].value else {
                     throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", ")), then an optional exposure:", m.loc)
                 }
-                if case let .enumCase(style) = e {
+                if case let .enumCase(style, _) = e {
                     guard Codegen.ascii3DStyles.contains(style) else { throw error(".ascii on a 3D node takes one style: \(Codegen.ascii3DStyles.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc) }
                     Self.setField("ascii", .literal(.string(style)), in: &fields)
                 } else {

@@ -23,7 +23,7 @@ extension TextBox {
                 guard range.length > 0 else { continue }
                 let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
                 var upper = ceil(CTLineGetOffsetForStringIndex(line, min(NSMaxRange(range), NSMaxRange(lineRange)), nil))
-                if lower > 0, upper == 0 {
+                if lower > 0, upper == 0, CTLineGetOffsetForStringIndex(line, NSMaxRange(lineRange), nil) > 0 {
                     upper = ceil(LoomTypesetter.lineWidth(line))
                 }
                 if lower == 0, !NSLocationInRange(CTLineGetStringIndexForPosition(line, CGPoint(x: lower, y: 0)), range) { continue }

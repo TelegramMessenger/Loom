@@ -239,10 +239,13 @@ struct LoomTiledParser {
             guard items.count <= LoomTiled.maxProperties else { throw LoomTilemapError("tile has more than \(LoomTiled.maxProperties) collision objects") }
             let preserveConcavity = try boolValue(properties["preserveConcavity"], "preserveConcavity") ?? false
             let scale = SIMD2<Double>(1 / Double(tileWidth), 1 / Double(tileHeight))
+            var splitsShapes = preserveConcavity
             for item in items {
                 guard let object = item as? Object else { throw LoomTilemapError("tile collision object must be an object") }
-                shapes += try shapesOf(object, scale: scale, preserveConcavity: preserveConcavity)
-                guard !preserveConcavity || shapes.count <= LoomTiled.maxTileShapes else {
+                let pieces = try shapesOf(object, scale: scale, preserveConcavity: preserveConcavity)
+                shapes += pieces
+                splitsShapes = splitsShapes || pieces.count > 1
+                guard !splitsShapes || shapes.count <= LoomTiled.maxTileShapes else {
                     throw LoomTilemapError("tile collision needs more than \(LoomTiled.maxTileShapes) convex shapes; simplify its objects")
                 }
             }
@@ -256,6 +259,7 @@ struct LoomTiledParser {
         let origin = SIMD2(Double(try float(object, "x") ?? 0), Double(try float(object, "y") ?? 0))
         var points: [SIMD2<Double>] = []
         let isPoint = try bool(object, "point") ?? false
+        let isEllipse = try bool(object, "ellipse") ?? false
         if let polygon = try array(object, "polygon") {
             guard polygon.count <= LoomTiled.maxShapePoints else { throw LoomTilemapError("collision polygon has more than \(LoomTiled.maxShapePoints) points") }
             points.reserveCapacity(polygon.count)
@@ -271,7 +275,15 @@ struct LoomTiledParser {
             let width = Double(try float(object, "width") ?? 0)
             let height = Double(try float(object, "height") ?? 0)
             guard width > 0, height > 0 else { return [] }
-            points = [.zero, SIMD2(width, 0), SIMD2(width, height), SIMD2(0, height)]
+            if isEllipse {
+                let center = SIMD2(width, height) / 2
+                points = (0..<LoomTiled.maxShapeVertices).map { corner in
+                    let angle = 2 * Double.pi * Double(corner) / Double(LoomTiled.maxShapeVertices)
+                    return center + center * SIMD2(cos(angle), sin(angle))
+                }
+            } else {
+                points = [.zero, SIMD2(width, 0), SIMD2(width, height), SIMD2(0, height)]
+            }
         }
         let rotation = Double(try float(object, "rotation") ?? 0).truncatingRemainder(dividingBy: 360)
         let angle = rotation * .pi / 180
@@ -280,7 +292,7 @@ struct LoomTiledParser {
         func transform(_ p: SIMD2<Double>) -> SIMD2<Double> {
             (origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale
         }
-        if preserveConcavity { return try TiledCollision.polygons(points, transform: transform) }
+        if preserveConcavity || isEllipse { return try TiledCollision.polygons(points, transform: transform) }
         let clamped = points.map { simd_clamp(SIMD2<Float>(transform($0)), .zero, SIMD2(repeating: 1)) }
         let hull = convexHull(clamped, maxVertices: LoomTiled.maxShapeVertices)
         return hull.count >= 3 ? [LoomTilePolygon(hull)] : []

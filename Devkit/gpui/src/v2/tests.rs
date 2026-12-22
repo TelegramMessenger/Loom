@@ -11,7 +11,7 @@ struct List(Vec<u8>);
 impl List {
     fn new() -> Self {
         let mut list = Self(Vec::new());
-        list.push(1, &[2, 1, 1, 0, 0, 0]);
+        list.push(1, &[2, 2, 1, 0, 0, 0]);
         list
     }
 
@@ -755,6 +755,38 @@ fn path_mask_over_radial_gradient() {
 }
 
 #[test]
+fn oversized_gradients_do_not_refuse_the_frame() {
+    let header = |count| {
+        vec![
+            0,
+            0,
+            F(100.),
+            F(20000.),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            F(1.),
+            F(1.),
+            count,
+        ]
+    };
+    let mut many = header(300);
+    for i in 0..300 {
+        many.extend([F(i as f32 / 299.), GREEN]);
+    }
+    let mut two = header(2);
+    two.extend([0, RED, F(1.), BLUE]);
+    let mut list = List::new();
+    list.push(64, &many);
+    list.push(64, &two);
+    let pixels = headless(64, 64, 1., &list.finish()).unwrap();
+    check(&pixels, 64, 32, 32, [172, 0, 83, 255]);
+}
+
+#[test]
 fn nonuniform_scale_preserves_an_elliptical_clip() {
     let mut list = List::new();
     list.push(11, &[F(3.), 0, 0, F(1.), F(3.), F(2.)]);
@@ -1097,6 +1129,38 @@ fn churn_bench() {
 }
 
 #[test]
+fn group_opacity_fades_a_bordered_fill_as_one_picture() {
+    let mut list = List::new();
+    list.quad([0., 0., 32., 32.], 0x000000ff);
+    list.push(9, &[F(0.5)]);
+    list.push(
+        3,
+        &[
+            0,
+            0,
+            F(32.),
+            F(32.),
+            0,
+            0,
+            0,
+            0,
+            RED,
+            F(4.),
+            WHITE,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    list.push(10, &[]);
+    let pixels = surface(32, 32).read(&list.finish()).unwrap();
+    check(&pixels, 32, 1, 16, [128, 128, 128, 255]);
+    check(&pixels, 32, 16, 16, [128, 0, 0, 255]);
+}
+
+#[test]
 fn nested_changing_groups_share_leveled_scratch_pages() {
     // A mask inside a rotation inside a fading group, all changing each frame.
     let frame = |step: u32| {
@@ -1158,7 +1222,7 @@ fn overflowing_short_groups_keep_short_scratch_pages() {
 }
 
 #[test]
-fn multi_shelf_short_slots_keep_a_reused_medium_page() {
+fn short_slots_leave_a_reused_tall_page() {
     let medium = |step: u32| {
         let mut list = List::new();
         list.quad([0., 0., 2400., 700.], WHITE);
@@ -1189,12 +1253,11 @@ fn multi_shelf_short_slots_keep_a_reused_medium_page() {
     for step in 3..8 {
         let pixels = warm.read(&short(step)).unwrap();
         assert!(pixels == surface(2400, 700).read(&short(step)).unwrap());
-        assert_eq!(warm.cache.pooled_pages(1024), 1);
-        assert_eq!(warm.cache.pooled_pages(256), 0);
-        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        let short_pages = if step == 3 { 0 } else { 2 };
+        assert_eq!(warm.cache.pooled_pages(256), short_pages);
         assert_eq!(
             warm.cache.target_bytes().1,
-            crate::budget::scratch_page_bytes(1024)
+            crate::budget::scratch_page_bytes(256) * short_pages
         );
     }
 }
@@ -1443,6 +1506,28 @@ fn unchanged_frame_skips_redraw_until_resize_or_change() {
     assert!(matches!(damage(Some(&frame_moved)), Damage::Rect(_)));
     assert_eq!(damage(Some(&frame_moved)), Damage::None);
     assert_eq!(damage(None), Damage::Full);
+}
+
+#[test]
+fn large_surfaces_use_two_drawables_after_resize_settles() {
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut surface = Surface::new(renderer, 2048, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    for width in 2049..2052 {
+        surface.resize(width, 2048, 1.).unwrap();
+        assert_eq!(layer.maximumDrawableCount(), 3);
+    }
+    for x in 0..12 {
+        let mut list = List::new();
+        list.quad([x as f32, 0., 40., 40.], BLUE);
+        surface.prepare(&list.finish()).unwrap();
+        surface.draw_if_needed();
+    }
+    assert_eq!(layer.maximumDrawableCount(), 2);
+    surface.resize(2047, 2048, 1.).unwrap();
+    assert_eq!(layer.maximumDrawableCount(), 3);
+    assert_eq!(surface.resize_frames, 0);
 }
 
 #[test]
@@ -1781,7 +1866,7 @@ fn records(frame: &[u8]) -> Vec<&[u8]> {
 fn delta(base: u32, last: &[u8], sequence: u32, next: &[u8]) -> Vec<u8> {
     let (old, new) = (records(last), records(next));
     let mut list = List(Vec::new());
-    list.push(1, &[2, 1, sequence, 0, 0, 0]);
+    list.push(1, &[2, 2, sequence, 0, 0, 0]);
     let (mut from, mut i) = (0, 0);
     while i < new.len() {
         let found = (from..old.len()).find(|&k| old[k] == new[i]);
@@ -1810,7 +1895,7 @@ fn kept_records_need_the_frame_they_name() {
     s.read(&first).unwrap();
     let keep = |payload: [u32; 4]| {
         let mut list = List(Vec::new());
-        list.push(1, &[2, 1, 2, 0, 0, 0]);
+        list.push(1, &[2, 2, 2, 0, 0, 0]);
         list.push(frame::KEEP, &payload);
         list.finish()
     };
@@ -1898,7 +1983,7 @@ fn random_deltas_match_a_full_redraw() {
                 }
             }
             let mut list = List(Vec::new());
-            list.push(1, &[2, 1, frame, 0, 0, 0]);
+            list.push(1, &[2, 2, frame, 0, 0, 0]);
             list.quad([0., 0., 160., 120.], WHITE);
             emit(&nodes, 0, &mut list);
             let full = list.finish();
@@ -2017,6 +2102,31 @@ fn a_moving_shadow_is_blurred_once() {
     assert_eq!(moving.cache.blurs, 1);
     moving.read(&frame(30.25, 40., BLUE)).unwrap();
     assert_eq!(moving.cache.blurs, 2);
+}
+
+#[test]
+fn a_growing_shadow_reuses_its_blur() {
+    let frame = |matrix: f32, k: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 300., 300.], WHITE);
+        list.push(11, &[F(matrix), 0, 0, F(matrix), F(60.), F(50.)]);
+        begin_shadow(&mut list, 0., 4. * k, 6. * k, 0x00000080);
+        list.quad([0., 0., 60. * k, 40. * k], WHITE);
+        list.quad([40. * k, 20. * k, 60. * k, 60. * k], WHITE);
+        list.push(71, &[]);
+        list.push(12, &[]);
+        list.finish()
+    };
+    let mut growing = surface(300, 300);
+    for step in 0..=15 {
+        let scale = 0.85 + step as f32 * 0.01;
+        let pixels = growing.read(&frame(scale, 1.)).unwrap();
+        if step % 5 == 0 {
+            let exact = surface(300, 300).read(&frame(1., scale)).unwrap();
+            assert!(close(&pixels, &exact, 2), "scale {scale}");
+        }
+    }
+    assert_eq!(growing.cache.blurs, 1);
 }
 
 #[test]
@@ -2241,5 +2351,139 @@ fn glass_bars_gpu_time() {
             );
         }
         println!("MEASURE glass bars blur={blur} adds {:.3} ms at p95", p95[1] - p95[0]);
+    }
+}
+
+const CIRCULAR: Option<u32> = None;
+const CONTINUOUS: Option<u32> = Some(1);
+
+fn rounded(op: u32, curve: Option<u32>) -> Vec<u8> {
+    const SIDE: u32 = 120f32.to_bits();
+    const RADIUS: u32 = 40f32.to_bits();
+    let shape = [0, 0, SIDE, SIDE, RADIUS, RADIUS, RADIUS, RADIUS];
+    let rest: &[u32] = match op {
+        3 => &[WHITE, 0, 0, 0, 0, 0, 0, 0],
+        4 => &[0, 0, F(1.), 0, 2, 0, WHITE, F(1.), WHITE],
+        64 => &[F(0.5), F(0.5), F(1.), F(1.), 2, 0, WHITE, F(1.), WHITE],
+        5 => &[0, 0, F(1.), F(1.), F(1.)],
+        69 => &[0, F(1.), 0, F(1.), 0, WHITE, WHITE, 0, 0],
+        _ => &[],
+    };
+    let resource: &[u32] = if op == 5 { &[1, 0, 1, 0] } else { &[] };
+    let payload: Vec<u32> = [resource, &shape, rest]
+        .concat()
+        .into_iter()
+        .chain(curve)
+        .collect();
+    let mut list = List::new();
+    if op == 5 {
+        list.push(13, &[1, 0, 1, 0, 1, 1, 4, WHITE]);
+    }
+    list.push(op, &payload);
+    if op == 7 {
+        list.quad([0., 0., 60., 120.], WHITE);
+        list.quad([60., 0., 60., 120.], WHITE);
+        list.push(8, &[]);
+    }
+    list.finish()
+}
+
+fn alpha_where_the_arc_begins(pixels: &[u8]) -> u8 {
+    pixels[40 * 4 + 3]
+}
+
+#[test]
+fn every_rounded_record_follows_its_corner_curve() {
+    let is_continuous = |pixels: &[u8]| (60..200).contains(&alpha_where_the_arc_begins(pixels));
+    for op in [3, 4, 5, 7, 64, 69] {
+        let mut warm = surface(120, 120);
+        let circular = warm.read(&rounded(op, CIRCULAR)).unwrap();
+        assert!(alpha_where_the_arc_begins(&circular) >= 254, "opcode {op}");
+        let explicit = surface(120, 120).read(&rounded(op, Some(0))).unwrap();
+        assert!(circular == explicit, "opcode {op}");
+        let continuous = warm.read(&rounded(op, CONTINUOUS)).unwrap();
+        assert!(is_continuous(&continuous), "opcode {op}");
+        let cold = surface(120, 120).read(&rounded(op, CONTINUOUS)).unwrap();
+        assert!(is_continuous(&cold), "opcode {op}");
+    }
+}
+
+#[test]
+fn a_new_corner_curve_repaints_a_retained_group() {
+    let frame = |opacity: f32, curve| {
+        let mut list = List::new();
+        list.push(9, &[F(opacity)]);
+        let quad = rounded(3, Some(curve));
+        list.0.extend(&quad[32..quad.len() - 8]);
+        list.quad([50., 50., 20., 20.], RED);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut warm = surface(120, 120);
+    let mut matches_a_cold_surface = |opacity, curve| {
+        let frame = frame(opacity, curve);
+        assert!(warm.read(&frame).unwrap() == surface(120, 120).read(&frame).unwrap());
+        warm.cache.layer_count()
+    };
+    matches_a_cold_surface(0.5, 0);
+    matches_a_cold_surface(0.6, 0);
+    assert_eq!(matches_a_cold_surface(0.7, 0), 1);
+    matches_a_cold_surface(0.7, 1);
+    assert_eq!(matches_a_cold_surface(0.6, 1), 1);
+    matches_a_cold_surface(0.6, 0);
+}
+
+#[test]
+fn a_child_keeps_its_own_curve_inside_a_clip_of_the_same_size() {
+    let frame = |clip: Option<u32>, child: Option<u32>| {
+        let clip = rounded(7, clip);
+        let child = rounded(3, child);
+        let mut list = List::new();
+        list.0.extend(&clip[32..32 + frame::word(&clip, 36) as usize]);
+        list.0.extend(&child[32..child.len() - 8]);
+        list.push(8, &[]);
+        list.finish()
+    };
+    let alpha = |clip, child| {
+        let pixels = headless(120, 120, 1., &frame(clip, child)).unwrap();
+        alpha_where_the_arc_begins(&pixels)
+    };
+    assert_eq!(alpha(CIRCULAR, CIRCULAR), 255);
+    for (clip, child) in [
+        (CIRCULAR, CONTINUOUS),
+        (CONTINUOUS, CIRCULAR),
+        (CONTINUOUS, CONTINUOUS),
+    ] {
+        assert!((60..200).contains(&alpha(clip, child)));
+    }
+}
+
+#[test]
+fn an_unknown_corner_curve_is_rejected() {
+    for op in [3, 4, 5, 7, 64, 69] {
+        assert!(surface(120, 120).read(&rounded(op, Some(2))).is_err());
+    }
+}
+
+#[test]
+fn a_group_shadow_follows_the_corner_curve() {
+    let frame = |op: u32, curve: Option<u32>, extra: bool| {
+        let shape = rounded(op, curve);
+        let mut list = List::new();
+        list.quad([0., 0., 200., 200.], WHITE);
+        moved(&mut list, 40., 40.);
+        begin_shadow(&mut list, 0., 0., 4., 0x000000ff);
+        list.0.extend(&shape[32..shape.len() - 8]);
+        if extra {
+            list.quad([50., 50., 20., 20.], WHITE);
+        }
+        list.push(71, &[]);
+        list.push(12, &[]);
+        surface(200, 200).read(&list.finish()).unwrap()
+    };
+    for op in [3, 7] {
+        let continuous = frame(op, CONTINUOUS, false);
+        assert!(!close(&continuous, &frame(op, CIRCULAR, false), 8), "opcode {op}");
+        assert!(close(&continuous, &frame(op, CONTINUOUS, true), 1), "opcode {op}");
     }
 }

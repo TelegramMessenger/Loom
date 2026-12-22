@@ -38,6 +38,7 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(try run("fromCodepoints([128077, 55296])", [""]), [.null])
         XCTAssertEqual(try run("fromCodepoints([-1])", [""]), [.null])
         XCTAssertEqual(try run("fromCodepoints([\"a\"])", [""]), [.null])
+        XCTAssertEqual(try run("fromCodepoints([true])", [""]), [.null])
         XCTAssertEqual(try run("fromCodepoints(v)", [""]), [.null])
     }
 

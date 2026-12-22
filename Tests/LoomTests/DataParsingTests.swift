@@ -171,6 +171,22 @@ final class DataParsingTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
+    func testJSONEncodingRespectsParserContainerDepth() throws {
+        let containers: [(empty: Value, wrap: (Value) -> Value)] = [
+            (.list([]), { .list([$0]) }),
+            (.record([:]), { .record(["child": $0]) }),
+        ]
+        for (empty, wrap) in containers {
+            let emptyAtLimit = (1..<LoomJSON.depthLimit).reduce(empty) { value, _ in wrap(value) }
+            for value in [Value.int(7), .bool(true), .string("leaf"), .null] {
+                let atLimit = (0..<LoomJSON.depthLimit).reduce(value) { value, _ in wrap(value) }
+                XCTAssertEqual(LoomJSON.parse(try XCTUnwrap(LoomJSON.encode(atLimit))), atLimit)
+            }
+            XCTAssertEqual(LoomJSON.parse(try XCTUnwrap(LoomJSON.encode(emptyAtLimit))), emptyAtLimit)
+            XCTAssertNil(LoomJSON.encode(wrap(emptyAtLimit)))
+        }
+    }
+
     func testJSONSchemaMatching() {
         XCTAssertTrue(LoomJSON.matches(.int(5), schema: .string("int")))
         XCTAssertTrue(LoomJSON.matches(.int(5), schema: .string("double")))

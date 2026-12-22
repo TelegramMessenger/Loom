@@ -137,8 +137,8 @@ struct SVGStyleSheet {
     }
 
     private static func write(_ winners: [String: Declaration], to element: XMLElement) {
-        let inline = element.attrs["style"] ?? ""
-        let fixed = Set(inline.split(separator: ";").compactMap { part -> String? in
+        let inline = withoutComments(Array((element.attrs["style"] ?? "").utf8))
+        let fixed = Set(inlineDeclarations(inline).compactMap { part -> String? in
             guard let colon = part.firstIndex(of: ":"), Self.stripImportant(String(part[part.index(after: colon)...])).isImportant else { return nil }
             return part[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         })
@@ -147,10 +147,10 @@ struct SVGStyleSheet {
             if !declaration.isImportant {
                 element.attrs[name] = declaration.value
             } else if !fixed.contains(name) {
-                important += ";\(name):\(declaration.value)"
+                important += "\(name):\(declaration.value)!important;"
             }
         }
-        if !important.isEmpty { element.attrs["style"] = inline + important }
+        if !important.isEmpty { element.attrs["style"] = important + String(decoding: inline, as: UTF8.self) }
     }
 
     private mutating func applies(media: String) -> Bool {
@@ -380,6 +380,17 @@ struct SVGStyleSheet {
         return range.upperBound
     }
 
+    static func inlineDeclarations(_ css: [UInt8]) -> [String] {
+        var declarations: [String] = []
+        var start = 0
+        while start < css.count {
+            let stop = end(css, start..<css.count) { $0 == UInt8(ascii: ";") }
+            declarations.append(string(css, start..<stop))
+            start = stop + 1
+        }
+        return declarations
+    }
+
     private static func closingBrace(_ css: [UInt8], _ range: Range<Int>) -> Int {
         var i = range.lowerBound
         var depth = 0
@@ -396,7 +407,7 @@ struct SVGStyleSheet {
         return range.upperBound
     }
 
-    private static func withoutComments(_ css: [UInt8]) -> [UInt8] {
+    static func withoutComments(_ css: [UInt8]) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(css.count)
         var i = 0

@@ -251,6 +251,8 @@ extension Renderer {
             scansIdle = budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
+        let previousVisible = lastHostedPlaybackVisible
+        let geometryStable = lastHostedPlaybackGeneration == LoomLayer.geometryGeneration && lastHostedPlaybackBackground == backgroundPlayback
         for l in scansIdle ? playingHosts : activeHosts.allObjects {
             guard let h = l.hosted, h.playsMedia else {
                 removePlayingHost(l)
@@ -280,26 +282,22 @@ extension Renderer {
                         l.hostedRect = raisedFrame(l, frame: l.bounds) ?? .null
                     }
                 }
+                if Renderer.skipsStableHostedPlayback, dwell == 0, geometryStable, let previousVisible, previousVisible.size == visible.size,
+                   l.hostedGeneration == LoomLayer.geometryGeneration, !l.hostedRect.isNull,
+                   hostedPlaybackUnchanged(l, visible: visible, previous: previousVisible, scrollOrigins: &scrollOrigins) {
+                    hostedPlaybackSkips &+= 1
+                    continue
+                }
                 var rect = l.hostedRect
                 if let id = l.hostedScrollID, !rect.isNull {
-                    let origin: CGPoint?
-                    if let o = scrollOrigins[id] {
-                        origin = o
-                    } else if let content = l.hostedScrollContent {
-                        let zero = content.convert(CGPoint.zero, to: root)
-                        let unit = content.convert(CGPoint(x: 1, y: 1), to: root)
-                        origin = abs(unit.x - zero.x - 1) < 0.0001 && abs(unit.y - zero.y - 1) < 0.0001 ? zero : nil
-                        scrollOrigins[id] = .some(origin)
-                    } else {
-                        origin = nil
-                    }
-                    if let origin {
+                    if let origin = hostedScrollOrigin(l, id: id, scrollOrigins: &scrollOrigins) {
                         rect = rect.offsetBy(dx: origin.x, dy: origin.y)
                     } else {
                         rect = l.hostedScrollContent?.convert(rect, to: root) ?? .null
                     }
                 }
-                let area = l.hostedPlaying && dwell == 0 ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
+                hostedPlaybackChecks &+= 1
+                let area = hostedPlaybackArea(visible, playing: l.hostedPlaying && dwell == 0)
                 playable = !rect.isNull && rect.intersects(area)
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             }
@@ -317,6 +315,46 @@ extension Renderer {
             if playable { activeHosts.add(l) } else { activeHosts.remove(l) }
             h.setPlayable(playable)
         }
+        lastHostedPlaybackVisible = visible
+        lastHostedPlaybackGeneration = LoomLayer.geometryGeneration
+        lastHostedPlaybackBackground = backgroundPlayback
+    }
+
+    private func hostedPlaybackArea(_ visible: CGRect, playing: Bool) -> CGRect {
+        playing ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
+    }
+
+    private func hostedScrollOrigin(_ l: LoomLayer, id: ObjectIdentifier, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> CGPoint? {
+        if let cached = scrollOrigins[id] { return cached }
+        guard let content = l.hostedScrollContent else {
+            scrollOrigins[id] = .some(nil)
+            return nil
+        }
+        let zero = content.convert(CGPoint.zero, to: root)
+        let unit = content.convert(CGPoint(x: 1, y: 1), to: root)
+        let origin = abs(unit.x - zero.x - 1) < 0.0001 && abs(unit.y - zero.y - 1) < 0.0001 ? zero : nil
+        scrollOrigins[id] = .some(origin)
+        return origin
+    }
+
+    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> Bool {
+        var oldVisible = previous
+        var newVisible = visible
+        if let id = l.hostedScrollID {
+            guard let origin = hostedScrollOrigin(l, id: id, scrollOrigins: &scrollOrigins) else { return false }
+            oldVisible = previous.offsetBy(dx: -origin.x, dy: -origin.y)
+            newVisible = visible.offsetBy(dx: -origin.x, dy: -origin.y)
+        }
+        let rect = l.hostedRect
+        if l.hostedPlaying {
+            return hostedPlaybackContains(hostedPlaybackArea(oldVisible, playing: true), rect)
+                && hostedPlaybackContains(hostedPlaybackArea(newVisible, playing: true), rect)
+        }
+        return !rect.intersects(oldVisible) && !rect.intersects(newVisible)
+    }
+
+    private func hostedPlaybackContains(_ area: CGRect, _ rect: CGRect) -> Bool {
+        rect.minX >= area.minX && rect.minY >= area.minY && rect.maxX <= area.maxX && rect.maxY <= area.maxY
     }
 
     static let idleHostScanInterval = 3

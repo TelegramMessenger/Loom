@@ -71,8 +71,6 @@ pub(super) struct Layer {
 }
 
 pub(super) const PAGE: u32 = crate::budget::PAGE;
-const SHORT_PAGE_HEIGHT: u32 = crate::budget::SHORT_PAGE_HEIGHT;
-const MEDIUM_PAGE_HEIGHT: u32 = crate::budget::MEDIUM_PAGE_HEIGHT;
 pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 
 pub(super) struct Page {
@@ -208,7 +206,7 @@ impl Cache {
         self.pool.retain(|size, textures| {
             if size.0 == PAGE
                 && size.1 > keep
-                && matches!(size.1, SHORT_PAGE_HEIGHT | MEDIUM_PAGE_HEIGHT | PAGE)
+                && size.1 == crate::budget::scratch_page_height(size.1)
             {
                 freed += textures.len() * texture_bytes(*size);
                 false
@@ -375,30 +373,13 @@ impl Cache {
             let page = &self.pages[index];
             (page.height, Some(page.texture.clone()))
         } else {
-            let mut reused = None;
-            for height in crate::budget::scratch_reuse_heights(needed) {
-                if height == 0 {
-                    continue;
-                }
-                if let Some(texture) = self.take((PAGE, height)) {
-                    reused = Some((height, Some(texture)));
-                    break;
-                }
-            }
-            reused.unwrap_or((needed, None))
+            crate::budget::scratch_reuse_heights(needed)
+                .find_map(|height| Some((height, Some(self.take((PAGE, height))?))))
+                .unwrap_or((needed, None))
         };
         let texture = match texture {
             Some(texture) => texture,
-            None => {
-                // Rendering an empty scene allocates a private render target.
-                let previous = renderer.take_scene_texture();
-                renderer.set_scene_texture(None);
-                let result = renderer.render_scene(&Scene::default(), dimensions(PAGE, height)?);
-                let texture = renderer.take_scene_texture();
-                renderer.set_scene_texture(previous);
-                result?;
-                texture.context("missing scratch page")?
-            }
+            None => renderer.new_scene_texture(dimensions(PAGE, height)?)?,
         };
         let mut page = Page {
             level,
@@ -546,6 +527,9 @@ impl Cache {
             }
             return Ok(None);
         }
+        if dimensions(w, h).is_err() || pixels > crate::effects::MAX_PIXELS {
+            return Ok(None);
+        }
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
         self.fresh.remove(key.as_slice());
         if stable {
@@ -591,7 +575,7 @@ fn records_key(items: &[Record], parameters: &[f32], skip_outer_alpha: bool) -> 
         out.extend(v.to_le_bytes())
     }
     for (i, item) in items.iter().enumerate() {
-        out.extend(item.op.to_le_bytes());
+        out.extend((item.op | (item.curve as u32) << 16).to_le_bytes());
         if skip_outer_alpha && i == 0 && matches!(item.op, 9 | 72) {
             continue;
         }

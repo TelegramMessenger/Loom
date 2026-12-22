@@ -1,8 +1,8 @@
 use super::*;
 use list::{List, Run};
 use gpui::{
-    AtlasKey, AtlasTile, FontId, GlyphId, Hsla, ImageId, Pixels, PlatformAtlas, RenderGlyphParams,
-    RenderImageParams, rgba,
+    AtlasKey, AtlasTile, CornerCurve, FontId, GlyphId, Hsla, ImageId, Pixels, PlatformAtlas,
+    RenderGlyphParams, RenderImageParams, rgba,
 };
 use std::{
     borrow::Cow,
@@ -341,6 +341,7 @@ impl Resources {
 pub(super) struct Record<'a> {
     pub op: u32,
     pub p: &'a [u8],
+    pub curve: CornerCurve,
     pub end: usize,
     pub split: usize,
     pub image: Option<&'a Rc<Texture>>,
@@ -353,6 +354,7 @@ impl<'a> Record<'a> {
         Self {
             op,
             p,
+            curve: CornerCurve::Circular,
             end: 0,
             split: 0,
             image: None,
@@ -368,7 +370,7 @@ pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
         "missing begin"
     );
     ensure!(
-        word(frame, 8) == 2 && word(frame, 12) == 1,
+        word(frame, 8) == 2 && word(frame, 12) == 2,
         "unsupported version"
     );
     ensure!(f64::from_bits(wide(frame, 24)).is_finite(), "invalid time");
@@ -378,6 +380,25 @@ pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
         "missing end"
     );
     Ok(&frame[32..end])
+}
+
+fn split_corner_curve(op: u32, p: &[u8]) -> Result<(&[u8], Option<CornerCurve>)> {
+    let curveless = match op {
+        3 => 64,
+        4 | 64 | 65 if p.len() >= 52 => 52 + 8 * word(p, 48) as usize,
+        5 | 69 => 68,
+        7 => 32,
+        _ => return Ok((p, None)),
+    };
+    if p.len() != curveless + 4 {
+        return Ok((p, None));
+    }
+    let curve = match word(p, curveless) {
+        0 => CornerCurve::Circular,
+        1 => CornerCurve::Continuous,
+        curve => bail!("invalid corner curve {curve}"),
+    };
+    Ok((&p[..curveless], Some(curve)))
 }
 
 pub(super) fn read(
@@ -398,6 +419,7 @@ pub(super) fn read(
         let raw = bytes.get(..len).context("truncated record")?;
         let p = raw.get(8..).context("truncated record")?;
         bytes = &bytes[len..];
+        let (p, curve) = split_corner_curve(op, p)?;
         let (mut image, mut path, mut text) = (None, None, None);
         match (op, p.len()) {
             (KEEP, 16) => {
@@ -519,7 +541,7 @@ pub(super) fn read(
             }
             _ => bail!("invalid opcode {op} or record size {len}"),
         }
-        next.push(op, raw, image, path, text)?;
+        next.push(op, raw, curve, image, path, text)?;
     }
     Ok(runs)
 }

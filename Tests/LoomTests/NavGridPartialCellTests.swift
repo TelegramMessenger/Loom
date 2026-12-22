@@ -37,4 +37,42 @@ final class NavGridPartialCellTests: XCTestCase {
             XCTAssertEqual(grid.cellCount, cells * cells, "\(size)")
         }
     }
+
+    func testFallbacksStayInsideGridsNarrowerThanHalfACell() throws {
+        let cases: [(size: SIMD2<Float>, center: SIMD2<Float>)] = [
+            ([0.2, 0.2], [0.1, 0.1]),
+            ([0.2, 1.5], [0.1, 0.25]),
+            ([1.5, 0.2], [0.25, 0.1]),
+        ]
+        let point: SIMD2<Float> = [0.05, 0.05]
+        let block = try XCTUnwrap(LoomNavShape(circleX: point.x, z: point.y, radius: 0.02))
+        for (size, center) in cases {
+            let grid = try XCTUnwrap(LoomNavGrid(originX: 0, originZ: 0, sizeX: size.x, sizeZ: size.y, cell: 0.5))
+            grid.update(blocked: [block], open: [])
+            XCTAssertEqual(grid.nearestFree(point, radius: 0), center)
+            let path = try XCTUnwrap(grid.path(from: point, to: point, radius: 0))
+            XCTAssertEqual(path.points, [point, center])
+            XCTAssertFalse(path.reached)
+        }
+    }
+
+    func testOpeningUpdatesCellsOnAnAxisNarrowerThanHalfACell() throws {
+        let cases: [(size: SIMD2<Float>, center: SIMD2<Float>)] = [
+            ([0.125, 1.5], [-0.9375, 2.75]),
+            ([1.5, 0.125], [-0.25, 2.0625]),
+        ]
+        let start: SIMD2<Float> = [-1, 2]
+        let block = try XCTUnwrap(LoomNavShape(boxX: -0.5, z: 2.5, width: 3, depth: 3))
+        for (size, center) in cases {
+            let grid = try XCTUnwrap(LoomNavGrid(originX: start.x, originZ: start.y, sizeX: size.x, sizeZ: size.y, cell: 0.5))
+            let opening = try XCTUnwrap(LoomNavShape(circleX: center.x, z: center.y, radius: 0.02))
+            grid.update(blocked: [block], open: [])
+            XCTAssertNil(grid.nearestFree(start, radius: 0.01))
+            XCTAssertEqual(grid.update(blocked: [block], open: [opening]), 1)
+            XCTAssertEqual(grid.nearestFree(start, radius: 0.01), center)
+            XCTAssertTrue(grid.reachable(from: start, to: center, radius: 0.01))
+            XCTAssertEqual(grid.update(blocked: [block], open: []), 1)
+            XCTAssertNil(grid.nearestFree(start, radius: 0.01))
+        }
+    }
 }

@@ -248,6 +248,11 @@ public class LoomActivity extends NativeActivity {
         });
     }
 
+    private static String typedText(KeyEvent event) {
+        int ch = event.getUnicodeChar();
+        return ch > 0 && !Character.isISOControl(ch) ? new String(Character.toChars(ch)) : null;
+    }
+
     final class LoomInputView extends View {
         LoomInputView(Context context) {
             super(context);
@@ -269,6 +274,16 @@ public class LoomActivity extends NativeActivity {
                 return true;
             }
             return super.onKeyPreIme(keyCode, event);
+        }
+
+        @Override
+        public boolean onKeyDown(int keyCode, KeyEvent event) {
+            String typed = typedText(event);
+            if (typed != null && activeSession != 0) {
+                nativeFinishComposingText(activeSession);
+                return nativeCommitText(activeSession, typed, 1);
+            }
+            return super.onKeyDown(keyCode, event);
         }
 
         @Override
@@ -516,11 +531,8 @@ public class LoomActivity extends NativeActivity {
                 default:
                     break;
             }
-            int ch = event.getUnicodeChar();
-            if (ch > 0 && !Character.isISOControl(ch)) {
-                return nativeCommitText(sessionId, new String(Character.toChars(ch)), 1);
-            }
-            return true;
+            String typed = typedText(event);
+            return typed == null || nativeCommitText(sessionId, typed, 1);
         }
 
         @Override

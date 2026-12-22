@@ -24,7 +24,7 @@ public struct LoomTextEdits {
         let edits = marks.indices.compactMap { i -> (index: Int, range: NSRange, text: String)? in
             guard let value = marks[i].replacement, let range = mapped[i] else { return nil }
             return (i, range, value)
-        }.sorted { ($0.range.location, $0.range.length) < ($1.range.location, $1.range.length) }
+        }.sorted { ($0.range.location, min(1, $0.range.length), $0.index) < ($1.range.location, min(1, $1.range.length), $1.index) }
         guard !edits.isEmpty else {
             units = source
             ranges = mapped

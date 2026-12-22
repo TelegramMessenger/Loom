@@ -23,6 +23,11 @@ public enum LoomLocaleFormatters {
         formatter.locale = locale
         return formatter.string(from: Measurement(value: 0, unit: UnitTemperature.fahrenheit)).contains("F")
         #else
+        switch NSLocale.components(fromLocaleIdentifier: locale.identifier)["mu"]?.lowercased() {
+        case "celsius": return false
+        case "fahrenhe": return true
+        default: break
+        }
         switch Locale.Components(identifier: locale.identifier).measurementSystem {
         case .us: return true
         case .metric: return false

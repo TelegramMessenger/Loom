@@ -27,7 +27,8 @@ fi
 FOLDER="$(cd "$FOLDER" && pwd)"
 status=0
 "$LOOMC" check "$FOLDER" "${ARGS[@]}" || status=1
-if [ -n "$(find "$FOLDER" -name '*.test.loom' -print -quit)" ]; then
+fixture="$(find "$FOLDER" -name '*.test.loom' -print -quit)" || status=1
+if [ -n "$fixture" ]; then
     "$LOOMC" test "$FOLDER" "${ARGS[@]}" || status=1
 fi
 exit $status

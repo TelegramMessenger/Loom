@@ -151,8 +151,9 @@ struct XMLReader {
                     if bytes[i] == UInt8(ascii: ">") { i += 1; break }
                     if starts("/>") { i += 2; closed = true; break }
                     let key = try name()
+                    guard attrs[key] == nil else { throw SVGError(message: "duplicate attribute \(key)") }
                     skipSpace()
-                    guard i < bytes.count, bytes[i] == UInt8(ascii: "=") else { attrs[key] = ""; continue }
+                    guard i < bytes.count, bytes[i] == UInt8(ascii: "=") else { throw SVGError(message: "unquoted attribute \(key)") }
                     i += 1
                     skipSpace()
                     guard i < bytes.count, bytes[i] == UInt8(ascii: "\"") || bytes[i] == UInt8(ascii: "'") else { throw SVGError(message: "unquoted attribute \(key)") }
@@ -409,7 +410,8 @@ struct SVGBuilder {
         guard let style = e.attrs["style"], !style.isEmpty else { return e.attrs }
         var out = e.attrs
         var important: Set<String> = []
-        for decl in style.split(separator: ";") {
+        let declarations = SVGStyleSheet.inlineDeclarations(SVGStyleSheet.withoutComments(Array(style.utf8)))
+        for decl in declarations {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !key.isEmpty else { continue }
@@ -526,11 +528,11 @@ struct SVGBuilder {
     }
 
     private static let lengthUnits: [(String, Double)] = [
-        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
+        ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("q", 96 / 101.6), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
     ]
 
     static func absoluteLength(_ raw: String) -> Double? {
-        let v = raw.trimmingCharacters(in: .whitespaces)
+        let v = raw.trimmingCharacters(in: .whitespaces).lowercased()
         if v.hasSuffix("%") { return nil }
         for (u, k) in lengthUnits where v.hasSuffix(u) {
             guard let n = Double(v.dropLast(u.count).trimmingCharacters(in: .whitespaces)), n.isFinite else { return nil }
@@ -641,12 +643,20 @@ struct SVGBuilder {
                 return Double(s)
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
+            func hue(_ s: String) -> Double? {
+                for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", 180 / Double.pi), ("turn", 360.0)] where s.hasSuffix(unit) {
+                    guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
+                    return value * scale
+                }
+                guard let value = Double(s), value.isFinite else { return nil }
+                return value
+            }
             switch fn {
             case "rgb", "rgba":
                 guard let r = channel(parts[0], 255), let g = channel(parts[1], 255), let b = channel(parts[2], 255) else { return nil }
                 return rgba(r, g, b, max(0, min(1, alpha)))
             case "hsl", "hsla":
-                guard let h = Double(parts[0].replacingOccurrences(of: "deg", with: "")), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
+                guard let h = hue(parts[0]), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
                 let (r, g, b) = hsl(h, s, l)
                 return rgba(r * 255, g * 255, b * 255, max(0, min(1, alpha)))
             default: return nil
