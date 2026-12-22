@@ -708,6 +708,7 @@ final class TextLayer: LoomLayer {
         var generation: UInt32 = 0
     }
     private var emoji: [EmojiSlot] = []
+    private var emojiBounds = CGRect.null
 
     override func commonInit() {
         super.commonInit()
@@ -1688,8 +1689,10 @@ final class TextLayer: LoomLayer {
         if emoji.isEmpty { renderer?.emojiLayers.add(self) }
         while emoji.count > items.count { removeSlot(emoji.removeLast()) }
         var needsPlaybackCheck = false
+        emojiBounds = .null
         for (i, item) in items.enumerated() {
             let frame = item.rect.offsetBy(dx: o.x, dy: o.y)
+            emojiBounds = emojiBounds.union(frame)
             if i == emoji.count {
                 let l = CALayer()
                 l.contentsGravity = .resize
@@ -1793,17 +1796,22 @@ final class TextLayer: LoomLayer {
     var hasInlineMedia: Bool { emoji.contains { $0.media != nil } }
 
     func updateInlinePlayback(visible: CGRect?, in root: CALayer) {
+        let shared = sharedEmojiVisibility(visible, in: root)
         for i in emoji.indices {
+            if let shared, shared == emoji[i].playable { continue }
             guard let media = emoji[i].media, !emoji[i].concealed else { continue }
-            var playable = false
-            if let visible {
-                let rect = convert(emoji[i].layer.frame, to: root)
-                playable = rect.intersects(visible)
-            }
+            let playable = shared ?? visible.map { convert(emoji[i].layer.frame, to: root).intersects($0) } ?? false
             guard playable != emoji[i].playable else { continue }
             emoji[i].playable = playable
             media.setPlayable(playable)
         }
+    }
+
+    private func sharedEmojiVisibility(_ visible: CGRect?, in root: CALayer) -> Bool? {
+        guard let visible else { return false }
+        let rect = convert(emojiBounds, to: root).insetBy(dx: -0.01, dy: -0.01)
+        if visible.contains(rect) { return true }
+        return rect.intersects(visible) ? nil : false
     }
 
     func dropEmoji() { removeEmoji() }
