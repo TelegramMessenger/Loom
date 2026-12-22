@@ -3374,7 +3374,15 @@ public final class LoomRuntime {
             let i = Int(e)
             guard exprs.indices.contains(i) else { return .null }
             let before = work
+            if let value = LoomSearch.eval(exprs[i], slots: slots, locals: locals, program: exprs) {
+                work += 1
+                if running {
+                    guard actionCanProceed() else { return .null }
+                }
+                return value
+            }
             if let value = runKernel(i, locals, allowance: VM.stepLimit) {
+                LoomSearch.note(exprs[i], slots: slots, locals: locals, program: exprs, result: value)
                 if running {
                     guard actionCanProceed() else { return .null }
                 }
@@ -3389,6 +3397,7 @@ public final class LoomRuntime {
                 : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, stack: &stack)
             swap(&stack, &vmStack)
             work += spent
+            LoomSearch.note(exprs[i], slots: slots, locals: locals, program: exprs, result: value)
             if running {
                 if work - before > VM.stepLimit { lastActionError = "expression instruction limit" }
                 guard actionCanProceed() else { return .null }
@@ -3432,7 +3441,14 @@ public final class LoomRuntime {
             work += steps
             return v
         }
-        if let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) { return value }
+        if let value = LoomSearch.eval(exprs[i], slots: slots, locals: locals, program: exprs) {
+            work += 1
+            return value
+        }
+        if let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) {
+            LoomSearch.note(exprs[i], slots: slots, locals: locals, program: exprs, result: value)
+            return value
+        }
         noteInterpreted(i)
         var spent = 0
         var stack = VMValues()
@@ -3442,6 +3458,7 @@ public final class LoomRuntime {
             : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, allowance: LoomRuntimeLimits.appExpressionSteps, stack: &stack)
         swap(&stack, &vmStack)
         work += spent
+        LoomSearch.note(exprs[i], slots: slots, locals: locals, program: exprs, result: value)
         return value
     }
 

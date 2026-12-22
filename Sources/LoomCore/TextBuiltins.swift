@@ -41,6 +41,14 @@ public enum LoomText {
                     bytes[i + 1] = next - 0x20
                 }
                 i += 2
+            case 0xC2:
+                guard next >= 0x80, next < 0xC0 else { return nil }
+                i += 2
+            case 0xC3:
+                guard next >= 0x80, next < 0xC0 else { return nil }
+                if next >= 0x80, next <= 0x96 { bytes[i + 1] = next + 0x20 }
+                else if next >= 0x98, next <= 0x9E { bytes[i + 1] = next + 0x20 }
+                i += 2
             case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
                 i += 2
             case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next), 0xE3 ... 0xE9, 0xEF where next == 0xB8:
