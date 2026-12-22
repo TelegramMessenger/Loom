@@ -140,6 +140,10 @@ def steps(path):
 def compare(first, second):
     a, b = steps(first), steps(second)
     failed = False
+    for path, states in ((first, a), (second, b)):
+        if not states:
+            print(f"{path}: no field states without marked text", file=sys.stderr)
+            failed = True
     for name in dict.fromkeys([*a, *b]):
         left, right = a.get(name, [None])[-1], b.get(name, [None])[-1]
         failed |= left != right
