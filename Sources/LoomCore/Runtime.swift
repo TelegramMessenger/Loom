@@ -114,6 +114,59 @@ final class ScrollState {
         createdLo = 0
         createdHi = -1
     }
+
+    func resetForReuse() {
+        revealRowLookup = nil
+        insetTop = 0
+        insetBottom = 0
+        contentSize = CGSize.zero
+        renderedRange = 0..<0
+        createdRange = 0..<0
+        createdLo = 0
+        createdHi = -1
+        scrollOffset = CGPoint.zero
+        realizedKnown = false
+        rowsPlaced = false
+        hasFullGridOffsets = false
+        placedOrigin = CGPoint.zero
+        placedWidth = 0
+        placedProposal = CGSize.zero
+        placeFrom = Int.max
+        placeThrough = -1
+        rowOffsets = []
+        estimatedRowHeight = 0
+        offsetsValid = false
+        offsetsPlaced = false
+        totalHeight = 0
+        listBase = 0
+        listFollowed = false
+        choice = 0
+        displayOrder = nil
+        revealed = nil
+        revealedWidth = 0
+        revealFromX = .nan
+        pagerOffset = 0
+        pagerShown = -1
+        pagerKeep = -1
+        pagerShift = 0
+        insertedSpan = nil
+        reflowFrom = Int.max
+        reflowThrough = -1
+        stickyRows = nil
+        sectionRows = nil
+        grid = nil
+        gridAnchor = nil
+        fixedStickyRows = []
+        pinnedRow = nil
+        pinnedOffset = 0
+        boundaries = []
+        heldLayouts = []
+        measuresPages = false
+        sticksToBottom = true
+        contentLead = 0
+        elastic = false
+        resizeDeferred = false
+    }
 }
 
 extension Element {
@@ -764,6 +817,32 @@ public final class Element {
         touched = true
         cullPlain = 0
         for c in children { c.invalidateSubtreeLayout() }
+    }
+
+    func resetForReuse() {
+        scroll?.resetForReuse()
+        storedLink?.target = nil
+        storedLink = nil
+        storedHitFlags = 0
+        storedPaintKinds = 0
+        cachedLayoutParentKind = nil
+        cachedLayoutChildren = nil
+        frame = .zero
+        measuredFor = nil
+        measureMemo = nil
+        textMeasureWidth = .nan
+        textLayout = nil
+        renderObject = nil
+        rendered = false
+        walkStatic = false
+        mayPaint = false
+        layoutHeld = false
+        cullPlain = 0
+        needsLayout = true
+        subtreeNeedsLayout = true
+        dirty = [.created, .paint, .layout]
+        touched = true
+        for child in children { child.resetForReuse() }
     }
 
     public func invalidateLayout() {
@@ -1559,7 +1638,7 @@ public final class LoomRuntime {
     private var lazyRowResources: LazyRowResources?
     private var lazyLists: [Element] = []
     private var parkedLazyRows: [ObjectIdentifier: [Element]] = [:]
-    private let parkedLazyRowLimit = 512
+    private let parkedLazyRowLimit = 192
     private var storedLazyListGeneration = 0
     public var lazyListGeneration: Int { storedLazyListGeneration }
 
@@ -1814,7 +1893,9 @@ public final class LoomRuntime {
         var pool = parkedLazyRows[id] ?? []
         pool.append(row)
         if pool.count > parkedLazyRowLimit {
-            pool.removeFirst(pool.count - parkedLazyRowLimit)
+            let extra = pool.count - parkedLazyRowLimit
+            for dropped in pool.prefix(extra) { discardNestedParkedLazyRows(dropped) }
+            pool.removeFirst(extra)
         }
         parkedLazyRows[id] = pool
         if list.rowCount == 0 { discardParkedLazyRows(list) }
@@ -1822,6 +1903,11 @@ public final class LoomRuntime {
 
     private func discardParkedLazyRows(_ list: Element) {
         parkedLazyRows[ObjectIdentifier(list)] = nil
+    }
+
+    private func discardNestedParkedLazyRows(_ row: Element) {
+        if row.isLazy { discardParkedLazyRows(row) }
+        Element.withEach(row.children) { discardNestedParkedLazyRows($0) }
     }
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
@@ -1845,6 +1931,7 @@ public final class LoomRuntime {
         cancelParkedLazyRowRemoval(row)
         dropPendingRemoved(row)
         liveElements += lazyRowElementCount(row)
+        row.resetForReuse()
         row.parent = list
         let scope = row.scope
         let base = Int(node.locals)
