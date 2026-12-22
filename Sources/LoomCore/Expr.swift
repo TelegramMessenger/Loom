@@ -1135,6 +1135,24 @@ public enum VM {
         }
     }
 
+    static func integerPower(_ base: Int, _ exponent: Int) -> Int? {
+        guard exponent >= 0 else { return nil }
+        var result = 1, factor = base, remaining = exponent
+        while remaining > 0 {
+            if remaining & 1 != 0 {
+                let (product, overflow) = result.multipliedReportingOverflow(by: factor)
+                guard !overflow else { return nil }
+                result = product
+            }
+            remaining >>= 1
+            if remaining == 0 { break }
+            let (square, overflow) = factor.multipliedReportingOverflow(by: factor)
+            guard !overflow else { return nil }
+            factor = square
+        }
+        return result
+    }
+
     static func toInt(_ d: Double) -> Value {
         guard d.isFinite, abs(d) < 9.2e18 else { return .double(d) }
         return .int(Int(d))
@@ -1647,9 +1665,9 @@ public enum VM {
             guard let x = a0.asDouble, x >= 0 else { return .null }
             return .double(x.squareRoot())
         case .pow:
+            if case let .int(base) = a0, case let .int(exponent) = a1, let result = integerPower(base, exponent) { return .int(result) }
             guard let x = a0.asDouble, let y = a1.asDouble else { return .null }
             let r = Foundation.pow(x, y)
-            if case .int = a0, case let .int(e) = a1, e >= 0, r.magnitude < 9e15 { return .int(Int(r)) }
             return r.isFinite ? .double(r) : .null
         case .random:
             (env as? LoomSeedObserver)?.seed(a0.asInt ?? 0)

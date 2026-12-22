@@ -1524,9 +1524,9 @@ enum KMath {
     }
 
     static func pow(_ a: KS, _ b: KS) -> KS {
+        if let base = a.int, let exponent = b.int, let result = VM.integerPower(base, exponent) { return .int(result) }
         guard let x = a.asDouble, let y = b.asDouble else { return .null }
         let r = Foundation.pow(x, y)
-        if a.tag == KS.tInt, b.tag == KS.tInt, b.i >= 0, r.magnitude < 9e15 { return .int(Int(r)) }
         return r.isFinite ? .double(r) : .null
     }
 }

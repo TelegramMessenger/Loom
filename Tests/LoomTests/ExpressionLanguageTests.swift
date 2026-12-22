@@ -3,6 +3,17 @@ import XCTest
 @testable import LoomCore
 
 final class ExpressionLanguageTests: XCTestCase {
+    func testIntegerPowersStayExactInVMAndKernel() {
+        let cases: [(Int, Int, Value)] = [
+            (3, 34, .int(16_677_181_699_666_569)), (-2, 63, .int(.min)),
+            (-1, Int.max, .int(-1)), (2, 63, .double(0x1p63)), (2, -1, .double(0.5))
+        ]
+        for (base, exponent, expected) in cases {
+            XCTAssertEqual(VM.call(.pow, [.int(base), .int(exponent)], nil), expected)
+            XCTAssertEqual(KMath.pow(.int(base), .int(exponent)).value, expected)
+        }
+    }
+
     func testFixedPreservesIntegerDigitsBeyondDoublePrecision() {
         let expression = Expr(code: [.slot(0), .slot(1), .call(.fixed, 2)])
         for integer in [Int.min, -9_007_199_254_740_993, 9_007_199_254_740_993, Int.max] {
