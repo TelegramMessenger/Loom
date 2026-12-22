@@ -33,8 +33,10 @@ public enum ChartMath {
             lowerIndex = lowerBound(x, target: lower)
             upperIndex = upperBound(x, target: upper)
         } else {
-            lowerIndex = max(0, upperBound(x, target: lower) - 1)
-            upperIndex = lowerBound(x, target: upper)
+            let firstAtOrAfter = lowerBound(x, target: lower)
+            let firstAfter = upperBound(x, target: upper)
+            lowerIndex = firstAtOrAfter < x.count && x[firstAtOrAfter] == lower ? firstAtOrAfter : max(0, firstAtOrAfter - 1)
+            upperIndex = firstAfter > 0 && x[firstAfter - 1] == upper ? firstAfter - 1 : firstAfter
         }
         let firstIndex = min(x.count - 1, lowerIndex)
         let lastIndex = max(firstIndex, min(x.count - 1, upperIndex))
