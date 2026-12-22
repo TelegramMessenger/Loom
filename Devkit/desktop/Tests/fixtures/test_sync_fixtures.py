@@ -28,6 +28,21 @@ class SyncFixturesTests(unittest.TestCase):
                 file.write_text(source, encoding="utf-8")
             self.assertEqual(closure(root, {"sample": "screens"}), files)
 
+    def test_indented_and_tab_separated_imports_keep_their_modules(self):
+        files = {
+            "sample.loom": '  import "./label.loom"\n\timport\tparts from "./parts.loom"\nText(label + parts.suffix)',
+            "label.loom": 'let label = "Hello"',
+            "parts.loom": '\timport\t"./nested/suffix.loom"\nlet suffix = nestedSuffix',
+            "nested/suffix.loom": 'let nestedSuffix = "!"',
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name, source in files.items():
+                file = root / "screens" / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(source, encoding="utf-8")
+            self.assertEqual(closure(root, {"sample": "screens"}), files)
+
     def test_imports_cannot_leave_the_screen_directory(self) -> None:
         source = 'import "../outside/item.loom"\nimport "./outside/.."'
         with tempfile.TemporaryDirectory() as folder:
