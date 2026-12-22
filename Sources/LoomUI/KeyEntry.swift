@@ -404,7 +404,8 @@ final class LoomKeyEntryAccessibility: NSAccessibilityElement {
     }
 
     override func accessibilityPerformConfirm() -> Bool {
-        entry?.submit()
+        guard let entry, !entry.locked else { return false }
+        entry.submit()
         return true
     }
 }
