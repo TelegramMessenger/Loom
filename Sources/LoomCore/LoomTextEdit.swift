@@ -123,7 +123,8 @@ public struct LoomTextEdit: Equatable, Sendable {
         var made = String.UnicodeScalarView()
         var returned = false
         for scalar in insert.unicodeScalars {
-            let line = scalar == "\r" || (scalar == "\n" && !returned)
+            let separator = scalar == "\r" || scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029
+            let line = separator || (scalar == "\n" && !returned)
             returned = scalar == "\r"
             if line {
                 if multiline { made.append("\n") }
