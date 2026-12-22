@@ -158,7 +158,7 @@ enum LoomLinkScanner {
 
     private static func isHostUnit(_ unit: UInt16) -> Bool {
         if unit < 0x80 { return isASCIIAlphanumeric(unit) }
-        return unit < 0x2E80 && UnicodeScalar(unit)?.properties.isAlphabetic == true
+        return UnicodeScalar(unit)?.properties.isAlphabetic == true
     }
 
     private static func isMailUnit(_ unit: UInt16) -> Bool {

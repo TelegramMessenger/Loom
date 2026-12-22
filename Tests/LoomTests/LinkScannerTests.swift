@@ -37,6 +37,8 @@ final class LinkScannerTests: XCTestCase {
             ("example.com:soon", ["example.com"]),
             ("my_files.example.com", ["my_files.example.com"]),
             ("пример.рф/страница", ["пример.рф/страница"]),
+            ("例え.jp/ページ", ["例え.jp/ページ"]),
+            ("日本語.jp", ["日本語.jp"]),
             ("www.example.unknownzone/a", ["www.example.unknownzone/a"]),
             ("my_example.com", ["my_example.com"]),
             ("Example.Com", ["Example.Com"]),
