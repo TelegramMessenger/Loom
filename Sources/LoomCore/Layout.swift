@@ -561,6 +561,7 @@ public final class LayoutEngine {
         let ownChanged = (e.storedDirection ^ bits) & Element.directionRTL != 0
         e.storedDirection = bits
         guard ownChanged else { return }
+        if e.storedStyle.anchor != .null { e.dirty.insert(.paint) }
         if e.kind == .hscroll, !e.storedStyle.pager {
             e.contentSize = .zero
             e.scrollOffset.x = 0
