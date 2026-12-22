@@ -842,6 +842,13 @@ public enum ChartMath {
         let visHi = xMin + range.upperBound * span
         let visSpan = Swift.max(1e-9, visHi - visLo)
         var targetX = visLo + clamped * visSpan
+        if stepMidpointOffset && leadingInterval > 0 {
+            let index = min(n - 1, lowerBound(x, target: targetX))
+            let left = index == 0 ? xMin : x[index - 1]
+            let midpoint = left + (x[index] - left) * 0.5
+            let normalized = max(0, min(1, (midpoint - visLo) / visSpan))
+            return ChartHitResult(index: index, x: x[index], normalizedX: normalized)
+        }
         if stepMidpointOffset { targetX += stepInterval * 0.5 }
         let pos = lowerBound(x, target: targetX)
         let idx: Int
