@@ -891,6 +891,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let font = appliedTheme.font(e.effectiveFont)
             LoomCoreTextBackend.Label(e.style.placeholder, font: font, color: appliedTheme.color(nil, default: "secondary")).applyPlaceholder(to: field)
             field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
+            applyCaretColor(e, field)
             themeStats.natives += 1
         }
         for (id, e) in renderer.controls where e.kind == .textField && natives[id] == nil && fields[id] == nil {
