@@ -156,6 +156,12 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertThrowsError(try rename(#""\(name) \(format("\(n + 1)"))""#))
     }
 
+    func testStructuralRenameKeepsOptionalFieldNames() throws {
+        let source = "state name = \"a\"\nstate user = [name: \"b\"]\nText(user?.name ?? name).id(\"label\")"
+        let result = try LoomElementSource.edit(source, ["op": "rename", "element": "label", "from": "name", "toName": "caption"])
+        XCTAssertTrue(result.contains("Text(user?.name ?? caption)"), result)
+    }
+
     func testStructuralEditingKeepsMultilineStrings() throws {
         let literal = "\"\"\"\n    first\nsecond\n    \"\"\""
         let source = "VStack {\n    HStack {\n        Text(\(literal)).id(\"text\")\n    }.id(\"row\")\n    Text(\"other\").id(\"other\")\n}"
