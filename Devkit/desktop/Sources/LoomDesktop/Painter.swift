@@ -20,6 +20,7 @@ final class Painter {
     var pressed: Element?
     var field: Field?
     var selection: TextSelection?
+    var timeEntry: TimeEntry?
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -305,7 +306,8 @@ final class Painter {
         case .chart: chart(e, c, bounds)
         case .chartPreview: chartPreview(e, c, bounds)
         case .chartLegend: chartLegend(e, c, bounds)
-        case .timePicker, .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
+        case .timePicker: timePicker(e, c)
+        case .keyEntry, .voiceBlob, .glassWave, .scene3D, .particles:
             Log.note("no drawing for \(e.kind)")
         default: break
         }
