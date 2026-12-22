@@ -187,7 +187,11 @@ struct Access {
         var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
         switch e.kind {
         case .text:
-            if node.label.isEmpty { node.label = words(e) }
+            if s.accessibilityRole == "staticTextValue" {
+                if node.value.isEmpty { node.value = words(e) }
+            } else if node.label.isEmpty {
+                node.label = words(e)
+            }
         case .toggle:
             node.on = s.value != 0
         case .image where !s.checkmark.isEmpty:
@@ -204,6 +208,10 @@ struct Access {
             if !Field.secret(e) { node.value = field?.element === e ? field?.edit.text ?? "" : texts.text(e) }
         default:
             gather(e, &node)
+        }
+        if node.role == .text, !node.value.isEmpty {
+            node.label = node.label.isEmpty || node.label == node.value ? node.value : "\(node.label), \(node.value)"
+            node.value = ""
         }
         return node
     }

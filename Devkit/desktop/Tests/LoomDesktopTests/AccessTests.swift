@@ -235,4 +235,18 @@ final class AccessTests: XCTestCase {
         XCTAssertTrue(ready.allowed.contains(.press))
         XCTAssertEqual(ready.names, ["Later"])
     }
+
+    func testStaticTextReadsItsValueAfterItsLabel() throws {
+        let screen = try open("""
+        VStack {
+            HStack { Text("Total"); Text("$5") }.accessibility(role: "staticText")
+            Text("$7").accessibility("Balance", role: "staticTextValue")
+            Text("$9").accessibility(role: "staticTextValue")
+            Text("Plain")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Total, $5", "Balance, $7", "$9", "Plain"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .text, .text, .text])
+    }
 }
