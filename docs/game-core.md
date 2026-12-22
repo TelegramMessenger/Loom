@@ -163,6 +163,27 @@ tilemap castle(tiled: "castle.tmj")
 - Rendering: each visible 16 × 16 chunk is drawn once into one bitmap layer and cached; chunks outside the camera are culled, with at most 6 new chunks drawn per frame and at most 48 / 160 / 512 cached chunk bitmaps (untrusted / user / app). Unflipped tiles draw directly into their destination rectangles. Tiled flip flags use a per-tile orientation transform.
 - Limits: 4096 tiles per side, 1 M cells over all layers, 16 layers, 32 tilesets, 4096 objects, 8 MB of Tiled JSON.
 
+### External Tiled JSON tilesets in Swift
+
+`LoomTiledImport` can import a map and its tilesets from memory. Pass the map as `String` or `Data`, its path within a virtual resource root, and a dictionary of JSON tileset bytes keyed by normalized paths from that root:
+
+```swift
+import Foundation
+import LoomTiledImport
+
+let level = try LoomTiled.parse(mapData, mapPath: "maps/level.tmj", externalTilesets: [
+    "sets/forest.tsj": forestData
+])
+```
+
+A map entry `{"firstgid":17,"source":"../sets/forest.tsj"}` uses the map's `firstgid` and resolves the source relative to `maps/level.tmj`. If `forest.tsj` declares `"image":"../art/trees.png"`, the resulting `LoomTileset.image` is `art/trees.png`. Embedded atlas paths in this mode are relative to the map. The importer never opens files, fetches URLs or loads images. It does not search by basename.
+
+Use `/` in dictionary keys. References accept `/`, `\`, `.` and `..` within the root. Absolute paths, drive names, URLs, control characters, empty components and directory references are invalid. Both input and resolved paths must fit 256 UTF-8 bytes. The map and all referenced tileset documents together must fit `LoomTiled.maxBytes` (8 MiB); repeated references count each time, unused dictionary entries do not. The 32-tileset limit includes embedded sets.
+
+Supply standalone `.tsj` or `.json` tilesets with `tilewidth` and `tileheight` and, if present, `type` set to `tileset`. The map reference contains only `firstgid` and `source`; the external document cannot supply either. Tileset dimensions, counts and IDs must be integers. Atlas geometry, tile properties and collision objects use the embedded tileset parser. XML `.tsx`, image collections and nested references are not supported.
+
+The original `LoomTiled.parse(_:)` overloads and the `tiled:` compiler path still require embedded tilesets and keep only the atlas basename.
+
 ## Sprites
 
 ```swift
