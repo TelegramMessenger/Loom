@@ -350,4 +350,25 @@ final class BusyModifierTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "step"), .int(0))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
+
+    func testScriptedSelectAndMoveAreRefusedWhileBusy() throws {
+        let view = try makeView("""
+        state order = ["a", "b"]
+        state picked = 0
+        state moves = 0
+        VStack {
+            Segments(titles: ["One", "Two"], selected: picked).onChange { picked = newValue }.busy(pending).id("segments")
+            VStack {
+                for item in order key item { Text(item).frame(width: 100, height: 30).id(item) }
+                    .onMove { moves += 1 }
+            }.busy(pending)
+        }
+        """)
+        set(view, "pending", .bool(true))
+        XCTAssertFalse(view.automationSelect(try XCTUnwrap(view.element(id: "segments")), index: 1))
+        XCTAssertNotNil(view.automationMove(try XCTUnwrap(view.element(id: "a")), to: 1))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "picked")?.asDouble, 0)
+        XCTAssertEqual(view.runtime.value(of: "moves")?.asDouble, 0)
+    }
 }
