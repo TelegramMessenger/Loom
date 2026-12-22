@@ -618,6 +618,22 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertEqual(el.frame.height, 250)
     }
 
+    func testSkeletonLegendStaysInsideTheCard() throws {
+        for width in stride(from: CGFloat(280), through: 420, by: 2) {
+            let view = try mount("""
+            VStack(spacing: 0) {
+                Chart(type: .line, series: [], x: [], loading: true, skeletonSeries: 3, animated: false).id("chart")
+            }
+            """, state: [:], size: NSSize(width: width, height: 420))
+            let chart = try XCTUnwrap(view.element(id: "chart"))
+            let layer = try XCTUnwrap(chart.renderObject as? CALayer)
+            let skeleton = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? ChartSkeletonLayer }.first)
+            let mask = try XCTUnwrap(skeleton.sublayers?.first?.mask as? CAShapeLayer)
+            let bottom = try XCTUnwrap(mask.path).boundingBoxOfPath.maxY
+            XCTAssertLessThanOrEqual(bottom, chart.frame.height, "width \(width)")
+        }
+    }
+
     func testAnimationSettlesAndStopsFrameClock() throws {
         let sample = sampleData()
         let source = """
