@@ -275,6 +275,7 @@ final class GPUILayerState {
     private var knownReach: LoomMotionReach?
     var knownArea: CGRect??
     var spill: GPUILayerSpill?
+    var holdsNative: Bool?
 
     var cornerRadius: CGFloat { style.cornerRadius }
     var maskedCorners: CACornerMask { style.maskedCorners }
@@ -334,6 +335,7 @@ final class GPUILayerState {
         readFilter = false
         isHidden = layer.isHidden && !isRoot
         spill = nil
+        holdsNative = nil
         guard !isHidden else {
             isAnimated = false
             return
@@ -376,6 +378,7 @@ final class GPUILayerState {
     private func readTree() {
         knownReach = nil
         knownArea = nil
+        holdsNative = nil
         guard stale.contains(.tree) else { return }
         needsChildren = true
         needsMask = true

@@ -70,6 +70,7 @@ final class GPUIMirror {
     private var onlyChild: [ObjectIdentifier: CALayer?] = [:]
     private var kinds: [ObjectIdentifier: GPUIMirrorKind] = [:]
     private var glassContainers: [ObjectIdentifier: Bool] = [:]
+    private var occlusion: [LoomCover] = []
     private let colors = GPUIColors()
     private let encoder = GPUIDisplayEncoder()
 
@@ -148,6 +149,7 @@ final class GPUIMirror {
         isSnapped = false
         delay = 0
         onlyChild.removeAll(keepingCapacity: true)
+        occlusion.removeAll(keepingCapacity: true)
         colors.trim()
         resources.beginFrame()
         walkRoot(root, size: size)
@@ -478,10 +480,31 @@ final class GPUIMirror {
                     state.checksOrder = false
                 }
             }
-            for sublayer in ordered {
-                visit(sublayer, parent: state, space: space)
+            let saved = occlusion
+            var ahead: [[LoomCover]]?
+            if delay == 0, space.projection == nil, ordered.count > 1 || !saved.isEmpty {
+                var stacked = saved
+                if !saved.isEmpty { ahead = Array(repeating: saved, count: ordered.count) }
+                for index in ordered.indices.reversed() {
+                    ahead?[index] = stacked
+                    let before = stacked.count
+                    collectOcclusion(ordered[index], parent: state, space: space, depth: 0, into: &stacked)
+                    if ahead == nil, stacked.count > before { ahead = Array(repeating: saved, count: ordered.count) }
+                }
+            }
+            for (index, sublayer) in ordered.enumerated() {
+                occlusion = ahead?[index] ?? saved
+                if occluded(sublayer, parent: state, space: space) {
+                    statistics.visited += 1
+                    statistics.skipped += 1
+                    sublayer.emitted = nil
+                    sublayer.isDirty = false
+                } else {
+                    visit(sublayer, parent: state, space: space)
+                }
                 if sublayer === flattened { items.append(.popLayer) }
             }
+            occlusion = saved
         }
     }
 
@@ -835,6 +858,91 @@ final class GPUIMirror {
         guard name.lowercased().contains("out") else { return .none }
         statistics.unsupported += 1
         return .some(.none)
+    }
+
+    private func occluded(_ state: GPUILayerState, parent: GPUILayerState, space: GPUIMirrorSpace) -> Bool {
+        guard !occlusion.isEmpty, delay == 0, space.projection == nil else { return false }
+        if state.isStale || state.isAnimated || state.isHostedGlass { state.read(in: self, delay: delay) }
+        guard !state.isHidden, state.opacity > 0.001, !holdsNative(state) else { return false }
+        guard let paint = paintBounds(of: state, parent: parent, in: space) else { return false }
+        let visible = LoomOcclusion.visible(LoomRect(paint), in: LoomRect(space.clip))
+        return LoomOcclusion.covers(visible, by: occlusion, slop: 1 / max(scale, 1))
+    }
+
+    private func holdsNative(_ state: GPUILayerState) -> Bool {
+        if let known = state.holdsNative { return known }
+        if state.isStale { state.read(in: self, delay: delay) }
+        let found = state.kind == .native || children(of: state).contains(where: holdsNative) || mask(of: state).map(holdsNative) == true
+        state.holdsNative = found
+        return found
+    }
+
+    private func paintBounds(of state: GPUILayerState, parent: GPUILayerState, in space: GPUIMirrorSpace) -> CGRect? {
+        let placed = space.child(state.geometry, of: parent.geometry)
+        guard !placed.facesAway, placed.space.projection == nil, GPUIMirrorSpace.isAligned(placed.space.upright) else { return nil }
+        var area = placed.space.rect(state.geometry.bounds)
+        guard area.origin.x.isFinite, area.origin.y.isFinite, area.size.width.isFinite, area.size.height.isFinite else { return nil }
+        if state.shadowOpacity > 0, !state.masksToBounds, let shadow = state.shadow {
+            let pad = 3 * shadow.radius * placed.space.scale
+            let dx = shadow.offset.width * placed.space.scale
+            let dy = shadow.offset.height * placed.space.scale * (placed.space.flipped ? 1 : -1)
+            area = area.union(area.offsetBy(dx: dx, dy: dy).insetBy(dx: -pad, dy: -pad))
+        }
+        if !state.masksToBounds {
+            if let overflow = overflow(of: state, in: state.geometry.bounds) { area = area.union(placed.space.rect(overflow)) }
+            if !children(of: state).isEmpty, overflows(state) { area = outline(of: state, in: placed.space) }
+        }
+        return area
+    }
+
+    private func collectOcclusion(_ state: GPUILayerState, parent: GPUILayerState, space: GPUIMirrorSpace, depth: Int, into covers: inout [LoomCover]) {
+        guard depth <= 3 else { return }
+        if state.isStale || state.isAnimated || state.isHostedGlass { state.read(in: self, delay: delay) }
+        guard !state.isHidden, state.opacity == 1, state.filter == nil, state.layer.mask == nil else { return }
+        guard state.kind != .material, state.kind != .backdrop, state.kind != .native, state.kind != .emitter, state.kind != .replicator else { return }
+        guard !state.isGlassContainer, !state.isHostedGlass else { return }
+        guard state.layer.backgroundFilters?.isEmpty ?? true, state.layer.filters?.isEmpty ?? true else { return }
+        let placed = space.child(state.geometry, of: parent.geometry)
+        guard !placed.facesAway, placed.space.projection == nil else { return }
+        var clip = placed.space
+        if state.masksToBounds { clip.clip = clip.clip.intersection(clip.rect(state.geometry.bounds)) }
+        if let cover = opaqueCover(state, in: clip) {
+            covers.append(cover)
+            return
+        }
+        guard depth < 3, state.kind == .plain || state.kind == .transform else { return }
+        guard !(state.layer is ScrollLayer) else { return }
+        let kids = children(of: state)
+        guard kids.count <= 8 else { return }
+        for child in kids { collectOcclusion(child, parent: state, space: clip, depth: depth + 1, into: &covers) }
+    }
+
+    private func opaqueCover(_ state: GPUILayerState, in space: GPUIMirrorSpace) -> LoomCover? {
+        guard state.kind == .plain || state.kind == .gradient else { return nil }
+        guard GPUIMirrorSpace.isAligned(space.upright) else { return nil }
+        let rect = space.rect(state.geometry.bounds)
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width > 0, rect.size.height > 0 else { return nil }
+        guard opaqueFill(state) else { return nil }
+        let visible = LoomOcclusion.visible(LoomRect(rect), in: LoomRect(space.clip))
+        guard coversSibling(visible) else { return nil }
+        let radius = state.isContinuous ? state.cornerRadius * CALayer.loomContinuousCornerExpansion : state.cornerRadius
+        guard visible == LoomRect(rect) || radius == 0 else { return nil }
+        let radii = space.radii(radius, corners: state.maskedCorners, size: state.geometry.bounds.size)
+        return LoomCover(rect: visible, minXMinY: CGFloat(radii.topLeft), maxXMinY: CGFloat(radii.topRight),
+                         maxXMaxY: CGFloat(radii.bottomRight), minXMaxY: CGFloat(radii.bottomLeft))
+    }
+
+    private func coversSibling(_ rect: LoomRect) -> Bool {
+        rect.width * rect.height >= 4096 || (rect.width >= 64 && rect.height >= 64)
+    }
+
+    private func opaqueFill(_ state: GPUILayerState) -> Bool {
+        if state.background & 0xFF == 0xFF { return true }
+        if state.kind == .gradient, let colors = (state.shown as? CAGradientLayer)?.colors as? [CGColor], colors.count > 1 {
+            return colors.allSatisfy { color($0) & 0xFF == 0xFF }
+        }
+        guard state.kind == .plain, state.contents?.fills == true else { return false }
+        return isOpaque(state)
     }
 
     private func covers(_ state: GPUILayerState, _ bounds: CGRect) -> Bool {

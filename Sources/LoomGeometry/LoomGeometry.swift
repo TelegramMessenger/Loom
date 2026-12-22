@@ -61,6 +61,27 @@ public struct LoomRect: Hashable, Sendable {
         point.x >= minX && point.x < maxX && point.y >= minY && point.y < maxY
     }
 
+    @inlinable public func contains(_ other: LoomRect) -> Bool {
+        contains(other, slop: 0)
+    }
+
+    @inlinable public func contains(_ other: LoomRect, slop: CGFloat) -> Bool {
+        guard !isNull, !other.isNull, !isEmpty, !other.isEmpty else { return false }
+        return other.minX >= minX + slop && other.minY >= minY + slop && other.maxX <= maxX - slop && other.maxY <= maxY - slop
+    }
+
+    @inlinable public func intersects(_ other: LoomRect) -> Bool {
+        guard !isNull, !other.isNull, !isEmpty, !other.isEmpty else { return false }
+        return minX < other.maxX && other.minX < maxX && minY < other.maxY && other.minY < maxY
+    }
+
+    @inlinable public func union(_ other: LoomRect) -> LoomRect {
+        if isNull || isEmpty { return other }
+        if other.isNull || other.isEmpty { return self }
+        let left = min(minX, other.minX), top = min(minY, other.minY)
+        return LoomRect(x: left, y: top, width: max(maxX, other.maxX) - left, height: max(maxY, other.maxY) - top)
+    }
+
     @inlinable public func insetBy(dx: CGFloat, dy: CGFloat) -> LoomRect {
         guard !isNull, width >= 2 * dx, height >= 2 * dy else { return .null }
         return LoomRect(x: minX + dx, y: minY + dy, width: width - 2 * dx, height: height - 2 * dy)
