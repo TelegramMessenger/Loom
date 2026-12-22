@@ -5043,12 +5043,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private let warmQueue = DispatchQueue(label: "loom.text.warm", qos: .userInitiated)
+    private struct WarmTemplate {
+        let expr: Expr
+        let key: TextKey
+        let widths: [CGFloat]
+        let spansInk: ColorRef?
+    }
     private struct WarmState {
         var upTo: [ObjectIdentifier: Int] = [:]
         var downTo: [ObjectIdentifier: Int] = [:]
         var widths: [ObjectIdentifier: [CGFloat]] = [:]
         var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int)] = [:]
-        var templates: [ObjectIdentifier: [(Expr, TextKey, [CGFloat])]] = [:]
+        var templates: [ObjectIdentifier: [WarmTemplate]] = [:]
+
+        func viewportsAhead(_ id: ObjectIdentifier) -> Int {
+            templates[id]?.contains { $0.spansInk != nil } == true ? 3 : 4
+        }
     }
     private var warm = WarmState()
 
@@ -5074,26 +5084,37 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         defer { swap(&w, &warm) }
         let slack = viewportRows / 2
         let sameInputs = w.inputs[id].map { $0.row == ObjectIdentifier(row) && $0.version == textSystem.learnedVersion } ?? false
-        if sameInputs, let up = w.upTo[id], let down = w.downTo[id], up >= index + viewportRows * 4 - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
-        let templates: [(Expr, TextKey, [CGFloat])]
+        if sameInputs, let up = w.upTo[id], let down = w.downTo[id], up >= index + viewportRows * w.viewportsAhead(id) - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
+        let templates: [WarmTemplate]
         if sameInputs, let cached = w.templates[id] {
             templates = cached
         } else {
-            w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion)
-            var found: [(Expr, TextKey, [CGFloat])] = []
+            var found: [WarmTemplate] = []
             row.forEachDescendant { d in
-                guard d.locals.count == row.locals.count, let x = runtime.textExpr(of: d) else { return }
+                guard d.locals.count == row.locals.count else { return }
+                if let x = runtime.spansExpr(of: d) {
+                    if let box = d.textLayout as? TextBox, box.wrapped, box.key.host == nil, box.width < .greatestFiniteMagnitude {
+                        textSystem.learn(d.node, box.width)
+                    }
+                    let widths = textSystem.learnedWidths(d.node)
+                    guard widths.count == 1, d.style.counter.isEmpty, d.style.secretText.isEmpty else { return }
+                    let ink: ColorRef = d.effectiveForeground ?? .token("text")
+                    found.append(WarmTemplate(expr: x, key: TextSystem.key(text: "", like: d), widths: widths, spansInk: ink))
+                    return
+                }
+                guard let x = runtime.textExpr(of: d) else { return }
                 let key = TextSystem.key(text: "", like: d)
                 guard canShapeInBackground(key) else { return }
-                found.append((x, key, textSystem.learnedWidths(d.node)))
+                found.append(WarmTemplate(expr: x, key: key, widths: textSystem.learnedWidths(d.node), spansInk: nil))
             }
+            w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion)
             w.templates[id] = found
             templates = found
         }
         guard !templates.isEmpty else { return }
         var signature: [CGFloat] = []
         for t in templates {
-            signature += t.2
+            signature += t.widths
             signature.append(-1)
         }
         if w.widths[id] != signature {
@@ -5101,7 +5122,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             w.upTo[id] = nil
             w.downTo[id] = nil
         }
-        let ahead = index + viewportRows * 4
+        let ahead = index + viewportRows * w.viewportsAhead(id)
         let behind = max(0, index - viewportRows * 3)
         let up = w.upTo[id] ?? index
         let down = w.downTo[id] ?? index
@@ -5119,16 +5140,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let generation = text.currentGeneration
         warmQueue.async {
             var keys: [(key: TextKey, widths: [CGFloat])] = []
+            var wrapped: [(key: TextKey, width: CGFloat)] = []
             for (slots, rows) in jobs {
                 for locals in rows {
-                    for (x, k, widths) in templates {
-                        var key = k
-                        key.text = VM.eval(x, slots: slots, locals: locals, env: env, program: program).text
-                        keys.append((key, widths))
+                    for t in templates {
+                        let value = VM.eval(t.expr, slots: slots, locals: locals, env: env, program: program)
+                        guard let ink = t.spansInk else {
+                            var key = t.key
+                            key.text = value.text
+                            keys.append((key, t.widths))
+                            continue
+                        }
+                        guard !value.isNull, LoomHostText.id(value) == nil, LoomSpans.parse(value).images.isEmpty else { continue }
+                        let key = TextSystem.key(spans: value, from: t.key, ink: ink)
+                        for width in t.widths { wrapped.append((key, width)) }
                     }
                 }
             }
             text.warm(keys, generation: generation)
+            text.warmWrapped(wrapped, generation: generation)
         }
     }
 

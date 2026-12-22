@@ -5040,8 +5040,12 @@ public final class LoomRuntime {
         return nil
     }
 
-    public func textExpr(of e: Element) -> Expr? {
-        guard e.kind == .text, let p = nodes[Int(e.node)].prop(.text), case let .expr(x) = p else { return nil }
+    public func textExpr(of e: Element) -> Expr? { contentExpr(.text, of: e) }
+
+    public func spansExpr(of e: Element) -> Expr? { contentExpr(.spans, of: e) }
+
+    private func contentExpr(_ key: PropKey, of e: Element) -> Expr? {
+        guard e.kind == .text, let p = nodes[Int(e.node)].prop(key), case let .expr(x) = p else { return nil }
         return exprs[Int(x)]
     }
 
