@@ -590,8 +590,18 @@ public final class P2World {
         shapes[id].fat = shapeAABB(id, xf).inflated(margin)
         shapes[id].proxy = data.tree == 0 ? staticTree.insert(shapes[id].fat, data: id) : dynamicTree.insert(shapes[id].fat, data: id)
         markMoved(id)
+        if sims[body].type == .static || d.sensor { wakeOverlaps(of: id) }
         if sims[body].type != .static { updateMass(body) }
         return id
+    }
+
+    private func wakeOverlaps(of shape: Int32) {
+        let box = shapeAABB(shape, sims[shapes[shape].body].transform)
+        dynamicTree.visit(box, stack: &broadPhase[0].stack) { id in
+            let other = shapes[id]
+            guard shouldCollide(shape, id), box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
+            wake(other.body)
+        }
     }
 
     @inline(__always) func isLiveShape(_ shape: Int32) -> Bool {

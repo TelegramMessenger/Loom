@@ -193,6 +193,24 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(ends, 1)
     }
 
+    func testStaticShapeAddedOverASleepingBodyTouchesIt() {
+        for sensor in [false, true] {
+            let w = P2World()
+            _ = ground(w)
+            let b = w.createBody(P2BodyDef(type: .dynamic, position: V2(0, 0.5)))
+            w.addShape(b, .circle(0.5))
+            for _ in 0..<240 { w.step(1 / 60.0) }
+            XCTAssertFalse(w.isAwake(b))
+            let area = w.createBody(P2BodyDef(type: .static, position: V2(0, 0.5)))
+            var shape = P2ShapeDef()
+            shape.sensor = sensor
+            shape.events = true
+            w.addShape(area, .box(halfWidth: 0.25, halfHeight: 0.25, center: .zero, angle: 0, radius: 0), shape)
+            w.step(1 / 60.0)
+            XCTAssertEqual(sensor ? w.sensorBeginEventsList.count : w.contactBeginEvents.count, 1, "sensor \(sensor)")
+        }
+    }
+
     func testSensorEvents() {
         let w = P2World()
         let s = w.createBody(P2BodyDef(type: .static, position: V2(0, 1)))
