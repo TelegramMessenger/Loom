@@ -290,11 +290,13 @@ final class StreamedText {
         let bounds = CGRect(origin: .zero, size: new.size)
         let origin = TextLayer.origin(next, bounds: bounds, inset: new.inset, align: new.align)
         var kept: (image: CGImage, top: CGFloat, height: Int)?
-        if let old = key, let box, let image, image.width == width, image.height == height, old.ink == box.inkVersion, old.mode == new.mode,
+        if let old = key, let box, let image, image.width == width, old.ink == box.inkVersion, old.mode == new.mode,
+           image.height == height || !box.backgrounds.contains(where: { $0.pill || $0.block }) && !next.backgrounds.contains(where: { $0.pill || $0.block }),
            old.scale == scale, old.color == new.color, old.space == new.space, old.inset == new.inset,
            origin == TextLayer.origin(box, bounds: CGRect(origin: .zero, size: old.size), inset: old.inset, align: old.align),
            let top = next.unchangedHeight(since: box) {
-            kept = (image, top, max(0, Int(((top + origin.y + outset.height) * scale).rounded(.up))))
+            let rows = Int(((top + origin.y + outset.height) * scale).rounded(.up))
+            if rows > 0, rows <= min(height, image.height) { kept = (image, top, rows) }
         }
         let drawn = LoomBitmap.draw(width: width, height: height, space: new.space) { ctx in
             if let kept {
@@ -302,7 +304,7 @@ final class StreamedText {
                 ctx.clip(to: CGRect(x: 0, y: height - kept.height, width: width, height: kept.height))
                 ctx.setBlendMode(.copy)
                 ctx.interpolationQuality = .none
-                ctx.draw(kept.image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.draw(kept.image, in: CGRect(x: 0, y: height - kept.image.height, width: width, height: kept.image.height))
                 ctx.restoreGState()
                 ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height - kept.height))
             }
