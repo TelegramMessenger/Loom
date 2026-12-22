@@ -103,7 +103,7 @@ extension LoomView {
             var previous = tracker.lists[id]?.rows ?? [:]
             var current: [Value: LoomLazyAppearances.Row] = [:]
             for row in list.children {
-                guard let key = runtime.rowKey(of: row) else { continue }
+                guard let key = runtime.rowKey(of: row), current[key] == nil else { continue }
                 let instance = ObjectIdentifier(row)
                 let found = handlers(in: row)
                 let kept = previous.removeValue(forKey: key)

@@ -90,6 +90,34 @@ final class LazyAppearanceTests: XCTestCase {
         XCTAssertEqual(Set(ints(view, "appeared")), realizedKeys(view).union([0, 1]))
     }
 
+    func testRowsSharingAKeyAppearOnce() throws {
+        let doc = try Document(data: LoomCompiler.compile("""
+        state items = [0, 0, 1, 2]
+        state appeared = []
+        state disappeared = []
+        ScrollView {
+            LazyVStack {
+                for it in items key it {
+                    Text("\\(it)").frame(height: 60)
+                        .onAppear { appeared = appeared + [it] }
+                        .onDisappear { disappeared = disappeared + [it] }
+                }
+            }
+        }.frame(width: 300, height: 300)
+        """).encoded())
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        XCTAssertEqual(ints(view, "appeared"), [0, 1, 2])
+        view.runtime.set("items", .list([0, 0, 1].map { .int($0) }))
+        view.updateNow()
+        XCTAssertEqual(ints(view, "appeared"), [0, 1, 2])
+        XCTAssertEqual(ints(view, "disappeared"), [2])
+    }
+
     func testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt() throws {
         let doc = try Document(data: LoomCompiler.compile("""
         state items = range(0, 2)
