@@ -441,7 +441,7 @@ extension LoomView {
             let titles = LoomTokenFieldControl.tokens(e.style.steps).map(\.title) + (e.style.text.isEmpty ? [] : [e.style.text])
             return LoomAccessibilityInfo(role: role, label: explicitLabel.isEmpty ? e.style.placeholder : explicitLabel, value: titles.joined(separator: ", "), help: explicitHelp, enabled: enabled)
         case .segments:
-            let titles = (e.style.steps.asList ?? []).map { $0.text }
+            let titles = LoomSegmentOption.read(e.style.steps).map(\.title)
             let i = Int(exactly: e.style.value.rounded(.towardZero)).flatMap { titles.indices.contains($0) ? $0 : nil }
             return LoomAccessibilityInfo(role: role, label: explicitLabel, value: i.map { titles[$0] }, help: explicitHelp, enabled: enabled)
         case .chart:
@@ -669,8 +669,9 @@ extension LoomView {
 
     func segmentActions(for e: Element) -> [NSAccessibilityCustomAction] {
         guard e.kind == .segments, !e.style.disabled else { return [] }
+        let options = LoomSegmentOption.read(e.style.steps)
         return (e.style.steps.asList ?? []).enumerated().map { index, title in
-            NSAccessibilityCustomAction(name: title.text, handler: { [weak self, weak e] in
+            NSAccessibilityCustomAction(name: options[index].title, handler: { [weak self, weak e] in
                 guard let self, let e, !e.style.disabled, !e.style.hidden,
                       let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
                 self.pickSegment(e, index, changed: Double(index) != e.style.value.rounded(.towardZero))
