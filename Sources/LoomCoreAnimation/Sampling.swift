@@ -18,7 +18,14 @@ extension LoomScalarTrack {
     public func sample(elapsed: Double) -> Double? {
         guard elapsed.isFinite, isValid else { return nil }
         let time = max(0, elapsed)
-        let phase = repeats ? time.truncatingRemainder(dividingBy: duration) / duration : min(1, time / duration)
+        let phase: Double
+        if repeats {
+            let nearest = (time / duration).rounded()
+            let atBoundary = nearest < 0x1p53 && nearest * duration == time
+            phase = atBoundary ? 0 : time.truncatingRemainder(dividingBy: duration) / duration
+        } else {
+            phase = min(1, time / duration)
+        }
         let t = curve.progress(phase)
         switch values {
         case let .tween(from, to):

@@ -57,12 +57,12 @@ public struct ReplicaPhase: Equatable, Sendable {
         let cycles = (local / cycleDuration).rounded(.down)
         guard cycles < Double(Int.max) else { return nil }
         var cycle = Int(cycles)
-        var time = local - cycles * cycleDuration
-        if time >= cycleDuration {
+        if cycle > 0, local < cycles * cycleDuration {
+            cycle -= 1
+        } else if Double(cycle + 1) > cycles, local >= Double(cycle + 1) * cycleDuration {
             cycle += 1
-            time = 0
         }
-        time = max(0, time)
+        let time = cycle == 0 ? local : max(0, local - Double(cycle) * cycleDuration)
         let position = directed(cyclePosition(time), copyIndex: copyIndex)
         return .active(elapsed: local, cycle: cycle, phase: position.phase, reversed: position.reversed)
     }
