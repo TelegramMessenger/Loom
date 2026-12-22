@@ -50,7 +50,7 @@ extension Renderer {
         layer.convert(layer.bounds, to: root)
     }
 
-    func zoomEligible(_ e: Element, layer l: LoomLayer, oldVisual: CGRect, newSize: CGSize, animated: Bool, created: Bool, still: Bool) -> Bool {
+    func zoomPreEligible(_ e: Element, layer l: LoomLayer, animated: Bool, created: Bool, still: Bool) -> Bool {
         guard animated, !created, !still, zoomGroup == nil else { return false }
         guard e.layoutParent?.isLazyGrid == true else { return false }
         guard !e.children.isEmpty || (l.sublayers?.isEmpty == false) else { return false }
@@ -58,6 +58,11 @@ extension Renderer {
         let style = e.style
         guard style.rotation == 0, style.scale == 1, style.scaleX == 1, style.scaleY == 1, style.offsetX == 0, style.offsetY == 0 else { return false }
         guard case .null = style.rotation3D, case .null = style.transform else { return false }
+        return true
+    }
+
+    func zoomEligible(_ e: Element, layer l: LoomLayer, oldVisual: CGRect, newSize: CGSize, animated: Bool, created: Bool, still: Bool) -> Bool {
+        guard zoomPreEligible(e, layer: l, animated: animated, created: created, still: still) else { return false }
         let shown = l.presentation() ?? l
         guard Renderer.plainZoomTransform(shown.transform) else { return false }
         return LoomUniformScale.isUniform(from: Renderer.loomSize(oldVisual.size), to: Renderer.loomSize(newSize))
@@ -117,9 +122,6 @@ extension Renderer {
         guard let group = zoomGroup, let oldVisual, !created, let curve else {
             withoutLayerActions {
                 layer.removeAnimation(forKey: Renderer.zoomAnimationKey)
-                if layer.pressTransform == nil, layer.animation(forKey: Renderer.zoomAnimationKey) == nil, !CATransform3DIsIdentity(layer.transform) {
-                    layer.transform = CATransform3DIdentity
-                }
             }
             return
         }
@@ -128,7 +130,6 @@ extension Renderer {
         if LoomUniformScale.framesMatch(Renderer.loomRect(expected), Renderer.loomRect(oldVisual)) {
             withoutLayerActions {
                 layer.removeAnimation(forKey: Renderer.zoomAnimationKey)
-                if layer.pressTransform == nil { layer.transform = CATransform3DIdentity }
             }
             return
         }

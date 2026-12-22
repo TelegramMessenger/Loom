@@ -2740,8 +2740,9 @@ final class Renderer {
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
             let grouped = zoomGroup != nil
-            let oldVisualRoot = visualFrameInRoot(l)
-            let zooming = zoomEligible(e, layer: l, oldVisual: oldVisualRoot, newSize: box.size, animated: l.animating, created: created, still: still) && sizeChanged
+            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created, still: still)
+            let oldVisualRoot = (grouped || zoomCandidate) ? visualFrameInRoot(l) : nil
+            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(e, layer: l, oldVisual: $0, newSize: box.size, animated: l.animating, created: created, still: still) } == true
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
@@ -2816,7 +2817,7 @@ final class Renderer {
                 }
             }
             let zoomCurve = l.curve
-            if zooming, let zoomCurve {
+            if zooming, let zoomCurve, let oldVisualRoot {
                 let newRoot = modelFrameInRoot(l)
                 let oldHost = root.convert(oldVisualRoot, to: host)
                 applyZoomFlip(l, from: oldHost, to: l.frame, curve: zoomCurve, anchor: anchor, compensateRadius: true)

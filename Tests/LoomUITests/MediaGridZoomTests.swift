@@ -240,6 +240,31 @@ final class MediaGridZoomTests: XCTestCase {
         XCTAssertEqual(tile.cornerRadius, 2, accuracy: 0.1)
     }
 
+    func testDescendantStyleTransformSurvivesAZoom() throws {
+        let view = try make("""
+        state items = []
+        state columns = 3
+        ScrollView {
+            LazyGrid(columns: columns, spacing: 2) {
+                for it in items key it.id {
+                    ZStack {
+                        Rect().fill("#3366cc").fillWidth().fillHeight()
+                        Rect().fill("#ffffff").frame(width: 18, height: 10).scale(0.8).rotation(12).id("b\\(it.id)")
+                    }.frame(width: "100%").aspect(1).clip().animation(.snappy).id("c\\(it.id)")
+                }
+            }
+        }
+        """)
+        let badge = try layer(view, "b0")
+        let before = badge.transform
+        XCTAssertFalse(CATransform3DIsIdentity(before))
+        view.runtime.set("columns", .int(6), animation: 0.3)
+        view.updateNow()
+        XCTAssertTrue(CATransform3DEqualToTransform(badge.transform, before))
+        XCTAssertNil(badge.animation(forKey: "bounds"))
+        XCTAssertNil(badge.animation(forKey: "position"))
+    }
+
     func testMaskedPhotoClipFollowsTheTileAtTheEndOfZoom() throws {
         let view = try make(zoom)
         let tile = try layer(view, "c3")
