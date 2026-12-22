@@ -119,6 +119,14 @@ pub fn wait() -> bool {
     POOL.changed.wait_timeout_while(state, Duration::from_secs(20), |s| s.0 > 0).is_ok_and(|(_, late)| !late.timed_out())
 }
 
+const MAX_PREPARED: usize = 32;
+
+struct Prepared {
+    image: Arc<RenderImage>,
+    painted: bool,
+    idle: u32,
+}
+
 #[derive(Default)]
 struct Media {
     handle: u64,
@@ -128,9 +136,7 @@ struct Media {
     wanted: Option<i64>,
     tick: i64,
     pixels: Option<Pixmap>,
-    prepared: HashMap<(u32, u8), Arc<RenderImage>>,
-    painted: bool,
-    idle: u32,
+    prepared: HashMap<(u32, u8), Prepared>,
 }
 
 #[derive(Default)]
@@ -243,7 +249,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.tick = tick;
                     if pixels.is_some() {
                         media.pixels = pixels;
-                        s.retired.extend(media.prepared.drain().map(|(_, image)| image));
+                        s.retired.extend(media.prepared.drain().map(|(_, entry)| entry.image));
                     } else {
                         media.failed = media.pixels.is_none();
                     }
@@ -256,17 +262,21 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 
 fn retire_idle(store: &mut Store) {
     for media in &mut store.items {
-        if media.painted {
-            media.idle = 0;
-        } else {
-            media.idle = media.idle.saturating_add(1);
-            if media.idle >= crate::budget::PREPARED_IDLE_SWEEPS {
-                store
-                    .retired
-                    .extend(media.prepared.drain().map(|(_, image)| image));
+        media.prepared.retain(|_, entry| {
+            if entry.painted {
+                entry.painted = false;
+                entry.idle = 0;
+                true
+            } else {
+                entry.idle = entry.idle.saturating_add(1);
+                if entry.idle >= crate::budget::PREPARED_IDLE_SWEEPS {
+                    store.retired.push(entry.image.clone());
+                    false
+                } else {
+                    true
+                }
             }
-        }
-        media.painted = false;
+        });
     }
 }
 
@@ -379,14 +389,27 @@ pub fn loom_image_paint(
             media.wanted = Some(tick);
             submit(Job::Frame(s.generation, index, media.handle, tick));
         }
-        media.painted = true;
-        media.idle = 0;
         let key = (tint, (opacity.clamp(0., 1.) * 255.).round() as u8);
-        if let Some(image) = media.prepared.get(&key) {
-            return Some(image.clone());
+        if let Some(entry) = media.prepared.get_mut(&key) {
+            entry.painted = true;
+            entry.idle = 0;
+            return Some(entry.image.clone());
         }
         let image = prepare(media.pixels.as_ref()?, tint, key.1)?;
-        media.prepared.insert(key, image.clone());
+        if media.prepared.len() >= MAX_PREPARED {
+            media.prepared.retain(|_, entry| {
+                if entry.painted {
+                    true
+                } else {
+                    s.retired.push(entry.image.clone());
+                    false
+                }
+            });
+            if media.prepared.len() >= MAX_PREPARED {
+                s.retired.extend(media.prepared.drain().map(|(_, entry)| entry.image));
+            }
+        }
+        media.prepared.insert(key, Prepared { image: image.clone(), painted: true, idle: 0 });
         Some(image)
     });
     let Some(data) = data else { return false };
@@ -523,8 +546,8 @@ mod tests {
         STORE.with_borrow_mut(|s| {
             let media = &mut s.items[0];
             let (w, h) = media.size;
-            media.prepared.insert((0, 255), dummy_image(w, h));
-            media.prepared.insert((1, 255), dummy_image(w, h));
+            media.prepared.insert((0, 255), Prepared { image: dummy_image(w, h), painted: true, idle: 0 });
+            media.prepared.insert((1, 255), Prepared { image: dummy_image(w, h), painted: true, idle: 0 });
         });
         assert_eq!(cpu_bytes(), decoded * 3);
         reset();
@@ -545,10 +568,9 @@ mod tests {
                     data: vec![0; 8 * 8 * 4],
                 }),
                 prepared: HashMap::from([
-                    ((0, 255), dummy_image(8, 8)),
-                    ((0, 128), dummy_image(8, 8)),
+                    ((0, 255), Prepared { image: dummy_image(8, 8), painted: true, idle: 0 }),
+                    ((0, 128), Prepared { image: dummy_image(8, 8), painted: true, idle: 0 }),
                 ]),
-                painted: true,
                 ..Media::default()
             });
         });
@@ -558,6 +580,37 @@ mod tests {
         STORE.with_borrow_mut(retire_idle);
         assert_eq!(cpu_bytes(), 8 * 8 * 4);
         STORE.with_borrow(|s| assert!(s.items[0].prepared.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn fading_media_evicts_unused_opacity_copies_and_caps_cache() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        let handle = open_sample();
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                handle,
+                size: (8, 8),
+                pixels: Some(Pixmap {
+                    width: 8,
+                    height: 8,
+                    data: vec![0; 8 * 8 * 4],
+                }),
+                ..Media::default()
+            });
+        });
+        for step in 0..40u8 {
+            let opacity = f32::from(step) / 255.0;
+            assert!(loom_image_paint(1, 0., 0., 0., 8., 8., 0., 0., 8., 8., 0., 0., 0., 0., 0, opacity));
+            STORE.with_borrow(|s| assert!(s.items[0].prepared.len() <= MAX_PREPARED));
+            STORE.with_borrow_mut(retire_idle);
+        }
+        // Only the last painted opacity copy survives after a sweep; earlier fade steps were evicted.
+        STORE.with_borrow(|s| {
+            assert_eq!(s.items[0].prepared.len(), 1);
+            assert!(s.items[0].prepared.contains_key(&(0, 39)));
+        });
         reset();
     }
 }
