@@ -171,4 +171,33 @@ final class Codegen3DSafetyTests: XCTestCase {
             "body3d type is one of .breakable, .chain, .character, .cloth, .custom, .dynamic, .kinematic, .rope, .sensor, .soft, .static, .vehicle, .wheel"
         )
     }
+
+    func testHexColorRejectsSignedStringsAndDecimalCoercion() {
+        XCTAssertNil(Codegen.hexColor(.string("#-12345")))
+        XCTAssertNil(Codegen.hexColor(.string("#+12345")))
+        XCTAssertNil(Codegen.hexColor(.string("-12345")))
+        XCTAssertNil(Codegen.hexColor(.string("+12345")))
+        XCTAssertNil(Codegen.hexColor(.string("5")))
+        XCTAssertNil(Codegen.hexColor(.bool(true)))
+        XCTAssertFalse(Codegen.hexColor8(.string("#+1234567")))
+        XCTAssertFalse(Codegen.hexColor8(.string("+1234567")))
+        XCTAssertEqual(Codegen.hexColor(.string("112233")), 0x112233)
+        XCTAssertEqual(Codegen.hexColor(.string("123")), 0x112233)
+        XCTAssertEqual(Codegen.hexColor(.int(0x112233)), 0x112233)
+        XCTAssertEqual(Codegen.hexColor(.string("#1a2B3c")), 0x1a2b3c)
+        XCTAssertTrue(Codegen.hexColor8(.string("#1a2B3c80")))
+        XCTAssertEqual(
+            compileErrorMessage("""
+            voxels hero(
+                palette: ["a": "#-12345"],
+                size: [1, 1, 1],
+                data: "a"
+            )
+            Scene3D(camera: .perspective) {
+                Voxels("hero")
+            }
+            """),
+            "voxels palette colour for a is \"#rrggbb\""
+        )
+    }
 }

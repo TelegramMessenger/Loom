@@ -129,7 +129,7 @@ extension Codegen {
     static func hexColor8(_ v: Value) -> Bool {
         guard case var .string(s) = v else { return false }
         if s.hasPrefix("#") { s.removeFirst() }
-        return s.count == 8 && UInt32(s, radix: 16) != nil
+        return s.count == 8 && s.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
     static let sway3DLabels: Set<String> = ["wind", "push", "radius", "stiffness", "damping", "amount", "kick"]
@@ -701,11 +701,11 @@ extension Codegen {
     }
 
     static func hexColor(_ v: Value) -> Int? {
-        if let i = v.asInt, i >= 0, i <= 0xFFFFFF { return i }
+        if case let .int(i) = v, i >= 0, i <= 0xFFFFFF { return i }
         guard case var .string(s) = v else { return nil }
         if s.hasPrefix("#") { s.removeFirst() }
         if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        guard s.count == 6, let n = Int(s, radix: 16) else { return nil }
+        guard s.count == 6, s.allSatisfy({ $0.isASCII && $0.isHexDigit }), let n = Int(s, radix: 16) else { return nil }
         return n
     }
 
