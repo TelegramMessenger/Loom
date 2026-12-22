@@ -535,7 +535,7 @@ final class Painter {
             loom_path_stroke(ink.faded(c.alpha).packed, Float(1.5 * c.t.magnitude), 1, 1)
         }
         let area = CGRect(x: inset, y: 0, width: max(0, bounds.width - inset - 8), height: bounds.height)
-        let block = Field.block(e, type, width: area.width + 16)
+        let block = Field.block(e, type, width: area.width + 16, active: active)
         let multiline = e.kind == .textField && e.style.lineLimit > 1
         let top = Double(multiline ? 5 : (area.height - block.size.height) / 2)
         c.clipping(area, Radii()) { inner in
@@ -545,6 +545,13 @@ final class Painter {
                 let from = active.bytes(active.selection.lowerBound, secure: e.style.secure), to = active.bytes(active.selection.upperBound, secure: e.style.secure)
                 for rect in block.rects(from, to) {
                     inner.fill(rect.offsetBy(dx: CGFloat(left), dy: CGFloat(top)), palette.ink(.token("accent"), "accent").faded(0.3))
+                }
+            }
+            if let active, let marked = active.marked, !marked.isEmpty {
+                let from = active.bytes(marked.lowerBound, secure: e.style.secure), to = active.bytes(marked.upperBound, secure: e.style.secure)
+                let underline = palette.ink(e.effectiveForeground, "text").faded(0.75)
+                for rect in block.rects(from, to) {
+                    inner.fill(CGRect(x: CGFloat(left) + rect.minX, y: CGFloat(top) + rect.maxY - 1.5, width: rect.width, height: 1.5), underline)
                 }
             }
             inner.text(block, x: left, y: top, width: Double(area.width), align: multiline ? e.style.textAlign : .start)

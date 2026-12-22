@@ -5,6 +5,17 @@ import LoomCompiler
 import LoomUI
 import LoomBenchSupport
 
+let args = CommandLine.arguments
+if args.count >= 2, args[1] == "animation" {
+    do {
+        try animationBench(Array(args.dropFirst(2)))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(1)
+    }
+}
+
 if let reason = LoomBenchCounters.unavailableReason { FileHandle.standardError.write(Data("instruction counts read 0: \(reason)\n".utf8)) }
 
 struct Sample {
@@ -272,7 +283,6 @@ func hitBench() {
     exit(0)
 }
 
-let args = CommandLine.arguments
 if args.count >= 2, args[1] == "rows" {
     rowsBench(count: args.count >= 3 ? Int(args[2]) ?? 400 : 400, iterations: args.count >= 4 ? Int(args[3]) ?? 10 : 10, variant: args.count >= 5 ? args[4] : "inline")
 } else if args.count >= 2, args[1] == "create" {

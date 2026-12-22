@@ -2,7 +2,13 @@ use ndk::native_window::NativeWindow;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
-use wgpu::{util::DeviceExt, *};
+use std::time::Instant;
+use wgpu::*;
+
+pub struct DrawTiming {
+    pub submit_at: Instant,
+    pub present_at: Instant,
+}
 
 struct Window(NativeWindow);
 
@@ -28,6 +34,8 @@ pub struct Gpu {
     atlas: Texture,
     group: BindGroup,
     config: SurfaceConfiguration,
+    vertices: Buffer,
+    vertex_capacity: usize,
 }
 
 impl Gpu {
@@ -51,13 +59,17 @@ impl Gpu {
         let mut config = surface
             .get_default_config(&adapter, w, h)
             .ok_or("no surface format")?;
-        config.format = surface
-            .get_capabilities(&adapter)
+        let caps = surface.get_capabilities(&adapter);
+        config.format = caps
             .formats
             .into_iter()
             .find(|f| matches!(f, TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm))
             .ok_or("no unorm surface")?;
-        config.present_mode = PresentMode::Fifo;
+        config.present_mode = if caps.present_modes.contains(&PresentMode::Mailbox) {
+            PresentMode::Mailbox
+        } else {
+            PresentMode::Fifo
+        };
         surface.configure(&device, &config);
         let shader = device.create_shader_module(include_wgsl!("paint.wgsl"));
         let attributes = vertex_attr_array![
@@ -119,6 +131,13 @@ impl Gpu {
                 resource: BindingResource::TextureView(&atlas.create_view(&Default::default())),
             }],
         });
+        let vertex_capacity = 256;
+        let vertices = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: (vertex_capacity * size_of::<InstanceData>()) as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             surface,
             device,
@@ -127,9 +146,11 @@ impl Gpu {
             atlas,
             group,
             config,
+            vertices,
+            vertex_capacity,
         })
     }
-    pub fn draw(&mut self, size: [u32; 2], items: &[InstanceData], masks: &[u8]) -> bool {
+    pub fn draw(&mut self, size: [u32; 2], items: &[InstanceData], masks: &[u8]) -> Option<DrawTiming> {
         if [self.config.width, self.config.height] != size {
             [self.config.width, self.config.height] = size;
             self.surface.configure(&self.device, &self.config);
@@ -139,7 +160,7 @@ impl Gpu {
             e => {
                 log::warn!("surface {e:?}");
                 self.surface.configure(&self.device, &self.config);
-                return false;
+                return None;
             }
         };
         if !masks.is_empty() {
@@ -158,11 +179,18 @@ impl Gpu {
                 },
             );
         }
-        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(items),
-            usage: BufferUsages::VERTEX,
-        });
+        if items.len() > self.vertex_capacity {
+            self.vertex_capacity = items.len().next_power_of_two();
+            self.vertices = self.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: (self.vertex_capacity * size_of::<InstanceData>()) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !items.is_empty() {
+            self.queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(items));
+        }
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
@@ -180,11 +208,16 @@ impl Gpu {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.draw(0..4, 0..items.len() as u32);
         }
         self.queue.submit([encoder.finish()]);
+        let submit_at = Instant::now();
         self.queue.present(frame);
-        true
+        let present_at = Instant::now();
+        Some(DrawTiming {
+            submit_at,
+            present_at,
+        })
     }
 }

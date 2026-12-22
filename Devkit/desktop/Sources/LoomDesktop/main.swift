@@ -1,6 +1,10 @@
 import CLoomHost
 import Foundation
 import LoomCore
+#if os(Windows) && LOOM_PLATFORM_SERVICES
+import PlatformServices
+import WindowsClipboard
+#endif
 
 enum Desktop {
     static var screen: Screen?
@@ -94,6 +98,15 @@ if CommandLine.arguments.contains("--help") {
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
+    #if os(Windows) && LOOM_PLATFORM_SERVICES
+    WindowsPlatform.install()
+    Screen.copy = WindowsPlatform.copy
+    loom_host_on_paste {
+        guard let screen = Desktop.screen, screen.editing,
+              let text = Platform.current.pasteboard.string(forType: .string) else { return }
+        screen.type(text)
+    }
+    #endif
     let screen = try options.home ? Desktop.start(options) : Screen(options)
     Desktop.screen = screen
     Desktop.steps = options.steps

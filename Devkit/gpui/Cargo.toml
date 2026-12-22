@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:loom_media"]
+desktop = ["dep:clipboard-win", "dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:loom_media"]
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
 
 [dependencies]
@@ -16,6 +16,9 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 loom_media = { path = "../media", optional = true }
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+clipboard-win = { version = "5.5", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow = "1"

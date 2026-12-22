@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 
 public final class LoomNavigationController<Screen: AnyObject> {
     public let stage: LoomNavigationStage
@@ -367,6 +368,10 @@ public final class LoomNavigationStage: NSView {
     }
 
     public static func move(_ view: NSView, to x: CGFloat, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, timing: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard x.isFinite else {
+            completion?(false)
+            return
+        }
         let origin = view.frame.origin
         let target = NSPoint(x: x, y: origin.y)
         guard let layer = view.layer else {
@@ -375,29 +380,31 @@ public final class LoomNavigationStage: NSView {
             return
         }
         let moving = layer.animation(forKey: positionKey) != nil
-        let from = moving ? layer.presentation().map { NSPoint(x: $0.frame.minX, y: origin.y) } ?? origin : origin
-        if !animated || duration <= 0 || duration.isNaN {
-            if moving { layer.removeAnimation(forKey: positionKey) }
-        } else if from != target {
-            let offset = NSPoint(x: from.x - target.x, y: 0)
+        let from = moving ? layer.presentation()?.frame.minX ?? origin.x : origin.x
+        guard let plan = LoomBasicAnimation(from: Double(from), to: Double(x), duration: duration, animated: animated) else {
+            if moving && (!animated || !duration.isFinite || duration <= 0 || target != origin) {
+                layer.removeAnimation(forKey: positionKey)
+            }
             view.setFrameOrigin(target)
-            animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: duration, curve: curve, timing: timing, additive: true, completion: completion)
+            completion?(true)
             return
         }
+        let offset = NSPoint(x: CGFloat(plan.from - plan.to), y: 0)
         view.setFrameOrigin(target)
-        completion?(true)
+        animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: plan.duration, curve: curve, timing: timing, additive: true, completion: completion)
     }
 
     public static func fade(_ view: NSView, to value: Float, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, timing: CAMediaTimingFunction? = nil) {
-        guard let layer = view.layer else { return }
+        guard value.isFinite, let layer = view.layer else { return }
+        let target = min(1, max(0, value))
         let moving = layer.animation(forKey: opacityKey) != nil
         let from = moving ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
-        if !animated || duration <= 0 || duration.isNaN {
-            if moving { layer.removeAnimation(forKey: opacityKey) }
-        } else if from != value {
-            animate(layer, key: opacityKey, from: from, to: value, duration: duration, curve: curve, timing: timing)
+        if let plan = LoomBasicAnimation(from: Double(from), to: Double(target), duration: duration, animated: animated) {
+            animate(layer, key: opacityKey, from: Float(plan.from), to: Float(plan.to), duration: plan.duration, curve: curve, timing: timing)
+        } else if moving && (!animated || !duration.isFinite || duration <= 0 || target != layer.opacity) {
+            layer.removeAnimation(forKey: opacityKey)
         }
-        layer.opacity = value
+        layer.opacity = target
     }
 
     private static func animate(_ layer: CALayer, key: String, keyPath: String? = nil, from: Any, to: Any, duration: CFTimeInterval, curve: CAMediaTimingFunctionName?, timing: CAMediaTimingFunction? = nil, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {

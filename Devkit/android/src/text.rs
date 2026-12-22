@@ -20,6 +20,7 @@ struct Text {
     size: f32,
     blocks: HashMap<u32, Block>,
     next: u32,
+    cjk_loaded: bool,
 }
 impl Text {
     fn new() -> Self {
@@ -41,6 +42,20 @@ impl Text {
             size: 1.,
             blocks: HashMap::new(),
             next: 0,
+            cjk_loaded: false,
+        }
+    }
+    fn ensure_cjk(&mut self, text: &str) {
+        if self.cjk_loaded || !text.chars().any(|c| c >= '\u{2E80}') {
+            return;
+        }
+        self.cjk_loaded = true;
+        if let Err(e) = self
+            .fonts
+            .db_mut()
+            .load_font_file("/system/fonts/NotoSansCJK-Regular.ttc")
+        {
+            log::warn!("NotoSansCJK-Regular.ttc: {e}");
         }
     }
     fn layout(&mut self, width: f32, limit: u32, truncation: u32) -> u32 {
@@ -115,6 +130,8 @@ pub fn loom_text_span(
     kern: f32,
 ) {
     TEXT.with_borrow_mut(|t| {
+        let raw = text.to_str();
+        t.ensure_cjk(raw);
         t.size = t.size.max(size);
         let attrs = Attrs::new()
             .family(Family::SansSerif)
@@ -127,7 +144,7 @@ pub fn loom_text_span(
             } else {
                 Style::Normal
             });
-        t.spans.push((text.to_str().to_owned(), attrs));
+        t.spans.push((raw.to_owned(), attrs));
     });
 }
 #[ffi_export]
