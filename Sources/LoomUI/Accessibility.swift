@@ -176,7 +176,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard mountedRowProxy != false, let view = view, let element = element, isCurrentLink(element) else { return false }
+        guard mountedRowProxy != false, let view = view, let element = element, !view.isBusy(element), isCurrentLink(element) else { return false }
         if isActionlessGroupRowProxy {
             if isVirtualRowProxy { _ = view.prepareAccessibilityRowAction(element) }
             return false
@@ -217,7 +217,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func accessibilityPerformDecrement() -> Bool { adjust(up: false) }
 
     private func adjust(up: Bool) -> Bool {
-        guard let view else { return false }
+        guard let view, let element, !view.isBusy(element) else { return false }
         guard link == nil, mountedRowProxy != false, view.adjust(element, up: up) else { return view.step(element, up: up) }
         NSAccessibility.post(element: self, notification: .valueChanged)
         return true
@@ -297,6 +297,12 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
         let actions = view.moveActions(for: element) + view.sliderActions(for: element) + view.segmentActions(for: element) + view.chartActions(for: element) + view.namedActions(for: element)
+        if view.runtime.hasBusy {
+            for action in actions {
+                let handler = action.handler
+                action.handler = { [weak element] in element?.isInBusySubtree != true && handler?() == true }
+            }
+        }
         return actions.isEmpty ? nil : actions
     }
 

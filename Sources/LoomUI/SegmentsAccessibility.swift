@@ -85,7 +85,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let view, let element, let index,
+        guard isAccessibilityEnabled(), let view, let element, !view.isBusy(element), let index,
               let layer = element.renderObject as? SegmentsLayer else { return false }
         view.pickSegment(element, index, changed: index != layer.selectedIndex)
         return true

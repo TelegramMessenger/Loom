@@ -3942,7 +3942,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     @discardableResult
     func openMenu(_ e: Element, event: NSEvent) -> Bool {
-        guard let a = e.style.onMenu else { return false }
+        guard let a = e.style.onMenu, !isBusy(e) else { return false }
         menuEvent = event
         defer { menuEvent = nil }
         runtime.perform(action: a, on: e, arguments: e.style.menuPoint ? menuPointArguments(e, event) : [])

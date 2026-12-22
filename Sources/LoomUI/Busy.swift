@@ -20,6 +20,8 @@ extension LoomView {
         return false
     }
 
+    func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+
     public var hasBusyElement: Bool { runtime.hasBeenBusy && LoomView.containsBusy(runtime.root) }
 
     func syncBusyAnnouncement() {

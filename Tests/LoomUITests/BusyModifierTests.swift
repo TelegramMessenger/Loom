@@ -91,6 +91,84 @@ final class BusyModifierTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
     }
 
+    func testVoiceOverActionsRecheckTheBusyParentWhenInvoked() throws {
+        let view = try makeView("""
+        VStack {
+            Text("Size").id("size")
+                .onTap { taps += 1 }
+                .onMenu { taps += 1 }
+                .accessibilityAdjustable(increment: { taps += 1 }, decrement: { taps += 1 })
+                .accessibilityAction("Reset") { taps += 1 }
+        }.busy(pending)
+        """)
+        let ax = LoomAccessibilityElement()
+        ax.view = view
+        ax.element = try XCTUnwrap(view.element(id: "size"))
+        let reset = try XCTUnwrap(ax.accessibilityCustomActions()?.first)
+        set(view, "pending", .bool(true))
+        XCTAssertFalse(ax.accessibilityPerformPress())
+        XCTAssertFalse(ax.accessibilityPerformShowMenu())
+        XCTAssertFalse(ax.accessibilityPerformIncrement())
+        XCTAssertFalse(ax.accessibilityPerformDecrement())
+        XCTAssertEqual(reset.handler?(), false)
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
+        set(view, "pending", .bool(false))
+        XCTAssertTrue(ax.accessibilityPerformShowMenu())
+        XCTAssertTrue(ax.accessibilityPerformIncrement())
+        XCTAssertEqual(reset.handler?(), true)
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(3))
+    }
+
+    func testVoiceOverLinksWaitForTheBusyParent() throws {
+        let view = try makeView("""
+        VStack {
+            Text("[Terms](terms)").markdown().onLink { taps += 1 }.id("terms")
+        }.busy(pending)
+        """)
+        let ax = LoomAccessibilityElement()
+        ax.view = view
+        ax.element = try XCTUnwrap(view.element(id: "terms"))
+        set(view, "pending", .bool(true))
+        XCTAssertFalse(ax.accessibilityPerformPress())
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
+        set(view, "pending", .bool(false))
+        XCTAssertTrue(ax.accessibilityPerformPress())
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+    }
+
+    func testVoiceOverSegmentsWaitForTheBusyParent() throws {
+        let view = try makeView("""
+        VStack {
+            Segments(titles: [["id": "a", "title": "One"], ["id": "b", "title": "Two"]], selected: 0)
+                .onTap { taps += 1 }.onMenu { taps += 1 }.id("tabs")
+        }.busy(pending)
+        """)
+        let tabs = try XCTUnwrap(view.element(id: "tabs"))
+        let layer = try XCTUnwrap(tabs.renderObject as? SegmentsLayer)
+        let item = try XCTUnwrap(layer.accessibilityItems(view: view, element: tabs, parent: view).last)
+        set(view, "pending", .bool(true))
+        XCTAssertFalse(item.accessibilityPerformPress())
+        XCTAssertFalse(item.accessibilityPerformShowMenu())
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
+        set(view, "pending", .bool(false))
+        XCTAssertTrue(item.accessibilityPerformPress())
+        XCTAssertTrue(item.accessibilityPerformShowMenu())
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(2))
+    }
+
+    func testVoiceOverOpensTheMenuOfAParentThatIsNotBusy() throws {
+        let view = try makeView("""
+        VStack {
+            Text("Size").busy(true).id("size")
+        }.onMenu { taps += 1 }
+        """)
+        let ax = LoomAccessibilityElement()
+        ax.view = view
+        ax.element = try XCTUnwrap(view.element(id: "size"))
+        XCTAssertTrue(ax.accessibilityPerformShowMenu())
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+    }
+
     func testABusyViewKeepsItsLookAndIsNotDisabled() throws {
         let view = try makeView(row)
         set(view, "pending", .bool(true))
