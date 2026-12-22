@@ -42,15 +42,15 @@ pub(super) struct Layer {
     used: bool,
 }
 
+/// Side of a scratch page. Groups whose children change every frame are
+/// packed into shared pages that render in one pass per page.
 pub(super) const PAGE: u32 = 2048;
-const SHORT_PAGE_HEIGHT: u32 = 256;
 pub(super) const GUTTER: u32 = 2;
 
 pub(super) struct Page {
     pub level: u32,
-    pub height: u32,
-    pub texture: GpuTexture,
-    owns_texture: bool,
+    pub target: usize,
+    pub used: (u32, u32),
     pub scene: Scene,
     x: u32,
     y: u32,
@@ -65,14 +65,22 @@ impl Page {
             self.x = 0;
             self.shelf = 0;
         }
-        if self.x + w > PAGE || self.y + h > self.height {
+        if self.x + w > PAGE || self.y + h > PAGE {
             return None;
         }
         let at = (self.x + GUTTER, self.y + GUTTER);
         self.x += w;
         self.shelf = self.shelf.max(h);
+        self.used.0 = self.used.0.max(self.x);
+        self.used.1 = self.used.1.max(self.y + h);
         Some(at)
     }
+}
+
+struct Spare {
+    texture: GpuTexture,
+    returned: u64,
+    page_request: Option<(u32, u32)>,
 }
 
 #[derive(Default)]
@@ -83,7 +91,7 @@ pub(in crate::v2) struct Cache {
     layer_seen: Map<Vec<u8>, (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
-    pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
+    pool: Map<(u32, u32), Vec<Spare>>,
     pool_bytes: usize,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
@@ -131,8 +139,21 @@ impl Cache {
     }
 
     #[cfg(test)]
-    pub(in crate::v2) fn pooled_pages(&self, height: u32) -> usize {
-        self.pool.get(&(PAGE, height)).map_or(0, Vec::len)
+    pub(in crate::v2) fn returned_pages(&self) -> usize {
+        self.pool
+            .values()
+            .flatten()
+            .filter(|spare| spare.page_request.is_some() && spare.returned == self.frame)
+            .count()
+    }
+
+    #[cfg(test)]
+    pub(in crate::v2) fn returned_page(&self, size: (u32, u32)) -> Option<&GpuTexture> {
+        self.pool
+            .get(&size)?
+            .iter()
+            .find(|spare| spare.page_request.is_some() && spare.returned == self.frame)
+            .map(|spare| &spare.texture)
     }
 
     #[cfg(test)]
@@ -186,7 +207,7 @@ impl Cache {
         }
         for layer in std::mem::take(&mut self.transient) {
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
-                self.give(layer.size, texture);
+                self.give(layer.size, texture, None);
             }
         }
         self.tiles.retain(|_, (_, used)| *used);
@@ -198,15 +219,20 @@ impl Cache {
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
-            if page.owns_texture {
-                self.give((PAGE, page.height), page.texture);
-            }
         }
+        self.retain_spares(|spare| frame.saturating_sub(spare.returned) <= POOL_IDLE_FRAMES);
+    }
+
+    pub(super) fn discard_spare_pages(&mut self) {
+        self.retain_spares(|spare| spare.page_request.is_none());
+    }
+
+    fn retain_spares(&mut self, keep: impl Fn(&Spare) -> bool) {
         let mut freed = 0usize;
         self.pool.retain(|size, textures| {
             let bytes = texture_bytes(*size);
             let before = textures.len();
-            textures.retain(|(_, returned)| frame.saturating_sub(*returned) <= POOL_IDLE_FRAMES);
+            textures.retain(&keep);
             freed += (before - textures.len()) * bytes;
             !textures.is_empty()
         });
@@ -220,26 +246,41 @@ impl Cache {
     fn recycle(&mut self, layer: Layer) {
         self.layer_bytes -= Self::layer_size(&layer);
         for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
-            self.give(layer.size, texture);
+            self.give(layer.size, texture, None);
         }
     }
 
     /// Returns a render target to the pool once nothing draws it any more.
-    pub(super) fn give(&mut self, size: (u32, u32), texture: GpuTexture) {
+    pub(super) fn give(
+        &mut self,
+        size: (u32, u32),
+        texture: GpuTexture,
+        page_request: Option<(u32, u32)>,
+    ) {
         let bytes = texture_bytes(size);
         if self.pool_bytes + bytes <= POOL_BUDGET {
             self.pool_bytes += bytes;
-            self.pool
-                .entry(size)
-                .or_default()
-                .push((texture, self.frame));
+            self.pool.entry(size).or_default().push(Spare {
+                texture,
+                returned: self.frame,
+                page_request,
+            });
         }
     }
 
     pub(super) fn take(&mut self, size: (u32, u32)) -> Option<GpuTexture> {
-        let (texture, _) = self.pool.get_mut(&size)?.pop()?;
+        let spare = self.pool.get_mut(&size)?.pop()?;
         self.pool_bytes -= texture_bytes(size);
-        Some(texture)
+        Some(spare.texture)
+    }
+
+    pub(super) fn take_fitted_page(&mut self, size: (u32, u32)) -> Option<GpuTexture> {
+        let spares = self.pool.get_mut(&size)?;
+        let i = spares.iter().rposition(|spare| {
+            spare.returned + 1 == self.frame && spare.page_request == Some(size)
+        })?;
+        self.pool_bytes -= texture_bytes(size);
+        Some(spares.swap_remove(i).texture)
     }
 
     /// Whether an uncached layer was also drawn in the previous frame, in
@@ -260,15 +301,8 @@ impl Cache {
 
     /// Reserves a rectangle in this frame's scratch pages, or None if it is
     /// larger than a page.
-    pub(super) fn slot(
-        &mut self,
-        renderer: &mut MetalRenderer,
-        level: u32,
-        w: u32,
-        h: u32,
-    ) -> Result<Option<(usize, u32, u32)>> {
-        let padded_height = h + 2 * GUTTER;
-        if w + 2 * GUTTER > PAGE || padded_height > PAGE {
+    pub(super) fn slot(&mut self, level: u32, w: u32, h: u32) -> Result<Option<(usize, u32, u32)>> {
+        if w + 2 * GUTTER > PAGE || h + 2 * GUTTER > PAGE {
             return Ok(None);
         }
         let last = self.pages.iter().rposition(|page| page.level == level);
@@ -280,38 +314,15 @@ impl Cache {
         let shared = if last.is_none() && level >= 2 {
             self.pages
                 .iter()
-                .find(|page| page.level == level - 2 && page.height >= padded_height)
+                .find(|page| page.level == level - 2)
+                .map(|page| page.target)
         } else {
             None
         };
-        let owns_texture = shared.is_none();
-        let (height, texture) = if let Some(page) = shared {
-            (page.height, Some(page.texture.clone()))
-        } else if let Some(texture) = self.take((PAGE, PAGE)) {
-            (PAGE, Some(texture))
-        } else if last.is_none() && padded_height <= SHORT_PAGE_HEIGHT {
-            (SHORT_PAGE_HEIGHT, self.take((PAGE, SHORT_PAGE_HEIGHT)))
-        } else {
-            (PAGE, None)
-        };
-        let texture = match texture {
-            Some(texture) => texture,
-            None => {
-                // Rendering an empty scene allocates a private render target.
-                let previous = renderer.take_scene_texture();
-                renderer.set_scene_texture(None);
-                let result = renderer.render_scene(&Scene::default(), dimensions(PAGE, height)?);
-                let texture = renderer.take_scene_texture();
-                renderer.set_scene_texture(previous);
-                result?;
-                texture.context("missing scratch page")?
-            }
-        };
         let mut page = Page {
             level,
-            height,
-            texture,
-            owns_texture,
+            target: shared.unwrap_or(self.pages.len()),
+            used: (0, 0),
             scene: self.spare_scenes.pop().unwrap_or_default(),
             x: 0,
             y: 0,

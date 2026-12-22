@@ -294,8 +294,14 @@ pub(super) fn paint(
         immediate: 0,
         level: 0,
     };
-    painter.draw(scene, state, 0..items.len())?;
-    painter.flush()?;
+    if let Err(error) = painter
+        .draw(scene, state, 0..items.len())
+        .and_then(|()| painter.flush(scene))
+    {
+        scene.clear();
+        *cache = Cache::default();
+        return Err(error);
+    }
     cache.finish();
     Ok(())
 }

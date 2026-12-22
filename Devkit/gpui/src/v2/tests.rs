@@ -1008,8 +1008,106 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         // faded over white.
         check(&pixels, 96, 48, 48, [64, 255, 64, 255]);
         assert_eq!(warm.cache.layer_count(), 0);
-        assert_eq!(warm.cache.pooled_pages(256), 2);
-        assert_eq!(warm.cache.pool_bytes(), 4 * 1024 * 1024);
+        assert_eq!(warm.cache.returned_pages(), 2);
+        assert_eq!(warm.cache.pool_bytes(), 2 * 256 * 256 * 4);
+    }
+}
+
+#[test]
+fn shared_scratch_target_fits_nested_masks_across_size_changes() {
+    let mut warm = surface(160, 96);
+    let mut first = None;
+    for width in [128., 124., 128., 124., 123.] {
+        let mut list = List::new();
+        list.quad([0., 0., 160., 96.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([2., 2., 4., 4.], RED);
+        list.push(11, &[F(-1.), 0, 0, F(-1.), F(144.), F(80.)]);
+        list.push(66, &[]);
+        list.quad([0., 0., 64., 64.], WHITE);
+        list.quad([96., 0., width - 96., 64.], WHITE);
+        list.push(67, &[]);
+        list.quad([0., 0., width, 64.], BLUE);
+        list.push(68, &[]);
+        list.push(12, &[]);
+        list.push(10, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(160, 96).read(&frame).unwrap());
+        check(&pixels, 160, 24, 16, [128, 128, 255, 255]);
+        check(&pixels, 160, 143, 79, [128, 128, 255, 255]);
+        check(&pixels, 160, 64, 48, [255; 4]);
+        check(&pixels, 160, 15, 16, [255; 4]);
+        assert_eq!(warm.cache.returned_pages(), 2);
+        if width == 123. {
+            assert_eq!(warm.cache.pool_bytes(), 2 * 256 * 256 * 4);
+        } else {
+            let page = warm.cache.returned_page((512, 256)).unwrap();
+            let original = first.get_or_insert_with(|| page.clone());
+            assert!(std::ptr::eq(&**original, &**page));
+            assert_eq!(warm.cache.pool_bytes(), (512 + 256) * 256 * 4);
+        }
+    }
+}
+
+#[test]
+fn scratch_targets_keep_exact_matches_when_page_sizes_swap() {
+    let frame = |outer, inner| {
+        let mut list = List::new();
+        list.quad([0., 0., 288., 80.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., outer, 64.], RED);
+        if inner > 0. {
+            list.push(66, &[]);
+            list.quad([0., 0., inner, 64.], WHITE);
+            list.push(67, &[]);
+            list.quad([0., 0., inner, 64.], BLUE);
+            list.push(68, &[]);
+        } else {
+            list.quad([0., 0., 4., 4.], BLUE);
+        }
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut warm = surface(288, 80);
+    let mut first = None;
+    for (outer, inner) in [(256., 120.), (192., 128.), (256., 120.)] {
+        let frame = frame(outer, inner);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(288, 80).read(&frame).unwrap());
+        check(&pixels, 288, 40, 20, [128, 128, 255, 255]);
+        check(&pixels, 288, 150, 40, [255, 128, 128, 255]);
+        assert_eq!(warm.cache.pool_bytes(), (512 + 256) * 256 * 4);
+        let small = warm.cache.returned_page((256, 256)).unwrap();
+        let large = warm.cache.returned_page((512, 256)).unwrap();
+        let original = first.get_or_insert_with(|| (small.clone(), large.clone()));
+        assert!(std::ptr::eq(&*original.0, &**small));
+        assert!(std::ptr::eq(&*original.1, &**large));
+    }
+
+    warm.read(&frame(257., 0.)).unwrap();
+    assert_eq!(warm.cache.returned_pages(), 1);
+    warm.read(&frame(258., 119.)).unwrap();
+    let small = warm.cache.returned_page((256, 256)).unwrap();
+    assert!(std::ptr::eq(&*first.unwrap().0, &**small));
+    for width in [259., 260., 261.] {
+        warm.read(&frame(width, 0.)).unwrap();
+    }
+    assert_eq!(warm.cache.pool_bytes(), 512 * 256 * 4);
+
+    for [(outer, inner), (next_outer, next_inner)] in [
+        [(255., 120.), (254., 119.)],
+        [(192., 129.), (191., 130.)],
+    ] {
+        let mut warm = surface(288, 80);
+        warm.read(&frame(256., 128.)).unwrap();
+        assert_eq!(warm.cache.pool_bytes(), 2 * 512 * 256 * 4);
+        warm.read(&frame(outer, inner)).unwrap();
+        assert_eq!(warm.cache.pool_bytes(), 2 * 512 * 256 * 4);
+        let frame = frame(next_outer, next_inner);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(288, 80).read(&frame).unwrap());
+        assert_eq!(warm.cache.pool_bytes(), (512 + 256) * 256 * 4);
     }
 }
 
@@ -1038,13 +1136,9 @@ fn tall_group_after_short_group_keeps_its_bottom_edge() {
         check(&pixels, 128, 24, 28, [128, 128, 255, 255]);
         check(&pixels, 128, 88, 578, [128, 128, 255, 255]);
         check(&pixels, 128, 88, 582, [255, 255, 255, 255]);
-        if step == 0 {
-            assert_eq!(surface.cache.pooled_pages(256), 1);
-            assert_eq!(surface.cache.pooled_pages(2048), 2);
-        }
+        assert_eq!(surface.cache.returned_pages(), 2);
+        assert_eq!(surface.cache.pool_bytes(), 2 * 256 * 1024 * 4);
     }
-    assert_eq!(surface.cache.pooled_pages(2048), 2);
-    assert_eq!(surface.cache.pool_bytes(), 32 * 1024 * 1024);
 }
 
 #[test]
@@ -1065,6 +1159,7 @@ fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
     };
     let mut s = surface(128, 128);
     let _ = s.read(&frame(0)).unwrap();
+    assert_eq!(s.cache.pool_bytes(), 2 * 256 * 256 * 4);
     let _ = s.read(&frame(1)).unwrap();
     assert_eq!(s.cache.layer_count(), 1);
     assert!(s.cache.pool_bytes() > 0);

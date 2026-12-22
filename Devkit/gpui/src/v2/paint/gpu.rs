@@ -118,9 +118,8 @@ fn ndc(bounds: Rect, x: f32, y: f32) -> [f32; 2] {
     ]
 }
 
-pub(super) struct Layer<'a> {
-    pub content: &'a GpuTexture,
-    pub mask: Option<&'a GpuTexture>,
+#[derive(Clone, Copy)]
+pub(super) struct Layer {
     /// Device positions of the texture's top-left, top-right, bottom-right
     /// and bottom-left corners.
     pub corners: [[f32; 2]; 4],
@@ -136,8 +135,10 @@ pub(super) struct Layer<'a> {
 pub(super) fn layer(
     renderer: &mut MetalRenderer,
     scene: &mut Scene,
-    state: State,
+    content_mask: ContentMask<Px>,
     layer: Layer,
+    content: &GpuTexture,
+    mask: Option<&GpuTexture>,
 ) -> Result<()> {
     let mut vertices = [0f32; 36];
     let [u0, v0, u1, v1] = layer.uv;
@@ -150,7 +151,7 @@ pub(super) fn layer(
     let mut uniforms = [0f32; 13];
     uniforms[11..].copy_from_slice(&layer.mask_offset);
     uniforms[0] = layer.opacity;
-    uniforms[1] = layer.mask.is_some() as u32 as f32;
+    uniforms[1] = mask.is_some() as u32 as f32;
     if let Some((clip, r)) = layer.rounded {
         uniforms[2..11].copy_from_slice(&[
             1.,
@@ -168,7 +169,7 @@ pub(super) fn layer(
         scene,
         CustomPass {
             bounds: layer.bounds,
-            content_mask: state.mask(),
+            content_mask,
             source: *SHADERS,
             vertex: "loom_layer_vertex",
             fragment: "loom_layer_fragment",
@@ -176,10 +177,7 @@ pub(super) fn layer(
             vertices: &vertices,
             vertex_count: 6,
         },
-        [
-            Some(layer.content.clone()),
-            Some(layer.mask.unwrap_or(layer.content).clone()),
-        ],
+        [Some(content.clone()), Some(mask.unwrap_or(content).clone())],
     )
 }
 

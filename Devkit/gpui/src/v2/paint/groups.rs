@@ -1,5 +1,5 @@
 use super::*;
-use cache::{GUTTER, PAGE};
+use cache::GUTTER;
 use gpu::GpuTexture;
 
 fn transform(p: &[u8]) -> Transform {
@@ -96,6 +96,58 @@ fn apply(m: Transform, x: f32, y: f32) -> [f32; 2] {
     [m.sx * x + m.kx * y + m.tx, m.ky * x + m.sy * y + m.ty]
 }
 
+#[derive(Clone, Default)]
+struct Target {
+    requested: (u32, u32),
+    size: (u32, u32),
+    texture: Option<GpuTexture>,
+}
+
+struct Pending {
+    target: usize,
+    layer: gpu::Layer,
+}
+
+fn bind_layers(
+    renderer: &mut MetalRenderer,
+    scene: &mut Scene,
+    targets: &[Target],
+    scratch: &mut Scene,
+) -> Result<()> {
+    for custom in &mut scene.customs {
+        let Some(pending) = custom.data.downcast_ref::<Pending>() else {
+            continue;
+        };
+        let target = &targets[pending.target];
+        let texture = target.texture.as_ref().context("missing scratch target")?;
+        let (w, h) = (target.size.0 as f32, target.size.1 as f32);
+        let mut layer = pending.layer;
+        let [x, y, right, bottom] = layer.uv;
+        layer.uv = [x / w, y / h, right / w, bottom / h];
+        let mask = (layer.mask_offset[0] != 0.).then_some(texture);
+        layer.mask_offset[0] /= w;
+        gpu::layer(renderer, scratch, custom.content_mask, layer, texture, mask)?;
+        custom.data = scratch.customs.pop().context("missing scratch draw")?.data;
+        scratch.clear();
+    }
+    Ok(())
+}
+
+fn render_target(
+    renderer: &mut MetalRenderer,
+    scene: &Scene,
+    size: Size<DevicePixels>,
+    spare: Option<GpuTexture>,
+) -> Result<GpuTexture> {
+    let previous = renderer.take_scene_texture();
+    renderer.set_scene_texture(spare);
+    let result = renderer.render_scene(scene, size);
+    let texture = renderer.take_scene_texture();
+    renderer.set_scene_texture(previous);
+    result?;
+    texture.context("missing offscreen target")
+}
+
 impl Painter<'_, '_> {
     /// Renders children into a private texture on the GPU. The command buffer
     /// is committed to the queue that later draws the frame, so the frame sees
@@ -118,13 +170,7 @@ impl Painter<'_, '_> {
         drawn?;
         scene.finish();
         self.cache.rasters += 1;
-        let previous = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(self.cache.take((w, h)));
-        let result = self.renderer.render_scene(&scene, size);
-        let texture = self.renderer.take_scene_texture();
-        self.renderer.set_scene_texture(previous);
-        result?;
-        texture.context("missing offscreen target")
+        render_target(self.renderer, &scene, size, self.cache.take((w, h)))
     }
 
     fn isolate(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
@@ -178,14 +224,30 @@ impl Painter<'_, '_> {
         // filtered edges of a rotated group match whichever one it uses.
         let padded = (sw + 2 * GUTTER, sh + 2 * GUTTER);
         let g = GUTTER as f32;
-        let own_uv = [
-            g / padded.0 as f32,
-            g / padded.1 as f32,
-            (g + sw as f32) / padded.0 as f32,
-            (g + sh as f32) / padded.1 as f32,
-        ];
-        let mut uv = own_uv;
-        let mut mask_offset = [0., 0.];
+        let (l, t, r, b) = (
+            source.left().0,
+            source.top().0,
+            source.right().0,
+            source.bottom().0,
+        );
+        let mut layer = gpu::Layer {
+            corners: [
+                apply(projection, l, t),
+                apply(projection, r, t),
+                apply(projection, r, b),
+                apply(projection, l, b),
+            ],
+            bounds: dest,
+            uv: [
+                g / padded.0 as f32,
+                g / padded.1 as f32,
+                (g + sw as f32) / padded.0 as f32,
+                (g + sh as f32) / padded.1 as f32,
+            ],
+            mask_offset: [0., 0.],
+            opacity: state.alpha,
+            rounded: (item.op == 7).then(|| state.shape(item.p)),
+        };
         let cached = self
             .cache
             .layer(&key)
@@ -196,40 +258,42 @@ impl Painter<'_, '_> {
             Some(_) => None,
             None if self.immediate > 0 || self.cache.layer_stable(&key) => None,
             // Children that change every frame share a scratch page.
-            None => self.cache.slot(self.renderer, self.level, wide, sh)?,
+            None => self.cache.slot(self.level, wide, sh)?,
         };
         let (content, mask) = if let Some(layer) = cached {
             layer
         } else if let Some((page, x, y)) = slot {
-                self.cache.rasters += 1;
-                let mut target = std::mem::take(&mut self.cache.pages[page].scene);
-                let at = |x: u32| State {
-                    matrix: m.post_translate(x as f32 - source.left().0, y as f32 - source.top().0),
-                    clip: rect(x as f32, y as f32, sw as f32, sh as f32),
-                    alpha: 1.,
-                    rounded: None,
-                };
-                self.level += 1;
-                let mut drawn = self.draw(&mut target, at(x), children);
-                if masked && drawn.is_ok() {
-                    drawn = self.draw(&mut target, at(x + sw + 2 * GUTTER), i + 1..item.split);
-                }
-                self.level -= 1;
-                self.cache.pages[page].scene = target;
-                drawn?;
-                let width = PAGE as f32;
-                let height = self.cache.pages[page].height as f32;
-                uv = [
-                    x as f32 / width,
-                    y as f32 / height,
-                    (x + sw) as f32 / width,
-                    (y + sh) as f32 / height,
-                ];
-                if masked {
-                    mask_offset = [(sw + 2 * GUTTER) as f32 / width, 0.];
-                }
-                let texture = self.cache.pages[page].texture.clone();
-                (texture.clone(), masked.then_some(texture))
+            self.cache.rasters += 1;
+            let mut target = std::mem::take(&mut self.cache.pages[page].scene);
+            let at = |x: u32| State {
+                matrix: m.post_translate(x as f32 - source.left().0, y as f32 - source.top().0),
+                clip: rect(x as f32, y as f32, sw as f32, sh as f32),
+                alpha: 1.,
+                rounded: None,
+            };
+            self.level += 1;
+            let mut drawn = self.draw(&mut target, at(x), children);
+            if masked && drawn.is_ok() {
+                drawn = self.draw(&mut target, at(x + sw + 2 * GUTTER), i + 1..item.split);
+            }
+            self.level -= 1;
+            self.cache.pages[page].scene = target;
+            drawn?;
+            layer.uv = [x as f32, y as f32, (x + sw) as f32, (y + sh) as f32];
+            if masked {
+                layer.mask_offset[0] = (sw + 2 * GUTTER) as f32;
+            }
+            scene.insert_primitive(gpui::PaintCustom {
+                order: 0,
+                bounds: dest,
+                content_mask: state.mask(),
+                reads_target: false,
+                data: Rc::new(Pending {
+                    target: self.cache.pages[page].target,
+                    layer,
+                }),
+            });
+            return Ok(());
         } else {
             let area = source.dilate(Px(g));
             let content = self.raster(children, area, m)?;
@@ -247,66 +311,66 @@ impl Painter<'_, '_> {
             }
             (content, mask)
         };
-        self.composite(scene, state, i, source, dest, projection, content, mask, uv, mask_offset)
+        gpu::layer(self.renderer, scene, state.mask(), layer, &content, mask.as_ref())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn composite(
-        &mut self,
-        scene: &mut Scene,
-        state: State,
-        i: usize,
-        source: Rect,
-        dest: Rect,
-        projection: Transform,
-        content: GpuTexture,
-        mask: Option<GpuTexture>,
-        uv: [f32; 4],
-        mask_offset: [f32; 2],
-    ) -> Result<()> {
-        let item = &self.items[i];
-        let (l, t, r, b) = (
-            source.left().0,
-            source.top().0,
-            source.right().0,
-            source.bottom().0,
-        );
-        gpu::layer(
-            self.renderer,
-            scene,
-            state,
-            gpu::Layer {
-                content: &content,
-                mask: mask.as_ref(),
-                corners: [
-                    apply(projection, l, t),
-                    apply(projection, r, t),
-                    apply(projection, r, b),
-                    apply(projection, l, b),
-                ],
-                bounds: dest,
-                uv,
-                mask_offset,
-                opacity: state.alpha,
-                rounded: (item.op == 7).then(|| state.shape(item.p)),
-            },
-        )
-    }
-
-    /// Renders this frame's scratch pages, one pass each, before the frame
-    /// that samples them.
-    pub(super) fn flush(&mut self) -> Result<()> {
-        self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
-        for page in &mut self.cache.pages {
-            let size = dimensions(PAGE, page.height)?;
-            page.scene.finish();
-            let previous = self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(Some(page.texture.clone()));
-            let result = self.renderer.render_scene(&page.scene, size);
-            self.renderer.take_scene_texture();
-            self.renderer.set_scene_texture(previous);
-            result?;
+    pub(super) fn flush(&mut self, root: &mut Scene) -> Result<()> {
+        if self.cache.pages.is_empty() {
+            return Ok(());
         }
+        let mut pages = std::mem::take(&mut self.cache.pages);
+        let mut targets = vec![Target::default(); pages.len()];
+        for page in &pages {
+            let target = &mut targets[page.target];
+            target.size.0 = target.size.0.max(page.used.0).max(256).next_power_of_two();
+            target.size.1 = target.size.1.max(page.used.1).max(256).next_power_of_two();
+        }
+        for target in targets.iter_mut().filter(|target| target.size != (0, 0)) {
+            target.requested = target.size;
+            target.texture = self
+                .cache
+                .take_fitted_page(target.size)
+                .or_else(|| self.cache.take(target.size));
+        }
+        let mut missing = false;
+        for target in targets
+            .iter_mut()
+            .filter(|t| t.size != (0, 0) && t.texture.is_none())
+        {
+            let (w, h) = target.size;
+            for size in [(2 * w, h), (w, 2 * h), (2 * w, 2 * h)] {
+                if let Some(texture) = self.cache.take_fitted_page(size) {
+                    target.size = size;
+                    target.texture = Some(texture);
+                    break;
+                }
+            }
+            missing |= target.texture.is_none();
+        }
+        if missing {
+            self.cache.discard_spare_pages();
+        }
+        pages.sort_by_key(|page| std::cmp::Reverse(page.level));
+        let mut scratch = Scene::default();
+        for page in &mut pages {
+            bind_layers(self.renderer, &mut page.scene, &targets, &mut scratch)?;
+            page.scene.finish();
+            let target = &mut targets[page.target];
+            let size = dimensions(target.size.0, target.size.1)?;
+            target.texture = Some(render_target(
+                self.renderer,
+                &page.scene,
+                size,
+                target.texture.take(),
+            )?);
+        }
+        bind_layers(self.renderer, root, &targets, &mut scratch)?;
+        for target in targets {
+            if let Some(texture) = target.texture {
+                self.cache.give(target.size, texture, Some(target.requested));
+            }
+        }
+        self.cache.pages = pages;
         Ok(())
     }
 
