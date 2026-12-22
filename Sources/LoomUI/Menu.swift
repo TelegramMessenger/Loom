@@ -1454,7 +1454,7 @@ public final class LoomMenuPresenter {
             invokeKeyEquivalent(key)
             return true
         }
-        let typed = LoomMenuNavigation.typed(event)
+        let typed = event.keyCode == 49 && !query.isEmpty ? " " : LoomMenuNavigation.typed(event)
         if !typed.isEmpty, !event.modifierFlags.contains(.command) {
             query += typed
             queryTimer?.invalidate()
@@ -1463,6 +1463,8 @@ public final class LoomMenuPresenter {
             return true
         }
         switch event.keyCode {
+        case 49:
+            return !event.modifierFlags.contains(.command)
         case 125, 126:
             let current = level.selected ?? (style.keyboardSubmenus ? level.hovered : nil)
             select(level, LoomMenuNavigation.step(level.entries, from: current, forward: event.keyCode == 125, wrap: style.keyboardSubmenus))
