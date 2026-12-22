@@ -321,6 +321,27 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testInvalidDashArraysKeepTheInheritedDash() throws {
+        let (content, warnings) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <g stroke="black" stroke-dasharray="1 2">
+            <rect width="12" height="8"/>
+            <rect width="12" height="8" stroke-dasharray="3,,4"/>
+            <rect width="12" height="8" stroke-dasharray="bogus"/>
+            <rect width="12" height="8" stroke-dasharray=",3 4"/>
+            <rect width="12" height="8" stroke-dasharray="3 4,"/>
+            <rect width="12" height="8" stroke-dasharray=""/>
+          </g>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.count, 6)
+        XCTAssertEqual(content.nodes.map(\.dashCount), Array(repeating: 2, count: 6))
+        for node in content.nodes {
+            XCTAssertEqual(Array(content.dashes[Int(node.dashStart)..<Int(node.dashStart + node.dashCount)]), [1, 2])
+        }
+    }
+
     func testRemLengthsSizeTheRootAndShapes() throws {
         let (content, _) = try vector("<svg width='2rem' height='1.5rem' viewBox='0 0 64 48'><rect x='0.5rem' width='2rem' height='1rem'/></svg>")
         XCTAssertEqual(content.width, 32)
