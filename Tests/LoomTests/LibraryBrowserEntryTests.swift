@@ -70,6 +70,43 @@ final class LibraryBrowserEntryTests: XCTestCase {
         XCTAssertEqual(hover?.doc.signature, help.signature)
     }
 
+    func testRefiningLibrarySearchMatchesFreshResults() {
+        let libraries = [
+            LoomLibrary(name: "sample", summary: "Sample", functions: [
+                LoomFunction("group.paint", summary: "Draw a shape"),
+                LoomFunction("privatePaint", access: .app, summary: "Draw a line"),
+                LoomFunction("accent", summary: "Café"),
+                LoomFunction("decomposed", summary: "Cafe\u{301}")
+            ]),
+            LoomLibrary(name: "tools", summary: "Tools", functions: [LoomFunction("paint", summary: "Draw a circle")])
+        ]
+        let searches: [(String, LoomTrust, String)] = [
+            ("d", .app, "tools"), (" DR ", .app, "sample"), ("dra", .user, "sample"),
+            ("draw", .app, "tools"), ("draw a line", .app, "tools"), ("draw", .app, "tools"),
+            ("pa", .app, "tools"), ("paint", .app, "sample"), ("painter", .app, "tools"),
+            ("ca", .app, "tools"), ("caf", .app, "sample"), ("cafe", .app, "sample"),
+            ("cafe\u{301}", .app, "tools"), ("", .user, "tools")
+        ]
+        func results(_ search: (String, LoomTrust, String), _ state: inout LoomBrowserSearch) -> [LoomBrowserSection] {
+            let (query, trust, name) = search
+            let data = LoomCompletionData(libraries: libraries, trust: trust)
+            return LoomCompletion.browserSections(source: "import \(name)", data: data, query: query, filter: .libraries, search: &state)
+        }
+        let expected = searches.map { search in
+            var fresh = LoomBrowserSearch()
+            return results(search, &fresh)
+        }
+        LoomCompletionIndex.beginSession()
+        defer { LoomCompletionIndex.endSession() }
+        var state = LoomBrowserSearch()
+        XCTAssertEqual(searches.map { results($0, &state) }, expected)
+        XCTAssertTrue(results(("miss", .app, "tools"), &state).isEmpty)
+        let updated = LoomLibrary(name: "tools", summary: "Tools", functions: [LoomFunction("missing", summary: "New entry")])
+        let data = LoomCompletionData(libraries: [updated])
+        let found = LoomCompletion.browserSections(source: "", data: data, query: "missing", filter: .libraries, search: &state)
+        XCTAssertEqual(found.flatMap(\.items).map(\.qualifiedName), ["tools.missing"])
+    }
+
     func testLibraryEntriesFollowTrustAndCurrentLibraryMetadata() {
         let source = "import sample\nText(\"Example\")"
         let visible = LoomFunction("group.publicCall", ["label"], returnType: "string", summary: "Public entry")

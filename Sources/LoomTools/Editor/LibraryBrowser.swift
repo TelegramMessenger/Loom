@@ -25,6 +25,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     private var source = ""
     private var data = LoomCompletionData()
+    private var search = LoomBrowserSearch()
     private var query = ""
     private var filter: LoomBrowserFilter = .all
     private var rows: [Row] = []
@@ -293,7 +294,9 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
         let canReuseRows = searchChanged && pendingSourceReload == nil && data.moduleResolver == nil
         cancelSourceReload()
         let previousEntry = activeEntry
-        let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: filter)
+        var current = search
+        let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: filter, search: &current)
+        search = current
         var built: [Row] = []
         var total = 0
         for sec in sections {

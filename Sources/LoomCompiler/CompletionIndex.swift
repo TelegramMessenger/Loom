@@ -25,6 +25,13 @@ public struct LoomBrowserSection: Equatable {
     }
 }
 
+package struct LoomBrowserSearch {
+    fileprivate weak var index: LoomCompletionIndex?
+    fileprivate var previous: (query: String, trust: LoomTrust, matches: Set<ObjectIdentifier>)?
+
+    package init() {}
+}
+
 package final class LoomCompletionSession {
     package init() { LoomCompletionIndex.beginSession() }
     deinit { LoomCompletionIndex.endSession() }
@@ -611,20 +618,21 @@ final class LoomCompletionIndex {
         return out
     }
 
-    private func browserEntries(for functions: [IndexedFunction], trust: LoomTrust) -> [LoomDocEntry] {
+    private func browserEntries(for functions: [IndexedFunction], trust: LoomTrust, candidates: Set<ObjectIdentifier>?) -> [(ObjectIdentifier, LoomDocEntry)] {
         browserEntriesLock.lock()
         defer { browserEntriesLock.unlock() }
         return functions.compactMap { function in
             guard trust.allows(function.function.access) else { return nil }
             let id = ObjectIdentifier(function)
-            if let cached = browserEntriesByFunction[id] { return cached }
+            guard candidates?.contains(id) != false else { return nil }
+            if let cached = browserEntriesByFunction[id] { return (id, cached) }
             let entry = function.entry
             browserEntriesByFunction[id] = entry
-            return entry
+            return (id, entry)
         }
     }
 
-    func browserSections(trust: LoomTrust, importedLibraries: Set<String>, documentEntries: [LoomDocEntry], moduleEntries: [LoomDocEntry], pluginExtensionPoints: [LoomDocEntry], query: String, filter: LoomBrowserFilter) -> [LoomBrowserSection] {
+    func browserSections(trust: LoomTrust, importedLibraries: Set<String>, documentEntries: [LoomDocEntry], moduleEntries: [LoomDocEntry], pluginExtensionPoints: [LoomDocEntry], query: String, filter: LoomBrowserFilter, search: inout LoomBrowserSearch) -> [LoomBrowserSection] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         func matches(_ entry: LoomDocEntry) -> Bool {
             guard !q.isEmpty else { return true }
@@ -659,6 +667,19 @@ final class LoomCompletionIndex {
                 entry.access.map(trust.allows) != false && matches(entry)
             }
             if !points.isEmpty { sections.append(LoomBrowserSection(title: "Plugin Extension Points", items: points)) }
+            let canNarrow = !q.isEmpty && q.utf8.count <= 64 && q.utf8.allSatisfy { (32...126).contains($0) }
+            let candidates = search.previous.flatMap {
+                canNarrow && search.index === self && $0.trust == trust && q.hasPrefix($0.query) ? $0.matches : nil
+            }
+            var hits = Set<ObjectIdentifier>()
+            func matchingEntries(_ functions: [IndexedFunction]) -> [LoomDocEntry] {
+                browserEntries(for: functions, trust: trust, candidates: candidates).compactMap { id, entry in
+                    guard matches(entry) else { return nil }
+                    if canNarrow { hits.insert(id) }
+                    return entry
+                }
+            }
+
             let priority = hints.libraryRanks
             let orderedLibs = sortedLibraries.sorted { a, b in
                 let ai = importedLibraries.contains(a.library.name)
@@ -675,22 +696,24 @@ final class LoomCompletionIndex {
                 if !lib.sortedGroupNames.isEmpty {
                     for gName in lib.sortedGroupNames {
                         guard let group = lib.groups[gName], trust.allows(group.minAccess) else { continue }
-                        let items = browserEntries(for: group.functions, trust: trust).filter(matches)
+                        let items = matchingEntries(group.functions)
                         if !items.isEmpty {
                             sections.append(LoomBrowserSection(title: "\(lib.library.name) · \(gName)", libraryName: lib.library.name, imported: isImported, items: items))
                         }
                     }
-                    let directItems = browserEntries(for: lib.directFunctions, trust: trust).filter(matches)
+                    let directItems = matchingEntries(lib.directFunctions)
                     if !directItems.isEmpty {
                         sections.append(LoomBrowserSection(title: lib.library.name, libraryName: lib.library.name, imported: isImported, items: directItems))
                     }
                 } else {
-                    let items = browserEntries(for: lib.functions, trust: trust).filter(matches)
+                    let items = matchingEntries(lib.functions)
                     if !items.isEmpty {
                         sections.append(LoomBrowserSection(title: lib.library.name, libraryName: lib.library.name, imported: isImported, items: items))
                     }
                 }
             }
+            search.index = self
+            search.previous = canNarrow ? (q, trust, hits) : nil
         }
 
         if filter == .all || filter == .prelude {

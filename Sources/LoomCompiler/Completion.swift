@@ -1147,11 +1147,16 @@ extension LoomCompletion {
     }
 
     public static func browserSections(source: String, data: LoomCompletionData, query: String = "", filter: LoomBrowserFilter = .all) -> [LoomBrowserSection] {
+        var search = LoomBrowserSearch()
+        return browserSections(source: source, data: data, query: query, filter: filter, search: &search)
+    }
+
+    package static func browserSections(source: String, data: LoomCompletionData, query: String, filter: LoomBrowserFilter, search: inout LoomBrowserSearch) -> [LoomBrowserSection] {
         let index = LoomCompletionIndex.shared(for: data)
         let symbols = data.documentSymbols(for: source)
         let documentEntries = filter == .all ? symbols.allDocEntries() : []
         let moduleEntries = filter == .all ? browserModuleEntries(symbols, data: data) : []
-        return index.browserSections(trust: data.trust, importedLibraries: symbols.importedLibraries, documentEntries: documentEntries, moduleEntries: moduleEntries, pluginExtensionPoints: data.pluginExtensionPoints, query: query, filter: filter)
+        return index.browserSections(trust: data.trust, importedLibraries: symbols.importedLibraries, documentEntries: documentEntries, moduleEntries: moduleEntries, pluginExtensionPoints: data.pluginExtensionPoints, query: query, filter: filter, search: &search)
     }
 
     private static func libraryEntry(_ library: LoomCompletionIndex.IndexedLibrary, name: String, afterAwait: Bool, data: LoomCompletionData) -> LoomDocEntry? {
