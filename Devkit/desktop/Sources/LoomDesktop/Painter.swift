@@ -489,7 +489,43 @@ final class Painter {
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
     }
 
+    struct KnobSlider {
+        let track: CGRect
+        let fill: CGRect
+        let tick: CGRect?
+        let knob: CGRect
+
+        init?(_ e: Element) {
+            let s = e.style
+            guard e.kind == .slider, !s.vertical, s.lineWidth == nil, let d = s.knob else { return nil }
+            let width = max(1, e.frame.width - d)
+            let height = e.frame.height
+            let span = s.maxValue - s.minValue
+            func position(_ value: Double) -> CGFloat {
+                let fraction = span > 0 ? max(0, min(1, (value - s.minValue) / span)) : 0
+                return d / 2 + width * CGFloat(fraction)
+            }
+            let current = position(s.value), origin = s.origin.map(position)
+            let start = origin ?? d / 2
+            let y = floor((height - 2) / 2)
+            track = CGRect(x: d / 2, y: y, width: width, height: 2)
+            fill = CGRect(x: min(start, current), y: y, width: abs(current - start), height: 2)
+            tick = origin.map { CGRect(x: $0 - 2, y: floor((height - 12) / 2), width: 4, height: 12) }
+            knob = CGRect(x: current - d / 2, y: floor((height - d) / 2), width: d, height: d)
+        }
+    }
+
     private func slider(_ e: Element, _ c: Canvas, _ rect: CGRect) {
+        if let slider = KnobSlider(e) {
+            let color = palette.ink(e.style.tint ?? e.style.foreground, "accent")
+            c.fill(slider.track, palette.ink(e.style.background, "track"))
+            c.fill(slider.fill, color)
+            if let tick = slider.tick { c.fill(tick, color) }
+            let radius = Double(slider.knob.width) / 2
+            c.shadow(slider.knob, radius: radius, dx: 0, dy: 0.5, blur: 1.5, Ink(0, 0, 0, 0.5))
+            c.fill(slider.knob, Radii(radius), Ink(1, 1, 1))
+            return
+        }
         let f = Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
         if e.style.vertical {

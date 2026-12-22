@@ -438,6 +438,82 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(submissions, ["1234"])
     }
 
+    func testKnobSliderFillsFromTheSuppliedOrigin() throws {
+        let screen = try open("""
+        VStack {
+            Slider(-50, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
+            Slider(0, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
+            Slider(50, min: -100, max: 100, knob: 17, origin: 0).frame(width: 200, height: 24)
+            Slider(50, min: 0, max: 100, knob: 17).frame(width: 200, height: 24)
+        }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        var sliders: [Painter.KnobSlider] = []
+        screen.change(0) { runtime in
+            runtime.root.forEachDescendant { if let slider = Painter.KnobSlider($0) { sliders.append(slider) } }
+        }
+        XCTAssertEqual(sliders.map { $0.fill.minX }, [54.25, 100, 100, 8.5])
+        XCTAssertEqual(sliders.map { $0.fill.width }, [45.75, 0, 45.75, 91.5])
+        XCTAssertEqual(sliders.compactMap { $0.tick?.midX }, [100, 100, 100])
+        XCTAssertEqual(sliders.first?.track, CGRect(x: 8.5, y: 11, width: 183, height: 2))
+        XCTAssertEqual(sliders.first?.knob, CGRect(x: 45.75, y: 3, width: 17, height: 17))
+    }
+
+    func testKnobSliderDragsBetweenKnobCenters() throws {
+        let screen = try open("""
+        state exposure = 50
+        Slider(value: $exposure, min: 0, max: 100, step: 39, knob: 40, origin: 35).frame(width: 200, height: 100)
+            .onChange { emit("changed", newValue) }
+        """)
+        var changes: [Double] = []
+        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 60, y: 50), held: true)
+        screen.up(CGPoint(x: 180, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.down(point, button: 0, clicks: 2, modifiers: 0)
+        screen.up(point, button: 0, clicks: 2, modifiers: 0)
+        XCTAssertEqual(changes, [0, 25, 100, 35])
+    }
+
+    func testKnobSliderCanReturnToItsUnboundValueBeforeRedraw() throws {
+        let screen = try open("""
+        Slider(50, min: 0, max: 100, knob: 40).frame(width: 200, height: 100)
+            .onChange { emit("changed", newValue) }
+        """)
+        var changes: [Double] = []
+        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(changes, [0, 50])
+    }
+
+    func testKnobSliderReportsEachSampleUntilRemoved() throws {
+        let screen = try open("""
+        state exposure = 50
+        state shown = true
+        VStack {
+            if shown {
+                Slider(value: $exposure, min: 0, max: 100, knob: 40).frame(width: 200, height: 100)
+                    .onChange { emit("changed", newValue) }
+            }
+        }
+        """)
+        var changes: [Double] = []
+        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        let center = CGPoint(x: 100, y: 50)
+        screen.down(center, button: 0, clicks: 1, modifiers: 0)
+        screen.up(center, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(changes, [50, 50])
+        screen.down(CGPoint(x: 180, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.show(["shown": .bool(false)])
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(changes, [50, 50, 100])
+    }
+
     func testBoundSliderChangeRunsOncePerStep() throws {
         let screen = try open("""
         state volume = 0
