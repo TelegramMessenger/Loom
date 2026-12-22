@@ -3703,6 +3703,8 @@ public final class LoomRuntime {
             case let .bind(e):
                 guard locals.count < LoomRuntimeLimits.actionLocals else { return }
                 locals.append(eval(e, locals))
+            case let .jump(target):
+                runAsyncTrampoline(startAction: target, locals: &locals, exclusiveKey: nil)
             default: apply(op, &locals)
             }
         }

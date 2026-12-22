@@ -9,6 +9,7 @@ extension Codegen {
         var returnTarget: Int32 = -1
         var returnLocal: Int32 = -1
         var helperDepth = 0
+        var inTimer = false
         var mutationChecked = false
     }
 
@@ -288,6 +289,7 @@ extension Codegen {
             if !ctx.mutationChecked { try checkStateMutation(s, scope: scope) }
             switch s {
             case let .local(name, .awaitCall(fnName, args, timeout, callLoc), mutable, loc, declaredType):
+                guard !ctx.inTimer else { throw error("await is not allowed in a timer", callLoc) }
                 let declaredType = linkedType(declaredType, scope)
                 if let declaredType { try validateType(declaredType, loc) }
                 if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
@@ -319,6 +321,7 @@ extension Codegen {
                 return ops
 
             case let .awaitStmt(fnName, args, timeout, loc):
+                guard !ctx.inTimer else { throw error("await is not allowed in a timer", loc) }
                 if args.contains(where: containsAwait) || timeout.map(containsAwait) == true {
                     let (pre, loweredArgs, loweredTimeout) = try lowerAwaitArguments(args, timeout)
                     let call = StmtAST.awaitStmt(name: fnName, args: loweredArgs, timeout: loweredTimeout, loc: loc)
@@ -396,9 +399,9 @@ extension Codegen {
                 scope = inner
 
             case let .timer(kind, key, delay, binding, body, loc):
-                guard !containsAwait(delay), key.map(containsAwait) != true, !needsCPS(body) else { throw error("await is not allowed in a timer", loc) }
+                guard !containsAwait(delay), key.map(containsAwait) != true else { throw error("await is not allowed in a timer", loc) }
                 let slotIdx = scope.localCount
-                let timer = try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, inAsyncAction: true, loc: loc)
+                let timer = try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, context: ctx, loc: loc)
                 if case let .timer(timerKind, keyRef, delayRef, .bind, inner) = timer {
                     ops.append(.setLocal(index: slotIdx, expr: try exprRef(.literal(.null), scope)))
                     ops.append(.timer(kind: timerKind, key: keyRef, delay: delayRef, target: .local(slotIdx), ops: inner))

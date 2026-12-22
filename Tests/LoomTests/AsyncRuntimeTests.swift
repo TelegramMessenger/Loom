@@ -284,6 +284,44 @@ final class AsyncRuntimeTests: XCTestCase {
         }))
     }
 
+    func testTimerBodiesCanCallActionFunctionsAndLoop() throws {
+        let doc = try LoomCompiler.compile("""
+        state hits = 0
+        state total = 0
+        func bump() { hits += 1 }
+        on start() {
+            let base = 10
+            after(1) { bump(); total += base }
+            debounce("search", 1) { bump() }
+            var runs = 0
+            throttle("save", 1) { runs += 1; bump() }
+            total = runs
+            after(1) { for value in [3, 4] { total += value + base } }
+        }
+        Text("ok")
+        """)
+        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        var ticks: [() -> Void] = []
+        rt.actionTimerClock = { _, _, fire in
+            ticks.append(fire)
+            return {}
+        }
+        XCTAssertTrue(rt.handle("start"))
+        XCTAssertEqual(rt.value(of: "hits"), .int(1))
+        for tick in ticks { tick() }
+        XCTAssertEqual(rt.value(of: "hits"), .int(3))
+        XCTAssertEqual(rt.value(of: "total"), .int(38))
+        let libs = makeLibraries()
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        import api
+        func refresh() { await api.fetch(1) }
+        on go() { after(1) { refresh() } }
+        Text("ok")
+        """, libraries: libs)) {
+            XCTAssertTrue("\($0)".contains("await is not allowed in a timer"), "\($0)")
+        }
+    }
+
     func testTimerHandlesCanShadowTheirDelayAndKey() throws {
         let doc = try LoomCompiler.compile("""
         state count = 0
