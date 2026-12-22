@@ -455,7 +455,7 @@ public struct LoomRecord: Hashable, Sequence {
     }
 
     public static func == (a: LoomRecord, b: LoomRecord) -> Bool {
-        guard a.shape === b.shape || a.shape.id == b.shape.id || a.shape.keys == b.shape.keys else { return false }
+        guard a.shape === b.shape || (a.shape.id != UInt32.max && a.shape.id == b.shape.id) || a.shape.keys == b.shape.keys else { return false }
         return a.values == b.values
     }
 

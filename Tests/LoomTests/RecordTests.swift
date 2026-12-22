@@ -164,6 +164,14 @@ final class RecordTests: XCTestCase {
         XCTAssertEqual(site.read(left), "left")
     }
 
+    func testEqualityRejectsDistinctDetachedShapes() {
+        let a = LoomRecord(shape: .detached(sorted: ["x"]), values: [.int(1)])
+        let b = LoomRecord(shape: .detached(sorted: ["y"]), values: [.int(1)])
+        let c = LoomRecord(shape: .detached(sorted: ["x"]), values: [.int(1)])
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a, c)
+    }
+
     func testIdentityChecksPreserveValueRepresentation() {
         XCTAssertFalse(LazyEdit.identical(.double(-0.0), .double(0.0)))
         XCTAssertTrue(LazyEdit.identical(.double(.nan), .double(.nan)))
