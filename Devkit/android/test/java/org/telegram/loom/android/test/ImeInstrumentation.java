@@ -209,9 +209,19 @@ public class ImeInstrumentation extends Instrumentation {
         waitPresented(activity);
         waitCondition(() -> "submit search telegram".equals(activity.getLastAction()), 2000, "search submit action");
 
-        assertTrue(onUi(activity, () -> actionIc.performEditorAction(EditorInfo.IME_ACTION_NEXT)), "IME_ACTION_NEXT");
-        long afterNextSession = waitSessionChange(activity, actionSearchSession);
-        assertTrue(afterNextSession > actionSearchSession, "IME_ACTION_NEXT moved focus");
+        sendKeyDownUpSync(KeyEvent.KEYCODE_TAB);
+        long tabSession = waitSessionChange(activity, actionSearchSession);
+        long now = SystemClock.uptimeMillis();
+        sendKeySync(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON));
+        sendKeySync(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON));
+        long shiftTabSession = waitSessionChange(activity, tabSession);
+        waitPresented(activity);
+        assertEquals("telegram", activity.getCurrentText(), "Shift+Tab moved focus back");
+
+        InputConnection nextIc = createConnection(activity, new EditorInfo());
+        assertTrue(onUi(activity, () -> nextIc.performEditorAction(EditorInfo.IME_ACTION_NEXT)), "IME_ACTION_NEXT");
+        long afterNextSession = waitSessionChange(activity, shiftTabSession);
+        assertTrue(afterNextSession > shiftTabSession, "IME_ACTION_NEXT moved focus");
         assertTrue((activity.getActiveFlags() & LoomActivity.FLAG_MULTILINE) != 0, "IME_ACTION_NEXT focused multiline note");
 
         InputConnection rotIc = createConnection(activity, new EditorInfo());
