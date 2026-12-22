@@ -40,6 +40,11 @@ final class RegexCountedTests: XCTestCase {
             XCTAssertNil(LoomRegex.extract("x", pattern: pattern), pattern)
             XCTAssertEqual(LoomRegex.matches("x", pattern: pattern), false, pattern)
         }
+        XCTAssertEqual(LoomRegex.extract("ab", pattern: #"((a?)+|b)*"#), "a")
+        XCTAssertEqual(LoomRegex.extract("aab", pattern: #"((a?)+|b)*"#), "aa")
+        XCTAssertEqual(LoomRegex.extract("aa0", pattern: #"((a?)+|a*0)*"#), "aa")
+        XCTAssertEqual(LoomRegex.extract("ab", pattern: #"((a?){1,}|b)*"#), "a")
+        XCTAssertEqual(LoomRegex.extract("aab", pattern: #"((a?){2,}|b)*"#), "aa")
     }
 
     func testRejectsIncompleteReversedAndOversizedCounts() {

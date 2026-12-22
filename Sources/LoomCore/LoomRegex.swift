@@ -472,6 +472,25 @@ package enum LoomRegex {
         return workRemaining > 0 ? best : nil
     }
 
+    private static func alwaysMatchesEmpty(_ node: PatternNode) -> Bool {
+        switch node {
+        case .character:
+            return false
+        case .assertion:
+            return false
+        case let .sequence(nodes):
+            return nodes.allSatisfy(alwaysMatchesEmpty)
+        case let .alternatives(nodes):
+            return nodes.contains(where: alwaysMatchesEmpty)
+        case let .repeatNode(body, repetition):
+            return repetition != .oneOrMore || alwaysMatchesEmpty(body)
+        case let .group(_, body):
+            return alwaysMatchesEmpty(body)
+        case let .counted(body, minimum, _):
+            return minimum == 0 || alwaysMatchesEmpty(body)
+        }
+    }
+
     private static func compile(_ node: PatternNode, next: Int, program: inout [Instruction], captures: Bool) -> Int {
         let instruction: Instruction
         switch node {
@@ -497,9 +516,16 @@ package enum LoomRegex {
                 program.append(.accept)
                 let branch = compile(body, next: loop, program: &program, captures: captures)
                 program[loop] = .loop(branch, next)
-                return repetition == .oneOrMore ? branch : loop
+                return repetition == .oneOrMore && !alwaysMatchesEmpty(body) ? branch : loop
             }
         case let .counted(body, minimum, maximum):
+            if maximum == nil, minimum > 0, alwaysMatchesEmpty(body) {
+                let loop = program.count
+                program.append(.accept)
+                let branch = compile(body, next: loop, program: &program, captures: captures)
+                program[loop] = .loop(branch, next)
+                return loop
+            }
             var tail = next
             var required = minimum
             if let maximum {
