@@ -80,14 +80,21 @@ final class Field {
         return sync(text: texts.text(element))
     }
 
+    private func matchesSyncedText(_ text: String) -> Bool {
+        if let element, FieldTexts.key(element) != nil {
+            return text.utf16.elementsEqual(synced.utf16)
+        }
+        return text == synced
+    }
+
     func sync(text: String) -> Bool {
-        guard text != synced else { return false }
+        guard !matchesSyncedText(text) else { return false }
         synced = text
         return editor.reset(text: synced).anyChange
     }
 
     func unsaved() -> String? {
-        guard edit.text != synced else { return nil }
+        guard !matchesSyncedText(edit.text) else { return nil }
         synced = edit.text
         return synced
     }
