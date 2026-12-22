@@ -26,9 +26,9 @@ pub struct TouchSample {
 pub enum TouchOutcome {
     Ignored,
     Down { x: f32, y: f32 },
-    Scroll { origin_x: f32, origin_y: f32, dy: f32, velocity_y: f32 },
+    Scroll { origin_x: f32, origin_y: f32, dx: f32, dy: f32, velocity_y: f32 },
     Tap { x: f32, y: f32 },
-    Release { origin_x: f32, origin_y: f32, final_dy: f32, velocity_y: f32, dragged: bool },
+    Release { origin_x: f32, origin_y: f32, final_dx: f32, final_dy: f32, velocity_y: f32, dragged: bool },
     Cancelled,
 }
 
@@ -43,8 +43,9 @@ struct ActiveTouch {
     pointer_id: i32,
     start_x: f32,
     start_y: f32,
+    last_x: f32,
     last_y: f32,
-    drag: bool,
+    horizontal: Option<bool>,
     tap: bool,
     samples: [HistoryEntry; MAX_SAMPLES],
     head: usize,
@@ -59,8 +60,9 @@ impl ActiveTouch {
             pointer_id,
             start_x: x,
             start_y: y,
+            last_x: x,
             last_y: y,
-            drag: false,
+            horizontal: None,
             tap: true,
             samples,
             head: 1 % MAX_SAMPLES,
@@ -87,6 +89,21 @@ impl ActiveTouch {
         if self.len < MAX_SAMPLES {
             self.len += 1;
         }
+    }
+
+    fn drag_to(&mut self, x: f32, y: f32, slop: f32) -> Option<(f32, f32)> {
+        let (total_x, total_y) = (x - self.start_x, y - self.start_y);
+        if self.horizontal.is_none() && total_x.hypot(total_y) > slop {
+            self.horizontal = Some(total_x.abs() > total_y.abs());
+        }
+        let delta = if self.horizontal? { (x - self.last_x, 0.0) } else { (0.0, y - self.last_y) };
+        self.last_x = x;
+        self.last_y = y;
+        Some(delta)
+    }
+
+    fn fling_velocity_y(&self, now_s: f64) -> f32 {
+        if self.horizontal == Some(true) { 0.0 } else { self.velocity_y(now_s) }
     }
 
     fn velocity_y(&self, now_s: f64) -> f32 {
@@ -196,20 +213,15 @@ impl TouchTracker {
                     return TouchOutcome::Ignored;
                 }
                 touch.push(sample.y, sample.time_s);
-                let moved = (sample.x - touch.start_x).hypot(sample.y - touch.start_y);
-                touch.drag |= moved > self.slop;
-                if touch.drag && sample.y != touch.last_y {
-                    let dy = sample.y - touch.last_y;
-                    touch.last_y = sample.y;
-                    let velocity_y = touch.velocity_y(sample.time_s);
-                    TouchOutcome::Scroll {
+                match touch.drag_to(sample.x, sample.y, self.slop) {
+                    Some((dx, dy)) if dx != 0.0 || dy != 0.0 => TouchOutcome::Scroll {
                         origin_x: touch.start_x,
                         origin_y: touch.start_y,
+                        dx,
                         dy,
-                        velocity_y,
-                    }
-                } else {
-                    TouchOutcome::Ignored
+                        velocity_y: touch.fling_velocity_y(sample.time_s),
+                    },
+                    _ => TouchOutcome::Ignored,
                 }
             }
             TouchAction::Up => {
@@ -221,17 +233,13 @@ impl TouchTracker {
                     return TouchOutcome::Ignored;
                 }
                 touch.push(sample.y, sample.time_s);
-                let moved = (sample.x - touch.start_x).hypot(sample.y - touch.start_y);
-                touch.drag |= moved > self.slop;
-                if touch.drag {
-                    let final_dy = sample.y - touch.last_y;
-                    touch.last_y = sample.y;
-                    let velocity_y = touch.velocity_y(sample.time_s);
+                if let Some((final_dx, final_dy)) = touch.drag_to(sample.x, sample.y, self.slop) {
                     TouchOutcome::Release {
                         origin_x: touch.start_x,
                         origin_y: touch.start_y,
+                        final_dx,
                         final_dy,
-                        velocity_y,
+                        velocity_y: touch.fling_velocity_y(sample.time_s),
                         dragged: true,
                     }
                 } else if touch.tap {
@@ -341,12 +349,26 @@ mod tests {
     fn release_preserves_gesture_origin_when_lifted_elsewhere() {
         let mut tracker = TouchTracker::default();
         tracker.process(TouchSample { action: TouchAction::Down, pointer_id: 3, pointer_count: 1, x: 40.0, y: 200.0, time_s: 0.0 });
-        let _ = tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 3, pointer_count: 1, x: 90.0, y: 160.0, time_s: 0.016 });
+        let _ = tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 3, pointer_count: 1, x: 60.0, y: 160.0, time_s: 0.016 });
         let out = tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 3, pointer_count: 1, x: 180.0, y: 120.0, time_s: 0.032 });
         assert!(matches!(
             out,
             TouchOutcome::Release { origin_x, origin_y, final_dy, dragged: true, .. }
                 if origin_x == 40.0 && origin_y == 200.0 && (final_dy - (-40.0)).abs() < 1e-4
+        ));
+    }
+
+    #[test]
+    fn horizontal_drag_scrolls_only_x_and_does_not_fling() {
+        let mut tracker = TouchTracker::default();
+        tracker.process(TouchSample { action: TouchAction::Down, pointer_id: 1, pointer_count: 1, x: 200.0, y: 100.0, time_s: 0.0 });
+        assert!(matches!(
+            tracker.process(TouchSample { action: TouchAction::Move, pointer_id: 1, pointer_count: 1, x: 150.0, y: 110.0, time_s: 0.016 }),
+            TouchOutcome::Scroll { dx, dy, .. } if dx == -50.0 && dy == 0.0
+        ));
+        assert!(matches!(
+            tracker.process(TouchSample { action: TouchAction::Up, pointer_id: 1, pointer_count: 1, x: 130.0, y: 180.0, time_s: 0.032 }),
+            TouchOutcome::Release { final_dx, final_dy, velocity_y, .. } if final_dx == -20.0 && final_dy == 0.0 && velocity_y == 0.0
         ));
     }
 
@@ -404,6 +426,7 @@ mod tests {
             TouchOutcome::Release {
                 origin_x: 0.0,
                 origin_y: 200.0,
+                final_dx: 0.0,
                 final_dy: 0.0,
                 velocity_y: 0.0,
                 dragged: true,
@@ -436,6 +459,7 @@ mod tests {
             TouchOutcome::Release {
                 origin_x: 0.0,
                 origin_y: 0.0,
+                final_dx: 0.0,
                 final_dy: 0.0,
                 velocity_y: MAX_VELOCITY,
                 dragged: true,

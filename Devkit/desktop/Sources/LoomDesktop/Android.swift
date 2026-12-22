@@ -102,8 +102,8 @@ public func tap(_ x: Float, _ y: Float) {
 }
 
 @_cdecl("loom_android_scroll")
-public func scroll(_ x: Float, _ y: Float, _ dy: Float) -> Bool {
-    let moved = screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: 0, dy: Double(dy), precise: true) ?? false
+public func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float) -> Bool {
+    let moved = screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: Double(dx), dy: Double(dy), precise: true) ?? false
     screen?.exit()
     return moved
 }
