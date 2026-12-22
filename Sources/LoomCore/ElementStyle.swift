@@ -161,6 +161,29 @@ public struct ElementStyle {
     public var replicate: Value { element.storedStyle.replicate }
     public var transform: Value { element.storedStyle.transform }
     public var anchor: Value { element.storedStyle.anchor }
+    public var transformAnchor: CGPoint {
+        if element.kind.isScroll { return CGPoint(x: 0.5, y: 0.5) }
+        switch anchor {
+        case let .record(r):
+            return CGPoint(x: CGFloat(r["x"]?.asDouble ?? 0.5), y: CGFloat(r["y"]?.asDouble ?? 0.5))
+        case let .string(s):
+            let leading: CGFloat = element.rightToLeft ? 1 : 0
+            let trailing = 1 - leading
+            switch s {
+            case "leading": return CGPoint(x: leading, y: 0.5)
+            case "trailing": return CGPoint(x: trailing, y: 0.5)
+            case "top": return CGPoint(x: 0.5, y: 0)
+            case "bottom": return CGPoint(x: 0.5, y: 1)
+            case "topLeading": return CGPoint(x: leading, y: 0)
+            case "topTrailing": return CGPoint(x: trailing, y: 0)
+            case "bottomLeading": return CGPoint(x: leading, y: 1)
+            case "bottomTrailing": return CGPoint(x: trailing, y: 1)
+            default: return CGPoint(x: 0.5, y: 0.5)
+            }
+        default:
+            return CGPoint(x: 0.5, y: 0.5)
+        }
+    }
     public var blend: String { element.storedStyle.blend }
     public var sampling: String { element.storedStyle.sampling }
     public var backdrop: Value { element.storedStyle.backdrop }

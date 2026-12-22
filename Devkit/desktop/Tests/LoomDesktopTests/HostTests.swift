@@ -176,6 +176,36 @@ final class HostTests: XCTestCase {
         }
     }
 
+    func testScaledHitAreaUsesTheSpecifiedAnchor() throws {
+        for (modifier, rtl, origin) in [
+            (".anchor(.topLeading)", false, CGPoint.zero),
+            (".anchor(.topLeading)", true, CGPoint(x: 100, y: 0)),
+            (".anchor(.topTrailing)", true, CGPoint.zero),
+            (".anchor(x: 0.25, y: 1)", false, CGPoint(x: 25, y: 50)),
+            (".anchor(x: 0.25, y: 1)", true, CGPoint(x: 25, y: 50)),
+            ("", false, CGPoint(x: 50, y: 25)),
+        ] {
+            let screen = try open("""
+            Rect().fill("red").frame(width: 200, height: 100).scale(0.5)\(modifier).id("box")
+            """, rightToLeft: rtl)
+            screen.frame(size, scale: 1, time: 0)
+            let inside = CGPoint(x: origin.x + 10, y: origin.y + 10)
+            let hit = try XCTUnwrap(screen.hit(inside) { $0.style.id == "box" })
+            XCTAssertEqual(hit.local, CGPoint(x: 20, y: 20))
+            XCTAssertNil(screen.hit(CGPoint(x: origin.x + 110, y: inside.y)) { $0.style.id == "box" })
+        }
+    }
+
+    func testScrollAnchorDoesNotMoveTheScaleOrigin() throws {
+        let screen = try open("""
+        ScrollView { Rect().frame(width: 200, height: 300) }
+            .frame(width: 200, height: 100).scale(0.5).anchor(.bottom).id("scroll")
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        let hit = try XCTUnwrap(screen.hit(CGPoint(x: 60, y: 35)) { $0.style.id == "scroll" })
+        XCTAssertEqual(hit.local, CGPoint(x: 20, y: 20))
+    }
+
     func testAnEmbeddedScreenTakesThePress() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
         var events: [String] = []
