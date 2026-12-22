@@ -1,7 +1,7 @@
 import Foundation
 
-enum LoomListAnchor {
-    static func stable(_ ranks: [Int?]) -> Int? {
+package enum LoomListAnchor {
+    package static func stable(_ ranks: [Int?]) -> Int? {
         var at: [Int] = []
         var v: [Int] = []
         at.reserveCapacity(ranks.count)

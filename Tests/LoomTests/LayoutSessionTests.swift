@@ -462,4 +462,134 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertFalse(scroll.sticksToBottom)
         XCTAssertEqual(scroll.maxScrollOffset - scroll.scrollOffset.y, 37.5 + CGFloat(appended) * 30, accuracy: 0.5)
     }
+
+    func testVisibleRowsStayInPlaceWhenOtherRowsChange() throws {
+        let changes: [(String, ([Value]) -> [Value])] = [
+            ("insert above", { Self.messages(3_100).suffix(100) + $0 }),
+            ("remove above", { Array($0.dropFirst(120)) }),
+            ("move from below to the top", { Array($0[1_500..<1_510] + $0[..<1_500] + $0[1_510...]) }),
+            ("move from above to the bottom", { Array($0.dropFirst(50) + $0.prefix(50)) }),
+            ("append", { $0 + Self.messages(3_100).suffix(100) }),
+        ]
+        for container in ["ScrollView", "ScrollView(anchor: .bottom)"] {
+            for (name, change) in changes {
+                let messages = Self.messages(2_000)
+                let (session, scroll) = try scrolledChat(container, messages)
+                let before = visibleRows(scroll)
+                XCTAssertGreaterThan(before.count, 2)
+                session.runtime.set("messages", .list(change(messages)))
+                _ = session.layout(in: Self.chatSize)
+                XCTAssertEqual(visibleRows(scroll).mapValues(\.minY), before.mapValues(\.minY), "\(container), \(name)")
+            }
+        }
+    }
+
+    func testNeighboursStayInPlaceWhenTheTopVisibleRowMovesOrGoes() throws {
+        for keepsRow in [true, false] {
+            let messages = Self.messages(2_000)
+            let (session, scroll) = try scrolledChat("ScrollView", messages)
+            let before = visibleRows(scroll)
+            let top = try XCTUnwrap(before.min { $0.value.minY < $1.value.minY }?.key)
+            let next = try XCTUnwrap(before.filter { $0.key != top }.min { $0.value.minY < $1.value.minY })
+            var changed = messages
+            let row = changed.remove(at: try XCTUnwrap(Int(top)))
+            if keepsRow { changed.append(row) }
+            session.runtime.set("messages", .list(changed))
+            _ = session.layout(in: Self.chatSize)
+            XCTAssertEqual(try XCTUnwrap(visibleRows(scroll)[next.key]).minY, next.value.minY, accuracy: 0.01)
+        }
+    }
+
+    func testVisibleRowsStayInPlaceWhenAnEarlierListInTheScrollGrows() throws {
+        let source = """
+        state pinned = []
+        state messages = []
+        ScrollView { VStack(spacing: 0) {
+            List(spacing: 0) { for m in pinned key m.id { Rect().frame(width: 10, height: 20) } }
+            List(spacing: 2) { for m in messages key m.id { Text(m.text).id(str(m.id)) } }
+        } }
+        """
+        let session = try makeSession(source, ["pinned": .list(Self.messages(3)), "messages": .list(Self.messages(500))])
+        let scroll = try scrolled(session)
+        let before = visibleRows(scroll)
+        XCTAssertGreaterThan(before.count, 2)
+        session.runtime.set("pinned", .list(Self.messages(8)))
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertEqual(visibleRows(scroll).mapValues(\.minY), before.mapValues(\.minY))
+    }
+
+    func testNeighboursStayInPlaceWhenATallerRowReplacesTheTopVisibleRow() throws {
+        try checkRowKeepsItsPlace("301", in: "ScrollView", at: 6_010) { $0[300] = Self.box(9_000, 100) }
+    }
+
+    func testNeighboursStayInPlaceWhenATallerRowReplacesEverythingAbove() throws {
+        try checkRowKeepsItsPlace("302", in: "ScrollView", at: 6_010) { $0.replaceSubrange(0...301, with: [Self.box(9_000, 100)]) }
+    }
+
+    func testReplacingTheLastRowDoesNotPinAListScrolledOffTheBottom() throws {
+        let scroll = try checkRowKeepsItsPlace("590", in: "ScrollView(anchor: .bottom)", at: 11_670, lastHeight: 100) { $0[599] = Self.box(9_000, 100) }
+        XCTAssertFalse(scroll.sticksToBottom)
+        XCTAssertEqual(scroll.scrollOffset.y, 11_670)
+    }
+
+    private static func box(_ id: Int, _ height: Int) -> Value { .record(["id": .int(id), "height": .int(height)]) }
+
+    @discardableResult
+    private func checkRowKeepsItsPlace(_ id: String, in container: String, at offset: CGFloat, lastHeight: Int = 20, _ change: (inout [Value]) -> Void) throws -> Element {
+        let source = """
+        state boxes = []
+        \(container) { List(spacing: 0) { for b in boxes key b.id { Text("x").frame(width: 10, height: b.height).id(str(b.id)) } } }
+        """
+        var boxes = (0..<600).map { Self.box($0, $0 == 599 ? lastHeight : 20) }
+        let session = try makeSession(source, ["boxes": .list(boxes)])
+        let scroll = try scrolled(session, to: offset)
+        XCTAssertEqual(scroll.scrollOffset.y, offset)
+        let before = try XCTUnwrap(visibleRows(scroll)[id])
+        change(&boxes)
+        session.runtime.set("boxes", .list(boxes))
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertEqual(try XCTUnwrap(visibleRows(scroll)[id]).minY, before.minY)
+        return scroll
+    }
+
+    func testTranslatingAListMovesItsRows() throws {
+        let source = """
+        state shift = 0
+        state messages = []
+        ScrollView { List(spacing: 2) { for m in messages key m.id { Text(m.text).id(str(m.id)) } }.offset(y: shift) }
+        """
+        let session = try makeSession(source, ["messages": .list(Self.messages(500))])
+        let scroll = try scrolled(session)
+        let offset = scroll.scrollOffset.y, before = visibleRows(scroll)
+        XCTAssertGreaterThan(before.count, 2)
+        session.runtime.set("shift", .int(80))
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertEqual(scroll.scrollOffset.y, offset)
+        XCTAssertEqual(visibleRows(scroll).mapValues(\.minY), before.mapValues(\.minY))
+    }
+
+    func testNewRowsPushTheListDownAtItsTop() throws {
+        let messages = Self.messages(200)
+        let session = try makeSession(Self.chat, ["messages": .list(messages)])
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        session.runtime.set("messages", .list(Self.messages(210).suffix(10) + messages))
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        XCTAssertEqual(try XCTUnwrap(visibleRows(scroll)["200"]).minY, 0)
+    }
+
+    private static let chatSize = CGSize(width: 200, height: 400)
+
+    private func scrolledChat(_ container: String, _ messages: [Value]) throws -> (LoomLayoutSession, Element) {
+        let session = try makeSession(Self.chat.replacingOccurrences(of: "ScrollView", with: container), ["messages": .list(messages)])
+        return (session, try scrolled(session, to: 20_000))
+    }
+
+    private func scrolled(_ session: LoomLayoutSession, to offset: CGFloat = 5_000) throws -> Element {
+        let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+        scroll.scrollOffset.y = offset
+        scroll.sticksToBottom = false
+        for _ in 0..<2 { _ = session.layout(in: Self.chatSize) }
+        return scroll
+    }
 }
