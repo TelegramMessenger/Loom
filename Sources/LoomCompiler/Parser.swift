@@ -711,7 +711,7 @@ struct Parser {
                 return Parser.store(name, index, field, .binary(.coalesce, appended, current), l)
             case "remove":
                 try expect("(")
-                if isIdent("at") { next(); try expect(":") }
+                if isIdent("at"), isSymbol(":", at: 1) { next(); next() }
                 let e = try expr()
                 try expect(")")
                 guard index != nil || field != nil else { return .remove(name, e, l) }

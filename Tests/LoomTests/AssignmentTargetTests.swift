@@ -138,6 +138,18 @@ final class AssignmentTargetTests: XCTestCase {
             .list([.int(1), .int(3)]), .list([.int(1), .int(2)]), .list([.int(1), .int(2)]), .string("ab"), .list([.int(5)]),
         ]))
     }
+
+    func testRemoveAcceptsVariableNamedAt() throws {
+        let runtime = try run("""
+        state items = ["a", "b", "c"]
+        on go() {
+            let at = 1
+            items.remove(at)
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "items"), .list([.string("a"), .string("c")]))
+    }
 }
 
 private extension Value {
