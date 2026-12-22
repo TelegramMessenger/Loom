@@ -641,12 +641,19 @@ struct SVGBuilder {
             let parts = body.unicodeScalars.split(whereSeparator: {
                 $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
             }).map(String.init)
-            guard parts.count >= 3 else { return nil }
+            guard parts.count == 3 || parts.count == 4 else { return nil }
             func channel(_ s: String, _ scale: Double) -> Double? {
-                if s.hasSuffix("%") { return Double(s.dropLast()).map { $0 / 100 * scale } }
-                return Double(s)
+                let value = s.hasSuffix("%") ? Double(s.dropLast()).map { $0 / 100 * scale } : Double(s)
+                guard let value, value.isFinite else { return nil }
+                return value
             }
-            let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
+            let alpha: Double
+            if parts.count == 4 {
+                guard let parsed = channel(parts[3], 1) else { return nil }
+                alpha = parsed
+            } else {
+                alpha = 1
+            }
             let legacyColor = body.contains(",")
             func hslComponent(_ s: String) -> Double? {
                 if legacyColor, !s.hasSuffix("%") { return nil }
