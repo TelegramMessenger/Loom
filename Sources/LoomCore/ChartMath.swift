@@ -668,13 +668,13 @@ public enum ChartMath {
         let sign = value < 0 ? "-" : ""
         let absVal = abs(value)
         if absVal < 1e-6 { return "0" }
-        if absVal >= 1_000_000_000 {
+        if absVal >= 999_950_000 {
             return sign + trimFraction(absVal / 1_000_000_000, digits: 1) + "B"
         }
-        if absVal >= 1_000_000 {
+        if absVal >= 999_950 {
             return sign + trimFraction(absVal / 1_000_000, digits: 1) + "M"
         }
-        if absVal >= 1_000 {
+        if absVal >= 999.95 {
             return sign + trimFraction(absVal / 1_000, digits: 1) + "K"
         }
         if abs(absVal - absVal.rounded()) < 1e-6 {

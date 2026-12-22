@@ -13,6 +13,14 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.formatScaleNumber(0.006), "0.01")
     }
 
+    func testScaleLabelsMoveToTheNextUnitWhenRoundingReachesAThousand() {
+        XCTAssertEqual(ChartMath.formatScaleNumber(999.96), "1K")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_960), "1M")
+        XCTAssertEqual(ChartMath.formatScaleNumber(-999_960), "-1M")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_960_000), "1B")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_900), "999.9K")
+    }
+
     private final class FixedMeasurer: TextMeasurer {
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 16) }
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 16, height: 16) }
