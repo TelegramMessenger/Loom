@@ -2060,7 +2060,7 @@ public final class TextSystem: TextMeasurer {
         }
         var attrs = base.1
         attrs.apply(k, font: base.0)
-        if usesNativeFont, k.lineLimit == 1, k.align == .start, !k.text.isEmpty,
+        if usesNativeFont, k.lineLimit == 1, k.align == .start, k.truncation != TextKey.clip, !k.text.isEmpty,
            k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline {
             let original: CTLine
             let source = natural ?? (width < .greatestFiniteMagnitude && !k.secret ? localNaturalBox(k, palette: theme.identity) : nil)
