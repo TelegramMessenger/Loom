@@ -66,9 +66,24 @@ package enum LoomRegex {
         }
     }
 
+    enum Assertion {
+        case start, end, boundary, interior
+
+        func accepts(left: UInt32?, right: UInt32?) -> Bool {
+            switch self {
+            case .start: return left == nil
+            case .end: return right == nil
+            case .boundary, .interior:
+                let word = Predicate.word(inverted: false)
+                let changes = (left.map(word.accepts) ?? false) != (right.map(word.accepts) ?? false)
+                return changes == (self == .boundary)
+            }
+        }
+    }
+
     indirect enum PatternNode {
         case character(Predicate)
-        case start, end
+        case assertion(Assertion)
         case sequence([PatternNode])
         case alternatives([PatternNode])
         case repeatNode(PatternNode, Repetition)
@@ -84,8 +99,7 @@ package enum LoomRegex {
         case accept
         case character(Predicate, Int)
         case split(Int, Int)
-        case start(Int)
-        case end(Int)
+        case assertion(Assertion, Int)
         case save(Int, Int)
     }
 
@@ -123,6 +137,7 @@ package enum LoomRegex {
         let instructions: [Instruction]
         let start: Int
         let slotCount: Int
+        let hasWordAssertions: Bool
 
         let expandedBytes: Int
 
@@ -144,6 +159,10 @@ package enum LoomRegex {
                 slotCount = 0
             }
             instructions = program
+            hasWordAssertions = program.contains {
+                if case let .assertion(test, _) = $0 { return test == .boundary || test == .interior }
+                return false
+            }
         }
     }
 
@@ -162,7 +181,7 @@ package enum LoomRegex {
         guard pattern.utf8.count <= patternLimit else { return nil }
         var parser = Pattern(pattern)
         guard let tree = parser.expression(), parser.current == nil else { return nil }
-        return Program(.sequence([.start, .repeatNode(tree, .zeroOrMore), .end]), expandedBytes: parser.expandedBytes)
+        return Program(.sequence([.assertion(.start), .repeatNode(tree, .zeroOrMore), .assertion(.end)]), expandedBytes: parser.expandedBytes)
     }
 
     static func matches(_ input: String, program: Program) -> Bool {
@@ -175,7 +194,7 @@ package enum LoomRegex {
             index = first
         }
         let anchored: Bool
-        if case .start = instructions[start] {
+        if case .assertion(.start, _) = instructions[start] {
             anchored = true
         } else {
             anchored = false
@@ -200,10 +219,9 @@ package enum LoomRegex {
                 case let .split(first, second):
                     pending.append(first)
                     pending.append(second)
-                case let .start(continuation):
-                    if index == view.startIndex { pending.append(continuation) }
-                case let .end(continuation):
-                    if atEnd { pending.append(continuation) }
+                case let .assertion(test, continuation):
+                    let left = index == view.startIndex ? nil : view[view.index(before: index)].value
+                    if test.accepts(left: left, right: atEnd ? nil : scalarValue) { pending.append(continuation) }
                 case let .save(_, continuation):
                     pending.append(continuation)
                 case let .character(predicate, continuation):
@@ -232,16 +250,15 @@ package enum LoomRegex {
         guard group >= 0, group <= maxGroups,
               let compiled = program(for: pattern, input: input, captures: true, cache: cache) else { return nil }
         guard group * 2 + 1 < compiled.slotCount else { return [] }
-        let program = compiled.instructions
         let scalars = Array(input.unicodeScalars)
         let cap = max(1, min(limit, maxMatches))
         var results: [String] = []
         var workRemaining = workLimit
         var searchFrom = 0
         let resultSlot = group == 0 ? 0 : 2
-        var scratch = SearchScratch(programCount: program.count, group: group)
+        var scratch = SearchScratch(programCount: compiled.instructions.count, group: group)
         while searchFrom <= scalars.count && results.count < cap && workRemaining > 0 {
-            guard let matched = searchNext(scalars: scalars, from: searchFrom, program: program, start: compiled.start, scratch: &scratch, workRemaining: &workRemaining) else {
+            guard let matched = searchNext(scalars: scalars, from: searchFrom, compiled: compiled, scratch: &scratch, workRemaining: &workRemaining) else {
                 break
             }
             let fullStart = Int(matched[0])
@@ -311,7 +328,7 @@ package enum LoomRegex {
     private static func addThread(
         _ thread: Thread,
         position: Int,
-        scalarCount: Int,
+        scalars: [Unicode.Scalar],
         program: [Instruction],
         groupStartSlot: Int,
         into list: inout [Thread],
@@ -331,13 +348,10 @@ package enum LoomRegex {
             case let .split(first, second):
                 stack.append(Thread(pc: second, slots: t.slots))
                 stack.append(Thread(pc: first, slots: t.slots))
-            case let .start(continuation):
-                if position == 0 {
-                    t.pc = continuation
-                    stack.append(t)
-                }
-            case let .end(continuation):
-                if position == scalarCount {
+            case let .assertion(test, continuation):
+                let left = position > 0 ? scalars[position - 1].value : nil
+                let right = position < scalars.count ? scalars[position].value : nil
+                if test.accepts(left: left, right: right) {
                     t.pc = continuation
                     stack.append(t)
                 }
@@ -360,12 +374,12 @@ package enum LoomRegex {
     private static func searchNext(
         scalars: [Unicode.Scalar],
         from origin: Int,
-        program: [Instruction],
-        start: Int,
+        compiled: Program,
         scratch: inout SearchScratch,
         workRemaining: inout Int
     ) -> CaptureSlots? {
         scratch.current.removeAll(keepingCapacity: true)
+        let program = compiled.instructions
         var best: CaptureSlots?
         let scalarCount = scalars.count
 
@@ -376,9 +390,9 @@ package enum LoomRegex {
             for thread in scratch.current { scratch.visited[thread.pc] = startGen }
             if best == nil {
                 addThread(
-                    Thread(pc: start),
+                    Thread(pc: compiled.start),
                     position: position,
-                    scalarCount: scalarCount,
+                    scalars: scalars,
                     program: program,
                     groupStartSlot: scratch.groupStartSlot,
                     into: &scratch.current,
@@ -390,7 +404,7 @@ package enum LoomRegex {
             }
             if scratch.current.isEmpty {
                 if position == scalarCount { break }
-                position = scalarCount
+                position = compiled.hasWordAssertions ? position + 1 : scalarCount
                 continue
             }
             scratch.next.removeAll(keepingCapacity: true)
@@ -408,7 +422,7 @@ package enum LoomRegex {
                         addThread(
                             Thread(pc: continuation, slots: thread.slots),
                             position: position + 1,
-                            scalarCount: scalarCount,
+                            scalars: scalars,
                             program: program,
                             groupStartSlot: scratch.groupStartSlot,
                             into: &scratch.next,
@@ -433,8 +447,7 @@ package enum LoomRegex {
         let instruction: Instruction
         switch node {
         case let .character(predicate): instruction = .character(predicate, next)
-        case .start: instruction = .start(next)
-        case .end: instruction = .end(next)
+        case let .assertion(test): instruction = .assertion(test, next)
         case let .sequence(nodes):
             return nodes.reversed().reduce(next) { compile($1, next: $0, program: &program, captures: captures) }
         case let .alternatives(nodes):
@@ -594,8 +607,8 @@ package enum LoomRegex {
             advance()
             let node: PatternNode
             switch scalar {
-            case "^": return .start
-            case "$": return .end
+            case "^": return .assertion(.start)
+            case "$": return .assertion(.end)
             case "(":
                 groupCount += 1
                 let g = groupCount
@@ -605,6 +618,11 @@ package enum LoomRegex {
             case ".":
                 node = .character(.anyExceptNewline)
             case "\\":
+                if current == "b" || current == "B" {
+                    let test: Assertion = current == "b" ? .boundary : .interior
+                    advance()
+                    return .assertion(test)
+                }
                 guard let pred = escapePredicate() else { return nil }
                 node = .character(pred)
             case "[":

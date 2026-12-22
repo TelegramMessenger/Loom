@@ -67,6 +67,12 @@ A regex searches for a substring unless anchored. Extraction includes empty matc
 For example, `regexFindAll("receipt", "$")` returns `[""]` with one match at the end.
 It supports literals, dot,
 character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
+`\\b` matches a position between a word and a non-word scalar; `\\B` matches
+any other position. Word scalars are the same ASCII letters, digits and underscore
+as `\\w`. Outside the input counts as non-word, so `\\B` matches an empty input.
+For example, `regexFindAll("cat_1 cat bobcat", "\\bcat\\b")` returns `["cat"]`.
+Assertions consume no scalars. A subsequent search still sees the preceding
+scalar in the original input. Neither escape is supported inside a class.
 Greedy counts apply to a scalar, class or group: `{n}` means exactly n, `{n,m}`
 means n through m, and `{n,}` means at least n. For example,
 `regexExtract("code 0042", "[0-9]{4}")` returns `"0042"`. A repeated group keeps
