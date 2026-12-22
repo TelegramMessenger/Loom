@@ -190,6 +190,13 @@ impl Media {
         })
     }
 
+    fn duration_seconds(&self) -> f64 {
+        match &self.source {
+            Source::Pixels(_) => self.duration as f64 / SECOND as f64,
+            Source::Sticker(comp) => self.starts.len() as f64 / f64::from(comp.frame_rate),
+        }
+    }
+
     fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
         if !seconds.is_finite() {
             return None;
@@ -295,20 +302,23 @@ pub fn loom_media_frame_count(id: u64) -> u32 {
 
 #[ffi_export]
 pub fn loom_media_duration(id: u64) -> f64 {
-    get(id).map_or(0.0, |m| m.duration as f64 / SECOND as f64)
+    get(id).map_or(0.0, |m| m.duration_seconds())
 }
 
 #[ffi_export]
 pub fn loom_media_clock(id: u64, elapsed_seconds: f64, repeat: bool) -> f64 {
-    let duration = loom_media_duration(id);
-    if duration == 0.0 || !elapsed_seconds.is_finite() || elapsed_seconds <= 0.0 {
+    let Some(media) = get(id) else {
+        return 0.0;
+    };
+    if media.duration == 0 || !elapsed_seconds.is_finite() || elapsed_seconds <= 0.0 {
         return 0.0;
     }
+    let duration = media.duration_seconds();
     if !repeat {
         return elapsed_seconds.min(duration);
     }
-    let position = ((elapsed_seconds % duration) * SECOND as f64).round();
-    (position / SECOND as f64) % duration
+    let position = ((elapsed_seconds % duration) * SECOND as f64).round() as u64;
+    (position % media.duration) as f64 / SECOND as f64
 }
 
 pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) -> bool {

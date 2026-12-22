@@ -120,6 +120,44 @@ fn decode_fixtures() {
 }
 
 #[test]
+fn sticker_loops_keep_the_authored_frame_rate() {
+    use flate2::{
+        Compression,
+        read::{GzDecoder, GzEncoder},
+    };
+    use std::io::Read;
+
+    let mut json = String::new();
+    GzDecoder::new(include_bytes!("../fixtures/plane.tgs").as_slice())
+        .read_to_string(&mut json)
+        .unwrap();
+    let shortened = json.replacen("\"op\":74", "\"op\":72", 1);
+    let mut data = Vec::new();
+    GzEncoder::new(shortened.as_bytes(), Compression::fast())
+        .read_to_end(&mut data)
+        .unwrap();
+    let id = loom_media_open_bytes(data.as_slice().into());
+    assert_eq!(loom_media_frame_count(id), 52);
+    let duration = 52.0 / 60.0;
+    assert_eq!(loom_media_clock(id, 2.0 * duration, true), 0.0);
+    assert_eq!(loom_media_duration(id), duration);
+    assert_eq!(loom_media_clock(id, -duration, true), 0.0);
+    assert_eq!(loom_media_clock(id, 2.0 * duration, false), duration);
+    let last = frame(id, duration);
+    assert!(last != frame(id, 0.0));
+    assert!(last == frame(id, loom_media_clock(id, 2.0 * duration - 0.000001, true)));
+    for index in [0, 1, 3, 26, 51] {
+        let expected = frame(id, f64::from(index) / 60.0);
+        let elapsed = f64::from(2 * 52 + index) / 60.0;
+        assert!(
+            frame(id, loom_media_clock(id, elapsed, true)) == expected,
+            "frame {index}"
+        );
+    }
+    loom_media_close(id);
+}
+
+#[test]
 fn gif_clock_and_caller_buffer() {
     let id = loom_media_open_bytes(include_bytes!("../fixtures/sample.gif").as_slice().into());
     assert_ne!(id, 0);
