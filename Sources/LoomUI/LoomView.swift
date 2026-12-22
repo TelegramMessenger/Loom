@@ -2047,6 +2047,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         defer { if !wasUpdating, lazyAppearances?.enabled != false { flushLazyAppearances() } }
         defer { if !wasUpdating, !LoomFlights.pending.isEmpty || !LoomFlights.landings.isEmpty { flushFlights() } }
         updating = true
+        if prefetchHeld { prefetchHeld = false }
         defer {
             updating = wasUpdating
             if renderer.tracksHostedGlass { renderer.hostedGlassChecked = nil }
@@ -2074,6 +2075,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let listGeneration = runtime.lazyListGeneration
         let settled = !runtime.root.touched && heldUpdate == nil
+        let pendingBeforeFlush = runtime.hasPendingChanges
         var result = flushRuntime()
         if let e = colorPickerTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
             (e.renderObject as? ColorPickerLayer)?.cancelTracking()
@@ -2128,11 +2130,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if result.needsLayout || force || insetsChanged || contentResized {
             if textsAlone || resizesRootAlone { layoutEngine.recordMoves() }
             realizeRevealedRows()
+            let listsRebuilt = pendingBeforeFlush && runtime.lazyForEaches.contains { $0.dirty.contains(.children) }
+            if listsRebuilt {
+                layoutEngine.measuresVisibleLazyRowsOnly = true
+                layoutEngine.layout(runtime.root, in: CGSize(width: size.width, height: size.height))
+                removed += releaseRowsOutsideViewport(keeping: pins)
+                prefetchHeld = true
+            }
             layoutShapingInParallel(CGSize(width: size.width, height: size.height))
             applyPins(pins, keep: true, excluding: movedRows)
             applyHeldPosition()
             if !motion.isEmpty { renderer.rowMotionOrigins = rowMotionBlocks(motion) }
             removed += settleLazyRows(excludingAnchors: preservedOffsets)
+            layoutEngine.measuresVisibleLazyRowsOnly = false
             settleAnchors.removeAll()
             runtime.endInsertions()
             if heldPosition != nil { rebaseHeldPosition() }
@@ -2153,10 +2163,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 result.animation = max(result.animation, again.animation)
                 result.animationCurve = again.animationCurve ?? result.animationCurve
                 if again.needsLayout {
+                    if runtime.lazyForEaches.contains(where: { $0.dirty.contains(.children) }) {
+                        layoutEngine.measuresVisibleLazyRowsOnly = true
+                        layoutEngine.layout(runtime.root, in: CGSize(width: size.width, height: size.height))
+                        removed += releaseRowsOutsideViewport(keeping: pins)
+                        prefetchHeld = true
+                    }
                     layoutShapingInParallel(CGSize(width: size.width, height: size.height))
                     applyPins(pins, keep: true, excluding: movedRows)
                     applyHeldPosition()
                     removed += settleLazyRows(excludingAnchors: preservedOffsets)
+                    layoutEngine.measuresVisibleLazyRowsOnly = false
                     settleAnchors.removeAll()
                     runtime.endInsertions()
                     if heldPosition != nil { rebaseHeldPosition() }
@@ -2314,6 +2331,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var owners: [Element] = []
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
+            if layoutEngine.measuresVisibleLazyRowsOnly, e.kind == .group, let fe = e.parent, fe.isLazy, let i = e.locals.last?.asInt, i >= 0, i < fe.rowOffsets.count, i < fe.rowHeightList.count, fe.pinnedRow?.row !== e {
+                let y = fe.rowOffsets[i]
+                let h = LayoutEngine.measured(fe.rowHeightList[i]) ? fe.rowHeightList[i] : max(fe.estimatedRowHeight, 44)
+                if let (scroll, top) = verticalListTop(fe) {
+                    let lo = scroll.scrollOffset.y - top - scroll.frame.height * 0.25
+                    let hi = lo + scroll.frame.height * 1.5
+                    if y + h < lo || y > hi { return }
+                }
+            }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
                 jobs.append((k, textSystem.learnedWidths(e.node)))
                 owners.append(e)
@@ -5135,11 +5161,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private var prefetchScheduled = false
     private var prefetchPending = false
+    private var prefetchHeld = false
     var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
     private func schedulePrefetch() {
-        guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
+        guard prefetchPending, !prefetchScheduled, !isLiveResizing, !prefetchHeld else { return }
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
         if LoomFrameCommit.deferWork(pass) { return }
@@ -5924,6 +5951,54 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if documentLiveScroll === s { reportLiveScrollStep(s, now: false) }
         }
         return shifted || !moved.isEmpty
+    }
+
+    private func releaseRowsOutsideViewport(keeping pins: [ScrollPin]) -> [Element] {
+        var removed: [Element] = []
+        let retained = retainedAccessibilityRow()
+        var kept = Set<ObjectIdentifier>()
+        for pin in pins {
+            for row in pin.rows { kept.insert(ObjectIdentifier(row.row)) }
+        }
+        if let held = heldPosition, let index = heldIndex {
+            for fe in runtime.lazyForEaches {
+                if let row = fe.lazyRows?[index], runtime.rowKey(of: row) == held.key { kept.insert(ObjectIdentifier(row)) }
+            }
+        }
+        for fe in runtime.lazyForEaches {
+            guard !fe.isLazyGrid, let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount, let rows = fe.lazyRows else { continue }
+            let horizontal = list.kind == .hlist
+            var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
+            var node = list
+            var scroller: Element?
+            while true {
+                offsetY += horizontal ? node.frame.minX : node.frame.minY
+                guard let parent = node.layoutParent else { break }
+                if parent.kind == (horizontal ? .hscroll : .scroll) { scroller = parent; break }
+                node = parent
+            }
+            let viewport = horizontal ? (scroller?.frame.width ?? bounds.width) : (scroller?.frame.height ?? bounds.height)
+            var top = (horizontal ? (scroller?.scrollOffset.x ?? 0) : (scroller?.scrollOffset.y ?? 0)) - offsetY
+            if horizontal, list.rightToLeft { top = list.frame.width - 2 * list.style.logicalPadding.leading - top - viewport }
+            let visibleTop = horizontal ? top : scroller.map { visibleOffsetY($0) - offsetY } ?? top
+            let needLo = min(top, visibleTop) - viewport * lazyViewportPadding
+            let needHi = max(top, visibleTop) + viewport * (1 + lazyViewportPadding)
+            let pinned = fe.pinnedRow?.row
+            let retainedIndex = retained.flatMap { $0.list === fe ? $0.index : nil } ?? -1
+            let offsets = fe.rowOffsets
+            let heights = fe.rowHeightList
+            for row in fe.children {
+                guard let i = row.locals.last?.asInt, i >= 0, i < rows.count, rows[i] === row else { continue }
+                if row === pinned || i == retainedIndex || kept.contains(ObjectIdentifier(row)) { continue }
+                let y = offsets[i]
+                let h = LayoutEngine.measured(heights[i]) ? heights[i] : max(fe.estimatedRowHeight, 44)
+                if y + h < needLo || y > needHi {
+                    runtime.unrealize(fe, row: i)
+                    removed.append(row)
+                }
+            }
+        }
+        return removed
     }
 
     private func settleLazyRows(prefetch: Bool = false, only: Element? = nil, excludingAnchors: Set<ObjectIdentifier> = []) -> [Element] {
