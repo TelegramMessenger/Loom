@@ -106,6 +106,7 @@ final class Screen: LoomRuntimeDelegate {
         title = options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title)
         initialSize = options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700)
         size = initialSize
+        painter.changingNodes = document.contentTransitionNodes
         dress(nil)
     }
 
@@ -121,6 +122,7 @@ final class Screen: LoomRuntimeDelegate {
         shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
+        painter.changingNodes = document.contentTransitionNodes
         dress(nil)
     }
 

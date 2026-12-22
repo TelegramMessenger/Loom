@@ -237,7 +237,7 @@ final class PressScaleTests: XCTestCase {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("Rect().frame(width: 100, height: 40).pressScale(0.5).onTap { }"))
         _ = runtime.flush()
         let images = try Images(icons: nil, media: nil)
-        let painter = Painter(type: Typesetter(palette: try Palette(file: nil, name: "Day"), images: images), images: images)
+        let painter = Painter(type: Typesetter(palette: try Palette(file: nil, name: "Day"), images: images), images: images, document: runtime.document)
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.pressScale != 1 { found = $0 } }
         let view = try XCTUnwrap(found ?? runtime.root)

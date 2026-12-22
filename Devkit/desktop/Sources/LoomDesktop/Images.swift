@@ -102,6 +102,10 @@ final class Images {
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 
+    func kind(_ name: String) -> LoomContentTransition.Picture {
+        name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain
+    }
+
     func size(_ name: String) -> CGSize? {
         switch art(name) {
         case let .vector(vector, icon)?:

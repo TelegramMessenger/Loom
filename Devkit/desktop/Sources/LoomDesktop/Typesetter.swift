@@ -130,6 +130,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let images: Images
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
+    var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
+        guard block.lines == 1, !block.truncated else { return nil }
+        let end = block.end(0)
+        return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
+    }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: Element] = [:]
@@ -168,7 +173,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
-        let spec = e.effectiveFont
+        var spec = e.effectiveFont
+        if !s.counter.isEmpty, spec.monospaced != true { spec.digits = true }
         let base = palette.ink(e.effectiveForeground, "text")
         var flags: UInt32 = 0
         if s.underline { flags |= 2 }
@@ -182,8 +188,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             rich.lineHeight = lineHeight
             return rich
         }
-        var text = parsed?.string ?? s.rawText
-        if text.isEmpty, !s.counter.isEmpty { text = s.counter + (s.counterCount ?? "") }
+        let text = parsed?.string ?? s.rawText
         let span = Span(text: text.isEmpty ? "\u{200b}" : text, face: face, flags: flags, kern: Double(s.kerning))
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight)
     }

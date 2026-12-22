@@ -9,22 +9,8 @@ final class CounterBox {
         let count: String?
     }
 
-    struct Segment: Equatable {
-        let text: String
-        let numeric: Bool
-    }
-
-    struct Match {
-        var source: [Int] = []
-        var same: [Bool] = []
-        var removed: [Int] = []
-
-        func kept(_ j: Int) -> Int? { source[j] >= 0 && same[j] ? source[j] : nil }
-        func replaced(_ j: Int) -> Int? { source[j] >= 0 && !same[j] ? source[j] : nil }
-
-        var kept: [Int: Int] { Dictionary(uniqueKeysWithValues: source.indices.compactMap { j in kept(j).map { (j, $0) } }) }
-        var replaced: [Int: Int] { Dictionary(uniqueKeysWithValues: source.indices.compactMap { j in replaced(j).map { (j, $0) } }) }
-    }
+    typealias Segment = LoomCounterText.Segment
+    typealias Match = LoomCounterText.Match
 
     let key: Key
     let segments: [Segment]
@@ -48,28 +34,7 @@ final class CounterBox {
         self.morphHeight = morphHeight
     }
 
-    static func segments(_ text: String, count: String) -> [Segment] {
-        var out: [Segment] = []
-        if !count.isEmpty, count == text {
-            out.reserveCapacity(text.utf8.count)
-            for ch in text {
-                let t = String(ch)
-                out.append(Segment(text: t, numeric: ch.isASCII && ch.isNumber))
-            }
-            return out
-        }
-        if !count.isEmpty, let r = text.range(of: count) {
-            out.append(Segment(text: String(text[..<r.lowerBound]), numeric: false))
-            for ch in text[r] {
-                let t = String(ch)
-                out.append(Segment(text: t, numeric: Int(t) != nil))
-            }
-            out.append(Segment(text: String(text[r.upperBound...]), numeric: false))
-        } else {
-            out.append(Segment(text: text, numeric: false))
-        }
-        return out.filter { !$0.text.isEmpty }
-    }
+    static func segments(_ text: String, count: String) -> [Segment] { LoomCounterText.segments(text, count: count) }
 
     static func digitSwap(_ previous: CounterBox, key: Key, segments: [Segment], box: (String) -> TextBox) -> CounterBox? {
         let old = previous.segments
@@ -87,42 +52,9 @@ final class CounterBox {
         return CounterBox(key: key, segments: segments, boxes: boxes, offsets: previous.offsets, advances: previous.advances, size: previous.size, baseline: previous.baseline, mid: previous.mid, morphHeight: previous.morphHeight)
     }
 
-    static func numericValue(_ segments: [Segment]) -> Int {
-        var digits = ""
-        for s in segments where s.numeric { digits += s.text }
-        let value = Int(digits.prefix(18)) ?? 0
-        let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
-        let prefix = segments[..<first].map(\.text).joined()
-        guard let sign = prefix.last, sign == "-" || sign == "\u{2212}" else { return value }
-        if let before = prefix.dropLast().last, before.isLetter || before.isNumber { return value }
-        return -value
-    }
+    static func numericValue(_ segments: [Segment]) -> Int { LoomCounterText.numericValue(segments) }
 
-    static func match(_ old: [String], _ new: [String]) -> Match {
-        var m = Match()
-        let o = old.count, n = new.count
-        var prefix = 0
-        while prefix < min(o, n), old[prefix] == new[prefix] { prefix += 1 }
-        var suffix = 0
-        while suffix < min(o, n) - prefix, old[o - 1 - suffix] == new[n - 1 - suffix] { suffix += 1 }
-        m.source = [Int](repeating: -1, count: n)
-        m.same = [Bool](repeating: false, count: n)
-        var hit = [Bool](repeating: false, count: o)
-        var hits = 0
-        for j in 0..<n {
-            let i: Int
-            if j < prefix { i = j } else if j >= n - suffix { i = j - n + o } else { i = j + o - n }
-            guard i >= 0, i < o, j < prefix || j >= n - suffix || i >= prefix else { continue }
-            if !hit[i] { hit[i] = true; hits += 1 }
-            m.source[j] = i
-            m.same[j] = old[i] == new[j]
-        }
-        if hits < o {
-            m.removed.reserveCapacity(o - hits)
-            for i in 0..<o where !hit[i] { m.removed.append(i) }
-        }
-        return m
-    }
+    static func match(_ old: [String], _ new: [String]) -> Match { Match(old, new) }
 }
 
 extension TextSystem {

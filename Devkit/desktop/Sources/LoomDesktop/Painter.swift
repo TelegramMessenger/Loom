@@ -36,6 +36,9 @@ final class Painter {
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
+    var changingNodes: [Bool] = []
+    private var turn = 0
+    private(set) var contentSteps = 0
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         swipes = RowSwipes(type: type, images: images, clock: clock)
@@ -51,6 +54,7 @@ final class Painter {
         presses.removeSettled(at: time)
         animations.begin(at: time, size: size)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
         canvas.fill(bounds, background)
@@ -67,6 +71,7 @@ final class Painter {
         if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
 
@@ -419,7 +424,7 @@ final class Painter {
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
         case .text: text(e, look, c, inner)
-        case .image: image(e, s.image, c, inner, s.clip ? radii : Radii())
+        case .image: picture(e, look, c, inner, s.clip ? radii : Radii())
         case .svg:
             if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
         case .media: media(e, c, inner, radii)
@@ -453,15 +458,48 @@ final class Painter {
         if let selection, selection.element === e {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
         }
-        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
-        dust(e, c, content, block, CGPoint(x: x, y: y), Double(inner.width))
-        block.forEachImageRect(content.marks, origin: { line in
-            CGPoint(x: block.lead(line, width: Double(inner.width), align: s.textAlign), y: 0)
+        let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
+        guard let shown = look.changes else { return draw(placed, e, c) }
+        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, at: time) { contentSteps += 1 }
+        if let roll = shown.roll {
+            for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
+        } else if let swap = shown.swap {
+            for (old, pose) in swap.leaving(at: time) {
+                draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX), Double(old.origin.y - shown.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
+            }
+            let pose = swap.entering(at: time)
+            if pose.opacity > 0 { draw(placed, e, c.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
+        } else {
+            return draw(placed, e, c)
+        }
+        contentSteps += 1
+        again(1.0 / 60)
+    }
+
+    private func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas) {
+        guard var span = placed.content.spans.first, let baseline = placed.block.baselines.first else { return }
+        span.text = glyph.text
+        let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1, lineHeight: placed.content.lineHeight))
+        let left = Double(placed.origin.x) + placed.block.lead(0, width: placed.width, align: placed.align) + glyph.x
+        let x = left + glyph.advance / 2, y = Double(placed.origin.y) + baseline - span.face.size * Self.capHeight / 2
+        var c = c.moved(0, glyph.pose.offset * (placed.block.ascent + placed.block.descent), opacity: glyph.pose.opacity)
+        c.t = Affine.translation(-x, -y).then(.scale(glyph.pose.scale, glyph.pose.scale)).then(.translation(x, y)).then(c.t)
+        c.text(block, x: left, y: Double(placed.origin.y) + baseline - (block.baselines.first ?? baseline), width: glyph.advance, align: .start, tint: placed.content.tint)
+    }
+
+    private static let capHeight = 0.7
+
+    private func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas) {
+        let block = placed.block, x = placed.origin.x, y = placed.origin.y
+        c.text(block, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
+        dust(e, c, placed.content, block, placed.origin, placed.width)
+        block.forEachImageRect(placed.content.marks, origin: { line in
+            CGPoint(x: block.lead(line, width: placed.width, align: placed.align), y: 0)
         }) { name, rect, shown in
             var c = c
             c.alpha *= shown
             let side = min(rect.width, rect.height * 1.25)
-            image(e, name, c, CGRect(x: CGFloat(x) + rect.minX, y: CGFloat(y) + rect.midY - side / 2, width: rect.width, height: side), Radii())
+            image(e, face(e, name), c, CGRect(x: x + rect.minX, y: y + rect.midY - side / 2, width: rect.width, height: side), Radii())
         }
     }
 
@@ -475,7 +513,19 @@ final class Painter {
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
     }
 
-    private func image(_ e: Element, _ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+    private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+        let next = face(e, e.style.image)
+        guard let shown = look.changes else { return image(e, next, c, rect, radii) }
+        if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
+        guard let swap = shown.fade else { return image(e, shown.face ?? next, c, rect, radii) }
+        for (old, pose) in swap.leaving(at: time) { image(e, old, c.moved(0, 0, opacity: pose.opacity), rect, radii) }
+        let entering = swap.entering(at: time).opacity
+        if entering > 0 { image(e, shown.face ?? next, c.moved(0, 0, opacity: entering), rect, radii) }
+        contentSteps += 1
+        again(1.0 / 60)
+    }
+
+    private func face(_ e: Element, _ name: String) -> ShownContent.Face {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
@@ -487,6 +537,11 @@ final class Painter {
                 tint = palette.ink(s.hoverTint) ?? tint
             }
         }
+        return ShownContent.Face(name: name, tint: tint)
+    }
+
+    private func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
+        let s = e.style, name = face.name, tint = face.tint
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
         draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint)
     }

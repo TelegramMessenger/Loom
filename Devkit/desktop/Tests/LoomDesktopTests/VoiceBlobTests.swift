@@ -11,7 +11,7 @@ final class VoiceBlobTests: XCTestCase {
         let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack(spacing: 0) { \(body) }"), state: [:], measurer: type, environment: try Environment(nil), libraries: .standard, trust: .app,
                                         visibleRowsOnly: true, imageSizes: { images.size($0) })
-        let painter = Painter(type: type, images: images)
+        let painter = Painter(type: type, images: images, document: session.runtime.document)
         painter.reducesMotion = reduceMotion
         return times.map { time in
             painter.time = time

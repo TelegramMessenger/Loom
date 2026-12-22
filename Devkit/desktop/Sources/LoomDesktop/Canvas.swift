@@ -54,6 +54,13 @@ struct Canvas {
     var alpha = 1.0
     var clip: (rect: CGRect, radii: Radii)?
 
+    func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
+        var canvas = self
+        canvas.t = Affine.translation(x, y).then(t)
+        canvas.alpha *= opacity
+        return canvas
+    }
+
     func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
         guard let clip, !clip.radii.isZero else { return (rect, radii) }
         let shared = rect.intersection(clip.rect)

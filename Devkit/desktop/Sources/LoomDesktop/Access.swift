@@ -175,8 +175,7 @@ struct Access {
     private static func linked(_ rich: LoomParsedSpans?) -> Bool { rich?.rich.runs.contains { $0.link != nil } ?? false }
 
     private func words(_ e: Element, _ rich: LoomParsedSpans?) -> String {
-        let text = rich?.string ?? e.style.rawText
-        return Self.bare(text.isEmpty ? e.style.counter + (e.style.counterCount ?? "") : text)
+        Self.bare(rich?.string ?? e.style.rawText)
     }
 
     private static func bare(_ text: String) -> String {
