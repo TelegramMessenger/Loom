@@ -217,6 +217,21 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "row").layoutChildren.map { $0.frame.minY }.min(), 0)
     }
 
+    func testBaselineIgnoresAChildWithItsOwnAlignment() throws {
+        let root = try layout("""
+        HStack(alignment: .firstBaseline) {
+            HStack(alignment: .firstBaseline) {
+                Rect().frame(width: 40, height: 40).alignSelf(.top)
+                Text("Ann").font(size: 14).id("name")
+            }.id("row")
+            Text("12:00").font(size: 10).id("time")
+        }
+        """, CGSize(width: 320, height: 100), measurer: BaselineMeasurer())
+        XCTAssertEqual(find(root, "row").frame.minY, 0)
+        XCTAssertEqual(find(root, "name").frame.minY, 0)
+        XCTAssertEqual(find(root, "time").frame.minY, 4)
+    }
+
     func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
         for unitSize in [12, 26] {
             let measurer = BaselineMeasurer()

@@ -648,7 +648,8 @@ public final class LayoutEngine {
             return measurer.fieldBaseline(e, height: frameHeight).map { $0 + (margin?.top ?? 0) }
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
-            guard var c = children.first else { return nil }
+            let rowBaseline = (e.kind == .hstack || e.kind == .hlist || e.kind == .button) && e.baselineAligned
+            guard var c = (rowBaseline ? children.first(where: { $0.storedStyle.alignSelfValue == nil }) : nil) ?? children.first else { return nil }
             var childSize = c.measured
             let inner = CGSize(width: max(0, size.width - (margin?.horizontal ?? 0) - e.storedStyle.padding.horizontal),
                                height: max(0, size.height - (margin?.vertical ?? 0) - e.storedStyle.padding.vertical))
@@ -670,9 +671,9 @@ public final class LayoutEngine {
             }
             guard let b = firstBaseline(c, childSize, depth: depth + 1) else { return nil }
             if e.kind == .vstack || e.kind == .list || e.kind == .fits { return top + b }
-            if e.kind == .hstack || e.kind == .hlist || e.kind == .button, e.baselineAligned {
+            if rowBaseline {
                 var ascent = max(0, b)
-                for x in children.dropFirst() { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
+                for x in children where x !== c && x.storedStyle.alignSelfValue == nil { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
                 return top + ascent
             }
             let a = e.alignment(axis: 1)
@@ -1470,7 +1471,7 @@ public final class LayoutEngine {
         if !vertical, e.baselineAligned {
             var b = [CGFloat](repeating: 0, count: children.count)
             var descent: CGFloat = 0
-            for (i, c) in children.enumerated() {
+            for (i, c) in children.enumerated() where c.storedStyle.alignSelfValue == nil {
                 b[i] = firstBaseline(c, sizes[i], depth: 0) ?? sizes[i].height
                 ascent = max(ascent, b[i])
                 descent = max(descent, sizes[i].height - b[i])
