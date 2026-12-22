@@ -23,6 +23,45 @@ public enum P3QueryShape {
     }
 }
 
+private struct P3TriangleRay {
+    let origin: SIMD3<Double>
+    let direction: SIMD3<Double>
+    let x: Int
+    let y: Int
+    let z: Int
+
+    init?(from start: V3, to end: V3) {
+        origin = SIMD3<Double>(start)
+        direction = SIMD3<Double>(end) - origin
+        let axis = abs(direction.x) > abs(direction.y) ? 0 : 1
+        z = abs(direction[axis]) > abs(direction.z) ? axis : 2
+        guard direction[z] != 0 else { return nil }
+        x = (z + 1) % 3
+        y = (z + 2) % 3
+    }
+
+    private func project(_ p: SIMD3<Double>) -> SIMD2<Double> {
+        let v = p - origin
+        return SIMD2(v[x] * direction[z] - v[z] * direction[x],
+                     v[y] * direction[z] - v[z] * direction[y])
+    }
+
+    func intersect(_ a: V3, _ b: V3, _ c: V3, before limit: Double) -> (fraction: Double, normal: V3)? {
+        let p = SIMD3<Double>(a), q = SIMD3<Double>(b), r = SIMD3<Double>(c)
+        let u = project(p), v = project(q), w = project(r)
+        let ab = u.x * v.y - u.y * v.x
+        let bc = v.x * w.y - v.y * w.x
+        let ca = w.x * u.y - w.y * u.x
+        guard min(ab, bc, ca) >= 0 || max(ab, bc, ca) <= 0 else { return nil }
+        let n = simd_cross(q - p, r - p)
+        let denominator = simd_dot(n, direction)
+        guard denominator != 0 else { return nil }
+        let t = simd_dot(n, p - origin) / denominator
+        guard t >= 0, t < limit else { return nil }
+        return (t, V3(simd_normalize(denominator > 0 ? -n : n)))
+    }
+}
+
 extension P3World {
     public func rayCastClosest(from p1: V3, to p2: V3, mask: UInt32 = 0xFFFF_FFFF) -> P3RayHit? {
         guard p3Valid(p1), p3Valid(p2) else { return nil }
@@ -59,25 +98,6 @@ extension P3World {
                 bestT = t
                 bestN = norm3(a + t * d - c)
                 hit = true
-            }
-        }
-        func triangle(_ v0: V3, _ v1: V3, _ v2: V3) {
-            let e1 = v1 - v0, e2 = v2 - v0
-            let pv = cross3(d, e2)
-            let det = dot3(e1, pv)
-            if abs(det) > 1e-12 {
-                let inv = 1 / det
-                let tv = a - v0
-                let u = dot3(tv, pv) * inv
-                let qv = cross3(tv, e1)
-                let v = dot3(d, qv) * inv
-                let t = dot3(e2, qv) * inv
-                if u >= 0 && v >= 0 && u + v <= 1 && t >= 0 && t < bestT {
-                    bestT = t
-                    let n = norm3(cross3(e1, e2))
-                    bestN = dot3(n, d) > 0 ? -n : n
-                    hit = true
-                }
             }
         }
         switch sh.kind {
@@ -130,17 +150,27 @@ extension P3World {
                 bestN = normal
                 hit = true
             }
-        case .triangle:
-            let p = polyView(sh.poly)
-            let v0 = p.verts[0], v1 = p.verts[1], v2 = p.verts[2]
-            triangle(v0, v1, v2)
-        case .heightfield:
-            if let patch = heightfieldPatch(sh.poly) {
-                patch.ray(from: a, direction: d, limit: maxF) { v0, v1, v2 in
-                    triangle(v0, v1, v2)
-                    return bestT
+        case .triangle, .heightfield:
+            guard let ray = P3TriangleRay(from: a, to: b) else { return nil }
+            var limit = Double(maxF)
+            func triangle(_ v0: V3, _ v1: V3, _ v2: V3) -> Double {
+                if let intersection = ray.intersect(v0, v1, v2, before: limit) {
+                    limit = intersection.fraction
+                    bestN = intersection.normal
+                    hit = true
                 }
+                return limit
             }
+            if sh.kind == .triangle {
+                let p = polyView(sh.poly)
+                _ = triangle(p.verts[0], p.verts[1], p.verts[2])
+            } else if let patch = heightfieldPatch(sh.poly) {
+                patch.ray(from: ray.origin, direction: ray.direction, limit: limit, triangle)
+            }
+            guard hit else { return nil }
+            let start = SIMD3<Double>(p1)
+            let point = V3(start + limit * (SIMD3<Double>(p2) - start))
+            return P3RayHit(shape: s, body: sh.body, point: point, normal: rotate(xf.q, bestN), fraction: Float(limit))
         }
         guard hit else { return nil }
         let point = p1 + bestT * (p2 - p1)

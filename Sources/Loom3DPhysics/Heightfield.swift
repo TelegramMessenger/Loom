@@ -114,30 +114,39 @@ struct P3HeightfieldPatch {
         }
     }
 
-    func ray(from origin: V3, direction: V3, limit: Float, _ triangle: (V3, V3, V3) -> Float) {
-        let u = origin.x / cell.x, v = origin.z / cell.z
-        let du = direction.x / cell.x, dv = direction.z / cell.z
-        guard u.isFinite, v.isFinite, du.isFinite, dv.isFinite else { return }
-        var enter: Float = 0, exit = limit
-        func clip(_ p: Float, _ d: Float, _ range: Range<Int>) -> Bool {
-            let lo = Float(range.lowerBound), hi = Float(range.upperBound)
+    func ray(from origin: SIMD3<Double>, direction: SIMD3<Double>, limit: Double, _ triangle: (V3, V3, V3) -> Double) {
+        var enter = 0.0, exit = limit
+        func clip(_ axis: Int) -> Bool {
+            let p = origin[axis], d = direction[axis]
+            let lo = Double(bounds.lower[axis]), hi = Double(bounds.upper[axis])
             if d == 0 { return p >= lo && p <= hi }
             let a = (lo - p) / d, b = (hi - p) / d
             enter = max(enter, min(a, b))
             exit = min(exit, max(a, b))
             return enter <= exit
         }
-        guard clip(u, du, x), clip(v, dv, z) else { return }
-        func index(_ p: Float, _ range: Range<Int>) -> Int {
-            Int(min(Float(range.upperBound - 1), max(Float(range.lowerBound), p)))
+        guard clip(0), clip(2) else { return }
+        func index(_ axis: Int, _ range: Range<Int>) -> Int {
+            let start = origin[axis] + direction[axis] * enter
+            let size = cell[axis]
+            var lo = range.lowerBound, hi = range.upperBound
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2
+                let boundary = Double(Float(mid) * size)
+                if size > 0 ? start < boundary : start > boundary { hi = mid } else { lo = mid }
+            }
+            return lo
         }
-        let startX = u + du * enter, startZ = v + dv * enter
-        guard startX.isFinite, startZ.isFinite else { return }
-        var i = index(startX, x), j = index(startZ, z)
-        let stepX = du >= 0 ? 1 : -1, stepZ = dv >= 0 ? 1 : -1
+        func crossing(_ axis: Int, _ index: Int, _ step: Int) -> Double {
+            guard direction[axis] != 0 else { return .infinity }
+            let boundary = Float(index + (step > 0 ? 1 : 0)) * cell[axis]
+            return (Double(boundary) - origin[axis]) / direction[axis]
+        }
+        var i = index(0, x), j = index(2, z)
+        let stepX = direction.x * Double(cell.x) >= 0 ? 1 : -1
+        let stepZ = direction.z * Double(cell.z) >= 0 ? 1 : -1
         while x.contains(i) && z.contains(j) {
-            let tx = du == 0 ? Float.infinity : (Float(i + (du > 0 ? 1 : 0)) - u) / du
-            let tz = dv == 0 ? Float.infinity : (Float(j + (dv > 0 ? 1 : 0)) - v) / dv
+            let tx = crossing(0, i, stepX), tz = crossing(2, j, stepZ)
             visitCell(i, j, lowY: -.infinity, highY: .infinity) { a, b, c, _ in
                 exit = min(exit, triangle(a, b, c))
             }
