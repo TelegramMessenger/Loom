@@ -179,9 +179,27 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var tint: Ink?
         var lineHeight: Double?
         var base: Face?
+        var pendingImage = false
+        var utf8Bytes = 0
     }
 
-    var palette: Palette { didSet { generation += 1 } }
+    private struct CachedContent {
+        weak var element: Element?
+        var stamp: UInt32
+        var font: FontSpec
+        var foreground: ColorRef?
+        var used: Int
+        var content: Content
+    }
+
+    var palette: Palette {
+        didSet {
+            generation += 1
+            contents.removeAll()
+            contentOrder.removeAll()
+            contentNext = 0
+        }
+    }
     private(set) var generation = 0
     let images: Images
     let shaper = HostTextShaper()
@@ -192,7 +210,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let end = block.end(0)
         return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
     }
+    private static let contentLimit = 256
+    private static let contentRunLimit = 8
+    private static let contentUTF8Limit = 512
     private var blocks: [Key: TextBlock] = [:]
+    private var contents: [ObjectIdentifier: CachedContent] = [:]
+    private var contentOrder: [ObjectIdentifier] = []
+    private var contentNext = 0
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
@@ -209,6 +233,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         frame += 1
         guard frame % 64 == 0 else { return }
         blocks = blocks.filter { $0.value.stamp + 128 > frame }
+        contents = contents.filter { $0.value.element != nil && $0.value.used + 128 > frame }
     }
 
     func block(_ key: Key) -> TextBlock {
@@ -230,9 +255,43 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
-        var spec = e.effectiveFont
+        guard !s.markdown.isEmpty || !s.spans.isNull else { return makeContent(e, font: e.effectiveFont, foreground: e.effectiveForeground, drawing: drawing) }
+        let id = ObjectIdentifier(e)
+        let existing = contents.index(forKey: id)
+        let font = e.effectiveFont, foreground = e.effectiveForeground
+        if let existing, contents.values[existing].element === e, contents.values[existing].stamp == e.styleStamp,
+           contents.values[existing].font == font, contents.values[existing].foreground == foreground {
+            contents.values[existing].used = frame
+            return contents.values[existing].content
+        }
+        let made = makeContent(e, font: font, foreground: foreground, drawing: drawing)
+        let expensive = made.spans.count >= Self.contentRunLimit || made.utf8Bytes >= Self.contentUTF8Limit
+        if expensive && !made.pendingImage && made.marks.allSatisfy({ !$0.spoiler }) {
+            store(id, CachedContent(element: e, stamp: e.styleStamp, font: font, foreground: foreground, used: frame, content: made))
+        } else if let existing {
+            contents.remove(at: existing)
+        }
+        return made
+    }
+
+    private func store(_ id: ObjectIdentifier, _ cached: CachedContent) {
+        if contents[id] == nil {
+            if contentOrder.count < Self.contentLimit {
+                contentOrder.append(id)
+            } else {
+                contents[contentOrder[contentNext]] = nil
+                contentOrder[contentNext] = id
+                contentNext = (contentNext + 1) % contentOrder.count
+            }
+        }
+        contents[id] = cached
+    }
+
+    private func makeContent(_ e: Element, font spec: FontSpec, foreground: ColorRef?, drawing: Bool) -> Content {
+        let s = e.style
+        var spec = spec
         if !s.counter.isEmpty, spec.monospaced != true { spec.digits = true }
-        let base = palette.ink(e.effectiveForeground, "text")
+        let base = palette.ink(foreground, "text")
         var flags: UInt32 = 0
         if s.underline { flags |= 2 }
         if s.strikethrough { flags |= 4 }
@@ -271,7 +330,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double, for element: Element? = nil) -> Content {
         let source = Array(rich.string.utf16)
         var spans: [Span] = [], marks: [Mark] = []
-        var offset = 0
+        var offset = 0, pendingImage = false
         for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
             let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
             var font = spec
@@ -290,7 +349,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
-                span.attachment = run.image.flatMap { size($0, for: element) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
+                let imageSize = run.image.flatMap { size($0, for: element) }
+                if let name = run.image, imageSize == nil, images.loading(name) { pendingImage = true }
+                span.attachment = imageSize.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
             }
             if run.spoiler {
                 span.background = span.background.faded(mark.shown)
@@ -300,7 +361,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             offset += piece.utf8.count
             spans.append(span)
         }
-        return Content(spans: spans, marks: marks)
+        var content = Content(spans: spans, marks: marks)
+        content.pendingImage = pendingImage
+        content.utf8Bytes = offset
+        return content
     }
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {

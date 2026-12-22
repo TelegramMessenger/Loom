@@ -230,6 +230,31 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(runs.lineHeight, 20)
     }
 
+    func testCachedRichTextFollowsInheritedColorChanges() throws {
+        let spans = Value.list((0..<10).map { .record(["text": .string("part\($0) ")]) })
+        let document = try LoomCompiler.compile("""
+        state tint = "red"
+        state runs = []
+        VStack { Text(spans: runs).id("rich") }.color(tint)
+        """)
+        let runtime = LoomRuntime(document: document, initialState: ["runs": spans])
+        _ = runtime.flush()
+        var label: Element?
+        runtime.root.forEachDescendant { if $0.style.id == "rich" { label = $0 } }
+        let element = try XCTUnwrap(label)
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let first = type.content(element)
+        XCTAssertEqual(first.spans.count, 10)
+        XCTAssertEqual(Set(first.spans.map(\.ink)), [try XCTUnwrap(type.palette.colors["red"])])
+        _ = type.content(element)
+
+        runtime.set("tint", .string("blue"))
+        _ = runtime.flush()
+        let second = type.content(element)
+        XCTAssertEqual(second.spans.count, 10)
+        XCTAssertEqual(Set(second.spans.map(\.ink)), [try XCTUnwrap(type.palette.colors["blue"])])
+    }
+
     func testRichTextRunBoundariesPreserveMarkByteOffsets() throws {
         let pieces = ["🎉e", "\u{301}🪁", "中"]
         let spans = Value.list([.record(["text": .string(pieces[0])]),
