@@ -1,17 +1,18 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if os(Windows) && LOOM_PLATFORM_SERVICES
+#if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
 import PlatformServices
+#if os(Linux)
+import LinuxPortal
+#else
 import WindowsClipboard
 #endif
-#if os(Linux) && LOOM_PLATFORM_SERVICES
-import LinuxPortal
 #endif
 
 extension Desktop {
     static var home: Screen?
-    #if os(Windows) && LOOM_PLATFORM_SERVICES
+    #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     static var displays: PlatformObservation?
     #endif
 
@@ -51,11 +52,12 @@ if CommandLine.arguments.contains("--help") {
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
-    #if os(Linux) && LOOM_PLATFORM_SERVICES
+    #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
+    #if os(Linux)
     LinuxPlatform.install()
-    #endif
-    #if os(Windows) && LOOM_PLATFORM_SERVICES
+    #else
     WindowsPlatform.install()
+    #endif
     if options.verbose {
         func describe() -> String {
             Platform.current.screens.all.map { "\($0.displayID ?? 0) \(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " | ")
@@ -63,6 +65,8 @@ do {
         Log.warn("displays: " + describe())
         Desktop.displays = Platform.current.screens.observeParameters { Log.warn("displays changed: " + describe()) }
     }
+    #endif
+    #if os(Windows) && LOOM_PLATFORM_SERVICES
     Screen.copy = WindowsPlatform.copy
     loom_host_on_paste {
         guard let screen = Desktop.screen, screen.editing,

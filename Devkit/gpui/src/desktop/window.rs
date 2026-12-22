@@ -445,6 +445,8 @@ pub fn loom_host_run(
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
+            #[cfg(target_os = "linux")]
+            super::monitors::watch(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
                 titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
