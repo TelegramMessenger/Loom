@@ -70,9 +70,9 @@ pub(super) struct Layer {
     usage: FrameUse,
 }
 
-pub(super) const PAGE: u32 = 2048;
-const SHORT_PAGE_HEIGHT: u32 = 256;
-pub(super) const GUTTER: u32 = 2;
+pub(super) const PAGE: u32 = crate::budget::PAGE;
+const SHORT_PAGE_HEIGHT: u32 = crate::budget::SHORT_PAGE_HEIGHT;
+pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 
 pub(super) struct Page {
     pub level: u32,
@@ -318,11 +318,12 @@ impl Cache {
             None
         };
         let owns_texture = shared.is_none();
+        let height = crate::budget::scratch_page_height(padded_height);
         let (height, texture) = if let Some(page) = shared {
             (page.height, Some(page.texture.clone()))
         } else if let Some(texture) = self.take((PAGE, PAGE)) {
             (PAGE, Some(texture))
-        } else if last.is_none() && padded_height <= SHORT_PAGE_HEIGHT {
+        } else if height == SHORT_PAGE_HEIGHT {
             (SHORT_PAGE_HEIGHT, self.take((PAGE, SHORT_PAGE_HEIGHT)))
         } else {
             (PAGE, None)
