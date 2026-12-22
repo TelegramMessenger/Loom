@@ -75,7 +75,7 @@ final class Images {
         let entry = icons[name] ?? Self.named(name)
         let file = folder.appendingPathComponent(entry.file).standardizedFileURL
         guard file.path.hasPrefix(folder.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
-        guard file.pathExtension == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
+        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
         do {
             return .vector(try LoomSVG.compile(String(contentsOf: file, encoding: .utf8)).vector, entry)
         } catch {
