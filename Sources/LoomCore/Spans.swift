@@ -710,6 +710,10 @@ public enum LoomRichMarkdown {
     public static let codeFill = ColorRef.alpha(.token("secondary"), 0.12)
 
     public static func parse(_ text: String) -> LoomRichText {
+        parse(text, inLinkLabel: false)
+    }
+
+    private static func parse(_ text: String, inLinkLabel: Bool) -> LoomRichText {
         let star = UInt16(42), tilde = UInt16(126), tick = UInt16(96), open = UInt16(91), backslash = UInt16(92), pipe = UInt16(124)
         let hasMarker = text.utf8.contains { byte in
             switch UInt16(byte) {
@@ -754,6 +758,15 @@ public enum LoomRichMarkdown {
         }
         func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c }
         func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
+        func isEscapable(_ unit: UInt16) -> Bool {
+            if inLinkLabel {
+                switch unit {
+                case 33...47, 58...64, 91...96, 123...126: return true
+                default: return false
+                }
+            }
+            return [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(unit)
+        }
         func codeEnd(at i: Int) -> Int? { followingTicks[i].flatMap { $0 > i + 1 ? $0 : nil } }
         func find(_ marker: [UInt16], from: Int, closing: Bool = false) -> Int? {
             var j = from
@@ -779,7 +792,7 @@ public enum LoomRichMarkdown {
         var i = 0
         while i < s.count {
             let c = s[i]
-            if c == backslash, i + 1 < s.count, [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(s[i + 1]) {
+            if c == backslash, i + 1 < s.count, isEscapable(s[i + 1]) {
                 emit(s[(i + 1)...(i + 1)], style())
                 i += 2
                 continue
@@ -815,7 +828,7 @@ public enum LoomRichMarkdown {
             }
             if let link = links[i] {
                 let target = LoomMarkdown.unescape(String(decoding: s[(link.close + 2)..<link.end], as: UTF16.self))
-                let label = parse(String(decoding: s[(i + 1)..<link.close], as: UTF16.self))
+                let label = parse(String(decoding: s[(i + 1)..<link.close], as: UTF16.self), inLinkLabel: true)
                 let units = Array(label.string.utf16)
                 for inner in label.runs {
                     var r = inner
