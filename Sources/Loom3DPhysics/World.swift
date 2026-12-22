@@ -562,6 +562,7 @@ public final class P3World {
         guard isValid(body), sims[body].type != .static else { return }
         if states[body].flags & P3BodyFlags.awake == 0 {
             states[body].flags |= P3BodyFlags.awake
+            awakeBodyCount += 1
         }
         sims[body].sleepTime = 0
     }

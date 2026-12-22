@@ -849,6 +849,20 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(w.position(crates[1]).y, 0.5, accuracy: 0.03)
     }
 
+    func testRemovingTheSupportOfASleepingWorldLetsTheCrateFall() {
+        let w = world()
+        let ground = w.createBody(.init(type: .static))
+        w.addShape(ground, .box(halfExtents: V3(2, 0.5, 2)))
+        let crate = w.createBody(.init(position: V3(0, 1, 0)))
+        w.addShape(crate, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        run(w, 120)
+        XCTAssertTrue(w.isSleeping)
+        w.destroyBody(ground)
+        XCTAssertFalse(w.isSleeping)
+        run(w, 30)
+        XCTAssertLessThan(w.position(crate).y, 0.5)
+    }
+
     func testMovingHookPullsARestingCrateWhenItsSlackRopeTightens() {
         let w = world()
         P3Scenes.ground(w)
