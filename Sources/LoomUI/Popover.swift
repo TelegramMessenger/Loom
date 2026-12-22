@@ -3,11 +3,25 @@ import LoomCore
 import LoomLayoutPlans
 
 extension LoomView {
+    fileprivate func visiblePopoverAnchor(_ id: String) -> CGRect? {
+        guard !isHiddenOrHasHiddenAncestor, let target = element(id: id), !target.style.hidden else { return nil }
+        var frame = rect(of: target).intersection(visibleRect)
+        var ancestor = target.parent
+        while let parent = ancestor {
+            if parent.style.hidden { return nil }
+            if parent.kind.isScroll || (parent.style.clip && !parent.kind.isTransparent) {
+                frame = frame.intersection(rect(of: parent))
+            }
+            ancestor = parent.parent
+        }
+        return frame.isEmpty ? nil : frame
+    }
+
     @discardableResult
     public func presentPopover(_ content: LoomView, at id: String, size: CGSize, edge: LoomPopoverEdge = .below,
                                arrow: Bool = true, transient: Bool = true, closeOnMouseExit: Bool = false, animated: Bool = true) -> LoomModalView? {
         guard let parent = window?.contentView, !isDescendant(of: content), content.superview == nil,
-              let target = element(id: id), !target.style.hidden, rect(of: target).intersects(visibleRect),
+              visiblePopoverAnchor(id) != nil,
               size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
         anchoredPopover?.close(.noneDelayed(0))
         let anchor = LoomPopoverAnchor(source: self, id: id, edge: edge, arrow: arrow, transient: transient)
@@ -70,10 +84,8 @@ final class LoomPopoverAnchor {
     deinit { detach() }
 
     func frame(in modal: LoomModalView, size: CGSize) -> CGRect? {
-        guard let source, source.window != nil, source.window === modal.window, !source.isHiddenOrHasHiddenAncestor,
-              let target = source.element(id: id), !target.style.hidden else { return nil }
-        let rect = source.rect(of: target).intersection(source.visibleRect)
-        guard !rect.isEmpty else { return nil }
+        guard let source, source.window != nil, source.window === modal.window,
+              let rect = source.visiblePopoverAnchor(id) else { return nil }
         let anchor = modal.view.convert(rect, from: source).intersection(modal.bounds)
         guard !anchor.isEmpty else { return nil }
         let plan = LoomModalView.floatingLayout.evaluate("popover", [

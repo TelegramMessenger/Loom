@@ -90,6 +90,55 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertTrue(next.isClosing)
     }
 
+    func testPopoverTracksOnlyTheVisiblePartOfAScrolledAnchor() throws {
+        let source = try page("""
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Rect().frame(width: 20, height: 20).id("target")
+                    Rect().frame(width: 20, height: 240)
+                }
+            }.frame(width: 100, height: 80).offset(x: 60, y: 80).id("list")
+        }.fillWidth().fillHeight()
+        """)
+        _ = host(source)
+        let list = try XCTUnwrap(source.element(id: "list"))
+        let content = try page()
+        let size = CGSize(width: 64, height: 40)
+        let modal = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, edge: .right, animated: false))
+        defer { modal.close(.noneDelayed(0)) }
+        let top = source.rect(of: list).minY
+        XCTAssertEqual(modal.containerFrame.midY, top + 10)
+        source.scroll(list, by: 10)
+        XCTAssertEqual(modal.containerFrame.midY, top + 5)
+        source.scroll(list, by: 20)
+        XCTAssertFalse(modal.isPresented)
+        XCTAssertNil(content.superview)
+        XCTAssertNil(source.presentPopover(try page(), at: "target", size: size, animated: false))
+        source.scroll(list, by: -30)
+        let reopened = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
+        reopened.close(.noneDelayed(0))
+    }
+
+    func testClippedAnchorCannotReplaceAnOpenPopover() throws {
+        let source = try page("""
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 20, height: 20).offset(x: 80).id("clipped")
+            }.frame(width: 60, height: 40).clip()
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 20, height: 20).offset(x: 80).id("visible")
+            }.frame(width: 60, height: 40).offset(y: 80)
+        }.fillWidth().fillHeight()
+        """)
+        _ = host(source)
+        let size = CGSize(width: 80, height: 40)
+        let modal = try XCTUnwrap(source.presentPopover(try page(), at: "visible", size: size, animated: false))
+        defer { modal.close(.noneDelayed(0)) }
+        XCTAssertNil(source.presentPopover(try page(), at: "clipped", size: size, animated: false))
+        XCTAssertTrue(modal.isPresented)
+    }
+
     func testPopoverFollowsItsHostWithoutConsumingAModalSource() throws {
         let parent = try page()
         let source = try page("Rect().fill(.accent).frame(width: 20, height: 20).id(\"target\")")
@@ -98,10 +147,12 @@ final class FloatingLayoutTests: XCTestCase {
         parent.addSubview(source)
         _ = host(parent)
         source.updateNow()
-        LoomModalMorphContext.registerOwner(source)
-        defer { LoomModalMorphContext.clearOwner(source) }
+        let owner = LoomPresentationHost(frame: source.bounds)
+        parent.addSubview(owner)
+        LoomModalMorphContext.registerOwner(owner)
+        defer { LoomModalMorphContext.clearOwner(owner) }
         let modal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 80, height: 40), animated: false))
-        XCTAssertTrue(LoomModalMorphContext.consumeOwner() === source)
+        XCTAssertTrue(LoomModalMorphContext.consumeOwner() === owner)
         let start = modal.containerFrame
         source.setFrameOrigin(CGPoint(x: 120, y: 50))
         XCTAssertEqual(modal.containerFrame, start.offsetBy(dx: 40, dy: 20))

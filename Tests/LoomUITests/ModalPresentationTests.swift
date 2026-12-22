@@ -214,7 +214,7 @@ final class ModalPresentationTests: XCTestCase {
     func testMenuOwnerBecomesTheMorphSourceOnce() {
         let w = window()
         w.orderFront(nil)
-        let owner = content(NSSize(width: 40, height: 40))
+        let owner = LoomPresentationHost(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         w.contentView!.addSubview(owner)
         LoomModalMorphContext.registerOwner(owner)
         let modal = LoomModalView.present(content(), size: NSSize(width: 200, height: 100), in: w.contentView!, style: style)
@@ -226,6 +226,8 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     func testOwnerFilterAndClear() {
+        let previous = LoomModalMorphContext.acceptsOwner
+        defer { LoomModalMorphContext.acceptsOwner = previous }
         let w = window()
         let owner = content(NSSize(width: 40, height: 40))
         w.contentView!.addSubview(owner)
