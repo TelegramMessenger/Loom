@@ -134,6 +134,21 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(LoomRichMarkdown.parse("a ** b ~~ c ` d").string, "a ** b ~~ c ` d")
     }
 
+    func testRichMarkdownKeepsAsterisksNextToSpaces() {
+        for text in ["* one\n* two", "Delete *.swift and *.loom files", "5 * 3 * 2", "2 ** 3 ** 4"] {
+            let r = LoomRichMarkdown.parse(text)
+            XCTAssertEqual(r.string, text)
+            XCTAssertEqual(r.runs, [LoomRun(location: 0, length: text.utf16.count)])
+        }
+        XCTAssertEqual(LoomRichMarkdown.parse("*.swift in **src**").string, "*.swift in src")
+        let globs = String(repeating: "*.o ", count: 40)
+        XCTAssertEqual(LoomRichMarkdown.parse(globs + "`a`").string, globs + "a")
+        let r = LoomRichMarkdown.parse("*a * b* **c ** d**")
+        XCTAssertEqual(r.string, "a * b c ** d")
+        XCTAssertEqual(r.runs.first { $0.italic }?.range, NSRange(location: 0, length: 5))
+        XCTAssertEqual(r.runs.first { $0.weight == "bold" }?.range, NSRange(location: 6, length: 6))
+    }
+
     func testSpansCompileToOneConstantProperty() throws {
         let doc = try LoomCompiler.compile("Text { Span(\"a\"); Span(\"b\").bold().color(.red, opacity: 0.5); Span(\"c\").code(); Span(\"d\").link(\"u\") }")
         let spans = doc.nodes.lazy.compactMap { $0.props.first { $0.key == .spans }?.value }.first

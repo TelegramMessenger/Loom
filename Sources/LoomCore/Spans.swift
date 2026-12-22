@@ -717,6 +717,7 @@ public enum LoomRichMarkdown {
         var runs: [LoomRun] = []
         var searchBudget = min(s.count, 1 << 20) * 8
         var bold = false, strike = false, italic = false, spoiler = false
+        var unclosedLengths: Set<Int> = []
 
         func style() -> LoomRun {
             var r = LoomRun(location: out.count, length: 0)
@@ -740,15 +741,24 @@ public enum LoomRichMarkdown {
             }
         }
         func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c }
-        func find(_ marker: [UInt16], from: Int, skipsEscapes: Bool = true) -> Int? {
+        func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
+        func find(_ marker: [UInt16], from: Int, skipsEscapes: Bool = true, closing: Bool = false) -> Int? {
             var j = from
             while searchBudget > 0, j <= s.count - marker.count {
                 searchBudget -= 1
                 if skipsEscapes, s[j] == backslash { j += 2; continue }
-                if s[j..<j + marker.count].elementsEqual(marker) { return j }
+                if closing, marker.count == 1, pair(star, at: j) { j += 2; continue }
+                if s[j..<j + marker.count].elementsEqual(marker), !closing || !isSpace(at: j - 1) { return j }
                 j += 1
             }
             return nil
+        }
+        func toggles(_ marker: [UInt16], at i: Int, isOpen: Bool) -> Bool {
+            if isOpen { return !isSpace(at: i - 1) }
+            guard !isSpace(at: i + marker.count), !unclosedLengths.contains(marker.count) else { return false }
+            if find(marker, from: i + marker.count, closing: true) != nil { return true }
+            unclosedLengths.insert(marker.count)
+            return false
         }
 
         var i = 0
@@ -769,7 +779,7 @@ public enum LoomRichMarkdown {
                 continue
             }
             if pair(star, at: i) {
-                if bold || find([star, star], from: i + 2) != nil { bold.toggle() } else { emit(s[i..<(i + 2)], style()) }
+                if toggles([star, star], at: i, isOpen: bold) { bold.toggle() } else { emit(s[i..<(i + 2)], style()) }
                 i += 2
                 continue
             }
@@ -784,7 +794,7 @@ public enum LoomRichMarkdown {
                 continue
             }
             if c == star {
-                if italic || find([star], from: i + 1) != nil { italic.toggle() } else { emit(s[i...i], style()) }
+                if toggles([star], at: i, isOpen: italic) { italic.toggle() } else { emit(s[i...i], style()) }
                 i += 1
                 continue
             }
