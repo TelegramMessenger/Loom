@@ -1707,7 +1707,8 @@ public final class TextSystem: TextMeasurer {
     }
 
     func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], attach owners: [Element]? = nil) {
-        var requests: [(TextKey, CGFloat)] = []
+        var requests: [TextKey] = []
+        var constrained: [Int] = []
         var first: [TextKey: Int] = [:]
         first.reserveCapacity(jobs.count)
         var ideal = [TextBox?](repeating: nil, count: owners == nil ? 0 : jobs.count)
@@ -1728,16 +1729,25 @@ public final class TextSystem: TextMeasurer {
                 if owners != nil { ideal[j] = b }
             } else {
                 if owners != nil { idealRequest[j] = requests.count }
-                requests.append((job.key, .greatestFiniteMagnitude))
+                requests.append(job.key)
             }
-            for w in job.widths where cached(job.key, width: w) == nil { requests.append((job.key, w)) }
+            if !probed { constrained.append(j) }
         }
         if !requests.isEmpty {
-            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i].0, width: requests[i].1, generation: nil) }
+            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i], width: .greatestFiniteMagnitude, generation: nil) }
             for case let b? in boxes { insert(b, generation: nil) }
             if owners != nil {
                 for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
             }
+        }
+        var widths: [(TextKey, CGFloat)] = []
+        for j in constrained {
+            let job = jobs[j]
+            for w in job.widths where cached(job.key, width: w) == nil { widths.append((job.key, w)) }
+        }
+        if !widths.isEmpty {
+            let boxes = LoomParallel.map(widths.count) { i in layout(widths[i].0, width: widths[i].1, generation: nil) }
+            for case let b? in boxes { insert(b, generation: nil) }
         }
         guard let owners else { return }
         for d in duplicates { ideal[d.job] = ideal[d.of] }
@@ -2170,7 +2180,7 @@ public final class TextSystem: TextMeasurer {
         var measuredLine: CTLine?
         if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
             let line: CTLine
-            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
+            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent || (cacheable && width == .greatestFiniteMagnitude && !k.spans.isNull) {
                 line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
                 if limit == 1 { measuredLine = line }
             } else {
