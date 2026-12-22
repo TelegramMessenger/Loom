@@ -160,6 +160,15 @@ final class CodeFieldTests: XCTestCase {
         key(48, f)
         XCTAssertEqual(f.focusedCell, 0)
         XCTAssertEqual(submits(view), ["123", "123"])
+        f.focus(2)
+        let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+        _ = f.keyDown(shiftTab)
+        XCTAssertEqual(f.focusedCell, 1)
+        XCTAssertEqual(submits(view), ["123", "123"])
+        f.focus(0)
+        _ = f.keyDown(shiftTab)
+        XCTAssertEqual(f.focusedCell, 2)
+        XCTAssertEqual(submits(view), ["123", "123"])
         w.close()
     }
 

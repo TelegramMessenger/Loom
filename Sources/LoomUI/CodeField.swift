@@ -357,7 +357,8 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
         }
         switch event.keyCode {
         case 51: delete()
-        case 48, 124: move(right: true, wrap: true)
+        case 48: move(right: !event.modifierFlags.contains(.shift), wrap: true)
+        case 124: move(right: true, wrap: true)
         case 123: move(right: false, wrap: true)
         case 36, 76: invoke()
         default:
