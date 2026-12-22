@@ -133,6 +133,7 @@ extension Renderer {
                         l.hostedPlaybackAncestor = ancestor
                         viewportPlaybackHosts.add(l)
                     } else {
+                        l.hostedGeneration = -1
                         playingHosts.add(l)
                     }
                     inlineMediaAdded()
@@ -226,6 +227,16 @@ extension Renderer {
         if l.hostedPlaying {
             l.hostedPlaying = false
             if h.layer.superlayer === l { h.setPlayable(false) }
+        }
+    }
+
+    var hostsLeaveTheirTree: Bool { !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty }
+
+    func noteHostGeometry(_ e: Element, _ l: LoomLayer, fresh: Bool) {
+        if !hostsLeaveTheirTree, e.children.isEmpty || (fresh && !e.children.contains { $0.rendered }) {
+            l.hostedGeneration = -1
+        } else {
+            LoomLayer.geometryGeneration &+= 1
         }
     }
 

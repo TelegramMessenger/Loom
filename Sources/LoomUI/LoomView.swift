@@ -337,7 +337,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false
     public var routesShortcutKeys = false
-    var geometryGeneration = -1
     var storedPacesHostedStartsWhileScrolling = false
     public var pacesHostedStartsWhileScrolling: Bool {
         get { storedPacesHostedStartsWhileScrolling }

@@ -918,7 +918,7 @@ final class Renderer {
     }
 
     func detach(_ e: Element, preserveBlendingGlassContext: Bool = false) {
-        LoomLayer.geometryGeneration &+= 1
+        if hostsLeaveTheirTree { LoomLayer.geometryGeneration &+= 1 }
         if !preserveBlendingGlassContext { detachFromBlendingGlassTree(e) }
         detachNode(e)
         for c in e.children { detach(c) }
@@ -1927,12 +1927,12 @@ final class Renderer {
         let sizeChanged = t.bounds.size != box.size
         if sizeChanged {
             t.bounds = CGRect(origin: .zero, size: box.size)
-            LoomLayer.geometryGeneration &+= 1
+            noteHostGeometry(e, t, fresh: false)
         }
         let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
         let center = CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
         if t.position != center {
-            LoomLayer.geometryGeneration &+= 1
+            noteHostGeometry(e, t, fresh: false)
             t.position = center
             if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
         }
@@ -2612,7 +2612,7 @@ final class Renderer {
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
                 l.bounds = CGRect(origin: .zero, size: box.size)
-                LoomLayer.geometryGeneration &+= 1
+                noteHostGeometry(e, l, fresh: created && !promoted)
             }
             let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
             let center = CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
@@ -2640,7 +2640,7 @@ final class Renderer {
             }
             if l.position != center {
                 counters.moved &+= 1
-                LoomLayer.geometryGeneration &+= 1
+                noteHostGeometry(e, l, fresh: created && !promoted)
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
                 l.position = center
                 if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
