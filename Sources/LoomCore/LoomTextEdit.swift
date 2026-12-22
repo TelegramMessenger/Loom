@@ -14,7 +14,9 @@ public struct LoomTextEdit: Equatable, Sendable {
     public var limit: Int
     public var multiline: Bool
     private var origin: Snapshot?
+    private var groupStart: Snapshot?
     private var undo: [Snapshot] = []
+    private var future: [Snapshot] = []
 
     public init(_ text: String = "", limit: Int = 0, multiline: Bool = false) {
         self.text = text
@@ -27,7 +29,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     public var length: Int { text.utf16.count }
     public var selection: Range<Int> { min(anchor, caret)..<max(anchor, caret) }
     public var selected: String { self[selection] }
-    public var undoDepth: Int { undo.count }
+    public var undoDepth: Int { min(Self.undoLimit, undo.count + (pendingUndo == nil ? 0 : 1)) }
 
     public subscript(range: Range<Int>) -> String {
         let range = snapped(range)
@@ -111,8 +113,10 @@ public struct LoomTextEdit: Equatable, Sendable {
         marked = nil
         origin = nil
         undo = []
+        future = []
         caret = snapped(caret)
         anchor = snapped(anchor)
+        if groupStart != nil { groupStart = snapshot }
     }
 
     func clean(_ insert: String) -> String {
@@ -145,8 +149,31 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
 
+    private var pendingUndo: Snapshot? {
+        guard let groupStart, !groupStart.text.utf16.elementsEqual((origin?.text ?? text).utf16) else { return nil }
+        return groupStart
+    }
+
+    mutating func beginUndoGroup() {
+        groupStart = origin ?? snapshot
+    }
+
+    mutating func endUndoGroup() {
+        if let pendingUndo { recordCommit(pendingUndo) }
+        groupStart = nil
+    }
+
     private mutating func record(_ old: Snapshot) {
-        guard !old.text.utf16.elementsEqual(text.utf16) else { return }
+        guard groupStart == nil, !old.text.utf16.elementsEqual(text.utf16) else { return }
+        recordCommit(old)
+    }
+
+    private mutating func recordCommit(_ old: Snapshot) {
+        future.removeAll(keepingCapacity: true)
+        appendUndo(old)
+    }
+
+    private mutating func appendUndo(_ old: Snapshot) {
         undo.append(old)
         if undo.count > Self.undoLimit { undo.removeFirst() }
     }
@@ -242,10 +269,38 @@ public struct LoomTextEdit: Equatable, Sendable {
         if origin == nil { record(old) } else if marked?.isEmpty != false { finish() }
     }
 
-    public var revertible: Bool { origin != nil || !undo.isEmpty }
+    public var revertible: Bool { origin != nil || !undo.isEmpty || pendingUndo != nil }
+
+    public var canRedo: Bool { origin == nil && !future.isEmpty && pendingUndo == nil }
 
     public mutating func revert() {
-        guard let old = origin ?? undo.popLast() else { return }
+        if let origin {
+            restore(origin)
+            return
+        }
+        let old: Snapshot
+        if let pendingUndo {
+            old = pendingUndo
+            future.removeAll(keepingCapacity: true)
+            if undo.count == Self.undoLimit { undo.removeFirst() }
+        } else if let last = undo.popLast() {
+            old = last
+        } else {
+            return
+        }
+        future.append(snapshot)
+        restore(old)
+        if groupStart != nil { groupStart = old }
+    }
+
+    public mutating func redo() {
+        guard canRedo, let next = future.popLast() else { return }
+        appendUndo(snapshot)
+        restore(next)
+        if groupStart != nil { groupStart = next }
+    }
+
+    private mutating func restore(_ old: Snapshot) {
         text = old.text
         anchor = old.anchor
         caret = old.caret

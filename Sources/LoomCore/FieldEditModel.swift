@@ -110,6 +110,7 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     public mutating func beginSession(_ id: UInt64) {
         edit.unmark()
+        edit.endUndoGroup()
         sessionID = id
         batchDepth = 0
         batchCommitted = false
@@ -129,6 +130,7 @@ public struct LoomFieldEditor: Equatable, Sendable {
     @discardableResult
     public mutating func beginBatchEdit(session: UInt64? = nil) -> Bool {
         guard accept(session) else { return false }
+        if batchDepth == 0 { edit.beginUndoGroup() }
         batchDepth += 1
         return true
     }
@@ -138,7 +140,9 @@ public struct LoomFieldEditor: Equatable, Sendable {
         guard accept(session) else { return LoomFieldEditResult(rejected: true) }
         guard batchDepth > 0 else { return LoomFieldEditResult() }
         batchDepth -= 1
-        guard batchDepth == 0, batchCommitted else { return LoomFieldEditResult() }
+        guard batchDepth == 0 else { return LoomFieldEditResult() }
+        edit.endUndoGroup()
+        guard batchCommitted else { return LoomFieldEditResult() }
         batchCommitted = false
         return LoomFieldEditResult(committed: recordCommit())
     }
@@ -216,6 +220,9 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     @discardableResult
     public mutating func revert() -> LoomFieldEditResult { apply(commits: edit.revertible) { $0.edit.revert() } }
+
+    @discardableResult
+    public mutating func redo() -> LoomFieldEditResult { apply(commits: edit.canRedo) { $0.edit.redo() } }
 
     public func textBeforeCursor(maxUTF16: Int) -> String {
         let end = edit.selection.lowerBound

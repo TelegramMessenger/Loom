@@ -740,7 +740,9 @@ final class Screen: LoomRuntimeDelegate {
         case "c", "x":
             guard !e.style.secure, !selection.isEmpty, Self.copy(edit.selected) else { return }
             if name == "x" { edited(field) { $0.replace(selection, with: "") } }
-        case "z": edited(field) { $0.revert() }
+        case "z": edited(field) { edit in
+            if extending { edit.redo() } else { edit.revert() }
+        }
         default: break
         }
     }
