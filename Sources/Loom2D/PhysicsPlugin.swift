@@ -705,6 +705,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if e.style.joint != .null { pendingJoints = true }
         index[key] = i
         byBody[id] = i
+        if let l = e.renderObject as? CALayer, l.opacity == 0 { l.opacity = Float(e.style.opacity) }
         return true
     }
 

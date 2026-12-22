@@ -311,6 +311,22 @@ final class PluginTests: XCTestCase {
         XCTAssertNotNil(p.body(named: "item2"))
     }
 
+    func testResetShowsABrokenBodyAgain() throws {
+        let v = try view("""
+        Physics {
+            Rect().frame(width: 32, height: 32).offset(x: 40, y: 20).body(.breakable, breakImpulse: 0.005).id("fragile")
+        }.frame(width: 300, height: 300)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        let layer = try XCTUnwrap(v.element(withId: "fragile")?.renderObject as? CALayer)
+        run(p, seconds: 2)
+        XCTAssertNil(p.body(named: "fragile"))
+        XCTAssertEqual(layer.opacity, 0)
+        p.perform("p2d.reset", [])
+        XCTAssertNotNil(p.body(named: "fragile"))
+        XCTAssertEqual(layer.opacity, 1)
+    }
+
     func testUnchangedBodiesStillFollowOffsetsAndJointEdits() throws {
         let v = try view("""
         state x = 20
