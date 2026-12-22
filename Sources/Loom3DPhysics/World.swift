@@ -363,7 +363,7 @@ public final class P3World {
         let rot = simd_length(d.rotation.vector) > 1e-6 ? simd_normalize(d.rotation) : p3Identity
         var st = P3BodyState()
         st.v = d.type == .static ? .zero : clampSpeed(d.linearVelocity)
-        st.w = d.type == .static ? .zero : d.angularVelocity
+        st.w = d.type == .static || d.fixedRotation ? .zero : d.angularVelocity
         st.flags = flags
         var sim = P3BodySim()
         sim.c = d.position
@@ -473,7 +473,7 @@ public final class P3World {
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: V3) {
-        guard isValid(body), sims[body].type != .static, p3Valid(w) else { return }
+        guard isValid(body), sims[body].type != .static, p3Valid(w), states[body].flags & P3BodyFlags.fixedRotation == 0 else { return }
         wakeOnMotion(body, w)
         states[body].w = w
         wake(body)

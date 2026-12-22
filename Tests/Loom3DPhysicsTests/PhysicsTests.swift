@@ -61,6 +61,21 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertFalse(w.isAwake(b))
     }
 
+    func testFixedRotationBodyIgnoresAngularVelocity() {
+        let w = world()
+        var def = P3BodyDef(type: .dynamic, position: V3(0, 3, 0))
+        def.gravityScale = 0
+        def.fixedRotation = true
+        def.angularVelocity = V3(0, 2, 0)
+        let b = w.createBody(def)
+        w.addShape(b, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        XCTAssertEqual(w.angularVelocity(b), .zero)
+        w.setAngularVelocity(b, V3(3, 0, 0))
+        XCTAssertEqual(w.angularVelocity(b), .zero)
+        run(w, 30)
+        XCTAssertEqual(w.rotation(b).vector, p3Identity.vector)
+    }
+
     func testCachedContactBoundsTrackMassChangesTeleportsAndTerrainEdits() {
         let w = world()
         let body = w.createBody(.init(position: V3(2, 4, 2)))
