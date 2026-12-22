@@ -47,11 +47,11 @@ jobs:
             swift build --target "$target" "${flags[@]}"
           done
           if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has portable tests. Expanding the filter exceeds the Windows command line limit.
+            # The portable package only has portable tests. Expanding a filter exceeds the command line limit on Windows and Linux.
             # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
             MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
           elif [[ "$RUNNER_OS" == Linux ]]; then
-            swift test --filter 'LoomTests|Loom3DPhysicsTests'
+            swift test
           else
             swift test --filter LoomTests "${flags[@]}"
           fi
