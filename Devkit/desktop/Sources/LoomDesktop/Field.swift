@@ -24,7 +24,7 @@ final class Field {
     var editor: LoomFieldEditor {
         didSet {
             let old = oldValue.edit, new = editor.edit
-            if old.anchor != new.anchor || old.caret != new.caret || old.text != new.text { spot = nil }
+            if spot != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { spot = nil }
         }
     }
     private(set) var spot: FieldSpot?
