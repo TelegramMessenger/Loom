@@ -56,4 +56,14 @@ final class HostModuleTests: XCTestCase {
         XCTAssertFalse(LoomHostModules.isHostPath("probehost:"))
         XCTAssertTrue(LoomHostModules.isHostPath("telegram:dates"))
     }
+
+    func testReplacingToolingKeepsTheRestOfTheProfile() {
+        var profile = LoomHostProfile(name: "host", prelude: { nil }, libraries: { LoomLibraries.standard })
+        profile.referencePrelude = { "component Reference() { Text(\"r\") }" }
+        profile.previewSkins = ["night": { LoomHostProfile.engine }]
+        let changed = profile.with(tooling: LoomHostTooling(stringsPath: "Strings.plist", hostSourceDirectories: ["App"]))
+        XCTAssertEqual(changed.tooling.stringsPath, "Strings.plist")
+        XCTAssertEqual(changed.referencePrelude?(), "component Reference() { Text(\"r\") }")
+        XCTAssertEqual(changed.previewSkins.keys.sorted(), ["night"])
+    }
 }

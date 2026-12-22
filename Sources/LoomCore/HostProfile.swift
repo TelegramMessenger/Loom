@@ -155,7 +155,7 @@ public struct LoomHostProfile {
     public var contractNames: Set<String> = []
     public var skinImplementations: [String: String] = [:]
     public let name: String
-    public let tooling: LoomHostTooling
+    public private(set) var tooling: LoomHostTooling
     public let iconTable: Data?
     private let loadPrelude: () -> String?
     private let loadPreludeDocs: () -> String?
@@ -179,9 +179,8 @@ public struct LoomHostProfile {
     public func libraries() -> LoomLibraries { makeLibraries() }
 
     public func with(tooling: LoomHostTooling) -> LoomHostProfile {
-        var result = LoomHostProfile(name: name, prelude: loadPrelude, preludeDocs: loadPreludeDocs, docs: docs, libraries: makeLibraries, tooling: tooling, iconTable: iconTable)
-        result.contractNames = contractNames
-        result.skinImplementations = skinImplementations
+        var result = self
+        result.tooling = tooling
         return result
     }
 
