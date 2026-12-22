@@ -951,7 +951,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var spareWalkedControls = Set<ObjectIdentifier>()
     private var nativeExits: [ObjectIdentifier: LoomNativeMotion] = [:]
     private var hostSlots: [ObjectIdentifier: CGRect] = [:]
-    private let releasedNatives = NSHashTable<Element>.weakObjects()
+    let releasedNatives = NSHashTable<Element>.weakObjects()
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var adoptedNatives: [String: LoomNativeControl] = [:]
     var adoptedNativeIds = Set<ObjectIdentifier>()
