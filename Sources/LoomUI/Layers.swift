@@ -173,6 +173,7 @@ class LoomLayer: LoomMotionLayer {
     var hostedGeneration = -1
     weak var hostedScrollContent: CALayer?
     var hostedScrollID: ObjectIdentifier?
+    var hostedViewportClips: [CGRect] = []
     var playingHostIndex: Int?
     var activeHostIndex: Int?
     static var geometryGeneration = 0

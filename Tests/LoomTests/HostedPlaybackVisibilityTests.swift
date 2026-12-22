@@ -87,6 +87,16 @@ final class HostedPlaybackVisibilityTests: XCTestCase {
         let clipped = inner.offsetBy(dx: 0, dy: -180)
         XCTAssertFalse(LoomHostedPlaybackVisibility.playable(rect: clipped, visible: visible, playing: false, hysteresis: false))
         XCTAssertFalse(LoomHostedPlaybackVisibility.settled(rect: clipped, visible: visible, playing: true, waiting: false, hysteresis: false))
+        XCTAssertTrue(LoomHostedPlaybackVisibility.skipAllowed(previousVisible: visible, visible: visible, clipsStable: true, geometryStable: true, waiting: false))
+        XCTAssertFalse(LoomHostedPlaybackVisibility.skipAllowed(previousVisible: visible, visible: visible, clipsStable: false, geometryStable: true, waiting: false))
+        XCTAssertFalse(LoomHostedPlaybackVisibility.skipAllowed(previousVisible: visible, visible: visible.offsetBy(dx: 0, dy: 40), clipsStable: true, geometryStable: true, waiting: false))
+        let strip = LoomRect(x: 0, y: 80, width: 60, height: 40)
+        let media = LoomRect(x: 80, y: 90, width: 20, height: 20)
+        XCTAssertTrue(LoomHostedPlaybackVisibility.clipped(rect: media, clips: [strip], playing: false, hysteresis: false).isNull)
+        let revealed = media.offsetBy(dx: -30, dy: 0)
+        XCTAssertFalse(LoomHostedPlaybackVisibility.clipped(rect: revealed, clips: [strip], playing: false, hysteresis: false).isNull)
+        let host = LoomRect(x: 0, y: 0, width: 200, height: 160)
+        XCTAssertTrue(LoomHostedPlaybackVisibility.clipped(rect: media.offsetBy(dx: 0, dy: -240), clips: [host], playing: false, hysteresis: false).isNull)
     }
 
     func testDynamicItemRectsAndEmptyBounds() {

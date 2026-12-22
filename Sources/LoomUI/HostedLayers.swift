@@ -224,6 +224,7 @@ extension Renderer {
         removeActiveHost(l)
         viewportPlaybackHosts.remove(l)
         l.hostedPlaybackAncestor = nil
+        l.hostedViewportClips = []
         if l.hostedPlaying {
             l.hostedPlaying = false
             if h.layer.superlayer === l { h.setPlayable(false) }
@@ -294,7 +295,10 @@ extension Renderer {
                     }
                 }
                 let waiting = !l.hostedPlaying && l.hostedVisibleSince != 0
-                if Renderer.skipsStableHostedPlayback, !waiting, geometryStable, let previousVisible, previousVisible.size == visible.size,
+                let clips = hostedViewportClips(l)
+                let clipsStable = l.hostedViewportClips == clips
+                l.hostedViewportClips = clips
+                if Renderer.skipsStableHostedPlayback, dwell == 0, !waiting, geometryStable, clipsStable, let previousVisible, previousVisible == visible,
                    l.hostedGeneration == LoomLayer.geometryGeneration, !l.hostedRect.isNull,
                    hostedPlaybackUnchanged(l, visible: visible, previous: previousVisible, hysteresis: hysteresis, scrollOrigins: &scrollOrigins) {
                     hostedPlaybackSkips &+= 1
@@ -374,6 +378,18 @@ extension Renderer {
 
     private func hostedPlaybackContains(_ area: CGRect, _ rect: CGRect) -> Bool {
         rect.minX >= area.minX && rect.minY >= area.minY && rect.maxX <= area.maxX && rect.maxY <= area.maxY
+    }
+
+    private func hostedViewportClips(_ l: LoomLayer) -> [CGRect] {
+        var clips: [CGRect] = []
+        var current: CALayer? = l
+        while let layer = current, layer !== root {
+            if let scroll = layer as? ScrollLayer {
+                clips.append(scroll.convert(scroll.bounds, to: root))
+            }
+            current = layer.superlayer
+        }
+        return clips
     }
 
     static let idleHostScanInterval = 3

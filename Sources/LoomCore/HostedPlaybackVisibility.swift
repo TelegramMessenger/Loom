@@ -21,6 +21,22 @@ public enum LoomHostedPlaybackVisibility {
         return !rect.intersects(visible)
     }
 
+    public static func skipAllowed(previousVisible: LoomRect, visible: LoomRect, clipsStable: Bool, geometryStable: Bool, waiting: Bool) -> Bool {
+        !waiting && geometryStable && clipsStable && !visible.isNull && previousVisible == visible
+    }
+
+    public static func clipped(rect: LoomRect, clips: [LoomRect], playing: Bool, hysteresis: Bool) -> LoomRect {
+        var visible = rect
+        for clip in clips {
+            let area = Self.area(visible: clip, playing: playing, hysteresis: hysteresis)
+            guard visible.intersects(area) else { return .null }
+            let x = max(visible.minX, area.minX)
+            let y = max(visible.minY, area.minY)
+            visible = LoomRect(x: x, y: y, width: min(visible.maxX, area.maxX) - x, height: min(visible.maxY, area.maxY) - y)
+        }
+        return visible
+    }
+
     public static func translationHolds(playing: Bool, marginX: CGFloat, marginY: CGFloat, gapX: CGFloat, gapY: CGFloat, dx: CGFloat, dy: CGFloat) -> Bool {
         if playing {
             return abs(dx) <= marginX && abs(dy) <= marginY
