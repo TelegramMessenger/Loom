@@ -58,6 +58,21 @@ Decoded payload limits (`LoomAudioLimits`): `standard` 32 MiB file, 600 s, 240 M
 
 `LoomAudioPayload` (TGA1) is the only audio data the engine accepts from outside the app: a 16-byte little-endian header (magic `TGA1`, version 1, 1 or 2 channels, a zero byte, sample rate 8000–48000, frame count) followed by planar Float32 samples. `decode(_:limits:)` rejects bad magic, versions, formats, truncated or trailing bytes, payloads over the limits and any sample that is not finite or exceeds ±4. The container helpers (`LoomAudioContainer.sniff`, `matches(_:fileExtension:)`, `looksExecutable`) recognise WAV, CAF, M4A (`ftyp` with an audio brand) and ADTS AAC by their bytes.
 
+## Importing WAVE in a host or decode service
+
+`LoomAudioPayload.decodeWave(_:limits:)` converts one complete little-endian RIFF/WAVE file to planar Float32 without AVFoundation. Use `encoded()` to send the result across the existing TGA1 boundary. For an app-owned sound, `LoomAudioClip(name:wave:limits:)` keeps the decoded samples at their original rate without an intermediate TGA1 buffer:
+
+```swift
+let clip = try LoomAudioClip(name: "bell", wave: fileBytes, limits: .standard)
+LoomAudio.register(name: "bell", clip: clip)
+```
+
+Import accepts mono or stereo unsigned 8-bit PCM, signed 16/24/32-bit PCM and IEEE Float32/64. WAVE_FORMAT_EXTENSIBLE accepts PCM or IEEE subtypes with unspecified or standard center / left-right speaker masks. Reduced-precision PCM must be left-aligned with zero low bits. Integer negative full scale maps to −1; float samples retain headroom up to ±4. There is no resampling, downmixing or clipping.
+
+The file must have one `fmt ` chunk before a single nonempty, frame-aligned `data` chunk. Other chunks are skipped with RIFF word padding; frame counts come from the audio bytes, not metadata. The decoder checks file size, rate, channels, duration and expanded payload size (including the TGA1 header) before allocating samples. It rejects incomplete chunks, trailing bytes, unsupported formats and invalid samples.
+
+This is an explicit import API, not fallback detection in `decode` or `LoomAudioClip(name:data:limits:)`. Keep plugin file decoding in the sandbox; only validated TGA1 crosses into playback.
+
 ## Plugin audio
 
 A plugin package may contain `.wav`, `.caf`, `.m4a` and `.aac` files under `assets/`. Each file must be at most 2 MiB, sniff as its extension's container and not look executable; a package carries at most 32 sounds and 6 MiB of audio (48 MiB decoded), or 64 sounds and 12 MiB (96 MiB decoded) when it declares plugin engine 1.8.0. Using sounds needs the `audio` permission in the manifest.
@@ -68,6 +83,7 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 
 ## Tests and benchmark
 
+- `swift test --filter LoomAudioPayloadTests`: portable WAVE import, format and sample validation, and budget boundaries.
 - `swift test --filter LoomAudioTests` at the repository root: payload format and fuzzing, the engine in offline manual rendering (voices, limits, stealing, pan, pitch, 3D attenuation, crossfades, pause and hide, allocation-free updates, sessions created while the engine runs), the plugin (emitters, triggers, trust, listener, pause with the game loop), the compiler and the gallery pages.
 - `swift run -c release loomaudiobench` at the repository root renders an offline engine with N voices and reports the per-frame `update()` cost, the render cost and steady-state allocations.
 - Demo gallery ([tools/demo.md](tools/demo.md)), Audio section: **Sound effects**, **Music and crossfades**, **Positional sound in 2D**, **Positional sound in 3D**, **Pause with the game**.

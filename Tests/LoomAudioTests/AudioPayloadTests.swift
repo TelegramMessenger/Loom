@@ -12,6 +12,22 @@ final class AudioPayloadTests: XCTestCase {
         return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
     }
 
+    func testWaveClipOwnsPlanarSamplesAtSourceRate() throws {
+        var wave = Data("RIFF".utf8)
+        wave.append(contentsOf: [40, 0, 0, 0])
+        wave.append(Data("WAVEfmt ".utf8))
+        wave.append(contentsOf: [16, 0, 0, 0, 1, 0, 2, 0, 64, 31, 0, 0, 128, 62, 0, 0, 2, 0, 8, 0])
+        wave.append(Data("data".utf8))
+        wave.append(contentsOf: [4, 0, 0, 0, 128, 0, 192, 64])
+        let clip = try LoomAudioClip(name: "effect", wave: wave, limits: .standard)
+        XCTAssertEqual(clip.sourceRate, 8000)
+        XCTAssertEqual(clip.sourceFrames, 2)
+        XCTAssertEqual(clip.samples(channel: 0), [0, 0.5])
+        XCTAssertEqual(clip.samples(channel: 1), [-1, -0.5])
+        XCTAssertEqual(clip.ownedByteCost, 16)
+        XCTAssertThrowsError(try LoomAudioClip(name: "effect", data: wave, limits: .standard))
+    }
+
     func testRoundTrip() throws {
         let p = sine(4800, channels: 2)
         let data = p.encoded()

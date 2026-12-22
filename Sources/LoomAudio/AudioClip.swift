@@ -57,6 +57,10 @@ public final class LoomAudioClip {
         self.init(name: name, samples: payload.samples, channels: payload.channels, sourceRate: payload.sampleRate)
     }
 
+    public convenience init(name: String, wave: Data, limits: LoomAudioLimits) throws {
+        try self.init(name: name, payload: LoomAudioPayload.decodeWave(wave, limits: limits))
+    }
+
     public convenience init(name: String, data: Data, limits: LoomAudioLimits) throws {
         let pcm = try LoomAudioPayload.pcm(data, limits: limits)
         guard (1...2).contains(pcm.channels) else { throw LoomAudioPayloadError.badFormat }
