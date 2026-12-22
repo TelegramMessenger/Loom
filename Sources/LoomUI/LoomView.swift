@@ -5234,6 +5234,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private var prefetchScheduled = false
     private var prefetchPending = false
+    private var prefetchSettled = false
     var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
     private var listScrollWindow: (scroll: ObjectIdentifier, offsets: Range<CGFloat>)?
 
@@ -5241,9 +5242,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard prefetchPending, !prefetchScheduled, !isLiveResizing else { return }
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
-        if LoomFrameCommit.deferWork(pass) { return }
+        let requestsFrame = prefetchSettled
+        if LoomFrameCommit.deferWork(requestsFrame: requestsFrame, pass) { return }
         RunLoop.main.perform(inModes: [.common]) {
-            if LoomFrameCommit.deferWork(pass) { return }
+            if LoomFrameCommit.deferWork(requestsFrame: requestsFrame, pass) { return }
             pass()
         }
     }
@@ -5308,6 +5310,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         guard finishLazyRowRemovals(removed) else { return }
+        if !prefetchPending { prefetchSettled = true }
         schedulePrefetch()
     }
 

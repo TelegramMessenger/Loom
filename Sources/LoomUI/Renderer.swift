@@ -1801,6 +1801,7 @@ final class Renderer {
         prefetchWanted = false
         TextRasterizer.shared.asyncEnabled = asyncText
         defer { TextRasterizer.shared.asyncEnabled = false }
+        LoomLayerTransaction.joinRunLoopCommit()
         CATransaction.begin()
         if let rootFrame, root.frame != rootFrame {
             CATransaction.setDisableActions(true)
@@ -1919,6 +1920,7 @@ final class Renderer {
         animation = 0
         animatesEverything = false
         if outer {
+            LoomLayerTransaction.joinRunLoopCommit()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }

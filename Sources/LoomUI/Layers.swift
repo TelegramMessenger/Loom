@@ -2202,7 +2202,7 @@ final class TextLayer: LoomLayer {
                 let generation = emoji[i].generation
                 var loading = true
                 request = source.loadImage(name, size: frame.size, scale: contentsScale) { [weak self, weak target] image, _ in
-                    guard !loading, LoomFrameCommit.queuesHostWork else {
+                    guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else {
                         self?.setEmojiImage(image, on: target, at: i, generation: generation)
                         return
                     }
@@ -2783,7 +2783,7 @@ final class ImageLayer: LoomLayer {
             let shade = k.gray && tint == nil ? image.map(LoomLinearGray.image) : image
             let drawn = space.flatMap { space in shade.map { LoomRasterSpace.drawn($0, space: space) } } ?? shade
             let image = tint.flatMap { tint in drawn.flatMap { ImageLayer.tinted($0, tint, grey: k.greyTint) } } ?? drawn
-            guard !loading, LoomFrameCommit.queuesHostWork else {
+            guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else {
                 self.applyLoaded(image, animated: animated)
                 return
             }
