@@ -2711,8 +2711,8 @@ struct Codegen {
     private func checkEnumComparison(_ a: ExprAST, _ b: ExprAST, scope: Scope) throws {
         let left = typeOf(a, scope).unwrapped
         let right = typeOf(b, scope).unwrapped
-        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: nil) }
-        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: nil) }
+        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: Self.location(of: a)) }
+        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: Self.location(of: b)) }
     }
 
     mutating func emit(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {

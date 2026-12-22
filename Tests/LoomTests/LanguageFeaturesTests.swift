@@ -290,6 +290,7 @@ final class LanguageFeaturesTests: XCTestCase {
         for comparison in ["tab == .missing", ".missing != tab"] {
             XCTAssertThrowsError(try compile("\(declarations)\nText(\(comparison))")) { error in
                 XCTAssertTrue(String(describing: error).contains("unknown case missing on Tab"))
+                XCTAssertEqual((error as? CompileError)?.line, 3, comparison)
             }
         }
     }
