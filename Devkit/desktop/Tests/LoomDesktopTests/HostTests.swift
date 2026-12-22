@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class HostTests: XCTestCase {
@@ -12,6 +13,38 @@ final class HostTests: XCTestCase {
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack {
+            Text("Hello 👋").id("plain")
+            Text(spans: [["text": "one", "color": "red"], ["text": "two"]]).id("rich")
+        }.font(size: 16).lineHeight(1.25).color(.accent)
+        """))
+        _ = runtime.flush()
+        var plain: Element?, rich: Element?
+        runtime.root.forEachDescendant {
+            if $0.style.id == "plain" { plain = $0 }
+            if $0.style.id == "rich" { rich = $0 }
+        }
+        let label = try XCTUnwrap(plain), formatted = try XCTUnwrap(rich)
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let day = type.content(label)
+        let block = type.block(label, content: day, width: 120)
+        XCTAssertEqual(day.tint, type.palette.colors["accent"])
+        XCTAssertEqual(block.height, 20)
+
+        type.palette = try Palette(file: nil, name: "Night")
+        let night = type.content(label)
+        XCTAssertEqual(night.tint, type.palette.colors["accent"])
+        XCTAssertNotEqual(night.tint, day.tint)
+        XCTAssertTrue(block === type.block(label, content: night, width: 120))
+        XCTAssertFalse(block === type.block(label, content: night, width: 60))
+        let runs = type.content(formatted)
+        XCTAssertNil(runs.tint)
+        XCTAssertEqual(runs.spans.map(\.ink), [try XCTUnwrap(type.palette.colors["red"]), try XCTUnwrap(night.tint)])
+        XCTAssertEqual(runs.lineHeight, 20)
     }
 
     func testSourcesFeedTheirState() throws {
