@@ -24,31 +24,33 @@ struct Pixmap {
 }
 
 enum PixmapData {
-    Rgba { bytes: Vec<u8>, has_alpha: bool },
-    Opaque(Arc<RenderImage>),
+    Rgba(Vec<u8>),
+    Shared { image: Arc<RenderImage>, translucent: bool },
 }
 
 impl Pixmap {
     fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Self {
-        Self { width, height, data: PixmapData::Rgba { bytes, has_alpha: false } }
+        Self { width, height, data: PixmapData::Rgba(bytes) }
     }
 
-    fn share_if_opaque(&mut self) -> Option<Arc<RenderImage>> {
-        let (bytes, has_alpha) = match &mut self.data {
-            PixmapData::Rgba { bytes, has_alpha } => (bytes, has_alpha),
-            PixmapData::Opaque(image) => return Some(Arc::clone(image)),
+    fn neutral(&mut self) -> Option<Arc<RenderImage>> {
+        let mut bgra = match &mut self.data {
+            PixmapData::Rgba(bytes) => std::mem::take(bytes),
+            PixmapData::Shared { image, .. } => return Some(Arc::clone(image)),
         };
-        if *has_alpha || bytes.chunks_exact(4).any(|pixel| pixel[3] != 255) {
-            *has_alpha = true;
-            return None;
-        }
-        let mut bgra = std::mem::take(bytes);
-        for pixel in bgra.chunks_exact_mut(4) {
+        let pixels = bgra.as_chunks::<4>().0;
+        let translucent = pixels.iter().position(|p| p[3] != 255)
+            .is_some_and(|start| pixels[start..].iter().any(|p| !matches!(p[3], 0 | 255)));
+        for pixel in bgra.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
-        let frame = ImageFrame::from_bgra(self.width, self.height, bgra, Duration::ZERO).ok()?;
-        let image = Arc::new(RenderImage::from_frames([frame]));
-        self.data = PixmapData::Opaque(Arc::clone(&image));
+        let image = if translucent {
+            BgraImage::from_premultiplied_bgra(self.width, self.height, bgra)
+        } else {
+            BgraImage::from_bgra(self.width, self.height, bgra)
+        }.ok()?;
+        let image = Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]));
+        self.data = PixmapData::Shared { image: Arc::clone(&image), translucent };
         Some(image)
     }
 }
@@ -210,7 +212,7 @@ pub fn cpu_bytes() -> usize {
         s.items.iter().fold(0, |sum, media| {
             let Some(pixmap) = &media.pixels else { return sum };
             let copies = media.prepared.values().filter(|image| {
-                !matches!(&pixmap.data, PixmapData::Opaque(original) if Arc::ptr_eq(original, image))
+                !matches!(&pixmap.data, PixmapData::Shared { image: original, .. } if Arc::ptr_eq(original, image))
             }).count();
             sum + crate::budget::pixmap_bytes(pixmap.width, pixmap.height) * (1 + copies)
         })
@@ -327,37 +329,41 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
 
 fn prepare(pixels: &mut Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImage>> {
     let [tr, tg, tb, ta] = tint.to_be_bytes();
-    if ta == 0 && opacity == 255 && let Some(image) = pixels.share_if_opaque() {
-        return Some(image);
+    if ta == 0 && opacity == 255 {
+        return pixels.neutral();
     }
     let strength = u32::from(opacity) * if ta > 0 { u32::from(ta) } else { 255 } / 255;
-    let (mut data, rgba) = match &pixels.data {
-        PixmapData::Rgba { bytes, .. } => (bytes.clone(), true),
-        PixmapData::Opaque(image) => (image.as_bytes(0)?.to_vec(), false),
+    let source = match &pixels.data {
+        PixmapData::Rgba(bytes) => bytes.as_slice(),
+        PixmapData::Shared { image, .. } => image.as_bytes(0)?,
     };
-    if ta > 0 {
+    let data = if ta > 0 {
         let tinted: [[u8; 4]; 256] = std::array::from_fn(|alpha| {
             let alpha = alpha as u32;
             let channel = |color| (u32::from(color) * alpha / 255 * strength / 255) as u8;
             [channel(tb), channel(tg), channel(tr), (alpha * strength / 255) as u8]
         });
-        for pixel in data.as_chunks_mut::<4>().0 {
-            *pixel = tinted[usize::from(pixel[3])];
-        }
-    } else if rgba {
-        for p in data.chunks_exact_mut(4) {
-            if strength < 255 {
-                for c in p.iter_mut() {
-                    *c = (u32::from(*c) * strength / 255) as u8;
-                }
-            }
-            p.swap(0, 2);
-        }
+        source.as_chunks::<4>().0.iter().map(|p| tinted[usize::from(p[3])]).collect::<Vec<_>>().into_flattened()
+    } else if matches!(&pixels.data, PixmapData::Shared { translucent: true, .. }) {
+        let faded = |&[b, g, r, a]: &[u8; 4]| {
+            let alpha = u16::from(a);
+            let scale = |channel: u16| (channel * u16::from(opacity) / 255) as u8;
+            let premultiplied = |channel| (u16::from(channel) * alpha).div_ceil(255);
+            [scale(premultiplied(b)), scale(premultiplied(g)), scale(premultiplied(r)), scale(alpha)]
+        };
+        source.as_chunks::<4>().0.iter().map(faded).collect::<Vec<_>>().into_flattened()
     } else {
+        let mut data = source.to_vec();
+        if matches!(pixels.data, PixmapData::Rgba(_)) {
+            for pixel in data.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
         for channel in &mut data {
             *channel = (u32::from(*channel) * strength / 255) as u8;
         }
-    }
+        data
+    };
     let image = BgraImage::from_premultiplied_bgra(pixels.width, pixels.height, data).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
@@ -459,11 +465,7 @@ pub fn loom_image_paint(
         let pixels = media.pixels.as_mut()?;
         let image = prepare(pixels, tint, key.1)?;
         if media.prepared.len() >= crate::budget::PREPARED_COPY_CAP {
-            let neutral = if matches!(&pixels.data, PixmapData::Opaque(_)) {
-                media.prepared.remove(&(0, 255))
-            } else {
-                None
-            };
+            let neutral = media.prepared.remove(&(0, 255));
             s.retired.extend(media.prepared.drain().map(|(_, image)| image));
             if let Some(neutral) = neutral {
                 media.prepared.insert((0, 255), neutral);
@@ -625,7 +627,7 @@ pub mod tests {
             let actual = read(id, |media| {
                 let same_frame = matches!(
                     (media.pixels.as_ref().map(|pixels| &pixels.data), &expected.data),
-                    (Some(PixmapData::Rgba { bytes: actual, .. }), PixmapData::Rgba { bytes, .. }) if actual == bytes
+                    (Some(PixmapData::Rgba(actual)), PixmapData::Rgba(bytes)) if actual == bytes
                 );
                 (media.tick, same_frame)
             });
@@ -680,7 +682,7 @@ pub mod tests {
         STORE.with_borrow_mut(|s| {
             let media = &mut s.items[0];
             let pixels = media.pixels.as_mut().unwrap();
-            let PixmapData::Opaque(original) = &pixels.data else { panic!("opaque image") };
+            let PixmapData::Shared { image: original, translucent: false } = &pixels.data else { panic!("opaque image") };
             let painted = &media.prepared[&(0, 255)];
             assert!(Arc::ptr_eq(original, painted));
             assert_eq!(painted.as_bytes(0).unwrap(), [16, 48, 96, 255]);
@@ -702,6 +704,53 @@ pub mod tests {
             assert!(!s.retired.iter().any(|retired| Arc::ptr_eq(retired, &cache[&(0, 255)])));
         });
         reset();
+    }
+
+    #[test]
+    fn neutral_translucent_frame_retains_only_the_decoded_buffer() {
+        let _guard = exclusive();
+        reset();
+        let bytes = vec![50, 25, 11, 101, 0, 0, 0, 0];
+        let buffer = bytes.as_ptr();
+        let mut pixels = Pixmap::from_rgba(2, 1, bytes);
+        let neutral = prepare(&mut pixels, 0, 255).unwrap();
+        assert_eq!(neutral.as_bytes(0).unwrap().as_ptr(), buffer);
+        assert_eq!(neutral.as_bytes(0).unwrap(), [27, 63, 126, 101, 0, 0, 0, 0]);
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                pixels: Some(pixels),
+                prepared: HashMap::from([((0, 255), neutral.clone())]),
+                ..Media::default()
+            });
+        });
+        assert_eq!(cpu_bytes(), 8);
+        STORE.with_borrow_mut(|s| {
+            retire_idle(s);
+            assert!(s.items[0].prepared.is_empty());
+            let pixels = s.items[0].pixels.as_mut().unwrap();
+            assert!(Arc::ptr_eq(&neutral, &prepare(pixels, 0, 255).unwrap()));
+        });
+        reset();
+    }
+
+    #[test]
+    fn preparing_neutral_first_keeps_every_premultiplied_channel_exact() {
+        let mut bytes = Vec::new();
+        for a in 0..=u8::MAX {
+            for c in 0..=a {
+                bytes.extend_from_slice(&[c, a - c, c / 2, a]);
+            }
+        }
+        let width = u32::try_from(bytes.len() / 4).unwrap();
+        let mut source = Pixmap::from_rgba(width, 1, bytes.clone());
+        let mut shared = Pixmap::from_rgba(width, 1, bytes);
+        let neutral = prepare(&mut shared, 0, 255).unwrap();
+        for (tint, opacity) in [(0, 0), (0, 1), (0, 17), (0, 128), (0, 254), (0x123456ab, 219)] {
+            let expected = prepare(&mut source, tint, opacity).unwrap();
+            let actual = prepare(&mut shared, tint, opacity).unwrap();
+            assert_eq!(actual.as_bytes(0), expected.as_bytes(0));
+        }
+        assert!(Arc::ptr_eq(&neutral, &prepare(&mut shared, 0, 255).unwrap()));
     }
 
     #[test]
