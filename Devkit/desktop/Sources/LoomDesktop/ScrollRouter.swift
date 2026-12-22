@@ -127,8 +127,9 @@ public struct ScrollRouter: Equatable, Sendable {
 
         for idx in candidateIndices {
             let target = chain[idx]
-            let clamped = min(max(0, target.offset + remaining), target.maxOffset)
-            let consumed = clamped - target.offset
+            let startOffset = min(max(0, target.offset), target.maxOffset)
+            let clamped = min(max(0, startOffset + remaining), target.maxOffset)
+            let consumed = clamped - startOffset
             if abs(consumed) > 1e-6 {
                 steps.append(ScrollStep(targetID: target.id, axis: axis, newOffset: clamped, consumed: consumed))
                 remaining -= consumed

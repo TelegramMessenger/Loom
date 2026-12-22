@@ -69,6 +69,22 @@ private func checkParentHandoffNoDoubling() -> CaseResult {
     return r
 }
 
+private func checkShrunkTargetHandoff() -> CaseResult {
+    var r = CaseResult(name: "shrunk_target_does_not_inflate_handoff")
+    var router = ScrollRouter()
+    let chain = [
+        ScrollTarget(id: "inner", axis: .vertical, offset: 120, maxOffset: 100),
+        ScrollTarget(id: "outer", axis: .vertical, offset: 0, maxOffset: 500),
+    ]
+    let res = router.route(chain: chain, dx: 0, dy: -10, precise: true, time: 0.0)
+    r.check(res.steps.count == 1, "expected only outer step, got \(res.steps.count)")
+    r.check(res.steps.first?.targetID == "outer", "expected outer target")
+    r.checkApprox(res.steps.first?.newOffset ?? -1, 10, "outer should receive exactly 10")
+    r.checkApprox(res.steps.first?.consumed ?? -1, 10, "outer consumed should be exactly 10")
+    r.checkApprox(res.unconsumed, 0, "no unconsumed remainder expected")
+    return r
+}
+
 private func checkRemovedChildAndReset() -> CaseResult {
     var r = CaseResult(name: "removed_child_and_reset")
     var router = ScrollRouter()
@@ -142,6 +158,7 @@ private func checkHighVolumeReplayLatency() -> CaseResult {
 private let results = [
     checkAxisLockAndDiagonal(),
     checkParentHandoffNoDoubling(),
+    checkShrunkTargetHandoff(),
     checkRemovedChildAndReset(),
     checkPaginationAndPaging(),
     checkHighVolumeReplayLatency(),
