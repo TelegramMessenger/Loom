@@ -61,9 +61,7 @@ final class Screen: LoomRuntimeDelegate {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
-        var themeName = options.themeName
-        if scenario.theme == "dark" { themeName = "Night" }
-        var palette = try Palette(file: options.theme, name: themeName)
+        var palette = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
