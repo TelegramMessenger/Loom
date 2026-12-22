@@ -605,6 +605,20 @@ extension MetalGlassTests {
         XCTAssertEqual(group.draws, before + 1)
     }
 
+    func testSegmentsFollowTheValueBackAfterATapOnTheSelectedSegment() {
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = true
+        defer { LoomMetalGlass.stills = savedStills }
+        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
+        let point = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
+        control.press(at: point)
+        XCTAssertEqual(control.release(at: point), 0)
+        for selected in [1, 0] {
+            control.configure(labels: ["One", "Two"], size: .extraLarge, selected: selected, dark: false, key: true)
+            XCTAssertEqual(control.model.selected, selected)
+        }
+    }
+
     func testContentMovedByStateRedrawsTheIdleGlass() throws {
         try requireGPU()
         let savedStills = LoomMetalGlass.stills
