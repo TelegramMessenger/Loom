@@ -209,6 +209,17 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertEqual(try eval("relativeDate(0, 253402300800)", env: enUTC), .null)
     }
 
+    #if canImport(Darwin)
+    func testFileSizesThatRoundUpToAThousandUseTheNextUnit() throws {
+        guard #available(macOS 10.15, *) else { return }
+        let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
+        for (size, expected) in [("999.96", "1 kB"), ("999949", "999.9 kB"), ("999960", "1 MB"), ("999999", "1 MB"), ("999960000", "1 GB"), ("999960000000000", "1 PB"), ("1000000000000000000", "1,000 PB")] {
+            let text = try eval("formatFileSize(\(size))", env: en)
+            XCTAssertEqual(text, .string(expected), size)
+        }
+    }
+    #endif
+
     func testFormatFileSizeAndFormatDuration() throws {
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
         let de = FixedEnvironment(locale: "de_DE", timeZoneSeconds: 0)

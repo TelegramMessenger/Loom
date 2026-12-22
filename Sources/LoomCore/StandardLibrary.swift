@@ -787,7 +787,9 @@ enum LoomFormatters {
 
     @available(macOS 10.15, *)
     static func formatFileSize(_ value: Double, locale: Locale) -> String {
-        let exponent = value >= 1 ? min(Modern.units.count - 1, Int(log10(value) / 3)) : 0
+        let largest = Modern.units.count - 1
+        var exponent = value >= 1 ? min(largest, Int(log10(value) / 3)) : 0
+        if exponent < largest, (value / Modern.powers[exponent] * 10).rounded(.toNearestOrEven) >= 10_000 { exponent += 1 }
         let measurement = Measurement(value: value / Modern.powers[exponent], unit: Modern.units[exponent])
         lock.lock()
         defer { lock.unlock() }
