@@ -2605,12 +2605,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             live.insert(id)
             let field: NSTextField
             let created: Bool
-            if let f = fields[id] {
+            var selection: NSRange?
+            let previous = fields[id]
+            if let f = previous, !e.style.secure || f is NSSecureTextField {
                 field = f
                 created = false
             } else {
-                guard trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
-                field = NSTextField()
+                guard previous != nil || trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
+                field = e.style.secure ? NSSecureTextField() : NSTextField()
+                if let previous {
+                    field.stringValue = previous.stringValue
+                    selection = previous.currentEditor()?.selectedRange
+                    if selection != nil { _ = previous.abortEditing() }
+                    previous.removeFromSuperview()
+                    multilineFields.remove(id)
+                }
                 field.isBordered = false
                 field.drawsBackground = false
                 field.focusRingType = .none
@@ -2620,6 +2629,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 retire(fields.updateValue(field, forKey: id))
                 created = true
                 attachFallbackSecret(e, field, id: id)
+            }
+            if let cell = field.cell, (cell is NSSecureTextFieldCell) != e.style.secure {
+                if let editor = field.currentEditor() {
+                    selection = editor.selectedRange
+                    field.stringValue = editor.string
+                    _ = field.abortEditing()
+                }
+                LoomSecureField.configure(field, secure: e.style.secure)
+                nativeStamps[id] = nil
             }
             let multiline = LoomMultilineField.applies(e)
             if multiline != multilineFields.contains(id) {
@@ -2657,6 +2675,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 r = CGRect(x: rect.minX + 8, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 16), height: h)
             }
             if field.frame != r { field.frame = r }
+            if let selection {
+                field.selectText(nil)
+                field.currentEditor()?.selectedRange = selection
+                applyCaretColor(e, field)
+            }
         }
         for (id, f) in fields where !live.contains(id) {
             f.removeFromSuperview()
