@@ -135,6 +135,25 @@ final class VectorTests: XCTestCase {
         _ = window
     }
 
+    func testRepeatedGradientHoldsItsEdgeStopsWithinEachPeriod() throws {
+        let gradients = [
+            ##"<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" x2="20" spreadMethod="repeat"><stop offset=".25" stop-color="#ff0000"/><stop offset=".5" stop-color="#0000ff"/></linearGradient>"##,
+            ##"<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="5" r="20" spreadMethod="repeat"><stop offset=".25" stop-color="#ff0000"/><stop offset=".5" stop-color="#0000ff"/></radialGradient>"##
+        ]
+        for gradient in gradients {
+            let svg = "<svg width=\"60\" height=\"10\" viewBox=\"0 0 60 10\"><defs>\(gradient)</defs><rect width=\"60\" height=\"10\" fill=\"url(#g)\"/></svg>"
+            let v = try LoomSVG.compile(svg).vector
+            let image = try XCTUnwrap(LoomVectorRender.render(v, VectorPrepared(v.content), width: 60, height: 10, size: v.size, current: LoomTheme.rgb(0), tint: nil))
+            for start in [0, 20, 40] {
+                let red = pixel(image, start + 2, 5), blue = pixel(image, start + 17, 5)
+                XCTAssertGreaterThan(red[0], 240, "red at \(start + 2): \(red)")
+                XCTAssertLessThan(red[2], 15, "red at \(start + 2): \(red)")
+                XCTAssertGreaterThan(blue[2], 240, "blue at \(start + 17): \(blue)")
+                XCTAssertLessThan(blue[0], 15, "blue at \(start + 17): \(blue)")
+            }
+        }
+    }
+
     func testTintAndThemeChangeRedraw() throws {
         let svg = ##"<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#00ff00"/></svg>"##
         let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 20, height: 20).tint(.red).rasterize(true).id(\"t\") }")

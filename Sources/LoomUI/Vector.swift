@@ -355,14 +355,16 @@ enum LoomVectorRender {
                 t1 = ts.max() ?? 1
             }
             let k0 = Int(floor(max(-256, t0))), k1 = max(k0 + 1, Int(ceil(min(256, t1))))
+            var stops = Array(zip(g.offsets, g.colors))
+            if let first = stops.first, first.0 > 0 { stops.insert((0, first.1), at: 0) }
+            if let last = stops.last, last.0 < 1 { stops.append((1, last.1)) }
             var offsets: [Float] = [], colors: [UInt32] = []
             for period in k0..<k1 {
                 let reflected = g.spread == 1 && period & 1 != 0
-                let order = reflected ? Array(g.offsets.indices.reversed()) : Array(g.offsets.indices)
-                for j in order {
-                    let o = reflected ? 1 - g.offsets[j] : g.offsets[j]
+                for stop in reflected ? stops.reversed() : stops {
+                    let o = reflected ? 1 - stop.0 : stop.0
                     offsets.append(Float(CGFloat(period - k0) + CGFloat(o)) / Float(k1 - k0))
-                    colors.append(g.colors[j])
+                    colors.append(stop.1)
                 }
             }
             guard let repeated = LoomVectorRender.gradient(offsets, colors) else { return }
