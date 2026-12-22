@@ -14,7 +14,7 @@ public struct LoomTextPathSpec: Equatable {
     public init?(_ value: Value) {
         guard case let .record(r) = value else { return nil }
         if case let .list(l)? = r["rect"], l.count == 4, let x = l[0].asDouble, let y = l[1].asDouble, let w = l[2].asDouble, let h = l[3].asDouble,
-           [x, y, w, h].allSatisfy({ $0.isFinite }), w > 0, h > 0 {
+           [x, y, w, h].allSatisfy({ abs($0) <= 1_000_000 }), w > 0, h > 0 {
             rect = CGRect(x: x, y: y, width: w, height: h)
         } else {
             rect = nil
