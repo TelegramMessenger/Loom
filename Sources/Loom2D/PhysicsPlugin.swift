@@ -586,7 +586,13 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if (oldWorld != game.worldSize || oldBounds != c.bounds) && containerSize != .zero { rebuildBounds() }
         rng = c.seed
         world.gravity = c.gravity / c.scale
-        if rescale { rebuildAll() }
+        if rescale {
+            for i in game.tilemaps.indices {
+                game.tilemaps[i].spec = .null
+                game.tilemaps[i].scale = 0
+            }
+            rebuildAll()
+        }
         for b in bodies where b.dynamic { world.wake(b.id) }
         wakeDeformables()
         if !c.paused {

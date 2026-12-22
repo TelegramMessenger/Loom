@@ -863,6 +863,29 @@ final class GameCoreTests: XCTestCase {
         }
         XCTAssertGreaterThan(p.game.tilemaps[0].chunks.count, 0)
     }
+
+    func testTilemapCollidersFollowAChangedPhysicsScale() throws {
+        let (v, p) = try view(GameCoreTests.art + """
+
+        import p2d
+        state unit = 50.0
+        tilemap floor(tileset: "tiles", tile: 16, legend: ["#": 0], collision: ["#": .solid], data: \"\"\"
+        ..........
+        ..........
+        ..........
+        ..........
+        ##########
+        \"\"\")
+        Physics(gravity: [0, 900], bounds: false, scale: unit) {
+            Tilemap("floor")
+            Rect().frame(width: 16, height: 16).offset(x: 40, y: 8).body(.dynamic).id("box")
+        }.frame(width: 160, height: 80)
+        """, size: CGSize(width: 160, height: 80))
+        v.runtime.set("unit", .double(100))
+        v.updateNow()
+        run(p, frames: 180, hz: 60)
+        XCTAssertEqual(Double(position(p, "box").y), 56, accuracy: 2)
+    }
 }
 
 private extension Value {
