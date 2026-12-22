@@ -61,6 +61,16 @@ public struct LoomRect: Hashable, Sendable {
         point.x >= minX && point.x < maxX && point.y >= minY && point.y < maxY
     }
 
+    @inlinable public func contains(_ rect: LoomRect) -> Bool {
+        guard !isNull, !rect.isNull else { return false }
+        return rect.minX >= minX && rect.maxX <= maxX && rect.minY >= minY && rect.maxY <= maxY
+    }
+
+    @inlinable public func intersects(_ other: LoomRect) -> Bool {
+        guard !isNull, !other.isNull, !isEmpty, !other.isEmpty else { return false }
+        return minX < other.maxX && maxX > other.minX && minY < other.maxY && maxY > other.minY
+    }
+
     @inlinable public func insetBy(dx: CGFloat, dy: CGFloat) -> LoomRect {
         guard !isNull, width >= 2 * dx, height >= 2 * dy else { return .null }
         return LoomRect(x: minX + dx, y: minY + dy, width: width - 2 * dx, height: height - 2 * dy)

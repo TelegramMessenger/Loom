@@ -174,6 +174,7 @@ class LoomLayer: LoomMotionLayer {
     weak var hostedScrollContent: CALayer?
     var hostedScrollID: ObjectIdentifier?
     var playingHostIndex: Int?
+    var activeHostIndex: Int?
     static var geometryGeneration = 0
     var hasEffectSublayers = false
     var mayMove = false

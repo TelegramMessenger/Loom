@@ -525,6 +525,149 @@ final class HostedPlaybackTests: XCTestCase {
         XCTAssertEqual(playing([3, 1, 2], y: 160, height: 15), [3])
     }
 
+    func testGridFlingKeepsInteriorPlayersAndUpdatesOnlyEdgeRows() throws {
+        let cells = (0 ..< 40).map { row in
+            (0 ..< 5).map { "Media(\"r\(row)c\($0)\").frame(width: 30, height: 30)" }.joined(separator: "\n")
+        }.joined(separator: "\n")
+        let source = "ScrollView { VStack(spacing: 8) {\n\(cells)\n}.fillWidth() }.fillHeight()"
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 240)
+        let view = LoomView(document: document, frame: frame, rendersInitially: false)
+        var players: [String: TestPlayer] = [:]
+        view.hostedLayers = { element in
+            let player = TestPlayer(key: element.style.image)
+            players[element.style.image] = player
+            return player
+        }
+        let assumed = LoomFrameClock.assumeVisible
+        LoomFrameClock.assumeVisible = true
+        defer { LoomFrameClock.assumeVisible = assumed }
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        let scroller = try XCTUnwrap(view.firstScroll())
+        func playingKeys() -> Set<String> {
+            Set(players.compactMap { $0.value.playable.last == true ? $0.key : nil })
+        }
+        let initial = playingKeys()
+        XCTAssertFalse(initial.isEmpty)
+        view.scroll(scroller, by: 4)
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        let afterSmall = playingKeys()
+        XCTAssertEqual(afterSmall, initial)
+        view.scroll(scroller, by: 80)
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        let afterRow = playingKeys()
+        XCTAssertNotEqual(afterRow, initial)
+        XCTAssertFalse(afterRow.intersection(initial).isEmpty)
+        for key in afterRow.intersection(initial) {
+            XCTAssertEqual(players[key]?.playable.last, true)
+        }
+        view.renderer.updateInlinePlayback(visible: nil)
+        XCTAssertTrue(playingKeys().isEmpty)
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertFalse(playingKeys().isEmpty)
+    }
+
+    func testHostedPlayersFollowResizeDynamicItemsAndViewportEdges() throws {
+        var made: [String: TestPlayer] = [:]
+        let doc = try Document(data: LoomCompiler.compile("""
+        state rows = [1, 2, 3, 4, 5, 6]
+        ScrollView {
+            VStack(spacing: 0, alignment: .leading) {
+                for r in rows key r { Media("p\\(r)").frame(width: 16, height: 40) }
+            }
+        }.fillHeight()
+        """).encoded())
+        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 120), rendersInitially: false)
+        view.hostedLayers = { element in
+            let player = TestPlayer(key: element.style.image)
+            made[element.style.image] = player
+            return player
+        }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(made["p1"]?.playable.last, true)
+        XCTAssertEqual(made["p3"]?.playable.last, true)
+        view.frame = NSRect(x: 0, y: 0, width: 200, height: 40)
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(made["p1"]?.playable.last, true)
+        XCTAssertEqual(made["p2"]?.playable.last, false)
+        view.runtime.set("rows", .list([1, 2, 3, 4, 5, 6, 7].map { .int($0) }))
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 0, width: 200, height: 40))
+        XCTAssertEqual(made["p1"]?.playable.last, true)
+        XCTAssertNotEqual(made["p7"]?.playable.last, true)
+        view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 0, width: 200, height: 40.0))
+        let edge = CGRect(x: 0, y: 40, width: 200, height: 40)
+        view.renderer.updateInlinePlayback(visible: edge)
+        XCTAssertEqual(made["p1"]?.playable.last, true, "hysteresis keeps a player just outside the viewport")
+        view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 400, width: 200, height: 40))
+        XCTAssertEqual(made["p1"]?.playable.last, false)
+    }
+
+    func testNestedScrollPlaybackStopsWhenEitherViewportLeavesTheHost() throws {
+        let source = """
+        ScrollView {
+            VStack(spacing: 0) {
+                Spacer().frame(height: 80)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        Spacer().frame(width: 80)
+                        Media("nested").frame(width: 20, height: 20)
+                        Spacer().frame(width: 80)
+                    }
+                }.frame(width: 60, height: 40).id("strip")
+                Spacer().frame(height: 400)
+            }.fillWidth()
+        }.fillHeight()
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 160)
+        let view = LoomView(document: document, frame: frame, rendersInitially: false)
+        let player = TestPlayer(key: "nested")
+        view.hostedLayers = { _ in player }
+        let assumed = LoomFrameClock.assumeVisible
+        LoomFrameClock.assumeVisible = true
+        defer { LoomFrameClock.assumeVisible = assumed }
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertNotEqual(player.playable.last, true)
+        let outer = try XCTUnwrap(view.firstScroll())
+        view.scroll(outer, by: 80)
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(player.playable.last, true)
+        let strip = try XCTUnwrap(view.element(id: "strip"))
+        view.scroll(strip, byX: 20)
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(player.playable.last, true)
+        view.scroll(outer, by: 240)
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(player.playable.last, false)
+        view.scroll(outer, by: -240)
+        view.updateNow()
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(player.playable.last, true)
+    }
+
     func testStillHostedLayersRegisterNoPlayback() throws {
         final class Still: LoomHostedLayer {
             let layer = CALayer()

@@ -221,7 +221,7 @@ extension Renderer {
         }
         removePlayingHost(l)
         guard let h = l.hosted, h.playsMedia else { return }
-        activeHosts.remove(l)
+        removeActiveHost(l)
         viewportPlaybackHosts.remove(l)
         l.hostedPlaybackAncestor = nil
         if l.hostedPlaying {
@@ -253,10 +253,21 @@ extension Renderer {
         }
         let previousVisible = lastHostedPlaybackVisible
         let geometryStable = lastHostedPlaybackGeneration == LoomLayer.geometryGeneration && lastHostedPlaybackBackground == backgroundPlayback
-        for l in scansIdle ? playingHosts : activeHosts.allObjects {
+        let hysteresis = dwell == 0
+        var index = 0
+        while index < (scansIdle ? playingHosts.count : activeHosts.count) {
+            let l = scansIdle ? playingHosts[index] : activeHosts[index]
+            let playingBefore = playingHosts.count
+            let activeBefore = activeHosts.count
             guard let h = l.hosted, h.playsMedia else {
                 removePlayingHost(l)
-                activeHosts.remove(l)
+                removeActiveHost(l)
+                if scansIdle {
+                    if playingHosts.count < playingBefore { continue }
+                } else if activeHosts.count < activeBefore {
+                    continue
+                }
+                index += 1
                 continue
             }
             var playable = false
@@ -282,10 +293,12 @@ extension Renderer {
                         l.hostedRect = raisedFrame(l, frame: l.bounds) ?? .null
                     }
                 }
-                if Renderer.skipsStableHostedPlayback, dwell == 0, geometryStable, let previousVisible, previousVisible.size == visible.size,
+                let waiting = !l.hostedPlaying && l.hostedVisibleSince != 0
+                if Renderer.skipsStableHostedPlayback, !waiting, geometryStable, let previousVisible, previousVisible.size == visible.size,
                    l.hostedGeneration == LoomLayer.geometryGeneration, !l.hostedRect.isNull,
-                   hostedPlaybackUnchanged(l, visible: visible, previous: previousVisible, scrollOrigins: &scrollOrigins) {
+                   hostedPlaybackUnchanged(l, visible: visible, previous: previousVisible, hysteresis: hysteresis, scrollOrigins: &scrollOrigins) {
                     hostedPlaybackSkips &+= 1
+                    index += 1
                     continue
                 }
                 var rect = l.hostedRect
@@ -297,23 +310,29 @@ extension Renderer {
                     }
                 }
                 hostedPlaybackChecks &+= 1
-                let area = hostedPlaybackArea(visible, playing: l.hostedPlaying && dwell == 0)
+                let area = hostedPlaybackArea(visible, playing: l.hostedPlaying && hysteresis)
                 playable = !rect.isNull && rect.intersects(area)
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             }
             if !playable { l.hostedVisibleSince = 0 }
-            guard playable != l.hostedPlaying else { continue }
+            guard playable != l.hostedPlaying else {
+                index += 1
+                continue
+            }
             if playable && dwell > 0 {
                 if l.hostedVisibleSince == 0 { l.hostedVisibleSince = now }
                 guard now - l.hostedVisibleSince >= dwell, budget > 0, !leaves else {
                     heldHostedStarts = true
+                    index += 1
                     continue
                 }
                 budget -= 1
             }
             l.hostedPlaying = playable
-            if playable { activeHosts.add(l) } else { activeHosts.remove(l) }
+            if playable { addActiveHost(l) } else { removeActiveHost(l) }
             h.setPlayable(playable)
+            if !scansIdle, activeHosts.count < activeBefore, !playable { continue }
+            index += 1
         }
         lastHostedPlaybackVisible = visible
         lastHostedPlaybackGeneration = LoomLayer.geometryGeneration
@@ -337,7 +356,7 @@ extension Renderer {
         return origin
     }
 
-    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> Bool {
+    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, hysteresis: Bool, scrollOrigins: inout [ObjectIdentifier: CGPoint?]) -> Bool {
         var oldVisible = previous
         var newVisible = visible
         if let id = l.hostedScrollID {
@@ -347,8 +366,8 @@ extension Renderer {
         }
         let rect = l.hostedRect
         if l.hostedPlaying {
-            return hostedPlaybackContains(hostedPlaybackArea(oldVisible, playing: true), rect)
-                && hostedPlaybackContains(hostedPlaybackArea(newVisible, playing: true), rect)
+            return hostedPlaybackContains(hostedPlaybackArea(oldVisible, playing: hysteresis), rect)
+                && hostedPlaybackContains(hostedPlaybackArea(newVisible, playing: hysteresis), rect)
         }
         return !rect.intersects(oldVisible) && !rect.intersects(newVisible)
     }

@@ -460,7 +460,7 @@ final class Renderer {
     let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
     let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
-    let activeHosts = NSHashTable<LoomLayer>.weakObjects()
+    private(set) var activeHosts: [LoomLayer] = []
     let motionHosts = NSHashTable<LoomLayer>.weakObjects()
     var layerHostShown = false
     let viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
@@ -507,6 +507,21 @@ final class Renderer {
         guard last !== l else { return }
         playingHosts[i] = last
         last.playingHostIndex = i
+    }
+
+    func addActiveHost(_ l: LoomLayer) {
+        guard l.activeHostIndex == nil else { return }
+        l.activeHostIndex = activeHosts.count
+        activeHosts.append(l)
+    }
+
+    func removeActiveHost(_ l: LoomLayer) {
+        guard let i = l.activeHostIndex else { return }
+        l.activeHostIndex = nil
+        let last = activeHosts.removeLast()
+        guard last !== l else { return }
+        activeHosts[i] = last
+        last.activeHostIndex = i
     }
 
     func updateInlinePlayback(visible: CGRect?, attachedViewport: CGRect? = nil) {
