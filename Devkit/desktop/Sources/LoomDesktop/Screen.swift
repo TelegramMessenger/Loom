@@ -546,7 +546,7 @@ final class Screen: LoomRuntimeDelegate {
             pressing = e
             press(e, true, at: p)
         }
-        if let action = e.style.onLongPress {
+        if let action = e.style.onLongPress, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil

@@ -60,6 +60,23 @@ final class PressTests: XCTestCase {
         XCTAssertEqual(events, ["press true", "hold", "press false"])
     }
 
+    func testAPressOnALinkStartsNoLongPress() throws {
+        let document = try LoomCompiler.compile("""
+        VStack { Text("[Terms](terms)").markdown().frame(width: 100, height: 40).onLink { emit("link") } }
+            .onLongPress { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 40), point = CGPoint(x: 10, y: 20)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["link"])
+    }
+
     func testMovingThreePointsCancelsALongPress() throws {
         let document = try LoomCompiler.compile("""
         Rect().frame(width: 100, height: 100).onLongPress { emit("hold") }
