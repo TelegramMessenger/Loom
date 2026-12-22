@@ -12,6 +12,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let workspace: PlatformWorkspace
     public let screens: PlatformScreens
     public let input: PlatformInput
+    public let mediaControls: PlatformMediaControls
     public var accessibility: PlatformAccessibility { base.accessibility }
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public var cursor: PlatformCursor { base.cursor }
@@ -21,7 +22,6 @@ public final class LinuxPlatform: PlatformServicing {
     public var application: PlatformApplication { base.application }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
-    public var mediaControls: PlatformMediaControls { base.mediaControls }
     public var location: PlatformLocation { base.location }
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
@@ -31,13 +31,14 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime) {
+    init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil) {
         base = Platform.current
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input) { idle.current }
+        mediaControls = media?.makeControls() ?? base.mediaControls
     }
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
@@ -56,10 +57,11 @@ public final class LinuxPlatform: PlatformServicing {
         let portal = HostPortalBus.connect()
         let notifications = HostNotificationBus.connect()
         let monitors = HostMonitors.connect()
+        let media = HostMediaBus.connect()
         let idle = systemIdleTime()
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle))
-        return portal != nil || notifications != nil || monitors != nil
+        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media))
+        return portal != nil || notifications != nil || monitors != nil || media != nil
     }
 }

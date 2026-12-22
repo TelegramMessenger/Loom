@@ -19,6 +19,8 @@ mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]
+mod player;
+#[cfg(target_os = "linux")]
 mod portal;
 mod scroll;
 mod stage;

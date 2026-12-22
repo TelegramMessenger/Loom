@@ -168,6 +168,12 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
+bool loom_player_connect(int64_t (*_Nonnull position)(void), void (*_Nonnull event)(uint32_t kind, int64_t value, const char *_Nonnull track));
+void loom_player_artist(const char *_Nonnull name);
+void loom_player_publish(const char *_Nonnull status, double rate, const char *_Nonnull track, int64_t length, const char *_Nonnull title, bool next, bool previous, bool seek);
+bool loom_player_register(void);
+void loom_player_seeked(int64_t position);
+void loom_player_withdraw(void);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;

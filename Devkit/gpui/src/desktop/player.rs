@@ -1,0 +1,405 @@
+use safer_ffi::prelude::*;
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+};
+use zbus::{
+    blocking::{Connection, MessageIterator},
+    fdo, interface,
+    zvariant::{ObjectPath, OwnedObjectPath, Value},
+};
+
+const NAME: &str = "org.mpris.MediaPlayer2.telegram";
+const PATH: &str = "/org/mpris/MediaPlayer2";
+const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
+
+const PLAY: u32 = 0;
+const PAUSE: u32 = 1;
+const PLAY_PAUSE: u32 = 2;
+const STOP: u32 = 3;
+const NEXT: u32 = 4;
+const PREVIOUS: u32 = 5;
+const SEEK: u32 = 6;
+const SET_POSITION: u32 = 7;
+const LOST: u32 = 8;
+
+type Event = extern "C" fn(u32, i64, char_p::Raw);
+type Position = extern "C" fn() -> i64;
+type Fields = HashMap<&'static str, Value<'static>>;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Content {
+    status: String,
+    rate: f64,
+    track: OwnedObjectPath,
+    length: Option<i64>,
+    title: String,
+    artists: Vec<String>,
+    next: bool,
+    previous: bool,
+    seek: bool,
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        let track = ObjectPath::from_static_str_unchecked(NO_TRACK).into();
+        Self { status: "Stopped".into(), rate: 1.0, track, length: None, title: String::new(), artists: Vec::new(), next: false, previous: false, seek: false }
+    }
+}
+
+struct Player {
+    connection: Connection,
+    event: Event,
+    position: Position,
+    artists: Vec<String>,
+    shown: Content,
+    exported: bool,
+}
+
+static PLAYER_STATE: Mutex<Option<Player>> = Mutex::new(None);
+
+fn lock() -> MutexGuard<'static, Option<Player>> {
+    PLAYER_STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn player<T>(f: impl FnOnce(&mut Player) -> T) -> Option<T> {
+    lock().as_mut().map(f)
+}
+
+fn emit(event: Event, kind: u32, value: i64, track: &str) {
+    if let Ok(track) = char_p::Box::try_from(track.to_owned()) {
+        event(kind, value, track.as_ref().into());
+    }
+}
+
+fn shown<T: Default>(f: impl FnOnce(&Content) -> T) -> T {
+    player(|p| f(&p.shown)).unwrap_or_default()
+}
+
+impl Content {
+    fn metadata(&self) -> Fields {
+        let mut fields = Fields::from([("mpris:trackid", Value::from(self.track.clone()))]);
+        if let Some(length) = self.length {
+            fields.insert("mpris:length", length.into());
+        }
+        if !self.title.is_empty() {
+            fields.insert("xesam:title", self.title.clone().into());
+        }
+        if !self.artists.is_empty() {
+            fields.insert("xesam:artist", self.artists.clone().into());
+        }
+        fields
+    }
+
+    fn changes(&self, old: &Content) -> Fields {
+        let mut fields = Fields::new();
+        if self.status != old.status {
+            fields.insert("PlaybackStatus", self.status.clone().into());
+        }
+        if self.rate != old.rate {
+            fields.extend([("Rate", self.rate.into()), ("MinimumRate", self.rate.min(1.0).into()), ("MaximumRate", self.rate.max(1.0).into())]);
+        }
+        if (&self.track, self.length, &self.title, &self.artists) != (&old.track, old.length, &old.title, &old.artists) {
+            fields.insert("Metadata", self.metadata().into());
+        }
+        let flags = [("CanGoNext", self.next, old.next), ("CanGoPrevious", self.previous, old.previous), ("CanSeek", self.seek, old.seek)];
+        fields.extend(flags.into_iter().filter(|(_, new, old)| new != old).map(|(name, new, _)| (name, new.into())));
+        fields
+    }
+}
+
+struct App;
+
+#[interface(name = "org.mpris.MediaPlayer2")]
+impl App {
+    #[zbus(property)]
+    fn can_quit(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn can_raise(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn has_track_list(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn identity(&self) -> &str {
+        "Telegram"
+    }
+
+    #[zbus(property)]
+    fn supported_uri_schemes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    #[zbus(property)]
+    fn supported_mime_types(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn raise(&self) {}
+
+    fn quit(&self) {}
+}
+
+struct Controls {
+    event: Event,
+    position: Position,
+}
+
+impl Controls {
+    fn send(&self, kind: u32, value: i64, track: &str) {
+        emit(self.event, kind, value, track);
+    }
+}
+
+#[interface(name = "org.mpris.MediaPlayer2.Player")]
+impl Controls {
+    #[zbus(property)]
+    fn playback_status(&self) -> String {
+        shown(|c| c.status.clone())
+    }
+
+    #[zbus(property)]
+    fn rate(&self) -> f64 {
+        shown(|c| c.rate)
+    }
+
+    #[zbus(property)]
+    fn minimum_rate(&self) -> f64 {
+        shown(|c| c.rate.min(1.0))
+    }
+
+    #[zbus(property)]
+    fn maximum_rate(&self) -> f64 {
+        shown(|c| c.rate.max(1.0))
+    }
+
+    #[zbus(property)]
+    fn metadata(&self) -> Fields {
+        shown(Content::metadata)
+    }
+
+    #[zbus(property)]
+    fn volume(&self) -> f64 {
+        1.0
+    }
+
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn position(&self) -> i64 {
+        (self.position)()
+    }
+
+    #[zbus(property)]
+    fn can_go_next(&self) -> bool {
+        shown(|c| c.next)
+    }
+
+    #[zbus(property)]
+    fn can_go_previous(&self) -> bool {
+        shown(|c| c.previous)
+    }
+
+    #[zbus(property)]
+    fn can_play(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_pause(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_seek(&self) -> bool {
+        shown(|c| c.seek)
+    }
+
+    #[zbus(property(emits_changed_signal = "const"))]
+    fn can_control(&self) -> bool {
+        true
+    }
+
+    fn play(&self) {
+        self.send(PLAY, 0, "");
+    }
+
+    fn pause(&self) {
+        self.send(PAUSE, 0, "");
+    }
+
+    fn play_pause(&self) {
+        self.send(PLAY_PAUSE, 0, "");
+    }
+
+    fn stop(&self) {
+        self.send(STOP, 0, "");
+    }
+
+    fn next(&self) {
+        self.send(NEXT, 0, "");
+    }
+
+    fn previous(&self) {
+        self.send(PREVIOUS, 0, "");
+    }
+
+    fn seek(&self, offset: i64) {
+        self.send(SEEK, offset, "");
+    }
+
+    fn set_position(&self, track: ObjectPath<'_>, position: i64) {
+        self.send(SET_POSITION, position, track.as_str());
+    }
+
+    fn open_uri(&self, _uri: &str) -> fdo::Result<()> {
+        Err(fdo::Error::NotSupported("OpenUri".into()))
+    }
+}
+
+fn report(result: zbus::Result<()>) -> bool {
+    result.inspect_err(|e| eprintln!("Loom player: {e}")).is_ok()
+}
+
+fn connect(connection: Connection, position: Position, event: Event) -> zbus::Result<()> {
+    let messages = MessageIterator::from(&connection);
+    *lock() = Some(Player { connection, event, position, artists: Vec::new(), shown: Content::default(), exported: false });
+    thread::Builder::new().name("loom-player".into()).spawn(move || {
+        messages.take_while(Result::is_ok).for_each(drop);
+        lock().take();
+        emit(event, LOST, 0, "");
+    })?;
+    Ok(())
+}
+
+fn export(connection: &Connection, controls: Controls) -> zbus::Result<()> {
+    connection.object_server().at(PATH, App)?;
+    connection.object_server().at(PATH, controls)?;
+    Ok(())
+}
+
+fn withdraw(connection: &Connection) -> zbus::Result<()> {
+    connection.object_server().remove::<Controls, _>(PATH)?;
+    connection.object_server().remove::<App, _>(PATH)?;
+    Ok(())
+}
+
+fn name() -> String {
+    format!("{NAME}.instance{}", std::process::id())
+}
+
+#[ffi_export]
+pub fn loom_player_connect(position: extern "C" fn() -> i64, event: extern "C" fn(u32, i64, char_p::Raw)) -> bool {
+    lock().is_none() && Connection::session().and_then(|connection| connect(connection, position, event)).is_ok()
+}
+
+#[ffi_export]
+pub fn loom_player_artist(name: char_p::Ref<'_>) {
+    player(|p| p.artists.push(name.to_string()));
+}
+
+#[ffi_export]
+pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Ref<'_>, length: i64, title: char_p::Ref<'_>, next: bool, previous: bool, seek: bool) {
+    let track = OwnedObjectPath::try_from(track.to_string()).unwrap_or_else(|_| Content::default().track);
+    let Some(Some((connection, changes))) = player(|p| {
+        let artists = std::mem::take(&mut p.artists);
+        let new = Content { status: status.to_string(), rate, track, length: (length >= 0).then_some(length), title: title.to_string(), artists, next, previous, seek };
+        let changes = new.changes(&p.shown);
+        p.shown = new;
+        (p.exported && !changes.is_empty()).then(|| (p.connection.clone(), changes))
+    }) else {
+        return;
+    };
+    report(connection.emit_signal(None::<&str>, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &(PLAYER, changes, Vec::<&str>::new())));
+}
+
+#[ffi_export]
+pub fn loom_player_register() -> bool {
+    let Some(fresh) = player(|p| (!std::mem::replace(&mut p.exported, true)).then(|| (p.connection.clone(), Controls { event: p.event, position: p.position }))) else {
+        return false;
+    };
+    let Some((connection, controls)) = fresh else { return true };
+    let registered = report(export(&connection, controls).and_then(|()| connection.request_name(name())));
+    if !registered {
+        player(|p| p.exported = false);
+        report(withdraw(&connection));
+    }
+    registered
+}
+
+#[ffi_export]
+pub fn loom_player_seeked(position: i64) {
+    if let Some(Some(connection)) = player(|p| p.exported.then(|| p.connection.clone())) {
+        report(connection.emit_signal(None::<&str>, PATH, PLAYER, "Seeked", &(position,)));
+    }
+}
+
+#[ffi_export]
+pub fn loom_player_withdraw() {
+    let connection = player(|p| {
+        p.shown = Content::default();
+        std::mem::take(&mut p.exported).then(|| p.connection.clone())
+    });
+    if let Some(Some(connection)) = connection {
+        report(connection.release_name(name()).map(drop));
+        report(withdraw(&connection));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static EVENTS: Mutex<Vec<(u32, i64)>> = Mutex::new(Vec::new());
+
+    extern "C" fn record(kind: u32, value: i64, _track: char_p::Raw) {
+        EVENTS.lock().unwrap().push((kind, value));
+    }
+
+    extern "C" fn position() -> i64 {
+        12_000_000
+    }
+
+    fn song() -> Content {
+        let track = OwnedObjectPath::try_from("/org/telegram/desktop/track/1").unwrap();
+        Content { status: "Playing".into(), track, length: Some(60_000_000), title: "Песня".into(), artists: vec!["Artist".into()], next: true, ..Content::default() }
+    }
+
+    fn names(fields: Fields) -> Vec<&'static str> {
+        let mut names: Vec<_> = fields.into_keys().collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_changed_properties_are_announced() {
+        assert!(names(song().changes(&song())).is_empty());
+        assert_eq!(names(song().changes(&Content::default())), ["CanGoNext", "Metadata", "PlaybackStatus"]);
+        assert_eq!(names(Content { rate: 2.0, ..song() }.changes(&song())), ["MaximumRate", "MinimumRate", "Rate"]);
+        assert_eq!(names(Content { length: None, seek: true, ..song() }.changes(&song())), ["CanSeek", "Metadata"]);
+    }
+
+    #[test]
+    fn metadata_leaves_out_what_is_unknown() {
+        assert_eq!(names(song().metadata()), ["mpris:length", "mpris:trackid", "xesam:artist", "xesam:title"]);
+        assert_eq!(names(Content::default().metadata()), ["mpris:trackid"]);
+    }
+
+    #[test]
+    fn requests_reach_the_app_with_their_values() {
+        let controls = Controls { event: record, position };
+        assert_eq!(controls.position(), 12_000_000);
+        controls.play_pause();
+        controls.seek(-5);
+        controls.set_position(ObjectPath::try_from("/a").unwrap(), 7);
+        assert!(controls.open_uri("file:///a").is_err());
+        assert_eq!(*EVENTS.lock().unwrap(), [(PLAY_PAUSE, 0), (SEEK, -5), (SET_POSITION, 7)]);
+    }
+}
