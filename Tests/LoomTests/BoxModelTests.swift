@@ -282,6 +282,18 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10)
     }
 
+    func testBaselineThroughAVStackFollowsItsJustification() throws {
+        for justify in ["center", "end", "start"] {
+            let root = try layout("""
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                VStack(spacing: 0) { Text("A").font(size: 20).id("a") }.justify(.\(justify)).frame(height: 60).id("column")
+                Text("b").font(size: 10).id("b")
+            }
+            """, CGSize(width: 300, height: 100), measurer: BaselineMeasurer())
+            XCTAssertEqual(find(root, "column").frame.minY + find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10, justify)
+        }
+    }
+
     func testLineHeightInheritsLikeFont() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"))
         _ = rt.flush()

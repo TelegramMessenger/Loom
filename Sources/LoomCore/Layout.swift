@@ -670,7 +670,8 @@ public final class LayoutEngine {
                 break
             }
             guard let b = firstBaseline(c, childSize, depth: depth + 1) else { return nil }
-            if e.kind == .vstack || e.kind == .list || e.kind == .fits { return top + b }
+            if e.kind == .vstack { return top + columnStart(e, children, inner.height) + b }
+            if e.kind == .list || e.kind == .fits { return top + b }
             if rowBaseline {
                 var ascent = max(0, b)
                 for x in children where x !== c && x.storedStyle.alignSelfValue == nil { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
@@ -681,6 +682,29 @@ public final class LayoutEngine {
         default:
             return nil
         }
+    }
+
+    private func justifiedStart(_ e: Element, _ free: CGFloat) -> CGFloat {
+        if e.storedStyle.alignsOverflow && free < -0.5 {
+            switch e.storedStyle.justify {
+            case "start", "top", "leading", "spaceBetween": return 0
+            case "end", "bottom", "trailing": return free
+            default: return center(free)
+            }
+        }
+        guard free > 0.5 else { return 0 }
+        switch e.storedStyle.justify {
+        case "start", "top", "leading", "spaceBetween": return 0
+        case "end", "bottom", "trailing": return free
+        default: return center(free, pixel: e.storedStyle.pixelCenter, round: e.storedStyle.pixelCenter && e.storedStyle.roundCenter)
+        }
+    }
+
+    private func columnStart(_ e: Element, _ children: [Element], _ height: CGFloat) -> CGFloat {
+        guard height.isFinite, !children.contains(where: { isFlexible($0, vertical: true) }) else { return 0 }
+        var used = (e.storedStyle.spacing ?? 8) * CGFloat(children.count - 1)
+        for c in children { used += c.measured.height }
+        return justifiedStart(e, height - used)
     }
 
     private func percentMain(_ c: Element, vertical: Bool, _ mainAvail: CGFloat) -> CGFloat {
@@ -1487,19 +1511,9 @@ public final class LayoutEngine {
             var pos: CGFloat = 0
             var gap = spacing
             let overflow = e.storedStyle.alignsOverflow
-            if overflow && free < -0.5 && flexCount == 0 && band == nil {
-                switch e.storedStyle.justify {
-                case "start", "top", "leading", "spaceBetween": pos = 0
-                case "end", "bottom", "trailing": pos = free
-                default: pos = center(free)
-                }
-            } else if free > 0.5 && flexCount == 0 && band == nil {
-                switch e.storedStyle.justify {
-                case "start", "top", "leading": pos = 0
-                case "end", "bottom", "trailing": pos = free
-                case "spaceBetween": if children.count > 1 { gap += free / CGFloat(children.count - 1) } else { pos = 0 }
-                default: pos = center(free, pixel: e.storedStyle.pixelCenter, round: e.storedStyle.pixelCenter && e.storedStyle.roundCenter)
-                }
+            if flexCount == 0 && band == nil {
+                pos = justifiedStart(e, free)
+                if free > 0.5, e.storedStyle.justify == "spaceBetween", children.count > 1 { gap += free / CGFloat(children.count - 1) }
             }
             let pixel = e.storedStyle.pixelCenter
             let roundCenter = pixel && e.storedStyle.roundCenter
