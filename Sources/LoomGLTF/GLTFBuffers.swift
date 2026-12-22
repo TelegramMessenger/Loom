@@ -62,7 +62,7 @@ struct GLTFContainer {
     }
 
     static let unsupportedRequired: Set<String> = [
-        "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_texture_basisu", "EXT_mesh_gpu_instancing",
+        "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_texture_basisu",
     ]
 }
 
