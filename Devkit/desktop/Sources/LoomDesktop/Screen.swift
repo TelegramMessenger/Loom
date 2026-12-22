@@ -49,6 +49,7 @@ final class Screen: LoomRuntimeDelegate {
     private static var sessions: UInt32 = 0
     private var scrollRouter = ScrollRouter()
     private var pageSettles: [ObjectIdentifier: () -> Void] = [:]
+    private var swipePress = false
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
@@ -94,7 +95,7 @@ final class Screen: LoomRuntimeDelegate {
         tooltips = Tooltips(clock)
         mock = Mock(scenario.libraries, clock: clock)
         type = Typesetter(palette: theme, images: images)
-        painter = Painter(type: type, images: images)
+        painter = Painter(type: type, images: images, clock: clock)
         let images = images
         environment.sizes = { images.size($0) }
         state = scenario.state.merging(extra) { $1 }
@@ -116,7 +117,7 @@ final class Screen: LoomRuntimeDelegate {
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
         type = Typesetter(palette: theme, images: images)
-        painter = Painter(type: type, images: images)
+        painter = Painter(type: type, images: images, clock: clock)
         shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
@@ -152,6 +153,7 @@ final class Screen: LoomRuntimeDelegate {
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
+        painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         made.runtime.activateSources()
         return made
     }
@@ -227,6 +229,7 @@ final class Screen: LoomRuntimeDelegate {
         }
         let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
         if tokens != tokenState { dress(tokens) }
+        let swiping = painter.swipes.update(root: root)
         painter.time = time
         painter.reducesMotion = reducesMotion
         let wake = painter.paint(root, size: size, background: background, on: canvas)
@@ -241,11 +244,11 @@ final class Screen: LoomRuntimeDelegate {
         if parent == nil { describe() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
-        if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [wake, due, swiping ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
 
     private var keptElements: [Element] {
-        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, painter.reorder?.row, hoverTarget].compactMap { $0 } + dropTargets
+        [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, painter.reorder?.row, hoverTarget].compactMap { $0 } + dropTargets + painter.swipes.elements
     }
 
     private func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
@@ -272,8 +275,8 @@ final class Screen: LoomRuntimeDelegate {
     private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         if e.kind.isTransparent { return hitChildren(e, p, match) }
         let frame = e.frame, local: CGPoint
-        if look.moves(e) {
-            guard let back = Painter.pose(e).inverse else { return nil }
+        if painter.swipes.swipe(e) != nil || look.moves(e) {
+            guard let back = painter.pose(e).inverse else { return nil }
             local = back.apply(p)
         } else {
             local = CGPoint(x: p.x.native - frame.origin.x.native, y: p.y.native - frame.origin.y.native)
@@ -424,6 +427,55 @@ final class Screen: LoomRuntimeDelegate {
         for child in nested.values { child.blur(keepingFocus: keepingFocus) }
     }
 
+    private func closeSwipes(except child: Screen? = nil) -> Bool {
+        nested.values.filter { $0 !== child }.reduce(painter.swipes.close()) { $1.closeSwipes() || $0 }
+    }
+
+    private func pressSwipe(_ p: CGPoint) -> Bool {
+        guard let e = painter.swipes.open?.element, let local = swipePoint(e, p) else { return painter.swipes.press(p, inside: false) }
+        let row = CGRect(origin: .zero, size: e.frame.size)
+        return painter.swipes.press(local, inside: row.contains(local) || row.offsetBy(dx: painter.swipes.offset(e), dy: 0).contains(local))
+    }
+
+    private func swipePoint(_ e: Element, _ p: CGPoint) -> CGPoint? {
+        window(e).inverse?.apply(p).applying(.init(translationX: painter.swipes.offset(e), y: 0))
+    }
+
+    private func swipe(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
+        let swipes = painter.swipes, now = clock.now
+        if precise, swipes.tracks || scrollRouter.isClaimed(at: now) {
+            scrollRouter.claim(at: now)
+            swipes.move(by: CGFloat(dx))
+            return true
+        }
+        if dy != 0, abs(dy) >= abs(dx) { swipes.close() }
+        guard precise, abs(dx) > abs(dy), painter.reorder?.isLifted != true, !scrollRouter.isLocked(at: now) else { return false }
+        let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
+        let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 }?.element
+        let row = held ?? hit(runtime.root, p) { e, local in
+            RowSwipes.claims(e, at: local.x) && (strip == nil || SwipeOption.fields(e).map(SwipeOption.drags) == false)
+        }?.element
+        if let row, !isBusy(row), swipes.begin(row, by: CGFloat(dx)) {
+            tooltips.dismiss()
+        } else if let view = hit(p, { $0.style.onSwipe != nil })?.element {
+            swipes.beginView(view, by: CGFloat(dx))
+        } else {
+            let edged = swipes.open?.element.flatMap { e in SwipeOption.fields(e)?["edge"] == nil ? nil : e }
+            guard strip == nil, let owner = row ?? edged, sequence(first: owner, next: \.parent).contains(where: \.isPager) else { return false }
+        }
+        scrollRouter.claim(at: now)
+        return true
+    }
+
+    func lift() -> Bool {
+        guard painter.swipes.tracks else { return nested.values.contains { $0.lift() } }
+        painter.swipes.lift()
+        #if !os(macOS)
+        scrollRouter.reset()
+        #endif
+        return true
+    }
+
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
         if !held { cancelReorder() }
         if let menu = painter.menu {
@@ -441,6 +493,10 @@ final class Screen: LoomRuntimeDelegate {
         }
         hoveredChild?.exit()
         hoveredChild = nil
+        if held, swipePress {
+            if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.aim(local) }
+            return
+        }
         if held { pressedPoint = p }
         if held, let e = drag {
             if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
@@ -623,6 +679,7 @@ final class Screen: LoomRuntimeDelegate {
         hoveredChild = nil
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
+        painter.swipes.lift(cancelled: true)
         hover(nil)
     }
 
@@ -643,8 +700,11 @@ final class Screen: LoomRuntimeDelegate {
         if button != 0, painter.reorder?.isHeld == true { return }
         finishReorder()
         pressedAt = p
+        swipePress = button == 0 && pressSwipe(p)
+        if swipePress { return }
         let keep = keepingFocus ?? preparePress(at: p, button: button)
         func resign() { if !keep { focus(nil) } }
+        if button == 0 { _ = closeSwipes(except: pressedChild) }
         for other in nested.values where other !== pressedChild { other.blur(keepingFocus: keep) }
         if let pressedChild {
             resign()
@@ -764,6 +824,11 @@ final class Screen: LoomRuntimeDelegate {
         }
         if let menu = painter.menu {
             if menu.pressedInside || hypot(p.x - pressStart.x, p.y - pressStart.y) > 4, let command = menu.command(at: p) { choose(command) }
+            return
+        }
+        if swipePress {
+            swipePress = false
+            if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.release(local) }
             return
         }
         if let child = pressedChild {
@@ -1078,6 +1143,7 @@ final class Screen: LoomRuntimeDelegate {
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         tooltips.dismiss()
         if painter.menu != nil { return true }
+        if painter.swipes.tracks, swipe(p, dx: dx, dy: dy, precise: precise) { return true }
         if let child = child(p), child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) { return true }
         if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return true }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
@@ -1085,6 +1151,7 @@ final class Screen: LoomRuntimeDelegate {
             hoverAfterScroll(p)
             return true
         }
+        if swipe(p, dx: dx, dy: dy, precise: precise) { return true }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
         var node = hit(runtime.root, p) { e, _ in e.kind == .scroll || e.kind == .hscroll }?.element
@@ -1226,7 +1293,15 @@ final class Screen: LoomRuntimeDelegate {
         return !Self.chain(top).contains { $0 === e }
     }
 
-    private func window(_ e: Element) -> Affine { Painter.window(e) }
+    private func window(_ e: Element) -> Affine {
+        var pose = painter.pose(e), parent = e.parent
+        while let x = parent {
+            if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
+            if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
+            parent = x.parent
+        }
+        return pose
+    }
 
     private func focus(_ e: Element?, notify: Bool = true) {
         guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
@@ -1715,6 +1790,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func takes(_ name: String, modifiers: UInt32) -> Bool {
         if name == "escape", cancelReorder() { return true }
+        if name == "escape", painter.menu == nil, closeSwipes() { return true }
         if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
         guard let name = Self.documented[name] else { return false }
         hideTooltips()
@@ -1739,6 +1815,7 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         if name == "c", !editing, let text = selectedText { return _ = Self.copyVisible(text) }
+        if name == "escape", painter.field?.edit.marked == nil, closeSwipes() { return }
         if painter.field == nil, let child = nested.values.first(where: \.editing) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
         if name == "tab" { return tab(back: extending) }
@@ -1859,9 +1936,14 @@ final class Screen: LoomRuntimeDelegate {
             focus(e)
             if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
         case .named:
-            let names = Access.names(e)
-            guard let named = s.onAccessibilityAction, let index = Int(exactly: value), names.indices.contains(index), names == node.names else { return }
-            runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)
+            let names = Access.names(e), swipes = Access.swipes(e)
+            guard let index = Int(exactly: value), node.names.indices.contains(index), names + swipes.map(\.title) == node.names else { return }
+            if names.indices.contains(index) {
+                guard let named = s.onAccessibilityAction else { return }
+                runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)
+            } else if let action = s.onReveal {
+                runtime.perform(action: action, on: e, arguments: [.string(swipes[index - names.count].id)], directInput: true)
+            }
         case .reveal: break
         }
     }

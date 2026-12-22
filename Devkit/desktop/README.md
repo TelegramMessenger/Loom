@@ -54,6 +54,8 @@ python3 Tests/drop/check.py dist/LoomDesktop
 python3 Tests/selection/check.py dist/LoomDesktop
 ```
 
+`--swipe x,y,dx` moves two fingers sideways on a trackpad over the point and lifts them, so a row with `.reveal` opens or runs its option. `--scroll` alone leaves the fingers down.
+
 `--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
 
 ```sh

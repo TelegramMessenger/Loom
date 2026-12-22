@@ -1,0 +1,259 @@
+@testable import LoomDesktop
+import LoomCompiler
+import LoomCore
+import XCTest
+
+final class SwipeTests: XCTestCase {
+    private let size = CGSize(width: 300, height: 200)
+    private var events: [String] = []
+    private var now = 0.0
+
+    private static let options = """
+    leading: [["id": "read", "title": "Read"]],
+    trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "color": .red]]
+    """
+
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+        (events, now) = ([], 0)
+        screen.clock.uptime = { [unowned self] in self.now }
+        screen.emitted = { name, arguments in
+            self.events.append(([name] + arguments.map(\.text)).joined(separator: " "))
+            return true
+        }
+        pass(screen, 0)
+        return screen
+    }
+
+    private func list(_ reveal: String = SwipeTests.options, rightToLeft: Bool = false) throws -> Screen {
+        try open("""
+        state gone = false
+        on remove() { gone = true }
+        ScrollView { List(spacing: 0) { for row in range(gone ? 0 : 20) key row {
+            Rect().frame(height: 50).fillWidth().id("row" + str(row)).onTap { emit("tap", row) }.reveal(\(reveal)) { emit("swipe", row, action) }
+        } } }
+        """, rightToLeft: rightToLeft)
+    }
+
+    private func pass(_ screen: Screen, _ seconds: Double) {
+        now += seconds
+        screen.frame(size, scale: 1, time: now)
+    }
+
+    private func swipe(_ screen: Screen, _ y: CGFloat = 25, x: CGFloat = 150, by dx: Double, lift: Bool = true) {
+        for _ in 0..<10 {
+            now += 0.05
+            screen.scroll(CGPoint(x: x, y: y), dx: dx / 10, dy: 0, precise: true)
+        }
+        now += 0.2
+        if lift { XCTAssertTrue(screen.lift()) }
+        pass(screen, 0)
+    }
+
+    private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 25) {
+        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        pass(screen, 0)
+    }
+
+    private func left(_ screen: Screen, _ row: Int = 0) -> CGFloat {
+        let id = "row\(row)"
+        return stride(from: CGFloat(0), to: 300, by: 1).first { x in screen.hit(CGPoint(x: x + 0.5, y: CGFloat(row) * 50 + 25)) { $0.style.id == id } != nil } ?? 300
+    }
+
+    private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
+
+    func testASwipeShowsTheOptionsAndAClickRunsOneOnce() throws {
+        let screen = try list()
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        XCTAssertEqual(left(screen), 0)
+        XCTAssertNil(screen.hit(CGPoint(x: 290, y: 25)) { $0.style.id == "row0" })
+        XCTAssertEqual(events, [])
+        click(screen, 270)
+        click(screen, 270)
+        XCTAssertEqual(events, ["swipe 0 archive"])
+        pass(screen, 3)
+        XCTAssertNotNil(screen.hit(CGPoint(x: 290, y: 25)) { $0.style.id == "row0" })
+        click(screen, 270)
+        XCTAssertEqual(events, ["swipe 0 archive", "tap 0"])
+    }
+
+    func testAShortSlowSwipeClosesAndAFlickOpens() throws {
+        let screen = try list()
+        swipe(screen, by: 20)
+        pass(screen, 3)
+        XCTAssertEqual(left(screen), 0)
+        for _ in 0..<4 {
+            now += 0.01
+            screen.scroll(CGPoint(x: 150, y: 25), dx: 5, dy: 0, precise: true)
+        }
+        XCTAssertTrue(screen.lift())
+        pass(screen, 3)
+        XCTAssertGreaterThan(left(screen), 40)
+        XCTAssertEqual(events, [])
+    }
+
+    func testAFullSwipeRunsTheOutermostOptionOnlyWhenTheFingersLift() throws {
+        let screen = try list()
+        swipe(screen, by: -260, lift: false)
+        pass(screen, 5)
+        XCTAssertEqual(events, [])
+        XCTAssertTrue(screen.lift())
+        XCTAssertFalse(screen.lift())
+        XCTAssertEqual(events, ["swipe 0 archive"])
+        pass(screen, 3)
+        swipe(screen, by: 260)
+        XCTAssertEqual(events, ["swipe 0 archive", "swipe 0 read"])
+        pass(screen, 3)
+        swipe(screen, by: -260, lift: false)
+        screen.exit()
+        pass(screen, 3)
+        XCTAssertEqual(events.count, 2)
+    }
+
+    func testAFillingOptionSlidesTheRowOutAndBringsItBack() throws {
+        let screen = try list("trailing: [[\"id\": \"archive\", \"title\": \"Archive\", \"fill\": true]]")
+        swipe(screen, by: -260)
+        XCTAssertEqual(events, ["swipe 0 archive"])
+        for _ in 0..<20 { pass(screen, 0.05) }
+        XCTAssertNil(screen.hit(CGPoint(x: 5, y: 25)) { $0.style.id == "row0" })
+        for _ in 0..<80 { pass(screen, 0.05) }
+        XCTAssertNotNil(screen.hit(CGPoint(x: 290, y: 25)) { $0.style.id == "row0" })
+        XCTAssertEqual(events.count, 1)
+    }
+
+    func testTheFirstMovementLocksTheAxis() throws {
+        let screen = try list()
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: 2, dy: -10, precise: true)
+        now += 0.02
+        screen.scroll(p, dx: 80, dy: 0, precise: true)
+        XCTAssertFalse(screen.lift())
+        XCTAssertEqual(scrolled(screen), 10)
+        XCTAssertEqual(left(screen), 0)
+        now += 1
+        screen.scroll(p, dx: 40, dy: -2, precise: true)
+        now += 0.02
+        screen.scroll(p, dx: 0, dy: -50, precise: true)
+        XCTAssertEqual(left(screen), 40)
+        XCTAssertEqual(scrolled(screen), 10)
+        now += 5
+        screen.scroll(p, dx: 5, dy: -50, precise: true)
+        XCTAssertEqual(left(screen), 45)
+        XCTAssertTrue(screen.lift())
+    }
+
+    func testAMouseWheelAndAMouseDragDoNotMoveTheRow() throws {
+        let screen = try list()
+        screen.scroll(CGPoint(x: 150, y: 25), dx: 120, dy: 0, precise: false)
+        XCTAssertFalse(screen.lift())
+        screen.down(CGPoint(x: 50, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 200, y: 25), held: true)
+        screen.up(CGPoint(x: 200, y: 25), button: 0, clicks: 1, modifiers: 0)
+        pass(screen, 0)
+        XCTAssertEqual(left(screen), 0)
+        XCTAssertEqual(events, ["tap 0"])
+    }
+
+    func testAClickAScrollEscapeAndAnotherRowCloseTheOpenOne() throws {
+        let screen = try list()
+        let closers: [(Screen) -> Void] = [
+            { self.click($0, 200) },
+            { $0.scroll(CGPoint(x: 150, y: 125), dx: 0, dy: -1, precise: false) },
+            { XCTAssertTrue($0.takes("escape", modifiers: 0)) },
+            { $0.key("escape", modifiers: 0) },
+        ]
+        for close in closers {
+            screen.scroll(CGPoint(x: 150, y: 125), dx: 0, dy: 100, precise: false)
+            swipe(screen, by: 60)
+            pass(screen, 3)
+            XCTAssertGreaterThan(left(screen), 40)
+            close(screen)
+            pass(screen, 3)
+            XCTAssertLessThan(left(screen), 1)
+        }
+        XCTAssertEqual(events, [])
+        XCTAssertFalse(screen.takes("escape", modifiers: 0))
+        swipe(screen, by: 60)
+        pass(screen, 3)
+        swipe(screen, 75, by: 60)
+        pass(screen, 3)
+        XCTAssertEqual(left(screen), 0)
+        XCTAssertGreaterThan(left(screen, 1), 40)
+        click(screen, 200, 125)
+        XCTAssertEqual(events, ["tap 2"])
+    }
+
+    func testRightToLeftMirrorsTheSides() throws {
+        let screen = try list(rightToLeft: true)
+        swipe(screen, by: 260)
+        pass(screen, 3)
+        swipe(screen, by: -260)
+        XCTAssertEqual(events, ["swipe 0 archive", "swipe 0 read"])
+        pass(screen, 3)
+        swipe(screen, by: 100)
+        pass(screen, 3)
+        click(screen, 30)
+        XCTAssertEqual(events.last, "swipe 0 archive")
+    }
+
+    func testARemovedOrDisabledRowDropsItsSwipe() throws {
+        let screen = try list()
+        swipe(screen, by: 60)
+        screen.send("remove")
+        pass(screen, 0)
+        XCTAssertFalse(screen.takes("escape", modifiers: 0))
+        let disabled = try open("Rect().frame(width: 300, height: 50).disabled(true).reveal(\(Self.options)) { emit(\"swipe\", action) }")
+        disabled.scroll(CGPoint(x: 150, y: 25), dx: 60, dy: 0, precise: true)
+        XCTAssertFalse(disabled.lift())
+    }
+
+    func testAnEdgeLeavesTheMiddleOfTheRowAlone() throws {
+        let screen = try list(Self.options + ", edge: 60")
+        screen.scroll(CGPoint(x: 150, y: 25), dx: 60, dy: 0, precise: true)
+        XCTAssertFalse(screen.lift())
+        now += 1
+        swipe(screen, x: 20, by: 60)
+        pass(screen, 3)
+        XCTAssertGreaterThan(left(screen), 40)
+    }
+
+    func testOnSwipeRunsOnceWhenTheFingersLift() throws {
+        for (rightToLeft, first) in [(false, -1), (true, 1)] {
+            let screen = try open("Rect().frame(width: 300, height: 200).onSwipe { emit(\"page\", direction) }", rightToLeft: rightToLeft)
+            swipe(screen, by: 40)
+            XCTAssertEqual(events, [])
+            swipe(screen, by: 60)
+            swipe(screen, by: -60)
+            XCTAssertEqual(events, ["page \(first)", "page \(-first)"])
+        }
+    }
+
+    func testOnSwipeDragReportsItsPhases() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
+        """)
+        let p = CGPoint(x: 150, y: 25)
+        screen.scroll(p, dx: -30, dy: 0, precise: true)
+        XCTAssertFalse(screen.lift())
+        now += 1
+        screen.scroll(p, dx: 30, dy: 0, precise: true)
+        screen.scroll(p, dx: 45, dy: 0, precise: true)
+        XCTAssertTrue(screen.lift())
+        screen.scroll(p, dx: 30, dy: 0, precise: true)
+        screen.exit()
+        XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed 0.1 30", "drag cancelled 0.1 30"])
+    }
+
+    func testAssistiveClientsGetTheOptionsAsActions() throws {
+        let screen = try open("""
+        Rect().frame(width: 300, height: 50).onTap { emit("tap") }.accessibility("Chat").accessibilityAction(["Pin"]) { emit("own", action) }
+            .reveal(\(Self.options)) { emit("swipe", action) }
+        """)
+        let node = try XCTUnwrap(screen.accessNodes().first)
+        XCTAssertEqual(node.names, ["Pin", "Read", "Archive"])
+        for index in 0..<3 { screen.perform(node, .named, value: Double(index), text: "") }
+        XCTAssertEqual(events, ["own 0", "swipe read", "swipe archive"])
+    }
+}

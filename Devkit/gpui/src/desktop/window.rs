@@ -47,6 +47,7 @@ static SIGNALS: Mutex<Signals> = Mutex::new(Signals { waiting: false, send: None
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
     static GLIDE: RefCell<Glide> = RefCell::default();
@@ -353,6 +354,11 @@ fn listen(window: &mut Window) {
                 input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
                 settle(window, cx);
             }
+            let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
+            if lifted && LIFT.get().is_some_and(|lift| lift()) {
+                GLIDE.with_borrow_mut(Glide::stop);
+                settle(window, cx);
+            }
             if cfg!(target_os = "linux") {
                 let starts = GLIDE.with_borrow_mut(|g| {
                     if !normalized.precise {
@@ -612,6 +618,19 @@ pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
 
 #[cfg(feature = "capture")]
 #[ffi_export]
+pub fn loom_host_send_swipe(x: f32, y: f32, dx: f32) {
+    loom_host_send_scroll(x, y, dx, 0.);
+    let lift = ScrollEvent {
+        position: gpui::point(px(x), px(y)),
+        delta: ScrollDelta::Pixels(gpui::Point::default()),
+        touch_phase: gpui::TouchPhase::Ended,
+        ..Default::default()
+    };
+    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(lift))));
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
 pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32) {
     let position = gpui::point(px(x), px(y));
     let steps = [(gpui::TouchPhase::Started, 0.), (gpui::TouchPhase::Moved, scale - 1.), (gpui::TouchPhase::Ended, 0.)];
@@ -720,6 +739,11 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_on_paste(paste: extern "C" fn()) {
     PASTE.set(Some(paste));
+}
+
+#[ffi_export]
+pub fn loom_host_on_lift(lift: extern "C" fn() -> bool) {
+    LIFT.set(Some(lift));
 }
 
 #[ffi_export]
@@ -846,6 +870,51 @@ mod tests {
         field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&["space", "left"]), [vec![], vec![Received::Key("left", 0)]]);
         field::reset();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_screen_that_takes_the_lift_stops_the_glide() {
+        thread_local! {
+            static LIFTS: Cell<u32> = const { Cell::new(0) };
+        }
+        extern "C" fn taken() -> bool {
+            LIFTS.set(LIFTS.get() + 1);
+            true
+        }
+        extern "C" fn left() -> bool {
+            LIFTS.set(LIFTS.get() + 1);
+            false
+        }
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        for (hook, glides) in [(taken as extern "C" fn() -> bool, false), (left, true)] {
+            loom_host_on_lift(hook);
+            GLIDE.with_borrow_mut(Glide::stop);
+            LIFTS.set(0);
+            let mut send = |dx: f32, touch_phase| {
+                let event = ScrollEvent {
+                    position: gpui::point(px(50.), px(50.)),
+                    delta: ScrollDelta::Pixels(gpui::point(px(dx), px(0.))),
+                    touch_phase,
+                    ..Default::default()
+                };
+                cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            for _ in 0..4 {
+                send(-40., gpui::TouchPhase::Moved);
+            }
+            assert_eq!(LIFTS.get(), 0);
+            send(0., gpui::TouchPhase::Ended);
+            assert_eq!(LIFTS.get(), 1);
+            assert_eq!(GLIDE.with_borrow(Glide::is_moving), glides);
+        }
+        LIFT.set(None);
+        GLIDE.with_borrow_mut(Glide::stop);
     }
 
     #[test]

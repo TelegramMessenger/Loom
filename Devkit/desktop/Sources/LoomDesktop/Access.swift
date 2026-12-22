@@ -114,7 +114,7 @@ struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
-            if s.onAccessibilityAction != nil, !s.disabled { node.names = Self.names(e) }
+            node.names = Self.names(e) + Self.swipes(e).map(\.title)
             node.link = single(e, rich)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
@@ -125,8 +125,14 @@ struct Access {
     }
 
     static func names(_ e: Element) -> [String] {
+        guard e.style.onAccessibilityAction != nil, !e.style.disabled else { return [] }
         let names = e.style.accessibilityActions
         return names.isEmpty ? [e.style.accessibilityAction] : names
+    }
+
+    static func swipes(_ e: Element) -> [SwipeOption] {
+        let named = names(e)
+        return SwipeOption.all(e).filter { !$0.title.isEmpty && !named.contains($0.title) }
     }
 
     private func allowed(_ e: Element) -> Allowed {

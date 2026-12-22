@@ -10,7 +10,7 @@ struct Options {
     struct HelpRequested: Error {}
 
     enum Step {
-        case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
+        case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), swipe(Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
     }
 
     static let usage = """
@@ -18,7 +18,7 @@ struct Options {
                        [--icons folder] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
                        [--shot out.png] [--click x,y] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
-                       [--select x,y,x,y,clicks] [--pinch x,y,scale] [--wait seconds]
+                       [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds]
                        [--bench scenario --json out.json] [--frames 240]
     """
 
@@ -123,6 +123,7 @@ struct Options {
             case "--menu": let v = try numbers(value, 2, argument); steps.append(.menu(v[0], v[1]))
             case "--hover": let v = try numbers(value, 2, argument); steps.append(.hover(v[0], v[1]))
             case "--scroll": let v = try numbers(value, 4, argument); steps.append(.scroll(v[0], v[1], v[2], v[3]))
+            case "--swipe": let v = try numbers(value, 3, argument); steps.append(.swipe(v[0], v[1], v[2]))
             case "--pinch": let v = try numbers(value, 3, argument); steps.append(.pinch(v[0], v[1], v[2]))
             case "--type": steps.append(.type(value))
             case "--key": steps.append(.key(value))

@@ -29,13 +29,15 @@ final class Painter {
     var art: ((String, Canvas, CGRect) -> Bool)?
     var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
+    let swipes: RowSwipes
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
 
-    init(type: Typesetter, images: Images) {
+    init(type: Typesetter, images: Images, clock: Clock = Clock()) {
+        swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
     }
@@ -106,6 +108,11 @@ final class Painter {
         e.kind.isScroll ? Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(window(e)) : window(e)
     }
 
+    func pose(_ e: Element) -> Affine {
+        let offset = swipes.offset(e)
+        return offset == 0 ? Self.pose(e) : Affine.translation(Double(offset), 0).then(Self.pose(e))
+    }
+
     static func children(_ e: Element) -> [Element] {
         func shown(_ c: Element) -> Bool { !c.style.hidden && !c.style.maskContent && e.hostsChosenAlternative(c) }
         var children = e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.children
@@ -151,12 +158,15 @@ final class Painter {
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        let swipe = swipes.swipe(e)
+        if let swipe { paint(swipe, under: e, canvas) }
+        defer { if let swipe { paint(swipe, beside: e, canvas) } }
         var c = canvas
         c.alpha *= look.opacity
         if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = e.frame
-        c.t = look.moves(e) ? Self.pose(e).then(canvas.t) : canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
+        c.t = swipe != nil || look.moves(e) ? pose(e).then(canvas.t) : canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         if let press = presses.current(e, at: time) {
             let x = Double(frame.width) / 2, y = Double(frame.height) / 2
             c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
@@ -448,11 +458,15 @@ final class Painter {
             }
         }
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
+        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint)
+    }
+
+    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?) {
         if art?(name, c, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
             var c = c
-            var placed = Self.placed(images.size(name) ?? vector.size, in: rect, mode: s.contentMode)
+            var placed = Self.placed(images.size(name) ?? vector.size, in: rect, mode: mode)
             if let base = icon.base {
                 let k = placed.width / CGFloat(base.side), plate = placed.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
                 let radius = base.shape == "circle" ? Double(plate.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0
@@ -463,12 +477,12 @@ final class Painter {
                 let x = Double(placed.midX), y = Double(placed.midY)
                 c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
             }
-            c.vector(vector, placed, current: palette.ink(e.effectiveForeground, "text"), tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
+            c.vector(vector, placed, current: current, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
         case let .bitmap(id, scale)?:
             let size = CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale)
-            if s.contentMode.hasPrefix("slice") || s.contentMode.hasPrefix("nine"), size.width > 0 {
-                slices(id, size, s.contentMode, c, rect, tint)
-            } else if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: s.contentMode), radii, time: time, tint: tint) {
+            if mode.hasPrefix("slice") || mode.hasPrefix("nine"), size.width > 0 {
+                slices(id, size, mode, c, rect, tint)
+            } else if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0 { again(1.0 / 60) }
