@@ -33,7 +33,7 @@ python3 Devkit/android/ime_test.py 3
 
 `build.sh` compiles the Rust static library, links `libLoomAndroid.so` with SwiftPM, compiles `LoomActivity.java` and `ImeInstrumentation.java` into DEX with `javac` + `d8`, and signs both `build/LoomAndroid.apk` and `build/LoomAndroidTest.apk` with a local debug keystore.
 
-`ime_test.py` runs cold launches, verifies live soft-keyboard attachment (`LoomInputConnection` + `mInputShown=true`), tests Home/Resume without process restart, and executes `am instrument` covering selection, marked text, replacement, surrounding UTF-16 and code-point deletion, Latin autocorrection (1 final commit), CJK Pinyin composition (1 final commit) + multiline Enter, emoji grapheme deletion, action keys (`SEARCH`, `NEXT`, `DONE`), portrait/landscape rotation, Back dismissal, 50 focus swaps with stale callback rejection (0 leaked text), and 200 edits measuring edit-to-submit and edit-to-present latency plus peak memory.
+`ime_test.py` runs cold launches, verifies live soft-keyboard attachment (`LoomInputConnection` + `mInputShown=true`), tests Home/Resume without process restart, and executes `am instrument` covering selection, marked text, replacement, surrounding UTF-16 and code-point deletion, Latin autocorrection (1 final commit), CJK Pinyin composition (1 final commit) + multiline Enter, emoji grapheme deletion, action keys (`SEARCH`, `NEXT`, `DONE`), portrait/landscape rotation, system night mode and font size changes without activity recreation, Back dismissal, 50 focus swaps with stale callback rejection (0 leaked text), and 200 edits measuring edit-to-submit and edit-to-present latency plus peak memory.
 
 ## Host
 

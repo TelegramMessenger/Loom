@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -21,6 +23,7 @@ import org.telegram.loom.android.LoomActivity;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -254,6 +257,18 @@ public class ImeInstrumentation extends Instrumentation {
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitCondition(() -> activity.getActiveSession() == 0, 2000, "Back clears focus");
 
+        Configuration configuration = activity.getResources().getConfiguration();
+        boolean night = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        float fontScale = configuration.fontScale;
+        for (String command : new String[]{
+                "cmd uimode night " + (night ? "no" : "yes"), "cmd uimode night " + (night ? "yes" : "no"),
+                "settings put system font_scale " + (fontScale == 1.3f ? 1.0f : 1.3f), "settings put system font_scale " + fontScale
+        }) {
+            shell(command);
+            SystemClock.sleep(700);
+            assertTrue(!activity.isDestroyed(), "activity recreated by " + command);
+        }
+
         long curSession = tapAndWaitSessionChange(activity, SEARCH_X, SEARCH_Y, 0);
         InputConnection curIc = createConnection(activity, new EditorInfo());
         long staleBefore = activity.getNativeMetrics()[5];
@@ -360,6 +375,13 @@ public class ImeInstrumentation extends Instrumentation {
         } catch (Exception ignored) {
         }
         return 0;
+    }
+
+    private void shell(String command) throws Exception {
+        try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))) {
+            while (output.read() != -1) {
+            }
+        }
     }
 
     private <T> T onUi(LoomActivity activity, Callable<T> task) throws Exception {
