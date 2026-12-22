@@ -419,10 +419,10 @@ final class LazyGridLayoutTests: XCTestCase {
                 for item in items key item.id { Rect().frame(height: 999) }
             }
         }
-        """, items: (0..<3000).map { cell($0) })
+        """, items: (0..<3001).map { cell($0) })
         let fe = try forEach(rt)
-        XCTAssertEqual(fe.rowOffsets[2999], 999 * 44)
-        XCTAssertEqual(fe.totalHeight, 1000 * 44 - 4)
+        XCTAssertEqual(fe.rowOffsets, (0..<3001).map { CGFloat($0 / 3) * 44 })
+        XCTAssertEqual(fe.totalHeight, 1001 * 44 - 4)
     }
 
     func testGridLookupBoundariesAndAxisUnchangedResize() throws {
