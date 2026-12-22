@@ -2003,11 +2003,12 @@ extension LoomPhysicsPlugin {
             guard let x1 = num(0), let y1 = num(1), let x2 = num(2), let y2 = num(3) else { return .null }
             let a = V2(x1, y1) / s, b = V2(x2, y2) / s
             guard length(b - a) > 0 else { return .null }
-            let rigid = world.rayCastClosest(from: a, to: b, mask: layerMask(args, 4))
+            let mask = layerMask(args, 4)
+            let rigid = world.rayCastClosest(from: a, to: b, mask: mask)
             var nearest = rigid?.fraction ?? 1
             var normal = rigid?.normal ?? .zero
             var id = rigid.map { eventID($0.body) } ?? ""
-            for model in deformables {
+            for model in deformables where model.body.category & mask != 0 {
                 if let hit = model.body.raycast(from: SIMD3(x1, y1, 0), to: SIMD3(x2, y2, 0)), hit.fraction < nearest {
                     (nearest, normal, id) = (hit.fraction, V2(hit.normal.x, hit.normal.y), model.element?.style.id ?? "")
                 }

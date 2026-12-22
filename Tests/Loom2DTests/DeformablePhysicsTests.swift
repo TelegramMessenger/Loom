@@ -240,6 +240,29 @@ extension DeformablePhysicsTests {
         XCTAssertEqual(view.runtime.value(of: "crossings"), .list([.string("gate:visitor"), .string("left:visitor")]))
     }
 
+    func testDeformablesUseLayerNames() throws {
+        Loom2D.install()
+        let view = try makeView("""
+        import p2d
+        Physics(gravity: [0, 900], bounds: false, layers: ["jelly", "shelf", "floor"]) {
+            Circle().frame(width: 40, height: 40).offset(x: 80, y: 20).body(.soft, layer: "jelly", collidesWith: ["floor"], particles: 16).id("blob")
+            Rect().frame(width: 200, height: 20).offset(x: 0, y: 100).body(.static, layer: "shelf").id("shelf")
+            Rect().frame(width: 200, height: 20).offset(x: 0, y: 220).body(.static, layer: "floor").id("floor")
+        }.frame(width: 200, height: 300)
+        """)
+        let p = try XCTUnwrap(view.plugin(LoomPhysicsPlugin.self))
+        func hit(_ layer: String) -> Value? {
+            guard case let .record(hit) = p.query("p2d.raycast", [.int(103), .int(0), .int(103), .int(300), .string(layer)]) else { return nil }
+            return hit["id"]
+        }
+        XCTAssertEqual(hit("jelly"), .string("blob"))
+        XCTAssertEqual(hit("floor"), .string("floor"))
+        for _ in 0..<120 { p.tick(1 / 60) }
+        let blob = try XCTUnwrap(p.deformables.first)
+        XCTAssertGreaterThan(blob.body.center.y, 140)
+        XCTAssertLessThan(blob.body.center.y, 221)
+    }
+
     func testFieldsRespectRegionsAndCategories() {
         let source = Value.list([
             .record(["case": .string("gravity"), "vector": .list([.int(0), .int(17)]), "mask": .int(2)]),

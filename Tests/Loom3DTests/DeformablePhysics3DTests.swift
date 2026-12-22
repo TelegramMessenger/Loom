@@ -97,6 +97,25 @@ final class DeformablePhysics3DTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("gate:bubble"), .string("left:bubble")]))
     }
 
+    func testDeformablesUseLayerNames() throws {
+        let view = try makeView("""
+        import g3d
+        Scene3D(gravity: [0, 0, 0], layers: ["floor", "jelly"]) {
+            Mesh(.sphere).size(1).position([0, 2, 0]).body3d(.soft, layer: "jelly", collidesWith: ["floor"]).id("blob")
+            Mesh(.box).size([4, 0.4, 4]).body3d(.static, layer: "floor").id("floor")
+        }.frame(width: 400, height: 320)
+        """)
+        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        let model = try XCTUnwrap(plugin.physics?.deformables.first)
+        XCTAssertEqual(model.body.category, 2)
+        XCTAssertEqual(model.body.mask, 1)
+        func hit(_ layer: String) -> Value? {
+            plugin.query("g3d.raycast", [.double(0.1), .int(5), .double(0.13), .double(0.1), .int(-5), .double(0.13), .string(layer)]).asRecord?["id"]
+        }
+        XCTAssertEqual(hit("jelly"), .string("blob"))
+        XCTAssertEqual(hit("floor"), .string("floor"))
+    }
+
     func testDeformableMeshIsReleasedWithView() throws {
         weak var mesh: MeshEntry?
         weak var model: P3Deformable?

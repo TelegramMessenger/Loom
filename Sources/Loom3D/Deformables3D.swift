@@ -101,8 +101,8 @@ extension ScenePhysics {
                                 velocity: Self.vec(spec, "velocity", limit: world.def.maxLinearSpeed) ?? .zero, seed: salt)
         body.rotate(by: pose.q, around: pose.p)
         body.gravityScale = Self.float(spec, "gravityScale", 1, -10...10)
-        body.category = LoomPhysicsMaterial.bits(spec["category"], default: 1)
-        body.mask = spec["collide"]?.isTruthy == false ? 0 : LoomPhysicsMaterial.bits(spec["mask"], default: .max)
+        body.category = layerBits(spec["layer"]) ?? LoomPhysicsMaterial.bits(spec["category"], default: 1)
+        body.mask = spec["collide"]?.isTruthy == false ? 0 : layerBits(spec["collidesWith"]) ?? LoomPhysicsMaterial.bits(spec["mask"], default: .max)
         deformables.append(P3Deformable(node: node, body: body, drag: spec["drag"]?.isTruthy ?? false))
         return true
     }

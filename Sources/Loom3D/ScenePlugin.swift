@@ -1576,11 +1576,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
         case "g3d.raycast":
             guard let ph = physics, let x1 = num(0), let y1 = num(1), let z1 = num(2), let x2 = num(3), let y2 = num(4), let z2 = num(5) else { return .null }
             let start = F3(x1, y1, z1), end = F3(x2, y2, z2)
-            let rigid = ph.world.rayCastClosest(from: start, to: end, mask: layerMask(ph, args, 6))
+            let mask = layerMask(ph, args, 6)
+            let rigid = ph.world.rayCastClosest(from: start, to: end, mask: mask)
             var nearest = rigid?.fraction ?? 1
             var id = rigid.flatMap { ph.owner($0.body) }.map { scene.idOf($0) } ?? ""
             var normal = rigid?.normal ?? .zero
-            for model in ph.deformables {
+            for model in ph.deformables where model.body.category & mask != 0 {
                 if let hit = model.body.raycast(from: start, to: end), hit.fraction < nearest {
                     (nearest, id, normal) = (hit.fraction, model.node.id, hit.normal)
                 }

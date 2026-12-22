@@ -65,8 +65,8 @@ extension LoomPhysicsPlugin {
                                 tearRatio: clamp(spec["tear"], 0, 0...20), damping: clamp(spec["linearDamping"], 4, 0...60),
                                 pinned: spec["pinned"]?.isTruthy ?? false, velocity: velocity, seed: seed)
         body.gravityScale = clamp(spec["gravityScale"], 1, -10...10)
-        body.category = LoomPhysicsMaterial.bits(spec["category"], default: 1)
-        body.mask = spec["collide"]?.isTruthy == false ? 0 : LoomPhysicsMaterial.bits(spec["mask"], default: .max)
+        body.category = game.bits(spec["layer"]) ?? LoomPhysicsMaterial.bits(spec["category"], default: 1)
+        body.mask = spec["collide"]?.isTruthy == false ? 0 : game.bits(spec["collidesWith"]) ?? LoomPhysicsMaterial.bits(spec["mask"], default: .max)
         let model = P2Deformable(element: e, spec: e.style.body, layout: layout, body: body, drag: spec["drag"]?.isTruthy ?? false)
         deformables.append(model)
         if let i = index[key] { remove(at: i) }
