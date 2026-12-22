@@ -17,14 +17,6 @@ struct Span: Hashable {
     }
 }
 
-struct Mark {
-    let start: Int
-    let end: Int
-    var link: String?
-    var image: String?
-    var spoiler = false
-}
-
 final class TextBlock {
     fileprivate(set) var id: UInt32 = 0
     let lines: Int
@@ -92,12 +84,23 @@ final class TextBlock {
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         (0..<lines).compactMap { line in
-            let a = max(from, start(line)), b = min(to, end(line))
+            let last = end(line)
+            let a = max(from, start(line)), b = min(to, last)
             guard a < b else { return nil }
-            let left = x(line, a), right = b == end(line) ? widths[line] : x(line, b)
-            let at = origin(line)
-            return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent, width: abs(right - left), height: ascent + descent)
+            return rect(line, a..<b, lineEnd: last, at: origin(line))
         }
+    }
+
+    func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect) -> Void) {
+        Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last in
+            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)))
+        }
+    }
+
+    private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
+        let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
+        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
+                      width: abs(right - left), height: ascent + descent)
     }
 }
 
