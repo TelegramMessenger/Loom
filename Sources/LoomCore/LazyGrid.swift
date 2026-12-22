@@ -276,8 +276,8 @@ extension LayoutEngine {
         var changedFrom = Int.max
         let estimate0 = c.estimatedRowHeight
         let estimate = uniform ? g.cellHeight : (estimate0 > 0 ? estimate0 : 44)
-        for row in c.children {
-            if !measureAll && !row.subtreeNeedsLayout { continue }
+        let unsettled = measureAll ? c.children : c.children.filter { $0.subtreeNeedsLayout }
+        for row in unsettled {
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { continue }
             if let b = measureBand, row !== s.pinnedRow {
                 let y0 = s.rowOffsets[i]
@@ -346,7 +346,7 @@ extension LayoutEngine {
             let offsets = s.rowOffsets
             let start = full ? 0 : s.placeFrom
             let placeEstimate = uniform ? g.cellHeight : (c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44)
-            for row in c.children {
+            for row in full || start != Int.max ? c.children : unsettled {
                 guard let i = row.locals.last?.asInt, i >= 0, i < count else { continue }
                 guard full || i >= start || row.subtreeNeedsLayout else { continue }
                 if let b = band, row !== s.pinnedRow {

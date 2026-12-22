@@ -436,6 +436,25 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(fe.rowOffsets, [0, 0, 0, 0, 62, 62, 62, 62, 124, 124])
     }
 
+    func testAChangedCellMovesTheSettledRowsBelowItAndLeavesTheOthers() throws {
+        var items = (0..<20).map { cell($0) }
+        let (rt, engine) = try runtime(source, items: items)
+        let fe = try forEach(rt)
+        func frames() -> [CGRect] { (0..<20).compactMap { fe.lazyRows?[$0]?.layoutChildren.first?.frame } }
+        let before = frames()
+        XCTAssertEqual(before.count, 20)
+        items[5] = cell(5, h: 80)
+        rt.set("items", .list(items))
+        _ = rt.flush()
+        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        let after = frames()
+        XCTAssertEqual(after[5].height, 80)
+        for i in 0..<20 { XCTAssertEqual(after[i].minY - before[i].minY, i < 8 ? 0 : 30, "\(i)") }
+        XCTAssertFalse(fe.children.contains { $0.subtreeNeedsLayout })
+        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        XCTAssertEqual(frames(), after)
+    }
+
     func testPartialReflowsKeepShortRowsAndConsecutiveHeadersAligned() throws {
         let items = [
             cell(0, h: 10), cell(1, h: 22.5), cell(2, head: true), cell(3, head: true),
