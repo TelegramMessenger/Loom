@@ -258,9 +258,12 @@ final class GPUIDisplayImages {
 
     private final class Candidate {
         weak var image: CGImage?
-        var sample: Data?
+        let sample: Data
 
-        init(_ image: CGImage) { self.image = image }
+        init(_ image: CGImage, sample: Data) {
+            self.image = image
+            self.sample = sample
+        }
     }
 
     static let shared = GPUIDisplayImages()
@@ -275,23 +278,15 @@ final class GPUIDisplayImages {
               image.bitmapInfo.rawValue == opaque || image.bitmapInfo.rawValue == LoomBitmap.bgra,
               image.decode == nil, image.utType == nil, !image.isMask, image.colorSpace == LoomRasterSpace.sRGB else { return image }
         if #available(macOS 15, *), image.contentHeadroom > 1 { return image }
+        guard let sample = Self.sample(image) else { return image }
         let key = Key(width: width, height: height)
         lock.lock()
-        let candidates = (images[key] ?? []).filter { $0.image != nil }
-        if candidates.isEmpty {
-            images[key] = [Candidate(image)]
-            lock.unlock()
-            return image
-        }
+        let candidates = images[key] ?? []
         lock.unlock()
-        guard let sample = Self.sample(image) else { return image }
-        for candidate in candidates {
-            guard let other = candidate.image, other !== image else { continue }
-            let known = candidate.sample ?? Self.sample(other)
-            lock.lock()
-            candidate.sample = known
-            lock.unlock()
-            guard known == sample, image.bitmapInfo == other.bitmapInfo, image.bytesPerRow == other.bytesPerRow,
+        for candidate in candidates where candidate.sample == sample {
+            guard let other = candidate.image else { continue }
+            if other === image { return image }
+            guard image.bitmapInfo == other.bitmapInfo, image.bytesPerRow == other.bytesPerRow,
                   image.shouldInterpolate == other.shouldInterpolate, image.renderingIntent == other.renderingIntent,
                   let pixels = image.dataProvider?.data, CFDataGetLength(pixels) == image.bytesPerRow * height,
                   let previous = other.dataProvider?.data, CFEqual(pixels, previous) else { continue }
@@ -299,11 +294,7 @@ final class GPUIDisplayImages {
         }
         lock.lock()
         var kept = (images[key] ?? []).filter { $0.image != nil }
-        if kept.count < 64 {
-            let candidate = Candidate(image)
-            candidate.sample = sample
-            kept.append(candidate)
-        }
+        if kept.count < 64 { kept.append(Candidate(image, sample: sample)) }
         images[key] = kept
         lock.unlock()
         return image

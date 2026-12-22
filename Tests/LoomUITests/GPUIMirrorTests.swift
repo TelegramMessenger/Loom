@@ -672,6 +672,26 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.images.count, 3)
     }
 
+    func testConcurrentDisplayImageMatchesVerifyUnsampledPixels() throws {
+        let images = GPUIDisplayImages()
+        func photo(_ x: Int) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: x, y: 8, width: 1, height: 1))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let originals = try (1...8).map(photo)
+        let copies = try (1...8).map(photo)
+        for image in originals {
+            XCTAssertTrue(images.matching(image) === image)
+        }
+        DispatchQueue.concurrentPerform(iterations: 256) { i in
+            let index = i % copies.count
+            XCTAssertTrue(images.matching(copies[index]) === originals[index])
+        }
+    }
+
     func testDisplayImageLookupDoesNotRetainImages() throws {
         let images = GPUIDisplayImages()
         weak var released: CGImage?
