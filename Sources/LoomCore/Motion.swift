@@ -489,36 +489,10 @@ public struct LoomTimingCurve {
         }
     }
 
-    private func bezier(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
-        let u = 1 - t
-        return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t
-    }
-
-    private func slope(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
-        let u = 1 - t
-        return 3 * u * u * p1 + 6 * u * t * (p2 - p1) + 3 * t * t * (1 - p2)
-    }
-
     public func value(at progress: Double) -> Double {
         let x = min(1, max(0, progress))
         if x == 0 || x == 1 { return x }
-        var t = x
-        for _ in 0..<8 {
-            let error = bezier(t, x1, x2) - x
-            if abs(error) < 1e-7 { return bezier(t, y1, y2) }
-            let d = slope(t, x1, x2)
-            if abs(d) < 1e-6 { break }
-            t = min(1, max(0, t - error / d))
-        }
-        var low = 0.0, high = 1.0
-        t = x
-        for _ in 0..<40 {
-            let value = bezier(t, x1, x2)
-            if abs(value - x) < 1e-7 { break }
-            if value < x { low = t } else { high = t }
-            t = (low + high) / 2
-        }
-        return bezier(t, y1, y2)
+        return LoomAnimationTiming.bezier(x1, y1, x2, y2, x)
     }
 }
 
