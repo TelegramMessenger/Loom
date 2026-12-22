@@ -214,35 +214,6 @@ enum ChartTextCache {
     }
 }
 
-struct ChartRangeSelection {
-    private var external = 0.0...1.0
-    private var interaction: ClosedRange<Double>?
-    private var savedOverview: ClosedRange<Double>?
-    private var wasZoomed = false
-
-    var range: ClosedRange<Double> { interaction ?? external }
-
-    mutating func configure(_ range: ClosedRange<Double>, zoomed: Bool, changedData: Bool) {
-        if zoomed != wasZoomed {
-            if zoomed {
-                savedOverview = interaction
-                interaction = nil
-            } else {
-                interaction = savedOverview
-                savedOverview = nil
-            }
-        } else if changedData || range != external {
-            interaction = nil
-        }
-        wasZoomed = zoomed
-        external = range
-    }
-
-    mutating func select(_ range: ClosedRange<Double>) {
-        interaction = range
-    }
-}
-
 enum ChartSiblings {
     static func find(from element: Element) -> (chart: ChartLayer?, preview: ChartPreviewLayer?, legend: ChartLegendLayer?) {
         var container = element.parent
