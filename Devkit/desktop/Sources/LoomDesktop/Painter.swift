@@ -339,7 +339,7 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let ink = gradient == nil && ShaderFill(s.shader) == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = s.desktopBackdrop
         if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let name = mask["image"]?.asString, let id = images.picture(name) {
@@ -347,6 +347,7 @@ final class Painter {
             slices(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mask["slice"]?.asString ?? "", c, bounds, ink)
             return
         }
+        if e.kind == .rect, shaderFill(e, c, bounds) { again(1.0 / 60) }
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
