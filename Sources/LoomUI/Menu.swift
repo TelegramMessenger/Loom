@@ -667,6 +667,10 @@ public enum LoomMenuNavigation {
 
     public static func keyEquivalent(for event: NSEvent) -> String? {
         guard event.modifierFlags.contains(.command) else { return nil }
+        let character = event.characters?.lowercased() ?? ""
+        if let scalar = character.unicodeScalars.first, ("!"..."~").contains(scalar) {
+            return ["s", "c", "r", "e"].contains(character) ? "⌘" + character.uppercased() : nil
+        }
         switch event.keyCode {
         case 1: return "⌘S"
         case 8: return "⌘C"
