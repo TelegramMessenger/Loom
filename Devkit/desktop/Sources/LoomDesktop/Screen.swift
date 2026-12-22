@@ -23,6 +23,7 @@ final class Screen: LoomRuntimeDelegate {
     private var hoverTarget: Element?
     private var pressStart = CGPoint.zero
     private var drag: Element?
+    private var pressing: Element?
     private var selecting = false
     private var traced = ""
     private var longPress: (() -> Void)?
@@ -324,6 +325,7 @@ final class Screen: LoomRuntimeDelegate {
         hover(p)
         if button == 1 || (button == 0 && modifiers & 2 != 0) { return menu(p) }
         guard button == 0 else { return }
+        release()
         pressStart = p
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
@@ -356,7 +358,10 @@ final class Screen: LoomRuntimeDelegate {
             slide(e, p)
             return
         }
-        if let action = e.style.onPress { runtime.perform(action: action, on: e, arguments: [.bool(true)], directInput: true) }
+        if let action = e.style.onPress {
+            pressing = e
+            runtime.perform(action: action, on: e, arguments: [.bool(true)], directInput: true)
+        }
         if let action = e.style.onLongPress {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.5) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
@@ -375,18 +380,24 @@ final class Screen: LoomRuntimeDelegate {
         guard button == 0 else { return }
         let pressed = painter.pressed
         painter.pressed = nil
+        release()
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider else { return }
-        if let action = e.style.onPress { runtime.perform(action: action, on: e, arguments: [.bool(false)], directInput: true) }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         if clicks == 2, let action = e.style.onDoubleTap {
             runtime.perform(action: action, on: e, directInput: true)
             return
         }
         activate(e, local, p, modifiers)
+    }
+
+    private func release() {
+        guard let e = pressing else { return }
+        pressing = nil
+        if let action = e.style.onPress { runtime.perform(action: action, on: e, arguments: [.bool(false)], directInput: true) }
     }
 
     private func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
