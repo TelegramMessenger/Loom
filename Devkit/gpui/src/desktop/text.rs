@@ -4,10 +4,18 @@ use gpui::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
+const PREPARED_PARAGRAPHS: usize = 128;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -21,6 +29,7 @@ struct Style {
     attachment: Option<f32>,
 }
 
+#[derive(Clone, PartialEq)]
 struct Span {
     range: Range<usize>,
     style: Style,
@@ -41,11 +50,74 @@ struct Line {
     segments: Vec<Segment>,
 }
 
+struct PreparedParagraph {
+    text: String,
+    spans: Vec<Span>,
+    whole: Rc<Line>,
+    straight: bool,
+    breaks: OnceCell<Vec<usize>>,
+    advances: OnceCell<Vec<(usize, f32)>>,
+}
+
+#[derive(Default)]
+struct Paragraphs {
+    slots: Vec<Option<Rc<PreparedParagraph>>>,
+}
+
+impl Paragraphs {
+    fn get(&mut self, shaper: &Shaper<'_>) -> Option<Rc<PreparedParagraph>> {
+        let text = shaper.text;
+        if !(48..=2048).contains(&text.len()) || shaper.spans.len() > 16 || text.contains('\n') {
+            return None;
+        }
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let slot = hasher.finish() as usize % PREPARED_PARAGRAPHS;
+        if let Some(entry) = self.slots.get(slot).and_then(Option::as_ref)
+            && entry.text == text && entry.spans == shaper.spans
+        {
+            return Some(entry.clone());
+        }
+        let entry = Rc::new(PreparedParagraph {
+            text: text.into(),
+            spans: shaper.spans.to_vec(),
+            whole: Rc::new(shaper.shape(0..text.len())),
+            straight: !right_to_left(text),
+            breaks: OnceCell::new(),
+            advances: OnceCell::new(),
+        });
+        if self.slots.is_empty() {
+            self.slots.resize_with(PREPARED_PARAGRAPHS, || None);
+        }
+        self.slots[slot] = Some(entry.clone());
+        Some(entry)
+    }
+}
+
 struct Source {
     text: String,
     spans: Vec<Span>,
     max: f32,
     indent: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ReflowKey {
+    width: u32,
+    indent: u32,
+}
+
+impl ReflowKey {
+    fn new(width: f32, indent: f32) -> Self {
+        let bits = |value: f32| if value == 0. { 0 } else { value.to_bits() };
+        Self { width: bits(width), indent: bits(indent) }
+    }
+}
+
+impl Source {
+    fn reflow_key(&self) -> ReflowKey {
+        ReflowKey::new(self.max, self.indent)
+    }
 }
 
 pub struct Block {
@@ -62,7 +134,36 @@ struct State {
     text: String,
     spans: Vec<Span>,
     blocks: HashMap<u32, Rc<Block>>,
+    reflow: HashMap<ReflowKey, HashSet<u32>>,
+    paragraphs: Paragraphs,
     next: u32,
+}
+
+impl State {
+    fn candidates(&self, width: f32, indent: f32) -> impl Iterator<Item = &Rc<Block>> {
+        self.reflow.get(&ReflowKey::new(width, indent)).into_iter().flatten()
+            .filter_map(|id| self.blocks.get(id))
+    }
+
+    fn insert(&mut self, id: u32, block: Block) {
+        self.remove(id);
+        if let Some(source) = &block.source {
+            self.reflow.entry(source.reflow_key()).or_default().insert(id);
+        }
+        self.blocks.insert(id, Rc::new(block));
+    }
+
+    fn remove(&mut self, id: u32) {
+        let Some(block) = self.blocks.remove(&id) else { return };
+        let Some(source) = &block.source else { return };
+        let key = source.reflow_key();
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.reflow.entry(key) {
+            entry.get_mut().remove(&id);
+            if entry.get().is_empty() {
+                entry.remove();
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -70,7 +171,12 @@ thread_local! {
 }
 
 pub fn install(system: Rc<WindowTextSystem>) {
-    STATE.with_borrow_mut(|s| s.system = Some(system));
+    STATE.with_borrow_mut(|s| {
+        if s.system.as_ref().is_some_and(|old| !Rc::ptr_eq(old, &system)) {
+            s.paragraphs.slots.clear();
+        }
+        s.system = Some(system);
+    });
 }
 
 pub fn block(id: u32) -> Option<Rc<Block>> {
@@ -84,6 +190,8 @@ pub fn count() -> u32 {
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
         s.blocks.clear();
+        s.reflow.clear();
+        s.paragraphs.slots.clear();
         s.text.clear();
         s.spans.clear();
         s.next = 0;
@@ -233,7 +341,7 @@ impl Shaper<'_> {
         line
     }
 
-    fn block(&self, max: f32, limit: usize, mode: u32, indent: f32, known: Option<&Block>) -> Block {
+    fn block(&self, max: f32, limit: usize, mode: u32, indent: f32, known: Option<&Block>, prepared: Option<&PreparedParagraph>) -> Block {
         let base = &self.spans[0].style;
         let id = self.system.resolve_font(&base.font);
         let ascent = f32::from(self.system.ascent(id, px(base.size)));
@@ -244,20 +352,34 @@ impl Shaper<'_> {
         let mut start = known.filter(|_| settled > 0).map_or(0, |b| b.lines[settled].range.start);
         'paragraphs: loop {
             let stop = self.text[start..].find('\n').map_or(self.text.len(), |i| start + i);
-            let whole = self.shape(start..stop);
+            let prepared = prepared.filter(|_| start == 0);
+            let whole = prepared.map_or_else(|| Rc::new(self.shape(start..stop)), |p| p.whole.clone());
             if start == 0 && stop == self.text.len() && !self.text.ends_with(char::is_whitespace)
                 && whole.width <= (max - indent).max(0.) + 0.01
             {
-                lines.push(Rc::new(whole));
+                lines.push(whole);
                 break;
             }
             let opening = self.text[..start].rfind('\n').map_or(0, |i| i + 1);
-            let straight = !right_to_left(&self.text[opening..stop]);
-            let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default())
-                .segment_str(&self.text[opening..stop])
-                .map(|i| i + opening)
-                .collect();
-            let advances = if straight { vec![] } else { whole.advances() };
+            let straight = prepared.map_or_else(|| !right_to_left(&self.text[opening..stop]), |p| p.straight);
+            let find_breaks = || LineSegmenter::new_for_non_complex_scripts(Default::default())
+                .segment_str(&self.text[opening..stop]).map(|i| i + opening).collect();
+            let fresh_breaks;
+            let breaks = if let Some(p) = prepared {
+                p.breaks.get_or_init(find_breaks)
+            } else {
+                fresh_breaks = find_breaks();
+                &fresh_breaks
+            };
+            let fresh_advances;
+            let advances = if straight {
+                &[][..]
+            } else if let Some(p) = prepared {
+                p.advances.get_or_init(|| whole.advances())
+            } else {
+                fresh_advances = whole.advances();
+                &fresh_advances
+            };
             let mut from = start;
             loop {
                 let room = (max - if lines.is_empty() { indent } else { 0. }).max(0.);
@@ -271,8 +393,8 @@ impl Shaper<'_> {
                     if straight {
                         return ends.partition_point(|&end| fits(end));
                     }
-                    let near = reach(&advances, from) + room;
-                    let mut count = ends.partition_point(|&end| reach(&advances, self.trimmed(from..end).end) <= near);
+                    let near = reach(advances, from) + room;
+                    let mut count = ends.partition_point(|&end| reach(advances, self.trimmed(from..end).end) <= near);
                     while count < ends.len() && fits(ends[count]) {
                         count += 1;
                     }
@@ -460,6 +582,33 @@ impl Block {
 #[cfg(test)]
 mod fitting_paragraph_tests {
     use super::*;
+
+    #[test]
+    fn reflow_candidates_follow_width_indent_and_block_lifetime() {
+        let block = |constraints: Option<(f32, f32)>| Block {
+            lines: vec![],
+            source: constraints.map(|(max, indent)| Source { text: String::new(), spans: vec![], max, indent }),
+            truncated: false,
+            ascent: 0.,
+            descent: 0.,
+        };
+        let mut state = State::default();
+        state.insert(1, block(Some((240., 0.))));
+        state.insert(2, block(Some((240., -0.))));
+        state.insert(3, block(Some((240., 12.))));
+        state.insert(4, block(Some((260., 0.))));
+        state.insert(5, block(None));
+        assert_eq!(state.candidates(240., 0.).count(), 2);
+        assert_eq!(state.candidates(240., 12.).count(), 1);
+        assert_eq!(state.candidates(260., 0.).count(), 1);
+        assert_eq!(state.candidates(280., 0.).count(), 0);
+
+        state.remove(1);
+        state.insert(2, block(Some((260., 0.))));
+        assert!(!state.reflow.contains_key(&ReflowKey::new(240., 0.)));
+        assert_eq!(state.candidates(260., 0.).count(), 2);
+        assert_eq!(state.candidates(240., 12.).count(), 1);
+    }
     use std::ffi::CStr;
 
     fn measure(text: &CStr, width: f32, limit: u32, mode: u32, indent: f32) -> Rc<Block> {
@@ -618,20 +767,25 @@ pub fn loom_text_end(max: f32, limit: u32, truncation: u32, indent: f32) -> u32 
         let limit = if limit == 0 { usize::MAX } else { limit as usize };
         let indent = finite(indent);
         let shaper = Shaper { system: &system, text: &s.text, spans: &s.spans };
-        let known = s.blocks.values().max_by_key(|b| shaper.settled(b, max, indent));
-        let mut block = shaper.block(max, limit, truncation, indent, known.map(|b| &**b));
+        let known = s.candidates(max, indent)
+            .map(|block| (shaper.settled(block, max, indent), block))
+            .max_by_key(|&(count, _)| count)
+            .filter(|&(count, _)| count > 0)
+            .map(|(_, block)| block.clone());
+        let prepared = if known.is_none() { s.paragraphs.get(&shaper) } else { None };
+        let mut block = shaper.block(max, limit, truncation, indent, known.as_deref(), prepared.as_deref());
         if block.lines.len() > 2 {
             block.source = Some(Source { text: std::mem::take(&mut s.text), spans: std::mem::take(&mut s.spans), max, indent });
         }
         s.next = s.next.wrapping_add(1).max(1);
-        s.blocks.insert(s.next, Rc::new(block));
+        s.insert(s.next, block);
         s.next
     })
 }
 
 #[ffi_export]
 pub fn loom_text_free(id: u32) {
-    STATE.with_borrow_mut(|s| s.blocks.remove(&id));
+    STATE.with_borrow_mut(|s| s.remove(id));
 }
 
 fn read<T: Default>(id: u32, f: impl FnOnce(&Block) -> T) -> T {
@@ -738,8 +892,8 @@ mod tests {
                         }
                     }
                     let shaper = Shaper { system: &system, text, spans: &spans };
-                    let mut block = shaper.block(max, limit, 0, indent, known.as_ref());
-                    let fresh = shaper.block(max, limit, 0, indent, None);
+                    let mut block = shaper.block(max, limit, 0, indent, known.as_ref(), None);
+                    let fresh = shaper.block(max, limit, 0, indent, None, None);
                     assert_eq!(shown(&block), shown(&fresh), "width {max} text {text:?}");
                     assert_eq!(block.truncated, fresh.truncated);
                     settled += known.as_ref().map_or(0, |b| shaper.settled(b, max, indent));
@@ -748,6 +902,33 @@ mod tests {
                 }
                 assert!(settled > 160, "{settled}");
             }
+        }
+    }
+
+    #[test]
+    fn prepared_paragraph_wraps_like_fresh_text_at_each_width() {
+        let system = system();
+        let mut paragraphs = Paragraphs::default();
+        for text in [
+            "A short paragraph with plain words and a long end to wrap.",
+            "one שלום streaming مرحبا (12:45) layout, ירושלים a-b, with a longer ending",
+        ] {
+            let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let prepared = paragraphs.get(&shaper).unwrap();
+            assert!(Rc::ptr_eq(&prepared, &paragraphs.get(&shaper).unwrap()));
+            for width in [80., 140., 230., 1e5] {
+                for limit in [1, 3, usize::MAX] {
+                    let cached = shaper.block(width, limit, 0, 12., None, Some(&prepared));
+                    let fresh = shaper.block(width, limit, 0, 12., None, None);
+                    assert_eq!(shown(&cached), shown(&fresh));
+                    assert_eq!(cached.truncated, fresh.truncated);
+                }
+            }
+
+            let bold = [Span { range: 0..text.len(), style: style(700., 0.) }];
+            let changed = Shaper { spans: &bold, ..shaper };
+            assert!(!Rc::ptr_eq(&prepared, &paragraphs.get(&changed).unwrap()));
         }
     }
 
@@ -763,7 +944,7 @@ mod tests {
         let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default()).segment_str(&text).collect();
         for max in [90., 140., 260., 700., 1e5] {
             let mut from = 0;
-            for line in &shaper.block(max, usize::MAX, 0, 0., None).lines {
+            for line in &shaper.block(max, usize::MAX, 0, 0., None, None).lines {
                 let fits = |end: usize| shaper.shape(shaper.trimmed(from..end)).width <= max + 0.01;
                 let end = breaks.iter().copied().filter(|&b| b > from).take_while(|&b| fits(b)).last();
                 assert_eq!(Some(line.range.clone()), end.map(|end| from..end), "width {max}");
