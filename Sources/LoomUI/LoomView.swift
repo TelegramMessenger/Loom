@@ -2133,11 +2133,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let listsRebuilt = pendingBeforeFlush && runtime.lazyForEaches.contains { $0.dirty.contains(.children) }
             if listsRebuilt {
                 layoutEngine.measuresVisibleLazyRowsOnly = true
-                layoutEngine.layout(runtime.root, in: CGSize(width: size.width, height: size.height))
-                removed += releaseRowsOutsideViewport(keeping: pins)
                 prefetchHeld = true
             }
             layoutShapingInParallel(CGSize(width: size.width, height: size.height))
+            if listsRebuilt { removed += releaseRowsOutsideViewport(keeping: pins) }
             applyPins(pins, keep: true, excluding: movedRows)
             applyHeldPosition()
             if !motion.isEmpty { renderer.rowMotionOrigins = rowMotionBlocks(motion) }
@@ -2163,13 +2162,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 result.animation = max(result.animation, again.animation)
                 result.animationCurve = again.animationCurve ?? result.animationCurve
                 if again.needsLayout {
-                    if runtime.lazyForEaches.contains(where: { $0.dirty.contains(.children) }) {
+                    let listsRebuilt = runtime.lazyForEaches.contains { $0.dirty.contains(.children) }
+                    if listsRebuilt {
                         layoutEngine.measuresVisibleLazyRowsOnly = true
-                        layoutEngine.layout(runtime.root, in: CGSize(width: size.width, height: size.height))
-                        removed += releaseRowsOutsideViewport(keeping: pins)
                         prefetchHeld = true
                     }
                     layoutShapingInParallel(CGSize(width: size.width, height: size.height))
+                    if listsRebuilt { removed += releaseRowsOutsideViewport(keeping: pins) }
                     applyPins(pins, keep: true, excluding: movedRows)
                     applyHeldPosition()
                     removed += settleLazyRows(excludingAnchors: preservedOffsets)
@@ -2331,12 +2330,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var owners: [Element] = []
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
-            if layoutEngine.measuresVisibleLazyRowsOnly, e.kind == .group, let fe = e.parent, fe.isLazy, let i = e.locals.last?.asInt, i >= 0, i < fe.rowOffsets.count, i < fe.rowHeightList.count, fe.pinnedRow?.row !== e {
-                let y = fe.rowOffsets[i]
-                let h = LayoutEngine.measured(fe.rowHeightList[i]) ? fe.rowHeightList[i] : max(fe.estimatedRowHeight, 44)
+            if layoutEngine.measuresVisibleLazyRowsOnly, e.kind == .group, let fe = e.parent, fe.isLazy, let i = e.locals.last?.asInt, i >= 0, i < fe.rowCount, fe.pinnedRow?.row !== e {
+                let estimate = fe.rowHeightEstimate
+                let offsetsReady = fe.rowOffsets.count == fe.rowCount && fe.rowHeightList.count == fe.rowCount
+                let y: CGFloat
+                let h: CGFloat
+                if offsetsReady {
+                    y = fe.rowOffsets[i]
+                    h = LayoutEngine.measured(fe.rowHeightList[i]) ? fe.rowHeightList[i] : estimate
+                } else if e.frame.height > 0.5 {
+                    y = e.frame.minY
+                    h = e.frame.height
+                } else {
+                    y = CGFloat(i) * estimate
+                    h = estimate
+                }
                 if let (scroll, top) = verticalListTop(fe) {
-                    let lo = scroll.scrollOffset.y - top - scroll.frame.height * 0.25
-                    let hi = lo + scroll.frame.height * 1.5
+                    let pad = scroll.frame.height * (offsetsReady ? 0.25 : 0.5)
+                    let lo = scroll.scrollOffset.y - top - pad
+                    let hi = lo + scroll.frame.height + pad * 2
                     if y + h < lo || y > hi { return }
                 }
             }
