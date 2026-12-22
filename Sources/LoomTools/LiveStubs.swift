@@ -43,6 +43,7 @@ public final class LoomLiveStubs {
         let screen: String?
         let emit: (Value) -> Void
         var cancelled = false
+        var delivery = 0
 
         init(function: LoomFunction, arguments: [Value], screen: String?, emit: @escaping (Value) -> Void) {
             self.function = function
@@ -242,6 +243,8 @@ public final class LoomLiveStubs {
     }
 
     private func deliver(_ subscription: Subscription, call: LoomCall?) {
+        subscription.delivery += 1
+        let delivery = subscription.delivery
         let name = subscription.function.name
         let found = lookup(name, screen: subscription.screen)
         emitReport(Event(function: name, kind: .source, arguments: subscription.arguments, screen: found.screen, mock: found.mock, warning: found.warning), call: call, once: true)
@@ -252,7 +255,7 @@ public final class LoomLiveStubs {
             let delay = publication["delayMs"]?.asDouble ?? 0
             guard (0...3_600_000).contains(delay) else { continue }
             DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) {
-                if !subscription.cancelled { subscription.emit(value) }
+                if !subscription.cancelled, subscription.delivery == delivery { subscription.emit(value) }
             }
         }
     }

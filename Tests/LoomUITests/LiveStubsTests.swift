@@ -261,6 +261,26 @@ final class LiveStubsTests: XCTestCase {
         XCTAssertTrue(waitUntil { view.runtime.value(of: "greeting") == .string("second") })
     }
 
+    func testEditingTheMockDropsPendingPublications() throws {
+        let registry = try makeRegistry(declared: true)
+        let mock = directory.appendingPathComponent("screen.mock.json")
+        try write("""
+        {"libraries": {"demo.greeting": {"value": "first", "publish": [{"value": "late first", "delayMs": 800}]}}}
+        """, to: mock)
+        XCTAssertTrue(waitUntil { publishedDocument(registry) != nil })
+        let stubs = makeStubs(registry)
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.stubs = { stubs.libraries }
+        let view = view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries)
+        XCTAssertEqual(view.runtime.value(of: "greeting"), .string("first"))
+
+        try write("{\"libraries\": {\"demo.greeting\": \"second\"}}", to: mock)
+        stubs.mocksChanged()
+        XCTAssertEqual(view.runtime.value(of: "greeting"), .string("second"))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        XCTAssertEqual(view.runtime.value(of: "greeting"), .string("second"))
+    }
+
     func testRealImplementationReplacesTheStub() throws {
         let registry = try makeRegistry(declared: true)
         try write("{\"libraries\": {\"demo.greeting\": \"from the mock\"}}", to: directory.appendingPathComponent("screen.mock.json"))
