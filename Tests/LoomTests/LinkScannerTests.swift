@@ -133,6 +133,13 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(scanned("mailto:#tag@example.com"), [])
     }
 
+    func testPrefixedMailtoDoesNotMatchAsMailtoScheme() {
+        XCTAssertEqual(scanned("xmailto:john@example.com"), ["john@example.com"])
+        XCTAssertEqual(scanned("notmailto:john@example.com"), ["john@example.com"])
+        XCTAssertEqual(scanned("1mailto:john@example.com"), ["john@example.com"])
+        XCTAssertEqual(scanned("(mailto:john@example.com)"), ["mailto:john@example.com"])
+    }
+
     func testInvalidMailtoKeepsAdjacentLinksOutsideItsBrackets() {
         let address = "mailto:john#tag@example.com"
         let url = "https://example.org"
