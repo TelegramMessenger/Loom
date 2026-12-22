@@ -126,9 +126,10 @@ final class TextKitEditorMenuTests: XCTestCase {
         editor.select(NSRange(location: 0, length: 6))
         view.tryToPerform(NSSelectorFromString("replaceDashesInSelection:"), with: nil)
         XCTAssertEqual(editor.string, "a \u{2014} b -- c")
-        editor.select(NSRange(location: 0, length: 0))
+        editor.select(NSRange(location: 10, length: 0))
         view.tryToPerform(NSSelectorFromString("replaceDashesInSelection:"), with: nil)
         XCTAssertEqual(editor.string, "a \u{2014} b \u{2014} c")
+        XCTAssertEqual(editor.selection, NSRange(location: 9, length: 0))
         editor.undoManager?.undo()
         XCTAssertEqual(editor.string, "a \u{2014} b -- c")
     }

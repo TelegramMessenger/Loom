@@ -186,18 +186,29 @@ extension LoomTextKitEditor {
             .sorted { $0.0.location > $1.0.location }
         guard !results.isEmpty else { return true }
         var end = NSMaxRange(range)
+        let selected = selection.length > 0
+        var caret = selection.location
         let applied = editAsOneStep {
             var changed = false
             for (target, replacement) in results {
                 let attributes = textStorage.attributes(at: target.location, effectiveRange: nil)
                 if edit(.other, replacing: target, with: NSAttributedString(string: replacement, attributes: attributes), checks: true) {
-                    end += (replacement as NSString).length - target.length
+                    let length = (replacement as NSString).length
+                    end += length - target.length
+                    if NSMaxRange(target) <= caret {
+                        caret += length - target.length
+                    } else if target.location < caret {
+                        caret = target.location + length
+                    }
                     changed = true
                 }
             }
             return changed
         }
-        if applied, selection.length > 0 || range.length > 0 { setSelection(NSRange(location: range.location, length: max(0, end - range.location)), user: false) }
+        if applied {
+            setSelection(selected ? NSRange(location: range.location, length: max(0, end - range.location)) : NSRange(location: caret, length: 0), user: false)
+            if !selected { updateTypingAttributes() }
+        }
         return true
     }
 
