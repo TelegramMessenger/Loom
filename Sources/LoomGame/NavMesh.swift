@@ -109,9 +109,10 @@ public final class LoomNavMesh {
             while count > 1 && simd_distance_squared(points[count - 1], points[0]) <= 1e-12 { count -= 1 }
             guard count >= 3 else { continue }
 
+            let origin = points[0]
             var normal = SIMD3<Float>.zero
             for index in 0..<count {
-                let a = points[index], b = points[(index + 1) % count]
+                let a = points[index] - origin, b = points[(index + 1) % count] - origin
                 normal.x += (a.y - b.y) * (a.z + b.z)
                 normal.y += (a.z - b.z) * (a.x + b.x)
                 normal.z += (a.x - b.x) * (a.y + b.y)
