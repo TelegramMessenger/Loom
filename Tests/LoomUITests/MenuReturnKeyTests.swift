@@ -102,4 +102,12 @@ final class MenuReturnKeyTests: XCTestCase {
         XCTAssertNil(command(14, "."))
         XCTAssertEqual(command(8, "с"), "⌘C")
     }
+
+    func testLetterEquivalentsDoNotMatchWithExtraModifiers() {
+        for extra in [NSEvent.ModifierFlags.shift, .option, .control] {
+            XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: event(8, [.command, extra])))
+            XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: event(1, [.command, extra])))
+        }
+        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(for: event(8, [.command, .capsLock])), "⌘C")
+    }
 }

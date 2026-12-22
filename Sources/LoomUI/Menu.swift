@@ -529,7 +529,7 @@ extension LoomMenuNavigation {
     }
 
     public static func keyEquivalent(for event: NSEvent) -> String? {
-        guard event.modifierFlags.contains(.command) else { return nil }
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return nil }
         let fallback: String?
         switch event.keyCode {
         case 1: fallback = "⌘S"
